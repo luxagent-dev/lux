@@ -9,7 +9,12 @@ import { enterpriseFixture } from "./enterprise-fixture.ts";
 const f = await enterpriseFixture("queue-invitation");
 const app = await enterpriseBrowser(f, "queue-invitation");
 try {
-  for (const width of [390, 1440]) {
+  for (const [width, openSearch] of [
+    [390, true],
+    [1440, true],
+    [390, false],
+    [1440, false],
+  ] as const) {
     const owner = "user_owner_" + randomUUID().slice(0, 8);
     const guest = "user_guest_" + randomUUID().slice(0, 8);
     const invitation = await f.call(
@@ -30,9 +35,9 @@ try {
       page.setDefaultTimeout(10000);
       const origin = new URL(page.url()).origin;
       await page.goto("about:blank");
-      const attempts: string[] = [];
+      const attempts: boolean[] = [];
       await page.route("**/api/findings/team/invites/accept", async (route) => {
-        attempts.push(route.request().postDataJSON().token);
+        attempts.push(route.request().postDataJSON().token === token);
         if (attempts.length > 1) return route.fallback();
         await held;
         await route.fulfill({
@@ -56,20 +61,24 @@ try {
         .getByRole("alert")
         .getByRole("button", { name: "Try again" });
       await retry.waitFor();
-      assert.equal(
-        new URL(page.url()).searchParams.get("findingInvite"),
-        token,
-      );
+      assert(new URL(page.url()).searchParams.get("findingInvite") === token);
       assert.deepEqual(await heading.boundingBox(), position);
+      if (openSearch) {
+        await page.keyboard.press("/");
+        await page.waitForURL("**/search");
+        assert(!new URL(page.url()).searchParams.has("findingInvite"));
+      }
       await retry.click();
       await page.getByText("You joined the finding queue.").waitFor();
-      assert.deepEqual(attempts, [token, token]);
+      assert.deepEqual(attempts, [true, true]);
       assert(!new URL(page.url()).searchParams.has("findingInvite"));
-      assert(
-        decodeURIComponent(page.url()).includes(
-          "workspaceOwner=clerk:" + owner,
-        ),
-      );
+      if (openSearch) assert.equal(new URL(page.url()).pathname, "/search");
+      else
+        assert(
+          decodeURIComponent(page.url()).includes(
+            "workspaceOwner=clerk:" + owner,
+          ),
+        );
     } finally {
       release();
       await page.unrouteAll({ behavior: "wait" });

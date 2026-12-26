@@ -1031,12 +1031,15 @@ export function Dashboard({
   );
 
   const [queueJoin, setQueueJoin] = useState<"pending" | "retry">();
+  // Search and Reviews replace the address while a join is in progress.
+  const retryInvite = useRef("");
   const joinQueue = useCallback(() => {
-    const token = new URLSearchParams(window.location.search).get(
-      "findingInvite",
-    );
+    const token =
+      retryInvite.current ||
+      new URLSearchParams(window.location.search).get("findingInvite");
     if (!token || !state?.csrf || acceptedInvite.current === token) return;
     acceptedInvite.current = token;
+    retryInvite.current = token;
     setQueueJoin("pending");
     void request<{ joined: boolean; workspaceOwner: string }>(
       "/api/findings/team/invites/accept",
@@ -1057,6 +1060,7 @@ export function Dashboard({
         // Told here and not by the browser, so that only one address is written.
         if (waiting) window.dispatchEvent(new HashChangeEvent("hashchange"));
         window.dispatchEvent(new Event("lux:finding-workspace"));
+        retryInvite.current = "";
         setQueueJoin(undefined);
         notify("You joined the finding queue.");
       })
@@ -1067,6 +1071,7 @@ export function Dashboard({
           setQueueJoin("retry");
           return;
         }
+        retryInvite.current = "";
         setQueueJoin(undefined);
         setNotice(
           cause instanceof Error
@@ -1746,6 +1751,8 @@ export function Dashboard({
   const noticeBanner =
     session === "expired" ? (
       <SessionNotice />
+    ) : notice.message ? (
+      <Banner id="notice" variant={notice.variant} title={notice.message} />
     ) : queueJoin ? (
       <Banner
         id="notice"
@@ -1763,8 +1770,6 @@ export function Dashboard({
           )
         }
       />
-    ) : notice.message ? (
-      <Banner id="notice" variant={notice.variant} title={notice.message} />
     ) : null;
   const settingsPage =
     route.name === "workspace" ? (
