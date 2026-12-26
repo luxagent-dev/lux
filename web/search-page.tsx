@@ -85,6 +85,13 @@ type Results = Search & {
   found: Partial<Record<Kind, Found>>;
 };
 
+function onSearchPage() {
+  return (
+    /^#search(\?|$)/.test(location.hash) ||
+    (location.pathname === "/search" && !location.hash)
+  );
+}
+
 /** Everything in the workspace that the person may see, by what is typed. */
 export function SearchPage({
   request,
@@ -122,7 +129,7 @@ export function SearchPage({
   useEffect(() => field.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
     const read = () => {
-      if (!/^#search(\?|$)/.test(window.location.hash)) return;
+      if (!onSearchPage()) return;
       openFirst.current = false;
       setSearch(readSearch(window.location.hash));
       field.current?.focus({ preventScroll: true });
@@ -132,11 +139,13 @@ export function SearchPage({
   }, []);
   useEffect(() => {
     rememberSearch(href);
+    // Keep the words in the fragment, including on a reload.
+    const address = href === "#search" ? "/search" : "/search" + href;
     if (
-      window.location.hash !== href &&
-      /^#search(\?|$)/.test(window.location.hash)
+      onSearchPage() &&
+      window.location.pathname + window.location.hash !== address
     )
-      window.history.replaceState(window.history.state, "", href);
+      window.history.replaceState(window.history.state, "", address);
   }, [href]);
 
   const read = useCallback(

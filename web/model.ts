@@ -510,6 +510,8 @@ export function waitingRuns(state: Pick<State, "runs" | "agents">) {
 export const routeFromLocation = (
   location: Pick<Location, "pathname" | "hash">,
 ): Route => {
+  if (!location.hash && location.pathname === "/search")
+    return { name: "search" };
   const review = reviewLocation(location.pathname);
   return !location.hash && review
     ? { name: "reviews", ...review }

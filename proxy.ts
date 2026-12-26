@@ -56,6 +56,7 @@ export const config = {
     "/api",
     "/admin(.*)",
     "/reviews(.*)",
+    "/search",
     "/oauth/authorize",
     "/oauth/consent",
     "/approve/(.*)",

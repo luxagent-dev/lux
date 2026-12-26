@@ -1117,7 +1117,9 @@ export function Dashboard({
     const syncRoute = () => {
       if (
         window.location.hash &&
-        window.location.pathname.startsWith("/reviews")
+        (window.location.pathname.startsWith("/reviews") ||
+          (window.location.pathname === "/search" &&
+            !/^#search(\?|$)/.test(window.location.hash)))
       )
         window.history.replaceState(
           null,
@@ -2355,7 +2357,7 @@ function openSearch() {
   if (field) {
     field.focus();
     field.select();
-  } else navigate("search");
+  } else navigate("/search");
 }
 
 function sectionFor(route: Route) {

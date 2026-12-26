@@ -1141,7 +1141,7 @@ export async function createLux(
       }
       const file = /^\/chunks\/[a-zA-Z0-9_-]+\.js$/.test(path)
         ? ([`dist/web${path}`, "text/javascript"] as [string, string])
-        : files[reviewLocation(path) ? "/" : path];
+        : files[path === "/search" || reviewLocation(path) ? "/" : path];
       ensure(file, "Not found.", 404);
       const source = await readFile(resolve(root, file[0]));
       const contents =

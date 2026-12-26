@@ -196,6 +196,26 @@ try {
   assert.equal(await runs("addadd00"), 1);
   assert.equal(await runs(personal.run.id), 1);
 
+  for (const [user, workspace, projectId] of [
+    [owner, undefined, shared.project.id],
+    [viewer, company, personal.project.id],
+  ] as const) {
+    for (const kind of ["finding", "agent", "run", "project"]) {
+      const response = await f.call(
+        user,
+        kind === "finding" ? "/findings/search" : "/history/search",
+        "POST",
+        {
+          ...(kind === "finding" ? {} : { kind }),
+          projectId,
+          search: kind === "finding" ? "slow" : "checkout",
+        },
+        workspace,
+      );
+      assert.equal(response.status, 200);
+      assert.deepEqual(response.data.items, []);
+    }
+  }
   for (const [label, user, workspace, data, other] of [
     ["personal", owner, "", personal, "company"],
     ["company-viewer", viewer, company, shared, "personal"],
@@ -219,6 +239,7 @@ try {
         .click();
       await field(page).waitFor();
       await blank(page);
+      assert.equal(new URL(page.url()).pathname, "/search");
       assert(await field(page).evaluate((e) => e === document.activeElement));
       // Someone who tabs back to the field sees the line under it turn blue.
       const byKey = page.locator(".search-page-top[data-by-key]");
