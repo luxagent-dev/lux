@@ -43,7 +43,7 @@ export function FindingQueueSettingsDialog({
   const [states, setStates] = useState<State[]>([]);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
-  const [inviteUrl, setInviteUrl] = useState("");
+  const [link, setLink] = useState<{ id: string; inviteUrl: string }>();
   const [newState, setNewState] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -57,6 +57,11 @@ export function FindingQueueSettingsDialog({
       request<{ states: State[] }>(`/api/findings/workflow${query}`),
     ]);
     setTeam(nextTeam);
+    setLink((current) =>
+      nextTeam.invitations.some((invite) => invite.id === current?.id)
+        ? current
+        : undefined,
+    );
     setStates(nextWorkflow.states);
   };
   useEffect(() => {
@@ -88,12 +93,12 @@ export function FindingQueueSettingsDialog({
   const invite = async (event: FormEvent) => {
     event.preventDefault();
     await perform(async () => {
-      const result = await request<{ inviteUrl: string }>(
+      const result = await request<{ id: string; inviteUrl: string }>(
         `/api/findings/team/invites${query}`,
         "POST",
         { email, role },
       );
-      setInviteUrl(result.inviteUrl);
+      setLink(result);
       setEmail("");
     });
   };
@@ -196,13 +201,17 @@ export function FindingQueueSettingsDialog({
                   <Button
                     variant="danger"
                     disabled={busy}
+                    aria-label={`Cancel invitation for ${invite.email}`}
                     onClick={() =>
-                      void perform(() =>
-                        request(
+                      void perform(async () => {
+                        await request(
                           `/api/findings/team/invites/${invite.id}${query}`,
                           "DELETE",
-                        ),
-                      )
+                        );
+                        setLink((current) =>
+                          current?.id === invite.id ? undefined : current,
+                        );
+                      })
                     }
                   >
                     Cancel invitation
@@ -253,12 +262,19 @@ export function FindingQueueSettingsDialog({
                 Leave this queue
               </Button>
             ) : null}
-            {inviteUrl ? (
+            {link ? (
               <div className="queue-invite-link">
-                <Input label="Invitation link" value={inviteUrl} readOnly />
+                <Input
+                  label="Invitation link"
+                  value={link.inviteUrl}
+                  readOnly
+                />
                 <Button
                   variant="secondary"
-                  onClick={() => void navigator.clipboard.writeText(inviteUrl)}
+                  disabled={busy}
+                  onClick={() =>
+                    void navigator.clipboard.writeText(link.inviteUrl)
+                  }
                 >
                   Copy link
                 </Button>
