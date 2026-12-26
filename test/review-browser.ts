@@ -496,6 +496,33 @@ try {
         area.width >= 43 && area.height >= 43,
         `${name}: ${area.width} by ${area.height}px`,
       );
+      if (name === "Close description") {
+        // The panel has the focus, so Tab goes to its X. The help beside the X
+        // must be whole, not cut off by the panel or the screen.
+        await small.waitForFunction(() =>
+          document.activeElement?.matches(".description-panel"),
+        );
+        await small.keyboard.press("Tab");
+        await focusIsOn(small, name);
+        const help = small
+          .getByRole("tooltip", { name, exact: true })
+          .filter({ visible: true });
+        await help.waitFor();
+        assert.equal(
+          await help.evaluate((element) => {
+            const box = element.getBoundingClientRect();
+            return (
+              !element.closest(".description-panel") &&
+              box.left >= 0 &&
+              box.top >= 0 &&
+              box.right <= innerWidth &&
+              box.bottom <= innerHeight
+            );
+          }),
+          true,
+          "The help of Close description is cut off.",
+        );
+      }
       await small.getByRole("button", { name, exact: true }).click();
       await small
         .getByRole("button", { name, exact: true })
