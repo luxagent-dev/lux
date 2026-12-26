@@ -85,7 +85,7 @@ export function AuthCard({
     // cannot take focus. Keep the server card until the form takes up
     // space, without relying on Clerk's markup.
     const observer = new ResizeObserver(([entry]) => {
-      if (!entry.contentRect.height) return;
+      if (!entry?.contentRect.height) return;
       observer.disconnect();
       // Remove the card before the browser paints both together.
       flushSync(() => setDrawn(true));
