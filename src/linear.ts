@@ -471,6 +471,8 @@ export async function createLinearIssue(
   findingId: string,
   input: unknown,
   allowedTeamId?: string,
+  // Checks access once more, in the transaction before the finding is sent.
+  checkAccess?: () => Promise<void>,
 ) {
   const data = linearCreateSchema.parse(input);
   ensure(
@@ -532,6 +534,7 @@ export async function createLinearIssue(
   if (recovered) return recovered;
   const reservation = await store.transaction(async () => {
     await requireAccountNotDeleted(store);
+    await checkAccess?.();
     const link = await linearLink(store, findingId);
     if (link) return { rowCount: 0 };
     return store.query(

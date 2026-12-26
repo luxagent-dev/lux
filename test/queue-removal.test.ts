@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { savedAddresses } from "./clerk-accounts.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { installLinearFixture } from "./linear-fixture.ts";
 import { csrf, failure, hostedAPI } from "../src/hosted-api.ts";
 import { customerRequest, sessionRequest } from "../src/customer-requests.ts";
 import { authenticateCustomer, createToken } from "../src/customer-access.ts";
@@ -89,6 +90,42 @@ test(
       );
       assert.equal(rowCount, rows.length);
       return rows.map((row) => row.email as string);
+    };
+
+    // Starts a removal and then a change while the queue is locked.
+    const atOnce = async <T>(
+      queue: PostgresStore,
+      removal: () => Promise<{ status: number }>,
+      change: () => Promise<T>,
+    ) => {
+      const lock = await f.pool.connect();
+      const waiting = async (count: number) => {
+        for (let tries = 0; tries < 200; tries++) {
+          const { rows } = await f.pool.query(
+            `SELECT count(*)::int AS n FROM pg_locks l JOIN pg_database d ON d.oid=l.database
+             WHERE l.locktype='advisory' AND NOT l.granted AND d.datname=current_database()`,
+          );
+          if (rows[0].n === count) return;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        assert.fail("No request waited.");
+      };
+      try {
+        await lock.query("BEGIN");
+        await lock.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+          [`lux-finding-queue:${queue.owner}`],
+        );
+        const removed = removal();
+        await waiting(1);
+        const changed = change();
+        await waiting(2);
+        await lock.query("COMMIT");
+        assert.equal((await removed).status, 200);
+        return await changed;
+      } finally {
+        lock.release(true);
+      }
     };
 
     await t.test("a self-hosted server", async () => {
@@ -482,37 +519,15 @@ test(
       const note = (text: string) => f.call(bob, item, "PUT", { note: text });
       assert.equal((await note("Seen")).status, 200);
       // A save and a removal at the same time.
-      const lock = await f.pool.connect();
-      const waiting = async (count: number) => {
-        for (let tries = 0; tries < 200; tries++) {
-          const { rows } = await f.pool.query(
-            `SELECT count(*)::int AS n FROM pg_locks l JOIN pg_database d ON d.oid=l.database
-             WHERE l.locktype='advisory' AND NOT l.granted AND d.datname=current_database()`,
-          );
-          if (rows[0].n === count) return;
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-        assert.fail("No request waited.");
-      };
-      try {
-        await lock.query("BEGIN");
-        await lock.query(
-          "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
-          [`lux-finding-queue:${queue.owner}`],
-        );
-        const removal = remove(alice, bob);
-        await waiting(1);
-        const change = note("Later");
-        await waiting(2);
-        await lock.query("COMMIT");
-        assert.equal((await removal).status, 200);
-        assert.deepEqual(
-          [(await change).status, (await change).data.error],
-          [404, "Finding not found."],
-        );
-      } finally {
-        lock.release(true);
-      }
+      const change = await atOnce(
+        queue,
+        () => remove(alice, bob),
+        () => note("Later"),
+      );
+      assert.deepEqual(
+        [change.status, change.data.error],
+        [404, "Finding not found."],
+      );
       assert.deepEqual(await alerted(queue), [`other-${joined}`]);
       const saved = await f.call(alice, item);
       assert.match(JSON.stringify(saved.data), /Seen/);
@@ -559,6 +574,99 @@ test(
       }
       await updateFindingQueue(store, theirs, "lux", { priority: "low" });
       assert.equal((await store.get("finding", theirs)).priority, "low");
+    });
+
+    await t.test("other changes to a queue", async () => {
+      const person = () => `user_${randomUUID().replaceAll("-", "")}`;
+      const [alice, bob, carol] = [person(), person(), person()];
+      const queue = new PostgresStore(`clerk:${alice}`, f.pool);
+      const id = await finding(queue);
+      const { projectId, runId } = await queue.get("finding", id);
+      await f.pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+        [
+          queue.owner,
+          runId,
+          JSON.stringify({ id: runId, projectId, state: "completed" }),
+        ],
+      );
+      const original = randomUUID();
+      await f.pool.query(
+        `INSERT INTO lux_records(owner,kind,id,data)
+         SELECT owner,kind,$2::uuid,data||jsonb_build_object('id',$2::uuid) FROM lux_records WHERE id=$1`,
+        [id, original],
+      );
+      const linear = await installLinearFixture({
+        pool: f.pool,
+        owner: queue.owner,
+      } as unknown as Parameters<typeof installLinearFixture>[0]);
+      await f.pool.query(
+        "INSERT INTO lux_linear_project_defaults(owner,project_id,workspace_id,team_id,team_name) VALUES($1,$2,'fixture-workspace',$3,'Engineering')",
+        [queue.owner, projectId, linear.team.id],
+      );
+      const join = (id: string, role: string) =>
+        f.pool.query(
+          "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,$3,$4)",
+          [queue.owner, id, `${id}@example.test`, role],
+        );
+      await join(carol, "member");
+      const shared = `?workspaceOwner=${queue.owner}`;
+      const invite = (
+        await f.call(alice, "/findings/team/invites", "POST", {
+          email: `${person()}@example.test`,
+        })
+      ).data.id as string;
+      const { states } = (await f.call(alice, "/findings/workflow")).data;
+      const by = (path: string, method: string, body?: unknown) => () =>
+        f.call(bob, path, method, body);
+      try {
+        for (const [change, refused, allowed] of [
+          [by(`/findings/${id}/jira`, "POST", {}), 404, 409],
+          [
+            by(`/findings/${id}/linear`, "POST", {
+              issueId: linear.privateIssue.id,
+            }),
+            404,
+            403,
+          ],
+          [by(`/findings/${id}/linear`, "POST", {}), 404, 201],
+          [
+            by(`/findings/${id}/group`, "PUT", {
+              duplicateOf: original,
+              reason: "The same total",
+            }),
+            404,
+            200,
+          ],
+          [by(`/findings/workflow${shared}`, "PUT", { states }), 403, 200],
+          [by(`/findings/team/invites/${invite}${shared}`, "DELETE"), 403, 200],
+          [by(`/findings/team/members/${carol}${shared}`, "DELETE"), 403, 200],
+        ] as const) {
+          await join(bob, "admin");
+          const sent = linear.created.length;
+          const late = await atOnce(
+            queue,
+            () => f.call(alice, `/findings/team/members/${bob}`, "DELETE"),
+            change,
+          );
+          assert.equal(late.status, refused, JSON.stringify(late.data));
+          assert.match(
+            late.data.error,
+            refused === 404
+              ? /^Finding not found\.$/
+              : /^Workspace owner access is required/,
+          );
+          assert.equal(linear.created.length, sent);
+          // The same change by a current member.
+          await join(bob, "admin");
+          const now = await change();
+          assert.equal(now.status, allowed, JSON.stringify(now.data));
+          await f.call(alice, `/findings/team/members/${bob}`, "DELETE");
+        }
+        assert.equal(linear.created.length, 1);
+      } finally {
+        linear.restore();
+      }
     });
   },
 );

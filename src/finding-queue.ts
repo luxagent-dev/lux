@@ -379,6 +379,28 @@ async function requireQueueMember(store: PostgresStore, userId: string) {
   ensure(member.rowCount, "Finding not found.", 404);
 }
 
+// These make a change in the same transaction as the check of who makes it.
+export const asQueueMember = <T>(
+  store: PostgresStore,
+  userId: string,
+  change: () => Promise<T>,
+) =>
+  store.transaction(async () => {
+    await lockWorkspace(store);
+    await requireQueueMember(store, userId);
+    return change();
+  });
+export const asQueueAdmin = <T>(
+  store: PostgresStore,
+  userId: string,
+  change: () => Promise<T>,
+) =>
+  store.transaction(async () => {
+    await lockWorkspace(store);
+    await requireFindingTeamAdmin(store, userId);
+    return change();
+  });
+
 export async function updateFindingQueue(
   store: PostgresStore,
   id: string,
@@ -879,6 +901,8 @@ export async function removeFindingTeamMember(
   const verified = await verifiedAddress(personOwner(userId));
   await store.transaction(async () => {
     await lockWorkspace(store);
+    if (actor !== userId && actor !== "lux")
+      await requireFindingTeamAdmin(store, actor);
     const result = await store.query(
       "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2 RETURNING email",
       [store.owner, userId],

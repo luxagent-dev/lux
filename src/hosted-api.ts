@@ -337,6 +337,8 @@ import {
   requireFindingWorkspace,
   saveFindingWorkflow,
   storeForFindingMember,
+  asQueueAdmin,
+  asQueueMember,
   updateFindingQueue,
 } from "./finding-queue.ts";
 import {
@@ -1317,7 +1319,12 @@ async function handleHostedAPI(
       access,
     );
     await requireFindingTeamAdmin(workspace, userId);
-    return send(await saveFindingWorkflow(workspace, await jsonBody(request)));
+    const states = await jsonBody(request);
+    return send(
+      await asQueueAdmin(workspace, userId, () =>
+        saveFindingWorkflow(workspace, states),
+      ),
+    );
   }
   if (path === "/api/findings/notifications" && method === "GET") {
     return send(await findingNotifications(store, userId));
@@ -1426,7 +1433,11 @@ async function handleHostedAPI(
       access,
     );
     await requireFindingTeamAdmin(workspace, userId);
-    return send(await cancelFindingTeamInvite(workspace, inviteDelete));
+    return send(
+      await asQueueAdmin(workspace, userId, () =>
+        cancelFindingTeamInvite(workspace, inviteDelete),
+      ),
+    );
   }
   const memberDelete = path.match(
     /^\/api\/findings\/team\/members\/([A-Za-z0-9_-]+)$/,
@@ -1632,14 +1643,14 @@ async function handleHostedAPI(
     );
     if (method === "GET")
       return send(await findingJira(workspace, jiraFinding));
-    if (method === "POST")
+    if (method === "POST") {
+      const input = await jsonBody(request, 256);
       return send(
-        await createJiraIssue(
-          workspace,
-          jiraFinding,
-          await jsonBody(request, 256),
+        await asQueueMember(workspace, userId, () =>
+          createJiraIssue(workspace, jiraFinding, input),
         ),
       );
+    }
     ensure(false, "Method not allowed.", 405);
   }
   const linearProject = path.match(
@@ -1700,8 +1711,12 @@ async function handleHostedAPI(
       );
       return send(
         "issueId" in input
-          ? await linkLinearIssue(workspace, id, input, allowedTeamId)
-          : await createLinearIssue(workspace, id, input, allowedTeamId),
+          ? await asQueueMember(workspace, userId, () =>
+              linkLinearIssue(workspace, id, input, allowedTeamId),
+            )
+          : await createLinearIssue(workspace, id, input, allowedTeamId, () =>
+              asQueueMember(workspace, userId, async () => {}),
+            ),
         201,
       );
     }
@@ -2877,14 +2892,20 @@ async function handleHostedAPI(
   const groupingId = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/group$/,
   )?.[1];
-  if (groupingId && method === "PUT")
+  if (groupingId && method === "PUT") {
+    const workspace = await storeForFindingMember(
+      store,
+      owner,
+      userId,
+      groupingId,
+    );
+    const input = groupingSchema.parse(await jsonBody(request));
     return send(
-      await groupFinding(
-        await storeForFindingMember(store, owner, userId, groupingId),
-        groupingId,
-        groupingSchema.parse(await jsonBody(request)),
+      await asQueueMember(workspace, userId, () =>
+        groupFinding(workspace, groupingId, input),
       ),
     );
+  }
   const findingMatch = path.match(
     /^\/api\/findings\/([a-f0-9-]+)\/(attachments|report)$/,
   );
