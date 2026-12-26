@@ -863,6 +863,15 @@ span.frame-action {
   font-size: var(--text-xs);
   line-height: 1.5;
 }
+/* The label of any field looks like Kumo's own. */
+.model-choice,
+#verification-settings form > label,
+.setup-section > legend {
+  font-weight: var(--font-weight-medium);
+}
+:is(.model-choice, #verification-settings form > label) :is(input, select) {
+  font-weight: var(--font-weight-normal);
+}
 .cost-summary {
   margin-bottom: var(--space-6);
 }
