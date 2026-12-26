@@ -1,11 +1,11 @@
 "use client";
 
-import { SignIn, SignUp, useClerk } from "@clerk/nextjs";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useClerk } from "@clerk/nextjs";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Alert } from "./homepage/arc/alert.tsx";
 import { Button } from "./homepage/arc/button.tsx";
 import { Pending, SLOW_AFTER_MS, useSlow } from "../web/loading.tsx";
-import type { authAppearance } from "./auth-page";
 import { look } from "./homepage/account-look.ts";
 
 // Holds the place of Clerk's form while its script loads, with the same parts
@@ -62,53 +62,54 @@ function Field({ label }: { label: string }) {
 export function AuthCard({
   flow,
   switchUrl,
-  redirectUrl,
-  appearance,
+  children,
 }: {
   flow: Flow;
   switchUrl: string;
-  redirectUrl: string;
-  appearance: typeof authAppearance;
+  children: ReactNode;
 }) {
   const { status } = useClerk();
   const [mounted, setMounted] = useState(false);
-  // Even with a fallback, a ready Clerk inserts its form container. Match
-  // the server until hydration finishes, then let Clerk own the handoff.
-  useLayoutEffect(() => setMounted(true), []);
-  if (mounted && status === "error")
-    return <AuthCardFailed flow={flow} switchUrl={switchUrl} />;
-
-  const fallback = (
-    <AuthCardPending flow={flow} switchUrl={switchUrl} announce={mounted} />
-  );
-  // Keep the lighthouse waiting, but announce only the client fallback.
-  if (!mounted) return <div aria-busy="true">{fallback}</div>;
-  return flow === "sign-in" ? (
-    <SignIn
-      fallback={fallback}
-      appearance={appearance}
-      forceRedirectUrl={redirectUrl}
-      signUpForceRedirectUrl={redirectUrl}
-      signUpUrl={switchUrl}
-    />
-  ) : (
-    <SignUp
-      fallback={fallback}
-      appearance={appearance}
-      forceRedirectUrl={redirectUrl}
-      signInUrl={switchUrl}
-    />
+  const [drawn, setDrawn] = useState(false);
+  const host = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // Clerk's fallback hides the mounting form, so its password field
+    // cannot take focus. Watch for the same first child Clerk waits for,
+    // leaving the form visible and the server's card and link in place.
+    const container = host.current!;
+    const observer = new MutationObserver(() => {
+      if (!container.querySelector("[data-clerk-component] > *")) return;
+      observer.disconnect();
+      // Remove the card before the browser paints both together.
+      flushSync(() => setDrawn(true));
+    });
+    observer.observe(container, { childList: true, subtree: true });
+    // Match the server even when Clerk is ready before hydration.
+    setMounted(true);
+    return () => observer.disconnect();
+  }, []);
+  const failed = mounted && status === "error";
+  return (
+    <>
+      {/* Mount at the final position so autofocus cannot scroll past the card. */}
+      <div ref={host}>
+        {mounted && !failed && status !== "loading" && children}
+      </div>
+      {failed ? (
+        <AuthCardFailed flow={flow} switchUrl={switchUrl} />
+      ) : (
+        !drawn && <AuthCardPending flow={flow} switchUrl={switchUrl} />
+      )}
+    </>
   );
 }
 
 function AuthCardPending({
   flow,
   switchUrl,
-  announce,
 }: {
   flow: Flow;
   switchUrl: string;
-  announce: boolean;
 }) {
   // Clerk can stall without failing. Past the wait, offer the same recovery.
   const slow = useSlow(true, SLOW_AFTER_MS + 2000);
@@ -116,13 +117,7 @@ function AuthCardPending({
   return (
     <Card flow={flow} switchUrl={switchUrl}>
       <Pending
-        label={
-          !announce
-            ? undefined
-            : flow === "sign-in"
-              ? "Loading sign-in"
-              : "Loading sign-up"
-        }
+        label={flow === "sign-in" ? "Loading sign-in" : "Loading sign-up"}
       >
         <div className={look.quiet}>
           <span className={look.longBar} />
