@@ -34,8 +34,8 @@ try {
   const reset = randomBytes(32).toString("base64url");
   const workspace = `workspace:${randomUUID()}`;
   await pool.query(
-    "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Harbor team','local:owner')",
-    [workspace],
+    "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,$2,'local:owner')",
+    [workspace, "Harbor".repeat(14)],
   );
   await pool.query(
     "INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,'local:owner','owner@forms.test','admin')",
@@ -86,6 +86,20 @@ try {
     (await context.cookies()).some((cookie) => cookie.name === "lux_session");
 
   const invited = await early();
+  await invited.page.goto(signUp);
+  const subtitle = invited.page.getByText(/To join Harbor/);
+  for (const width of [320, 390, 1440]) {
+    await invited.page.setViewportSize({ width, height: 900 });
+    assert(
+      await subtitle.evaluate(
+        (text) =>
+          text.scrollWidth <= text.clientWidth &&
+          document.documentElement.scrollWidth <= innerWidth,
+      ),
+      `Invitation overflows at ${width}px`,
+    );
+  }
+  checks.push("A long workspace name wraps on the invitation");
   await submit(
     invited.page,
     signUp,
