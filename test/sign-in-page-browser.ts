@@ -863,9 +863,27 @@ try {
     );
     const page = await context.newPage();
     const blank = await context.newPage();
-    // The address names another page, so no row is marked yet.
-    await page.goto(`${origin}/#agents`);
+    // The server replaces the loading frame. Its notice must not restart.
+    const held = await pool.connect();
+    await held.query("BEGIN");
+    try {
+      await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
+      await page.goto(`${origin}/#agents`, { waitUntil: "commit" });
+      const notice = page.locator(".startup-notice");
+      await notice.waitFor({ timeout: 10000 });
+      await notice.evaluate((node) => node.setAttribute("data-first", ""));
+    } finally {
+      await held.query("ROLLBACK");
+      held.release();
+    }
+    await page.waitForLoadState("domcontentloaded");
     await settled(page);
+    assert.equal(await page.locator(".startup-notice[data-first]").count(), 0);
+    assert(
+      await page.locator(".startup-notice").isVisible(),
+      "The notice stays visible after the server answers",
+    );
+    // The address names another page, so no row is marked yet.
     // Simulate an error in the server frame before any client script runs.
     const fallback = page.locator(".starting-page");
     assert(await fallback.isVisible());

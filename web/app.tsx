@@ -249,7 +249,6 @@ import {
   PlaceholderChip,
   PlaceholderRows,
   SlowNotice,
-  SLOW_AFTER_MS,
   handOver,
   keepServerPlaceholders,
   useHandover,
@@ -2473,11 +2472,7 @@ function WorkspaceFrame({
           <>
             <StartingPage />
             {/* The browser can still reveal this if the app never starts. */}
-            <div
-              className="slow-notice startup-notice"
-              role="status"
-              style={{ animationDelay: `${SLOW_AFTER_MS}ms` }}
-            >
+            <div className="slow-notice startup-notice" role="status">
               <span>This is taking longer than usual.</span>
               <a data-startup-reload="" href="">
                 Reload
