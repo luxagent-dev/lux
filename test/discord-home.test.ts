@@ -390,8 +390,20 @@ test("home, help and account controls answer privately; other controls post in t
     "limits 1 300",
     "limits 1",
     "help",
+    'key "Dailyo" work',
+    "preflight 11111111-1111-4111-8111-111111111111",
+    "api GET /account",
+    "config",
+    "a command added later",
   ])
     assert(directDiscordCommand(command), command);
-  for (const command of ["agents", "feed", "runs 0", "create"])
+  for (const command of [
+    "agents",
+    "feed",
+    "runs 0",
+    "create",
+    "test Dailyo",
+    "run Dailyo",
+  ])
     assert(!directDiscordCommand(command), command);
 });

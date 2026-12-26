@@ -1,3 +1,4 @@
+import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -97,23 +98,7 @@ try {
         });
       });
       const openWorkspace = async () => {
-        if (width === 390) {
-          await page
-            .getByRole("navigation", { name: "Mobile navigation" })
-            .getByRole("button", { name: "Settings", exact: true })
-            .tap();
-          await page
-            .locator("#mobile-menu-panel")
-            .getByRole("button", { name: "Workspace settings", exact: true })
-            .tap();
-        } else {
-          await page
-            .getByRole("button", { name: "Settings", exact: true })
-            .click();
-          await page
-            .getByRole("menuitem", { name: "Workspace settings", exact: true })
-            .click();
-        }
+        await openSetting(page, "Workspace settings");
         await page.locator("#workspace-dialog").waitFor();
         await page
           .getByText(

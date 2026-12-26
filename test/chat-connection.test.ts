@@ -60,6 +60,9 @@ test("chat authorization binds provider, owner, choice, and return state", () =>
       chatAuthorization("owner-a", kind, "me", "../settings"),
     );
     assert.throws(() => chatOAuthState(cookie, "owner-b", kind, state));
+    assert.throws(() =>
+      chatOAuthState(cookie, "owner-a", kind, state, "other-actor"),
+    );
     assert.throws(() => chatOAuthState(cookie, "owner-a", kind, "wrong-state"));
     assert.throws(() =>
       chatOAuthState(
