@@ -1,0 +1,48 @@
+name: Repeat four tests
+on:
+  push:
+    branches: [ci/bench-empty]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{f: empty, part: 0}, {f: empty, part: 1}]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      db:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: x, POSTGRES_DB: lux_test_stuck }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env:
+      LUX_TEST_DATABASE_URL: postgres://postgres:x@127.0.0.1:5432/lux_test_stuck
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with: { mode: browser }
+      - run: DATABASE_URL="$LUX_TEST_DATABASE_URL" node scripts/migrate.ts > /dev/null
+      - run: bun run build > build.log 2>&1 || { tail -30 build.log; exit 1; }
+      - run: bun scripts/build-web.mjs
+      - if: matrix.f != 'beside'
+        run: |
+          V=final PART=${{ matrix.part }} timeout 700 node test/bench-${{ matrix.f }}-browser.ts > out.log 2>&1 || true
+          grep '^WRITES' out.log | sed 's/^/RESULT ${{ matrix.f }} /'
+          grep -q 'WRITES DONE' out.log || grep -vE '^\{"_time"' out.log | tail -30 | sed 's/^/LOG /'
+      - if: matrix.f == 'beside'
+        run: |
+          for i in 1 2 3; do
+            timeout 480 node scripts/test-suite.mjs hosted --concurrency=5 test/finding-beside-list-browser.ts test/finding-list-filters-browser.ts test/sign-in-page-browser.ts test/next-address-browser.ts test/findings-workspace-browser.ts > out$i.log 2>&1 || true
+            grep -E "^. test/.*ms" out$i.log | sort -u | sed "s/^/RESULT $i /"
+            echo "RESULT $i 503 answers $(grep -c '"status":503' out$i.log)"
+            grep -vE '^."_time"' out$i.log | grep -A14 -E '^(locator|page|browserContext)[.]|AssertionError|^[A-Za-z]*Error' | sed 's/^/LOG /' | head -40
+          done
+      - if: always() && matrix.f == 'beside'
+        uses: actions/upload-artifact@v4
+        with: { name: "beside-${{ matrix.part }}", path: "out*.log", retention-days: 3 }
