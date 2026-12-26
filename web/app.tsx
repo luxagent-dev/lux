@@ -92,6 +92,7 @@ import {
   type ReactNode,
   type ReactElement,
   type ReactPromise,
+  useSyncExternalStore,
   type MouseEvent,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
@@ -1577,11 +1578,7 @@ export function Dashboard({
               Try again
             </Button>
             {notice.message.includes("SSO") ? accountAction : null}
-            {document.cookie.includes("lux_workspace=") ? (
-              <Button onClick={() => selectWorkspace("", true)}>
-                Open personal workspace
-              </Button>
-            ) : null}
+            <OpenPersonalWorkspace />
           </div>
         ) : (
           <WorkspaceBoot
@@ -2506,6 +2503,22 @@ function OnboardingPlaceholder() {
 
 function mainClassFor(route: Route) {
   return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
+}
+
+// Only the browser reads the cookie. This also renders on the server, when the
+// first load fails there.
+const noSubscription = () => () => {};
+function OpenPersonalWorkspace() {
+  const inCompany = useSyncExternalStore(
+    noSubscription,
+    () => document.cookie.includes("lux_workspace="),
+    () => false,
+  );
+  return inCompany ? (
+    <Button onClick={() => selectWorkspace("", true)}>
+      Open personal workspace
+    </Button>
+  ) : null;
 }
 
 /**
@@ -4259,6 +4272,15 @@ function AgentView({
           </div>
         </div>
         <div className="agent-primary-controls">
+          {!(agent.regression || agent.nativeRegression) ? (
+            <IconLabelButton
+              icon={<EditIcon />}
+              label="Edit"
+              tooltip="Edit agent settings"
+              aria-label="Edit agent settings"
+              onClick={() => openEditor({ type: "agent", id })}
+            />
+          ) : null}
           {state.hosted &&
           (state.billingKeys?.filter(
             (key) => key.provider === modelProvider(agent.model),
@@ -4380,15 +4402,6 @@ function AgentView({
           <section aria-labelledby="agent-settings-heading">
             <div className="agent-section-heading">
               <h2 id="agent-settings-heading">This agent</h2>
-              {!(agent.regression || agent.nativeRegression) ? (
-                <IconLabelButton
-                  icon={<EditIcon />}
-                  label="Edit"
-                  tooltip="Edit agent settings"
-                  aria-label="Edit agent settings"
-                  onClick={() => openEditor({ type: "agent", id })}
-                />
-              ) : null}
             </div>
             <SettingsList label="This agent">
               <SettingsRow label="Role" value={agent.role} />
