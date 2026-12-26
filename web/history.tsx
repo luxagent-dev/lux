@@ -180,7 +180,8 @@ export function PagedHistory<T>({
     // A change during a read still needs a refresh when that read finishes.
     if (pending || lastRevision.current === revision) return;
     lastRevision.current = revision;
-    if (saved && saved.revision !== revision)
+    // Leave a failed page and its cursor for the person to retry.
+    if (!error && saved && saved.revision !== revision)
       void load(
         resetOnRevision ? 1 : saved.number,
         resetOnRevision ? undefined : saved.cursor,

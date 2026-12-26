@@ -163,7 +163,9 @@ try {
     viewport: { width: 1440, height: 900 },
   });
   await page.clock.install();
+  const initial = page.waitForResponse("**/api/history/search");
   await page.goto(`${app.origin}/#agents`);
+  const originalRows = await (await initial).json();
   const rows = page.locator(".agent-list-row .name");
   await rows.filter({ hasText: "Checkout" }).first().waitFor();
   const gate = () => {
@@ -175,21 +177,26 @@ try {
   };
   const first = gate();
   const retry = gate();
-  const captured = gate();
+
   let reads = 0;
   await page.route("**/api/history/search", async (route) => {
     const read = ++reads;
     if (read > 2) return route.continue();
-    const response = await route.fetch();
-    if (read === 2) captured.resolve();
     await (read === 1 ? first : retry).promise;
-    await route.fulfill({ response });
+    await route.fulfill({ json: originalRows });
   });
   try {
-    await page.getByRole("button", { name: "Refresh agents" }).click();
+    const search = () =>
+      page.waitForRequest("**/api/history/search", { timeout: 5000 });
+    await Promise.all([
+      search(),
+      page.getByRole("button", { name: "Refresh agents" }).click(),
+    ]);
     await page.clock.runFor(8500);
-    await page.getByRole("button", { name: "Try again", exact: true }).click();
-    await captured.promise;
+    await Promise.all([
+      search(),
+      page.getByRole("button", { name: "Try again", exact: true }).click(),
+    ]);
     app.store.update("agent", agent.id, { name: "Updated checkout" });
     app.store.update("project", project.id, { name: "Updated shop" });
     await page.evaluate(() =>
@@ -206,6 +213,67 @@ try {
     retry.resolve();
     await page.unrouteAll({ behavior: "wait" });
     await page.close();
+  }
+  // A failed Next read keeps its error and cursor, even if the workspace
+  // changed while the request or its replacement was pending.
+  for (const replace of [false, true]) {
+    const runs = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+    });
+    await runs.clock.install();
+    await runs.goto(`${app.origin}/#runs`);
+    const next = runs.getByRole("button", { name: "Next runs", exact: true });
+    await next.waitFor();
+    const held = gate();
+    const cursors: string[] = [];
+    let fail = true;
+    await runs.route("**/api/history/search", async (route) => {
+      cursors.push(route.request().postDataJSON().cursor);
+      if (!fail) return route.continue();
+      await held.promise;
+      await route.fulfill({
+        status: 503,
+        json: { error: "Page unavailable." },
+      });
+    });
+    try {
+      const read = () =>
+        runs.waitForRequest("**/api/history/search", { timeout: 5000 });
+      await Promise.all([read(), next.click()]);
+      if (replace) {
+        await runs.clock.runFor(8500);
+        await Promise.all([
+          read(),
+          runs.getByRole("button", { name: "Try again", exact: true }).click(),
+        ]);
+      }
+      const name = replace ? "Newer shop" : "New shop";
+      app.store.update("project", project.id, { name });
+      await runs.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await runs
+        .locator(".sidebar-projects")
+        .getByText(name, { exact: true })
+        .waitFor();
+      const failed = runs.waitForResponse("**/api/history/search", {
+        timeout: 5000,
+      });
+      held.resolve();
+      assert.equal((await failed).status(), 503);
+      await runs.waitForLoadState("networkidle");
+      const retryPage = runs.getByRole("button", { name: "Retry history" });
+      assert(await retryPage.isVisible(), "The error still offers a retry");
+      assert.equal(cursors.length, replace ? 2 : 1);
+      fail = false;
+      await retryPage.click();
+      await runs.getByText("Page 2", { exact: true }).waitFor();
+      assert(cursors[0] && cursors.every((cursor) => cursor === cursors[0]));
+    } finally {
+      held.resolve();
+      await runs.unrouteAll({ behavior: "wait" });
+      await runs.close();
+    }
   }
   await writeFile(`${output}/receipt.json`, JSON.stringify(receipts, null, 2));
   for (const receipt of receipts)
