@@ -445,3 +445,77 @@ test("a code opens only a finding the person may read", options, async (t) => {
   assert.equal(updated.note, "Seen on phones");
   assert.deepEqual(await store.get("finding", created.id), updated);
 });
+
+test(
+  "page numbers survive concurrent saves and deletions in each workspace",
+  options,
+  async (t) => {
+    const pool = await schema(t);
+    const files = (await readdir(migrations))
+      .filter((file) => file.endsWith(".sql"))
+      .sort();
+    for (const file of files.slice(0, 92))
+      await pool.query(await readFile(new URL(file, migrations), "utf8"));
+    const insert = async (owner: string, kind: string, createdAt = "2026") => {
+      const id = randomUUID();
+      await pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
+        [owner, kind, id, { createdAt }],
+      );
+      return id;
+    };
+    const later = await insert("one", "run", "2025");
+    const first = await insert("one", "run", "2024");
+    await migrate(pool);
+    const pages = async () =>
+      (
+        await pool.query(
+          "SELECT id,number FROM lux_page_numbers WHERE owner='one' AND kind='run' ORDER BY number",
+        )
+      ).rows;
+    assert.deepEqual(await pages(), [
+      { id: first, number: 1 },
+      { id: later, number: 2 },
+    ]);
+    await pool.query("DELETE FROM lux_records WHERE id=$1", [later]);
+    await Promise.all(Array.from({ length: 5 }, () => insert("one", "run")));
+    assert.deepEqual(
+      (await pages()).map((row) => row.number),
+      [1, 3, 4, 5, 6, 7],
+    );
+    await insert("two", "run");
+    await insert("one", "agent");
+    await insert("one", "project");
+    assert.equal(
+      (await pool.query("SELECT * FROM lux_page_numbers WHERE number=1"))
+        .rowCount,
+      4,
+    );
+    await pool.query(
+      "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES('one',1,'fixture',1,'unused')",
+    );
+    await pool.query(
+      "INSERT INTO lux_deployment_rules(id,owner,installation_id,repository_id,repository_name,agent_id) VALUES(gen_random_uuid(),'one',1,1,'a/b',gen_random_uuid())",
+    );
+    await pool.query(
+      "INSERT INTO lux_preview_checks(id,owner,rule_id,repository,deployment_id,sha,preview_origin) SELECT gen_random_uuid(),owner,id,'a/b',1,'a','https://example.org' FROM lux_deployment_rules",
+    );
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT number FROM lux_page_numbers WHERE kind='check'",
+        )
+      ).rows[0].number,
+      1,
+    );
+    await pool.query("DELETE FROM lux_deployment_rules");
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT number FROM lux_page_numbers WHERE kind='check'",
+        )
+      ).rowCount,
+      0,
+    );
+  },
+);
