@@ -98,11 +98,15 @@ try {
             if (!javaScriptEnabled) {
               // Next streams the response through an inline reveal script.
               // With all scripts disabled, verify server data rather than hydration.
-              assert(
-                (await response!.text()).includes(
-                  "No bugs found in the last run.",
-                ),
-              );
+              const html = await response!.text();
+              assert(html.includes(agent.name) && html.includes(run.createdAt));
+              await page
+                .getByRole("heading", { name: "Findings", exact: true })
+                .waitFor();
+              await page
+                .locator(".finding-list.pending .finding-list-row")
+                .first()
+                .waitFor();
               await page.screenshot({
                 path: `${output}/${width}-${colorScheme}-${locale}-server-feed.png`,
                 fullPage: true,
@@ -120,27 +124,34 @@ try {
               continue;
             }
             const row = page
-              .getByRole("row")
-              .filter({ hasText: "Date check agent" });
+              .locator(".agent-list-row")
+              .filter({ hasText: agent.name });
             await row.waitFor();
-            const local = javaScriptEnabled
-              ? await page.evaluate(
-                  (value) =>
-                    new Date(value).toLocaleString(undefined, {
-                      month: "short",
-                      day: "numeric",
-                      hour: "numeric",
-                      minute: "2-digit",
-                    }),
-                  run.createdAt,
-                )
-              : `${new Date(run.createdAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
-            await page.waitForFunction(
-              ({ id, text }) => {
-                const link = document.querySelector(`a[href="#agent/${id}"]`);
-                return link?.closest("tr")?.textContent?.includes(text);
-              },
-              { id: agent.id, text: local },
+            const local = await page.evaluate((value) => {
+              const when = new Date(value);
+              const today = new Date();
+              const day =
+                when.toDateString() === today.toDateString()
+                  ? "Today"
+                  : "Yesterday";
+              return (
+                day +
+                ", " +
+                when.toLocaleTimeString(undefined, {
+                  hour: "numeric",
+                  minute: "2-digit",
+                })
+              );
+            }, run.createdAt);
+            assert.equal(
+              await row.locator(".agent-list-detail").innerText(),
+              local,
+            );
+            assert.equal(
+              await row
+                .getByRole("link", { name: agent.name, exact: true })
+                .getAttribute("href"),
+              `#agent/${agent.id}`,
             );
             const name = `${width}-${colorScheme}-${locale}-${javaScriptEnabled ? "local" : "server"}`;
             await page.screenshot({
