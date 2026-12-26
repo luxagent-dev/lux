@@ -22,6 +22,7 @@ import { ensure, UserError } from "./domain.ts";
 import {
   cancelInvitationsTo,
   personAddresses,
+  verifiedAddress,
 } from "./administrator-access.ts";
 import {
   cancelInvitationsFrom,
@@ -29,6 +30,7 @@ import {
   INVITATION_ENDED,
   inviterAccountActive,
 } from "./invitation-access.ts";
+import { removeRecipientAddresses } from "./alert-recipients.ts";
 import type { Finding } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
@@ -365,6 +367,44 @@ export async function listFindingQueue(
   };
 }
 
+// Call this after lockWorkspace. Company workspaces check their members in the
+// transaction.
+async function requireQueueMember(store: PostgresStore, userId: string) {
+  if (
+    userId === "lux" ||
+    !isPersonOwner(store.owner) ||
+    userId === findingUserId(store.owner)
+  )
+    return;
+  const member = await store.query(
+    "SELECT 1 FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+    [store.owner, userId],
+  );
+  ensure(member.rowCount, "Finding not found.", 404);
+}
+
+// These make a change in the same transaction as the check of who makes it.
+export const asQueueMember = <T>(
+  store: PostgresStore,
+  userId: string,
+  change: () => Promise<T>,
+) =>
+  store.transaction(async () => {
+    await lockWorkspace(store);
+    await requireQueueMember(store, userId);
+    return change();
+  });
+export const asQueueAdmin = <T>(
+  store: PostgresStore,
+  userId: string,
+  change: () => Promise<T>,
+) =>
+  store.transaction(async () => {
+    await lockWorkspace(store);
+    await requireFindingTeamAdmin(store, userId);
+    return change();
+  });
+
 export async function updateFindingQueue(
   store: PostgresStore,
   id: string,
@@ -374,6 +414,7 @@ export async function updateFindingQueue(
   const input = findingQueueUpdateSchema.parse(raw);
   return store.transaction(async () => {
     await lockWorkspace(store);
+    await requireQueueMember(store, actor);
     const rawFinding = await store.get("finding", id);
     const { findings, runs } = await store.findingHistory(
       rawFinding.projectId,
@@ -861,13 +902,21 @@ export async function removeFindingTeamMember(
     409,
   );
   const addresses = await personAddresses(personOwner(userId));
+  const verified = await verifiedAddress(personOwner(userId));
   await store.transaction(async () => {
     await lockWorkspace(store);
+    if (actor !== userId && actor !== "lux")
+      await requireFindingTeamAdmin(store, actor);
     const result = await store.query(
-      "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2 RETURNING user_id",
+      "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2 RETURNING email",
       [store.owner, userId],
     );
     ensure(result.rowCount, "Team member not found.", 404);
+    // They verified the first address when they joined.
+    await removeRecipientAddresses(
+      store,
+      [result.rows[0].email, verified].filter(Boolean),
+    );
     await cancelInvitationsFrom(store, personOwner(userId), store.owner);
     await cancelInvitationsTo(
       store,
@@ -893,6 +942,32 @@ export async function removeFindingTeamMember(
     );
   });
   return { removed: true };
+}
+
+// Takes a person out of every queue they joined.
+export async function leaveFindingQueues(
+  store: PostgresStore,
+  userId: string,
+  actor: string,
+) {
+  const queues = await store.query(
+    "SELECT owner FROM lux_finding_team_members WHERE user_id=$1 ORDER BY owner",
+    [userId],
+  );
+  let failure: Error | undefined;
+  for (const { owner } of queues.rows)
+    try {
+      await removeFindingTeamMember(
+        new PostgresStore(owner, store.pool),
+        userId,
+        actor,
+      );
+    } catch (error) {
+      // Someone else removed them first.
+      if (!notFound(error)) failure ??= error as Error;
+    }
+  // The other queues are finished before a failure is reported.
+  if (failure) throw failure;
 }
 
 export async function cancelFindingTeamInvite(

@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { RunOutcome } from "../src/agent-status.ts";
 import type { Agent, Project } from "../src/domain.ts";
+import { replaceAddress } from "./address.ts";
 import { Button } from "./arc/button.tsx";
 import { EmptyState } from "./arc/empty-state.tsx";
 import { SearchField } from "./arc/field.tsx";
@@ -149,7 +150,7 @@ export function SearchPage({
       onSearchPage() &&
       window.location.pathname + window.location.hash !== address
     )
-      window.history.replaceState(window.history.state, "", address);
+      replaceAddress(address);
   }, [href]);
 
   const read = useCallback(
