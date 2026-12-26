@@ -312,12 +312,12 @@ try {
       if (last?.address !== address || last.page !== page || last.mark !== mark)
         shown.push({ address, page, mark });
     };
-    // Once the browser has drawn a page or placeholders, each frame has one of
-    // them in it. The frames before are the HTML arriving, whose placeholders
-    // come last; the test holds the server to see that they are there.
+    // Count every painted frame, including one where the whole shell disappears.
     const frames: string[] = [];
     Object.assign(window, { frames, drawn: false });
     let waiting = false;
+    let firstFrame: number | undefined;
+    let signingIn = false;
     let list = "";
     const opaque = (element: Element | null): boolean =>
       !element ||
@@ -327,32 +327,41 @@ try {
       requestAnimationFrame(frame);
       // A colour can still change after the last change to the page.
       look();
-      // A route error can replace the whole dashboard with a Reload button.
-      if (!document.querySelector(".lux-workspace, button")) return;
+      if (!document.body || location.protocol === "about:") return;
+      if (location.pathname === "/sign-in") {
+        signingIn = true;
+        return;
+      }
+      firstFrame ??= performance.now();
       const drawn = [
         ...document.querySelectorAll(
-          'body :is(h1, h2, p, a, button, input, .placeholder-dot, [class*="placeholder"] > span)',
+          'button, .app-main :is(h1, h2, p, a, input, .placeholder-dot, [class*="placeholder"] > span)',
         ),
       ].some((element) => {
+        // A route error replaces the entire dashboard with a Reload button.
         if (
-          !element.closest(".lux-workspace") &&
-          !(
-            element.matches("button") &&
-            element.textContent?.trim() === "Reload"
-          )
+          !element.closest(".app-main") &&
+          element.textContent?.trim() !== "Reload"
         )
           return false;
-        // Everything but the navigation around the page.
+        if (element.closest(".lux-sidebar, .mobile-topbar, .mobile-menu-bar"))
+          return false;
         if (
-          element.closest(
-            ".lux-sidebar, .mobile-topbar, .mobile-menu-shell, .mobile-menu-bar",
-          )
+          !element.matches(
+            "input, [class*=placeholder], [class*=placeholder] > span",
+          ) &&
+          !element.textContent?.trim()
         )
           return false;
-        const { width, height } = element.getBoundingClientRect();
+        const { width, height, top, bottom, left, right } =
+          element.getBoundingClientRect();
         return (
           width &&
           height &&
+          bottom > 0 &&
+          top < innerHeight &&
+          right > 0 &&
+          left < innerWidth &&
           element.checkVisibility({ visibilityProperty: true }) &&
           opaque(element)
         );
@@ -393,7 +402,13 @@ try {
         frames.push(list + " rows blinked");
       const page = window as unknown as Shown;
       page.drawn ||= drawn;
-      if (!drawn && page.drawn) frames.push("empty");
+      // A fresh document may still be waiting for its first 150ms fade.
+      // Once sign-in gives way to the dashboard its title is there immediately.
+      if (
+        !drawn &&
+        (page.drawn || signingIn || performance.now() - firstFrame > 500)
+      )
+        frames.push("empty");
       const announced = document.querySelector<HTMLElement>(
         '.starting :is(.lux-sidebar, .mobile-menu-bar) [aria-current="page"]',
       );
@@ -557,7 +572,7 @@ try {
     const waitsWithPlaceholders = (page: Page, what: string) =>
       page
         .waitForFunction(() => (window as unknown as Shown).drawn, undefined, {
-          timeout: 10_000,
+          timeout: 1000,
         })
         .catch(() => {
           wrong.push(`${what} at ${width}: empty while the server is slow`);
@@ -575,6 +590,94 @@ try {
         held.release();
       }
     };
+    // Hold the first document open. The message must work before hydration,
+    // even when the page named in the address differs from the server view.
+    {
+      const { context, page, signIn } = await enter();
+      await signIn();
+      await slowly(async () => {
+        await page.goto(origin + "/#agents", { waitUntil: "commit" });
+        await page.locator(".lux-workspace").waitFor();
+        assert(await page.locator(".slow-notice").first().isHidden());
+        await page
+          .getByText("This is taking longer than usual.", { exact: true })
+          .waitFor({ timeout: 10000 });
+        const insets = await page
+          .locator(".startup-notice")
+          .evaluate((notice) => {
+            const box = notice.getBoundingClientRect();
+            const message = notice
+              .querySelector("span")!
+              .getBoundingClientRect();
+            const reload = notice.querySelector("a")!.getBoundingClientRect();
+            return [message.left - box.left, box.right - reload.right] as const;
+          });
+        assert.equal(insets[0], insets[1], `Notice spacing at ${width}`);
+        // React can intercept clicks while it waits for this document.
+        await Promise.all([
+          page.waitForRequest((request) => request.isNavigationRequest()),
+          page
+            .getByRole("link", { name: "Reload", exact: true })
+            .click({ noWaitAfter: true }),
+        ]);
+      });
+      await started(page);
+      await page
+        .getByRole("heading", { name: "Agents", exact: true })
+        .waitFor();
+      assert.equal(new URL(page.url()).hash, "#agents");
+      await page.locator(".slow-notice").waitFor({ state: "hidden" });
+      await context.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
+
+    // A fast sign-in can replace the frame before its first animation starts.
+    // Freeze only that frame at its initial opacity, then hold the real queue.
+    {
+      const { context, page, signIn } = await enter();
+      await page.goto(origin + "/sign-in");
+      await page.waitForFunction(() => "next" in window);
+      await signIn();
+      await page.addStyleTag({
+        content: `
+        :root { --waited: 0 !important }
+        main[aria-busy] .pending { opacity: 0 !important }
+      `,
+      });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await context.route("**/api/findings/search", async (route) => {
+        await held;
+        await route.continue();
+      });
+      try {
+        await slowly(async () => {
+          await page.evaluate(() =>
+            (window as unknown as NextWindow).next.router.push("/"),
+          );
+          await page
+            .locator("main[aria-busy] .pending")
+            .first()
+            .waitFor({ state: "attached" });
+        }, 0);
+        await page.locator(".lux-workspace:not(.starting)").waitFor();
+        const rows = page.locator(
+          "main:not([aria-busy]) .finding-list.pending",
+        );
+        await rows.waitFor({ state: "attached" });
+        assert.equal(
+          await rows.evaluate((el) => getComputedStyle(el).animationDelay),
+          "0.15s",
+          "The first rows should still wait before appearing",
+        );
+      } finally {
+        release();
+        await context.unrouteAll({ behavior: "ignoreErrors" });
+        await context.close();
+      }
+    }
     for (const place of places) {
       const { context, page, signIn } = await enter();
       await page.goto(`${origin}/sign-in`);
@@ -589,6 +692,7 @@ try {
           width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar",
         );
         await bar.waitFor();
+        await waitsWithPlaceholders(page, "after sign-in");
         // Its panel would be empty.
         if (width === 390)
           assert(
@@ -810,6 +914,38 @@ try {
         `data:image/png;base64,${picture.toString("base64")}`,
       );
     }
+    // The external scripts are all blocked. Recovery must still be possible.
+    const reload = page.getByRole("link", { name: "Reload", exact: true });
+    await reload.waitFor({ timeout: 10000 });
+    await context.unroute("**/_next/static/**/*.js*");
+    const activate = (control: typeof reload) =>
+      colorScheme === "light" ? control.click() : control.press("Enter");
+    await Promise.all([
+      page.waitForEvent("domcontentloaded"),
+      activate(reload),
+    ]);
+    await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).hash, "#agents");
+
+    // A server error must also be recoverable without any page scripts.
+    await context.route("**/_next/static/**/*.js*", (route) => route.abort());
+    await context.addCookies([
+      { name: "lux_workspace", value: "missing", url: origin },
+    ]);
+    await page.reload();
+    await settled(page);
+    await page
+      .locator(".load-failure")
+      .getByText("Workspace not found.", { exact: true })
+      .waitFor();
+    assert(await page.locator(".starting-page").isHidden());
+    await context.clearCookies({ name: "lux_workspace" });
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    await Promise.all([page.waitForEvent("domcontentloaded"), activate(retry)]);
+    await settled(page);
+    assert.equal(new URL(page.url()).hash, "#agents");
+    assert.equal(await page.locator(".load-failure").count(), 0);
+    assert(await page.locator(".starting-page").isVisible());
     const all = Object.values(strengths);
     assert(
       Math.min(...all) > 50 && Math.max(...all) - Math.min(...all) <= 8,

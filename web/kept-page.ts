@@ -46,4 +46,13 @@ mark();
 // A link can be followed before any other code has started.
 addEventListener("hashchange", mark);
 addEventListener("popstate", mark);
+// Keep the hash when retrying before the dashboard can handle a click.
+addEventListener("click", event => {
+  if (event.defaultPrevented || event.button !== 0 || event.ctrlKey ||
+      event.metaKey || event.shiftKey || event.altKey) return;
+  if (!(event.target instanceof Element && event.target.closest("[data-startup-reload]"))) return;
+  event.preventDefault();
+  event.stopPropagation();
+  location.reload();
+}, true);
 })();`;
