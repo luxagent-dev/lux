@@ -4,7 +4,8 @@
 // wrong amount or skips Stripe, the return from Stripe shows no result,
 // switching to your own key keeps sending credits, an OpenAI agent is offered
 // credits, the key dialog asks for a separate alias or drops accented
-// letters from it, a window opens with a big or outlined close button, and the
+// letters from it, a window opens with a big or outlined close button, a long
+// title pushes that button out, a window has uneven space or text, and the
 // dialogs break at phone width or in either color scheme.
 // Real app and dialogs; hosted account, billing and run responses are
 // intercepted, so no provider, Stripe or run work starts.
@@ -125,6 +126,66 @@ async function closeButton(page: Page, id: string, width: number) {
   assert.equal(focused.outline, "solid");
   assert.equal(focused.help, true);
   assert.deepEqual(focused.box, opened.box, "The button moved.");
+  // A long address in a title breaks, and leaves the button where it was.
+  const long = await page.evaluate((id) => {
+    const frame = document.getElementById(id)!;
+    const title = frame.querySelector("h2")!;
+    const text = title.textContent;
+    title.textContent = `Remove ${"averylongname".repeat(5)}@example.test?`;
+    const { left, right } = frame
+      .querySelector(".dialog-close")!
+      .getBoundingClientRect();
+    const fits =
+      title.scrollWidth <= title.clientWidth &&
+      frame.scrollWidth <= frame.clientWidth &&
+      title.getBoundingClientRect().right <= left;
+    title.textContent = text;
+    return { left, right, fits };
+  }, id);
+  assert.ok(long.fits, "A long title runs out of the window.");
+  assert.equal(long.left, opened.box[0], "A long title moved the button.");
+}
+
+// The window's padding is the only space above and below what it shows, help
+// has one size, and field labels one weight.
+async function evenText(page: Page, id: string) {
+  const { above, below, help, labels, notices } = await page.evaluate((id) => {
+    const body = document.querySelector(`#${id} .dialog-body`)!;
+    const shown = [...body.children].filter(
+      (item) => item.getBoundingClientRect().height > 0,
+    );
+    const inside = body.getBoundingClientRect();
+    const style = getComputedStyle(body);
+    const styles = (selector: string) =>
+      [...body.querySelectorAll(selector)].map((item) =>
+        getComputedStyle(item),
+      );
+    return {
+      above:
+        shown[0]!.getBoundingClientRect().top -
+        inside.top +
+        body.scrollTop -
+        parseFloat(style.paddingTop),
+      below:
+        inside.top +
+        body.scrollHeight -
+        body.scrollTop -
+        shown.at(-1)!.getBoundingClientRect().bottom -
+        parseFloat(style.paddingBottom),
+      help: styles(".hint, .leading-snug.text-kumo-subtle").map(
+        (text) => `${text.fontSize} ${text.color}`,
+      ),
+      labels: styles("label").map((label) => label.fontWeight),
+      notices: styles("p.leading-snug").map((text) => text.marginBottom),
+    };
+  }, id);
+  assert.ok(Math.abs(above) < 1, `${id}: ${above}px more above`);
+  assert.ok(Math.abs(below) < 1, `${id}: ${below}px more below`);
+  assert.ok(help.length > 0 && labels.length > 0);
+  assert.equal(new Set(help).size, 1, `${id}: ${help.join(", ")}`);
+  assert.ok(help[0]!.startsWith("12px "), help[0]);
+  assert.deepEqual([...new Set(labels)], ["500"], id);
+  assert.ok(notices.every((margin) => margin === "0px"));
 }
 
 try {
@@ -285,6 +346,7 @@ try {
       path: "preflight",
       body: { paymentMethod: "prepaid" },
     });
+    await evenText(page, "preflight-dialog");
     await audit(page, "short", width, theme);
 
     // Buy credits through Stripe checkout and come back.
@@ -302,6 +364,7 @@ try {
       { amountCents: 2500 },
     );
     await closeButton(page, "billing-dialog", width);
+    await evenText(page, "billing-dialog");
     await audit(page, "paid", width, theme);
     await billing.getByRole("button", { name: "Close" }).first().click();
 
