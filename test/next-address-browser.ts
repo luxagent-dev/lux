@@ -196,10 +196,20 @@ try {
       await page.unroute("**/_next/static/**/*.js*");
 
       if (width === 1440) {
-        const entry = await page.evaluate(() => history.length);
+        const currentEntry = () =>
+          page.evaluate(
+            () =>
+              (
+                window as Window & {
+                  navigation: { currentEntry: { key: string } };
+                }
+              ).navigation.currentEntry.key,
+          );
+        const entry = await currentEntry();
+        assert.ok(entry);
         await press.click();
         await stays("pressing the open project again");
-        assert.equal(await page.evaluate(() => history.length), entry, at);
+        assert.equal(await currentEntry(), entry, at);
       }
       // One pressed just before Next writes the address it started with.
       await page.goto("about:blank");

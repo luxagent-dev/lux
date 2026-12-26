@@ -1,3 +1,4 @@
+import { validTimeZone } from "./time-zone.ts";
 import * as z from "zod";
 
 const calendarDate = z
@@ -21,15 +22,7 @@ export const findingDateFields = {
     .string()
     .max(100)
     .default("UTC")
-    .refine((value) => {
-      if (/^[+-]/.test(value)) return false;
-      try {
-        new Intl.DateTimeFormat("en-US", { timeZone: value });
-        return true;
-      } catch {
-        return false;
-      }
-    }, "Choose a valid time zone."),
+    .refine(validTimeZone, "Choose a valid time zone."),
 };
 export type FindingDates = {
   createdPeriod: "all" | "today" | "last7" | "last30" | "custom";

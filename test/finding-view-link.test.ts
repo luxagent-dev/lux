@@ -34,7 +34,12 @@ test("choosing the open project repairs a broken time zone", async (t) => {
     Reflect.deleteProperty(globalThis, "location");
   });
   assert.equal(openFindingsRoute(project), url.hash.slice(1));
-  url.hash += "&timeZone=Invalid/City";
+  const initial = url.hash;
+  for (const zone of ["Asia/Tokyo", "America/Chicago"]) {
+    url.hash = initial + "&timeZone=" + encodeURIComponent(zone);
+    assert.equal(openFindingsRoute(project), url.hash.slice(1));
+  }
+  url.hash = initial + "&timeZone=Invalid/City";
   assert.throws(() => findingViewLocation(url.hash));
   const repaired = findingViewLocation("#" + openFindingsRoute(project));
   assert.equal(repaired?.query.projectId, project.id);

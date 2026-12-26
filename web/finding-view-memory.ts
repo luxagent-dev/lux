@@ -1,3 +1,4 @@
+import { validTimeZone } from "../src/time-zone.ts";
 // What the findings list last showed in this tab: its filters (as the list's
 // own address), its page and its scroll position. An open finding has its own
 // address, so a reload or a return from it reads the list from here. Leaving
@@ -216,12 +217,9 @@ export function openFindingsRoute(
     const query = new URLSearchParams(location.hash.split("?")[1]);
     if (!query.has("workspaceOwner") || query.get("workspaceOwner") === owner) {
       query.delete("workspaceOwner");
-      // Only the browser's default is interchangeable with an omitted zone.
-      if (
-        query.get("timeZone") ===
-        Intl.DateTimeFormat().resolvedOptions().timeZone
-      )
-        query.delete("timeZone");
+      // With no date filter a valid zone never changes the list.
+      const zone = query.get("timeZone");
+      if (zone && validTimeZone(zone)) query.delete("timeZone");
       if (
         query.toString() ===
         new URLSearchParams(projectHref(project.id).split("?")[1]).toString()
