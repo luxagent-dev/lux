@@ -45,7 +45,7 @@ File names below are in `app/homepage` unless they have a path.
 | Labels, ages, counts, icons at rest  | `#858585` | `text-[#858585]` |
 | Text on cream                        | `#141414` | `text-[#141414]` |
 
-**C4.** Color must carry its standard meaning, and must not decorate:
+**C4.** Color must carry its standard meaning, and must not decorate. In the Findings inbox only, the red danger token also marks Invalid with an X (D3a): a finding was determined not to be valid. Duplicate remains neutral.
 
 | Meaning                                  | Value     | Token     |
 | ---------------------------------------- | --------- | --------- |
@@ -157,7 +157,7 @@ Monospace is only for code and commands.
 | Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px     |
 | Steps of a replay      | The step list in `replay-player.tsx`            | The failing step is red                                               |
 | Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                        |
-| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Open is a ring, in progress a half ring, fixed a green check          |
+| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Outside the Findings inbox (D3a): open is a ring, in progress a half ring, fixed a green check |
 | Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                         |
 
 **P2.** A view must have at most one cream button.
@@ -200,7 +200,7 @@ Monospace is only for code and commands.
 
 - **Severity:** a 12px square, 2×2 cells (5px each with a 2px gap at the reference). Fill bottom-left for low, both bottom cells for medium, those plus top-left for high, and all four for critical. Empty cells remain visibly muted, filled cells neutral, and the readable severity word always follows. Severity is not workflow progress.
 - **Workflow:** align a single mark in the trailing column. Triage: neutral inbox/tray. Planned: neutral calendar. In progress: gold wrench, static (a person is working). Checking fix: gold verification spinner only while a fix check is pending. Fixed: green check. Invalid: red X. Duplicate: neutral chain link, never overlapping copy squares. Icons are semantic and subtle; use the shared dashboard icon set and avoid inventing new symbols for custom workflows. Custom states must retain their actual names and use the workflow category's neutral or completed/canceled fallback instead of inferring meaning from the name. Respect reduced motion by rendering the spinner static.
-- **Labels:** the status mark must expose its exact workflow name on hover and keyboard focus, and to screen readers. A tooltip contains the name only, not a duplicate dot, glyph, explanatory badge, or colored background. On touch, make the text available without hover. Never change row selection or the status merely for reading a label. Preserve unread marks and existing keyboard and bulk-selection behavior.
+- **Labels:** the status mark must expose its exact workflow name on hover and keyboard focus, and to screen readers. The inbox workflow mark is independently keyboard-focusable; a focus on the mark reveals only its label, without opening or selecting the finding. A tooltip contains the name only, not a duplicate dot, glyph, explanatory badge, or colored background. On touch, make the text available without hover. Never change row selection or the status merely for reading a label. Preserve unread marks and existing keyboard and bulk-selection behavior.
 - **Reference review:** compare the resulting pane to the approved geometry, then verify light/dark themes, narrow widths, long titles, status customizations, accessibility and reduced-motion behavior before considering the design shipped. Do not retrofit this inbox-only workflow mark or severity grid into unrelated surfaces without a separate review.
 
 **D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. Projects are a group that folds. The main content must sit in a rounded panel on a darker frame (`--console-backdrop`). Phones have no frame, and a tab bar instead of the sidebar.
@@ -214,7 +214,7 @@ Monospace is only for code and commands.
 | Do                                                                           | Don't                                                                                           |
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `text-danger` on "Charged twice", because it failed (`bento.tsx`)            | Color 86 squares blue and gold and explain them in a legend (`app/report-eye.tsx`)              |
-| List findings by title, with severity and page under it (`console-demo.tsx`) | Make people hover over a shape to learn what it is (`app/report-eye.tsx`)                       |
+| List findings by title, with severity and page under it (`console-demo.tsx`) | Make people hover over a shape to learn what it is (`app/report-eye.tsx`); the accessible workflow marks in D3a are the inbox-only exception |
 | Use `Section` and `SectionHeading` on a new page (`replay.tsx`)              | Start a CSS module with its own colors (`app/evidence.module.css`, `app/site-frame.module.css`) |
 | `text-[max(0.875rem,12px)]` for a small label (`replay-player.tsx`)          | `text-[0.875rem]` alone, which is 11.4px on a small laptop                                      |
 | One title edge, with a column for the unread dot (`finding-list.tsx`)        | Push an unread title over to make room for its dot                                              |
