@@ -37,6 +37,38 @@ try {
       task: "Buy a product and check the total.",
     }),
   );
+  // An open drawer owns Tab in both directions. Escape returns focus to
+  // the page control that opened it, and a closed drawer stays out of Tab.
+  for (const width of [390, 820]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 900 },
+      hasTouch: true,
+      reducedMotion: "reduce",
+    });
+    await page.goto(`${app.origin}/#agents`);
+    await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+    const opener = page.locator(".mobile-topbar .workspace-switcher");
+    await opener.focus();
+    await page.keyboard.press("[");
+    const drawer = page.locator('.lux-sidebar[data-mobile="true"]');
+    const first = drawer.locator(".workspace-switcher");
+    const last = drawer.getByRole("link", { name: "Shop", exact: true });
+    await drawer.locator(".workspace-switcher:focus").waitFor();
+    await last.focus();
+    await page.keyboard.press("Tab");
+    assert(await first.evaluate((button) => button === document.activeElement));
+    await page.keyboard.press("Shift+Tab");
+    assert(await last.evaluate((link) => link === document.activeElement));
+    await page.keyboard.press("Escape");
+    await page.locator(".mobile-topbar .workspace-switcher:focus").waitFor();
+    await page.keyboard.press("[");
+    await drawer.locator(".workspace-switcher:focus").waitFor();
+    await page.keyboard.press("[");
+    await page.locator(".mobile-topbar .workspace-switcher:focus").waitFor();
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await drawer.locator(":focus").count(), 0);
+    await page.close();
+  }
   const names = ["Findings", "Agents", "Reviews", "Runs", "Settings"];
   const fills = async (page: Page, width: number, expected: string[]) => {
     const { bar, buttons } = await page
