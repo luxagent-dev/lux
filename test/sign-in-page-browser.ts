@@ -758,11 +758,6 @@ try {
         `data:image/png;base64,${picture.toString("base64")}`,
       );
     }
-    const all = Object.values(strengths);
-    assert(
-      Math.min(...all) > 50 && Math.max(...all) - Math.min(...all) <= 8,
-      `Rows while the page starts, ${colorScheme}: ${JSON.stringify(strengths)}`,
-    );
     // The external scripts are all blocked. Recovery must still be possible.
     await page
       .getByRole("link", { name: "Reload", exact: true })
@@ -770,13 +765,18 @@ try {
     await context.addCookies([
       { name: "lux_workspace", value: "missing", url: origin },
     ]);
-    await page.goto(origin + "/#agents");
+    await page.reload();
     await settled(page);
     await page
       .locator(".load-failure")
       .getByText("Workspace not found.", { exact: true })
       .waitFor();
     assert(await page.locator(".starting-page").isHidden());
+    const all = Object.values(strengths);
+    assert(
+      Math.min(...all) > 50 && Math.max(...all) - Math.min(...all) <= 8,
+      `Rows while the page starts, ${colorScheme}: ${JSON.stringify(strengths)}`,
+    );
     await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
     console.log(`ok   the menu while the page starts, ${colorScheme}`);
