@@ -281,18 +281,43 @@ try {
         await page.locator("#reviews-nav").click();
         await page.waitForURL("**/reviews");
         await list.waitFor({ state: "detached" });
-        const loadsAgain = await page.evaluate(
-          () => !!history.state && !history.state.__NA,
-        );
         await page.goBack();
         await row.waitFor();
-        // Next loads a page again on the way to it when it was opened from an
-        // address Next hadn't written. That load would stop the next one.
-        await Promise.all([
-          loadsAgain ? page.waitForEvent("load") : undefined,
-          page.goForward(),
-        ]);
-        await page.waitForURL("**/reviews");
+        // Next marks a page it opened a moment after the address changes. On
+        // the way to a page without that mark it loads the page again, and a
+        // load still running would stop the next one. So see which it was.
+        await page.evaluate(() => {
+          Object.assign(window, { left: true });
+          sessionStorage.removeItem("forward");
+          window.addEventListener(
+            "popstate",
+            ({ state }) =>
+              sessionStorage.setItem(
+                "forward",
+                state && !state.__NA ? "loads" : "stays",
+              ),
+            { capture: true, once: true },
+          );
+        });
+        await page.goForward();
+        await page.waitForFunction(() => {
+          const forward = sessionStorage.getItem("forward");
+          return (
+            forward === "stays" ||
+            (forward === "loads" &&
+              !("left" in window) &&
+              document.readyState === "complete")
+          );
+        });
+        await page
+          .getByRole("heading", { name: "Reviews", level: 1, exact: true })
+          .waitFor();
+        await list.waitFor({ state: "detached" });
+        assert.equal(
+          page.url(),
+          `${origin}/reviews`,
+          `${at}: Forward to a page Next renders`,
+        );
 
         // Pages Next renders itself, and Back to the list with its filters.
         await page.goto(`${origin}/#findings?severity=high&snooze=all`);

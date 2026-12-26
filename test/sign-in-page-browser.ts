@@ -367,6 +367,8 @@ try {
       )
       // What it shows instead is reported below.
       .catch(() => undefined);
+    // The menu names the open page once the page's code has started.
+    await page.locator(".lux-workspace:not(.starting)").waitFor();
     // For whatever would still take its place.
     await page.waitForTimeout(500);
     const shown = await page.evaluate(() => (window as unknown as Shown).shown);
@@ -436,12 +438,12 @@ try {
       page.setDefaultTimeout(30_000);
       page.on("console", (message) => {
         if (/React error|hydrat/i.test(message.text()))
-          errors.push(message.text());
+          errors.push(`${page.url()}: ${message.text()}`);
       });
       page.on("pageerror", (error) => {
         // The test keeps Clerk's own code away.
         if (!/failed_to_load_clerk_js/.test(error.message))
-          errors.push(error.message);
+          errors.push(`${page.url()}: ${error.message}`);
       });
       const signIn = () =>
         context.addCookies(
@@ -564,7 +566,10 @@ try {
       await context.close();
     }
 
-    // Code that never arrives leaves placeholders, a page or a message.
+    assert.deepEqual(errors, [], `${width}: page errors`);
+
+    // Code that never arrives leaves placeholders, a page or a message. Only
+    // the pages without it have errors, and those aren't collected.
     {
       const { context, page, signIn } = await enter();
       await signIn();
@@ -599,7 +604,6 @@ try {
         }
       };
       await Promise.all([next(), next(), next(), next()]);
-      errors.length = 0;
       await context.close();
       console.log(`ok   ${width}: ${code.size} files of code, each blocked`);
     }
