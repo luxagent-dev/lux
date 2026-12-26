@@ -278,12 +278,12 @@ try {
   {
     const { context, page } = await app.page(owner, "", 1440, "dark");
     const pages: number[] = [];
-    let fail = true;
+    let failedPage = 3;
     await page.route("**/api/findings/search", (route) => {
       const body = route.request().postDataJSON();
       if (body.search === "invoice") {
         pages.push(body.page);
-        if (body.page === 3 && fail)
+        if (body.page === failedPage)
           return route.fulfill({
             status: 503,
             json: { error: "Temporarily unavailable." },
@@ -302,11 +302,33 @@ try {
     const retry = page.getByRole("button", { name: "Try again" });
     await retry.waitFor();
     assert.equal(await page.locator("[data-search-row]").count(), 50);
-    fail = false;
+    failedPage = 0;
     await retry.click();
     await retry.waitFor({ state: "detached" });
     assert.deepEqual(pages, [1, 2, 3, 3]);
     await rows(page, 51);
+
+    // Back needs the third page even if the second one failed first.
+    const last = page.locator("[data-search-row]").last();
+    const target = await last.getAttribute("href");
+    assert(target);
+    await last.click();
+    await page.waitForURL((url) => url.hash === target);
+    await field(page).waitFor({ state: "detached" });
+    pages.length = 0;
+    failedPage = 2;
+    await page.goBack();
+    await retry.waitFor();
+    await rows(page, 25);
+    failedPage = 0;
+    await retry.click();
+    await retry.waitFor({ state: "detached" });
+    assert.deepEqual(pages, [1, 2, 2, 3]);
+    await rows(page, 51);
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute("href")),
+      target,
+    );
     await context.close();
   }
   // A second tab changes the shared workspace cookie or signs in as someone

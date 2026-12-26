@@ -227,20 +227,11 @@ export function SearchPage({
     [request, owner],
   );
 
-  useEffect(() => {
-    const turn = ++latest.current;
-    if (restore.current?.href !== href) restore.current = undefined;
-    setAdding(false);
-    if (!query) {
-      // The next words start from a blank page, not from older results.
-      setResults(undefined);
-      return;
-    }
-    const initial = async (kind: Kind) => {
-      let found = await read(kind, asked, type === "all" ? FEW : MANY);
-      if (kind !== type || restore.current?.kind !== kind) return found;
-      const { pages } = restore.current;
-      for (let n = 1; n < pages && found.next && turn === latest.current; n++) {
+  // A retry on Back resumes at the failed page and continues to the saved row.
+  const readMore = useCallback(
+    async (kind: Kind, before: Found, count: number, turn: number) => {
+      let found = before;
+      for (let n = 0; n < count && found.next && turn === latest.current; n++) {
         try {
           found = appendPage(found, await read(kind, asked, MANY, found.next));
         } catch (cause) {
@@ -251,6 +242,23 @@ export function SearchPage({
         }
       }
       return found;
+    },
+    [asked, read],
+  );
+
+  useEffect(() => {
+    const turn = ++latest.current;
+    if (restore.current?.href !== href) restore.current = undefined;
+    setAdding(false);
+    if (!query) {
+      // The next words start from a blank page, not from older results.
+      setResults(undefined);
+      return;
+    }
+    const initial = async (kind: Kind) => {
+      const found = await read(kind, asked, type === "all" ? FEW : MANY);
+      if (kind !== type || restore.current?.kind !== kind) return found;
+      return readMore(kind, found, restore.current.pages - 1, turn);
     };
     const timer = window.setTimeout(() => {
       const kinds = type === "all" ? KINDS : [type];
@@ -276,7 +284,7 @@ export function SearchPage({
       latest.current++;
       window.clearTimeout(timer);
     };
-  }, [asked, href, query, type, attempt, read, delay]);
+  }, [asked, href, query, type, attempt, read, readMore, delay]);
 
   const links = () => [
     ...(page.current?.querySelectorAll<HTMLElement>("[data-search-row]") ?? []),
@@ -352,16 +360,11 @@ export function SearchPage({
     if (!before?.next || adding) return;
     const turn = latest.current;
     setAdding(true);
-    let after: Found;
-    try {
-      const more = await read(kind, asked, MANY, before.next);
-      after = appendPage(before, more);
-    } catch (cause) {
-      after = {
-        ...before,
-        error: cause instanceof Error ? cause.message : "Cannot reach Lux.",
-      };
-    }
+    const count =
+      restore.current?.kind === kind
+        ? restore.current.pages - Math.ceil(before.rows.length / MANY)
+        : 1;
+    const after = await readMore(kind, before, count, turn);
     if (turn !== latest.current) return;
     setAdding(false);
     setResults(
