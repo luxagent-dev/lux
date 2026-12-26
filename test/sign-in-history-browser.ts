@@ -135,6 +135,150 @@ try {
   const hosted = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   try {
     const clerk = clerkBuildFixture();
+    // Hold Clerk's navigation until the dashboard has handled a rejected
+    // workspace read. A deliberate logout must win in either order.
+    const redirected: string[] = [];
+    for (const width of [1440, 390]) {
+      for (const timing of ["before", "during", "expired"]) {
+        const context = await browser.newContext({
+          viewport: { width, height: 844 },
+          reducedMotion: "reduce",
+        });
+        try {
+          const { origin } = hosted;
+          await context.addCookies([
+            {
+              name: "__client_uat",
+              value: String(Math.floor(Date.now() / 1000)),
+              url: origin,
+            },
+            {
+              name: "__session",
+              value: hosted.token(`user_token_email_${randomUUID()}`),
+              url: origin,
+            },
+          ]);
+          await context.addInitScript(() => {
+            if (location.pathname !== "/") return;
+            const resources = {
+              client: {
+                signIn: {},
+                signUp: {},
+                sessions: [],
+                activeSessions: [],
+              },
+              session: null,
+              user: null,
+              organization: null,
+            };
+            Object.assign(window, {
+              Clerk: {
+                ...resources,
+                version: "6.0.0",
+                loaded: true,
+                status: "ready",
+                addListener(listener: (value: typeof resources) => void) {
+                  listener(resources);
+                  return () => {};
+                },
+                on() {},
+                off() {},
+                async signOut() {
+                  if (!(await fetch("/hold-logout")).ok)
+                    throw new Error("Failed");
+                  location.assign("/");
+                },
+              },
+            });
+          });
+          await context.route(`${clerk.issuer}/**`, (route) =>
+            route.fulfill({
+              contentType: "text/javascript",
+              headers: { "access-control-allow-origin": "*" },
+              body: "",
+            }),
+          );
+          const page = await context.newPage();
+          page.setDefaultTimeout(10_000);
+          await page.goto(origin + "/#findings");
+          await onFindings(page);
+          const menu = page.locator(".workspace-switcher:visible:enabled");
+          await menu.waitFor();
+          await page.waitForLoadState("networkidle");
+          const logout = async () => {
+            await menu.click();
+            await page.getByRole("menuitem", { name: "Log out" }).click();
+          };
+          // Returning to a visible tab starts a background read.
+          const refresh = () =>
+            page.evaluate(() => {
+              document.dispatchEvent(new Event("visibilitychange"));
+            });
+          const hold = async (pattern: string) => {
+            let release!: (status: number) => void;
+            const response = new Promise<number>((resolve) => {
+              release = resolve;
+            });
+            await page.route(
+              pattern,
+              async (route) => {
+                await route.fulfill({ status: await response, json: {} });
+              },
+              { times: 1 },
+            );
+            return { started: page.waitForRequest(pattern), release };
+          };
+          const read = await hold("**/api/state*");
+          if (timing === "before" || timing === "expired") {
+            await refresh();
+            await read.started;
+          }
+          const held =
+            timing === "expired" ? null : await hold("**/hold-logout");
+          if (held) {
+            await logout();
+            await held.started;
+          }
+          await context.clearCookies();
+          if (timing === "during") await refresh();
+          await read.started;
+          read.release(401);
+          if (timing === "expired") {
+            await page
+              .getByText("Your session ended", { exact: true })
+              .waitFor();
+            assert.equal(
+              new URL(page.url()).searchParams.get("redirect_url"),
+              "/#findings",
+            );
+            continue;
+          }
+          // Give the 401 a full second to start a competing navigation.
+          if (
+            await page
+              .waitForURL(/reason=session-ended/, { timeout: 1000 })
+              .then(
+                () => true,
+                () => false,
+              )
+          ) {
+            held!.release(200);
+            redirected.push(`${width} read started ${timing} logout`);
+            continue;
+          }
+          held!.release(200);
+          await page.waitForURL(origin + "/");
+          await page
+            .getByRole("link", { name: "Sign in", exact: true })
+            .first()
+            .waitFor();
+        } finally {
+          await context.close();
+        }
+      }
+    }
+    assert.deepEqual(redirected, []);
+
     for (const width of [1440, 390])
       for (const destination of ["/", "/#findings", undefined]) {
         const user = `user_token_email_${randomUUID()}`;
