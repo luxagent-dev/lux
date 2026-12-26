@@ -39,7 +39,7 @@ jobs:
   # it alone, and never the token. Nothing here installs a package of the app.
   settings:
     needs: admit
-    if: "!startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')"
+    if: "vars.LUX_APP_BUILD_RUNNER != 'lux-mini-build-arm64'"
     environment: Production
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
@@ -128,12 +128,12 @@ jobs:
   prepare:
     needs: admit
     # Only the Mac mini reads the production secrets in this job.
-    environment: ${{ startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-') && 'Production' || '' }}
+    environment: ${{ vars.LUX_APP_BUILD_RUNNER == 'lux-mini-build-arm64' && 'Production' || '' }}
     # Built without emulation; the build pins and checks x86_64 functions. To
     # build on the Mac mini, set LUX_APP_BUILD_RUNNER to lux-mini-build-arm64.
     # That runner has its own account, apart from pull request code and the queue
     # key. It saves the build itself, so nothing has to cross encrypted.
-    runs-on: ${{ vars.LUX_APP_BUILD_RUNNER || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ vars.LUX_APP_BUILD_RUNNER == 'lux-mini-build-arm64' && 'lux-mini-build-arm64' || 'ubuntu-24.04-arm' }}
     outputs:
       receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
       machine: ${{ runner.environment }}
@@ -261,6 +261,7 @@ jobs:
           path: |
             vercel-build.tgz
             vercel-build.json
+          if-no-files-found: error
           retention-days: 3
       - run: bun scripts/ci-partitions.mjs receipt prepare 1
         if: always()
@@ -346,6 +347,8 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           LUX_SEALED_SHA256: ${{ needs.prepare.outputs.sealed-sha256 }}
+      - name: Check the build against this checkout and run
+        run: node scripts/ci-vercel-build.mjs verify-handover
       - uses: ./.github/actions/store
         with:
           name: queue-deployable-${{ inputs.candidate }}
@@ -354,6 +357,9 @@ jobs:
             vercel-build.json
           if-no-files-found: error
           retention-days: 3
+      - name: Remove the unpacked files from the runner
+        if: always()
+        run: rm -f vercel-build.tgz vercel-build.json sealed-build.bin
   # Runs after a failure or a cancellation too. Only one release runs at a time,
   # so this also removes files that a force-cancelled run left behind.
   remove-sealed:
@@ -369,15 +375,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           list() { gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=queue-sealed-&ref=$GITHUB_REF&per_page=100" --jq '.actions_caches[].id'; }
-          # GitHub can list a file for a moment after it is gone.
-          for _ in 1 2 3 4 5; do
-            left="$(list)"
-            [ -n "$left" ] || exit 0
-            for id in $left; do
-              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || true
-            done
-            sleep 3
+          files="$(list)"
+          for id in $files; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
           done
+          # The list can take a moment to reflect a successful deletion.
+          [ -z "$files" ] || sleep 3
           left="$(list)"
           [ -z "$left" ]
   # Ten minutes stops a runaway job without cutting a slow run short. Unit tests
@@ -505,7 +508,7 @@ jobs:
       # On the Mac mini this is needed only when the app was built on GitHub.
       - &wait-app
         name: Wait until the app is built
-        if: runner.environment == 'github-hosted' || !startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')
+        if: runner.environment == 'github-hosted' || vars.LUX_APP_BUILD_RUNNER != 'lux-mini-build-arm64'
         env:
           KEY: queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
@@ -533,7 +536,7 @@ jobs:
           JS
       - &copy-app
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: runner.environment == 'github-hosted' || !startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')
+        if: runner.environment == 'github-hosted' || vars.LUX_APP_BUILD_RUNNER != 'lux-mini-build-arm64'
         with:
           path: |
             next-build.tgz
@@ -542,7 +545,7 @@ jobs:
           fail-on-cache-miss: true
       - &store-app
         uses: ./.github/actions/store
-        if: runner.environment == 'github-hosted' || !startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')
+        if: runner.environment == 'github-hosted' || vars.LUX_APP_BUILD_RUNNER != 'lux-mini-build-arm64'
         with:
           name: queue-app-${{ inputs.candidate }}
           path: |
@@ -801,9 +804,9 @@ jobs:
           JS
       - run: bun scripts/ci-partitions.mjs verify
       - name: Require the deployable build and the removal of its encrypted copy
-        if: always() && needs.prepare.outputs.machine != 'self-hosted' && (needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')
+        if: always() && needs.prepare.outputs.machine != 'self-hosted' && (needs.settings.result != 'success' || needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')
         run: |
-          echo 'See the deployable and remove-sealed jobs.' >&2
+          echo 'See the settings, deployable and remove-sealed jobs.' >&2
           exit 1
       # Recorded like a failed test, so the release asks for a fix, not a retry.
       - name: Require the self-hosted server check

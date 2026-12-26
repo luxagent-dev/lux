@@ -202,22 +202,14 @@ async function waitFor(key, producer) {
     );
   const deadline = Date.now() + 240000;
   for (;;) {
-    let state;
-    try {
-      state = api(
-        `runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100`,
-      ).jobs.find((/** @type {any} */ job) => job.name === producer);
-      // Look for the file after the job's state, so a finished job has saved it.
-      const { actions_caches: caches } = api(
-        `caches?key=${key}&ref=${encodeURIComponent(GITHUB_REF || "")}`,
-      );
-      if (caches.some((/** @type {any} */ cache) => cache.key === key)) return;
-    } catch (error) {
-      state = undefined;
-      console.log(
-        `::warning::Could not read this run from GitHub. Trying again: ${error instanceof Error ? error.message : error}`,
-      );
-    }
+    const state = api(
+      `runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100`,
+    ).jobs.find((/** @type {any} */ job) => job.name === producer);
+    // Look for the file after the job's state, so a finished job has saved it.
+    const { actions_caches: caches } = api(
+      `caches?key=${key}&ref=${encodeURIComponent(GITHUB_REF || "")}`,
+    );
+    if (caches.some((/** @type {any} */ cache) => cache.key === key)) return;
     assert(
       state?.status !== "completed",
       `The ${producer} job ended without its file.`,

@@ -361,7 +361,7 @@ async function createApplication() {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assertBuildRef();
   assert.equal(identity.sha, process.env.CANDIDATE);
-  run("git", ["diff", "--exit-code", "HEAD"]);
+  run("git", ["diff", "--quiet", "HEAD"]);
   // An earlier step saved the settings. Only that step needs the Vercel token.
   if (process.env.LUX_EXPECTED_PUBLIC_CONFIGURATION) {
     assert.equal(
@@ -385,7 +385,7 @@ async function createApplication() {
       LUX_DEPLOYMENT_ID: identity.sha.slice(0, 32),
     },
   });
-  run("git", ["diff", "--exit-code", "HEAD"]);
+  run("git", ["diff", "--quiet", "HEAD"]);
   const { environment, clerkPublishableKey } = await readPublicConfiguration();
   const browserAssets = process.env.LUX_CI_SHARED_BROWSER_BUILD === "true";
   if (browserAssets)
@@ -409,7 +409,7 @@ async function createDeployable() {
   const { projectId, orgId } = await json(".vercel/project.json");
   assert(projectId && orgId, "Production build settings are required.");
   assert.equal(identity.sha, process.env.CANDIDATE);
-  run("git", ["diff", "--exit-code", "HEAD"]);
+  run("git", ["diff", "--quiet", "HEAD"]);
   const { environment, clerkPublishableKey } = await readPublicConfiguration();
   // The deployable must come from the build that the browser tests receive.
   const application = await reuseProductionBuild();
@@ -445,22 +445,28 @@ export async function removeToken(directory, token) {
     settings,
     (await readFile(settings, "utf8")).replace(/^VERCEL_TOKEN=.*(\n|$)/gm, ""),
   );
+  assert(
+    !Object.hasOwn(parseEnv(await readFile(settings, "utf8")), "VERCEL_TOKEN"),
+    "The downloaded settings still define VERCEL_TOKEN.",
+  );
   for (const entry of await readdir(directory, {
     recursive: true,
     withFileTypes: true,
-  }))
+  })) {
+    assert(!entry.isSymbolicLink(), "Settings must not contain links.");
     if (entry.isFile())
       assert(
         !(await readFile(join(entry.parentPath, entry.name))).includes(token),
         `${entry.name} holds the Vercel token after the settings download.`,
       );
+  }
 }
 async function configure() {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assertBuildRef();
   assert.equal(productionBuildIdentity().sha, process.env.CANDIDATE);
   run("vercel", ["pull", "--yes", "--environment=production"], {
-    stdio: "inherit",
+    stdio: "ignore",
   });
   await removeToken(".vercel", process.env.VERCEL_TOKEN);
   const publicSha = publicEnvironmentHash(
@@ -480,9 +486,17 @@ if (
   } else if (process.argv[2] === "create-application")
     await createApplication();
   else if (process.argv[2] === "create-deployable") await createDeployable();
-  else if (process.argv[2] === "configure") await configure();
+  else if (process.argv[2] === "verify-handover") {
+    const identity = productionBuildIdentity();
+    assert.equal(identity.sha, process.env.CANDIDATE);
+    await validateProductionBuild(
+      await json("vercel-build.json"),
+      identity,
+      "vercel-build.tgz",
+    );
+  } else if (process.argv[2] === "configure") await configure();
   else
     throw Error(
-      "Choose configure, create, create-application, or create-deployable.",
+      "Choose configure, create, create-application, create-deployable, or verify-handover.",
     );
 }
