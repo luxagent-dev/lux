@@ -63,8 +63,8 @@ const authCopy: ComponentProps<typeof AuthProvider>["localization"] = {
   },
 };
 
-// Someone making an account needs the policies and a way to get help. The
-// public pages keep the full list in public-links.tsx.
+// Someone making an account needs the policies and a way to get help, not the
+// whole footer of the public pages.
 const informationLinks = (["privacy", "terms", "support"] as const).map(
   (path) => ({ label: publicPages[path], href: `/${path}` }),
 );

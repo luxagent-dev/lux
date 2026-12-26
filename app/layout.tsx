@@ -15,7 +15,8 @@ export const metadata = {
 export default function Layout({ children }: { children: ReactNode }) {
   return (
     // themeScript sets data-mode from the system color scheme before hydration.
-    <html lang="en" suppressHydrationWarning>
+    // Public pages scroll smoothly to their parts, but not from page to page.
+    <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>

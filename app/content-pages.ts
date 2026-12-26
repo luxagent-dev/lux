@@ -3,8 +3,7 @@
 // plus ".md". The pages are built from these files, so a file that a page can't
 // read stops the build.
 export const contentPages = {
-  bugs: "Bugs Lux found",
-  accuracy: "How often Lux is right",
+  results: "Bugs Lux found, and how often it was right",
   "guides/test-mcp-server": "Test an MCP server",
   "guides/preview-deployments": "Test preview deployments",
   "guides/claude-code-and-codex": "Use Lux in Claude Code and Codex",

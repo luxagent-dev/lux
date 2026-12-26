@@ -155,12 +155,12 @@ try {
         [path],
         label,
       );
-    // The navigation moves to the pricing section; the footer opens the page.
+    // The navigation and the footer both move to the pricing section.
     assert.deepEqual(
       await page
         .getByRole("link", { name: "Pricing", exact: true })
         .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
-      ["#pricing", "/pricing"],
+      ["#pricing", "#pricing"],
     );
     const links = await page
       .locator("a")
@@ -264,10 +264,10 @@ try {
   }
 
   {
-    // Other pages must look the same whether or not the homepage exists.
+    // The public and account pages share the homepage's look. Nothing else may.
     const context = await browser.newContext(desktop);
     const page = await context.newPage();
-    for (const path of ["/pricing", "/terms", "/demo"]) {
+    for (const path of ["/demo"]) {
       const response = await page.goto(app.origin + path);
       assert.doesNotMatch(
         (await response!.text()).replace(/<body[\s\S]*/, ""),

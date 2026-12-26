@@ -4,6 +4,10 @@ import { PhotoScene } from "./photo-scene.tsx";
 import { grain, southStack } from "./south-stack.ts";
 import { Container, LogoMark } from "./ui.tsx";
 
+/** Links that lead to the homepage, or to signing in, say nothing to someone who is signed in. */
+const forVisitors = ({ href }: { href: string }) =>
+  href.startsWith("#") || href === "/" || href === "/sign-in";
+
 /** The words sit over the dark upper part of the photograph, which opens up below them. */
 export function Footer() {
   return (
@@ -13,12 +17,15 @@ export function Footer() {
         <div data-scene-text>
           <div className="grid gap-11 lg:grid-cols-[1fr_auto] lg:gap-16">
             <div>
-              <a href="#top" className="inline-flex items-center gap-3">
+              <ActionLink
+                to={{ href: "#top" }}
+                className="inline-flex items-center gap-3"
+              >
                 <LogoMark size={38} />
                 <span className="serif wordmark -mt-1 text-[1.75rem] leading-7 text-[#e6e6e4]">
                   {site.brand}
                 </span>
-              </a>
+              </ActionLink>
               <p className="mt-[1.125rem] max-w-[19.375rem] text-[1.125rem] font-medium leading-[1.625rem] text-[#a6a6a4]">
                 {footer.text}
               </p>
@@ -29,14 +36,17 @@ export function Footer() {
                   key={title}
                   aria-label={title}
                   // The guides have the longest names, so on a phone they get a row.
-                  className={title === "Guides" ? "max-sm:col-span-2" : ""}
+                  className={`${title === "Guides" ? "max-sm:col-span-2" : ""} ${links.every(forVisitors) ? "for-visitors" : ""}`}
                 >
                   <h3 className="text-[1rem] font-medium leading-6 text-[#a0a09e]">
                     {title}
                   </h3>
                   <ul className="mt-1">
                     {links.map((l) => (
-                      <li key={l.label}>
+                      <li
+                        key={l.label}
+                        className={forVisitors(l) ? "for-visitors" : ""}
+                      >
                         <ActionLink
                           to={l}
                           className="inline-block whitespace-nowrap text-[1.125rem] font-medium leading-10 text-[#dededc] transition-colors hover:text-white active:text-white/70 lg:leading-9"

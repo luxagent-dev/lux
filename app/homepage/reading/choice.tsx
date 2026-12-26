@@ -1,8 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { FilterTabs } from "../web/filter-tabs";
-import styles from "./evidence.module.css";
+import { Segmented } from "../segmented.tsx";
 
 // Shows one of several versions of the same instructions.
 export function Choice({
@@ -14,10 +13,9 @@ export function Choice({
 }) {
   const [chosen, setChosen] = useState(options[0]!.title);
   return (
-    <div className={styles.choice}>
-      <FilterTabs
+    <div className="mt-5">
+      <Segmented
         label={label}
-        variant="pills"
         value={chosen}
         options={options.map(({ title }) => [title, title] as const)}
         onChange={setChosen}

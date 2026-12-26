@@ -101,7 +101,7 @@ Monospace is only for code and commands.
 
 ## Layout
 
-**L1.** A public page must sit in `.landing` with `Nav` and `Footer`. Its parts must use `Section`, `Container` and `SectionHeading` from [ui.tsx](app/homepage/ui.tsx). Put its components in `app/homepage`: `landing.css` only builds classes used there.
+**L1.** A public page must be in `app/(public)`, whose layout adds the shared `Nav` and `Footer`. Its parts must use `Section`, `Container` and `SectionHeading` from [ui.tsx](app/homepage/ui.tsx). Put its components in `app/homepage`: `landing.css` only builds classes used there.
 
 **L2.** Content must be at most `78rem` wide, with `1.25rem` side padding on phones and `1.5rem` from 640px. Running text must stop at `44rem`.
 
@@ -112,6 +112,37 @@ Monospace is only for code and commands.
 **L5.** Breakpoints are 640 (`sm`), 768 (`md`) and 1024px (`lg`). Below 1024px, lists and details must stack or become separate screens, as in `console-demo.tsx`. No page may scroll sideways at any width from 320px.
 
 **L6.** Titles must keep one left edge in every state. A marker, such as an unread dot, must have its own fixed column, even when it is empty. Copy the finding rows in `console-demo.tsx`.
+
+## Reading pages
+
+For guides, docs, policies, and any other page people read. Values marked **new** have no example on the homepage, so the owner should judge them by eye.
+
+**R1.** Use `ReadingPage` in [reading-page.tsx](app/homepage/reading/reading-page.tsx), or `GuidePage` for a guide. The shared [layout](<app/(public)/layout.tsx>) adds the header and footer. You must not render them in a page.
+
+**R2.** Text must use `Prose` in [prose.tsx](app/homepage/reading/prose.tsx):
+
+| Part                 | Value                                                             | From                                |
+| -------------------- | ----------------------------------------------------------------- | ----------------------------------- |
+| Page title           | The sizes of a section heading                                    | `SectionHeading`                    |
+| Text under the title | The sizes of text under a section heading, at most `38rem` wide   | `SectionHeading`                    |
+| `h2`                 | `serif`, 1.875rem / 1.12, with 3.5 then 4rem above                | `bento.tsx`                         |
+| `h3`                 | 1.125rem / 1.5rem, weight 650, with 2.5rem above                  | `demos.tsx`                         |
+| Body                 | 1.125rem / 1.75rem, `#c4c4c2`. Weight 400 is **new** at this size | `how-it-works.tsx`                  |
+| Width of a line      | At most `40rem`, about 75 characters                              | `SectionHeading`                    |
+| Space between blocks | 1rem. **New**                                                     |                                     |
+| Lists                | Discs or numbers in `#858585`, 0.5rem apart                       | Steps in `console-finding.tsx`      |
+| Links                | Medium, `#ededeb`, always underlined                              | `Jump`                              |
+| Code in a sentence   | Monospace, 0.95em. The tint behind it, white at 7%, is **new**    | `Command` in `console-settings.tsx` |
+
+**R3.** Code must use `CodeBlock`: a `bg-card` box with a `0.625rem` corner, and a Copy button for commands and prompts. Long lines must scroll inside the box, and wrap below 640px. Mark a wrong or right line with `DIFF_LOOK`.
+
+**R4.** Tables must use [table.tsx](app/homepage/reading/table.tsx): one card, a line between rows, numbers on the right. A table that doesn't fit a phone must scroll inside its card. The homepage has no table, so the card's row spacing is **new**.
+
+**R5.** Pictures must fill the column, with a `0.625rem` corner and a 1px edge. If a picture needs a caption, put it in a bar above, as `Shot` does in `console-finding.tsx`.
+
+**R6.** Pages that belong together must list each other: beside the text from 1024px, and after it below that. The current page is bright. Guides must list Docs first. This list is **new**, in the footer's type.
+
+**R7.** Links between public pages must use `PublicLink` or `ActionLink` from [action-link.tsx](app/homepage/action-link.tsx), so the header stays in place and nothing reloads.
 
 ## Surfaces
 
@@ -141,14 +172,16 @@ Monospace is only for code and commands.
 | Button on a page       | `PillButton` in `ui.tsx`                        | `3.75rem` high. Cream for the main action, dark for the other                     |
 | Button in the console  | `Button` in `console-parts.tsx`                 | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream                         |
 | Icon button            | `Filter` in `console-filter.tsx`                | Needs `aria-label` and `data-tip`                                                 |
-| Text link on a page    | The link in `how-it-works.tsx`                  | Bright text and an arrow                                                          |
+| Text link on a page    | `TextLink` in `action-link.tsx`                 | Bright text and an arrow                                                          |
 | Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                                 |
-| Choose one of a few    | The segmented controls in `replay-player.tsx`   | Radix `ToggleGroup` with `.glide`                                                 |
+| Choose one of a few    | `Segmented` in `segmented.tsx`                  | The chosen one slides into place                                                  |
 | Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                                   |
 | List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard, the list is full width and a finding opens as its own page (D3) |
 | Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                                  |
 | Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                                   |
 | Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px                 |
+| Pictures of a bug      | `BugReplay` in `results/bug-replay.tsx`         | Plays each step, then the fix. The failing step is red                            |
+| Long list that opens   | `ReportList` in `results/report-list.tsx`       | Titles first. A row opens in place                                                |
 | Steps of a replay      | The step list in `replay-player.tsx`            | The failing step is red                                                           |
 | Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                                    |
 | Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Open is a ring, in progress a half ring, fixed a green check                      |
@@ -196,13 +229,13 @@ These are **provisional** until #1419 merges:
 
 ## Do and don't
 
-| Do                                                                           | Don't                                                                                           |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `text-danger` on "Charged twice", because it failed (`bento.tsx`)            | Color 86 squares blue and gold and explain them in a legend (`app/report-eye.tsx`)              |
-| List findings by title, with severity and page under it (`console-demo.tsx`) | Make people hover over a shape to learn what it is (`app/report-eye.tsx`)                       |
-| Use `Section` and `SectionHeading` on a new page (`replay.tsx`)              | Start a CSS module with its own colors (`app/evidence.module.css`, `app/site-frame.module.css`) |
-| `text-[max(0.875rem,12px)]` for a small label (`replay-player.tsx`)          | `text-[0.875rem]` alone, which is 11.4px on a small laptop                                      |
-| One title edge, with the status ring in its own column (`console-demo.tsx`)  | Put a dot in front of an unread title and push the text over                                    |
+| Do                                                                           | Don't                                                        |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `text-danger` on "Charged twice", because it failed (`bento.tsx`)            | Color 86 squares blue and gold and explain them in a legend  |
+| List findings by title, with severity and page under it (`console-demo.tsx`) | Make people hover over a shape to learn what it is           |
+| Use `Section` and `SectionHeading` on a new page (`replay.tsx`)              | Start a CSS module with its own colors                       |
+| `text-[max(0.875rem,12px)]` for a small label (`replay-player.tsx`)          | `text-[0.875rem]` alone, which is 11.4px on a small laptop   |
+| One title edge, with the status ring in its own column (`console-demo.tsx`)  | Put a dot in front of an unread title and push the text over |
 
 ## Where today's code differs
 
@@ -213,7 +246,6 @@ Don't copy these. Fix them when you next work on the file.
 - The second half of the replay heading is `#6e6e6e`. That passes for large text only, so keep it to `SectionHeading`.
 - `replay-player.tsx` has one 0.875rem corner, a shadow under the page it shows, and a Before and After control that is 2rem high on phones.
 - The focus outline on the cards in `bento.tsx` is cream. Every other one is blue.
-- Guides, pricing, privacy, terms, support, `/bugs` and `/accuracy` still use the older style in `app/site-frame.module.css`.
 
 ## Checklist
 
