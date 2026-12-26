@@ -268,6 +268,31 @@ try {
       );
       assert.deepEqual(searches, [2, 1]);
 
+      // Reading one of two checked findings elsewhere leaves only the other
+      // available to bulk actions, even when the page number stays the same.
+      const check = (number: number) =>
+        page.getByLabel("Select Finding " + number, { exact: true });
+      await check(4).check();
+      await check(5).check();
+      await bulk.getByText("2 selected", { exact: true }).waitFor();
+      await bulk.getByRole("button", { name: "Priority" }).click();
+      const priority = page.getByRole("dialog", { name: "Set priority" });
+      await priority.waitFor();
+      const other = await context.newPage();
+      await other.goto(origin + "/#finding/" + ids[3]);
+      await sidebarCount(other, FINDINGS_PAGE - 1);
+      assert.ok(await readBy(ids[3]!, user));
+      await other.close();
+      await comeBack(page);
+      await priority.waitFor({ state: "detached" });
+      await row(page, ids[3]!).waitFor({ state: "detached" });
+      await bulk.getByText("1 selected", { exact: true }).waitFor();
+      assert.ok(await check(5).isChecked());
+      await f.pool.query(
+        "UPDATE lux_records SET data=data-'readBy' WHERE id=$1",
+        [ids[3]],
+      );
+
       // An open finding stays on its page even though reading it dropped it
       // from the search results. Returning to the tab must not move the list.
       await reopenLast(1440);
@@ -287,6 +312,18 @@ try {
       await row(page, last).waitFor();
       assert.equal(await page.locator(".finding-list-row").count(), 1);
 
+      const previous = page.getByRole("button", { name: "Previous page" });
+      const range = page.locator('[data-slot="pagination-info"]');
+      await page.keyboard.press("Escape");
+      await row(page, last).waitFor();
+      assert.equal(await range.innerText(), "");
+      await previous.click();
+      await row(page, ids[0]!).waitFor();
+      await reopenLast(1440);
+      await row(page, last).getByRole("link").click();
+      await heading(page, "Finding " + (FINDINGS_PAGE + 1)).waitFor();
+      await sidebarCount(page, FINDINGS_PAGE);
+
       // Keep the detail request pending through the first search. The list
       // must not keep requesting pages one and two while it waits.
       const resume = await hold(page, "**/api/findings/" + last + "/queue");
@@ -297,6 +334,8 @@ try {
         await reloaded;
         await page.waitForTimeout(500);
         assert.deepEqual(searches, [2], "One search while detail is pending");
+        assert.ok(await previous.isEnabled());
+        assert.equal(await range.innerText(), "");
       } finally {
         resume();
       }

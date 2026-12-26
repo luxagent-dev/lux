@@ -852,6 +852,19 @@ export function FindingInbox({
     ids: items.map(({ id }) => id),
     total: (queue?.total ?? 0) + items.length - (queue?.items.length ?? 0),
   };
+  // A refresh can remove a checked row without changing the page. Drop it
+  // before another bulk action can use the old selection or an open draft.
+  const visible = selected.filter((id) => shown.current.ids.includes(id));
+  if (visible.length !== selected.length) setSelected(visible);
+  if (
+    !busy &&
+    panel &&
+    "ids" in panel &&
+    panel.kind !== "manage" &&
+    panel.ids.some((id) => !shown.current.ids.includes(id))
+  )
+    setPanel(null);
+
   // The keys work from anywhere on the page, not only from a focused row.
   useEffect(() => {
     const step = (event: globalThis.KeyboardEvent) => {
@@ -1507,11 +1520,15 @@ export function FindingInbox({
             )}
           </div>
         ) : null}
-        {queue && queue.total > queue.pageSize ? (
+        {queue && (page > 1 || queue.total > queue.pageSize) ? (
           <Pagination
             page={page}
             perPage={queue.pageSize}
-            totalCount={queue.total}
+            // A read row kept on this page no longer counts toward the
+            // unread range. Keep Previous available without inventing a total.
+            {...(queue.total > (page - 1) * queue.pageSize
+              ? { totalCount: queue.total }
+              : { hasNextPage: false })}
             setPage={(v) => {
               setPage(v);
               setSelected([]);
