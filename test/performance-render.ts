@@ -145,6 +145,8 @@ try {
     await page
       .getByRole("heading", { name: finding.title, exact: true })
       .waitFor();
+    // The heading is known before the report arrives.
+    await page.locator("[data-finding-title]").waitFor();
     assert(await page.getByText(finding.impact!, { exact: true }).isVisible());
     assert(
       await page.getByText(finding.suggestedFix!, { exact: true }).isVisible(),
