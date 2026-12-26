@@ -207,7 +207,12 @@ async function downloads(source: string, rows: Record<string, string>[]) {
       assert.doesNotMatch(value!, /^[=+@\t-]/);
   }
   assert.match(json.method, /did not measure the bugs it missed/);
+  const limit =
+    "They could see later fixes, but had to judge from the replay alone.";
+  assert.ok(json.method.includes(limit));
+  assert.ok(source.includes(limit));
   const html = await read("/results");
+  assert.ok(html.includes(limit));
   const data = JSON.parse(/ld\+json">(.*?)<\/script>/.exec(html)![1]!);
   for (const type of ["Article", "Dataset"]) {
     const entry = data["@graph"].find(

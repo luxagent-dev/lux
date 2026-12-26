@@ -291,7 +291,7 @@ Edit boxes now follow the zoom. [Pull request 3](https://github.com/gholtzap/sta
 
 ## How often Lux was right
 
-In December 2026, Lux reported 86 bugs in seven apps. All seven belong to the person who makes Lux. AI checkers replayed every report on the version Lux tested.
+In December 2026, Lux reported 86 bugs in seven apps. All seven belong to the person who makes Lux.
 
 - **69 real.** The bug happened, and it misleads someone, blocks them, or loses their work.
 - **17 arguable.** It happened, but a sensible maintainer could say the app is meant to work that way.
@@ -391,6 +391,8 @@ In December 2026, Lux reported 86 bugs in seven apps. All seven belong to the pe
 | Batch Test panel's 'Current Diagram' alphabet and counts go stale when the diagram is edited with the panel open                                                                | State diagram tool  | Low      | Real     | With Batch Test open, after relabelling an edge to x and adding q3, the panel still said 'Alphabet: {a, b}' and '3 states, 6 transitions'.                                                                                                                                                | The panel is headed 'Current Diagram' but describes the earlier diagram.                                                                                                                                              |                                                                                                                                                                                                                                                                                                                |                                        |
 
 ## How we checked
+
+AI checkers replayed every report on the version Lux tested. They could see later fixes, but had to judge from the replay alone.
 
 We wrote the rules down before the first replay. The checkers then followed each report's steps in a real browser, and saved a script and a screenshot for each one.
 
