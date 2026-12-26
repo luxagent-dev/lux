@@ -19,7 +19,8 @@ export function WorkspaceRename({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
+  const load = useCallback(() => {
+    setError("");
     void request<WorkspaceDetails>("/api/workspace")
       .then((workspace) => {
         setSaved(workspace.name);
@@ -27,6 +28,7 @@ export function WorkspaceRename({
       })
       .catch((cause) => setError(cause.message));
   }, [request]);
+  useEffect(load, [load]);
   return (
     <form
       className="workspace-rename"
@@ -46,6 +48,11 @@ export function WorkspaceRename({
       }}
     >
       {error ? <Banner variant="error">{error}</Banner> : null}
+      {error && !saved && (
+        <Button type="button" variant="secondary" onClick={load}>
+          Try again
+        </Button>
+      )}
       <div className="field-row">
         <Input
           label="Workspace name"
