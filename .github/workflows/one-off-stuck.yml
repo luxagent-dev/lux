@@ -1,0 +1,45 @@
+name: Repeat four tests
+on:
+  push:
+    branches: [ci/bench-stuck-dev]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [final]
+        part: [0, 1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    services:
+      db:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: x, POSTGRES_DB: lux_test_stuck }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env:
+      LUX_TEST_DATABASE_URL: postgres://postgres:x@127.0.0.1:5432/lux_test_stuck
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          if [ ${{ matrix.v }} = after ]; then git apply scripts/bench-design.patch; fi
+          if [ ${{ matrix.v }} = dev ]; then
+            cp test/bench-writes-browser.ts /tmp/b.ts
+            git fetch -q --depth=1 origin 5155a0fcad337748d24b65ba17dff9a9e1c610db
+            git checkout -qf 5155a0fcad337748d24b65ba17dff9a9e1c610db
+            cp /tmp/b.ts test/bench-writes-browser.ts
+          fi
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with: { mode: browser }
+      - run: DATABASE_URL="$LUX_TEST_DATABASE_URL" node scripts/migrate.ts > /dev/null
+      - run: bun run build > build.log 2>&1 || { tail -30 build.log; exit 1; }
+      - run: bun scripts/build-web.mjs
+      - run: |
+          PART=${{ matrix.part }} timeout 400 node test/bench-writes-browser.ts > out.log 2>&1 || true
+          grep '^WRITES' out.log | sed 's/^/RESULT ${{ matrix.v }} /'
+          grep -q 'WRITES DONE' out.log || grep -vE '^\{"_time"' out.log | tail -30 | sed 's/^/LOG /'
