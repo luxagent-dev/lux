@@ -86,6 +86,64 @@ const backTo = async (page: Page, path: string) => {
   assert.fail(`Back never reached ${path}, but ${page.url()}`);
 };
 
+// Deliver Back as the filtered list arrives, before its effects have run.
+// That earlier render must not count the restored filters as a human edit.
+async function backDuringListUpdate(page: Page) {
+  await page.addInitScript(() => {
+    window.addEventListener(
+      "hashchange",
+      function holdBack(event) {
+        if (
+          location.hash !== "#findings" ||
+          !event.oldURL.includes("severity=high")
+        )
+          return;
+        window.removeEventListener("hashchange", holdBack, true);
+        event.stopImmediatePropagation();
+        const inbox = document.querySelector(".finding-inbox")!;
+        const set = inbox.setAttribute;
+        inbox.setAttribute = (name, value) => {
+          set.call(inbox, name, value);
+          if (name !== "data-inbox-ready") return;
+          inbox.setAttribute = set;
+          window.dispatchEvent(new HashChangeEvent("hashchange", event));
+        };
+      },
+      { capture: true },
+    );
+  });
+  await page.reload();
+  await heading(page, "Runs").waitFor();
+  const path = "**/api/findings/search";
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(path, async (route) => {
+    if (route.request().postDataJSON().severity === "high") await held;
+    await route.continue();
+  });
+  try {
+    const filtered = page.waitForRequest(
+      (request) =>
+        request.url().endsWith("/api/findings/search") &&
+        request.postDataJSON().severity === "high",
+    );
+    await stepBack(page);
+    await filtered;
+    const restored = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/findings/search") &&
+        !response.request().postDataJSON().severity,
+    );
+    await stepBack(page);
+    release();
+    await restored;
+    assert.equal(new URL(page.url()).hash, "#findings");
+  } finally {
+    release();
+    await page.unroute(path);
+  }
+}
+
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
@@ -370,13 +428,23 @@ try {
           continue;
         }
         await lookAround(page);
-        await page.reload();
-        await heading(page, "Runs").waitFor();
-
+        if (width === 1440) await backDuringListUpdate(page);
+        else {
+          await page.reload();
+          await heading(page, "Runs").waitFor();
+        }
         await backTo(page, "/sign-in");
         await heading(page, "Sign in to Lux").waitFor();
         await page.goForward();
         await onFindings(page);
+        if (width === 1440) {
+          await page.locator(".finding-inbox[data-inbox-ready]").waitFor();
+          await page.getByRole("button", { name: /^Filter and view/ }).click();
+          await page
+            .getByRole("menuitemcheckbox", { name: "Unread only" })
+            .click();
+          await page.waitForURL(/unreadOnly=true/);
+        }
         await lookAround(page);
         await context.close();
         console.log(`ok   Clerk ${width}`);
