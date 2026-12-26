@@ -848,6 +848,21 @@ html[data-smooth]:has(.landing) {
     outline-offset: -1px;
   }
 
+  /* Leave room between the icon and arrow for the address when enlarged
+     text makes the viewport narrower than 20rem. */
+  .account-method {
+    padding-inline: min(1rem, 16px);
+
+    @media (width < 20rem) {
+      padding-inline: 0.25rem;
+
+      &,
+      > span {
+        gap: 0.25rem;
+      }
+    }
+  }
+
   /* Clerk sets a one-line height inline and stacks feedback with absolute
      positioning. Share one grid cell so a second line pushes the button down. */
   .cl-formField div:has(> .cl-formFieldErrorText) {

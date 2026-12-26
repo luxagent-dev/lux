@@ -56,6 +56,11 @@ export const look = {
   shortBar: "block h-2 w-16 rounded-[0.25rem] bg-[#262626]",
 };
 
+// Both the provider and the email-code buttons can take several lines.
+const methodButton = `${look.quiet} account-method h-auto`;
+const methodLabel =
+  "whitespace-normal wrap-anywhere text-[length:inherit] font-medium leading-[inherit] text-inherit";
+
 /** Clerk's parts by name. `.landing` puts these above Clerk's own styles. */
 export const clerkLook = {
   rootBox: "w-full",
@@ -63,15 +68,14 @@ export const clerkLook = {
     "block w-full max-w-none overflow-visible rounded-none border-0 bg-transparent shadow-none",
   card: "relative flex flex-col gap-0 overflow-visible rounded-none border-0 bg-transparent p-0 text-left shadow-none [&:has(.cl-alert)_.cl-main]:mt-0 [&_#clerk-captcha]:relative [&_#clerk-captcha]:top-3",
   header: "block text-left",
-  headerTitle: `block text-left ${look.title}`,
+  headerTitle: `block wrap-anywhere text-left ${look.title}`,
   headerSubtitle: `block text-left ${look.subtitle} empty:hidden`,
   main: "mt-16 flex flex-col gap-6",
   alert: `m-0 rounded-none border-0 bg-transparent px-0 shadow-none ${look.message}`,
   alertText: `text-left ${small} text-danger`,
   socialButtons: "flex flex-col gap-3",
-  socialButtonsBlockButton: `${look.quiet} h-auto px-[min(1rem,16px)]! shadow-none`,
-  socialButtonsBlockButtonText:
-    "whitespace-normal wrap-anywhere text-[length:inherit] font-medium leading-[inherit] text-inherit",
+  socialButtonsBlockButton: `${methodButton} shadow-none`,
+  socialButtonsBlockButtonText: methodLabel,
   dividerRow: divider,
   dividerLine: "hidden",
   dividerText: `${small} text-[#858585]`,
@@ -105,9 +109,8 @@ export const clerkLook = {
   otpCodeFieldInput:
     "size-12 max-h-none rounded-[0.5rem] border border-white/[0.1] bg-white/[0.04] font-ui text-[1.0625rem] text-ink lg:size-11 shadow-none! data-[feedback=error]:border-danger data-[focus-within=true]:outline-2 data-[focus-within=true]:outline-accent data-[focus-within=true]:-outline-offset-1",
   formResendCodeLink: `min-h-0 w-auto justify-start self-start p-0 ${small} text-[#a4a4a2] hover:text-white disabled:text-[#858585] disabled:opacity-100!`,
-  alternativeMethodsBlockButton: `${look.quiet} shadow-none! before:hidden after:hidden`,
-  alternativeMethodsBlockButtonText:
-    "text-[length:inherit] font-medium leading-6 text-inherit",
+  alternativeMethodsBlockButton: `${methodButton} shadow-none! before:hidden after:hidden`,
+  alternativeMethodsBlockButtonText: methodLabel,
   buttonArrowIcon: "hidden",
   footer: "m-0 block bg-none bg-transparent p-0 text-left",
   footerAction: `m-0 flex justify-start gap-1 p-0 ${look.footer}`,

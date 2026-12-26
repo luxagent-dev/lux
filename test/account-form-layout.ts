@@ -26,8 +26,8 @@ export async function checkAccountForms(browser: Browser, origin: string) {
       assert.equal(await page.locator(".pending:visible").count(), 0);
     }
 
-    // Stand in for Clerk's long provider label and its absolutely positioned
-    // feedback inside a fixed-height slot. Use the actual account stylesheet.
+    // Use Clerk's long labels and its fixed-height feedback slot with the
+    // actual account stylesheet.
     const session = await page.context().newCDPSession(page);
     await session.send("Page.setFontSizes", { fontSizes: { standard: 32 } });
     const layout = await page
@@ -35,49 +35,61 @@ export async function checkAccountForms(browser: Browser, origin: string) {
       .evaluate((host, look) => {
         host.innerHTML = `
         <style>
-          .provider { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+          .method { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
           .feedback { position: absolute }
         </style>
+        <h1 class="${look.headerTitle}">Forgot password?</h1>
         <button class="${look.socialButtonsBlockButton}">
-          <span class="provider ${look.socialButtonsBlockButtonText}">Continue with GitHub</span>
+          <span class="method ${look.socialButtonsBlockButtonText}">Continue with GitHub</span>
+        </button>
+        <button class="${look.alternativeMethodsBlockButton}">
+          <span class="method ${look.alternativeMethodsBlockButtonText}">Email code to someone.with.long.name@shop.test</span>
         </button>
         <div class="cl-formField">
           <div class="${look.formFieldInputGroup}" style="position:relative">
             <input class="${look.formFieldInput}" type="password">
-            <button class="${look.formFieldInputShowPasswordButton}" style="position:absolute;right:3px;height:calc(100% - 6px);top:3px"></button>
+            <button aria-label="Show password" class="${look.formFieldInputShowPasswordButton}" style="position:absolute;right:3px;height:calc(100% - 6px);top:3px"></button>
           </div>
           <div style="height:32px;position:relative">
             <p class="feedback cl-formFieldErrorText ${look.formFieldErrorText}">Use 15 or more characters.</p>
           </div>
         </div>
-        <button class="${look.formButtonPrimary}">Continue</button>`;
-        const buttons = host.querySelectorAll("button");
-        const provider = buttons.item(0);
-        const reveal = buttons.item(1);
-        const next = buttons.item(2);
-        const label = host.querySelector("span")!;
+        <button type="submit" class="${look.formButtonPrimary}">Continue</button>`;
+        const heading = host.querySelector("h1")!;
+        const labels = host.querySelectorAll(".method");
+        const reveal = host.querySelector(
+          'button[aria-label="Show password"]',
+        )!;
+        const next = host.querySelector('button[type="submit"]')!;
         const error = host.querySelector("p")!;
         const input = host.querySelector("input")!;
         return {
-          labelFits:
-            label.scrollWidth <= label.clientWidth &&
-            label.getBoundingClientRect().height <=
-              provider.getBoundingClientRect().height,
+          headingFits: heading.scrollWidth <= heading.clientWidth,
+          labelsFit: Array.from(labels).every((label) => {
+            const button = label.closest("button")!.getBoundingClientRect();
+            const text = label.getBoundingClientRect();
+            return (
+              label.scrollWidth <= label.clientWidth &&
+              text.top >= button.top &&
+              text.bottom <= button.bottom
+            );
+          }),
           messageFits:
             error.getBoundingClientRect().bottom <
             next.getBoundingClientRect().top,
           revealWidth: reveal.getBoundingClientRect().width,
           reserved: parseFloat(getComputedStyle(input).paddingRight),
-          sizes: [input, provider, next].map(
+          sizes: [input, ...labels, next].map(
             (element) => getComputedStyle(element).fontSize,
           ),
           width: document.documentElement.scrollWidth,
         };
       }, clerkLook);
-    assert(layout.labelFits);
+    assert(layout.headingFits);
+    assert(layout.labelsFit);
     assert(layout.messageFits);
     assert(layout.revealWidth >= 40 && layout.reserved >= layout.revealWidth);
-    assert.deepEqual(layout.sizes, ["32px", "32px", "32px"]);
+    assert.deepEqual(layout.sizes, ["32px", "32px", "32px", "32px"]);
     assert.equal(layout.width, 320);
   } finally {
     await page.close();
