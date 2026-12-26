@@ -14,7 +14,6 @@ import {
   SettingsIcon,
   PlayIcon,
   InfoIcon,
-  CloseIcon,
   FocusChangeIcon,
   UnlinkIcon,
   WipeIcon,
@@ -26,6 +25,7 @@ import { Popover } from "@cloudflare/kumo/components/popover";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Tabs } from "@cloudflare/kumo/components/tabs";
 import {
+  CloseButton,
   ControlTooltip,
   DialogFrame,
   useInertBackground,
@@ -571,15 +571,10 @@ export function ComparisonViewer({
             <div className="sheet-heading">
               <h2>Description</h2>
               <ControlTooltip label="Close description">
-                <Button
-                  variant="ghost"
-                  shape="square"
+                <CloseButton
                   aria-label="Close description"
-                  data-ui-tooltip="close-description-tooltip"
                   onClick={closeDescription}
-                >
-                  <CloseIcon />
-                </Button>
+                />
               </ControlTooltip>
             </div>
             <div className="description-content">

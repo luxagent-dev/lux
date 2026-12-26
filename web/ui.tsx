@@ -635,6 +635,23 @@ export function DialogFrame({ wide, container, ...frame }: DialogFrameProps) {
   );
 }
 
+/** The small X of every window and panel. Name what it closes in aria-label. */
+export const CloseButton = forwardRef<
+  HTMLButtonElement,
+  Omit<ComponentProps<typeof ArcButton>, "ref" | "className" | "children">
+>(function CloseButton(props, ref) {
+  return (
+    <ArcButton
+      {...props}
+      ref={ref}
+      variant="ghost"
+      shape="square"
+      className="dialog-close"
+      icon={<XIcon />}
+    />
+  );
+});
+
 // Some windows stay on the page while they are closed. Kumo draws what is
 // inside Dialog only while it is open, so this starts anew on each opening.
 function OpenDialogFrame({
@@ -704,11 +721,7 @@ function OpenDialogFrame({
           </Button>
         ) : (
           <ControlTooltip label="Close" portal>
-            <ArcButton
-              variant="ghost"
-              shape="square"
-              className="dialog-close"
-              icon={<XIcon />}
+            <CloseButton
               aria-label={`Close ${title}`}
               disabled={closeDisabled}
               onClick={onClose}

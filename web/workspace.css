@@ -4545,6 +4545,8 @@ ol.reproduction-steps li {
 }
 .review-workspace .description-panel > .sheet-heading {
   flex-shrink: 0;
+  /* Room for the close button's focus outline. */
+  padding: var(--space-1) var(--space-1) var(--space-1) 0;
 }
 .review-workspace .description-content {
   min-height: 0;
@@ -11032,10 +11034,13 @@ input[type="search"]::-webkit-search-cancel-button {
     width: 44px;
   }
 }
-/* The close button of every window: a small square, level with the title's
-   first line, with the X on the window's right padding. */
-.dialog-heading > .control-tooltip:has(> .dialog-close) {
+/* The close button of every window and panel: a small square. */
+.control-tooltip:has(> .dialog-close) {
   --close: calc(var(--u) * 1.75);
+}
+/* In a window it is level with the title's first line, with the X on the
+   window's right padding. */
+.dialog-heading > .control-tooltip:has(> .dialog-close) {
   flex: none;
   height: calc(var(--text-xl) * 1.5);
   align-items: center;
@@ -11048,12 +11053,16 @@ input[type="search"]::-webkit-search-cancel-button {
   min-height: 0;
   border-radius: var(--radius-control);
 }
-.dialog-close > svg {
+.arc-button.dialog-close > svg {
   width: calc(var(--u) * 1.0625);
   height: calc(var(--u) * 1.0625);
 }
+/* Reviews draws its other icons thinner. */
+.arc-button.dialog-close > svg path {
+  stroke-width: 1.5px;
+}
 @media (min-width: 901px) {
-  .dialog-heading > .control-tooltip:has(> .dialog-close) {
+  .control-tooltip:has(> .dialog-close) {
     --close: calc(var(--u) * 2.125);
   }
 }
@@ -11065,6 +11074,14 @@ input[type="search"]::-webkit-search-cancel-button {
     /* More on the left: some windows end 6px to the right on a phone. */
     left: calc(100% + 6px - 44px);
     content: "";
+  }
+  /* The description panel cuts off what runs over its edges. */
+  .review-workspace .description-panel > .sheet-heading {
+    min-height: 44px;
+    padding-right: var(--space-2);
+  }
+  .review-source-search {
+    gap: var(--space-3);
   }
 }
 @media (prefers-reduced-motion: reduce) {

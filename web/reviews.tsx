@@ -5,6 +5,7 @@ import { Popover } from "@cloudflare/kumo/components/popover";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Input } from "@cloudflare/kumo/components/input";
 import {
+  CloseButton,
   ControlTooltip,
   TruncatedText,
   DialogFrame,
@@ -263,15 +264,9 @@ export function Reviews({
                   <ControlTooltip label="Close repository menu">
                     <Popover.Close
                       render={
-                        <Button
-                          variant="ghost"
-                          shape="square"
-                          aria-label="Close repository menu"
-                        />
+                        <CloseButton aria-label="Close repository menu" />
                       }
-                    >
-                      <Close aria-hidden="true" />
-                    </Popover.Close>
+                    />
                   </ControlTooltip>
                 </div>
                 {connection.installations.length > 1 && (
