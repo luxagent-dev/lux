@@ -7125,6 +7125,20 @@ g[data-partial][data-dim] > .overview-bar {
   .agent-primary-controls > * {
     flex: 1;
   }
+  .agent-primary-controls > .control-tooltip:has(.icon-label-button) {
+    flex: none;
+    margin-inline-start: calc(var(--space-4) * -1);
+  }
+  .agent-primary-controls .icon-label-button {
+    width: 44px;
+    padding: 0;
+  }
+  .agent-primary-controls .icon-label-button-icon {
+    display: inline-flex;
+  }
+  .agent-primary-controls .icon-label-button-label {
+    display: none;
+  }
   .agent-primary-controls button,
   .agent-configuration button,
   .agent-open-bugs a[data-kumo-component] {

@@ -1,6 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useClerk } from "@clerk/nextjs";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { Alert } from "./homepage/arc/alert.tsx";
 import { Button } from "./homepage/arc/button.tsx";
 import { Pending, SLOW_AFTER_MS, useSlow } from "../web/loading.tsx";
@@ -55,7 +56,28 @@ function Field({ label }: { label: string }) {
   );
 }
 
-export function AuthCardPending({
+export function AuthCard({
+  flow,
+  switchUrl,
+  children,
+}: {
+  flow: Flow;
+  switchUrl: string;
+  children: ReactNode;
+}) {
+  const { status } = useClerk();
+  const [mounted, setMounted] = useState(false);
+  // Match the server even if Clerk finished first. Switch before paint,
+  // keeping the same waiting card and timer if Clerk is still loading.
+  useLayoutEffect(() => setMounted(true), []);
+  if (!mounted || status === "loading")
+    return <AuthCardPending flow={flow} switchUrl={switchUrl} />;
+  if (status === "error")
+    return <AuthCardFailed flow={flow} switchUrl={switchUrl} />;
+  return children;
+}
+
+function AuthCardPending({
   flow,
   switchUrl,
 }: {
@@ -84,7 +106,7 @@ export function AuthCardPending({
   );
 }
 
-export function AuthCardFailed({
+function AuthCardFailed({
   flow,
   switchUrl,
 }: {
