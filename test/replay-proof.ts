@@ -95,6 +95,6 @@ try {
     }
 } finally {
   await browser.close();
-  await app.close();
+  app.close();
 }
 assert.deepEqual(failed, []);
