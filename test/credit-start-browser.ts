@@ -4,7 +4,8 @@
 // wrong amount or skips Stripe, the return from Stripe shows no result,
 // switching to your own key keeps sending credits, an OpenAI agent is offered
 // credits, the key dialog asks for a separate alias or drops accented
-// letters from it, and the dialogs break at phone width or in either color scheme.
+// letters from it, a window opens with a big or outlined close button, and the
+// dialogs break at phone width or in either color scheme.
 // Real app and dialogs; hosted account, billing and run responses are
 // intercepted, so no provider, Stripe or run work starts.
 // Evidence: test-results/credit-start/*.png, requests.json and ui.json.
@@ -71,6 +72,59 @@ async function audit(page: Page, state: string, width: number, theme: string) {
     path: `${output}/${width}-${theme}-${state}.png`,
     fullPage: false,
   });
+}
+
+// The way back from Stripe opens this window without a key or a press. The
+// close button must be small and quiet, and still easy to tap and to find by
+// keyboard.
+async function closeButton(page: Page, id: string, width: number) {
+  const read = () =>
+    page.evaluate((id) => {
+      const frame = document.getElementById(id)!;
+      const button = frame.querySelector(".dialog-close")!;
+      const box = button.getBoundingClientRect();
+      const middle = box.top + box.height / 2;
+      const text = document.createRange();
+      text.selectNodeContents(frame.querySelector("h2")!);
+      const title = text.getClientRects()[0]!;
+      const help = document.getElementById(
+        button.getAttribute("aria-describedby")!,
+      )!;
+      let tap = 0;
+      for (let x = box.left - 20; x < box.right + 20; x++)
+        if (button.contains(document.elementFromPoint(x, middle))) tap++;
+      return {
+        box: [box.left, box.top, box.width, box.height],
+        tap,
+        offTitle: Math.abs(middle - title.top - title.height / 2),
+        offEdge: Math.abs(
+          frame.querySelector(".dialog-heading")!.getBoundingClientRect()
+            .right -
+            24 -
+            button.querySelector("path")!.getBoundingClientRect().right,
+        ),
+        outline: getComputedStyle(button).outlineStyle,
+        help: help.checkVisibility(),
+      };
+    }, id);
+  const opened = await read();
+  assert.ok(opened.box[2]! <= 32 && opened.box[3]! <= 32, "A small square.");
+  assert.ok(opened.tap >= (width === 390 ? 43 : 28), `Tap: ${opened.tap}`);
+  assert.ok(opened.offTitle <= 1, `Off the title by ${opened.offTitle}`);
+  assert.ok(opened.offEdge <= 1.5, `Off the edge by ${opened.offEdge}`);
+  assert.equal(opened.outline, "none", "No outline before the keyboard.");
+  assert.equal(opened.help, false, 'No "Close" label before the keyboard.');
+  // Shift and Tab first: it must stay in the window.
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(
+    await page.evaluate((id) => document.activeElement?.closest(`#${id}`), id),
+    "Focus left the window.",
+  );
+  await page.keyboard.press("Tab");
+  const focused = await read();
+  assert.equal(focused.outline, "solid");
+  assert.equal(focused.help, true);
+  assert.deepEqual(focused.box, opened.box, "The button moved.");
 }
 
 try {
@@ -247,6 +301,7 @@ try {
       requests.filter((r) => r.path === "checkout").at(-1)?.body,
       { amountCents: 2500 },
     );
+    await closeButton(page, "billing-dialog", width);
     await audit(page, "paid", width, theme);
     await billing.getByRole("button", { name: "Close" }).first().click();
 
