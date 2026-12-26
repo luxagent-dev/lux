@@ -234,6 +234,7 @@ export function previewComment({
   earlier,
   page,
   appOrigin,
+  findingLink,
 }: {
   ruleId: string;
   run: Run;
@@ -245,6 +246,7 @@ export function previewComment({
   // This check in Lux.
   page: string;
   appOrigin: string;
+  findingLink?: (id: string) => string;
 }) {
   const { finished } = result;
   const withStatus = (wanted: PreviewResult["earlier"][number]["status"]) =>
@@ -270,7 +272,8 @@ export function previewComment({
             : fixed.length
               ? `${fixed.length} bugs fixed`
               : "Lux found no bugs in what it tested";
-  const link = (id: string) => `${appOrigin}/#finding/${id}`;
+  const link = (id: string) =>
+    findingLink?.(id) ?? `${appOrigin}/#finding/${id}`;
   const named = (items: EarlierFinding[]) =>
     items.map((item) => `${title(item.title)} ([details](${link(item.id)}))`);
   let pictures = 0;

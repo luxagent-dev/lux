@@ -1,3 +1,4 @@
+import { messageLink } from "./message-links.ts";
 import { createHash } from "node:crypto";
 import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
@@ -61,7 +62,7 @@ export async function startChatFix(
           "This finding can't be checked.",
           409,
         );
-        return `${appOrigin()}/#finding/${findingId}`;
+        return await messageLink(store, appOrigin(), "finding", findingId);
       }
       const response = await customerRequest(
         request,
@@ -75,7 +76,7 @@ export async function startChatFix(
         response.status,
       );
       const run = z.object({ id: uuid }).parse(await response.json());
-      return `${appOrigin()}/#run/${run.id}`;
+      return await messageLink(store, appOrigin(), "run", run.id);
     },
     { webhookId },
   );

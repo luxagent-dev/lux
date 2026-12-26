@@ -83,7 +83,14 @@ try {
   assert.equal(url.searchParams.get("body"), draft.body);
   assert.equal(draft.bodyIncluded, true);
   assert(draft.body.includes(finding.steps));
-  assert(draft.body.includes(`${app.origin}/#finding/${finding.id}`));
+  const { slug, code } = (
+    await app.pool.query(
+      "SELECT lux_workspace_slug(owner) AS slug,data->>'code' AS code FROM lux_records WHERE owner=$1 AND kind='finding' AND id=$2",
+      [app.owner, finding.id],
+    )
+  ).rows[0];
+  assert.equal(report.sourceUrl, `${app.origin}/${slug}/finding/${code}`);
+  assert(draft.body.includes(report.sourceUrl));
   await app.store.update("finding", finding.id, {
     surface:
       "https://fieldwork.example/checkout?token=do-not-export&email=private@example.test",

@@ -1,4 +1,5 @@
 import { removedOwner } from "./administrator-conditions.ts";
+import { messageLink } from "./message-links.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { plannedScheduleStop } from "./agent-status.ts";
@@ -760,7 +761,11 @@ type AlertEvent =
 
 // One headline for every destination: what happened, the detail line, and
 // the Lux page to open.
-function alertHeadline(event: AlertEvent, summary: string) {
+function alertHeadline(
+  event: AlertEvent,
+  summary: string,
+  destination?: string,
+) {
   const origin = process.env.APP_ORIGIN?.replace(/\/$/, "");
   // Short, with no fix or severity: there may be no bug to act on.
   if (event.type === "finding.not_reproduced" && "finding" in event)
@@ -774,6 +779,7 @@ function alertHeadline(event: AlertEvent, summary: string) {
   const finding = "finding" in event ? event.finding : undefined;
   const link =
     finding?.url ||
+    destination ||
     (event.run && origin
       ? `${origin}/#run/${event.run.id}`
       : "agent" in event && event.agent && origin
@@ -800,8 +806,17 @@ function alertHeadline(event: AlertEvent, summary: string) {
   return { finding, origin, link, title, detail };
 }
 
-function emailAlert(event: AlertEvent, summary: string, to: string) {
-  const { finding, link, title, detail } = alertHeadline(event, summary);
+function emailAlert(
+  event: AlertEvent,
+  summary: string,
+  to: string,
+  destination?: string,
+) {
+  const { finding, link, title, detail } = alertHeadline(
+    event,
+    summary,
+    destination,
+  );
   const name =
     ("finding" in event && event.finding.title) ||
     ("agent" in event && event.agent ? event.agent.name : undefined);
@@ -864,10 +879,12 @@ export function chatAlert(
   event: AlertEvent,
   summary: string,
   mention?: string | null,
+  destination?: string,
 ) {
   const { finding, origin, link, title, detail } = alertHeadline(
     event,
     summary,
+    destination,
   );
   const canVerify =
     !!finding &&
@@ -998,7 +1015,12 @@ export function chatAlert(
   };
 }
 
-function webhookRequest(row: WebhookRow, event: AlertEvent, summary: string) {
+function webhookRequest(
+  row: WebhookRow,
+  event: AlertEvent,
+  summary: string,
+  destination?: string,
+) {
   const target = unseal(row.target_box, context(row, "target"));
   const secret = row.secret_box
     ? unseal(row.secret_box, context(row, "secret"))
@@ -1015,7 +1037,7 @@ function webhookRequest(row: WebhookRow, event: AlertEvent, summary: string) {
     if (row.kind === "recipient") {
       ensure(secret && "finding" in event, "Notification is invalid.");
       message = recipientAlert(event, address, secret);
-    } else message = emailAlert(event, summary, address);
+    } else message = emailAlert(event, summary, address, destination);
     const request = emailRequest(message);
     ensure(
       Buffer.byteLength(request.body) <= 64000,
@@ -1033,7 +1055,7 @@ function webhookRequest(row: WebhookRow, event: AlertEvent, summary: string) {
     headers.authorization = `Bearer ${secret}`;
     headers["x-github-api-version"] = "2022-11-28";
   } else if (row.kind === "slack" || row.kind === "discord")
-    body = JSON.stringify(chatAlert(row, event, summary, mention));
+    body = JSON.stringify(chatAlert(row, event, summary, mention, destination));
   else {
     ensure(secret, "Signing secret is unavailable.");
     body = JSON.stringify(event);
@@ -1200,6 +1222,7 @@ export async function deliverPendingWebhooks(
             };
           };
       let summary: string;
+      let destination: string | undefined;
       if (delivery.finding_id) {
         finding = await store.get("finding", delivery.finding_id);
         const snoozedUntil = await findingSnoozedUntil(store, finding);
@@ -1214,6 +1237,12 @@ export async function deliverPendingWebhooks(
         );
         const run = await store.get("run", finding.runId);
         event = eventPayload(delivery, finding, run);
+        event.finding.url = await messageLink(
+          store,
+          process.env.APP_ORIGIN!,
+          "finding",
+          event.finding.id,
+        );
         summary = `${finding.regressionOf ? "Bug returned: " : ""}${finding.title}\n${event.finding.url}`;
       } else if (delivery.event_payload?.findingId) {
         // Not kept in `finding`: that would post it as a new bug in Discord.
@@ -1225,6 +1254,12 @@ export async function deliverPendingWebhooks(
           delivery,
           checked,
           await store.get("run", checked.runId),
+        );
+        event.finding.url = await messageLink(
+          store,
+          process.env.APP_ORIGIN!,
+          "finding",
+          event.finding.id,
         );
         summary = `Couldn't reproduce this bug: ${checked.title}\n${event.finding.url}`;
       } else {
@@ -1251,7 +1286,13 @@ export async function deliverPendingWebhooks(
         };
         const origin = process.env.APP_ORIGIN;
         ensure(origin, "APP_ORIGIN is required.", 503);
-        summary = `${text}\n${origin.replace(/\/$/, "")}${delivery.event_payload.cost ? "" : `/#${delivery.event_payload.run ? `run/${delivery.event_payload.run.id}` : `agent/${delivery.event_payload.agent?.id}`}`}`;
+        const endpoint = event.run
+          ? await messageLink(store, origin, "run", event.run.id)
+          : event.agent
+            ? await messageLink(store, origin, "agent", event.agent.id)
+            : origin;
+        if (event.run || event.agent) destination = endpoint;
+        summary = `${text}\n${endpoint}`;
       }
       if (
         row.kind === "discord" &&
@@ -1278,7 +1319,7 @@ export async function deliverPendingWebhooks(
         );
         status = 200;
       } else {
-        const request = webhookRequest(row, event, summary);
+        const request = webhookRequest(row, event, summary, destination);
         const response = await send(request.target, {
           method: "POST",
           body: request.body,

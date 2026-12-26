@@ -135,9 +135,12 @@ test(
     };
     assert.equal(await deliverSlackRunThreads(1, send), 0);
     assert.equal(messages.length, 1);
-    assert.match(
+    const slug = (
+      await store.query("SELECT lux_workspace_slug($1) AS slug", [store.owner])
+    ).rows[0].slug;
+    assert.equal(
       messages[0]!.text,
-      /<https:\/\/luxagent\.dev\/#run\/.*\|Queued: 1sc &lt;signed-in&gt; bug check>/,
+      `<https://luxagent.dev/${slug}/run/1|Queued: 1sc &lt;signed-in&gt; bug check>`,
     );
     await pool.query(
       "UPDATE lux_slack_run_threads SET next_attempt_at=now() WHERE run_id=$1",

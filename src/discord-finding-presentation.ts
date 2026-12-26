@@ -1,3 +1,4 @@
+import type { MessageLinks } from "./message-links.ts";
 import { safeText } from "./discord-text.ts";
 import { nativeExecution } from "./native-execution.ts";
 import { runFinished } from "./run-transitions.ts";
@@ -80,7 +81,7 @@ export function renderDiscordFindingSummary(
   finding: PresentationFinding,
   targetOrigin: string,
   origin: string,
-  options: { preview?: boolean; mentionId?: string } = {},
+  options: { links?: MessageLinks; preview?: boolean; mentionId?: string } = {},
 ) {
   const mention =
     options.mentionId &&
@@ -97,7 +98,8 @@ export function renderDiscordFindingSummary(
       row([
         link(
           "View evidence",
-          `${origin.replace(/\/$/, "")}/#finding/${finding.duplicateOf || finding.id}`,
+          options.links?.url("finding", finding.duplicateOf || finding.id) ??
+            `${origin.replace(/\/$/, "")}/#finding/${finding.duplicateOf || finding.id}`,
         ),
       ]),
     ],
@@ -112,10 +114,17 @@ export function renderDiscordFinding(
   run: Run,
   origin: string,
   part: "summary" | "detail",
-  options: { preview?: boolean; mentionId?: string; imageName?: string } = {},
+  options: {
+    links?: MessageLinks;
+    preview?: boolean;
+    mentionId?: string;
+    imageName?: string;
+  } = {},
 ) {
   const base = origin.replace(/\/$/, "");
-  const evidenceUrl = `${base}/#finding/${finding.duplicateOf || finding.id}`;
+  const evidenceUrl =
+    options.links?.url("finding", finding.duplicateOf || finding.id) ??
+    `${base}/#finding/${finding.duplicateOf || finding.id}`;
   const preview = options.preview ? "Design preview\n\n" : "";
   const components: object[] = [];
   if (part === "summary")
@@ -166,7 +175,10 @@ export function renderDiscordFinding(
             },
           ]
         : []),
-      link("Open in Lux", `${base}/#run/${run.id}`),
+      link(
+        "Open in Lux",
+        options.links?.url("run", run.id) ?? `${base}/#run/${run.id}`,
+      ),
     ]),
   );
   return {

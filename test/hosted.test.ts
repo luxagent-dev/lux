@@ -2107,7 +2107,7 @@ test(
       assert.equal(deliveredBody.finding.id, finding.id);
       assert.equal(
         deliveredBody.finding.url,
-        `${origin}/#finding/${finding.id}`,
+        `${origin}/${(await alice.query("SELECT lux_workspace_slug($1) AS slug", [alice.owner])).rows[0].slug}/finding/${confirmedFinding.code}`,
       );
       assert.equal(deliveredBody.finding.reproduction, confirmedFinding.steps);
       assert.equal(

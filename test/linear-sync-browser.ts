@@ -299,12 +299,23 @@ try {
     ]),
   );
   const comments = calls.filter((c) => c.kind === "commentCreate");
+  const runLink = async (id: string) => {
+    const { slug, number } = (
+      await app.pool.query(
+        "SELECT lux_workspace_slug(owner) AS slug,number FROM lux_page_numbers WHERE owner=$1 AND kind='run' AND id=$2",
+        [app.owner, id],
+      )
+    ).rows[0];
+    return `${app.origin}/${slug}/run/${number}`;
+  };
+  const passed = await runLink(passRun);
+  const failed = await runLink(failRun);
   assert.ok(
     comments.some(
       (c) =>
         c.variables.issueId === issueA &&
         c.variables.body!.includes("the bug is gone") &&
-        c.variables.body!.includes(`#run/${passRun}`),
+        c.variables.body!.includes(passed),
     ),
   );
   assert.ok(
@@ -312,7 +323,7 @@ try {
       (c) =>
         c.variables.issueId === issueB &&
         c.variables.body!.includes("still there") &&
-        c.variables.body!.includes(`#run/${failRun}`),
+        c.variables.body!.includes(failed),
     ),
   );
   // Linear echoes both changes back. Neither may start a new request.

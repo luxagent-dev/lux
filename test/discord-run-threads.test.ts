@@ -121,6 +121,11 @@ test(
         bytes: Buffer.from(JSON.stringify(value)),
         cookies: [],
       });
+      const slug = (
+        await store.query("SELECT lux_workspace_slug($1) AS slug", [
+          store.owner,
+        ])
+      ).rows[0].slug;
       const send: typeof safeRequest = async (target, options) => {
         const path = new URL(target).pathname;
         if (path.startsWith("/api/webhooks/"))
@@ -171,10 +176,13 @@ test(
             );
           } else {
             assert.equal(body.components[0].components[0].label, "View run");
+            const link = new URL(body.components[0].components[0].url);
+            assert.equal(link.origin, "https://luxagent.dev");
             assert.match(
-              body.components[0].components[0].url,
-              /^https:\/\/luxagent\.dev\/#run\/[0-9a-f-]{36}$/,
+              link.pathname,
+              new RegExp(`^/${slug}/run/[1-9][0-9]*$`),
             );
+            assert.equal(link.search + link.hash, "");
             assert(body.content.includes(body.components[0].components[0].url));
           }
           if (key === channel) assert.equal(body.flags, 1 << 2);
@@ -212,7 +220,7 @@ test(
       assert.equal(messages.get(channel)?.length, 1);
       assert.equal(
         messages.get(channel)![0]!.content,
-        `[Queued: 1sc \\[signed-in\\] bug check](https://luxagent.dev/#run/${run.id})`,
+        `[Queued: 1sc \\[signed-in\\] bug check](https://luxagent.dev/${slug}/run/1)`,
       );
       await pool.query(
         "UPDATE lux_discord_run_threads SET next_attempt_at=now() WHERE run_id=$1",
@@ -224,7 +232,7 @@ test(
       assert.equal(await deliverDiscordRunThreads(1, send), 1);
       assert.equal(
         messages.get(channel)![0]!.content,
-        `[Running: 1sc \\[signed-in\\] bug check](https://luxagent.dev/#run/${run.id})`,
+        `[Running: 1sc \\[signed-in\\] bug check](https://luxagent.dev/${slug}/run/1)`,
       );
       assert.equal(messages.get(messages.get(channel)![0]!.id)?.length || 0, 0);
       // Activity needs summaries even when the private blob is unavailable.

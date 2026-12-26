@@ -350,6 +350,37 @@ test(
   },
 );
 
+test("messages leave titles out and recognize an earlier workspace name and run link", async () => {
+  const { messageLinks, mentionsRun } = await import("../src/message-links.ts");
+  const run = crypto.randomUUID(),
+    finding = crypto.randomUUID();
+  const store = {
+    owner: "one",
+    query: async (sql: string) => ({
+      rows: sql.includes("lux_page_numbers")
+        ? [
+            { kind: "run", id: run, key: "12" },
+            { kind: "finding", id: finding, key: "NOR-4" },
+          ]
+        : [{ slug: "meadow", former: ["northwind"] }],
+    }),
+  };
+  const links = await messageLinks(
+    store as unknown as import("../src/postgres.ts").PostgresStore,
+    "https://lux.example/",
+    [run, finding],
+  );
+  assert.equal(
+    links.url("finding", finding),
+    "https://lux.example/meadow/finding/NOR-4",
+  );
+  assert.equal(links.url("run", run), "https://lux.example/meadow/run/12");
+  const paths = links.paths("run", run);
+  for (const link of ["/meadow/run/12", "/northwind/run/12", "/#run/" + run])
+    assert.ok(mentionsRun("<https://lux.example" + link + "|Running>", paths));
+  assert.equal(mentionsRun("/meadow/run/123", paths), false);
+  assert.equal(mentionsRun("/meadow/run/123 and /meadow/run/12", paths), true);
+});
 test("changing the theme keeps the open review and restoring the path finds it again", async (t) => {
   const { installPage, dashboardAddress, knownPath } =
     await import("../web/address.ts");
