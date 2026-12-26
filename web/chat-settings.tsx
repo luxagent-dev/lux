@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -17,7 +18,7 @@ import { LinearConnection } from "./linear.tsx";
 import { JiraConnection } from "./jira.tsx";
 import { GitHubDeployments } from "./github-deployments.tsx";
 import type { Agent, Project } from "../src/domain.ts";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, focusAfterKey } from "./ui.tsx";
 import {
   LinkIcon,
   MailIcon,
@@ -329,6 +330,7 @@ function EmailRecipients({
   notify: (message: string) => void;
 }) {
   const [address, setAddress] = useState("");
+  const addressField = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const act = async (action: () => Promise<void>) => {
@@ -388,15 +390,17 @@ function EmailRecipients({
                     variant="ghost"
                     disabled={busy}
                     aria-label={`Remove ${recipient.email}`}
-                    onClick={() =>
+                    onClick={() => {
+                      // Enter would send an invitation from a filled field.
+                      if (!address) focusAfterKey(addressField.current);
                       void act(async () => {
                         await request(
                           `/api/account/webhook/recipients/${recipient.id}`,
                           "DELETE",
                         );
                         notify(`${recipient.email} removed.`);
-                      })
-                    }
+                      });
+                    }}
                   >
                     Remove
                   </Button>
@@ -418,6 +422,7 @@ function EmailRecipients({
         }}
       >
         <Input
+          ref={addressField}
           label="Email address"
           description="They get bugs after they accept by email."
           type="email"

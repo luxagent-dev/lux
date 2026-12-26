@@ -130,6 +130,7 @@ export function partitionPlan(inventory, counts = partitionCounts) {
       tasks.map((task) => task.id).sort(),
       duration,
       counts[suite],
+      suite,
     );
     for (const [index, ids] of groups.entries()) {
       assert(ids.length, `Empty ${suite} partition.`);

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { createLux } from "./local-server.ts";
 import { listReviews, decideReview } from "../src/reviews.ts";
 const options = process.argv.slice(2);
@@ -200,6 +200,52 @@ app.server.on("request", async (req, res) => {
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const browser = cliOnly ? null : await chromium.launch();
 const receipts: unknown[] = [];
+
+// The X of a panel gives the focus back to the button that opened the panel.
+async function focusIsOn(page: Page, name: string) {
+  await page.waitForFunction(
+    (name) =>
+      document.activeElement?.getAttribute("aria-label")?.startsWith(name) ||
+      document.activeElement?.textContent?.trim() === name,
+    name,
+    { timeout: 5000 },
+  );
+}
+
+// How far a finger can land from the middle of the X, and how far the X is
+// from the middle of the title's first line.
+async function closeArea(page: Page, name: string) {
+  const button = page.getByRole("button", { name, exact: true });
+  await button.waitFor();
+  await button.evaluate((element) =>
+    element.scrollIntoView({ block: "center" }),
+  );
+  return button.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    const answers = (x: number, y: number) =>
+      element.contains(document.elementFromPoint(x, y));
+    let width = 0;
+    let height = 0;
+    for (let step = -40; step <= 40; step++) {
+      if (answers(x + step, y)) width++;
+      if (answers(x, y + step)) height++;
+    }
+    const title = element
+      .closest(".sheet-heading, .review-queue-heading")
+      ?.querySelector("h2, h3");
+    let offTitle = 0;
+    if (title) {
+      const text = document.createRange();
+      text.selectNodeContents(title);
+      const line = text.getClientRects()[0]!;
+      offTitle = Math.abs(line.top + line.height / 2 - y);
+    }
+    return { square: [box.width, box.height], width, height, offTitle };
+  });
+}
+
 try {
   if (cliOnly) {
     const artifact = "artifacts/reviews/lintapple.json";
@@ -253,6 +299,32 @@ try {
       await page.screenshot({ path: `${output}/${state}.png`, fullPage: true });
       receipts.push({ state, report });
     };
+    // An answer arriving after the reviewer left must not reopen the review.
+    await page.goto(app.origin + "/reviews/" + headingRepository + "/pull/1");
+    await action("Request changes");
+    await page.getByLabel("What should change?").fill("Keep the selection.");
+    let finish = () => {};
+    const waiting = new Promise<void>((resolve) => (finish = resolve));
+    await page.route(
+      "**/api/reviews/decision",
+      async (route) => {
+        await waiting;
+        await route.fulfill({ json: { message: "Posted." } });
+      },
+      { times: 1 },
+    );
+    const pending = page.waitForRequest("**/api/reviews/decision");
+    await action("Send request");
+    await pending;
+    await page.evaluate(() => (location.hash = "runs"));
+    await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
+    const received = page.waitForResponse("**/api/reviews/decision");
+    finish();
+    await received;
+    await page.waitForLoadState("networkidle");
+    assert.equal(new URL(page.url()).hash, "#runs");
+    await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
+
     // Back from Reviews returns to the workspace page that opened it.
     await page.goto(`${app.origin}/#runs`);
     await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
@@ -359,7 +431,139 @@ try {
       await action("Close description");
     await action("Description");
     await page.locator(".description-panel").waitFor();
+    assert.ok((await closeArea(page, "Close description")).offTitle <= 1.5);
     await action("Close description");
+    await focusIsOn(page, "Description");
+    // The repository menu closes by its X, by click or by Enter, and by Escape.
+    const repositories = page.getByRole("button", {
+      name: /^Choose repository/,
+    });
+    const closeMenu = page.getByRole("button", {
+      name: "Close repository menu",
+      exact: true,
+    });
+    for (const close of [
+      () => closeMenu.click(),
+      async () => {
+        await closeMenu.focus();
+        await page.keyboard.press("Enter");
+      },
+      () => page.keyboard.press("Escape"),
+    ]) {
+      await repositories.click();
+      await closeMenu.waitFor();
+      await close();
+      await closeMenu.waitFor({ state: "hidden" });
+      await focusIsOn(page, "Choose repository");
+    }
+    const openDetails = async (on: Page) => {
+      await on
+        .getByRole("button", { name: "More review actions", exact: true })
+        .click();
+      await on
+        .getByRole("menuitem", { name: "Pull request details", exact: true })
+        .click();
+      await on.locator(".review-details-panel").waitFor();
+      // The page is inert, and answers to no finger, until the menu is gone.
+      await on.waitForFunction(
+        () =>
+          !document.querySelector(".review-details-panel")!.closest("[inert]"),
+      );
+    };
+    await openDetails(page);
+    assert.ok(
+      (await closeArea(page, "Close Pull request details")).offTitle <= 1.5,
+    );
+    await action("Close Pull request details");
+    await page.locator(".review-details-panel").waitFor({ state: "detached" });
+    await focusIsOn(page, "More review actions");
+    // The queue can be open already. It is left as it was.
+    const queue = page.locator("aside.review-queue");
+    const queueWasOpen = await queue.isVisible();
+    if (!queueWasOpen) await action("Toggle review queue");
+    await queue.waitFor();
+    assert.ok((await closeArea(page, "Close queue")).offTitle <= 1.5);
+    await action("Close queue");
+    await queue.waitFor({ state: "detached" });
+    await focusIsOn(page, "Toggle review queue");
+    if (queueWasOpen) await action("Toggle review queue");
+    // On a phone the X looks small and answers to a finger's width.
+    const small = await browser!.newPage({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      reducedMotion: "reduce",
+    });
+    small.on("pageerror", (error) => errors.push(error.message));
+    await small.goto(`${app.origin}/reviews/${headingRepository}/pull/1`);
+    await small.locator('[data-recording-ready="true"]').waitFor();
+    for (const [name, open] of [
+      [
+        "Close description",
+        () =>
+          small
+            .getByRole("button", { name: "Description", exact: true })
+            .click(),
+      ],
+      ["Close Pull request details", () => openDetails(small)],
+      [
+        "Close repository menu",
+        async () => {
+          await small
+            .getByRole("button", { name: /^Choose repository/ })
+            .click();
+          // The menu scales up from 90%, including the X's touch area.
+          await small.waitForFunction(() => {
+            const menu = document.querySelector(".review-source-menu");
+            return menu && getComputedStyle(menu).scale === "none";
+          });
+        },
+      ],
+    ] as const) {
+      await open();
+      const area = await closeArea(small, name);
+      receipts.push({ state: "phone-close-area", name, ...area });
+      assert.ok(
+        area.square.every((side) => side <= 32),
+        `${name}: ${area.square}`,
+      );
+      assert.ok(
+        area.width >= 43 && area.height >= 43,
+        `${name}: ${area.width} by ${area.height}px`,
+      );
+      if (name === "Close description") {
+        // The panel has the focus, so Tab goes to its X. The help beside the X
+        // must be whole, not cut off by the panel or the screen.
+        await small.waitForFunction(() =>
+          document.activeElement?.matches(".description-panel"),
+        );
+        await small.keyboard.press("Tab");
+        await focusIsOn(small, name);
+        const help = small
+          .getByRole("tooltip", { name, exact: true })
+          .filter({ visible: true });
+        await help.waitFor();
+        assert.equal(
+          await help.evaluate((element) => {
+            const box = element.getBoundingClientRect();
+            return (
+              !element.closest(".description-panel") &&
+              box.left >= 0 &&
+              box.top >= 0 &&
+              box.right <= innerWidth &&
+              box.bottom <= innerHeight
+            );
+          }),
+          true,
+          "The help of Close description is cut off.",
+        );
+      }
+      await small.getByRole("button", { name, exact: true }).click();
+      await small
+        .getByRole("button", { name, exact: true })
+        .waitFor({ state: "hidden" });
+    }
+    await small.close();
     await action("Next review");
     await page.waitForURL(`**/reviews/${headingRepository}/pull/2`);
     // Recordings have no Wipe view, so a chosen Wipe shows Both.
@@ -404,6 +608,30 @@ try {
         .isDisabled(),
     );
     await action("Next review");
+    // A theme change while the queue refreshes keeps the next review open.
+    let releaseQueue = () => {};
+    const delayed = new Promise<void>((resolve) => {
+      releaseQueue = resolve;
+    });
+    await page.route(
+      "**/api/reviews/search",
+      async (route) => {
+        const response = await route.fetch();
+        await page.evaluate(() => {
+          const url = new URL(location.href);
+          url.searchParams.set(
+            "mode",
+            document.documentElement.dataset.mode === "dark" ? "light" : "dark",
+          );
+          history.replaceState(null, "", url);
+          dispatchEvent(new PopStateEvent("popstate"));
+        });
+        await delayed;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const refreshed = page.waitForResponse("**/api/reviews/search");
     await action("Merge to main");
     await page.getByRole("dialog").waitFor();
     await page
@@ -416,6 +644,18 @@ try {
     const merges = calls.filter((call) => call.path.endsWith("/merge"));
     assert.equal(merges.length, 1);
     assert.equal(merges[0].body.sha, sha);
+    await page.waitForURL((url) => url.searchParams.has("mode"));
+    assert.equal(
+      new URL(page.url()).pathname,
+      "/reviews/" + headingRepository + "/pull/4",
+    );
+    releaseQueue();
+    await refreshed;
+    await page.waitForURL("**/reviews/" + headingRepository + "/pull/1");
+    assert.equal(
+      new URL(page.url()).pathname,
+      "/reviews/" + headingRepository + "/pull/1",
+    );
     await capture("merged-reviewed-commit");
     fail = true;
     await action("More review actions");

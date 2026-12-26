@@ -3,7 +3,11 @@ import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
-import { clerkClient, requireIdentityEnabled } from "./clerk-identity.ts";
+import {
+  clerkClient,
+  requireIdentityEnabled,
+  verifiedAddresses,
+} from "./clerk-identity.ts";
 import { personOwner, requirePersonId } from "./identity.ts";
 import { ensure } from "./domain.ts";
 import {
@@ -185,7 +189,7 @@ async function syncMember(
       await cancelInvitationsTo(
         store,
         actor,
-        user?.emailAddresses.map((email) => email.emailAddress) ?? [],
+        user ? verifiedAddresses(user) : [],
         store.owner,
       );
     await recordWorkspaceAudit(store, {
