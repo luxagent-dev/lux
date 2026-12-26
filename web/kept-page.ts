@@ -11,6 +11,16 @@ import { otherPageHash } from "./model.ts";
  * without the Navigation API can't tell, so there the page is lost.
  */
 export const keptPageScript = `(() => {
+// The server can show the loading frame before React handles shortcuts.
+// A hash survives the router starting and Search sets its path once loaded.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "/" || event.defaultPrevented || event.metaKey || event.ctrlKey ||
+      event.altKey || event.isComposing || !document.querySelector(".lux-workspace main.app-main[aria-busy=true]") ||
+      event.target.closest?.("input, textarea, select, [contenteditable], [role=combobox]") ||
+      document.querySelector("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
+  event.preventDefault();
+  location.hash = "search";
+});
 if (!window.navigation) return;
 let page = location.hash;
 let path = location.pathname;
@@ -37,7 +47,7 @@ navigation.addEventListener("currententrychange", (event) => {
 export const elsewhereScript = `(() => {
 const mark = () => {
   const { hash, pathname } = location;
-  const elsewhere = ${otherPageHash}.test(hash) || (!hash && pathname.startsWith("/reviews"))
+  const elsewhere = ${otherPageHash}.test(hash) || (!hash && (pathname.startsWith("/reviews") || pathname === "/search"))
     ? "page" : /^#(findings|feed)\\?.*projectId=/.test(hash) ? "project" : "";
   if (elsewhere) document.documentElement.dataset.elsewhere = elsewhere;
   else delete document.documentElement.dataset.elsewhere;
