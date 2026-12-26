@@ -418,7 +418,7 @@ export const workspaceSections = [
 export type WorkspaceSection = (typeof workspaceSections)[number];
 
 export type Route =
-  | { name: "agents" | "runs" | "findings" | "usage" | "checks" }
+  | { name: "agents" | "runs" | "findings" | "usage" | "checks" | "search" }
   | { name: "new-workspace"; step: "name" | "invite" }
   | { name: "workspace"; section: WorkspaceSection }
   | ({ name: "reviews" } & ReviewLocation)
@@ -434,6 +434,7 @@ const pages = [
   "reviews",
   "checks",
   "usage",
+  "search",
 ] as const;
 
 const workspaceAnchors = new Set<string>([
@@ -510,6 +511,8 @@ export function waitingRuns(state: Pick<State, "runs" | "agents">) {
 export const routeFromLocation = (
   location: Pick<Location, "pathname" | "hash">,
 ): Route => {
+  if (!location.hash && location.pathname === "/search")
+    return { name: "search" };
   const review = reviewLocation(location.pathname);
   return !location.hash && review
     ? { name: "reviews", ...review }
