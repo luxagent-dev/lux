@@ -784,6 +784,30 @@ try {
       // Fixed later: both pictures, compared with the keyboard and by dragging.
       await open(`#check/${first.id}`, "Gift wrap is missing");
       await view.getByText(/Fixed in/).waitFor();
+      const goBack = view.getByRole("link", {
+        name: "Back to pull request tests",
+        exact: true,
+      });
+      await goBack.hover();
+      console.log(
+        "DASHBACK",
+        width,
+        theme,
+        await goBack.boundingBox(),
+        await view.getByRole("tooltip").allTextContents(),
+      );
+      const pieces = (await view.screenshot())
+        .toString("base64")
+        .match(/.{1,5500}/g)!;
+      for (const [n, part] of pieces.entries())
+        console.log(
+          "PICTURE",
+          width + "-" + theme + "-dashboard",
+          n,
+          pieces.length,
+          part,
+        );
+      await view.mouse.move(0, 0);
       const back = view.getByRole("link", {
         name: "Back to pull request tests",
       });
