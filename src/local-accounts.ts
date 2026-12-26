@@ -539,7 +539,8 @@ export async function sendActivationCode(link: InvitationLink, token: string) {
     });
     throw new UserError(INVITATION_ENDED, 404);
   }
-  ensure(!(await findPersonByEmail(invitation.email)), ALREADY_JOINED, 409);
+  if (await findPersonByEmail(invitation.email))
+    throw new FormFieldError("email", ALREADY_JOINED, 409);
   const returnCode = await limitCodes(invitation);
   const code = randomBytes(24).toString("hex");
   const db = database();

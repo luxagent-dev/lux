@@ -210,11 +210,11 @@ try {
       };
       try {
         delivered = "";
-        await page.goto(
+        const signUp =
           local.origin +
-            "/sign-up?redirect_url=" +
-            encodeURIComponent(destination),
-        );
+          "/sign-up?redirect_url=" +
+          encodeURIComponent(destination);
+        await page.goto(signUp);
         await page.getByRole("button", { name: "Email me a code" }).click();
         await code.waitFor();
         assert.ok(delivered);
@@ -260,6 +260,16 @@ try {
           ).rowCount,
           1,
         );
+        if (outcome === "created") {
+          // The invitation is still open, but the address now has an account.
+          await page.context().clearCookies();
+          await page.goto(signUp);
+          await page.getByRole("button", { name: "Email me a code" }).click();
+          await page.getByText(/This email has an account/).waitFor();
+          await form(page)
+            .and(page.locator('input[aria-invalid="true"]:focus'))
+            .waitFor();
+        }
         console.log("ok   Back after account", outcome);
       } catch (error) {
         const url = new URL(page.url());
