@@ -172,34 +172,50 @@ const rows = (page: Page, count: number) =>
 async function checkEdges(page: Page, width: number, filtered = false) {
   const viewport = page.viewportSize()!;
   for (const size of [width, width === 390 ? 320 : 1024]) {
-    await page.setViewportSize({ ...viewport, width: size });
-    // The sidebar can move the whole page during a resize. Compare the
-    // controls and title in the same layout frame.
-    const { title, edges } = await page
+    // A transition can be over before Playwright gets the next frame.
+    const measurement = await page
       .locator(".search-page .finding-list-title a")
       .first()
-      .evaluate((link) => ({
-        title: {
-          x: link.getBoundingClientRect().x,
-          width: link.getBoundingClientRect().width,
-          height: link.getBoundingClientRect().height,
-        },
-        edges: [
-          ...document.querySelectorAll(
-            ".search-group h2, .search-page-filters .lux-filter-pills > button:first-child, .search-page .finding-chip:first-child",
-          ),
-        ].map((element) => ({
-          name: element.textContent,
-          x: element.getBoundingClientRect().left,
-        })),
-      }));
-    assert(title.width && title.height);
-    assert.equal(edges.length, filtered ? 3 : 4);
-    for (const edge of edges)
-      assert(
-        Math.abs(edge.x - title.x) <= 1,
-        `${size}px: ${edge.name} starts at ${edge.x}, titles at ${title.x}`,
-      );
+      .evaluateHandle((link, width) => {
+        const read = () => ({
+          title: {
+            x: link.getBoundingClientRect().x,
+            width: link.getBoundingClientRect().width,
+            height: link.getBoundingClientRect().height,
+          },
+          edges: [
+            ...document.querySelectorAll(
+              ".search-group h2, .search-page-filters .lux-filter-pills > button:first-child, .search-page .finding-chip:first-child",
+            ),
+          ].map((element) => ({
+            name: element.textContent,
+            x: element.getBoundingClientRect().left,
+          })),
+        });
+        const first = new Promise<ReturnType<typeof read>>((resolve) => {
+          if (innerWidth === width) resolve(read());
+          else
+            window.addEventListener("resize", () => resolve(read()), {
+              once: true,
+            });
+        });
+        return { first, read };
+      }, size);
+    await page.setViewportSize({ ...viewport, width: size });
+    const frames = await measurement.evaluate(async ({ first, read }) => [
+      await first,
+      read(),
+    ]);
+    await measurement.dispose();
+    for (const { title, edges } of frames) {
+      assert(title.width && title.height);
+      assert.equal(edges.length, filtered ? 3 : 4);
+      for (const edge of edges)
+        assert(
+          Math.abs(edge.x - title.x) <= 1,
+          `${size}px: ${edge.name} starts at ${edge.x}, titles at ${title.x}`,
+        );
+    }
   }
   await page.setViewportSize(viewport);
 }

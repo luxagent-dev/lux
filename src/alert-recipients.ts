@@ -307,6 +307,19 @@ export async function removeRecipientAddresses(
   }
 }
 
+// For a queue that closes. This includes people who unsubscribed, because their
+// link could start the alerts again.
+export async function removeAllRecipients(store: PostgresStore) {
+  const removed = await store.query(
+    "UPDATE lux_alert_recipients SET removed_at=now() WHERE owner=$1 AND removed_at IS NULL RETURNING id",
+    [store.owner],
+  );
+  for (const { id } of removed.rows) {
+    await stopDeliveries(store, id);
+    store.noteAuditResource("alert-recipient", id, "delete");
+  }
+}
+
 // Deleting the destination also deletes its queued alerts.
 const stopDeliveries = (store: PostgresStore, id: string) =>
   store.query(

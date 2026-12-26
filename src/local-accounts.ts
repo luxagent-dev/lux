@@ -9,6 +9,7 @@ import {
 } from "node:crypto";
 import { promisify } from "node:util";
 import * as z from "zod";
+import { isPersonRemoved } from "./account-status.ts";
 import { ensure, UserError } from "./domain.ts";
 import {
   FINDING_INVITER_ACTIVE,
@@ -23,6 +24,7 @@ import {
   type Account,
   type IdentityDirectory,
 } from "./identity.ts";
+import { log } from "./operational-logs.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { enforceRate } from "./request-rates.ts";
 import { digest as tokenDigest } from "./secrets.ts";
@@ -356,10 +358,19 @@ export async function createAccountFromInvitation(
     passwordHash: await hashPassword(chosen),
   };
   try {
-    await database().query(
-      "INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision) VALUES($1,$2,$3,$4)",
-      [person.id, person.email, person.passwordHash, person.revision],
+    // The invitation may have ended since it was read.
+    const created = await database().query(
+      `INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision)
+       SELECT $2::uuid,$3,$4,$5::uuid FROM (${INVITATION_LINKS[link]}) invitation`,
+      [
+        tokenDigest(token),
+        person.id,
+        person.email,
+        person.passwordHash,
+        person.revision,
+      ],
     );
+    ensure(created.rowCount, INVITATION_ENDED, 404);
   } catch (error) {
     // Two tabs creating the same account: the unique email index decides.
     if ((error as { code?: string }).code === "23505")
@@ -420,11 +431,19 @@ export async function signInWithSso(identity: SsoIdentity) {
     sso: { issuer: identity.issuer, subject: identity.subject },
   };
   try {
-    await database().query(
+    // The invitation may have ended since it was read.
+    const created = await database().query(
       `INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision,sso_issuer,sso_subject)
-       VALUES($1,$2,NULL,$3,$4,$5)`,
-      [person.id, person.email, person.revision, ...ssoLink(identity)],
+       SELECT $2::uuid,$3,NULL,$4::uuid,$5,$6 FROM (${INVITATION_LINKS[link.link]}) invitation`,
+      [
+        tokenDigest(link.token),
+        person.id,
+        person.email,
+        person.revision,
+        ...ssoLink(identity),
+      ],
     );
+    if (!created.rowCount) throw new SsoError("no-account");
   } catch (error) {
     // Two tabs creating the same account: the unique indexes decide.
     if ((error as { code?: string }).code === "23505")
@@ -563,8 +582,9 @@ export async function listPeople() {
   const sso = ssoSettings();
   const rows = (
     await database().query(
-      `SELECT id,email,created_at,password_hash IS NOT NULL AS password,sso_subject IS NOT NULL AS sso
-       FROM lux_local_people WHERE removed_at IS NULL ORDER BY created_at,id LIMIT 1000`,
+      `SELECT id,email,created_at,password_hash IS NOT NULL AS password,sso_subject IS NOT NULL AS sso,
+         (SELECT count(*)::int FROM lux_finding_team_members m WHERE m.owner='local:'||p.id) AS queue_members
+       FROM lux_local_people p WHERE removed_at IS NULL ORDER BY created_at,id LIMIT 1000`,
     )
   ).rows;
   // How each person can sign in now.
@@ -578,6 +598,7 @@ export async function listPeople() {
       email: owner.email,
       owner: true,
       joinedAt: null,
+      queueMembers: 0,
       signIn: { password: true, sso: Boolean(sso) },
     },
     ...rows.map((row) => ({
@@ -585,14 +606,27 @@ export async function listPeople() {
       email: row.email as string,
       owner: false,
       joinedAt: (row.created_at as Date).toISOString(),
+      queueMembers: row.queue_members as number,
       signIn: signIn(row.password as boolean, row.sso as boolean),
     })),
   ];
 }
 
+// The person is out, but a later step of their removal failed.
+export class UnfinishedRemovalError extends UserError {
+  constructor(email: string) {
+    super(
+      `${email} can't sign in any more, but Lux couldn't finish removing them. It will keep trying.`,
+      503,
+    );
+  }
+}
+
 // Removes a person from the server: their sessions end, they leave every
 // workspace and findings queue, and their API tokens, agent connections, and
-// chat bindings stop working. Company workspace records stay with the
+// chat bindings stop working. Everything in their own workspace that starts runs
+// or sends messages stops, and their own findings queue closes for its members.
+// Their findings and history stay stored. Company workspace records stay with the
 // workspace. The address can be invited again.
 // Removing someone already removed finishes any step that failed before.
 export async function removePerson(id: string) {
@@ -600,30 +634,147 @@ export async function removePerson(id: string) {
   z.uuid().parse(id);
   const owner = localOwner(id);
   const store = new PostgresStore(owner);
+  // This ends their access, so it stays a step of its own. The later steps can
+  // fail and be repeated.
+  const found = await store.query(
+    `UPDATE lux_local_people SET removed_at=COALESCE(removed_at,now()),sign_in_revision=$2,password_hash=NULL
+     WHERE id=$1 RETURNING email`,
+    [id, randomUUID()],
+  );
+  const person = found.rows[0] as { email: string } | undefined;
+  ensure(person, "Account not found.", 404);
+  const { revokeActorWorkspaces } = await import("./workspaces.ts");
+  const { stopRemovedPersonWork } = await import("./removed-person-work.ts");
+  const { closeFindingQueue, leaveFindingQueues } =
+    await import("./finding-queue.ts");
+  // The regular job repeats each of these steps until it succeeds.
+  const steps = [
+    () => endCredentials(owner),
+    () => revokeActorWorkspaces(owner, localOwner(OWNER_ID)),
+    () => stopRemovedPersonWork(store),
+    () => closeFindingQueue(store, "lux"),
+    () => leaveFindingQueues(store, id, "lux"),
+  ];
+  try {
+    await finishEach(steps, (step) => step());
+  } catch (error) {
+    log.error("Removing a person needs another attempt.", error);
+    throw new UnfinishedRemovalError(person.email);
+  }
+}
+
+// Does the work for every item, then reports the first failure.
+async function finishEach<T>(
+  items: T[],
+  work: (item: T) => Promise<void>,
+  stop = Infinity,
+) {
+  let failure: Error | undefined;
+  for (const item of items) {
+    if (Date.now() > stop) break;
+    try {
+      await work(item);
+    } catch (error) {
+      failure ??= error as Error;
+    }
+  }
+  if (failure) throw failure;
+}
+
+// Ends what a removed person could sign in with, and cancels the open invitations
+// sent to them before the removal.
+async function endCredentials(owner: string) {
+  const store = new PostgresStore(owner);
+  const { cancelInvitationsTo } = await import("./administrator-access.ts");
   await store.transaction(async () => {
-    const found = await store.query(
-      `UPDATE lux_local_people SET removed_at=COALESCE(removed_at,now()),sign_in_revision=$2,password_hash=NULL
-       WHERE id=$1 RETURNING id`,
-      [id, randomUUID()],
-    );
-    ensure(found.rowCount, "Account not found.", 404);
+    if (!(await isPersonRemoved(store))) return;
     await store.query(
       "DELETE FROM lux_webhooks WHERE owner=$1 AND kind IN ('slack','discord') AND oauth_managed=true",
       [owner],
     );
+    for (const table of ["lux_customer_tokens", "lux_agent_connections"])
+      await store.query(
+        `UPDATE ${table} SET revoked_at=now() WHERE owner=$1 AND revoked_at IS NULL`,
+        [owner],
+      );
+    await cancelInvitationsTo(store, owner, []);
   });
-  for (const table of ["lux_customer_tokens", "lux_agent_connections"])
-    await database().query(
-      `UPDATE ${table} SET revoked_at=now() WHERE owner=$1 AND revoked_at IS NULL`,
-      [owner],
-    );
+}
+
+// Repeats that step for people whose removal did not finish.
+export async function endFormerCredentials() {
+  if (identityKind() !== "local") return;
+  // Joins keep this fast on a server with many people and tokens.
+  const left = await database().query<{ owner: string }>(
+    `WITH gone AS (
+       SELECT 'local:'||id AS owner,lower(email) AS email,removed_at
+       FROM lux_local_people WHERE removed_at IS NOT NULL)
+     SELECT owner FROM (
+       SELECT owner FROM gone JOIN lux_customer_tokens t USING(owner) WHERE t.revoked_at IS NULL
+       UNION SELECT owner FROM gone JOIN lux_agent_connections c USING(owner) WHERE c.revoked_at IS NULL
+       UNION SELECT owner FROM gone JOIN lux_webhooks w USING(owner)
+         WHERE w.kind IN ('slack','discord') AND w.oauth_managed=true
+       UNION SELECT g.owner FROM gone g JOIN lux_workspace_invitations i ON lower(i.email)=g.email
+         WHERE i.created_at<=g.removed_at AND i.accepted_at IS NULL AND i.revoked_at IS NULL
+       UNION SELECT g.owner FROM gone g JOIN lux_finding_team_invites i ON lower(i.email)=g.email
+         WHERE i.created_at<=g.removed_at AND i.accepted_at IS NULL AND i.cancelled_at IS NULL) unfinished
+     ORDER BY random() LIMIT 100`,
+  );
+  await finishEach(
+    left.rows,
+    ({ owner }) => endCredentials(owner),
+    Date.now() + 3000,
+  );
+}
+
+// Ends the company memberships that people who were removed still have.
+export async function leaveFormerWorkspaces() {
+  if (identityKind() !== "local") return;
+  const left = await database().query<{ id: string }>(
+    `SELECT p.id FROM lux_local_people p WHERE p.removed_at IS NOT NULL
+       AND EXISTS(SELECT 1 FROM lux_workspace_members m
+         WHERE m.actor='local:'||p.id AND m.revoked_at IS NULL)
+     ORDER BY random() LIMIT 100`,
+  );
   const { revokeActorWorkspaces } = await import("./workspaces.ts");
-  await revokeActorWorkspaces(owner, localOwner(OWNER_ID));
-  // Cancels open invitations to them in every company.
-  const { cancelInvitationsTo } = await import("./administrator-access.ts");
-  await cancelInvitationsTo(store, owner, []);
-  const { leaveFindingQueues } = await import("./finding-queue.ts");
-  await leaveFindingQueues(store, id, "lux");
+  await finishEach(
+    left.rows,
+    ({ id }) => revokeActorWorkspaces(localOwner(id), localOwner(OWNER_ID)),
+    Date.now() + 3000,
+  );
+}
+
+// Stops the work in the workspaces of people who were removed.
+export async function stopFormerWork() {
+  if (identityKind() !== "local") return;
+  const { removedPersonWorkspaces, stopRemovedPersonWork } =
+    await import("./removed-person-work.ts");
+  await finishEach(
+    await removedPersonWorkspaces(),
+    (owner) => stopRemovedPersonWork(new PostgresStore(owner)),
+    Date.now() + 3000,
+  );
+}
+
+// Closes the queues of people who were removed from this server. Company queues
+// and the server owner's queue don't belong to anyone in lux_local_people.
+export async function closeFormerQueues() {
+  if (identityKind() !== "local") return;
+  const open = await database().query<{ id: string }>(
+    `SELECT p.id FROM lux_local_people p WHERE p.removed_at IS NOT NULL AND (
+       EXISTS(SELECT 1 FROM lux_finding_team_members m WHERE m.owner='local:'||p.id)
+       OR EXISTS(SELECT 1 FROM lux_finding_team_invites i
+         WHERE i.owner='local:'||p.id AND i.accepted_at IS NULL AND i.cancelled_at IS NULL)
+       OR EXISTS(SELECT 1 FROM lux_alert_recipients r
+         WHERE r.owner='local:'||p.id AND r.removed_at IS NULL))
+     ORDER BY random() LIMIT 100`,
+  );
+  const { closeFindingQueue } = await import("./finding-queue.ts");
+  await finishEach(
+    open.rows,
+    ({ id }) => closeFindingQueue(new PostgresStore(localOwner(id)), "lux"),
+    Date.now() + 3000,
+  );
 }
 
 // Keeps findings queue members in step with the people on this server.
@@ -639,17 +790,18 @@ export async function removeFormerQueueMembers() {
   );
   const { notFound, removeFindingTeamMember } =
     await import("./finding-queue.ts");
-  const stop = Date.now() + 3000;
-  let failure: Error | undefined;
-  for (const { owner, user_id: id } of left.rows) {
-    if (Date.now() > stop) break;
-    try {
-      await removeFindingTeamMember(new PostgresStore(owner), id, "lux");
-    } catch (error) {
-      if (!notFound(error)) failure ??= error as Error;
-    }
-  }
-  if (failure) throw failure;
+  await finishEach(
+    left.rows,
+    async ({ owner, user_id: id }) => {
+      try {
+        await removeFindingTeamMember(new PostgresStore(owner), id, "lux");
+      } catch (error) {
+        // Someone else removed them first.
+        if (!notFound(error)) throw error;
+      }
+    },
+    Date.now() + 3000,
+  );
 }
 
 // --- The identity directory --------------------------------------------------

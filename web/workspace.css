@@ -5823,6 +5823,14 @@ ol.reproduction-steps li {
   gap: var(--space-4);
   align-content: start;
 }
+/* Messages can name a long address. */
+.admin-people {
+  overflow-wrap: anywhere;
+}
+/* The place for a message takes no room while it is empty. */
+.admin-people > [role="alert"]:empty {
+  position: absolute;
+}
 .admin-people .admin-heading {
   margin-bottom: 0;
 }
@@ -5840,9 +5848,6 @@ ol.reproduction-steps li {
   grid-column: 1 / -1;
   margin: 0;
   color: var(--color-default);
-}
-.admin-people-email {
-  overflow-wrap: anywhere;
 }
 .admin-people-actions {
   display: flex;
@@ -12777,6 +12782,10 @@ a.finding-log-row:hover {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  /* Resize the title column and its headings in the same frame. */
+  .search-page-filters,
+  .search-page-top > .finding-chips,
+  .search-group,
   .finding-list-row,
   .finding-inbox-list > .finding-list {
     transition: none;
