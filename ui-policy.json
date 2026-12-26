@@ -4,11 +4,21 @@
     "-apple-system",
     "BlinkMacSystemFont",
     "SF Pro Text",
-    "SF Pro Display"
+    "SF Pro Display",
+    "Inter",
+    "Instrument Sans"
   ],
   "fontSizes": [12, 13, 14, 16, 18, 24],
   "colorSchemes": ["light", "dark"],
   "typeRules": [
+    {
+      "selector": ".finding-page .finding-comparison h3",
+      "sizes": [13]
+    },
+    {
+      "selector": ".arc-empty h2",
+      "sizes": [14]
+    },
     {
       "selector": ".review-source h1, .check-layout[data-pictures] h1",
       "sizes": [18]
@@ -16,6 +26,14 @@
     {
       "selector": ".review-heading h2",
       "sizes": [16]
+    },
+    {
+      "selector": ".finding-inbox h1",
+      "sizes": [14]
+    },
+    {
+      "selector": ".mobile-topbar .workspace-switcher-name",
+      "sizes": [15]
     },
     {
       "selector": ".app-brand-label",
@@ -91,6 +109,26 @@
       "selector": ".repair-settings .repair-account, .repair-settings .repair-account .hint",
       "rules": ["text-contrast"],
       "reason": "The fix settings form sits in a modal sheet over the agent page. The contrast checker counts page controls under the opaque sheet as overlapping elements, so it cannot measure these labels. They use the standard text tokens on the sheet background, which the other form labels in this sheet pass with."
+    },
+    {
+      "selector": ".finding-list-title a",
+      "rules": ["content-clipping"],
+      "reason": "A title is cut at one line on wide screens and two on narrow ones, so one long finding cannot push the rest of the list away. The link's accessible name and tooltip hold the full title, and the open finding shows it whole."
+    },
+    {
+      "selector": ".finding-list-area, .finding-crumb-area, .finding-crumb-area a",
+      "rules": ["content-clipping"],
+      "reason": "The page a finding was seen on stays one line. The tooltip holds the full address, which is also the link."
+    },
+    {
+      "selector": ".workspace-settings-more > button",
+      "rules": ["control-gap"],
+      "reason": "These entries continue the settings list above them, whose rows touch. Each row is a full 32px target, and a gap here would break the list's rhythm."
+    },
+    {
+      "selector": "#openai-form > .hint",
+      "rules": ["text-contrast"],
+      "reason": "The key form sits in an opaque dialog over the settings page. The contrast checker counts the page's fields under the dialog as overlapping elements, so it cannot measure this line on wide screens. On phones, where no field is under it, the same colors pass."
     }
   ]
 }

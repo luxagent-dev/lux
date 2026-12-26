@@ -37,7 +37,7 @@ function SignedInDashboard(
       accountAction={
         // design-system: native button: the account row's text action, styled by .account-action.
         <button className="account-action" onClick={signOut}>
-          Sign out
+          Log out
         </button>
       }
     />

@@ -1,8 +1,6 @@
-import { PostgresStore } from "./postgres.ts";
-import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { secretInput } from "./chat-secret-input.ts";
 import { createHash } from "node:crypto";
-import { chatAccount } from "./chat-run.ts";
+import { withChatRequest } from "./chat-run.ts";
 import type { ChatRunInput } from "./chat-run.ts";
 import {
   executeDiscordCommand,
@@ -20,14 +18,11 @@ import type { SuggestionRequest } from "./discord-suggestions.ts";
 // create a second implementation of admission, run controls or finding policy.
 // The scoped API of the Lux account linked to this chat user and channel.
 export async function chatAPI(input: ChatRunInput) {
-  const { owner, connectionId } = await chatAccount(input);
-  const automation = await workspaceAutomationAccess(new PostgresStore(owner));
-  const access = {
-    ...automation,
-    id: `chat:${input.kind}:${connectionId}`,
-    owner,
-    scopes: ["read", "write", "run", "cleanup"],
-  };
+  const connectionId = await withChatRequest(
+    input,
+    new Request(`${appOrigin()}/api/v1/agents`),
+    async (_store, _access, id) => id,
+  );
   return {
     connectionId,
     api: {
@@ -52,10 +47,17 @@ export async function chatAPI(input: ChatRunInput) {
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         });
-        const response = await customerRequest(
+        const response = await withChatRequest(
+          input,
           request,
-          access,
-          (value, store) => hostedAPI(value, owner, access, store),
+          (store, access) =>
+            customerRequest(
+              request,
+              access,
+              (value, shared) => hostedAPI(value, store.owner, access, shared),
+              store,
+            ),
+          { expectedConnectionId: connectionId },
         );
         const data = await response.json();
         if (!response.ok)

@@ -867,6 +867,7 @@ export interface Observation {
   body?: string;
   url?: string;
   blocked?: string[];
+  stopped?: string[];
   contractChecks?: ResponseContractCheck[];
   [key: string]: unknown;
 }

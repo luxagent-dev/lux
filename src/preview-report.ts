@@ -1,5 +1,6 @@
 import { redact } from "./domain.ts";
 import { checkAnswers } from "./native-execution.ts";
+import { publicReason, STOPPED_EARLY } from "./public-reason.ts";
 import type { Finding, PullRequestCheck, Run } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { Picture } from "./picture-frame.ts";
@@ -148,6 +149,7 @@ export function previewFinished(run: Run) {
 // What one commit's check found. Saved once, when its run ends.
 export type PreviewResult = {
   finished: boolean;
+  // Shown in Lux. The comment uses stopLine.
   stopped?: string;
   bugs: number;
   works: number;
@@ -197,6 +199,25 @@ export function previewResult(
     }),
   };
 }
+
+// Everyone who can read the repository reads this line.
+function stopLine(run: Run) {
+  const reason =
+    run.blockers?.join(" ") ||
+    publicReason(run) ||
+    "The run ended without a report.";
+  return reason === STOPPED_EARLY
+    ? reason
+    : `Why it stopped: ${plain(reason, 600)}`;
+}
+
+// A waiting comment gets its line again when it is posted. Without its run, it
+// says that testing stopped early.
+export const withPublicReason = (body: string, run?: Run) =>
+  body.replace(
+    /^(<!--[^\n]*\n\n###[^\n]*\n\n)Why it stopped: [^\n]*/,
+    (_, heading: string) => heading + (run ? stopLine(run) : STOPPED_EARLY),
+  );
 
 export type CommentFinding = Pick<
   Finding,
@@ -272,7 +293,7 @@ export function previewComment({
   return [
     previewMarker(ruleId),
     `### ${heading}`,
-    finished ? "" : `Why it stopped: ${plain(result.stopped || "", 600)}`,
+    finished ? "" : stopLine(run),
     ...findings
       .slice(0, SHOWN_FINDINGS)
       .map((finding, index) =>

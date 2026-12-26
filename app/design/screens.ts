@@ -22,11 +22,18 @@ const settings = (id: string, title: string, ready: string): Screen => ({
   id,
   title,
   group: "Settings",
-  route: "agents",
+  route: "workspace/general",
   states: ["populated"],
+  // The settings page lists these; a phone lists them in its Settings sheet.
   steps: [
-    { selector: "button", text: "Settings" },
-    { selector: '[role="menuitem"], .mobile-menu-row', text: title },
+    {
+      selector:
+        ".workspace-settings-more, .mobile-menu-shell button:last-child",
+    },
+    {
+      selector: ".workspace-settings-more button, .mobile-menu-row",
+      text: title,
+    },
   ],
   ready,
 });

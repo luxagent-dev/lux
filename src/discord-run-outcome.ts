@@ -1,5 +1,6 @@
 import type { Finding, Run } from "./domain.ts";
 import { reportableFinding } from "./bug-suggestions.ts";
+import { publicReason } from "./public-reason.ts";
 export function discordRunOutcome(run: Run, findings?: Finding[]) {
   if (run.state === "completed" && !findings) return "Testing finished";
   const saved = findings || [];
@@ -22,9 +23,10 @@ export function discordRunOutcome(run: Run, findings?: Finding[]) {
 
 // Keep the provider's raw reason in the run report; translate only this known
 // stop at the presentation boundary without guessing which budget was reached.
-export function discordRunFailure(run: Pick<Run, "error" | "stopReason">) {
-  const reason =
-    run.error || run.stopReason || "The run ended before it could finish.";
+export function discordRunFailure(
+  run: Pick<Run, "blockers" | "error" | "stopReason">,
+) {
+  const reason = publicReason(run) || "The run ended before it could finish.";
   return reason ===
     "Anthropic server_error: Anthropic stopped: budget_reached" ||
     reason === "Anthropic stopped: budget_reached"

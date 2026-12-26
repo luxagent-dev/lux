@@ -421,7 +421,11 @@ try {
     await isolationPage.evaluate((id) => {
       window.location.hash = `finding/${id}`;
     }, findingB.id);
-    await isolationPage.getByText("Attachment isolation beta").waitFor();
+    await isolationPage
+      .locator("h1[data-finding-title]", {
+        hasText: "Attachment isolation beta",
+      })
+      .waitFor();
     assert.equal(
       await isolationPage.getByText("Attachments saved.").isVisible(),
       false,

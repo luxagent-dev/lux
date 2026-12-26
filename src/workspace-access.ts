@@ -44,6 +44,11 @@ export function workspaceAccess(
 // It acts for the exact deployment through production release GitHub OIDC;
 // no workspace or workspace policy applies.
 
+// Slack and Discord OAuth start/callback act in the selected workspace:
+// administrators only, subject to the credentials policy. Connected chat
+// operations use the corresponding workspace role and policy below, bounded
+// by chat and automation scopes.
+
 // The decision for each published operation. `bun run lint` fails when an
 // operation is missing here or the server enforces something else, so every
 // new operation gets an explicit answer for company workspaces. In a personal
