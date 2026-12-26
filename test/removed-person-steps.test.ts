@@ -341,7 +341,7 @@ test(
       };
       const answers: (string | undefined)[] = [];
       const disabled =
-        "This run did not start: The person who started this run no longer has access.";
+        "This run did not start: The person who asked for it no longer has access.";
       for (const start of waiting)
         assert.notEqual(await answer(start), disabled);
       await f.pool.query(

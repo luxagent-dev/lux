@@ -141,7 +141,7 @@ async function withAuthority<T>(
   // The account may have changed since the start was requested.
   ensure(
     !(await isPersonRemoved(store, saved.actor)),
-    "The person who started this run no longer has access.",
+    "The person who asked for it no longer has access.",
     403,
   );
   let delegated = [...saved.delegatedScopes];
