@@ -19,7 +19,7 @@ import {
   signIn,
   signInWithSso,
 } from "../src/local-accounts.ts";
-import { PostgresStore } from "../src/postgres.ts";
+import { database, PostgresStore } from "../src/postgres.ts";
 import { startQueuedRun } from "../src/run-admission.ts";
 import { digest } from "../src/secrets.ts";
 import { revokeActorWorkspaces } from "../src/workspaces.ts";
@@ -290,6 +290,69 @@ test(
         assert.equal(await accept(old), 404);
         assert.equal(await accept(fresh), 200);
       }
+    });
+
+    await t.test("an invitation that ends while it is used", async () => {
+      const ways: [
+        string,
+        (email: string, token: string) => Promise<unknown>,
+        object,
+      ][] = [
+        [
+          "password",
+          (_email, token) =>
+            createAccountFromInvitation("workspaceInvite", token, PASSWORD),
+          { status: 404, message: /^This invitation has expired/ },
+        ],
+        [
+          "single sign-on",
+          (email, token) =>
+            signInWithSso({
+              issuer: "https://sso.example.test",
+              subject: email,
+              email,
+              returnPath: `/?workspaceInvite=${token}`,
+            }),
+          { reason: "no-account" },
+        ],
+      ];
+      const changes = {
+        removed:
+          "INSERT INTO lux_local_people(id,email,sign_in_revision,removed_at) VALUES(gen_random_uuid(),$1,gen_random_uuid(),now())",
+        cancelled:
+          "UPDATE lux_workspace_invitations SET revoked_at=now() WHERE email=$1",
+      };
+      await f.pool.query("DELETE FROM lux_request_rates");
+      for (const [way, use, refused] of ways)
+        for (const [reason, change] of Object.entries(changes)) {
+          const name = `${way}, ${reason}`;
+          const email = `${randomUUID()}@example.test`;
+          const token = await invite(first, email);
+          const pool = database();
+          const query = pool.query.bind(pool) as (
+            ...input: unknown[]
+          ) => Promise<unknown>;
+          // The change comes just before the account is saved.
+          const mocked = t.mock.method(
+            pool,
+            "query",
+            async (...input: unknown[]) => {
+              if (String(input[0]).includes("INSERT INTO lux_local_people")) {
+                mocked.mock.restore();
+                await f.pool.query(change, [email]);
+              }
+              return query(...input);
+            },
+          );
+          await assert.rejects(use(email, token), refused, name);
+          const { rows } = await f.pool.query(
+            `SELECT (SELECT count(*) FROM lux_local_people WHERE email=$1 AND removed_at IS NULL)::int AS accounts,
+               (SELECT count(*) FROM lux_local_people WHERE email=$1)::int
+                 +(SELECT count(*) FROM lux_workspace_invitations WHERE email=$1 AND revoked_at IS NOT NULL)::int AS changes`,
+            [email],
+          );
+          assert.deepEqual(rows, [{ accounts: 0, changes: 1 }], name);
+        }
     });
 
     await t.test("a start that waits", async () => {

@@ -357,13 +357,20 @@ export async function createAccountFromInvitation(
     revision: randomUUID(),
     passwordHash: await hashPassword(chosen),
   };
-  // The invitation may have ended since it was read.
-  ensure(await pendingInvitation(link, token), INVITATION_ENDED, 404);
   try {
-    await database().query(
-      "INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision) VALUES($1,$2,$3,$4)",
-      [person.id, person.email, person.passwordHash, person.revision],
+    // The invitation may have ended since it was read.
+    const created = await database().query(
+      `INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision)
+       SELECT $2::uuid,$3,$4,$5::uuid FROM (${INVITATION_LINKS[link]}) invitation`,
+      [
+        tokenDigest(token),
+        person.id,
+        person.email,
+        person.passwordHash,
+        person.revision,
+      ],
     );
+    ensure(created.rowCount, INVITATION_ENDED, 404);
   } catch (error) {
     // Two tabs creating the same account: the unique email index decides.
     if ((error as { code?: string }).code === "23505")
@@ -424,11 +431,19 @@ export async function signInWithSso(identity: SsoIdentity) {
     sso: { issuer: identity.issuer, subject: identity.subject },
   };
   try {
-    await database().query(
+    // The invitation may have ended since it was read.
+    const created = await database().query(
       `INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision,sso_issuer,sso_subject)
-       VALUES($1,$2,NULL,$3,$4,$5)`,
-      [person.id, person.email, person.revision, ...ssoLink(identity)],
+       SELECT $2::uuid,$3,NULL,$4::uuid,$5,$6 FROM (${INVITATION_LINKS[link.link]}) invitation`,
+      [
+        tokenDigest(link.token),
+        person.id,
+        person.email,
+        person.revision,
+        ...ssoLink(identity),
+      ],
     );
+    if (!created.rowCount) throw new SsoError("no-account");
   } catch (error) {
     // Two tabs creating the same account: the unique indexes decide.
     if ((error as { code?: string }).code === "23505")
