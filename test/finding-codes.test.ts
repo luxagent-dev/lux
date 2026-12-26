@@ -580,6 +580,15 @@ test(
       ).rows[0].number,
       1,
     );
+    await pool.query("UPDATE lux_preview_checks SET owner='two'");
+    assert.deepEqual(
+      (
+        await pool.query(
+          "SELECT owner,number FROM lux_page_numbers WHERE kind='check'",
+        )
+      ).rows,
+      [{ owner: "two", number: 1 }],
+    );
     await pool.query("DELETE FROM lux_deployment_rules");
     assert.equal(
       (
@@ -588,6 +597,126 @@ test(
         )
       ).rowCount,
       0,
+    );
+  },
+);
+
+async function numberedWorkspace(t: TestContext) {
+  const pool = await schema(t);
+  for (const file of (await readdir(migrations))
+    .filter((name) => name.endsWith(".sql"))
+    .sort())
+    await pool.query(await readFile(new URL(file, migrations), "utf8"));
+  return pool;
+}
+
+test(
+  "moving a page removes its old address and assigns a number in the destination",
+  options,
+  async (t) => {
+    const pool = await numberedWorkspace(t);
+    const id = randomUUID();
+    await pool.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES('a','run',$1,'{}'),('b','run',gen_random_uuid(),'{}')",
+      [id],
+    );
+    await pool.query("UPDATE lux_records SET owner='b' WHERE id=$1", [id]);
+    const lookup = async () =>
+      (
+        await pool.query(
+          "SELECT owner,kind,number FROM lux_page_numbers WHERE id=$1",
+          [id],
+        )
+      ).rows;
+    assert.deepEqual(await lookup(), [{ owner: "b", kind: "run", number: 2 }]);
+    await pool.query("UPDATE lux_records SET kind='agent' WHERE id=$1", [id]);
+    assert.deepEqual(await lookup(), [
+      { owner: "b", kind: "agent", number: 1 },
+    ]);
+    await pool.query("UPDATE lux_records SET owner=owner WHERE id=$1", [id]);
+    assert.deepEqual(await lookup(), [
+      { owner: "b", kind: "agent", number: 1 },
+    ]);
+  },
+);
+
+test(
+  "opposite creation orders and a burst of runs finish without losing a number",
+  options,
+  async (t) => {
+    const pool = await numberedWorkspace(t);
+    const create = async (first: string, second: string) => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const add = async (kind: string) =>
+          client.query(
+            "INSERT INTO lux_records(owner,kind,id,data) VALUES('one',$1,gen_random_uuid(),'{}')",
+            [kind],
+          );
+        await add(first);
+        await client.query("SELECT pg_sleep(0.1)");
+        await add(second);
+        await client.query("COMMIT");
+      } finally {
+        client.release(true);
+      }
+    };
+    await Promise.all([create("project", "agent"), create("agent", "project")]);
+    await Promise.all(
+      Array.from({ length: 10 }, () =>
+        pool.query(
+          "INSERT INTO lux_records(owner,kind,id,data) SELECT 'one','run',gen_random_uuid(),'{}' FROM generate_series(1,100)",
+        ),
+      ),
+    );
+    for (const [kind, count] of [
+      ["run", 1000],
+      ["project", 2],
+      ["agent", 2],
+    ] as const) {
+      const numbers = await pool.query(
+        "SELECT number FROM lux_page_numbers WHERE owner='one' AND kind=$1 ORDER BY number",
+        [kind],
+      );
+      assert.deepEqual(
+        numbers.rows.map((r) => r.number),
+        Array.from({ length: count }, (_, i) => i + 1),
+      );
+    }
+  },
+);
+
+test(
+  "closing an account retains its numbers and never reuses an old link",
+  options,
+  async (t) => {
+    const pool = await numberedWorkspace(t);
+    const add = () =>
+      pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES('one','run',gen_random_uuid(),'{}')",
+      );
+    await add();
+    await pool.query(
+      "INSERT INTO lux_openai_keys(owner,deleted_at) VALUES('one',now())",
+    );
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT number FROM lux_page_numbers WHERE owner='one'",
+        )
+      ).rows[0].number,
+      1,
+    );
+    await pool.query("DELETE FROM lux_records WHERE owner='one'");
+    await add();
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT number FROM lux_page_numbers WHERE owner='one'",
+        )
+      ).rows[0].number,
+      2,
     );
   },
 );
