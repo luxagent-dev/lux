@@ -841,10 +841,17 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   await page.getByRole("heading", { name: "Dashboard" }).waitFor();
   // The old public address still opens the homepage for a member.
   await page.goto(`${app.origin}/home`);
-  await page.locator("#product").waitFor();
+  const product = page.getByRole("region", { name: "Product" });
+  await product.waitFor();
   await page
     .getByRole("link", { name: "Dashboard", exact: true })
     .first()
+    .waitFor();
+  await page.getByRole("link", { name: "See the test run" }).click();
+  await page.waitForURL((url) => url.hash === "#console");
+  assert.equal(new URL(page.url()).pathname, "/home");
+  await product
+    .getByText("Open the same link as someone else", { exact: true })
     .waitFor();
   await context.close();
   checks.push(`${name}: someone who is signed in gets one Dashboard button`);
