@@ -291,7 +291,11 @@ try {
         await Promise.all([
           loadsAgain ? page.waitForEvent("load") : undefined,
           page.goForward(),
-        ]);
+        ]).catch(async (error) => {
+          console.log("DIAG292", at, JSON.stringify({ loadsAgain, url: page.url(), page: await page.evaluate(() => ({ ready: document.readyState, state: history.state, length: history.length, heading: [...document.querySelectorAll("h1, h2")].map((e) => (e as HTMLElement).innerText).slice(0, 6), body: document.body.innerText.slice(0, 200), navigations: performance.getEntriesByType("navigation").map((e) => [(e as PerformanceNavigationTiming).type, e.name]) })).catch(String) }));
+          throw error;
+        });
+        console.log("STEP292", at, loadsAgain);
         await page.waitForURL("**/reviews");
 
         // Pages Next renders itself, and Back to the list with its filters.
