@@ -38,6 +38,82 @@ try {
   app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   const { origin, pool, token } = app;
   const clerk = clerkBuildFixture();
+  // Clerk can finish before React reaches the server's waiting card.
+  // Supply a ready, signed-out client before any page scripts run.
+  for (const width of [1440, 390]) {
+    for (const [path, form] of [
+      ["/sign-in", "Sign in form"],
+      ["/sign-up", "Sign up form"],
+    ] as const) {
+      const context = await browser.newContext({
+        viewport: { width, height: 844 },
+      });
+      await context.addInitScript(() => {
+        const client = {
+          signIn: {},
+          signUp: {},
+          sessions: [],
+          activeSessions: [],
+        };
+        const resources = {
+          client,
+          session: null,
+          user: null,
+          organization: null,
+        };
+        Object.assign(window, {
+          Clerk: {
+            ...resources,
+            version: "6.0.0",
+            loaded: true,
+            status: "ready",
+            isSignedIn: false,
+            addListener(listener: (value: typeof resources) => void) {
+              listener(resources);
+              return () => {};
+            },
+            on(
+              event: string,
+              listener: (status: string) => void,
+              options?: { notify: boolean },
+            ) {
+              if (event === "status" && options?.notify) listener("ready");
+            },
+            off() {},
+            mountSignIn(node: HTMLElement) {
+              node.textContent = "Sign in form";
+            },
+            mountSignUp(node: HTMLElement) {
+              node.textContent = "Sign up form";
+            },
+            unmountSignIn() {},
+            unmountSignUp() {},
+          },
+        });
+      });
+      await context.route(`${clerk.issuer}/**`, (route) =>
+        route.fulfill({
+          contentType: "text/javascript",
+          headers: { "access-control-allow-origin": "*" },
+          body: "",
+        }),
+      );
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (message) => {
+        if (message.type() === "error") errors.push(message.text());
+      });
+      const session = await context.newCDPSession(page);
+      await session.send("Emulation.setCPUThrottlingRate", { rate: 12 });
+      await page.goto(origin + path);
+      await page.getByText(form, { exact: true }).waitFor();
+      await page.locator(".pending").waitFor({ state: "detached" });
+      assert.deepEqual(errors, [], `${path} at ${width}: ${errors.join("\n")}`);
+      await context.close();
+    }
+  }
+
   for (const width of [1440, 390])
     for (const loading of [true, false]) {
       const at = `${width}, ${loading ? "while the dashboard loads" : "once it is ready"}`;
