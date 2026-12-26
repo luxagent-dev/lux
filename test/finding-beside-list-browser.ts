@@ -1,0 +1,700 @@
+// Failure cases: opening a finding moves the list or leaves the finding's dot;
+// the sidebar and the empty side disagree about how many are unread; a key that
+// only moves through the list marks a finding read; a finding opened from
+// "Unread only" vanishes from it; stepping past a page leaves the list behind;
+// a row under the pointer hides its state; a filter, sort or page chosen beside
+// a finding is lost on Back or Escape; a page chosen while the list loads is
+// replaced by the list; a finding that arrives takes the focus from a menu opened meanwhile;
+// joining a shared queue shows the person's own list;
+// a refresh or a resize closes a dialog and drops what was typed in it;
+// a new finding is not counted until a reload; a view-only member, who cannot
+// save what they read, is told everything is unread; a narrow screen shows both.
+// Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
+// Evidence: test-results/enterprise/finding-beside-list-browser.
+import "./clerk-accounts.ts";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Page } from "playwright";
+import { enterpriseBrowser } from "./enterprise-browser.ts";
+import { enterpriseFixture } from "./enterprise-fixture.ts";
+import {
+  checkRowEdges,
+  openFindingsMenu,
+  openFindingsSubmenu,
+  pickInFindingMenu,
+  pickInFindingsMenu,
+} from "./findings-page.ts";
+import { FINDINGS_PAGE } from "../web/finding-list-page.ts";
+
+const f = await enterpriseFixture("finding-beside-list");
+const suffix = randomUUID().slice(0, 8);
+const owner = `user_owner_${suffix}`;
+const operator = `user_operator_${suffix}`;
+const viewer = `user_viewer_${suffix}`;
+const company = (
+  await f.call(owner, "/workspaces", "POST", { name: "Northwind" })
+).data.owner as string;
+for (const [user, role] of [
+  [operator, "operator"],
+  [viewer, "viewer"],
+] as const) {
+  const invitation = await f.call(
+    owner,
+    "/workspace/invitations",
+    "POST",
+    { email: `${user}@example.test`, role },
+    company,
+  );
+  const joined = await f.call(user, "/workspace/invitations/accept", "POST", {
+    token: invitation.data.token,
+  });
+  assert.equal(joined.status, 200);
+}
+
+const count = FINDINGS_PAGE + 3;
+const unread = 3;
+const at = (minutes: number) =>
+  new Date(Date.now() - minutes * 60_000).toISOString();
+async function seed(workspace?: string) {
+  const call = async (path: string, body: unknown) => {
+    const result = await f.call(owner, path, "POST", body, workspace);
+    assert(result.status < 300, JSON.stringify(result.data));
+    return result.data;
+  };
+  const project = await call("/projects", {
+    name: "Shop",
+    origin: "https://shop.example.test",
+  });
+  const agent = await call("/agents", {
+    projectId: project.id,
+    name: "Shop tests",
+  });
+  const put = (kind: string, record: { id: string }) =>
+    f.pool.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
+      [workspace || `clerk:${owner}`, kind, record.id, JSON.stringify(record)],
+    );
+  const run = {
+    id: randomUUID(),
+    agentId: agent.id,
+    projectId: project.id,
+    state: "completed",
+    phase: "done",
+    createdAt: at(90),
+    updatedAt: at(90),
+    completedAt: at(89),
+    snapshot: { agent, project },
+  };
+  await put("run", run);
+  const add = async (title: string, minutes: number, read: boolean) => {
+    const id = randomUUID();
+    await put("finding", {
+      id,
+      projectId: project.id,
+      runId: run.id,
+      title,
+      surface: "https://shop.example.test/checkout",
+      severity: /^Finding (11|40)$/.test(title) ? "low" : "high",
+      status: "confirmed",
+      expected: "The order is placed.",
+      actual: "The order is rejected.",
+      impact: "Customers cannot pay.",
+      steps: "Open checkout and pay.",
+      basis: "Checkout offers to pay.",
+      suggestedFix: "Keep the saved total.",
+      evidenceIds: [],
+      fingerprint: id,
+      ...(read ? { readBy: { [owner]: at(1), [operator]: at(1) } } : {}),
+      createdAt: at(minutes),
+      updatedAt: at(minutes),
+    } as { id: string });
+    return id;
+  };
+  const ids: string[] = [];
+  for (let index = 0; index < count; index++)
+    ids.push(await add(`Finding ${index + 1}`, index + 1, index >= unread));
+  return { ids, add };
+}
+const personal = await seed();
+const shared = await seed(company);
+const app = await enterpriseBrowser(f, "finding-beside-list");
+
+const row = (page: Page, id: string) =>
+  page.locator(`.finding-list-row[data-finding-id="${id}"]`);
+const ready = (page: Page) =>
+  page.locator('[data-inbox-ready="true"] .finding-list-row a').first();
+const heading = (page: Page, name: string) =>
+  page.getByRole("heading", { name, level: 1, exact: true });
+const nothingOpen = (page: Page, text: string) =>
+  page.locator(".finding-none").getByText(text, { exact: true }).waitFor();
+const sidebarCount = (page: Page, value: number) =>
+  page.waitForFunction(
+    (text) =>
+      document.querySelector("#findings-nav")?.textContent?.trim() === text,
+    value ? `Findings${value}` : "Findings",
+  );
+/** The page reads everything again when someone returns to its tab. */
+const comeBack = (page: Page) =>
+  page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+const listTop = (page: Page) =>
+  page.locator(".finding-inbox-list").evaluate((list) => list.scrollTop);
+/** A page whose next change of address is announced only when asked for. */
+type Late = Window & { late?: boolean; announce?: () => void };
+/** Keeps one kind of request waiting until the returned function is called. */
+async function hold(page: Page, url: string) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(url, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  return release;
+}
+const readBy = async (id: string, user: string) =>
+  (
+    await f.pool.query(
+      "SELECT data->'readBy'->>$2 AS at FROM lux_records WHERE kind='finding' AND id=$1",
+      [id, user],
+    )
+  ).rows[0].at as string | null;
+
+try {
+  for (const [label, user, workspace, { ids, add }] of [
+    ["personal", owner, "", personal],
+    ["company", operator, company, shared],
+  ] as const) {
+    const { page, context } = await app.page(
+      user,
+      workspace,
+      1440,
+      workspace ? "light" : "dark",
+    );
+    page.setDefaultTimeout(15_000);
+    // Older browsers have no Navigation API.
+    if (workspace)
+      await context.addInitScript(() =>
+        Object.defineProperty(window, "navigation", { value: undefined }),
+      );
+    const { origin } = new URL(page.url());
+    await page.goto(`${origin}/#findings`);
+    await page.reload();
+    assert.equal(
+      await page.evaluate(() => "navigation" in window && !!window.navigation),
+      !workspace,
+    );
+    await ready(page).waitFor();
+
+    // Nothing is open, and both counts say the same.
+    await nothingOpen(page, `${unread} unread findings`);
+    await sidebarCount(page, unread);
+    assert.equal(await page.locator("[data-selected]").count(), 0);
+    const { edge } = await checkRowEdges(page);
+    const panes = await page.evaluate(() => {
+      const list = document.querySelector(".finding-list-pane")!;
+      const box = list.getBoundingClientRect();
+      const finding = document
+        .querySelector(".finding-pane")!
+        .getBoundingClientRect();
+      return {
+        line: getComputedStyle(list).borderRightWidth,
+        gap: finding.left - box.right,
+        sideways: document.documentElement.scrollWidth > innerWidth,
+      };
+    });
+    assert.deepEqual(panes, { line: "1px", gap: 0, sideways: false });
+
+    // Under the pointer a row swaps its age for its menu. Its state stays, and
+    // nothing moves.
+    const parts = () =>
+      row(page, ids[4]!).evaluate((element) =>
+        ["title a", "state svg", "facts", "age", "more"].map((part) => {
+          const found = element.querySelector(`.finding-list-${part}`)!;
+          const { x, y, width, height } = found.getBoundingClientRect();
+          const style = getComputedStyle(found);
+          return {
+            part,
+            box: { x, y, width, height },
+            seen: style.visibility === "visible" && style.opacity !== "0",
+          };
+        }),
+      );
+    const seen = (all: Awaited<ReturnType<typeof parts>>) =>
+      all.filter((item) => item.seen).map((item) => item.part);
+    await page.mouse.move(0, 0);
+    const still = await parts();
+    assert.deepEqual(seen(still), ["title a", "state svg", "facts", "age"]);
+    await row(page, ids[4]!).hover();
+    // As drawn: before the next frame, styles that use :has() can be old.
+    await page.evaluate(
+      () =>
+        new Promise((drawn) =>
+          requestAnimationFrame(() => requestAnimationFrame(drawn)),
+        ),
+    );
+    const hovered = await parts();
+    assert.deepEqual(seen(hovered), ["title a", "state svg", "facts", "more"]);
+    assert.deepEqual(
+      hovered.map((item) => item.box),
+      still.map((item) => item.box),
+    );
+    const [state, more] = [hovered[1]!.box, hovered[4]!.box];
+    assert(
+      state.y + state.height <= more.y,
+      `The menu covers the state: ${JSON.stringify({ state, more })}`,
+    );
+    if (label === "personal")
+      await page.screenshot({ path: `${app.output}/hover.png` });
+    await page.mouse.move(0, 0);
+
+    // Keys move through the list and mark nothing read. Enter opens.
+    await page.keyboard.press("j");
+    await page.keyboard.press("j");
+    await page.keyboard.press("k");
+    await page.keyboard.press("j");
+    assert.match(page.url(), /#findings$/);
+    assert(
+      await row(page, ids[1]!)
+        .getByRole("link")
+        .evaluate((link) => link === document.activeElement),
+    );
+    assert.equal(await readBy(ids[1]!, user), null);
+    await page.keyboard.press("Enter");
+    await heading(page, "Finding 2").waitFor();
+    await sidebarCount(page, unread - 1);
+    await row(page, ids[1]!).and(page.locator('[data-read="true"]')).waitFor();
+    assert.equal(
+      await row(page, ids[1]!).getByRole("link").getAttribute("aria-current"),
+      "true",
+    );
+    await checkRowEdges(page, edge);
+    await page.getByText(`2 of ${count}`, { exact: true }).waitFor();
+
+    // Escape closes it, and Back and Forward agree.
+    await page.keyboard.press("Escape");
+    await nothingOpen(page, `${unread - 1} unread findings`);
+    await page.goForward();
+    await heading(page, "Finding 2").waitFor();
+    await page.goBack();
+    await nothingOpen(page, `${unread - 1} unread findings`);
+
+    // Opening one far down leaves the list where it was; the next one too.
+    await row(page, ids[30]!).scrollIntoViewIfNeeded();
+    const top = await listTop(page);
+    assert(top > 200, `The list was scrolled to ${top}`);
+    await row(page, ids[30]!).getByRole("link").click();
+    await heading(page, "Finding 31").waitFor();
+    assert.equal(await listTop(page), top);
+    await row(page, ids[29]!).getByRole("link").click();
+    await heading(page, "Finding 30").waitFor();
+    assert.equal(await listTop(page), top);
+    await page.keyboard.press("j");
+    assert(await heading(page, "Finding 30").isVisible());
+    await page.reload();
+    await heading(page, "Finding 30").waitFor();
+    await ready(page).waitFor();
+    await page.waitForFunction(
+      (top) =>
+        Math.abs(
+          document.querySelector(".finding-inbox-list")!.scrollTop - top,
+        ) <= 1,
+      top,
+    );
+    // However many were opened, Back is the list.
+    await page.goBack();
+    await nothingOpen(page, `${unread - 1} unread findings`);
+
+    // Stepping past the end of a page takes the list along.
+    await row(page, ids[FINDINGS_PAGE - 1]!)
+      .getByRole("link")
+      .click();
+    await heading(page, `Finding ${FINDINGS_PAGE}`).waitFor();
+    await page.getByRole("button", { name: "Next finding" }).click();
+    await heading(page, `Finding ${FINDINGS_PAGE + 1}`).waitFor();
+    await row(page, ids[FINDINGS_PAGE]!)
+      .and(page.locator("[data-selected]"))
+      .waitFor();
+    await page
+      .getByText(`${FINDINGS_PAGE + 1} of ${count}`, { exact: true })
+      .waitFor();
+    await page.getByRole("button", { name: "Previous finding" }).click();
+    await row(page, ids[FINDINGS_PAGE - 1]!)
+      .and(page.locator("[data-selected]"))
+      .waitFor();
+
+    // Read from "Unread only", a finding stays in the list it was opened from.
+    await page.locator("#findings-nav").click();
+    await nothingOpen(page, `${unread - 1} unread findings`);
+    await pickInFindingsMenu(page, "Unread only");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(
+      (n) => document.querySelectorAll(".finding-list-row").length === n,
+      unread - 1,
+    );
+    await row(page, ids[0]!).getByRole("link").click();
+    await heading(page, "Finding 1").waitFor();
+    await sidebarCount(page, unread - 2);
+    const searched = page.waitForResponse((response) =>
+      response.url().endsWith("/api/findings/search"),
+    );
+    await comeBack(page);
+    await searched;
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator(".finding-list-row").count(), unread - 1);
+    await page.getByText(`1 of ${unread - 1}`, { exact: true }).waitFor();
+    await page.screenshot({ path: `${app.output}/${label}-unread.png` });
+    await page.keyboard.press("Escape");
+    await nothingOpen(page, "1 unread finding");
+
+    // Also after a reload.
+    await row(page, ids[2]!).getByRole("link").click();
+    await heading(page, "Finding 3").waitFor();
+    await sidebarCount(page, 0);
+    await page.reload();
+    await heading(page, "Finding 3").waitFor();
+    await row(page, ids[2]!).and(page.locator("[data-selected]")).waitFor();
+
+    // A link opens the finding beside the list, in a tab that has none yet.
+    const tab = await context.newPage();
+    await tab.goto(`${origin}/#finding/${ids[7]}`);
+    await heading(tab, "Finding 8").waitFor();
+    await row(tab, ids[7]!).and(tab.locator("[data-selected]")).waitFor();
+    await tab.close();
+
+    // A new finding is counted without a reload.
+    const fresh = await add("A new finding", 0, false);
+    await comeBack(page);
+    await sidebarCount(page, 1);
+    await page.locator("#findings-nav").click();
+    await nothingOpen(page, "1 unread finding");
+    await row(page, fresh).getByRole("link").click();
+    await heading(page, "A new finding").waitFor();
+    await sidebarCount(page, 0);
+    await page.keyboard.press("Escape");
+    await nothingOpen(page, "No finding selected");
+
+    // What changes in the list beside a finding is what Back and Escape show,
+    // also when the finding was reloaded in between.
+    const listed = () =>
+      page.locator(".finding-list-row").evaluateAll((all) => ({
+        first: (all[0] as HTMLElement | undefined)?.dataset.findingId,
+        count: all.length,
+      }));
+    const chips = () => page.locator(".finding-chip").allInnerTexts();
+    const settle = async (rows: number, names: string[]) => {
+      await page.waitForFunction(
+        ([rows, names]) =>
+          document.querySelectorAll(".finding-list-row").length === rows &&
+          [...document.querySelectorAll(".finding-chip")]
+            .map((chip) => chip.textContent)
+            .join() === names.join(),
+        [rows, names] as const,
+      );
+    };
+    const total = count + 1;
+    const choose = async (menu: RegExp, name: string) => {
+      await openFindingsMenu(page);
+      await openFindingsSubmenu(page, menu);
+      await page.getByRole("menuitemradio", { name, exact: true }).click();
+      // One Escape for each open menu: one more would close the finding.
+      const menus = page.locator('[role="menu"]:not([data-closed])');
+      for (let open; (open = await menus.count());) {
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(
+          (open) =>
+            document.querySelectorAll('[role="menu"]:not([data-closed])')
+              .length < open,
+          open,
+        );
+      }
+      await page.getByRole("menu").first().waitFor({ state: "detached" });
+    };
+    const removeChip = (name: RegExp) =>
+      page.getByRole("button", { name }).click();
+    const steps: [string, string, () => Promise<unknown>, number, string[]][] =
+      [
+        [
+          "adding a filter",
+          "#findings?search=Finding+1",
+          () => choose(/^Severity/, "Low"),
+          1,
+          ["All findings", "“Finding 1”", "Low"],
+        ],
+        [
+          "removing a filter",
+          "#findings?search=Finding+1&severity=low",
+          () => removeChip(/^Remove severity/),
+          11,
+          ["All findings", "“Finding 1”"],
+        ],
+        [
+          "removing the search",
+          "#findings?search=Finding+1&severity=low",
+          () => removeChip(/^Clear search/),
+          2,
+          ["All findings", "Low"],
+        ],
+        [
+          "changing the sort",
+          "#findings?search=Finding+1",
+          async () => {
+            await choose(/^Sort/, "Oldest first");
+            // The same rows, so only their order says they have arrived.
+            await page
+              .locator(".finding-list-row")
+              .first()
+              .and(row(page, ids[18]!))
+              .waitFor();
+          },
+          11,
+          ["All findings", "“Finding 1”", "Oldest first"],
+        ],
+        [
+          "changing the page",
+          "#findings?snooze=all",
+          () => page.getByRole("button", { name: "Next page" }).click(),
+          total - FINDINGS_PAGE,
+          ["All findings"],
+        ],
+      ];
+    for (const [name, address, change, rows, names] of steps)
+      for (const reload of [false, true])
+        for (const leave of ["Back", "Escape"]) {
+          const at = `${label}: ${name}, ${reload ? "reload, " : ""}${leave}`;
+          await page.goto("about:blank");
+          await page.goto(`${origin}/${address}`);
+          await ready(page).waitFor();
+          await row(page, ids[10]!).getByRole("link").click();
+          await page.locator(".queue-detail-card h1").waitFor();
+          await change();
+          await settle(rows, names).catch(async () =>
+            assert.fail(
+              `${at}: ${JSON.stringify([await listed(), await chips()])}`,
+            ),
+          );
+          const before = await listed();
+          if (reload) {
+            await page.reload();
+            await page.locator(".queue-detail-card h1").waitFor();
+            await settle(rows, names);
+          }
+          if (leave === "Back") await page.goBack();
+          else await page.keyboard.press("Escape");
+          await page.locator(".finding-none").waitFor();
+          // Long enough for a list with the old filters to arrive.
+          await page.waitForTimeout(400);
+          assert.deepEqual(await chips(), names, at);
+          assert.deepEqual(await listed(), before, at);
+          // Its address says the same.
+          await page.reload();
+          await settle(rows, names).catch(() => assert.fail(`${at}: address`));
+        }
+
+    // A finding that arrives takes the focus, unless someone went on: then the
+    // menu they opened in the list stays.
+    await page.goto("about:blank");
+    await page.goto(`${origin}/#findings`);
+    await ready(page).waitFor();
+    for (const wentOn of [false, true]) {
+      const id = ids[wentOn ? 8 : 6]!;
+      const name = `Finding ${wentOn ? 9 : 7}`;
+      const release = await hold(page, `**/api/findings/${id}/queue`);
+      await row(page, id).getByRole("link").click();
+      await page.waitForURL(`**/#finding/${id}`);
+      const menu = wentOn ? await openFindingsMenu(page) : undefined;
+      release();
+      const title = page.locator("[data-finding-title]");
+      await title.and(heading(page, name)).waitFor();
+      if (!menu)
+        await page.waitForFunction(() =>
+          document.activeElement?.matches("[data-finding-title]"),
+        );
+      else {
+        await page.waitForTimeout(300);
+        assert(await menu.isVisible(), `${label}: the menu closed by itself`);
+        assert(
+          await menu.evaluate((menu) => menu.contains(document.activeElement)),
+          `${label}: the finding took the focus from the menu`,
+        );
+        await page.keyboard.press("Escape");
+      }
+    }
+
+    // What someone is typing about a finding stays through a refresh, a saved
+    // tag, and a window that gets too narrow for the list and wide again.
+    const resize = async () => {
+      for (const width of [1000, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForFunction(
+          (wide) => !!document.querySelector(".finding-list-pane") === wide,
+          width === 1440,
+        );
+      }
+    };
+    const refreshed = async () => {
+      // The finding is read again once it is half a minute old.
+      await page.evaluate(() => {
+        const now = Date.now.bind(Date);
+        Date.now = () => now() + 31_000;
+      });
+      const read = page.waitForResponse((response) =>
+        response.url().endsWith(`/api/findings/${ids[8]}/queue`),
+      );
+      await comeBack(page);
+      await read;
+    };
+    for (const [entry, field] of [
+      ["Priority, assignee and tags", "Add tag"],
+      ["Add note", "Note"],
+    ] as const) {
+      await pickInFindingMenu(page, entry);
+      const input = page.getByRole("dialog").getByLabel(field, { exact: true });
+      if (field === "Add tag") {
+        await input.fill("checkout-v2");
+        await input.press("Enter");
+        await page
+          .getByRole("button", { name: "Remove tag checkout-v2", exact: true })
+          .waitFor();
+      }
+      await input.fill("Half a thought");
+      for (const change of [refreshed, resize]) {
+        await change();
+        await page.waitForTimeout(200);
+        assert.equal(
+          (await input.count()) && (await input.inputValue()),
+          "Half a thought",
+          `${label}: ${entry} after ${change.name}`,
+        );
+      }
+      await page.goto("about:blank");
+      await page.goto(`${origin}/#finding/${ids[8]}`);
+      await heading(page, "Finding 9").waitFor();
+    }
+
+    // A page chosen while the list loads opens, also when the browser is slow
+    // to announce the new address and the list becomes ready in between.
+    await page.addInitScript(() => {
+      window.addEventListener("hashchange", (event) => {
+        const page = window as Late;
+        if (!page.late) return;
+        page.late = false;
+        event.stopImmediatePropagation();
+        const { oldURL, newURL } = event;
+        page.announce = () =>
+          window.dispatchEvent(
+            new HashChangeEvent("hashchange", { oldURL, newURL }),
+          );
+      });
+    });
+    for (const width of [1440, 390])
+      for (const target of ["runs", "workspace/general"]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto("about:blank");
+        const release = await hold(page, "**/api/findings/workspaces");
+        await page.goto(`${origin}/#findings`);
+        await page.getByRole("button", { name: /^Filter and view/ }).waitFor();
+        await page.evaluate((target) => {
+          (window as Late).late = true;
+          window.location.hash = target;
+        }, target);
+        await page.waitForFunction(() => (window as Late).announce);
+        release();
+        await ready(page).waitFor();
+        assert.equal(
+          new URL(page.url()).hash,
+          `#${target}`,
+          `${label}: ${target} at ${width}`,
+        );
+        await page.evaluate(() => (window as Late).announce!());
+        await page.locator(".finding-inbox").waitFor({ state: "detached" });
+        assert.equal(new URL(page.url()).hash, `#${target}`);
+      }
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // The list is read again while the next finding, on its next page, opens.
+    await page.goto("about:blank");
+    await page.goto(`${origin}/#findings`);
+    await ready(page).waitFor();
+    await page.locator(".finding-list-title a").last().click();
+    const place = (value: number) =>
+      page.locator(".finding-place").getByText(new RegExp(`^${value} of `));
+    await place(FINDINGS_PAGE).waitFor();
+    await page.evaluate(() => {
+      (window as Late).late = true;
+      (window as Late).announce = undefined;
+    });
+    await page.getByRole("button", { name: "Next finding" }).click();
+    await page.waitForFunction(() => (window as Late).announce);
+    const again = page.waitForResponse("**/api/findings/search");
+    await comeBack(page);
+    await again;
+    await page.waitForTimeout(500);
+    await page.evaluate(() => (window as Late).announce!());
+    await place(FINDINGS_PAGE + 1)
+      .waitFor()
+      .catch(() => assert.fail(`${label}: the list stayed on its first page`));
+
+    // Too narrow for both: the list, then the finding.
+    await page.goto("about:blank");
+    await page.goto(`${origin}/#findings`);
+    await page.setViewportSize({ width: 1023, height: 800 });
+    await ready(page).waitFor();
+    assert.equal(await page.locator(".finding-none").count(), 0);
+    await row(page, ids[4]!).getByRole("link").click();
+    await heading(page, "Finding 5").waitFor();
+    assert.equal(await page.locator(".finding-list-row").count(), 0);
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await row(page, ids[4]!).and(page.locator("[data-selected]")).waitFor();
+    await context.close();
+    console.log(`ok   ${label}`);
+  }
+
+  // Someone new accepts an invitation to a shared queue, and the answer comes
+  // after their own empty list. They see the queue, also after a reload. Had
+  // they opened another page by then, they stay there.
+  for (const wentOn of [false, true]) {
+    const guest = `user_guest_${wentOn}_${suffix}`;
+    const invited = await f.call(
+      owner,
+      "/findings/team/invites",
+      "POST",
+      { email: `${guest}@example.test`, role: "member" },
+      "",
+    );
+    assert.equal(invited.status, 201, JSON.stringify(invited.data));
+    const { page, context } = await app.page(guest, "", 1440, "dark");
+    page.setDefaultTimeout(15_000);
+    const { origin } = new URL(page.url());
+    const release = await hold(page, "**/api/findings/team/invites/accept");
+    await page.goto("about:blank");
+    await page.goto(
+      `${origin}/?findingInvite=${new URL(invited.data.inviteUrl).searchParams.get("token")}#findings`,
+    );
+    await page.locator(`[data-inbox-ready="true"]`).waitFor();
+    if (wentOn) await page.locator("#runs-nav").click();
+    release();
+    await page.getByText("You joined the finding queue.").waitFor();
+    if (wentOn) assert.equal(new URL(page.url()).hash, "#runs");
+    else
+      for (const reload of [false, true]) {
+        if (reload) await page.reload();
+        await row(page, personal.ids[4]!).waitFor();
+        assert.match(
+          decodeURIComponent(page.url()),
+          new RegExp(`workspaceOwner=clerk:${owner}`),
+        );
+      }
+    await context.close();
+    console.log(`ok   invitation, ${wentOn ? "on another page" : "waiting"}`);
+  }
+
+  const { page, context } = await app.page(viewer, company, 1440, "dark");
+  page.setDefaultTimeout(15_000);
+  await page.goto(new URL("#findings", page.url()).toString());
+  await ready(page).waitFor();
+  await nothingOpen(page, "No finding selected");
+  await sidebarCount(page, 0);
+  assert.equal(await page.locator("[data-unread]").count(), 0);
+  await context.close();
+} finally {
+  await app.close();
+}

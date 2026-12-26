@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Locator } from "playwright";
 import { createLux } from "./local-server.ts";
+import { openSetting } from "./settings-page.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import type { TokenRecord } from "../web/model.ts";
@@ -150,15 +151,7 @@ try {
       const activate = async (locator: Locator) =>
         width === 390 ? locator.tap() : locator.click();
       const open = async () => {
-        await activate(
-          page.getByRole("button", { name: "Settings", exact: true }),
-        );
-        await activate(
-          page.getByRole(width === 390 ? "button" : "menuitem", {
-            name: "Lux API tokens",
-            exact: true,
-          }),
-        );
+        await openSetting(page, "Lux API tokens");
         await page
           .getByRole("heading", { name: "API tokens", exact: true })
           .waitFor();

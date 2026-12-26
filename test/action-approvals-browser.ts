@@ -1,3 +1,4 @@
+import { openSetting } from "./settings-page.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import assert from "node:assert/strict";
@@ -279,10 +280,7 @@ try {
 
   // 6. The owner sees and turns off standing approvals in Agent access.
   await page.goto(origin, { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page
-    .getByRole("menuitem", { name: "Agent access", exact: true })
-    .click();
+  await openSetting(page, "Agent access");
   await page
     .getByRole("heading", { name: "Standing approvals", exact: true })
     .waitFor();

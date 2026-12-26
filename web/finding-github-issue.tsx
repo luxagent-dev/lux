@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Button, LinkButton } from "@cloudflare/kumo/components/button";
+import { Button, LinkButton } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { Input, InputArea } from "@cloudflare/kumo/components/input";
+import { Input, InputArea } from "./arc/field.tsx";
 import { DialogFrame } from "./ui.tsx";
 import { ReviewMarkdown } from "./review-markdown.tsx";
 import type { RequestFn } from "./model.ts";
@@ -83,6 +83,7 @@ export function FindingGithubIssueDialog({
             </Button>
             {draft ? (
               <LinkButton
+                variant="primary"
                 href={draft.url}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -90,7 +91,9 @@ export function FindingGithubIssueDialog({
                 Open GitHub draft
               </LinkButton>
             ) : (
-              <Button disabled>Open GitHub draft</Button>
+              <Button variant="primary" disabled>
+                Open GitHub draft
+              </Button>
             )}
           </>
         }

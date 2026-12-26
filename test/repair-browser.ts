@@ -163,6 +163,9 @@ try {
       await openSettings();
       await page.waitForLoadState("networkidle");
       const audit = async (state: string) => {
+        // Tall enough for the whole report, so its action bar covers none of it.
+        if (state.startsWith("finding-"))
+          await page.setViewportSize({ width, height: 2400 });
         await page.mouse.move(0, 0);
         const report = await checkPage(page, policy);
         // Text over a row divider cannot be measured automatically; measure it.
@@ -188,6 +191,7 @@ try {
           report.findings.filter((finding) => !measured.has(finding.selector)),
           [],
         );
+        await page.setViewportSize({ width, height: 900 });
       };
       await audit("disabled");
       assert.equal(

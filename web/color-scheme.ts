@@ -21,6 +21,17 @@ const serverSnapshot = (): ColorScheme => "light";
 export const useColorScheme = () =>
   useSyncExternalStore(subscribe, snapshot, serverSnapshot);
 
+/** The saved choice, or the system's when none was made. */
+export function savedColorScheme(): ColorScheme | "system" {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    /* Without storage the system decides. */
+  }
+  return "system";
+}
+
 export function setColorScheme(mode: ColorScheme | "system") {
   try {
     if (mode === "system") localStorage.removeItem(THEME_STORAGE_KEY);

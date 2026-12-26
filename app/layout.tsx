@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import "../web/style.css";
+import { elsewhereScript, keptPageScript } from "../web/kept-page.ts";
 import { themeScript } from "../web/theme-script.ts";
 import { siteOrigin } from "./site-origin";
 export const metadata = {
   metadataBase: new URL(siteOrigin),
-  title: "Lux · Bugs",
+  title: "Lux",
   description:
     "Scoped software test agents that find and confirm bugs in web apps, HTTP APIs, MCP tools, and CLIs.",
   icons: {
@@ -18,6 +19,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     <html lang="en" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        <script dangerouslySetInnerHTML={{ __html: keptPageScript }} />
+        <script dangerouslySetInnerHTML={{ __html: elsewhereScript }} />
       </head>
       <body>{children}</body>
     </html>

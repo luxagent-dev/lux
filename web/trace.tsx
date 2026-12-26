@@ -1,4 +1,5 @@
 "use client";
+import { findingHref } from "./finding-address.ts";
 import { useEffect, useMemo, useState } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -435,7 +436,7 @@ export function TraceView({
                 <>
                   <h4>Findings</h4>
                   {findings.map((finding) => (
-                    <Link key={finding.id} href={`#finding/${finding.id}`}>
+                    <Link key={finding.id} href={findingHref(finding.id)}>
                       {finding.title}
                     </Link>
                   ))}

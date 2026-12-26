@@ -6,6 +6,7 @@
 // rejected save puts its reason below the visible part of the form, on the first
 // try or a repeat, so the button seems to do nothing.
 // Evidence: test-results/settings-projects/receipt.json and screenshots.
+import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,21 +24,6 @@ const browser = await chromium.launch(
 );
 const steps: { step: string; listed: string[] }[] = [];
 
-async function openSetting(page: Page, name: string) {
-  await page
-    .getByRole("button", { name: "Settings", exact: true })
-    .filter({ visible: true })
-    .click();
-  // A phone opens Settings as a panel of buttons, not a menu.
-  await page
-    .getByRole("menuitem", { name, exact: true })
-    .or(
-      page
-        .getByRole("dialog", { name: "Settings", exact: true })
-        .getByRole("button", { name, exact: true }),
-    )
-    .click();
-}
 const projects = (page: Page) => page.locator(".workspace-projects");
 async function listed(page: Page, step: string, expected: string) {
   await openSetting(page, "Workspace settings");
@@ -66,10 +52,11 @@ try {
   await page.getByLabel(/^Application URL/).fill("https://shop.example.test");
   await page.getByRole("button", { name: /^Project options/ }).click();
   await page.getByLabel(/^Project name/).fill("Shop");
-  await page.getByRole("button", { name: "Add project", exact: true }).click();
-  await page.getByRole("button", { name: "Add project", exact: true }).waitFor({
-    state: "hidden",
-  });
+  const adding = page.getByRole("dialog");
+  await adding
+    .getByRole("button", { name: "Add project", exact: true })
+    .click();
+  await adding.waitFor({ state: "hidden" });
   assert.deepEqual(await listed(page, "added", "Shop"), ["Shop"]);
   assert.equal(
     await projects(page).getByText("No projects.", { exact: true }).count(),
@@ -123,6 +110,7 @@ try {
         (response) => response.request().method() === "POST" && !response.ok(),
       );
       await form
+        .getByRole("dialog")
         .getByRole("button", { name: "Add project", exact: true })
         .click();
       await rejected;

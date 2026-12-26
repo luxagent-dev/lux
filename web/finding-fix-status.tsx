@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, LinkButton } from "@cloudflare/kumo/components/button";
+import { Button, LinkButton } from "./arc/button.tsx";
 import { date, type FindingQueueDetail, type RequestFn } from "./model.ts";
 
 type FixStatus = NonNullable<FindingQueueDetail["fixStatus"]>;
@@ -12,12 +12,19 @@ const labels: Record<FixStatus["state"], string> = {
   check_failed: "Check did not finish",
 };
 
-function sentence(status: FixStatus, deploys: boolean, deployed: boolean) {
+function sentence(
+  status: FixStatus,
+  deploys: boolean,
+  deployed: boolean,
+  readOnly: boolean,
+) {
   switch (status.state) {
     case "waiting_for_deploy":
       return deploys
         ? "Lux checks the fix after the next production deploy."
-        : "No deploys are connected to this project, so check it now.";
+        : readOnly
+          ? "No deploys are connected to this project."
+          : "No deploys are connected to this project, so check it now.";
     case "checking":
       return "Lux is repeating the recorded steps.";
     case "passed":
@@ -40,6 +47,7 @@ export function FindingFixStatus({
   deployed,
   request,
   refresh,
+  readOnly,
 }: {
   findingId: string;
   status: FixStatus;
@@ -47,6 +55,8 @@ export function FindingFixStatus({
   deployed: boolean;
   request: RequestFn;
   refresh: () => Promise<unknown>;
+  /** The person's role may follow the check but not start or undo it. */
+  readOnly: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -81,10 +91,12 @@ export function FindingFixStatus({
     >
       <p>
         <strong>{labels[status.state]}</strong>{" "}
-        {sentence(status, deploys, deployed)}
+        {sentence(status, deploys, deployed, readOnly)}
       </p>
       <div className="finding-fix-status-actions">
-        {status.state === "waiting_for_deploy" ? (
+        {readOnly &&
+        !["checking", "passed"].includes(status.state) ? null : status.state ===
+          "waiting_for_deploy" ? (
           <>
             <Button
               variant="ghost"

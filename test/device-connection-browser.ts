@@ -1,3 +1,4 @@
+import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -131,8 +132,7 @@ try {
       await page.evaluate((value) => {
         document.documentElement.dataset.mode = value;
       }, theme);
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
-      await page.getByText("Agent access", { exact: true }).click();
+      await openSetting(page, "Agent access");
       await page
         .getByRole("heading", { name: "Codex · Laptop", exact: true })
         .waitFor();
@@ -194,8 +194,7 @@ try {
         .getByRole("button", { name: "Close Agent access", exact: true })
         .click();
       proofStatus = "disconnected";
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
-      await page.getByText("Agent access", { exact: true }).click();
+      await openSetting(page, "Agent access");
       await page
         .getByRole("button", { name: "Connect this device", exact: true })
         .waitFor();

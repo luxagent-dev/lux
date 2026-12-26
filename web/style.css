@@ -58,20 +58,21 @@
   --duration-enter: 220ms;
   --duration-reveal: 240ms;
 
-  --color-strong: light-dark(#18181b, #e7e7e9);
-  --color-default: light-dark(#3f3f46, #bdbdc5);
-  --color-subtle: light-dark(#666666, #939399);
-  --color-bg-selected: light-dark(#f0f0f2, #252529);
-  --color-border: light-dark(#e4e4e7, #2a2a2e);
-  --color-border-strong: light-dark(#d4d4d8, #303034);
-  --color-severity-low: light-dark(#5d5d5d, #bdbdc5);
-  --color-severity-medium: light-dark(#956500, #d8c3a1);
-  --color-severity-high: light-dark(#a85c19, #e2ad83);
-  --color-severity-critical: light-dark(#b4232c, #ec8b91);
-  --color-unread: light-dark(#1f6feb, #599dff);
-  /* Spend against a limit: green, then amber from half, red from 90%. */
+  --color-strong: light-dark(#18181b, #f4f4f2);
+  --color-default: light-dark(#3f3f46, #c4c4c2);
+  --color-subtle: light-dark(#666666, #949494);
+  --color-bg-selected: light-dark(#f0f0f0, #1c1c1c);
+  --color-border: light-dark(#e5e5e5, #212121);
+  --color-border-strong: light-dark(#d4d4d4, #303030);
+  /* Severity is gray and a word. A color would claim more than Lux knows. */
+  --color-severity-low: light-dark(#5d5d5d, #858585);
+  --color-severity-medium: light-dark(#474745, #c4c4c2);
+  --color-severity-high: light-dark(#161615, #ededeb);
+  --color-severity-critical: light-dark(#161615, #ededeb);
+  --color-unread: light-dark(#161615, #ededeb);
+  /* Spend against a limit: green, then orange from half, red from 90%. */
   --color-spend-low: light-dark(#12a36b, #22c58b);
-  --color-spend-mid: light-dark(#b97f00, #f5b63f);
+  --color-spend-mid: light-dark(#b8650f, #e08f35);
   --color-spend-high: light-dark(#d02a40, #f6566f);
   /* Recordings are screenshots of the tested app, so their frame stays dark. */
   --color-recording-surface: #0e0f0f;
@@ -93,16 +94,16 @@
   --shadow-dialog: 0 16px 56px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.16));
 
   /* Map Lux roles onto Kumo so its controls share the same palette. */
-  --color-kumo-canvas: light-dark(#fafafa, #111113);
-  --color-kumo-base: light-dark(#ffffff, #18181b);
-  --color-kumo-elevated: light-dark(#ffffff, #1b1b1f);
-  --color-kumo-recessed: light-dark(#f4f4f5, #151518);
-  --color-kumo-overlay: light-dark(#ffffff, #202024);
-  --color-kumo-control: light-dark(#ffffff, #222226);
+  --color-kumo-canvas: light-dark(#fafafa, #0a0a0a);
+  --color-kumo-base: light-dark(#ffffff, #101010);
+  --color-kumo-elevated: light-dark(#ffffff, #141414);
+  --color-kumo-recessed: light-dark(#f4f4f4, #0f0f0f);
+  --color-kumo-overlay: light-dark(#ffffff, #1a1a1a);
+  --color-kumo-control: light-dark(#ffffff, #161616);
   --color-kumo-tint: var(--color-bg-selected);
-  --color-kumo-fill: light-dark(#ececef, #303036);
-  --color-kumo-fill-hover: light-dark(#e4e4e7, #38383e);
-  --color-kumo-interact: light-dark(#e4e4e7, #38383e);
+  --color-kumo-fill: light-dark(#ececec, #2a2a2a);
+  --color-kumo-fill-hover: light-dark(#e4e4e4, #333333);
+  --color-kumo-interact: light-dark(#e4e4e4, #333333);
   --color-kumo-line: var(--color-border);
   --color-kumo-hairline: var(--color-border);
   --color-kumo-contrast: var(--color-strong);
@@ -111,25 +112,63 @@
   --text-color-kumo-subtle: var(--color-subtle);
   --text-color-kumo-inactive: var(--color-subtle);
   --text-color-kumo-placeholder: light-dark(#666666, #85858d);
-  --text-color-kumo-inverse: light-dark(#fafafa, #171719);
-  --text-color-kumo-danger: light-dark(#a52a2a, #e5adad);
+  --text-color-kumo-inverse: light-dark(#fafafa, #141414);
+  --text-color-kumo-danger: light-dark(#b4232c, #f2777e);
   --color-kumo-default: var(--color-default);
   --color-kumo-subtle: var(--color-subtle);
   --color-kumo-brand: light-dark(#18181b, #ededee);
   --color-kumo-brand-hover: light-dark(#3f3f46, #ffffff);
   --color-brand-active: light-dark(#000000, #dedee2);
   --color-kumo-focus: light-dark(#3f3f46, #bdbdc5);
-  --color-kumo-danger: light-dark(#a52a2a, #e5adad);
-  --color-kumo-success: light-dark(#1f7a45, #a6d2b5);
-  --text-color-kumo-warning: light-dark(#8a5a00, #d8c3a1);
-  --color-kumo-warning: light-dark(#8a5a00, #d8c3a1);
+  --color-kumo-danger: light-dark(#b4232c, #f2777e);
+  --color-kumo-success: light-dark(#1f7a45, #4cb862);
+  --text-color-kumo-warning: light-dark(#a2560a, #e08f35);
+  --color-kumo-warning: light-dark(#a2560a, #e08f35);
   /* Agents list: in-progress text and one mark per run outcome. */
-  --color-run-active: light-dark(#2f5fa8, #a9c1e6);
-  --color-run-active-fill: light-dark(#dde6f3, #2c3440);
+  --color-run-active: light-dark(#50504e, #c4c4c2);
+  --color-run-active-fill: light-dark(#e4e4e2, #262626);
   --color-run-passed: light-dark(#9fcaae, #3f5a48);
-  --color-run-findings: light-dark(#dcae55, #b39463);
+  --color-run-findings: light-dark(#d9853a, #e08f35);
   --color-run-failed: light-dark(#d77b7b, #9b5d60);
   --color-run-stopped: light-dark(#cfcfd4, #45454c);
+  /* The workspace, in the colors of the console on the homepage. Dark holds
+     its values; light holds the same steps on white. */
+  --console-bg: light-dark(#ffffff, #0c0c0c);
+  --console-backdrop: light-dark(#f4f4f2, #060606);
+  --console-raised: light-dark(#fafaf9, #101010);
+  --console-menu: light-dark(#ffffff, #171717);
+  --console-line: light-dark(#e7e7e5, #1d1d1d);
+  --console-selected: light-dark(#f0f0ee, #1d1d1d);
+  --console-ink: light-dark(#161615, #f4f4f2);
+  --console-name: light-dark(#1f1f1e, #ededeb);
+  --console-row-name: light-dark(#262625, #dcdcda);
+  --console-text: light-dark(#3a3a38, #c4c4c2);
+  --console-body: light-dark(#474745, #b4b4b2);
+  --console-log: light-dark(#40403e, #bcbcba);
+  --console-fact: light-dark(#50504e, #a8a8a6);
+  --console-nav: light-dark(#545452, #a4a4a2);
+  --console-icon: light-dark(#5e5e5c, #9a9a9a);
+  --console-sub: light-dark(#626260, #858585);
+  --console-faint: light-dark(#6a6a68, #858585);
+  --console-closed: light-dark(#6a6a68, #858585);
+  --console-active: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.07));
+  --console-hover: light-dark(rgb(0 0 0 / 0.03), rgb(255 255 255 / 0.035));
+  --console-edge: light-dark(rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.1));
+  --console-edge-hover: light-dark(rgb(0 0 0 / 0.3), rgb(255 255 255 / 0.22));
+  --console-frame: light-dark(rgb(0 0 0 / 0.11), rgb(255 255 255 / 0.09));
+  --console-rule: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.06));
+  --console-row-rule: light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.05));
+  --console-control: light-dark(#ffffff, rgb(255 255 255 / 0.04));
+  --console-control-ink: light-dark(#2a2a29, #e0e0de);
+  --console-bar-off: light-dark(rgb(0 0 0 / 0.16), rgb(255 255 255 / 0.16));
+  --console-strong: light-dark(#1a1a19, #f3efe6);
+  --console-strong-hover: light-dark(#000000, #ffffff);
+  --console-strong-ink: light-dark(#ffffff, #141414);
+  --console-mark-ink: light-dark(#ffffff, #0a0a0a);
+  --console-danger: light-dark(#c42a34, #f0565f);
+  --console-success: light-dark(#1f7a45, #4cb862);
+  --console-focus: light-dark(#1d76ab, #5fb4e3);
+  --console-shadow: 0 12px 32px light-dark(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.45));
   /* Service marks use each company's published colors. */
   --color-slack-red: #e01e5a;
   --color-slack-blue: #36c5f0;

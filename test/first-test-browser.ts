@@ -4,7 +4,8 @@
 // is checked, Skip sends typed instructions, Continue drops them,
 // the plan review is skipped, the page keeps showing the first
 // test after an agent exists, and the layout breaks at phone width or in
-// either color scheme, or clicking the example card gives no feedback. All
+// either color scheme, the setup doesn't start on the title's edge or touches a
+// side, or clicking the example card gives no feedback. All
 // requests use an offline fixture.
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
@@ -32,6 +33,55 @@ const heading = (page: Page) =>
     name: "Lux finds bugs on your app while you sleep",
     exact: true,
   });
+
+/** The setup starts where the title does, with that space on the right too. */
+async function sides(page: Page, state: string) {
+  const { title, parts } = await page.evaluate(() => {
+    const pane = document
+      .querySelector(".finding-inbox")!
+      .getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector(".finding-inbox h1")!);
+    return {
+      title: range.getBoundingClientRect().left - pane.left,
+      parts: [
+        ".first-test-intro",
+        ".first-test-field",
+        ".first-test-form .form-error",
+        ".first-test-card",
+      ].flatMap((name) => {
+        const part = document.querySelector(name)?.getBoundingClientRect();
+        return part
+          ? [
+              {
+                name,
+                left: part.left - pane.left,
+                right: pane.right - part.right,
+              },
+            ]
+          : [];
+      }),
+    };
+  });
+  const what = `${page.viewportSize()!.width}, ${state}: ${JSON.stringify({ title, parts })}`;
+  assert(title > 0 && parts.length >= 3, what);
+  for (const { left, right } of parts)
+    assert(Math.abs(left - title) <= 1 && right >= title - 1, what);
+  assert.equal(
+    await page.evaluate(
+      () =>
+        [
+          ...document.querySelectorAll<HTMLElement>(".first-test-card *"),
+        ].filter(
+          (element) =>
+            element.getBoundingClientRect().right >
+            element.closest(".first-test-card")!.getBoundingClientRect().right,
+        ).length,
+    ),
+    0,
+    `${what}: the example runs out of its card`,
+  );
+}
 
 async function audit(
   page: Page,
@@ -84,9 +134,9 @@ try {
     try {
       await page.goto(app.origin + "/#findings");
       await heading(page).waitFor();
-      assert.equal(await page.getByRole("tab", { name: "Open" }).count(), 0);
-      assert.equal(await page.getByLabel("Search findings").isVisible(), false);
+      assert.equal(await page.locator(".finding-list-row").count(), 0);
       assert.equal(await page.locator("#first-test-task").count(), 0);
+      await sides(page, "empty");
       await audit(page, "empty", width, colorScheme);
 
       // The label covers the card, so it gets a screenshot instead of the
@@ -112,6 +162,7 @@ try {
         "first-test-url",
       );
       assert.equal(plans, 0);
+      await sides(page, "invalid");
       await audit(page, "invalid", width, colorScheme);
 
       await page.getByLabel("App address").fill("staging.example.test");
@@ -130,6 +181,25 @@ try {
     } finally {
       await page.close();
     }
+  }
+
+  // The other widths, and the narrow list beside a finding.
+  for (const [width, beside] of [
+    [1024, false],
+    [320, false],
+    [1440, true],
+    [1024, true],
+  ] as const) {
+    const page = await browser.newPage({ viewport: { width, height: 844 } });
+    page.setDefaultTimeout(10000);
+    await page.goto(
+      `${app.origin}/#${beside ? `finding/${crypto.randomUUID()}` : "findings"}`,
+    );
+    await heading(page).waitFor();
+    if (beside)
+      await page.getByText("Finding not found", { exact: true }).waitFor();
+    await sides(page, beside ? "beside a finding" : "empty");
+    await page.close();
   }
 
   // The full path: address and instructions, plan review, approval.

@@ -136,13 +136,33 @@ const cases: Case[] = [
     },
     check: async (page) => {
       await status(page, "Loading finding").waitFor();
-      assert.equal(await page.getByRole("heading", { level: 1 }).count(), 0);
+      assert.equal(
+        await page.locator(".finding-page").getByRole("heading").count(),
+        2,
+        "Only Expected and Happened are named before the finding loads",
+      );
+      assert.equal(await page.locator(".finding-page h1").count(), 0);
       assert.equal(await page.getByText("Finding", { exact: true }).count(), 0);
     },
     anchor: (page) => page.locator(".queue-detail-card").first(),
     loaded: async (page) => {
       await heading(page, finding.title).waitFor();
       await page.getByText(finding.expected, { exact: true }).waitFor();
+    },
+  },
+  {
+    // The list's code can arrive after the workspace does.
+    name: "findings-code",
+    hold: "**/chunks/finding-inbox-*.js",
+    path: "/#findings",
+    check: async (page) => {
+      await status(page, "Loading your workspace").waitFor();
+      await page.locator(".sidebar-projects").waitFor({ state: "attached" });
+      await heading(page, "Findings").waitFor();
+    },
+    anchor: (page) => heading(page, "Findings"),
+    loaded: async (page) => {
+      await page.getByText(finding.title, { exact: true }).first().waitFor();
     },
   },
   {
@@ -214,7 +234,7 @@ try {
           await page.screenshot({ path: `${output}/${name}-loading.png` });
           const before = await item.anchor?.(page).boundingBox();
           // Data waits offer a retry. Code chunks fail fast to an error view.
-          if (!["section", "dialog"].includes(item.name)) {
+          if (!["findings-code", "section", "dialog"].includes(item.name)) {
             await page.clock.runFor(8000);
             await page
               .getByText("This is taking longer than usual.")
@@ -227,6 +247,15 @@ try {
                 .isVisible(),
             );
             await page.screenshot({ path: `${output}/${name}-slow.png` });
+            // The notice appears over a finding instead of pushing it down.
+            if (before && item.name.startsWith("finding")) {
+              const waiting = await item.anchor!(page).boundingBox();
+              assert.equal(
+                waiting?.y,
+                before.y,
+                `${name}: the notice moved it`,
+              );
+            }
           }
           release();
           await item.loaded?.(page);

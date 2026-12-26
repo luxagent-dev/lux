@@ -1,3 +1,4 @@
+import { pickInFindingMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -241,7 +242,8 @@ try {
         })
         .waitFor();
       await page
-        .getByRole("link", { name: "Back to run", exact: true })
+        .getByRole("navigation", { name: "Breadcrumb" })
+        .getByRole("link", { name: "Run", exact: true })
         .click();
       await page
         .getByRole("region", { name: "Selected finding" })
@@ -369,15 +371,6 @@ try {
       .count(),
     1,
   );
-  // The record this finding cites opens in place with its saved contents.
-  await screenshotPage
-    .locator(".run-log[data-linked] .run-log-row")
-    .first()
-    .click();
-  await screenshotPage
-    .getByRole("button", { name: "Technical details", exact: true })
-    .first()
-    .waitFor();
   await screenshotPage.screenshot({
     path: `${output}/finding-review.png`,
     fullPage: true,
@@ -386,6 +379,13 @@ try {
     state: "finding-review",
     ...(await checkPage(screenshotPage, policy)),
   });
+  // The record this finding cites opens in the full log with its contents.
+  await screenshotPage.locator(".finding-log a").first().click();
+  await screenshotPage
+    .locator(".run-log[data-linked]")
+    .getByRole("button", { name: "Technical details", exact: true })
+    .waitFor();
+  await screenshotPage.goBack();
   for (const width of [320, 390, 1440]) {
     const actionsPage = await newPage({
       viewport: { width, height: width < 900 ? 844 : 900 },
@@ -402,43 +402,26 @@ try {
     await actionsPage
       .getByRole("heading", { name: finding.title, exact: true })
       .waitFor();
-    await actionsPage.locator(".queue-detail-heading").waitFor();
+    await actionsPage.locator(".finding-heading").waitFor();
     // The deferred Linear action changes the header columns when it mounts.
     // Wait for it before measuring controls or leaving the pointer over them.
     await actionsPage
       .getByRole("button", { name: "Create Linear issue", exact: true })
       .waitFor();
-    const exports = actionsPage.getByRole("group", {
-      name: "Report actions",
+    const more = actionsPage.getByRole("button", {
+      name: "More actions",
       exact: true,
     });
-    const copyReport = exports.getByRole("button", {
-      name: "Copy report",
-      exact: true,
-    });
-    assert(
-      await copyReport.isVisible(),
-      "Copy report must be available without opening More",
-    );
     const activate = async (
       control: ReturnType<typeof actionsPage.getByRole>,
     ) => (width < 900 ? control.tap() : control.click());
-    const copyLink = exports.getByRole("button", {
-      name: "Copy link",
-      exact: true,
-    });
-    const download = exports.getByRole("link", {
-      name: "Download report",
-      exact: true,
-    });
-    const more = actionsPage.getByRole("button", {
-      name: "More finding actions",
-      exact: true,
-    });
+    const pick = async (name: string) => {
+      await activate(more);
+      await activate(actionsPage.getByRole("menuitem", { name, exact: true }));
+    };
     await actionsPage
       .getByRole("link", { name: "Open full logs", exact: true })
       .waitFor();
-    assert(await download.isVisible());
     assert.equal(await more.getAttribute("aria-expanded"), "false");
     assert.equal(
       await actionsPage.evaluate(
@@ -447,49 +430,41 @@ try {
       false,
     );
     if (width < 900) {
-      assert.equal((await copyReport.innerText()).trim(), "Copy report");
-      for (const control of [copyLink, copyReport, download]) {
-        const box = await control.boundingBox();
-        assert(box && box.width >= 44 && box.height >= 44);
-      }
-    } else {
-      assert.equal((await copyReport.innerText()).trim(), "");
-      await copyReport.hover();
-      const tooltip = actionsPage.getByRole("tooltip", {
-        name: "Copy report",
-        exact: true,
-      });
-      await tooltip.waitFor();
-      const box = await tooltip.boundingBox();
-      assert(box && box.x >= 0 && box.x + box.width <= width);
-      await actionsPage.mouse.move(0, 0);
+      const box = (await more.boundingBox())!;
+      assert(box.width >= 40 && box.height >= 40, "More actions fits a thumb");
     }
+    // Tall enough for the whole report, so the bar with its actions covers none.
+    const size = actionsPage.viewportSize()!;
+    await actionsPage.setViewportSize({ width: size.width, height: 2400 });
     reports.push({
       width,
-      state: "direct-report-actions",
+      state: "report",
       ...(await checkPage(actionsPage, policy)),
     });
+    await actionsPage.setViewportSize(size);
     await actionsPage.screenshot({
       path: `${output}/finding-actions-${width}.png`,
     });
-    await activate(copyLink);
+    const clipboard = () =>
+      actionsPage.evaluate(() => navigator.clipboard.readText());
+    await pick("Copy link");
     await actionsPage.getByText("Link copied.", { exact: true }).waitFor();
-    assert.equal(
-      await actionsPage.evaluate(() => navigator.clipboard.readText()),
-      finding.surface,
-    );
-    await activate(copyReport);
+    assert.equal(await clipboard(), `${app.origin}/#finding/${finding.id}`);
+    await pick("Copy page address");
+    await actionsPage
+      .getByText("Page address copied.", { exact: true })
+      .waitFor();
+    assert.equal(await clipboard(), finding.surface);
+    await pick("Copy report");
     await actionsPage
       .getByText("Bug report copied.", { exact: true })
       .waitFor();
-    const copied = await actionsPage.evaluate(() =>
-      navigator.clipboard.readText(),
-    );
+    const copied = await clipboard();
     assert(copied.includes(finding.impact!));
     assert(copied.includes(finding.suggestedFix!));
     const [file] = await Promise.all([
       actionsPage.waitForEvent("download"),
-      activate(download),
+      pick("Download report"),
     ]);
     const filePath = `${output}/finding-download-${width}.json`;
     await file.saveAs(filePath);
@@ -498,15 +473,17 @@ try {
         finding.id,
       ),
     );
-    // Linear has its own header action, outside the More menu.
+    // Linear has its own action, outside the menu.
     assert(
       await actionsPage
         .getByRole("button", { name: "Create Linear issue", exact: true })
         .isVisible(),
     );
     await activate(more);
-    const menu = actionsPage.getByRole("group", { name: "Finding actions" });
+    const menu = actionsPage.getByRole("menu");
+    await menu.waitFor();
     for (const action of [
+      "Priority, assignee and tags",
       "Add note",
       "Snooze finding",
       "Not a bug",
@@ -514,29 +491,46 @@ try {
       "Jira issue",
       "Verify",
       "Save as regression test",
-    ]) {
+    ])
       assert(
         await menu
-          .getByRole("button", { name: action, exact: true })
+          .getByRole("menuitem", { name: action, exact: true })
           .isVisible(),
-        `${action} is missing from More finding actions at ${width}px.`,
+        `${action} is missing from More actions at ${width}px.`,
       );
-    }
-    await more.focus();
-    await actionsPage.keyboard.press("Tab");
-    // A finding without a note offers Add note first.
+    const shown = actionsPage.viewportSize()!;
+    const box = (await menu.boundingBox())!;
     assert(
-      await menu
-        .getByRole("button", { name: "Add note", exact: true })
-        .evaluate((e) => e === document.activeElement),
+      box.x >= 0 &&
+        box.y >= 0 &&
+        box.x + box.width <= shown.width &&
+        box.y + box.height <= shown.height,
+      `More actions leaves the screen at ${width}px.`,
+    );
+    // Tall enough that the open menu and the action bar cover no report text.
+    await actionsPage.setViewportSize({ width, height: 3200 });
+    const opened = await checkPage(actionsPage, policy);
+    // Base UI's own markers return the focus to an open menu.
+    const marker = await Promise.all(
+      opened.findings.map((found) =>
+        actionsPage
+          .locator(found.selector)
+          .evaluate(
+            (element) =>
+              element.matches("[data-base-ui-focus-guard]") ||
+              (element.matches("span[aria-owns]") && !element.textContent),
+          ),
+      ),
     );
     reports.push({
       width,
-      state: "more-finding-actions",
-      ...(await checkPage(actionsPage, policy)),
+      state: "more-actions",
+      ...opened,
+      findings: opened.findings.filter((_, index) => !marker[index]),
     });
+    await actionsPage.setViewportSize(shown);
     await actionsPage.keyboard.press("Escape");
-    assert.equal(await more.getAttribute("aria-expanded"), "false");
+    await menu.waitFor({ state: "detached" });
     assert(await more.evaluate((e) => e === document.activeElement));
     // Clipboard denial must still produce the existing failure feedback.
     await actionsPage.evaluate(() =>
@@ -545,7 +539,7 @@ try {
         value: () => Promise.reject(new Error("Clipboard denied")),
       }),
     );
-    await activate(copyReport);
+    await pick("Copy report");
     await actionsPage
       .getByText("The browser did not permit clipboard access.", {
         exact: true,
@@ -576,7 +570,7 @@ try {
     assert.equal(await page.getByText(/not found/i).count(), 0);
     await page.close();
   }
-  // A long assignee email stays inside the triage controls on a phone.
+  // A long assignee email stays inside its dialog on a phone.
   app.store.update("finding", finding.id, { assigneeId: "user_long_email" });
   for (const width of [320, 390]) {
     const page = await newPage({
@@ -598,16 +592,19 @@ try {
       }),
     );
     await page.goto(`${app.origin}/#finding/${finding.id}`);
-    const rail = page.getByRole("complementary", { name: "Triage" });
+    await pickInFindingMenu(page, "Priority, assignee and tags");
+    const rail = page.getByRole("dialog", {
+      name: "Priority, assignee and tags",
+    });
     const assignee = rail.getByRole("combobox", { name: "Assignee" });
     await assignee.filter({ hasText: "maya.rodriguez" }).waitFor();
     const [box, controls] = await Promise.all([
       assignee.boundingBox(),
-      rail.locator(".queue-controls").boundingBox(),
+      rail.boundingBox(),
     ]);
     assert(
       box!.x + box!.width <= controls!.x + controls!.width + 0.5,
-      `${width}px: the assignee picker stays inside the triage controls`,
+      `${width}px: the assignee picker stays inside its dialog`,
     );
     await page.screenshot({ path: `${output}/assignee-${width}.png` });
     await page.close();
@@ -615,45 +612,25 @@ try {
   app.store.update("finding", finding.id, { assigneeId: undefined });
   const plainPage = await newPage({ viewport: { width: 390, height: 844 } });
   await plainPage.goto(`${app.origin}/#finding/${plainFinding.id}`);
-  await plainPage
-    .getByRole("button", { name: "Copy report", exact: true })
-    .waitFor();
-  assert.equal(
-    await plainPage
-      .getByRole("button", { name: "Copy link", exact: true })
-      .count(),
-    0,
-  );
-  assert(
-    await plainPage
-      .getByRole("button", { name: "Copy report", exact: true })
-      .isVisible(),
-  );
+  await plainPage.locator(".queue-detail-card").waitFor();
   reports.push({
     width: 390,
     state: "report-without-web-url",
     ...(await checkPage(plainPage, policy)),
   });
-  // A closed finding offers no other actions, but it can still take a note.
+  // A closed finding without a web address keeps what still applies to it.
   await plainPage
-    .getByRole("button", { name: "More finding actions", exact: true })
+    .getByRole("button", { name: "More actions", exact: true })
     .click();
-  assert.deepEqual(
-    await plainPage
-      .getByRole("group", { name: "Finding actions" })
-      .getByRole("button")
-      .allTextContents(),
-    ["Add note"],
-  );
+  await plainPage.getByRole("menu").waitFor();
+  assert.deepEqual(await plainPage.getByRole("menuitem").allInnerTexts(), [
+    "Priority, assignee and tags",
+    "Add note",
+    "Copy link",
+    "Copy report",
+    "Download report",
+  ]);
   await plainPage.keyboard.press("Escape");
-  await plainPage
-    .getByRole("group", { name: "Finding actions" })
-    .waitFor({ state: "hidden" });
-  assert(
-    await plainPage
-      .getByRole("link", { name: "Download report", exact: true })
-      .isVisible(),
-  );
   await plainPage.close();
   app.store.remove("finding", plainFinding.id);
   await screenshotPage.route(`**/api/runs/${run.id}`, (route) =>
@@ -702,10 +679,20 @@ try {
     .getByRole("link", { name: "Open full logs", exact: true })
     .waitFor();
   // Queue conflicts keep the closing reason editable until retry succeeds.
-  // Triage controls stay beside the report; nothing has to be opened first.
-  const rail = screenshotPage.getByRole("complementary", { name: "Triage" });
-  for (const label of ["State", "Priority", "Assignee"])
-    assert(await rail.getByRole("combobox", { name: label }).isVisible());
+  // Priority and assignee are one step away; the state is always in view.
+  await pickInFindingMenu(screenshotPage, "Priority, assignee and tags");
+  const rail = screenshotPage.getByRole("dialog", {
+    name: "Priority, assignee and tags",
+  });
+  for (const label of ["Priority", "Assignee"])
+    await rail.getByRole("combobox", { name: label }).waitFor();
+  await screenshotPage.keyboard.press("Escape");
+  await rail.waitFor({ state: "hidden" });
+  assert(
+    await screenshotPage
+      .getByRole("combobox", { name: "State", exact: true })
+      .isVisible(),
+  );
   await screenshotPage
     .getByRole("button", { name: "Activity", exact: true })
     .click();

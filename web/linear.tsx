@@ -1,12 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type FormEvent,
+  type Ref,
+} from "react";
+import { Button, LinkButton } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Menu } from "./arc/menu.tsx";
+import { Input } from "./arc/field.tsx";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Select } from "./arc/select.tsx";
 import type { Finding } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
 import { ControlTooltip, DialogFrame } from "./ui.tsx";
@@ -97,7 +104,7 @@ export function LinearConnection({
         ) : null}
         {status?.connected ? (
           <Button
-            variant="secondary-destructive"
+            variant="danger"
             icon={<LinearMark />}
             disabled={busy}
             onClick={() => void disconnect()}
@@ -147,12 +154,27 @@ type Operation =
   | { state: "creating" }
   | { state: "error"; message: string };
 
+/** What a menu beside the button can ask for. */
+export type LinearActions = { open: (step: Mode) => void };
+
 export function LinearFindingAction({
+  ref,
+  onReady,
   finding,
   request,
   resume,
   onResumeHandled,
+  readOnly = false,
+  primary = false,
 }: {
+  ref?: Ref<LinearActions>;
+  /** Whether an issue can be made or linked now. The caller's own menu then
+      offers both, so the button stands alone. */
+  onReady?: (ready: boolean) => void;
+  /** The filled button of the bar it sits in. */
+  primary?: boolean;
+  /** Shows a linked issue without offering to create one. */
+  readOnly?: boolean;
   finding: LinearFinding;
   request: RequestFn;
   resume?: boolean;
@@ -184,6 +206,9 @@ export function LinearFindingAction({
   useEffect(() => {
     if (resume) setOpen("create");
   }, [resume]);
+  useImperativeHandle(ref, () => ({ open: setOpen }), []);
+  const ready = !!context?.connected && !context.link && !readOnly;
+  useEffect(() => onReady?.(ready), [onReady, ready]);
   const reload = async () => {
     const value = await request<Context>(
       `/api/findings/${finding.id}/linear/context`,
@@ -228,11 +253,20 @@ export function LinearFindingAction({
   const needsConnection = !!context && !context.connected;
   const checking =
     context?.state === "uncertain" || context?.state === "creating";
+  const createLabel = needsConnection
+    ? "Connect Linear"
+    : operation.state === "creating"
+      ? checking
+        ? "Checking Linear…"
+        : "Creating issue…"
+      : checking
+        ? "Check Linear issue"
+        : "Create Linear issue";
   if (!loaded)
     return (
       <div className="linear-finding-action">
         <Pending inline label="Loading Linear">
-          <PlaceholderButton width={132} />
+          <PlaceholderButton width={108} />
         </Pending>
       </div>
     );
@@ -240,18 +274,20 @@ export function LinearFindingAction({
     <div
       className="linear-finding-action"
       data-linear-ready={context ? true : undefined}
+      data-primary={(primary && !context?.link && !readOnly) || undefined}
     >
       <div className="linear-finding-buttons">
         {context?.link ? (
-          <a
-            className="linear-linked-issue"
+          <LinkButton
+            className="linear-finding-link"
+            variant="secondary"
             href={context.link.url}
             target="_blank"
             rel="noreferrer"
+            icon={<LinearMark />}
           >
-            <LinearMark />
             Open {context.link.identifier}
-          </a>
+          </LinkButton>
         ) : null}
         {context?.link?.state ? (
           <span
@@ -261,42 +297,47 @@ export function LinearFindingAction({
             {context.link.state.name}
           </span>
         ) : null}
-        {context?.link ? null : (
+        {context?.link || readOnly ? null : (
           <div className="linear-create" role="group" aria-label="Linear">
-            <Button
-              variant="secondary"
-              icon={<LinearMark />}
-              disabled={operation.state === "creating"}
-              onClick={() => {
-                if (
-                  context?.connected &&
-                  (context.destination || context.state !== "ready")
-                )
-                  void create();
-                else {
-                  setOpen("create");
-                  if (!context)
-                    void reload().catch(() =>
-                      setOperation({
-                        state: "error",
-                        message: "Could not reach Linear. Try again.",
-                      }),
-                    );
-                }
-              }}
-            >
-              {needsConnection
-                ? "Connect Linear"
-                : operation.state === "creating"
-                  ? checking
-                    ? "Checking Linear…"
-                    : "Creating issue…"
+            <ControlTooltip
+              label={
+                needsConnection
+                  ? "Connect Linear to turn findings into issues"
                   : checking
-                    ? "Check Linear issue"
-                    : "Create Linear issue"}
-            </Button>
-            {context?.connected ? (
-              <DropdownMenu
+                    ? "See whether Linear saved the issue"
+                    : "Create an issue from this finding"
+              }
+              portal
+              placement="below"
+            >
+              <Button
+                variant={primary ? "primary" : "secondary"}
+                icon={onReady ? undefined : <LinearMark />}
+                aria-label={createLabel}
+                disabled={operation.state === "creating"}
+                onClick={() => {
+                  if (
+                    context?.connected &&
+                    (context.destination || context.state !== "ready")
+                  )
+                    void create();
+                  else {
+                    setOpen("create");
+                    if (!context)
+                      void reload().catch(() =>
+                        setOperation({
+                          state: "error",
+                          message: "Could not reach Linear. Try again.",
+                        }),
+                      );
+                  }
+                }}
+              >
+                <span className="linear-create-label">{createLabel}</span>
+              </Button>
+            </ControlTooltip>
+            {context?.connected && !onReady ? (
+              <Menu
                 onOpenChange={(value, details) => {
                   if (!value && details.reason === "escape-key")
                     requestAnimationFrame(() =>
@@ -309,30 +350,29 @@ export function LinearFindingAction({
                   portal
                   placement="below"
                 >
-                  <DropdownMenu.Trigger
+                  <Menu.Trigger
                     render={
                       <Button
                         ref={optionsTrigger}
-                        variant="secondary"
+                        variant={primary ? "primary" : "secondary"}
                         shape="square"
                         className="linear-more-trigger"
                         aria-label="More Linear actions"
                         disabled={operation.state === "creating"}
-                      >
-                        <DownIcon aria-hidden="true" />
-                      </Button>
+                        icon={<DownIcon size={12} />}
+                      />
                     }
                   />
                 </ControlTooltip>
-                <DropdownMenu.Content align="end" className="linear-more-menu">
-                  <DropdownMenu.Item onClick={() => setOpen("create")}>
+                <Menu.Content align="end" side="top">
+                  <Menu.Item onClick={() => setOpen("create")}>
                     Choose a team
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item onClick={() => setOpen("link")}>
+                  </Menu.Item>
+                  <Menu.Item onClick={() => setOpen("link")}>
                     Link an existing issue
-                  </DropdownMenu.Item>
-                </DropdownMenu.Content>
-              </DropdownMenu>
+                  </Menu.Item>
+                </Menu.Content>
+              </Menu>
             ) : null}
           </div>
         )}
@@ -486,6 +526,7 @@ export function LinearFindingDialog({
                 Cancel
               </Button>
               <Button
+                variant="primary"
                 disabled={phase !== "editing" || !teamId}
                 onClick={() => void send({ teamId })}
               >
@@ -507,6 +548,7 @@ export function LinearFindingDialog({
                 sync. You return here after you approve access in Linear.
               </p>
               <Button
+                variant="primary"
                 icon={<LinearMark />}
                 onClick={() =>
                   leaveFor(

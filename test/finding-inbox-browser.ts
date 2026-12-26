@@ -16,6 +16,12 @@ import { seedRunState } from "./run-fixture.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 import { migrate } from "../scripts/migrate.ts";
 import { PostgresStore } from "../src/postgres.ts";
+import {
+  checkRowEdges,
+  openFindingsMenu,
+  pickInFindingsMenu,
+  pickInRowMenu,
+} from "./findings-page.ts";
 import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
 const url = process.env.LUX_TEST_DATABASE_URL;
 assert(url && new URL(url).pathname.startsWith("/lux_test_"));
@@ -140,7 +146,9 @@ try {
     const updating = req.method === "PUT" && path.endsWith("/queue");
     if (updating) updates.push(path);
     if (
-      (failSearch && path.endsWith("/search")) ||
+      (failSearch &&
+        path.endsWith("/search") &&
+        Buffer.concat(chunks).includes('"missing"')) ||
       (updating && path.includes(failAssignment) && failAssignment)
     ) {
       failSearch = false;
@@ -193,21 +201,7 @@ try {
   await page.goto(app.origin + "/#findings");
   await page.getByText(titles[0]!, { exact: true }).first().waitFor();
   await page.getByRole("heading", { name: "Findings", exact: true }).waitFor();
-  const switcher = page.getByRole("button", {
-    name: "Personal workspace",
-    exact: true,
-  });
-  await switcher.click();
-  assert.equal(
-    await page
-      .getByRole("menuitemradio", { name: /Personal workspace/ })
-      .getAttribute("aria-checked"),
-    "true",
-  );
-  await page.screenshot({ path: `${output}/workspace-menu.png` });
-  await page
-    .getByRole("menuitem", { name: "Queue settings", exact: true })
-    .click();
+  await pickInFindingsMenu(page, "Queue settings");
   const settings = page.getByRole("dialog", {
     name: "Finding queue settings",
     exact: true,
@@ -215,7 +209,7 @@ try {
   await settings.waitFor();
   await settings.getByRole("button", { name: "Done", exact: true }).click();
   await settings.waitFor({ state: "detached" });
-  await page.getByRole("button", { name: /^Notifications/ }).click();
+  await pickInFindingsMenu(page, "Notifications");
   const inbox = page.getByRole("dialog", {
     name: "Notifications",
     exact: true,
@@ -223,9 +217,19 @@ try {
   await inbox.getByText("No notifications yet.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await inbox.waitFor({ state: "detached" });
+  // The dialog returns the focus on the next frame. Pressing a key before that
+  // would open it again.
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
   assert.match(
-    (await page.evaluate(() => document.activeElement?.textContent)) || "",
-    /^Notifications/,
+    (await page.evaluate(() =>
+      document.activeElement?.getAttribute("aria-label"),
+    )) || "",
+    /^Filter and view/,
   );
   assert.equal(
     await page
@@ -234,27 +238,24 @@ try {
     0,
   );
   assert.equal(
-    await page.getByLabel("Filter by project", { exact: true }).count(),
-    1,
-  );
-  assert.equal(
     await page.evaluate(
       () => document.documentElement.scrollWidth > innerWidth,
     ),
     false,
   );
-  await page.locator(".finding-list-group summary").first().press("Enter");
+  // Read, unread and picked rows all start their titles on one line.
+  const { edge, unread } = await checkRowEdges(page);
+  assert(unread.every(Boolean), "Every finding starts unread");
+  await pickInFindingsMenu(page, "More filters");
   assert.equal(
-    await page.getByText(titles[0]!, { exact: true }).isVisible(),
-    false,
+    await page.getByLabel("Filter by project", { exact: true }).count(),
+    1,
   );
-  await page.locator(".finding-list-group summary").first().press("Enter");
-  await page.getByRole("button", { name: "Filters", exact: true }).click();
   const severity = page.getByLabel("Filter by severity", { exact: true });
   await severity.click();
   await page.getByRole("option", { name: "High", exact: true }).click();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await pickInFindingsMenu(page, "More filters");
   assert.equal(await severity.innerText(), "All severities");
   await severity.click();
   await page.getByRole("option", { name: "High", exact: true }).click();
@@ -289,11 +290,16 @@ try {
     findings[0]!.id,
   );
   assert((await store.get("finding", findings[0]!.id)).readBy?.[reader]);
+  assert.deepEqual((await checkRowEdges(page, edge)).unread.toSorted(), [
+    false,
+    true,
+    true,
+  ]);
   assert.equal(
     (await store.get("finding", findings[0]!.id)).queueState,
     undefined,
   );
-  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await pickInFindingsMenu(page, "More filters");
   await page
     .getByRole("checkbox", { name: "Unread only", exact: true })
     .check();
@@ -310,9 +316,11 @@ try {
   await page.waitForResponse((r) => r.url().endsWith("/read") && r.ok());
   await page.locator(".queue-detail-card").waitFor();
   await page.goBack();
-  await page.waitForFunction(
-    () => document.querySelectorAll(".finding-list-row").length === 1,
-  );
+  // It stays, read, in the list it was opened from.
+  await page
+    .locator(`[data-finding-id="${findings[1]!.id}"][data-read="true"]`)
+    .waitFor();
+  assert.equal(await page.locator(".finding-list-row").count(), 2);
   await page
     .getByRole("button", { name: "Remove unread filter", exact: true })
     .click();
@@ -321,7 +329,7 @@ try {
   );
   // Findings with a suggested fix: the filter narrows the list, survives a
   // reload through the address, and can be removed.
-  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await pickInFindingsMenu(page, "More filters");
   await page
     .getByRole("checkbox", { name: "Has a suggested fix", exact: true })
     .check();
@@ -361,24 +369,29 @@ try {
     { data: { state: "fixed" } },
   );
   assert.equal(forbidden.status(), 409);
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await pickInFindingsMenu(page, "Done");
   await page.getByText("No done findings yet.", { exact: true }).waitFor();
-  await page
-    .getByRole("button", { name: "Assigned to me", exact: true })
-    .click();
+  await pickInFindingsMenu(page, "Assigned to me");
   await page
     .getByText("No open findings are assigned to you.", { exact: true })
     .waitFor();
-  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Stop showing assigned to me", exact: true })
+    .click();
   await page.getByText(titles[0]!, { exact: true }).first().waitFor();
 
-  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await pickInFindingsMenu(page, "Select findings");
+  await page.getByLabel(`Select ${titles[0]}`, { exact: true }).waitFor();
+  await checkRowEdges(page, edge);
   await page.getByLabel(`Select ${titles[0]}`, { exact: true }).check();
   await page.getByLabel(`Select ${titles[1]}`, { exact: true }).check();
   failAssignment = findings[1]!.id;
   const before = updates.length;
   await page.getByRole("button", { name: "Assign", exact: true }).click();
-  await page.getByLabel("Assignee", { exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByLabel("Assignee", { exact: true })
+    .click();
   await page
     .getByRole("option", { name: "Workspace owner", exact: true })
     .click();
@@ -413,21 +426,20 @@ try {
     (await store.get("finding", findings[2]!.id)).queueState,
     undefined,
   );
-  await page
-    .getByRole("button", { name: "Assigned to me", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await pickInFindingsMenu(page, "Assigned to me");
   await page.waitForFunction(
     () => document.querySelectorAll(".finding-list-row").length === 2,
   );
-  await page.getByRole("button", { name: "Open", exact: true }).click();
-  await page
-    .locator(".finding-inbox-heading-actions")
-    .getByRole("button", { name: "Done", exact: true })
-    .click();
+  // The address the list wrote opens the same list again.
+  await page.waitForURL(/assignedToMe=true/);
+  await page.reload();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".finding-list-row").length === 2,
+  );
+  await pickInFindingsMenu(page, "Open");
   failSearch = true;
-  await page
-    .getByRole("searchbox", { name: "Search findings", exact: true })
-    .fill("missing");
+  await page.goto(app.origin + "/#findings?search=missing");
   await page.getByText("Temporarily unavailable.", { exact: true }).waitFor();
   await page
     .getByRole("button", { name: "Retry findings", exact: true })
@@ -439,10 +451,7 @@ try {
     .getByRole("button", { name: "Clear search and filters", exact: true })
     .click();
   await page.getByText(titles[0]!, { exact: true }).first().waitFor();
-  await first.hover();
-  await first
-    .getByRole("button", { name: `Manage ${titles[0]}`, exact: true })
-    .click();
+  await pickInRowMenu(page, first, "Manage…");
   assert(
     await page
       .getByRole("button", { name: "Save changes", exact: true })
@@ -450,24 +459,6 @@ try {
   );
 
   await page.keyboard.press("Escape");
-  // Rows group by workflow state in workflow order; closed rows are crossed off.
-  assert.equal(
-    (
-      await page.request.put(
-        `${app.origin}/api/findings/${findings[2]!.id}/queue`,
-        { data: { state: "planned" } },
-      )
-    ).status(),
-    200,
-  );
-  await page.reload();
-  await page.locator('.finding-list-group[data-state="planned"]').waitFor();
-  assert.deepEqual(
-    await page
-      .locator(".finding-list-group")
-      .evaluateAll((groups) => groups.map((g) => g.getAttribute("data-state"))),
-    ["triage", "planned"],
-  );
   await page.screenshot({
     path: `${output}/triage-complete.png`,
     fullPage: true,
@@ -481,17 +472,11 @@ try {
     ).status(),
     200,
   );
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await pickInFindingsMenu(page, "Done");
   const closed = page.locator(
     `[data-finding-id="${findings[2]!.id}"][data-closed]`,
   );
   await closed.waitFor();
-  assert.match(
-    await closed
-      .getByRole("link", { name: titles[2], exact: true })
-      .evaluate((link) => getComputedStyle(link).textDecorationLine),
-    /line-through/,
-  );
   await page.screenshot({ path: `${output}/done.png`, fullPage: true });
   await page.request.put(
     `${app.origin}/api/findings/${findings[2]!.id}/queue`,
@@ -516,22 +501,22 @@ try {
     name: "Mobile navigation",
   });
   await mobileNav
-    .getByRole("button", { name: "Findings", exact: true })
+    .getByRole("link", { name: "Findings", exact: true })
     .waitFor();
   assert.equal(
-    await mobileNav.getByRole("button", { name: "Fixes", exact: true }).count(),
+    await mobileNav.getByRole("link", { name: "Fixes", exact: true }).count(),
     0,
   );
-  for (const name of [
-    "Personal workspace",
-    "Select",
-    "Export CSV",
-    "Notifications",
-  ])
-    assert(
-      await phone.getByRole("button", { name, exact: true }).isVisible(),
-      `${name} is visible on a phone`,
-    );
+  await phone
+    .locator(".mobile-topbar .workspace-switcher")
+    .waitFor({ state: "visible" });
+  const phoneEdges = await checkRowEdges(phone);
+  assert.deepEqual(phoneEdges.unread.toSorted(), [false, false, false]);
+  const menu = await openFindingsMenu(phone);
+  for (const name of ["Select findings", "Export CSV", "Notifications"])
+    await menu.getByRole("menuitem", { name, exact: true }).waitFor();
+  await phone.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
   assert(
     await phone.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -540,7 +525,7 @@ try {
   await phone.screenshot({ path: `${output}/phone-header.png` });
   await phone.close();
   receipts.push(
-    "390px: workspace switcher, Select, Export CSV and Notifications stay visible without horizontal overflow.",
+    "390px: every title keeps one left edge, and the workspace menu, Select, Export CSV and Notifications stay in reach without horizontal overflow.",
   );
   await writeFile(
     `${output}/receipt.json`,

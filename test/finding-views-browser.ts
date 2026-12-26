@@ -1,6 +1,7 @@
 // Failures: filters lost on refresh/share, stale view reads after workspace
 // changes, private views leaking to another reader, duplicate names, lost drafts
 // on failed saves, edits overwriting the source view, inaccessible phone actions.
+import { pickInFindingsMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -153,7 +154,7 @@ try {
       page.on("pageerror", (e) => errors.push(e.message));
       await page.goto(app.origin + "/#findings");
       await page.locator("[data-inbox-ready]").waitFor();
-      await page.getByRole("button", { name: "Views", exact: true }).click();
+      await pickInFindingsMenu(page, "Saved views");
       await page
         .getByRole("button", { name: "Checkout blockers", exact: true })
         .click();
@@ -187,20 +188,26 @@ try {
           exact: true,
         })
         .waitFor();
-      await page
-        .getByRole("button", {
-          name: "Remove assignee filter: Unassigned",
-          exact: true,
-        })
-        .click();
+      // The rows already fit, so only the answer tells that this search ended.
+      await Promise.all([
+        page.waitForResponse((response) => {
+          if (!response.url().endsWith("/api/findings/search")) return false;
+          const query = response.request().postDataJSON();
+          return query.severity === "high" && query.assigneeId === undefined;
+        }),
+        page
+          .getByRole("button", {
+            name: "Remove assignee filter: Unassigned",
+            exact: true,
+          })
+          .click(),
+      ]);
       await audit("filtered");
       await page.screenshot({
         path: `${output}/${width}-${colorScheme}-view.png`,
         fullPage: true,
       });
-      await page
-        .getByRole("button", { name: "Copy view link", exact: true })
-        .click();
+      await pickInFindingsMenu(page, "Copy view link");
       const shared = await page.evaluate(() => navigator.clipboard.readText());
       const recipient = await browser.newPage({
         viewport: { width, height: 960 },
@@ -211,9 +218,7 @@ try {
         () => document.querySelectorAll(".finding-list-row").length === 1,
       );
       await recipient.close();
-      await page
-        .getByRole("button", { name: "Save view", exact: true })
-        .click();
+      await pickInFindingsMenu(page, "Save this view");
       const dialog = page.getByRole("dialog", {
         name: "Save view",
         exact: true,
@@ -245,7 +250,7 @@ try {
         .getByRole("button", { name: "Save view", exact: true })
         .click();
       await dialog.waitFor({ state: "hidden" });
-      await page.getByRole("button", { name: "Views", exact: true }).click();
+      await pickInFindingsMenu(page, "Saved views");
       await page
         .getByRole("button", {
           name: `Rename High priority ${width} ${colorScheme}`,
@@ -259,7 +264,7 @@ try {
         .getByRole("dialog")
         .getByRole("button", { name: "Save name", exact: true })
         .click();
-      await page.getByRole("button", { name: "Views", exact: true }).click();
+      await pickInFindingsMenu(page, "Saved views");
       await page
         .getByRole("button", {
           name: `Delete Saved ${width} ${colorScheme}`,
@@ -289,12 +294,12 @@ try {
       });
       await page.keyboard.press("Escape");
       await page
-        .getByRole("button", { name: "Views", exact: true })
+        .getByRole("button", { name: /^Filter and view/ })
         .evaluate((el) => {
           assertFocus(el);
           function assertFocus(e: Element) {
             if (document.activeElement !== e)
-              throw new Error("Views trigger lost focus");
+              throw new Error("The menu button lost focus");
           }
         });
       assert.equal(
@@ -313,8 +318,7 @@ try {
       await page.waitForFunction(
         () => document.querySelectorAll(".finding-list-row").length === 2,
       );
-      await page.getByRole("button", { name: "Views", exact: true }).focus();
-      await page.keyboard.press("Enter");
+      await pickInFindingsMenu(page, "Saved views");
       await page
         .getByRole("button", { name: "Delete Checkout blockers", exact: true })
         .click();
@@ -324,7 +328,7 @@ try {
         .click();
       await page
         .getByText(
-          "No saved views yet. Filter your findings, then choose Save view.",
+          "No saved views yet. Filter your findings, then choose Save this view.",
           { exact: true },
         )
         .waitFor();

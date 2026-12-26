@@ -1,3 +1,7 @@
+import {
+  openSetting as openSettingOn,
+  openSettingsMenu,
+} from "./settings-page.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { caseValues } from "../scripts/test-cases.mjs";
 import { createAgentButton, openManualAgentEditor } from "./agent-actions.ts";
@@ -202,10 +206,7 @@ async function verify() {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(origin, { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page
-      .getByRole("menuitem", { name: "Add project", exact: true })
-      .click();
+    await openSettingOn(page, "Add project");
     await page.getByRole("button", { name: /^Project options/ }).click();
     const privateNetwork = page.getByRole("checkbox", {
       name: "Allow this target on a local or private network (optional)",
@@ -379,15 +380,7 @@ async function verify() {
     await waitForMotion();
     await page.getByRole("option", { name: option, exact: true }).click();
   };
-  const openSetting = async (name: string) => {
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page
-      .getByRole("menuitem", {
-        name: name === "AI provider keys" ? /^AI provider keys(?:\s|$)/ : name,
-        exact: true,
-      })
-      .click();
-  };
+  const openSetting = (name: string) => openSettingOn(page, name);
   page.on("pageerror", (e) => errors.push(e.message));
   let initialStateReads = 0;
   await page.route(stateEndpoint, async (route) => {
@@ -433,7 +426,7 @@ async function verify() {
     })
     .waitFor();
   await page.goto(origin, { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
+  await page.locator(".lux-sidebar .workspace-switcher").waitFor();
   assert.equal(initialStateReads, 0, "The first view uses server state.");
   assert(await page.getByText(/Loading your Lux workspace/).isHidden());
   assert(await page.getByText("Your workspace", { exact: true }).isHidden());
@@ -445,7 +438,7 @@ async function verify() {
   await page.unroute(stateEndpoint);
   // The server-rendered controls can be visible before routing mounts.
   // Its default hash is an observable readiness boundary for this interaction.
-  await page.waitForURL(`${origin}/#home`, {
+  await page.waitForURL(`${origin}/#findings`, {
     waitUntil: "domcontentloaded",
   });
   await page.locator("#agents-nav").click();
@@ -462,19 +455,19 @@ async function verify() {
     .getByRole("heading", { name: "Usage and billing", exact: true })
     .waitFor();
   assert.match(await page.locator("#usage-ledger").innerText(), /Active runs/);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Sign out", exact: true }).waitFor();
+  await openSettingsMenu(page);
+  await page.getByRole("menuitem", { name: "Log out", exact: true }).waitFor();
   await page.waitForFunction(() =>
     document.querySelector("[role=menu]")?.contains(document.activeElement),
   );
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("End");
   await page.waitForFunction(
-    () => document.activeElement?.textContent === "Sign out",
+    () => document.activeElement?.textContent === "Log out",
   );
   assert(
     await page
-      .getByRole("menuitem", { name: "Sign out", exact: true })
+      .getByRole("menuitem", { name: "Log out", exact: true })
       .evaluate((el) => el === document.activeElement),
   );
   await page.keyboard.press("Escape");
@@ -632,7 +625,7 @@ async function verify() {
       .querySelector("#usage-ledger")
       ?.textContent?.includes("$0.00 / $29.00"),
   );
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
+  await page.getByRole("link", { name: "Agents", exact: true }).click();
   await openSetting("Lux API tokens");
   await page.getByRole("button", { name: "New token", exact: true }).click();
   await page
@@ -950,6 +943,8 @@ async function verify() {
   await page
     .getByRole("button", { name: "Close Save target credential", exact: true })
     .click();
+  // Settings is a page of its own, so Back returns to the run.
+  await page.evaluate(() => history.back());
   await page
     .getByRole("button", { name: "Stop and clean up", exact: true })
     .click();
@@ -1072,7 +1067,7 @@ async function verify() {
   await page
     .getByRole("button", { name: "Close AI provider keys", exact: true })
     .click();
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
+  await page.getByRole("link", { name: "Agents", exact: true }).click();
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
   await page.locator("a.agent-run-result").first().click();

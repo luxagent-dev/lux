@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Button } from "./arc/button.tsx";
+import { Input } from "./arc/field.tsx";
 import { CloseIcon } from "./icons.tsx";
 import { ControlTooltip } from "./ui.tsx";
 import {

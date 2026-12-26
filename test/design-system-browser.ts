@@ -20,7 +20,7 @@ const app = await createLux({ directory, worker: false, port: 0 });
 const browser = await chromium.launch();
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const receipts: Record<string, unknown>[] = [];
-const canvas = { light: "rgb(250, 250, 250)", dark: "rgb(17, 17, 19)" };
+const canvas = { light: "rgb(255, 255, 255)", dark: "rgb(12, 12, 12)" };
 
 async function theme(page: Page) {
   return page.evaluate(() => ({
@@ -59,8 +59,7 @@ try {
     ["agent", `#agent/${agent.id}`],
     ["runs", "#runs"],
     ["run", `#run/${run.id}`, ".run-outcome-heading"],
-    // The tab count appears once the queue loads and enables Export CSV.
-    ["findings", "#findings", ".finding-inbox-tabs span"],
+    ["findings", "#findings", ".finding-list:not(.pending) .finding-list-row"],
     ["finding", `#finding/${finding.id}`],
     ["reviews", "#reviews"],
     ["usage", "#usage"],
@@ -91,6 +90,9 @@ try {
           { mode: colorScheme, canvas: canvas[colorScheme] },
           `${name} follows the ${colorScheme} system scheme`,
         );
+        // Tall enough that the bar with a finding's actions covers none of it.
+        if (name === "finding")
+          await page.setViewportSize({ width, height: 2400 });
         const report = await checkPage(page, policy);
         const contrastProof = await reviewUnmeasuredContrast(
           page,
@@ -102,6 +104,7 @@ try {
           `${file}.json`,
           JSON.stringify({ ...report, contrastProof }, null, 2),
         );
+        await page.setViewportSize({ width, height: 960 });
         await page.screenshot({ path: `${file}.png`, fullPage: true });
         receipts.push({
           page: name,

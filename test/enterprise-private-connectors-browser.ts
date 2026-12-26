@@ -29,6 +29,9 @@ try {
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"] as const) {
       const { page, context } = await app.page(user, owner, width, theme);
+      // The buttons are off, and paler, until the list has been read again.
+      const settled = () =>
+        page.locator("button:enabled", { hasText: "Add connector" }).waitFor();
       const name = `Staging ${width} ${theme}`;
       await app.openSettings(page, width, "Private connectors");
       await page
@@ -74,6 +77,7 @@ try {
         .getByLabel("Connector token (shown once)", { exact: true })
         .waitFor();
       await page.getByRole("button", { name: "Done", exact: true }).click();
+      await settled();
       assert.deepEqual(
         (await app.audit(page, `${width}-${theme}-list`)).findings,
         [],
@@ -83,6 +87,9 @@ try {
       ).data.find((item: { name: string }) => item.name === name);
       assert.equal(connector.capacity, 2);
       await page.goto(new URL(`#agent/${agent.id}`, page.url()).toString());
+      // The button moves down when the list of runs arrives, and a click at that
+      // moment is lost. This wait goes when the button stays in place.
+      await page.getByText("No runs yet.", { exact: true }).waitFor();
       await page
         .getByRole("button", { name: "Edit agent settings", exact: true })
         .click();
@@ -123,6 +130,7 @@ try {
       page.once("dialog", (dialog) => dialog.accept());
       await row.getByRole("button", { name: "Revoke", exact: true }).click();
       await row.getByText("Revoked", { exact: true }).waitFor();
+      await settled();
       assert.deepEqual(
         (await app.audit(page, `${width}-${theme}-revoked`)).findings,
         [],

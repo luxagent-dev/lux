@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { routeFromHash } from "../web/model";
+import { isWorkspaceHash } from "../web/model";
 import { authUrl } from "./auth-redirect";
 
 // Mounted only for a signed-out visitor. Public anchors stay on the homepage;
@@ -10,9 +10,7 @@ export default function WorkspaceSignIn() {
   useEffect(() => {
     const signIn = () => {
       const { hash, search } = window.location;
-      // The router falls back to Home for unrecognized public anchors, and
-      // #home is itself an anchor on the public homepage.
-      if (!hash || routeFromHash(hash).name === "home") return;
+      if (!isWorkspaceHash(hash)) return;
       window.location.replace(authUrl("/sign-in", "/" + search + hash));
     };
     signIn();
