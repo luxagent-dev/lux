@@ -1,4 +1,3 @@
-import { SignIn } from "@clerk/nextjs";
 import { identityKind } from "../../../src/identity.ts";
 import { AuthCard } from "../../auth-card";
 import AuthPage, { authAppearance } from "../../auth-page";
@@ -124,14 +123,12 @@ export default async function Page({
   return (
     <AuthPage>
       {ended}
-      <AuthCard flow="sign-in" switchUrl={switchUrl}>
-        <SignIn
-          appearance={authAppearance}
-          forceRedirectUrl={redirectUrl}
-          signUpForceRedirectUrl={redirectUrl}
-          signUpUrl={switchUrl}
-        />
-      </AuthCard>
+      <AuthCard
+        flow="sign-in"
+        switchUrl={switchUrl}
+        redirectUrl={redirectUrl}
+        appearance={authAppearance}
+      />
     </AuthPage>
   );
 }
