@@ -1,3 +1,4 @@
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -141,6 +142,27 @@ try {
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       const log = await openTimeline(page);
+      await page.evaluate(
+        (mode) => (document.documentElement.dataset.mode = mode),
+        colorScheme,
+      );
+      const selector = ".activity-log-row[aria-current=step] time";
+      await page.locator(selector).waitFor();
+      try {
+        console.log(
+          "DASHTIME",
+          width,
+          colorScheme,
+          JSON.stringify(
+            await reviewUnmeasuredContrast(page, [
+              { selector, rule: "text-contrast", status: "unresolved" },
+            ]),
+          ),
+        );
+      } catch (e) {
+        console.log("DASHTIME", width, colorScheme, String(e).slice(0, 430));
+        process.exitCode = 1;
+      }
 
       // Phases appear once each, in the order the run moved through them.
       assert.deepEqual(
