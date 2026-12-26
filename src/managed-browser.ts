@@ -89,7 +89,7 @@ export async function createManagedBrowser(
     );
     await run(
       "npm",
-      ["install", "-g", "--prefix", "/workspace/lux-npm", "playwright@1.63.0"],
+      ["install", "-g", "--prefix", "/workspace/lux-npm", "playwright@1.66.1"],
       true,
     );
     const path =

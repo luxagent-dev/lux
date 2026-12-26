@@ -296,20 +296,11 @@ try {
   // And once the scripts have loaded.
   const context = await browser.newContext();
   const page = await context.newPage();
-  // The address changes before AccountHistory reloads the document. Clearing
-  // cookies during that reload would expire the session before the form opens.
-  const loaded = (url: string) =>
-    page.waitForFunction(
-      (target) =>
-        performance.getEntriesByType("navigation")[0]?.name === target &&
-        document.readyState === "complete",
-      url,
-    );
   const signInAgain = async () => {
     await page.getByLabel("Email", { exact: true }).fill(email);
     await page.getByLabel("Password", { exact: true }).fill(third);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await loaded(password);
+    await page.waitForURL(password);
   };
   await page.goto(signIn);
   await signInAgain();
@@ -319,7 +310,7 @@ try {
   await page.getByLabel("Current password").fill(third);
   await page.getByLabel("New password").fill(first);
   await page.getByRole("button", { name: "Change password" }).click();
-  await loaded(signIn);
+  await page.waitForURL(signIn);
   await signInAgain();
   checks.push("An expired session returns to Change password after sign-in");
 

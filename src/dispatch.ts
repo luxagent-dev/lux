@@ -19,7 +19,13 @@ import {
   stuckRepair,
   stuckRepairDueAt,
 } from "./repair-settle.ts";
-import { removeFormerQueueMembers } from "./local-accounts.ts";
+import {
+  closeFormerQueues,
+  endFormerCredentials,
+  leaveFormerWorkspaces,
+  removeFormerQueueMembers,
+  stopFormerWork,
+} from "./local-accounts.ts";
 import { runCostLimit } from "./run-limits.ts";
 import { settleReservation } from "./account-allowances.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
@@ -373,6 +379,10 @@ async function dispatchCurrent(
     ],
     ["request receipts", () => removeOldRequestReceipts(pool)],
     ["action approvals", () => removeOldActionApprovals(pool)],
+    ["removed person's credentials", endFormerCredentials],
+    ["removed person's work", stopFormerWork],
+    ["company membership", leaveFormerWorkspaces],
+    ["findings queue", closeFormerQueues],
     ["findings queue member", removeFormerQueueMembers],
   ] as const)
     try {
