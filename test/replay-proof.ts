@@ -25,17 +25,12 @@ try {
         exact: true,
       });
       await replay.scrollIntoViewIfNeeded();
+      await replay.and(page.locator("[data-glide-on]")).waitFor();
       const slow = replay.getByText("Slow bank", { exact: true });
-      const stamp = page
-        .getByText("1.8s", { exact: true })
-        .locator("xpath=ancestor::button[1]");
+      const stamp = page.locator("#replay li button").first();
       await stamp.press("Enter");
       await page.mouse.move(0, 0);
-      await page.waitForFunction(() =>
-        document
-          .querySelector("button[aria-current=step]")
-          ?.textContent?.includes("1.8s"),
-      );
+      await stamp.and(page.locator('[aria-current="step"]')).waitFor();
       await stamp.evaluate(async (el) =>
         Promise.all(el.getAnimations().map((a) => a.finished)),
       );

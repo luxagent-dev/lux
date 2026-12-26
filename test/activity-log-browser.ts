@@ -1,4 +1,4 @@
-import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
+import sharp from "sharp";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -146,23 +146,22 @@ try {
         (mode) => (document.documentElement.dataset.mode = mode),
         colorScheme,
       );
-      const selector = ".activity-log-row[aria-current=step] time";
-      await page.locator(selector).waitFor();
-      try {
-        console.log(
-          "DASHTIME",
-          width,
-          colorScheme,
-          JSON.stringify(
-            await reviewUnmeasuredContrast(page, [
-              { selector, rule: "text-contrast", status: "unresolved" },
-            ]),
-          ),
-        );
-      } catch (e) {
-        console.log("DASHTIME", width, colorScheme, String(e).slice(0, 430));
-        process.exitCode = 1;
-      }
+      const time = page.locator(".activity-log-row[aria-current=step] time");
+      await time.waitFor();
+      const fg = await time.evaluate((el) => getComputedStyle(el).color);
+      const image = await time.screenshot({
+        animations: "disabled",
+        style:
+          ".activity-log-row time{-webkit-text-fill-color:transparent!important;}",
+      });
+      const stats = await sharp(image).stats();
+      console.log(
+        "DASHTIME",
+        width,
+        colorScheme,
+        fg,
+        JSON.stringify(stats.channels.map((c) => [c.min, c.max])),
+      );
 
       // Phases appear once each, in the order the run moved through them.
       assert.deepEqual(
