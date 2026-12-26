@@ -31,7 +31,8 @@ try {
     const context = await browser.newContext({
       viewport: { width, height: 900 },
     });
-    await context.route("**/_next/static/**/*.js", (route) => route.abort());
+    const scripts = "**/_next/static/**/*.js*";
+    await context.route(scripts, (route) => route.abort());
     await context.route(`${app.clerkIssuer}/**`, (route) => route.abort());
     await context.addCookies([
       {
@@ -47,6 +48,37 @@ try {
     const response = await page.goto(app.origin);
     assert.equal(response?.status(), 200);
     const html = await response.text();
+    const frame = async () => {
+      await page
+        .getByRole("heading", { name: "Findings", exact: true })
+        .waitFor();
+      await page
+        .locator(".finding-list.pending .finding-list-row")
+        .first()
+        .waitFor();
+      assert.equal(await page.locator("[data-inbox-ready]").count(), 0);
+    };
+    await frame();
+    assert(!(await page.locator("body").innerText()).includes("Loading fixes"));
+    // The streamed workspace can still be hidden beside the loading frame.
+    // Count visible sidebars so a duplicate on screen still fails.
+    assert.equal(
+      await page.locator(".lux-sidebar:visible").count(),
+      width > 900 ? 1 : 0,
+    );
+    if (width <= 900) {
+      const main = await page.locator("main:visible").boundingBox();
+      assert(main?.x === 0 && main.width >= width - 1);
+    }
+    assert(html.includes("Current account project"));
+    assert(!html.includes("Other account private project"));
+    assert(/private|no-store/.test(response.headers()["cache-control"] || ""));
+    await page.screenshot({
+      path: `artifacts/performance/server-render-${width}.png`,
+    });
+    // The queue is fetched by the browser. Check both sides of that handoff.
+    await context.unroute(scripts);
+    await page.reload();
     await page
       .getByRole("heading", {
         name: "Lux finds bugs on your app while you sleep",
@@ -56,18 +88,6 @@ try {
     await page
       .getByRole("button", { name: "Start testing", exact: true })
       .waitFor();
-    assert(!(await page.locator("body").innerText()).includes("Loading fixes"));
-    assert.equal(await page.locator(".lux-sidebar").isVisible(), width > 900);
-    if (width <= 900) {
-      const main = await page.locator("main").boundingBox();
-      assert(main?.x === 0 && main.width >= width - 1);
-    }
-    assert(html.includes("Current account project"));
-    assert(!html.includes("Other account private project"));
-    assert(/private|no-store/.test(response.headers()["cache-control"] || ""));
-    await page.screenshot({
-      path: `artifacts/performance/server-render-${width}.png`,
-    });
     const store = new PostgresStore("clerk:user_performance", app.pool);
     const project = (await store.list("project"))[0]!;
     const agent = await store.insert(
@@ -117,10 +137,21 @@ try {
       status: "suspected",
       fingerprint: "apartment",
     });
+    await context.route(scripts, (route) => route.abort());
     await page.reload();
+    await frame();
+    await context.unroute(scripts);
+    await page.reload();
+    const title = page.getByRole("link", { name: finding.title, exact: true });
+    await title.waitFor();
+    assert.equal(await page.locator(".finding-bar:visible").count(), 0);
+    await title.click();
+
     await page
       .getByRole("heading", { name: finding.title, exact: true })
       .waitFor();
+    // The heading is known before the report arrives.
+    await page.locator("[data-finding-title]").waitFor();
     assert(await page.getByText(finding.impact!, { exact: true }).isVisible());
     assert(
       await page.getByText(finding.suggestedFix!, { exact: true }).isVisible(),
@@ -135,11 +166,13 @@ try {
     results.push({
       width,
       populatedFeedVisible: true,
+      feedLoadedAfterScriptsEnabled: true,
       appJavaScriptBlocked: true,
       workspaceVisible: true,
       accountIsolation: true,
       privateResponse: true,
     });
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   }
   await writeFile(
@@ -164,7 +197,7 @@ try {
           page.on("pageerror", (error) => errors.push(error.message));
           await page.goto(app.origin + path);
           await page
-            .getByRole("button", { name: "Run example", exact: true })
+            .getByRole("link", { name: "See the test run", exact: true })
             .waitFor();
           await page.waitForLoadState("networkidle");
           bytes[path] = await page.evaluate(() =>
@@ -193,16 +226,16 @@ try {
           };
           await audit("page");
           await page
-            .getByRole("button", { name: "Run example", exact: true })
+            .getByRole("link", { name: "See the test run", exact: true })
             .click();
           await page
-            .getByRole("heading", {
-              name: "Webhook guide links to a missing page",
-            })
+            .getByRole("region", { name: "Product" })
+            .getByText("Open the same link as someone else", { exact: true })
             .waitFor();
           await audit("example");
           assert.deepEqual(errors, []);
         } finally {
+          await context.unrouteAll({ behavior: "ignoreErrors" });
           await context.close();
         }
       }
