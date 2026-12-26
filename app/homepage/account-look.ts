@@ -7,8 +7,8 @@
  */
 
 const control =
-  "h-12 w-full rounded-[0.5rem] font-ui text-[16px] leading-6 lg:h-11 lg:text-[max(0.9375rem,13px)]";
-const button = `${control} flex cursor-pointer items-center justify-center gap-2 border px-4 font-medium transition duration-200 active:scale-[0.98] disabled:cursor-default disabled:active:scale-100`;
+  "w-full rounded-[0.5rem] font-ui text-[max(1rem,16px)] leading-[max(1.5rem,1.25em)] lg:text-[max(0.9375rem,13px)]";
+const button = `${control} min-h-12 lg:min-h-11 flex cursor-pointer items-center justify-center gap-2 border px-4 font-medium transition duration-200 active:scale-[0.98] disabled:cursor-default disabled:active:scale-100`;
 const small = "font-ui text-[max(0.875rem,13px)] leading-5";
 const label = `block ${small} font-medium text-[#c4c4c2]`;
 const divider = `flex items-center gap-3 ${small} text-[#858585] before:h-px before:flex-1 before:bg-line before:content-[''] after:h-px after:flex-1 after:bg-line after:content-['']`;
@@ -36,7 +36,7 @@ export const look = {
   /** One field with room for a line about it underneath. */
   field: "min-h-[7rem] lg:min-h-[6.75rem]",
   label: `pb-2 ${label}`,
-  input: `account-field ${control} max-h-none border border-white/[0.1] bg-white/[0.04] px-3 text-ink shadow-none outline-none transition-colors duration-200 focus:shadow-none! hover:border-white/[0.22] aria-invalid:border-danger`,
+  input: `account-field ${control} h-12 lg:h-11 max-h-none border border-white/[0.1] bg-white/[0.04] px-3 text-ink shadow-none outline-none transition-colors duration-200 focus:shadow-none! hover:border-white/[0.22] aria-invalid:border-danger`,
   /** A password field, and the button inside it that shows what was typed. */
   passwordShell: "relative [&>input]:pr-11",
   reveal:
@@ -67,9 +67,9 @@ export const clerkLook = {
   alert: `m-0 rounded-none border-0 bg-transparent px-0 shadow-none ${look.message}`,
   alertText: `text-left ${small} text-danger`,
   socialButtons: "flex flex-col gap-3",
-  socialButtonsBlockButton: `${look.quiet} shadow-none`,
+  socialButtonsBlockButton: `${look.quiet} h-auto px-[min(1rem,16px)]! shadow-none`,
   socialButtonsBlockButtonText:
-    "text-[length:inherit] font-medium leading-6 text-inherit",
+    "whitespace-normal wrap-anywhere text-[length:inherit] font-medium leading-[inherit] text-inherit",
   dividerRow: divider,
   dividerLine: "hidden",
   dividerText: `${small} text-[#858585]`,
@@ -81,7 +81,9 @@ export const clerkLook = {
   formFieldLabel: label,
   formFieldInput: look.input,
   formFieldInputGroup: "border-0 bg-transparent shadow-none [&_input]:pr-11",
-  formFieldInputShowPasswordButton: "mr-1 text-[#a4a4a2] hover:text-white",
+  // Keep the eye in place and extend its hit area into the input's pr-11.
+  formFieldInputShowPasswordButton:
+    "w-10 justify-end pr-1 text-[#a4a4a2] hover:text-white lg:w-9",
   formFieldErrorText: `mt-1.5 ${small} text-danger`,
   formFieldInfoText: `mt-1.5 ${small} text-[#a4a4a2]`,
   formFieldSuccessText: `mt-1.5 ${small} text-success`,
