@@ -208,7 +208,11 @@ try {
           page.setDefaultTimeout(10_000);
           await page.goto(origin + "/#findings");
           await onFindings(page);
-          const menu = page.locator(".workspace-switcher:visible:enabled");
+          const menu = page.locator(
+            width === 1440
+              ? ".lux-sidebar .workspace-switcher:enabled"
+              : ".mobile-topbar .workspace-switcher:enabled",
+          );
           await menu.waitFor();
           await page.waitForLoadState("networkidle");
           const logout = async () => {
