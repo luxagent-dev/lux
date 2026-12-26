@@ -392,7 +392,9 @@ export function ControlTooltip({
         "data-ui-tooltip": id,
         ...(portal ? { "aria-describedby": id } : {}),
       })}
-      {portal && mounted ? createPortal(content, document.body) : content}
+      {portal && mounted
+        ? createPortal(content, document.fullscreenElement ?? document.body)
+        : content}
     </span>
   );
 }
