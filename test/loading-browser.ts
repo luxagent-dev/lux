@@ -249,6 +249,26 @@ try {
             await page.screenshot({ path: `${output}/${name}-slow.png` });
             // The notice appears over a finding instead of pushing it down.
             if (before && item.name.startsWith("finding")) {
+              const insets = await page
+                .locator(".slow-notice")
+                .first()
+                .evaluate((notice) => {
+                  const box = notice.getBoundingClientRect();
+                  const icon = notice
+                    .querySelector("svg")!
+                    .getBoundingClientRect();
+                  const text = document.createRange();
+                  text.selectNodeContents(notice.querySelector("button")!);
+                  return [
+                    icon.left - box.left,
+                    box.right - text.getBoundingClientRect().right,
+                  ] as const;
+                });
+              assert.equal(
+                insets[0],
+                insets[1],
+                `${name}: uneven notice spacing`,
+              );
               const waiting = await item.anchor!(page).boundingBox();
               assert.equal(
                 waiting?.y,

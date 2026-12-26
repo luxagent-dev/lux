@@ -512,6 +512,17 @@ try {
         await page
           .getByText("This is taking longer than usual.", { exact: true })
           .waitFor({ timeout: 10000 });
+        const insets = await page
+          .locator(".startup-notice")
+          .evaluate((notice) => {
+            const box = notice.getBoundingClientRect();
+            const message = notice
+              .querySelector("span")!
+              .getBoundingClientRect();
+            const reload = notice.querySelector("a")!.getBoundingClientRect();
+            return [message.left - box.left, box.right - reload.right] as const;
+          });
+        assert.equal(insets[0], insets[1], `Notice spacing at ${width}`);
       });
       await started(page);
       await page.locator(".slow-notice").waitFor({ state: "hidden" });

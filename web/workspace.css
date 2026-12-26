@@ -2306,6 +2306,9 @@ span.frame-action {
 .slow-notice > span {
   flex: 1;
 }
+.slow-notice > button {
+  padding-inline: var(--space-2);
+}
 @media (prefers-reduced-motion: reduce) {
   :root:has(.lux-workspace.starting),
   .pending {
@@ -11463,6 +11466,7 @@ input[type="search"]::-webkit-search-cancel-button {
   margin: var(--space-3) var(--space-4);
 }
 .startup-notice {
+  padding-inline-end: var(--space-3);
   visibility: hidden;
   animation: show-startup-notice 0s forwards;
 }
