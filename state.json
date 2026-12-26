@@ -32943,10 +32943,18 @@
       "number": 1562,
       "head": "86011bcc6a89e6ef00dbbe0d5eae1842e5751b02",
       "devSha": "86011bcc6a89e6ef00dbbe0d5eae1842e5751b02",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-26T22:06:30.199Z",
       "separateRelease": true,
-      "checkId": 160827939539
+      "checkId": 160827939539,
+      "base": "359a9cfb45d617d963f0ce28e33cb7980c3c8a34",
+      "candidate": {
+        "sha": "8cf6be4689e98f3d9a49385249f97d025fcd171c",
+        "tree": "636632eff1d71f678ccede6e0e7c3204fde443c4",
+        "base": "359a9cfb45d617d963f0ce28e33cb7980c3c8a34",
+        "head": "86011bcc6a89e6ef00dbbe0d5eae1842e5751b02",
+        "branch": "lux-queue/candidate/1562-86011bcc6a89-359a9cfb45d6"
+      }
     }
   ],
   "release": null,
