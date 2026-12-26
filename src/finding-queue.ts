@@ -589,10 +589,17 @@ export async function findingNotifications(
     `SELECT n.id,n.owner AS "workspaceOwner",n.finding_id AS "findingId",n.actor_user_id AS "actorUserId",n.kind,
        n.created_at AS "createdAt",n.read_at AS "readAt",f.data->>'title' AS title
      FROM lux_finding_notifications n JOIN lux_records f ON f.owner=n.owner AND f.kind='finding' AND f.id=n.finding_id
-     WHERE n.recipient_user_id=$2 AND n.created_at<=now() AND coalesce(f.data->>'snoozedUntil','')<=$3 AND n.owner IN (
+     WHERE n.recipient_user_id=$2
+       AND NOT EXISTS(SELECT 1 FROM lux_openai_keys WHERE owner=$4 AND deleted_at IS NOT NULL)
+       AND n.created_at<=now() AND coalesce(f.data->>'snoozedUntil','')<=$3 AND n.owner IN (
        SELECT $1::text UNION SELECT owner FROM lux_finding_team_members WHERE user_id=$2
      ) ORDER BY n.created_at DESC LIMIT 100`,
-    [store.owner, userId, new Date().toISOString()],
+    [
+      store.owner,
+      userId,
+      new Date().toISOString(),
+      currentWorkspaceRequest()?.actor ?? store.owner,
+    ],
   );
   return result.rows;
 }
