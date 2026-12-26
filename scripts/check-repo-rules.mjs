@@ -1,6 +1,7 @@
 // Repository rules that used to live as prose in AGENTS.md.
 // Failure cases this catches:
 // - a script, workflow, or package script runs the Docker CLI instead of Podman;
+// - customer text names the npm package, which is an empty placeholder;
 // - a change adds a Markdown file (tracked, or untracked and not ignored);
 // - the dashboard calls an API path that agents cannot reach through MCP;
 // - an operation has no recorded decision for company workspaces, or the
@@ -31,6 +32,24 @@ function files(directory, pattern) {
 
 function lineOf(source, index) {
   return source.slice(0, index).split("\n").length;
+}
+
+// The luxagent npm package is an empty placeholder that holds the name, so
+// installing it gives people nothing. Delete this rule once the command line
+// tool is released there.
+const NPM_PACKAGE = /(?<![\w./-])luxagent\b(?!-dev|\.dev)/g;
+for (const file of [
+  "README.md",
+  ...files("app", /\.tsx?$/),
+  ...files("content", /\.md$/),
+  ...files("src", /\.ts$/),
+  ...files("web", /\.tsx?$/),
+]) {
+  const source = readFileSync(join(root, file), "utf8");
+  for (const match of source.matchAll(NPM_PACKAGE))
+    problems.push(
+      `${file}:${lineOf(source, match.index)} the luxagent npm package is an empty placeholder. Point to a clone of the repository.`,
+    );
 }
 
 // Podman only. Image references such as docker.io/... are fine.

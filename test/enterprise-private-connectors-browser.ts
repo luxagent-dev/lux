@@ -58,6 +58,14 @@ try {
             .inputValue()
         ).length >= 40,
       );
+      // The buttons are off until the list has reloaded.
+      await page
+        .getByRole("button", { name: "Copy token", exact: true })
+        .click({ trial: true });
+      assert.deepEqual(
+        (await app.audit(page, `${width}-${theme}-token`)).findings,
+        [],
+      );
       await page.getByRole("button", { name: "Done", exact: true }).click();
       const row = page
         .locator(".record-row")
