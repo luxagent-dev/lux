@@ -306,7 +306,18 @@ try {
         json: { ...(await response.json()), permissions: ["read"] },
       });
     });
+    await viewer.route(
+      "**/api/reviews/repositories",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Temporarily unavailable." },
+        }),
+      { times: 1 },
+    );
     await viewer.goto(app.origin + "/reviews/" + headingRepository + "/pull/1");
+    await viewer.getByText("Temporarily unavailable.").waitFor();
+    await viewer.getByRole("button", { name: "Try again" }).click();
     await viewer.locator('[data-recording-ready="true"]').waitFor();
     assert.equal(
       await viewer

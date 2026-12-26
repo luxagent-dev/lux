@@ -101,6 +101,7 @@ export function Reviews({
   const connectionAttempt = connectionState.attempt;
   const [chosenInstallation, setInstallation] = useState(0);
   const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [repositoryAttempt, setRepositoryAttempt] = useState(0);
   const [chosenRepository, setRepository] = useState("");
   const repository = location.repository || chosenRepository;
   const owner = location.repository?.split("/")[0];
@@ -176,7 +177,7 @@ export function Reviews({
     return () => {
       current = false;
     };
-  }, [installation, request]);
+  }, [installation, request, repositoryAttempt]);
   async function nextRepositories() {
     setBusy(true);
     setError("");
@@ -386,9 +387,22 @@ export function Reviews({
         </div>
       )}
       {(error || routeError) && (
-        <p role="alert" className="form-error">
-          {error || routeError}
-        </p>
+        <div className="review-connection-error">
+          <p role="alert" className="form-error">
+            {error || routeError}
+          </p>
+          {error && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                if (repositories.length) void nextRepositories();
+                else setRepositoryAttempt((value) => value + 1);
+              }}
+            >
+              Try again
+            </Button>
+          )}
+        </div>
       )}
       {repository && installation > 0 && (
         <ReviewSession
