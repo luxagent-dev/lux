@@ -435,6 +435,30 @@ try {
       .waitFor();
     await first.goBack();
     await shows("Back from a damaged address", ["Low"]);
+    // A project that can't exist: typed, opened and reloaded.
+    for (const id of [
+      "",
+      "bad",
+      "9".repeat(5000),
+      "%00%22%3C%2F%F0%9F%90%9B",
+    ]) {
+      const says = async () => {
+        await first
+          .getByText("This finding view link has invalid filters")
+          .waitFor();
+        await first.getByRole("button", { name: "Reset view" }).waitFor();
+      };
+      await go(`findings?projectId=${id}`);
+      await says();
+      await fresh(`#findings?projectId=${id}`);
+      await says();
+      await first.reload();
+      await says();
+    }
+    await first.getByRole("button", { name: "Reset view" }).click();
+    await shows("reset a damaged address", []);
+    await go(address(`severity=low&${usual}`));
+    await shows("an address after damaged ones", ["Low"]);
     await change(first);
     await shows("change it by hand", ["Low", hand.chip]);
     await first.goto("about:blank");

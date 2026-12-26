@@ -178,13 +178,19 @@ export const projectHref = (id: string, owner?: string) =>
     feedStatus: "needs_review",
   })}`;
 
-/** The project whose findings the address asks for, or nothing. */
-export const projectInAddress = () =>
-  window.location.hash.startsWith("#findings?")
-    ? (new URLSearchParams(window.location.hash.split("?")[1]).get(
-        "projectId",
-      ) ?? "")
+/**
+ * The project whose findings the address asks for, or nothing. The list says so
+ * when a damaged link names no real one.
+ */
+export const projectInAddress = () => {
+  const { hash } = window.location;
+  const id = hash.startsWith("#findings?")
+    ? new URLSearchParams(hash.split("?")[1]).get("projectId")
     : "";
+  return id && PROJECT_ID.test(id) ? id : "";
+};
+const PROJECT_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
  * The open findings, those of one project, or every finding with a word in it.
