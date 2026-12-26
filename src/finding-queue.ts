@@ -361,6 +361,22 @@ export async function listFindingQueue(
   };
 }
 
+// Call this after lockWorkspace. Company workspaces check their members in the
+// transaction.
+async function requireQueueMember(store: PostgresStore, userId: string) {
+  if (
+    userId === "lux" ||
+    !isPersonOwner(store.owner) ||
+    userId === findingUserId(store.owner)
+  )
+    return;
+  const member = await store.query(
+    "SELECT 1 FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+    [store.owner, userId],
+  );
+  ensure(member.rowCount, "Finding not found.", 404);
+}
+
 export async function updateFindingQueue(
   store: PostgresStore,
   id: string,
@@ -370,6 +386,7 @@ export async function updateFindingQueue(
   const input = findingQueueUpdateSchema.parse(raw);
   return store.transaction(async () => {
     await lockWorkspace(store);
+    await requireQueueMember(store, actor);
     const rawFinding = await store.get("finding", id);
     const { findings, runs } = await store.findingHistory(
       rawFinding.projectId,

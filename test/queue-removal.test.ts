@@ -10,6 +10,7 @@ import { authenticateCustomer, createToken } from "../src/customer-access.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { projectSchema } from "../src/domain.ts";
+import { updateFindingQueue } from "../src/finding-queue.ts";
 import {
   createAccountFromInvitation,
   readSession,
@@ -399,8 +400,85 @@ test(
       });
       await dispatch(undefined, undefined, false);
       assert.equal((await f.call(bob, item)).status, 200);
-      assert.equal((await remove(alice, bob)).status, 200);
+      const note = (text: string) => f.call(bob, item, "PUT", { note: text });
+      assert.equal((await note("Seen")).status, 200);
+      // A save and a removal at the same time.
+      const lock = await f.pool.connect();
+      const waiting = async (count: number) => {
+        for (let tries = 0; tries < 200; tries++) {
+          const { rows } = await f.pool.query(
+            `SELECT count(*)::int AS n FROM pg_locks l JOIN pg_database d ON d.oid=l.database
+             WHERE l.locktype='advisory' AND NOT l.granted AND d.datname=current_database()`,
+          );
+          if (rows[0].n === count) return;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        assert.fail("No request waited.");
+      };
+      try {
+        await lock.query("BEGIN");
+        await lock.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+          [`lux-finding-queue:${queue.owner}`],
+        );
+        const removal = remove(alice, bob);
+        await waiting(1);
+        const change = note("Later");
+        await waiting(2);
+        await lock.query("COMMIT");
+        assert.equal((await removal).status, 200);
+        assert.deepEqual(
+          [(await change).status, (await change).data.error],
+          [404, "Finding not found."],
+        );
+      } finally {
+        lock.release(true);
+      }
+      const saved = await f.call(alice, item);
+      assert.match(JSON.stringify(saved.data), /Seen/);
+      assert.doesNotMatch(JSON.stringify(saved.data), /Later/);
       assert.equal((await f.call(bob, item)).status, 404);
+
+      // Lux saves its own changes, and company members save theirs.
+      const id = item.split("/")[2]!;
+      await updateFindingQueue(queue, id, "lux", { priority: "urgent" });
+      assert.equal((await queue.get("finding", id)).priority, "urgent");
+      const company = (
+        await f.call(alice, "/workspaces", "POST", { name: "Acme" })
+      ).data.owner as string;
+      const carol = person();
+      const invited = await f.call(
+        alice,
+        "/workspace/invitations",
+        "POST",
+        { email: `${carol}@example.test`, role: "operator" },
+        company,
+      );
+      const accepted = await f.call(
+        carol,
+        "/workspace/invitations/accept",
+        "POST",
+        { token: invited.data.token },
+      );
+      assert.equal(accepted.status, 200);
+      const store = new PostgresStore(company, f.pool);
+      const theirs = await finding(store);
+      for (const member of [alice, carol]) {
+        const change = await f.call(
+          member,
+          `/findings/${theirs}/queue`,
+          "PUT",
+          { note: `Seen by ${member}` },
+          company,
+        );
+        assert.equal(change.status, 200);
+        assert.equal(
+          (await store.get("finding", theirs)).note,
+          `Seen by ${member}`,
+        );
+      }
+      await updateFindingQueue(store, theirs, "lux", { priority: "low" });
+      assert.equal((await store.get("finding", theirs)).priority, "low");
     });
   },
 );
