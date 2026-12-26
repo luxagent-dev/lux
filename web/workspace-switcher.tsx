@@ -19,15 +19,21 @@ export type WorkspaceList = {
 // The last known name, so the switcher keeps its label across reloads.
 const LABEL_KEY = "lux-workspace-label";
 
-export function useWorkspaceList(request: RequestFn, enabled: boolean) {
-  const [list, setList] = useState<WorkspaceList>();
+// Like the history cache, the list belongs to the current workspace session.
+// Another tab can change it without reloading this one.
+export function useWorkspaceList(
+  request: RequestFn,
+  enabled: boolean,
+  scope?: string,
+) {
+  const [list, setList] = useState<{ scope?: string; value: WorkspaceList }>();
   useEffect(() => {
     if (!enabled) return;
     let live = true;
     void request<WorkspaceList>("/api/workspaces")
       .then((loaded) => {
         if (!live) return;
-        setList(loaded);
+        setList({ scope, value: loaded });
         const current = loaded.workspaces.find(
           (w) => w.owner === loaded.current,
         );
@@ -37,8 +43,8 @@ export function useWorkspaceList(request: RequestFn, enabled: boolean) {
     return () => {
       live = false;
     };
-  }, [request, enabled]);
-  return list;
+  }, [request, enabled, scope]);
+  return list?.scope === scope ? list?.value : undefined;
 }
 
 export function workspaceName(
@@ -83,7 +89,12 @@ export function WorkspaceMenu({
   changePassword?: () => void;
   signOut?: () => void;
 }) {
-  const { isMobile, open: expanded, toggleSidebar } = useSidebar();
+  const {
+    isMobile,
+    open: expanded,
+    toggleSidebar,
+    setOpenMobile,
+  } = useSidebar();
   const current = list?.workspaces.find((w) => w.owner === list.current);
   // The saved name exists only in the browser, so read it after hydration.
   const client = useClientReady();
@@ -133,7 +144,14 @@ export function WorkspaceMenu({
           ) : null}
         </Menu.Sub>
         {settings ? (
-          <Menu.Item onClick={settings.open}>{settings.label}</Menu.Item>
+          <Menu.Item
+            onClick={() => {
+              if (isMobile) setOpenMobile(false);
+              settings.open();
+            }}
+          >
+            {settings.label}
+          </Menu.Item>
         ) : null}
         {list || signOut ? <Menu.Separator /> : null}
         {list ? (

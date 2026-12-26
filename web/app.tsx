@@ -67,7 +67,12 @@ import {
   FindingLog,
   findingEvidenceItem,
 } from "./finding-evidence.tsx";
-import { FindingListPlaceholder } from "./finding-list-placeholder.tsx";
+import { TYPES as searchOptions } from "./search-types.ts";
+import { FilterIcon } from "./icons.tsx";
+import {
+  FindingListPlaceholder,
+  FindingRowsPlaceholder,
+} from "./finding-list-placeholder.tsx";
 import {
   FindingPlaceholder,
   ScreenshotPlaceholder,
@@ -236,6 +241,7 @@ import {
 import { FindingCrumbs } from "./finding-crumbs.tsx";
 import { findingAge } from "./finding-list.tsx";
 import { pageKey } from "./page-keys.ts";
+import { lastSearchHref } from "./last-search.ts";
 import type { LinearActions } from "./linear.tsx";
 import { FindingStateMark } from "./finding-state-mark.tsx";
 import { LockedFeature } from "./locked-feature.tsx";
@@ -251,7 +257,6 @@ import {
   PlaceholderChip,
   PlaceholderRows,
   SlowNotice,
-  SLOW_AFTER_MS,
   handOver,
   keepServerPlaceholders,
   useHandover,
@@ -376,6 +381,10 @@ const Palette = lazy(() =>
 );
 const ActivityDialog = lazy(() =>
   import("./activity.tsx").then((m) => ({ default: m.ActivityDialog })),
+);
+const loadSearch = () => import("./search-page.tsx");
+const SearchPage = lazy(() =>
+  loadSearch().then((m) => ({ default: m.SearchPage })),
 );
 const loadFindingInbox = () => import("./finding-inbox.tsx");
 const FindingInbox = lazy(() =>
@@ -650,10 +659,26 @@ export function Dashboard({
           return;
         event.preventDefault();
         setDialog("search");
+      } else if (
+        event.key === "/" &&
+        stateRef.current?.role !== "billing" &&
+        pageKey(event)
+      ) {
+        event.preventDefault();
+        openSearch();
       }
     };
     document.addEventListener("keydown", open);
     return () => document.removeEventListener("keydown", open);
+  }, []);
+  useEffect(() => {
+    // An early search page kept what was searched for. Nothing shows it now.
+    try {
+      for (const key of Object.keys(localStorage))
+        if (key.startsWith("lux-searches:")) localStorage.removeItem(key);
+    } catch {
+      // Blocked storage holds nothing.
+    }
   }, []);
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -803,7 +828,7 @@ export function Dashboard({
     },
     [signingOut],
   );
-  const workspaces = useWorkspaceList(request, !!state?.hosted);
+  const workspaces = useWorkspaceList(request, !!state?.hosted, state?.csrf);
 
   // Resting the pointer on a run link, or moving keyboard focus to one, starts
   // reading that run so it opens without waiting. A read is used once, within
@@ -1098,7 +1123,9 @@ export function Dashboard({
     const syncRoute = () => {
       if (
         window.location.hash &&
-        window.location.pathname.startsWith("/reviews")
+        (window.location.pathname.startsWith("/reviews") ||
+          (window.location.pathname === "/search" &&
+            !/^#search(\?|$)/.test(window.location.hash)))
       )
         replaceAddress("/" + window.location.search + window.location.hash);
       syncedPath = window.location.pathname;
@@ -1508,11 +1535,7 @@ export function Dashboard({
           signOut={signOut}
         />
       }
-      search={
-        state && state.role !== "billing"
-          ? () => setDialog("search")
-          : undefined
-      }
+      search={state && state.role !== "billing" ? openSearch : undefined}
       newRun={
         state && state.role !== "billing" ? (
           <NewRunMenu
@@ -1647,6 +1670,7 @@ export function Dashboard({
   );
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     route,
+    workspaceOwner: workspaces?.current,
     returnFindingId,
     returnDisclosures,
     state,
@@ -1933,7 +1957,9 @@ export function Dashboard({
           ) : null}
           <div className="page-shell">
             {noticeBanner}
-            {!["reviews", "checks", "check", "findings"].includes(route.name) &&
+            {!["reviews", "checks", "check", "findings", "search"].includes(
+              route.name,
+            ) &&
             // A finding shows its own title, unless it could not be read.
             (route.name !== "finding" ||
               (detailError?.id === route.id &&
@@ -2329,6 +2355,15 @@ export function Dashboard({
   );
 }
 
+// The search page, with its field ready to type in.
+function openSearch() {
+  const field = document.querySelector<HTMLInputElement>(".search-page input");
+  if (field) {
+    field.focus();
+    field.select();
+  } else navigate("/search");
+}
+
 function sectionFor(route: Route) {
   return route.name === "run" || route.name === "logs"
     ? "runs"
@@ -2430,9 +2465,14 @@ function WorkspaceFrame({
             shape="square"
             className="frame-action"
             aria-label="Search"
-            aria-keyshortcuts="Meta+K Control+K"
+            aria-keyshortcuts="/"
+            aria-current={section === "search" ? "page" : undefined}
+            onPointerEnter={() => void loadSearch().catch(() => undefined)}
             icon={<SearchIcon size={17} />}
-            onClick={search}
+            onClick={() => {
+              setDrawer(false);
+              search();
+            }}
           />
         </ControlTooltip>
       ) : null}
@@ -2460,6 +2500,7 @@ function WorkspaceFrame({
           projects={projects}
           counts={counts}
           header={header}
+          search={search}
         />
         <header className="mobile-topbar">{header}</header>
         <MobileNavigation
@@ -2473,11 +2514,7 @@ function WorkspaceFrame({
           <>
             <StartingPage />
             {/* The browser can still reveal this if the app never starts. */}
-            <div
-              className="slow-notice startup-notice"
-              role="status"
-              style={{ animationDelay: `${SLOW_AFTER_MS}ms` }}
-            >
+            <div className="slow-notice startup-notice" role="status">
               <span>This is taking longer than usual.</span>
               <a data-startup-reload="" href="">
                 Reload
@@ -2521,7 +2558,7 @@ function OnboardingPlaceholder() {
 }
 
 function mainClassFor(route: Route) {
-  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
+  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${["findings", "search"].includes(route.name) ? " findings-inbox-page" : ""}`;
 }
 
 // Only the browser reads the cookie. This also renders on the server, when the
@@ -2610,7 +2647,10 @@ function BootPage({
       </main>
     );
   return (
-    <main className={mainClassFor(route)} aria-busy="true">
+    <main
+      className={loading ? mainClassFor(route) : "app-main"}
+      aria-busy="true"
+    >
       <FindingPane shown={route.name === "finding"}>
         {route.name === "finding" ? (
           <div className="finding-bar" />
@@ -2709,6 +2749,7 @@ function pageCopy(
     return {
       title: "Runs",
     };
+  if (route.name === "search") return { title: "Search" };
   if (route.name === "workspace") return { title: "Settings" };
   if (route.name === "logs")
     return {
@@ -2748,6 +2789,7 @@ function SidebarProjects({
   open: openProject,
   add,
 }: SidebarProjectsProps) {
+  const { isMobile, setOpenMobile } = useSidebar();
   const [shown, setShown] = useRemembered("lux-projects-open");
   if (!items.length && !add) return null;
   return (
@@ -2776,17 +2818,24 @@ function SidebarProjects({
       {shown ? (
         <Sidebar.Menu>
           {items.map((project) => (
-            <Sidebar.MenuButton
-              key={project.id}
-              icon={FolderIcon}
-              active={selected === project.id}
-              aria-current={selected === project.id ? "page" : undefined}
-              tooltip={project.name}
-              href={href(project.id)}
-              onClick={follow(() => openProject(project.id))}
-            >
-              {project.name}
-            </Sidebar.MenuButton>
+            <Sidebar.MenuItem key={project.id}>
+              <ControlTooltip label={project.name} portal onlyWhenClipped>
+                <Sidebar.MenuButton
+                  icon={FolderIcon}
+                  active={selected === project.id}
+                  aria-current={selected === project.id ? "page" : undefined}
+                  href={href(project.id)}
+                  onClick={follow(() => {
+                    openProject(project.id);
+                    if (isMobile) setOpenMobile(false);
+                  })}
+                >
+                  <span className="project-name" data-tooltip-label="">
+                    {project.name}
+                  </span>
+                </Sidebar.MenuButton>
+              </ControlTooltip>
+            </Sidebar.MenuItem>
           ))}
         </Sidebar.Menu>
       ) : null}
@@ -2800,27 +2849,53 @@ function WorkspaceSidebar({
   projects,
   counts,
   header,
+  search,
 }: {
   starting: boolean;
   section: string;
   projects?: SidebarProjectsProps;
   counts?: { findings: number; runs: number };
   header: ReactNode;
+  search?: () => void;
 }) {
-  const { isMobile, setOpenMobile, open, toggleSidebar } = useSidebar();
+  const { isMobile, openMobile, setOpenMobile, open, toggleSidebar } =
+    useSidebar();
+  useEffect(() => {
+    if (!isMobile || !openMobile) return;
+    // The drawer focuses its first button on the next frame. Return focus
+    // after React has finished restoring the selection on close.
+    const opener = document.activeElement;
+    const address = window.location.href;
+    return () => {
+      // Search owns focus, including when its field is already on screen.
+      if (document.activeElement?.closest(".search-page")) return;
+      if (address !== window.location.href) {
+        document
+          .querySelector<HTMLElement>(".mobile-topbar .workspace-switcher")
+          ?.focus();
+      } else if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus();
+      }
+    };
+  }, [isMobile, openMobile]);
   const go = (path: (typeof navigationItems)[number]["path"]) => {
     openSection(path);
     if (isMobile) setOpenMobile(false);
   };
   useEffect(() => {
     const toggle = (event: KeyboardEvent) => {
-      if (event.key !== "[" || !pageKey(event)) return;
+      if (event.key !== "[" && event.key !== "/") return;
+      if (!pageKey(event)) return;
+      if (event.key === "/") {
+        if (isMobile && search) setOpenMobile(false);
+        return;
+      }
       event.preventDefault();
       toggleSidebar();
     };
-    document.addEventListener("keydown", toggle);
-    return () => document.removeEventListener("keydown", toggle);
-  }, [toggleSidebar]);
+    document.addEventListener("keydown", toggle, true);
+    return () => document.removeEventListener("keydown", toggle, true);
+  }, [toggleSidebar, isMobile, setOpenMobile, search]);
   // What the number beside a page counts.
   const counted: Partial<
     Record<(typeof navigationItems)[number]["path"], [number, string]>
@@ -2829,7 +2904,10 @@ function WorkspaceSidebar({
     runs: [counts?.runs ?? 0, "waiting on you"],
   };
   return (
-    <Sidebar className="lux-sidebar">
+    <Sidebar
+      className="lux-sidebar"
+      onKeyDown={isMobile && openMobile ? containTabFocus : undefined}
+    >
       <Sidebar.Header>{header}</Sidebar.Header>
       <Sidebar.Content>
         <Sidebar.Group>
@@ -3158,6 +3236,8 @@ function WorkspaceView(props: {
   fixesRevision: number;
   resumeLinearFindingId?: string;
   clearResumeLinearFinding: () => void;
+  /** The open workspace, for links that name it. */
+  workspaceOwner?: string;
 }) {
   if (props.route.name === "reviews")
     return <Reviews request={props.request} location={props.route} />;
@@ -3246,6 +3326,7 @@ function WorkspaceView(props: {
       </Waiting>
     );
   if (props.route.name === "findings") return <FindingsView {...props} />;
+  if (props.route.name === "search") return <SearchView {...props} />;
   if (props.route.name === "runs") return <RunsView {...props} />;
   return <AgentsView {...props} />;
 }
@@ -3341,6 +3422,7 @@ const STATIC_TITLES: Partial<Record<Route["name"], string>> = {
   reviews: "Reviews",
   checks: "Reviews",
   usage: "Usage and billing",
+  search: "Search",
 };
 
 /** A page's title while the page loads. It shows at once, unlike the rows. */
@@ -3370,7 +3452,7 @@ function WorkspaceBoot({
   return (
     <>
       {/* Findings and a finding have their titles in their own layout. */}
-      {["findings", "finding"].includes(route.name) ? null : (
+      {["findings", "finding", "search"].includes(route.name) ? null : (
         <BootTitle title={title} width={240} />
       )}
       {slow ? <SlowNotice retry={retry} /> : null}
@@ -3382,6 +3464,8 @@ function WorkspaceBoot({
 function RoutePlaceholder({ route }: { route: Route }) {
   return route.name === "findings" ? (
     <FindingListPlaceholder label="Loading your workspace" />
+  ) : route.name === "search" ? (
+    <SearchPlaceholder />
   ) : route.name === "run" ? (
     <RunPlaceholder />
   ) : route.name === "finding" ? (
@@ -3390,6 +3474,42 @@ function RoutePlaceholder({ route }: { route: Route }) {
     <AgentPlaceholder />
   ) : (
     <PlaceholderRows label="Loading your workspace" />
+  );
+}
+
+// The search page's field, before its code is here to type in.
+function SearchPlaceholder() {
+  const params = new URLSearchParams(window.location.hash.split("?")[1]);
+  const query = params.get("q")?.trim();
+  const type =
+    searchOptions.find(([key]) => key === params.get("type"))?.[0] ?? "all";
+  const element = useRef<HTMLDivElement>(null);
+  useHandover(element);
+  return (
+    <div className="finding-inbox search-page" ref={element}>
+      <h1 className="sr-only">Search</h1>
+      <div className="search-page-top" role="status" aria-label="Loading">
+        <div className="arc-search">
+          <SearchIcon />
+          <span className="finding-list-area">
+            {query || "Search this workspace"}
+          </span>
+        </div>
+        <div className="search-page-filters" inert>
+          <FilterTabs
+            label="Show"
+            variant="pills"
+            value={type}
+            options={searchOptions}
+            onChange={() => {}}
+          />
+          <span className="frame-action" aria-hidden="true">
+            <FilterIcon size={17} />
+          </span>
+        </div>
+      </div>
+      {query ? <FindingRowsPlaceholder label="Searching" /> : null}
+    </div>
   );
 }
 
@@ -5174,6 +5294,30 @@ function FindingsView({
       readOnly={
         !!props.state.permissions && !props.state.permissions.includes("write")
       }
+    />
+  );
+}
+
+function SearchView(props: Parameters<typeof WorkspaceView>[0]) {
+  const titles = useMemo(
+    () => findingTitles(props.state.findings),
+    [props.state.findings],
+  );
+  return (
+    <SearchPage
+      key={props.state.csrf}
+      unreadMarks={props.state.permissions?.includes("write") ?? true}
+      request={props.request}
+      owner={props.workspaceOwner}
+      describeRun={(run) => {
+        const facts = {
+          ...run,
+          newBugs: run.newBugs ?? 0,
+          repeatBugs: run.repeatBugs ?? 0,
+        };
+        const outcome = listRunOutcome(facts);
+        return { outcome, text: runOutcome(facts, titles, outcome) };
+      }}
     />
   );
 }
@@ -8402,6 +8546,8 @@ function findingReturn(origin?: Route) {
   if (origin?.name === "agent")
     return { href: `#agent/${origin.id}`, label: "Agent" };
   if (origin?.name === "runs") return { href: "#runs", label: "Runs" };
+  if (origin?.name === "search")
+    return { href: lastSearchHref(), label: "Search" };
   // The list as it was left, after a reload too.
   return {
     href: findingListHref(),

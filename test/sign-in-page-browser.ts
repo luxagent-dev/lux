@@ -67,6 +67,7 @@ try {
   app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   const { origin, pool, token } = app;
   const clerk = clerkBuildFixture();
+  const focusFailures: string[] = [];
   // Clerk can finish before React reaches the server's waiting card.
   // Supply a ready, signed-out client before any page scripts run.
   for (const width of [1440, 390]) {
@@ -78,6 +79,36 @@ try {
         viewport: { width, height: 844 },
       });
       await context.addInitScript(() => {
+        // A ready Clerk client may still be fetching the form. Let the test
+        // inspect the waiting card before the first element arrives.
+        function mount(node: HTMLElement, label: string) {
+          window.addEventListener(
+            "draw-form",
+            () => {
+              const form = document.createElement("form");
+              form.textContent = label;
+              const input = document.createElement("input");
+              input.type = "email";
+              form.append(input);
+              node.append(form);
+              // Clerk focuses the password field as soon as it mounts,
+              // including when a refresh resumes the password step.
+              function password() {
+                sessionStorage.setItem("passwordStep", "yes");
+                input.value = "";
+                input.type = "password";
+                input.focus();
+              }
+              if (sessionStorage.getItem("passwordStep")) password();
+              form.onsubmit = (event) => {
+                event.preventDefault();
+                password();
+              };
+            },
+            { once: true },
+          );
+          node.dataset.waitingForForm = "";
+        }
         const client = {
           signIn: {},
           signUp: {},
@@ -110,10 +141,10 @@ try {
             },
             off() {},
             mountSignIn(node: HTMLElement) {
-              node.textContent = "Sign in form";
+              mount(node, "Sign in form");
             },
             mountSignUp(node: HTMLElement) {
-              node.textContent = "Sign up form";
+              mount(node, "Sign up form");
             },
             unmountSignIn() {},
             unmountSignUp() {},
@@ -135,13 +166,76 @@ try {
       });
       const session = await context.newCDPSession(page);
       await session.send("Emulation.setCPUThrottlingRate", { rate: 12 });
-      await page.goto(origin + path);
-      await page.getByText(form, { exact: true }).waitFor();
-      await page.locator(".pending").waitFor({ state: "detached" });
+      // Hold the page scripts until the server's link has focus.
+      let release!: () => void;
+      const scripts = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route("**/_next/static/**/*.js*", async (route) => {
+        await scripts;
+        await route.continue();
+      });
+      const link = page.getByRole("link", {
+        name: path === "/sign-in" ? "Sign up" : "Sign in",
+        exact: true,
+      });
+      try {
+        await page.goto(origin + path, { waitUntil: "commit" });
+        await link.focus();
+      } finally {
+        release();
+      }
+      const host = page.locator("[data-waiting-for-form]");
+      await host.waitFor({ state: "attached" });
+      if (!(await link.evaluate((el) => el === document.activeElement)))
+        focusFailures.push(`${path} at ${width}: link lost focus on hydration`);
+      const waiting = page.getByRole("status", {
+        name: "Loading " + path.slice(1),
+      });
+      assert.equal(await waiting.count(), 1, path);
+      assert(await waiting.isVisible(), path);
+      if (path === "/sign-up" && width === 390) {
+        // Switch both ways while waiting. Even after the timeout, a late
+        // form must replace the error without a reload.
+        await link.click();
+        await page.waitForURL((url) => url.pathname === "/sign-in");
+        await page.getByRole("status", { name: "Loading sign-in" }).waitFor();
+        await page.getByRole("link", { name: "Sign up", exact: true }).click();
+        await page.waitForURL((url) => url.pathname === "/sign-up");
+        await host.waitFor({ state: "attached" });
+        await page
+          .getByRole("alert")
+          .getByText(/didn’t load/)
+          .waitFor();
+      }
+      const draw = async () => {
+        await page.evaluate(() => window.dispatchEvent(new Event("draw-form")));
+        await page.getByText(form, { exact: true }).waitFor();
+        await page.locator(".pending").waitFor({ state: "detached" });
+      };
+      await draw();
+      assert.equal(await page.getByText(/didn’t load/).count(), 0);
+      const email = host.locator('input[type="email"]');
+      assert(!(await email.evaluate((el) => el === document.activeElement)));
+      if (path === "/sign-in") {
+        await email.fill("ivy@lux.test");
+        await email.press("Enter");
+        const password = host.locator('input[type="password"]');
+        await password.waitFor();
+        assert(await password.evaluate((el) => el === document.activeElement));
+        await page.reload();
+        await host.waitFor({ state: "attached" });
+        await draw();
+        await page.keyboard.type("abc");
+        if ((await password.inputValue()) !== "abc")
+          focusFailures.push(`Password at ${width}: typing lost on refresh`);
+      }
       assert.deepEqual(errors, [], `${path} at ${width}: ${errors.join("\n")}`);
       await context.close();
     }
   }
+
+  assert.deepEqual(focusFailures, []);
 
   for (const width of [1440, 390])
     for (const loading of [true, false]) {
@@ -633,6 +727,7 @@ try {
             const notice = document.querySelector(".startup-notice");
             if (!notice?.checkVisibility({ visibilityProperty: true })) return;
             const message = notice.querySelector("span")!;
+            if (!message.checkVisibility({ visibilityProperty: true })) return;
             const box = notice.getBoundingClientRect();
             const reload = notice.querySelector("a")!.getBoundingClientRect();
             return {
@@ -901,9 +996,51 @@ try {
     );
     const page = await context.newPage();
     const blank = await context.newPage();
-    // The address names another page, so no row is marked yet.
-    await page.goto(`${origin}/#agents`);
+    // The server replaces the loading frame. Its notice must not restart.
+    const held = await pool.connect();
+    await held.query("BEGIN");
+    try {
+      await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
+      await page.goto(`${origin}/#agents`, { waitUntil: "commit" });
+      await page.waitForFunction(
+        () => {
+          const notice = document.querySelector(".startup-notice");
+          if (
+            !notice
+              ?.querySelector("span")
+              ?.checkVisibility({ visibilityProperty: true })
+          )
+            return false;
+          notice.setAttribute("data-first", "");
+          return true;
+        },
+        undefined,
+        { timeout: 10000 },
+      );
+    } finally {
+      await held.query("ROLLBACK");
+      held.release();
+    }
+    const replacement = await page.waitForFunction(() => {
+      if (document.querySelector(".startup-notice[data-first]")) return;
+      return {
+        visible: document
+          .querySelector(".startup-notice span")
+          ?.checkVisibility({ visibilityProperty: true }),
+      };
+    });
+    assert(
+      (await replacement.jsonValue())!.visible,
+      "The replacement frame shows the notice immediately",
+    );
+    await page.waitForLoadState("domcontentloaded");
     await settled(page);
+    assert.equal(await page.locator(".startup-notice[data-first]").count(), 0);
+    assert(
+      await page.locator(".startup-notice").isVisible(),
+      "The notice stays visible after the server answers",
+    );
+    // The address names another page, so no row is marked yet.
     // Simulate an error in the server frame before any client script runs.
     const fallback = page.locator(".starting-page");
     assert(await fallback.isVisible());

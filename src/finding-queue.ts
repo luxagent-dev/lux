@@ -1,3 +1,4 @@
+import { isPersonRemoved } from "./account-status.ts";
 import {
   identityKind,
   isPersonOwner,
@@ -30,7 +31,10 @@ import {
   INVITATION_ENDED,
   inviterAccountActive,
 } from "./invitation-access.ts";
-import { removeRecipientAddresses } from "./alert-recipients.ts";
+import {
+  removeAllRecipients,
+  removeRecipientAddresses,
+} from "./alert-recipients.ts";
 import type { Finding } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
@@ -160,7 +164,8 @@ export async function listFindingQueue(
     AND ($${index + 1}::date IS NULL OR (data->>'createdAt')::timestamptz < (($${index + 1}::date + 1)::timestamp AT TIME ZONE $${index + 2}::text))`;
   const created = "data->>'createdAt'";
   const order = {
-    default: `CASE WHEN $12::boolean THEN ${created} ELSE NULL END DESC, CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, coalesce(data->>'updatedAt',${created}) DESC,id DESC`,
+    // Someone who typed a whole code wants that finding, not NOR-12 for NOR-1.
+    default: `CASE WHEN lower(data->>'code')=lower($3) THEN 0 ELSE 1 END, CASE WHEN $12::boolean THEN ${created} ELSE NULL END DESC, CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, coalesce(data->>'updatedAt',${created}) DESC,id DESC`,
     newest: `${created} DESC,id DESC`,
     oldest: `${created} ASC,id ASC`,
     severity: `CASE data->>'severity' WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,${created} DESC,id DESC`,
@@ -174,6 +179,9 @@ export async function listFindingQueue(
     `AND ($${index}::text IS NULL OR EXISTS (
       SELECT 1 FROM jsonb_array_elements_text(coalesce(data->'tags','[]'::jsonb)) t
       WHERE lower(t)=lower($${index}::text)))`;
+  // The words a finding shows: its title, page, what happened, code and tags.
+  const matchesText = `strpos(lower(concat_ws(' ',data->>'title',data->>'surface',data->>'actual',data->>'code',
+      (SELECT string_agg(t,' ') FROM jsonb_array_elements_text(coalesce(data->'tags','[]'::jsonb)) t))), lower($3)) > 0`;
   const siteFilter = (index: number) =>
     `AND ($${index}::text[] IS NULL OR data->>'projectId' IN (
       SELECT id::text FROM lux_records WHERE owner=$1 AND kind='project'
@@ -185,7 +193,7 @@ export async function listFindingQueue(
        WHERE owner=$1 AND kind='finding'
          AND coalesce(data->>'status','') <> 'duplicate'
          AND ($2='' OR data->>'projectId'=$2)
-         AND ($3='' OR strpos(lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')), lower($3)) > 0)
+         AND ($3='' OR ${matchesText})
          AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
          AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
          AND ($6::text IS NULL OR data->>'severity'=$6)
@@ -221,7 +229,7 @@ export async function listFindingQueue(
      WHERE owner=$1 AND kind='finding'
        AND coalesce(data->>'status','') <> 'duplicate'
        AND ($2='' OR data->>'projectId'=$2)
-       AND ($3::text IS NULL OR strpos(lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')), lower($3)) > 0)
+       AND ($3::text IS NULL OR ${matchesText})
        AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
        AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
        AND ($6::text IS NULL OR data->>'severity'=$6)
@@ -920,24 +928,53 @@ export async function removeFindingTeamMember(
       addresses,
       store.owner,
     );
-    await store.query(
-      "DELETE FROM lux_finding_notifications WHERE owner=$1 AND recipient_user_id=$2",
-      [store.owner, userId],
-    );
-    await store.query(
-      `WITH unassigned AS (
-         UPDATE lux_records
-         SET data=jsonb_strip_nulls(data || '{"assigneeId":null}'::jsonb || jsonb_build_object('updatedAt',$3::text))
-         WHERE owner=$1 AND kind='finding' AND data->>'assigneeId'=$2
-         RETURNING id
-       )
-       INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
-       SELECT $1,gen_random_uuid(),id,$4,'assignee',to_jsonb($2::text),'null'::jsonb,'Team member removed from queue'
-       FROM unassigned`,
-      [store.owner, userId, new Date().toISOString(), actor],
-    );
+    await clearFormerMember(store, userId, actor);
   });
   return { removed: true };
+}
+
+// Takes back the notifications and assignments a former member still had.
+async function clearFormerMember(
+  store: PostgresStore,
+  userId: string,
+  actor: string,
+) {
+  await store.query(
+    "DELETE FROM lux_finding_notifications WHERE owner=$1 AND recipient_user_id=$2",
+    [store.owner, userId],
+  );
+  await store.query(
+    `WITH unassigned AS (
+       UPDATE lux_records
+       SET data=jsonb_strip_nulls(data || '{"assigneeId":null}'::jsonb || jsonb_build_object('updatedAt',$3::text))
+       WHERE owner=$1 AND kind='finding' AND data->>'assigneeId'=$2
+       RETURNING id
+     )
+     INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
+     SELECT $1,gen_random_uuid(),id,$4,'assignee',to_jsonb($2::text),'null'::jsonb,'Team member removed from queue'
+     FROM unassigned`,
+    [store.owner, userId, new Date().toISOString(), actor],
+  );
+}
+
+// Ends everyone's access to a queue whose owner was removed from a self-hosted
+// server. The findings stay.
+export async function closeFindingQueue(store: PostgresStore, actor: string) {
+  await store.transaction(async () => {
+    await lockWorkspace(store);
+    if (!(await isPersonRemoved(store))) return;
+    const members = await store.query(
+      "DELETE FROM lux_finding_team_members WHERE owner=$1 RETURNING user_id",
+      [store.owner],
+    );
+    await store.query(
+      "UPDATE lux_finding_team_invites SET cancelled_at=now() WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL",
+      [store.owner],
+    );
+    await removeAllRecipients(store);
+    for (const { user_id: userId } of members.rows)
+      await clearFormerMember(store, userId, actor);
+  });
 }
 
 // Takes a person out of every queue they joined.

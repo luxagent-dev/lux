@@ -10,6 +10,7 @@ import { adminOwner } from "./admin/access.ts";
 import { safeAuthRedirect } from "./auth-redirect.ts";
 import { sessionCookie } from "./local-cookies.ts";
 import { requireIdentity } from "./identity.ts";
+import type { ServerPerson } from "../web/admin-people.tsx";
 
 // Browser actions for a server that keeps its own accounts. Next checks that
 // server actions come from this site, so these forms need no CSRF token.
@@ -17,6 +18,7 @@ import { requireIdentity } from "./identity.ts";
 export interface FormResult {
   error?: string;
   done?: boolean;
+  destination?: string;
 }
 
 async function accounts() {
@@ -35,6 +37,8 @@ async function keepSession(session: LocalSession) {
   (await cookies()).set(SESSION_COOKIE, session.value, sessionCookie(session));
 }
 
+const TRY_AGAIN = "That didn't work. Try again in a minute.";
+
 // Runs a form's work and turns a refusal into the form's error message.
 async function attempt(
   work: () => Promise<void>,
@@ -46,8 +50,16 @@ async function attempt(
   } catch (error) {
     if (error instanceof UserError) return { error: error.message };
     log.error(failure, error);
-    return { error: "That didn't work. Try again in a minute." };
+    return { error: TRY_AGAIN };
   }
+}
+
+// A plain form post needs an HTTP redirect. With scripts running, let the
+// browser load the destination instead of Next changing the page in place.
+function openDashboard(form: FormData, destination: string): FormResult {
+  const path = safeAuthRedirect(destination);
+  if (field(form, "navigation") === "document") return { destination: path };
+  redirect(path);
 }
 
 export async function signInWithEmail(
@@ -61,7 +73,7 @@ export async function signInWithEmail(
     );
   }, "Sign-in failed.");
   if (result.error) return result;
-  redirect(safeAuthRedirect(field(form, "redirect_url")));
+  return openDashboard(form, field(form, "redirect_url"));
 }
 
 // Creates the invited person's account, then returns to the invitation link,
@@ -85,7 +97,7 @@ export async function createInvitedAccount(
     );
   }, "Account creation failed.");
   if (result.error) return result;
-  redirect(destination);
+  return openDashboard(form, destination);
 }
 
 export async function resetPasswordWithLink(
@@ -99,7 +111,7 @@ export async function resetPasswordWithLink(
     );
   }, "Password reset failed.");
   if (result.error) return result;
-  redirect("/");
+  return openDashboard(form, "/");
 }
 
 export async function changeOwnPassword(
@@ -149,10 +161,30 @@ export async function createResetLink(
   return { ...result, url };
 }
 
+// The current list, for a page that did not get an answer to a change.
+export async function serverPeople(): Promise<
+  FormResult & { people?: ServerPerson[] }
+> {
+  let people: ServerPerson[] | undefined;
+  const result = await attempt(async () => {
+    people = await (await requireServerOwner()).listPeople();
+  }, "Reading the people failed.");
+  return { ...result, people };
+}
+
 export async function removePersonFromServer(
   personId: string,
 ): Promise<FormResult> {
-  return attempt(async () => {
-    await (await requireServerOwner()).removePerson(personId);
+  // Someone who is already out leaves the list, even if a later step failed.
+  let out = false;
+  const result = await attempt(async () => {
+    const local = await requireServerOwner();
+    try {
+      await local.removePerson(personId);
+    } catch (error) {
+      out = error instanceof local.UnfinishedRemovalError;
+      throw error;
+    }
   }, "Removing a person failed.");
+  return { ...result, done: result.done || out };
 }

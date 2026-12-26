@@ -1,3 +1,4 @@
+import { removedOwner } from "./administrator-conditions.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { plannedScheduleStop } from "./agent-status.ts";
@@ -1107,14 +1108,16 @@ export async function sendTestWebhook(
   return { sent: true };
 }
 
-// Deliveries d that may be sent when their time comes: none for erased runs,
-// and Discord finding alerts only after the run ends.
+// Deliveries d that may be sent when their time comes: none for erased runs or
+// people removed from a self-hosted server, and Discord finding alerts only
+// after the run ends.
 export const sendableDeliveries = `lux_webhook_deliveries d
        JOIN lux_webhooks w ON w.id=d.webhook_id
        AND NOT EXISTS (SELECT 1 FROM lux_run_data_deletions x WHERE x.owner=d.owner AND
          (x.run_id::text=d.event_payload#>>'{run,id}' OR EXISTS
            (SELECT 1 FROM lux_records f WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND f.data->>'runId'=x.run_id::text)))
-       WHERE (w.kind<>'discord' OR d.finding_id IS NULL OR EXISTS (SELECT 1 FROM lux_records f JOIN lux_records r ON r.owner=f.owner AND r.kind='run' AND r.id=(f.data->>'runId')::uuid WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND (r.data->>'state' IN ('completed','stopped','failed') OR (r.data->>'state'='blocked' AND r.data ? 'completedAt')))) AND d.attempts<${DELIVERY_ATTEMPTS}`;
+       WHERE NOT ${removedOwner("d.owner")}
+       AND (w.kind<>'discord' OR d.finding_id IS NULL OR EXISTS (SELECT 1 FROM lux_records f JOIN lux_records r ON r.owner=f.owner AND r.kind='run' AND r.id=(f.data->>'runId')::uuid WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND (r.data->>'state' IN ('completed','stopped','failed') OR (r.data->>'state'='blocked' AND r.data ? 'completedAt')))) AND d.attempts<${DELIVERY_ATTEMPTS}`;
 async function claimDelivery() {
   const result = await database().query(
     `WITH due AS (

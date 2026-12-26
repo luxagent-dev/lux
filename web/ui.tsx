@@ -256,6 +256,7 @@ export function ControlTooltip({
   children,
   portal = false,
   placement = "side",
+  onlyWhenClipped = false,
 }: {
   label: string;
   children: ReactElement<{
@@ -263,6 +264,7 @@ export function ControlTooltip({
     "aria-describedby"?: string;
   }>;
   portal?: boolean;
+  onlyWhenClipped?: boolean;
   /** Portal only. "below" keeps the help off the controls beside this one. */
   placement?: "side" | "below";
 }) {
@@ -288,6 +290,16 @@ export function ControlTooltip({
           anchor.current.querySelector(
             `[data-ui-tooltip="${CSS.escape(id)}"]`,
           ) || anchor.current;
+        if (onlyWhenClipped) {
+          const text = control.querySelector("[data-tooltip-label]");
+          const clipped =
+            text &&
+            text.clientWidth > 0 &&
+            (text.scrollWidth > text.clientWidth ||
+              text.scrollHeight > text.clientHeight);
+          element.style.display = clipped ? "block" : "none";
+          if (!clipped) return;
+        }
         const rect = control.getBoundingClientRect();
         const width = element.offsetWidth;
         const height = element.offsetHeight;
@@ -345,15 +357,23 @@ export function ControlTooltip({
     }
     // A fixed tooltip must follow its control through dialog and sidebar
     // animations, scrolling, and resizing. It only runs while visible.
+    const observer = onlyWhenClipped
+      ? new IntersectionObserver((entries) => {
+          // One delivery can include both the initial position and a scroll.
+          if (entries.at(-1)?.isIntersecting === false) setDismissed(true);
+        })
+      : undefined;
+    if (anchor.current) observer?.observe(anchor.current);
     let frame = requestAnimationFrame(function follow() {
       position();
       frame = requestAnimationFrame(follow);
     });
     return () => {
+      observer?.disconnect();
       cancelAnimationFrame(frame);
       document.removeEventListener("keydown", dismiss);
     };
-  }, [visible, label, portal, placement, mounted, id]);
+  }, [visible, label, portal, placement, mounted, id, onlyWhenClipped]);
   const content = (
     <span
       ref={tooltip}
@@ -378,7 +398,17 @@ export function ControlTooltip({
       }}
       onPointerLeave={() => setHovered(false)}
       // Pressing the control ends its help, so it never covers a menu it opens.
-      onPointerDown={() => setDismissed(true)}
+      onPointerDown={(event) => {
+        // Holding a clipped name on touch reveals all of it until release.
+        if (onlyWhenClipped && event.pointerType === "touch") {
+          setHovered(true);
+          setDismissed(false);
+        } else setDismissed(true);
+      }}
+      onPointerUp={(event) => {
+        if (onlyWhenClipped && event.pointerType === "touch") setHovered(false);
+      }}
+      onPointerCancel={() => setHovered(false)}
       onFocus={(event) => {
         // Dialogs focus their first control on open; only keyboard focus shows help.
         const keyboard = event.target.matches(":focus-visible");
@@ -390,7 +420,7 @@ export function ControlTooltip({
     >
       {cloneElement(children, {
         "data-ui-tooltip": id,
-        ...(portal ? { "aria-describedby": id } : {}),
+        ...(portal && !onlyWhenClipped ? { "aria-describedby": id } : {}),
       })}
       {portal && mounted ? createPortal(content, document.body) : content}
     </span>

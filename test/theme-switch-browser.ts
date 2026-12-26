@@ -156,6 +156,12 @@ try {
     await page
       .getByRole("searchbox", { name: "Search", exact: true })
       .fill("Checkout");
+    // The menu audit reads the whole page. Wait for search to finish replacing
+    // the agent groups so their buttons still point to the lists it inspects.
+    await page.waitForFunction(() => {
+      const names = document.querySelectorAll(".agent-list-row .name");
+      return names.length === 1 && names[0]?.textContent === "Checkout";
+    });
     await choose(page, "Dark");
     await mode(page, "dark");
     assert.equal(

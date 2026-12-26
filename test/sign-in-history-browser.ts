@@ -6,7 +6,9 @@
 // accounts signs in for real. Clerk's own form needs Clerk, so the test takes
 // the same steps through Next's router that Clerk's library takes.
 import assert from "node:assert/strict";
+import { dashboardDocument } from "./dashboard-document.ts";
 import { randomUUID } from "node:crypto";
+import { digest } from "../src/secrets.ts";
 import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
@@ -101,10 +103,12 @@ try {
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
       await page.goto(`${local.origin}/sign-in`);
+      const signedIn = dashboardDocument(page);
       await form(page).fill(email);
       await page.getByLabel("Password", { exact: true }).fill(password);
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await onFindings(page);
+      await signedIn();
       await lookAround(page);
 
       await backTo(page, "/sign-in");
@@ -128,6 +132,89 @@ try {
       await context.close();
       console.log(`ok   own accounts ${width}`);
     }
+
+    // Chromium automation disables its back-forward cache by default.
+    // Trigger the event that a browser sends when restoring the form.
+    const restored = await browser.newPage();
+    const signIn = local.origin + "/sign-in";
+    await restored.goto(signIn);
+    await form(restored).fill(email);
+    await restored
+      .getByLabel("Password", { exact: true })
+      .fill("wrong password");
+    await restored
+      .getByRole("button", { name: "Sign in", exact: true })
+      .click();
+    const refusal = restored
+      .getByRole("alert")
+      .filter({ hasText: "That email and password don't match." });
+    await refusal.waitFor();
+    await Promise.all([
+      restored.waitForEvent("load"),
+      restored.evaluate(() => {
+        window.dispatchEvent(
+          new PageTransitionEvent("pageshow", { persisted: true }),
+        );
+      }),
+    ]);
+    assert.equal(restored.url(), signIn);
+    assert.ok(
+      await restored
+        .getByRole("button", { name: "Sign in", exact: true })
+        .isEnabled(),
+    );
+    assert.equal(await refusal.count(), 0);
+    await restored.close();
+
+    const person = randomUUID();
+    const token = randomUUID();
+    await local.pool.query(
+      "INSERT INTO lux_local_people(id,email,sign_in_revision) VALUES($1,'member@example.test',gen_random_uuid())",
+      [person],
+    );
+    await local.pool.query(
+      "INSERT INTO lux_local_password_resets(id,person_id,token_hash,expires_at) VALUES(gen_random_uuid(),$1,$2,now()+interval '1 hour')",
+      [person, digest(token)],
+    );
+    const reset = await browser.newPage();
+    const url = local.origin + "/reset-password?token=" + token;
+    const expired = "This reset link has expired or was already used.";
+    const states: string[] = [];
+    reset.on("console", (message) => {
+      if (message.text().startsWith("reset-form:")) states.push(message.text());
+    });
+    await reset.addInitScript((expired) => {
+      if (location.pathname !== "/reset-password") return;
+      let saving = false;
+      new MutationObserver(() => {
+        const button = document.querySelector('button[aria-busy="true"]');
+        if (document.body?.innerText.includes(expired))
+          console.log("reset-form:expired");
+        if (button?.textContent?.includes("Saving…")) {
+          if (!saving) console.log("reset-form:saving");
+          saving = true;
+        } else if (saving) console.log("reset-form:missing");
+      }).observe(document, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        characterData: true,
+      });
+    }, expired);
+    await reset.goto(url);
+    await reset.getByLabel("New password").fill(password);
+    // Let the cookie update render while the dashboard document is in flight.
+    await reset.route(local.origin + "/", async (route) => {
+      if (route.request().isNavigationRequest())
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.continue();
+    });
+    await reset.getByRole("button", { name: "Save password" }).click();
+    await onFindings(reset);
+    assert.deepEqual(states, ["reset-form:saving"]);
+    await reset.goto(url);
+    await reset.getByText(expired).waitFor();
+    await reset.close();
   } finally {
     await local.close();
   }

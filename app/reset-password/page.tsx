@@ -5,6 +5,8 @@ import { look } from "../homepage/account-look.ts";
 import LocalAuthForm from "../local-auth-form";
 import { resetPasswordWithLink } from "../local-session";
 
+import { ResetView } from "./reset-view";
+
 export const metadata = { title: "Choose a new password" };
 export const dynamic = "force-dynamic";
 
@@ -20,41 +22,43 @@ export default async function Page({
   const reset = typeof token === "string" ? await pendingReset(token) : null;
   return (
     <AuthPage>
-      {reset && typeof token === "string" ? (
-        <LocalAuthForm
-          title="Choose a new password"
-          action={resetPasswordWithLink}
-          submit="Save password"
-          pending="Saving…"
-          hidden={{ token }}
-          fields={[
-            {
-              label: "Email",
-              name: "email",
-              type: "email",
-              autoComplete: "username",
-              value: reset.email,
-            },
-            {
-              label: "New password",
-              name: "password",
-              type: "password",
-              autoComplete: "new-password",
-            },
-          ]}
-        />
-      ) : (
-        <div>
-          <h1 className={look.title}>Choose a new password</h1>
-          <p className={look.note}>
-            This reset link has expired or was already used. Ask the server
-            owner for a new one.
-          </p>
-          <p className={look.note}>
-            <a href="/sign-in">Sign in</a>
-          </p>
-        </div>
-      )}
+      <ResetView>
+        {reset && typeof token === "string" ? (
+          <LocalAuthForm
+            title="Choose a new password"
+            action={resetPasswordWithLink}
+            submit="Save password"
+            pending="Saving…"
+            hidden={{ token }}
+            fields={[
+              {
+                label: "Email",
+                name: "email",
+                type: "email",
+                autoComplete: "username",
+                value: reset.email,
+              },
+              {
+                label: "New password",
+                name: "password",
+                type: "password",
+                autoComplete: "new-password",
+              },
+            ]}
+          />
+        ) : (
+          <div>
+            <h1 className={look.title}>Choose a new password</h1>
+            <p className={look.note}>
+              This reset link has expired or was already used. Ask the server
+              owner for a new one.
+            </p>
+            <p className={look.note}>
+              <a href="/sign-in">Sign in</a>
+            </p>
+          </div>
+        )}
+      </ResetView>
     </AuthPage>
   );
 }
