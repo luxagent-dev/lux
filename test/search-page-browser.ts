@@ -446,6 +446,22 @@ try {
         () => document.querySelectorAll("[data-search-row]").length === 29,
       );
       assert.equal(await page.locator("[data-closed]").count(), 1);
+      const findingLinks = page.locator("[data-search-row]");
+      const loaded = () =>
+        findingLinks.evaluateAll((links) =>
+          links.map((link) => link.getAttribute("href")),
+        );
+      const beforeOpen = await loaded();
+      await findingLinks.last().click();
+      await page.getByRole("heading", { name: "Slow help page" }).waitFor();
+      await page.goBack();
+      await rows(page, 29);
+      assert.deepEqual(await loaded(), beforeOpen);
+      assert(
+        await findingLinks
+          .last()
+          .evaluate((link) => link === document.activeElement),
+      );
       await page.reload();
       await page.waitForFunction(
         () => document.querySelectorAll("[data-search-row]").length === 25,
