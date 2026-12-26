@@ -453,6 +453,14 @@ try {
         if (width === 390) {
           const top = await page.locator(".mobile-topbar").boundingBox();
           const search = await page.locator(".search-page-top").boundingBox();
+          const menu = await page.locator(".mobile-menu").boundingBox();
+          const focused = await page
+            .locator("li:has([data-search-row]:focus)")
+            .boundingBox();
+          assert(
+            menu && focused && focused.y + focused.height <= menu.y + 1,
+            `${size}px: the focused row stays above the bottom menu`,
+          );
           assert(
             top && search && Math.abs(search.y - top.y - top.height) <= 1,
             `${size}px: the search field stays below the mobile header`,
