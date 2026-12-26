@@ -1,3 +1,4 @@
+import { includeHomePricing } from "./content-pages.ts";
 import {
   features,
   hero,
@@ -49,12 +50,16 @@ export function homeMarkdown() {
             : [cell.message, cell.button]),
         cell.end.text,
       ]),
-      ...heading(pricing),
-      ...pricing.ways.flatMap(({ title, text, button }) => [
-        `### ${title}`,
-        text,
-        link(button),
-      ]),
+      ...(includeHomePricing
+        ? [
+            ...heading(pricing),
+            ...pricing.ways.flatMap(({ title, text, button }) => [
+              `### ${title}`,
+              text,
+              link(button),
+            ]),
+          ]
+        : []),
     ]
       .filter(Boolean)
       .join("\n\n") + "\n"

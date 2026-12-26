@@ -18,3 +18,5 @@ export const markdownPages = [
   "terms",
   "support",
 ];
+
+export const includeHomePricing = false;

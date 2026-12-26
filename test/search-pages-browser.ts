@@ -20,7 +20,7 @@ import {
   type Page,
 } from "playwright";
 import { parse } from "yaml";
-import { contentPages } from "../app/content-pages.ts";
+import { contentPages, includeHomePricing } from "../app/content-pages.ts";
 import { startProductionApp } from "./production-app.ts";
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
 import { PREVIEW_CHECKS_PER_PULL } from "../src/preview-checks.ts";
@@ -100,6 +100,7 @@ async function agentsAndSearch() {
     read("/llms.txt"),
     read("/sitemap.xml"),
   ]);
+  assert.ok(llms.includes("/pricing)"), "The index links to pricing");
   for (const path of ["home", "privacy", "terms", "support"]) {
     const address = `/${path}.md`;
     assert.ok(llms.includes(address), address);
@@ -123,10 +124,10 @@ async function agentsAndSearch() {
         path === "home"
           ? [
               "#top .hero-copy",
-              "main > section > div > div:has(> h2)",
+              "main > section:not(#pricing) > div > div:has(> h2)",
               "#how-it-works article > div:first-child",
               "#features article",
-              "#pricing article",
+              ...(includeHomePricing ? ["#pricing"] : []),
             ].join(", ")
           : "main header, main article";
       const visible = await page.locator(selector).evaluateAll((blocks) =>
