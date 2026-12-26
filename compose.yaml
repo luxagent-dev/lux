@@ -10,7 +10,10 @@
 #      podman compose up -d
 #    Put an https proxy in front of port 3000, then sign in at APP_ORIGIN.
 #    Invite people from a company workspace's members settings. Each invited
-#    person makes their own account from the invitation link.
+#    person makes their own account from the invitation link. To confirm their
+#    address, Lux emails them a code: set RESEND_API_KEY and LUX_EMAIL_FROM in
+#    .env. Without email, only the server owner's own invitations can be used to
+#    make an account. People who already have an account keep it either way.
 #
 # Single sign-on: register Lux with your OpenID Connect identity provider,
 # using the redirect address APP_ORIGIN/sso/callback, then set the LUX_OIDC_
@@ -47,6 +50,8 @@ services:
       LUX_OIDC_CLIENT_SECRET: ${LUX_OIDC_CLIENT_SECRET:-}
       LUX_OIDC_NAME: ${LUX_OIDC_NAME:-}
       LUX_REQUIRE_SSO: ${LUX_REQUIRE_SSO:-false}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      LUX_EMAIL_FROM: ${LUX_EMAIL_FROM:-}
       NODE_EXTRA_CA_CERTS: /etc/lux/extra-ca.pem
       LUX_ENCRYPTION_KEY: ${LUX_ENCRYPTION_KEY:?}
       LUX_CSRF_SECRET: ${LUX_CSRF_SECRET:?}
