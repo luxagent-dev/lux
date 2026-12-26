@@ -17,6 +17,7 @@ type Choice = z.infer<typeof chatChoice>;
 
 const oauthState = z.object({
   owner: z.string(),
+  actor: z.string(),
   kind: chatKind,
   choice: chatChoice,
   agentId: z.string().uuid().optional(),
@@ -50,6 +51,7 @@ export function chatAuthorization(
   kind: ChatKind,
   choice: Choice,
   agentId?: string,
+  actor = owner,
 ) {
   if (agentId)
     ensure(z.string().uuid().safeParse(agentId).success, "Invalid agent.");
@@ -80,6 +82,7 @@ export function chatAuthorization(
   const cookie = seal(
     JSON.stringify({
       owner,
+      actor,
       kind,
       choice,
       agentId,
@@ -96,6 +99,7 @@ export function chatOAuthState(
   owner: string,
   kind: ChatKind,
   state: string,
+  actor = owner,
 ) {
   let decoded: unknown;
   try {
@@ -108,6 +112,7 @@ export function chatOAuthState(
   const value = parsed.data;
   ensure(
     value.owner === owner &&
+      value.actor === actor &&
       value.kind === kind &&
       value.state === state &&
       value.expires > Date.now(),

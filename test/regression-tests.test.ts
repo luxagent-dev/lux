@@ -1,3 +1,4 @@
+import { pickInFindingMenu } from "./findings-page.ts";
 import { test } from "node:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -181,12 +182,7 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
     app.store.update("run", source.id, { completionRequested: true });
     await finish(app.store.get("run", source.id));
     await page.goto(`${app.origin}/#finding/${candidate.id}`);
-    await page
-      .getByRole("button", { name: "More finding actions", exact: true })
-      .click();
-    await page
-      .getByRole("button", { name: "Save as regression test", exact: true })
-      .click();
+    await pickInFindingMenu(page, "Save as regression test");
     await page.waitForURL("**/#agent/*");
     const saved = app.store.list("agent").find((a) => a.regression)!;
     assert(saved.regression);

@@ -480,11 +480,9 @@ export async function enqueue(
       409,
     );
     await requireSelectedInputFiles(store, agent.projectId, agent.inputFiles);
-    await runApiTokens(
-      store,
-      fix?.snapshot.project || (await store.get("project", agent.projectId)),
-      agent,
-    );
+    const project =
+      fix?.snapshot.project || (await store.get("project", agent.projectId));
+    await runApiTokens(store, project, agent);
     await lockHostedAdmission(store);
     if (!local) await requireHostedCapacity(store);
     ensure(

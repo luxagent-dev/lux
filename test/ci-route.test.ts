@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
+import { parse } from "yaml";
 
 const now = Date.now();
 const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();
@@ -127,4 +128,20 @@ test("checks leave the Mac mini to a release that is being tested", async () => 
 test("a GitHub failure falls back to the Mac mini, and a setting wins", async () => {
   assert.equal(await route([], {}, { BROKEN: "1" }), MINI);
   assert.equal(await route([], {}, { FEEDBACK_RUNNER: GITHUB }), GITHUB);
+});
+
+test("the workflow keeps the selected machine when routing gives no answer", async () => {
+  const { jobs } = parse(await readFile(".github/workflows/check.yml", "utf8"));
+  const selection = "vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04'";
+  const step = jobs.route.steps.find(
+    (item: { id?: string }) => item.id === "route",
+  );
+  assert.equal(step.env.FEEDBACK_RUNNER, "${{ " + selection + " }}");
+  assert(
+    jobs.test["runs-on"].endsWith(
+      "needs.route.outputs.runner || " + selection + " }}",
+    ),
+  );
+  assert.equal(jobs.test.needs, "route");
+  assert.equal(jobs.test.if, "${{ !cancelled() }}");
 });

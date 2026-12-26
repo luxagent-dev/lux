@@ -1,7 +1,7 @@
 "use client";
 import { COST_LIMIT_NOTICE, runDuration } from "../src/run-cost-copy.ts";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
@@ -9,7 +9,7 @@ import type { Agent, ProjectInput } from "../src/domain.ts";
 import type { SoftwarePlan } from "../src/software-plan.ts";
 import { softwareSecretName } from "../src/software-secret.ts";
 import type { RequestFn } from "./model.ts";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, focusAfterKey } from "./ui.tsx";
 import { ArrowRightIcon, GlobeIcon, PullRequestIcon } from "./icons.tsx";
 
 type Proposal = {
@@ -303,6 +303,7 @@ export function QuickStart({
   manual?: () => void;
 }) {
   const [prompt, setPrompt] = useState("");
+  const promptField = useRef<HTMLTextAreaElement>(null);
   const [site, setSite] = useState<string>();
   const plan = useTestPlan({
     request,
@@ -354,6 +355,7 @@ export function QuickStart({
     >
       <form id="quickstart-form" onSubmit={prepare}>
         <InputArea
+          ref={promptField}
           label="What should Lux test?"
           value={prompt}
           onValueChange={setPrompt}
@@ -379,7 +381,11 @@ export function QuickStart({
                   key={example}
                   size="sm"
                   variant="secondary"
-                  onClick={() => setPrompt(example)}
+                  onClick={() => {
+                    setPrompt(example);
+                    // The examples go away once there is a prompt.
+                    focusAfterKey(promptField.current);
+                  }}
                 >
                   {example}
                 </Button>
