@@ -1,0 +1,49 @@
+name: Unit shell output
+on:
+  push:
+    branches: [ci/unit-shell-output]
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+          no-cache: true
+      - name: Inspect child output
+        run: |
+          cd scripts/release-sandbox
+          npm ci --no-audit --no-fund --ignore-scripts --fetch-retries=0
+          export LUX_SANDBOX_CLI="$PWD/node_modules/.bin/codex"
+          export LUX_TEST_NODE="$(command -v node)"
+          cd ../..
+          cat > "$RUNNER_TEMP/probe.mjs" <<'JS'
+          import {spawn} from 'node:child_process';
+          import {once} from 'node:events';
+          import {mkdtempSync,existsSync} from 'node:fs';
+          import {join} from 'node:path';
+          const home=mkdtempSync(join(process.env.RUNNER_TEMP,'config-'));
+          const cli=process.env.LUX_SANDBOX_CLI;
+          for(const stdin of ['ignore','pipe']) {
+            for (const command of [['/bin/sh','-c','echo reached; echo reached-stderr >&2; touch marker; exit 17'],[process.env.LUX_TEST_NODE,'-e','console.log("reached");require("fs").writeFileSync("marker","ok");process.exit(17)']]){
+              const cwd=mkdtempSync('/tmp/unit-probe-');
+              const child=spawn(cli,['sandbox','-c','sandbox_workspace_write.exclude_slash_tmp=true','-c','sandbox_workspace_write.exclude_tmpdir_env_var=true','-c','sandbox_mode="workspace-write"','-c','sandbox_workspace_write.network_access=false','--',...command],{cwd,env:{NODE_ENV:'test',HOME:home,CODEX_HOME:home,PATH:process.env.PATH},stdio:[stdin,'pipe','pipe']});
+              let output='';
+              child.stdout.on('data',d=>output+=d);
+              child.stderr.on('data',d=>output+=d);
+              const status=await once(child,'close');
+              console.log(JSON.stringify({parent:process.execPath,command:command[0],stdin,status,output,marker:existsSync(join(cwd,'marker'))}));
+            }
+          }
+          JS
+          node "$RUNNER_TEMP/probe.mjs"
+          bun "$RUNNER_TEMP/probe.mjs"
+          node --test test/codex-sandbox.test.ts
