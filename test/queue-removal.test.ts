@@ -13,7 +13,7 @@ import { authenticateCustomer, createToken } from "../src/customer-access.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { projectSchema } from "../src/domain.ts";
-import { updateFindingQueue } from "../src/finding-queue.ts";
+import { closeFindingQueue, updateFindingQueue } from "../src/finding-queue.ts";
 import {
   createAccountFromInvitation,
   listPeople,
@@ -672,6 +672,9 @@ test(
         await alerts(vics.own, "guest@example.test");
         await dispatch(undefined, undefined, false);
         assert.deepEqual(await remains(vics.own), closed);
+        // Only a removed person's queue can close.
+        await closeFindingQueue(wess.own, "lux");
+        assert.deepEqual(await remains(wess.own), untouched);
       } finally {
         for (const name of Object.keys(settings)) delete process.env[name];
       }

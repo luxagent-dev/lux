@@ -956,10 +956,16 @@ async function clearFormerMember(
   );
 }
 
-// Ends everyone's access to a queue whose owner was removed. The findings stay.
+// Ends everyone's access to a queue whose owner was removed from a self-hosted
+// server. The findings stay.
 export async function closeFindingQueue(store: PostgresStore, actor: string) {
   await store.transaction(async () => {
     await lockWorkspace(store);
+    const removed = await store.query(
+      "SELECT 1 FROM lux_local_people WHERE 'local:'||id=$1 AND removed_at IS NOT NULL",
+      [store.owner],
+    );
+    if (!removed.rowCount) return;
     const members = await store.query(
       "DELETE FROM lux_finding_team_members WHERE owner=$1 RETURNING user_id",
       [store.owner],
