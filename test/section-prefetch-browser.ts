@@ -42,18 +42,18 @@ try {
       await page.waitForLoadState("networkidle");
       for (const section of sections) {
         const beforeIntent = chunks.filter((c) => c === section.chunk).length;
-        const button = page
+        const link = page
           .getByRole(width < 768 ? "navigation" : "complementary")
-          .getByRole("button", { name: section.label, exact: true })
+          .getByRole("link", { name: section.label, exact: true })
           .first();
         const requested = page.waitForRequest((request) =>
           new URL(request.url()).pathname.includes(`/chunks/${section.chunk}-`),
         );
-        if (intent === "pointer") await button.hover();
-        else await button.focus();
+        if (intent === "pointer") await link.hover();
+        else await link.focus();
         await requested;
         await page.waitForLoadState("networkidle");
-        await button.click();
+        await link.click();
         await page
           .getByRole("heading", { name: section.heading, exact: true })
           .first()

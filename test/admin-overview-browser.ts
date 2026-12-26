@@ -186,6 +186,9 @@ async function context(
   });
   // The browser SDK needs a real Clerk instance; the server verifier does not.
   await created.route(`${clerk.issuer}/**`, (route) => route.abort());
+  // Read before the session is signed. Clerk sends a browser to its own site
+  // when the session is older than this.
+  const signedInAt = String(Math.floor(Date.now() / 1000));
   await created.addCookies([
     {
       name: "__session",
@@ -196,7 +199,7 @@ async function context(
     },
     {
       name: "__client_uat",
-      value: String(Math.floor(Date.now() / 1000)),
+      value: signedInAt,
       url: origin,
     },
   ]);

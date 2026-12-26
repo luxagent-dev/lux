@@ -1,10 +1,12 @@
 // Failures: cross-workspace report access, unverified exports, hostile repository
 // paths, secrets in target URLs, long reports truncated by URL limits, lost input
 // after errors, clipboard denial, unsafe Markdown, and a stale destination.
+import { pickInFindingMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { findingFeatureFixture } from "./finding-feature-fixture.ts";
+import { newTab } from "./new-tab.ts";
 import { checkPage } from "./ui-audit.ts";
 import {
   reviewBoxlessControlContrast,
@@ -136,12 +138,7 @@ try {
     return route.fulfill({ status: 204 });
   });
   await hostile.goto(`${app.origin}/#finding/${finding.id}`);
-  await hostile
-    .getByRole("button", { name: "More finding actions", exact: true })
-    .click();
-  await hostile
-    .getByRole("button", { name: "GitHub issue", exact: true })
-    .click();
+  await pickInFindingMenu(hostile, "GitHub issue");
   const hostileDialog = hostile.getByRole("dialog", {
     name: "GitHub issue",
     exact: true,
@@ -207,13 +204,8 @@ try {
         });
       };
       await page.goto(`${app.origin}/#finding/${finding.id}`);
-      await page
-        .getByRole("button", { name: "More finding actions", exact: true })
-        .click();
       app.failNext(`/${finding.id}/github-issue`);
-      await page
-        .getByRole("button", { name: "GitHub issue", exact: true })
-        .click();
+      await pickInFindingMenu(page, "GitHub issue");
       const dialog = page.getByRole("dialog", {
         name: "GitHub issue",
         exact: true,
@@ -254,22 +246,22 @@ try {
           body: "<title>GitHub issue form fixture</title><h1>Review issue</h1>",
         }),
       );
-      const popup = page.waitForEvent("popup");
       await dialog
         .getByRole("link", { name: "Open GitHub draft", exact: true })
         .focus();
-      await page.keyboard.press("Enter");
-      const external = await popup;
-      await external.waitForLoadState();
+      const external = await newTab(
+        page,
+        () => page.keyboard.press("Enter"),
+        (address) => address.startsWith("https://github.com/"),
+      );
       assert.equal(
-        new URL(external.url()).searchParams.get("title"),
+        new URL(external.address).searchParams.get("title"),
         finding.title,
       );
-      assert.equal(await external.evaluate(() => window.opener), null);
-      await external.close();
+      assert.equal(external.canReachOpener, false);
       await page.keyboard.press("Escape");
       await page
-        .getByRole("button", { name: "More finding actions", exact: true })
+        .getByRole("button", { name: "More actions", exact: true })
         .evaluate((el) => {
           if (document.activeElement !== el)
             throw new Error("More trigger lost focus");
@@ -277,12 +269,7 @@ try {
       const longSteps =
         "Open checkout and retain the saved delivery address. ".repeat(400);
       await app.store.update("finding", finding.id, { steps: longSteps });
-      await page
-        .getByRole("button", { name: "More finding actions", exact: true })
-        .click();
-      await page
-        .getByRole("button", { name: "GitHub issue", exact: true })
-        .click();
+      await pickInFindingMenu(page, "GitHub issue");
       await dialog
         .getByRole("button", { name: "Copy full report", exact: true })
         .waitFor();
