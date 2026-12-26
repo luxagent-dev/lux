@@ -67,33 +67,6 @@ async function inspect(page: Page, selector: string) {
 }
 try {
   console.log("CHROME", browser.version());
-  for (const reducedMotion of ["no-preference", "reduce"] as const) {
-    const page = await browser.newPage({
-      viewport: { width: 1440, height: 900 },
-      reducedMotion,
-    });
-    await page.route(app.clerkIssuer + "/**", (r) => r.abort());
-    await page.goto(app.origin + "/home", { waitUntil: "networkidle" });
-    await page
-      .getByRole("link", { name: "See the test run", exact: true })
-      .waitFor();
-    const animations = () =>
-      page.evaluate(() =>
-        document
-          .getAnimations()
-          .map((a) => [
-            (a as CSSAnimation).animationName,
-            a.playState,
-            a.timeline?.constructor.name,
-            String(a.currentTime),
-            String(a.effect?.getComputedTiming().iterations),
-          ]),
-      );
-    console.log("ANIM", reducedMotion, JSON.stringify(await animations()));
-    await page.locator(".stack").scrollIntoViewIfNeeded();
-    console.log("SCROLLED", reducedMotion, JSON.stringify(await animations()));
-    await page.close();
-  }
   const page = await browser.newPage({
     viewport: { width: 390, height: 900 },
     colorScheme: "light",
@@ -107,6 +80,21 @@ try {
   await link.waitFor();
   const { findings } = await checkPage(page, uiPolicy);
   photo("page", await page.screenshot({ fullPage: true }));
+  await page.keyboard.press("Tab");
+  console.log(
+    "FOCUS",
+    await page
+      .locator(":focus")
+      .evaluate((el) => [
+        el.textContent,
+        el.getBoundingClientRect().top,
+        el.getBoundingClientRect().bottom,
+      ]),
+  );
+  photo("skip", await page.screenshot());
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload({ waitUntil: "networkidle" });
+  await link.waitFor();
   const others = findings.filter((f) =>
     ["viewport-bounds", "content-clipping", "label-consistency"].includes(
       f.rule,
@@ -123,6 +111,35 @@ try {
   console.log("TOTAL", contrast.length);
   for (const [i, f] of contrast.entries()) {
     const target = page.locator(f.selector);
+    if ((await target.count()) !== 1) {
+      console.log("OFFSCREEN", i, "not unique");
+      continue;
+    }
+    if (i === 4) {
+      console.log(
+        "PROOF",
+        i,
+        await target.evaluate((el) => [
+          getComputedStyle(el).color,
+          getComputedStyle(el.parentElement!).backgroundColor,
+        ]),
+      );
+    }
+    if ([101, 104, 107, 110, 113].includes(i)) {
+      console.log("REPLAY", i, await target.textContent());
+      if (await target.evaluate((el) => !!el.closest("li button"))) {
+        await target.click();
+        await page.mouse.move(0, 0);
+        await page.waitForFunction(
+          (sel) =>
+            document
+              .querySelector(sel)
+              ?.closest("button")
+              ?.getAttribute("aria-current") === "step",
+          f.selector,
+        );
+      }
+    }
     await target.evaluate((el) =>
       el.scrollIntoView({
         block: "center",
@@ -130,7 +147,25 @@ try {
         behavior: "instant",
       }),
     );
+    await target.evaluate(async (el) => {
+      for (let x: Element | null = el; x; x = x.parentElement)
+        await Promise.all(
+          x
+            .getAnimations()
+            .filter((a) => a.effect?.getComputedTiming().iterations === 1)
+            .map((a) => a.finished.catch(() => {})),
+        );
+    });
     const info = await inspect(page, f.selector);
+    const textBoxes = await target.evaluate((el) =>
+      Array.from(el.childNodes)
+        .filter((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())
+        .flatMap((n) => {
+          const r = document.createRange();
+          r.selectNodeContents(n);
+          return Array.from(r.getClientRects(), (a) => a.toJSON());
+        }),
+    );
     const x0 = Math.max(0, Math.floor(info.x)),
       y0 = Math.max(0, Math.floor(info.y)),
       x1 = Math.min(390, Math.ceil(info.x + info.w)),
@@ -167,6 +202,15 @@ try {
     );
     const alpha = (opacity * info.color[3]!) / 255;
     for (let k = 0; k < black.length; k += 3) {
+      const px = x0 + ((k / 3) % (x1 - x0)),
+        py = y0 + Math.floor(k / 3 / (x1 - x0));
+      if (
+        textBoxes.length &&
+        !textBoxes.some(
+          (t) => px >= t.left && px < t.right && py >= t.top && py < t.bottom,
+        )
+      )
+        continue;
       const diff = Math.min(
         ...[0, 1, 2].map((n) => white[k + n]! - black[k + n]!),
       );
@@ -201,6 +245,12 @@ try {
     if (minimum < limit) photo("contrast-" + i, await page.screenshot());
   }
   await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  const slow = page.getByRole("button", {
+    name: "A slow payment looks failed",
+  });
+  await slow.scrollIntoViewIfNeeded();
+  console.log("PROOF", "slow", await slow.ariaSnapshot());
+  photo("slow", await page.screenshot());
   await link.click();
   await page
     .getByRole("region", { name: "Product" })
@@ -216,6 +266,24 @@ try {
     await el
       .hover({ timeout: 3000 })
       .catch((e) => console.log("HOVER", i, String(e).slice(0, 220)));
+    const tip = await el.getAttribute("data-tip");
+    if (tip)
+      await page.waitForFunction(
+        (selector) =>
+          getComputedStyle(document.querySelector(selector)!, "::after")
+            .opacity === "1",
+        f.selector,
+      );
+    console.log(
+      "TIPS",
+      i,
+      await el.evaluate((el) => [
+        el.getAttribute("aria-label"),
+        getComputedStyle(el, "::after").content,
+        getComputedStyle(el, "::after").visibility,
+        el.getAttribute("title"),
+      ]),
+    );
     photo("tooltip-" + i, await page.screenshot());
   }
   assert(contrast.length > 0);
