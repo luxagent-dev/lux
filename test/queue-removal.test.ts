@@ -518,7 +518,7 @@ test(
       await alerts(queue, joined, `new-${joined}`, `other-${joined}`);
       const note = (text: string) => f.call(bob, item, "PUT", { note: text });
       assert.equal((await note("Seen")).status, 200);
-      // A save and a removal at the same time.
+      // A removal and a change at the same time.
       const change = await atOnce(
         queue,
         () => remove(alice, bob),

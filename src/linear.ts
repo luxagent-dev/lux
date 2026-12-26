@@ -471,7 +471,7 @@ export async function createLinearIssue(
   findingId: string,
   input: unknown,
   allowedTeamId?: string,
-  // Checks access once more, in the transaction before the finding is sent.
+  // Checks access in the transaction that reserves the issue.
   checkAccess?: () => Promise<void>,
 ) {
   const data = linearCreateSchema.parse(input);
