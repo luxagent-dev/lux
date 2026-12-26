@@ -155,7 +155,7 @@ const cases: Case[] = [
       const edit = page.getByRole("button", { name: "Edit agent settings" });
       await edit.waitFor();
       await page.getByText("Loading latest result…").waitFor();
-      if (page.viewportSize()!.width === 390) {
+      if (page.viewportSize()!.width <= 390) {
         const box = await edit.boundingBox();
         assert(box && box.width === box.height && box.width >= 44);
         assert(box.x >= 0);
@@ -170,6 +170,20 @@ const cases: Case[] = [
       assert(
         await edit.evaluate((button) => button === document.activeElement),
       );
+      if (page.viewportSize()!.width <= 390) {
+        assert(
+          await edit.evaluate((button) => {
+            const style = getComputedStyle(button);
+            const width = parseFloat(style.outlineWidth);
+            return (
+              width > 0 &&
+              button.getBoundingClientRect().left >=
+                width + parseFloat(style.outlineOffset)
+            );
+          }),
+          "The keyboard outline fits inside the phone screen",
+        );
+      }
     },
     anchor: (page) => page.getByRole("button", { name: "Edit agent settings" }),
     loaded: async (page) => {
@@ -310,9 +324,11 @@ const cases: Case[] = [
 const results: unknown[] = [];
 const failures: unknown[] = [];
 try {
-  for (const width of [390, 1440])
+  for (const width of [320, 390, 1440])
     for (const colorScheme of ["light", "dark"] as const)
-      for (const item of cases) {
+      for (const item of width === 320
+        ? cases.filter((item) => item.name === "agent-history")
+        : cases) {
         const name = `${width}-${colorScheme}-${item.name}`;
         const context = await browser.newContext({
           viewport: { width, height: 900 },

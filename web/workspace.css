@@ -7141,6 +7141,11 @@ g[data-partial][data-dim] > .overview-bar {
     width: 44px;
     padding: 0;
   }
+  .agent-primary-controls .icon-label-button:focus-visible {
+    box-shadow: none;
+    outline: 2px solid var(--color-kumo-focus);
+    outline-offset: -2px;
+  }
   .agent-primary-controls .icon-label-button-icon {
     display: inline-flex;
   }
