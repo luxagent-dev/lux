@@ -38,6 +38,10 @@ try {
     [workspace],
   );
   await pool.query(
+    "INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,'local:owner','owner@forms.test','admin')",
+    [randomUUID(), workspace],
+  );
+  await pool.query(
     "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES($1,$2,$3,$4,'local:owner',now()+interval '1 day','operator')",
     [randomUUID(), workspace, email, digest(invitation)],
   );
