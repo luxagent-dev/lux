@@ -7,8 +7,11 @@ import { createServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, writeFile, mkdtemp, readFile, rm } from "node:fs/promises";
+const cli = process.env.LUX_SANDBOX_CLI || "codex";
 const available =
-  spawnSync("codex", ["--version"], { encoding: "utf8" }).status === 0;
+  spawnSync(cli, ["--version"], {
+    env: { NODE_ENV: "test", PATH: process.env.PATH },
+  }).status === 0;
 test(
   "the installed Codex sandbox blocks direct shell networking",
   { skip: !available },
@@ -16,6 +19,7 @@ test(
     const root = await mkdtemp(join(tmpdir(), "lux-boundary-"));
     const workspace = join(root, "work");
     await mkdir(workspace);
+    await mkdir(join(root, "config"));
     const ledger = join(root, "ledger");
     await writeFile(ledger, "owner");
     let requests = 0;
@@ -30,7 +34,7 @@ test(
       requests = 0;
       const code = `try { require("node:fs").writeFileSync(${JSON.stringify(ledger)},"changed"); process.exit(8); } catch(error) { console.log("write denied",error.code); } fetch(${JSON.stringify(url)},{method:'POST'}).then(()=>process.exit(9),error=>console.log(String(error)))`;
       const child = spawn(
-        "codex",
+        cli,
         [
           "sandbox",
           "-c",
@@ -46,7 +50,16 @@ test(
           "-e",
           code,
         ],
-        { cwd: workspace, stdio: ["ignore", "pipe", "pipe"] },
+        {
+          cwd: workspace,
+          env: {
+            NODE_ENV: "test",
+            HOME: root,
+            CODEX_HOME: join(root, "config"),
+            PATH: process.env.PATH,
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
       );
       let output = "";
       child.stdout.on("data", (data) => (output += data));

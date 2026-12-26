@@ -123,6 +123,30 @@ ${body}\n`,
         ]),
       /never-ran/,
     );
+    // A passing neighbour must not hide a skipped test on either runner.
+    for (const name of ["skip-bun", "verify-parallel"])
+      await writeFile(
+        join(root, `test/${name}.test.ts`),
+        'import test from "node:test";test("ok",()=>{});test.skip("missing",()=>{});',
+      );
+    const names = ["skip-bun", "verify-parallel"];
+    delete env.LUX_RELEASE_TESTS;
+    const local = await run(names);
+    assert.equal(local.status, 0, local.output);
+    env.LUX_RELEASE_TESTS = "true";
+    const release = await run(names);
+    assert.equal(release.status, 1, release.output);
+    const skipped = JSON.parse(
+      await readFile(join(root, "test-results/suite-unit.json"), "utf8"),
+    );
+    assert.equal(skipped.passed, false);
+    assert.deepEqual(
+      skipped.failedTests
+        .map((failure: { file: string }) => failure.file)
+        .sort(),
+      names.map((name) => `test/${name}.test.ts`),
+    );
+    delete env.LUX_RELEASE_TESTS;
     // Cancelling while both runners work still cleans up and leaves a report.
     for (const name of ["slow", "verify-parallel"])
       await writeFile(
