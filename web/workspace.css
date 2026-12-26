@@ -8949,7 +8949,8 @@ body:has(.agent-list-resizer[data-dragging]) {
   height: 14px;
   color: var(--color-subtle);
 }
-@media (max-width: 600px) {
+/* Narrow on a phone, and in the list beside an open finding. */
+@container finding-empty (max-width: 548px) {
   .first-test {
     padding-top: var(--space-4);
   }
@@ -11255,10 +11256,22 @@ input[type="search"]::-webkit-search-cancel-button {
   opacity: 0.72;
   transition-delay: 400ms;
 }
+/* What stands in for the rows starts on the title's edge, with the same space
+   on the right. */
+.finding-inbox-empty,
+.finding-inbox-list > .empty-card {
+  padding-inline: calc(var(--u) * 1.625);
+}
+.finding-inbox-empty {
+  container: finding-empty / inline-size;
+}
 .inbox-feedback {
   margin: 0;
   padding: calc(var(--u) * 0.625) calc(var(--u) * 1);
   color: var(--color-default);
+}
+.finding-inbox .inbox-feedback {
+  padding-inline: calc(var(--u) * 1.625);
 }
 .inbox-feedback[role="alert"] {
   color: var(--console-danger);
