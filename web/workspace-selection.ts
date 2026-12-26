@@ -1,4 +1,4 @@
-import { replaceAddress } from "./address.ts";
+import { dashboardHash, replaceAddress } from "./address.ts";
 import { forgetLists } from "./finding-view-memory.ts";
 import { routeFromHash } from "./model.ts";
 
@@ -18,7 +18,7 @@ function equivalentHash(hash: string, personal: boolean) {
 export function selectWorkspace(
   owner: string,
   personal = false,
-  hash = equivalentHash(location.hash, personal),
+  hash = equivalentHash(dashboardHash(), personal),
 ) {
   document.cookie = `lux_workspace=${personal ? "" : owner}; Path=/; SameSite=Lax; ${location.protocol === "https:" ? "Secure; " : ""}${personal ? "Max-Age=0" : "Max-Age=2592000"}`;
 

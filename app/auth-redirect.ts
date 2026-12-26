@@ -1,3 +1,4 @@
+import { withoutPageTitle } from "../src/page-address.ts";
 const MAX_RETURN_LENGTH = 2048;
 
 // Only shorten queries from the homepage, never a supplied return address.
@@ -24,14 +25,14 @@ export function safeAuthRedirect(value: string | string[] | undefined) {
     return "/";
   try {
     const url = new URL(value, "https://lux.invalid");
-    return url.origin === "https://lux.invalid" ? value : "/";
+    return url.origin === "https://lux.invalid" ? withoutPageTitle(value) : "/";
   } catch {
     return "/";
   }
 }
 
 export function authUrl(path: string, redirectUrl: string) {
-  return `${path}?redirect_url=${encodeURIComponent(redirectUrl)}`;
+  return `${path}?redirect_url=${encodeURIComponent(withoutPageTitle(redirectUrl))}`;
 }
 
 // Sign-in opened because the workspace rejected an expired session.

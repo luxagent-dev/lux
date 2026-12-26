@@ -5,6 +5,8 @@ import {
   useState,
   type Ref,
 } from "react";
+import { sharedViewPath } from "../src/page-address.ts";
+import { dashboardHash } from "./address.ts";
 import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "./arc/field.tsx";
@@ -176,8 +178,15 @@ export function FindingViews({
       });
     },
     copyLink: () => {
-      const link = new URL(window.location.pathname, window.location.origin);
-      link.hash = findingViewHash(query, workspaceOwner);
+      const here = new URL(window.location.href);
+      const link = new URL(
+        sharedViewPath(
+          here,
+          dashboardHash(),
+          findingViewHash(query, workspaceOwner),
+        ),
+        here.origin,
+      );
       void navigator.clipboard.writeText(link.href).then(
         () => say("View link copied."),
         () =>

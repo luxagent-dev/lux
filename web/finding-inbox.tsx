@@ -1,4 +1,8 @@
-import { replaceAddress } from "./address.ts";
+import {
+  dashboardHash,
+  openedFindingQueue,
+  replaceAddress,
+} from "./address.ts";
 import { onPageReturn, pageAttended } from "./attention.ts";
 import { FindingDateFields } from "./finding-date-fields.tsx";
 import { useTypingDelay } from "./typing-delay.ts";
@@ -349,7 +353,7 @@ export function FindingInbox({
       try {
         setLocationError("");
         const saved = savedFindingView();
-        let { hash } = window.location;
+        let hash = dashboardHash();
         if (!isFindingAddress(hash)) {
           listPage.current = historyPage();
           const left = savedListPage();
@@ -376,7 +380,9 @@ export function FindingInbox({
         }
         // Beside a finding opened by its own address, the list as it was left.
         if (isFindingAddress(hash)) {
-          hash = saved?.hash ?? "";
+          const queue = openedFindingQueue();
+          hash =
+            saved?.hash ?? (queue ? findingViewHash(usualView(), queue) : "");
           shownEntry.current = saved?.entry ?? "";
         }
         // An address without filters asks for the usual ones, not for those on
@@ -453,7 +459,7 @@ export function FindingInbox({
     }
     edited.current = false;
     // An open finding keeps its own address.
-    if (isFindingAddress(window.location.hash)) {
+    if (isFindingAddress(dashboardHash())) {
       updateFindingView({ hash: viewHash, page: 1, top: 0 });
       const left = savedListPage();
       if (left) saveListPage({ page: left.page, hash: viewHash });
@@ -461,7 +467,7 @@ export function FindingInbox({
       return;
     }
     // Any other address belongs to a page someone just chose.
-    if (!onFindings() || window.location.hash !== listAddress.current) return;
+    if (!onFindings() || dashboardHash() !== listAddress.current) return;
     replaceAddress(viewHash);
     listAddress.current = viewHash;
     listPage.current = historyPage();
@@ -526,7 +532,7 @@ export function FindingInbox({
       // The open finding has moved on to another page, which is saved instead.
       if (split && openRow.current && !ids.includes(openRow.current)) return;
       // Leaving Findings has already forgotten the list; keep it that way.
-      if (/^#findings?([/?]|$)/.test(window.location.hash)) save();
+      if (/^#findings?([/?]|$)/.test(dashboardHash())) save();
     };
   }, [viewHash, page, queue, split, kept]);
   // The list follows the finding beside it, onto its next page too, and only

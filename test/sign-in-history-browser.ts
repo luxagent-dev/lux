@@ -27,7 +27,7 @@ const form = (page: Page) => page.getByLabel("Email", { exact: true });
 
 /** The dashboard, on Findings, with the address the list has written. */
 const onFindings = async (page: Page) => {
-  await page.waitForURL(/#findings$/);
+  await page.waitForURL(/\/personal-[a-f0-9]+\/findings$/);
   await page.locator(".lux-sidebar, .mobile-topbar").first().waitFor();
 };
 /** A filter, then Runs; and that a reload keeps the page. */
@@ -37,13 +37,13 @@ const lookAround = async (page: Page) => {
   });
   await page.waitForURL(/severity=high/);
   await page.waitForTimeout(1500);
-  assert.match(new URL(page.url()).hash, /^#findings\?.*severity=high/);
+  assert.match(page.url(), /\/personal-[a-f0-9]+\/findings\?.*severity=high/);
   await page.evaluate(() => {
     window.location.hash = "runs";
   });
   await heading(page, "Runs").waitFor();
   await page.waitForTimeout(500);
-  assert.equal(new URL(page.url()).hash, "#runs");
+  assert.match(page.url(), /\/personal-[a-f0-9]+\/runs$/);
 };
 // Playwright can return from a same-document Back before Next has handled
 // the traversal. Wait for the new entry and a paint before pressing again.

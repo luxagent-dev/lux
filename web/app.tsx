@@ -1,5 +1,7 @@
 "use client";
-import { replaceAddress } from "./address.ts";
+import { pagePath, sharedFindingPath } from "../src/page-address.ts";
+import { followPagePaths } from "./page-paths.ts";
+import { dashboardAddress, replaceAddress } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
 import {
@@ -510,8 +512,11 @@ const openSection = (path: (typeof navigationItems)[number]["path"]) => {
 };
 // The same page as a link. It works before the page's code has started, and
 // opens in a new tab.
-const sectionHref = (path: (typeof navigationItems)[number]["path"]) =>
-  path === "reviews" ? "/reviews" : `/#${path}`;
+const sectionHref = (
+  path: (typeof navigationItems)[number]["path"],
+  slug?: string,
+) =>
+  slug ? pagePath(slug, path) : path === "reviews" ? "/reviews" : `/#${path}`;
 /** Opens a link's page here, unless a new tab or window was asked for. */
 const follow = (open: () => void) => (event: MouseEvent) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -554,12 +559,20 @@ function useRoute() {
 let focusedLink = "";
 
 export function Dashboard({
+  resolveAddress,
+  selectedOwner,
+  selectedSlug,
+  projectNumbers,
   accountAction,
   accountEmail,
   signOut,
   initialState,
   initialError,
 }: {
+  resolveAddress?: Parameters<typeof followPagePaths>[1];
+  selectedOwner?: string;
+  selectedSlug?: string;
+  projectNumbers?: Record<string, string>;
   accountAction?: ReactElement;
   accountEmail?: string;
   signOut?: () => void;
@@ -757,6 +770,7 @@ export function Dashboard({
           method,
           headers: {
             "Content-Type": "application/json",
+            ...(selectedOwner ? { "X-Lux-Workspace": selectedOwner } : {}),
             ...(csrf.current ? { "X-Lux-Csrf": csrf.current } : {}),
             ...headers,
           },
@@ -813,9 +827,16 @@ export function Dashboard({
         );
       return result;
     },
-    [],
+    [selectedOwner],
   );
   const workspaces = useWorkspaceList(request, !!state?.hosted, state?.csrf);
+  useEffect(
+    () =>
+      workspaces && resolveAddress
+        ? followPagePaths(workspaces, resolveAddress, request)
+        : undefined,
+    [workspaces, resolveAddress, request],
+  );
 
   // Resting the pointer on a run link, or moving keyboard focus to one, starts
   // reading that run so it opens without waiting. A read is used once, within
@@ -1105,7 +1126,7 @@ export function Dashboard({
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
     let syncedPath = window.location.pathname;
-    const currentPage = () => window.location.hash.split("?")[0];
+    const currentPage = () => dashboardAddress().split("?")[0];
     let syncedPage = currentPage();
     const syncRoute = () => {
       if (
@@ -1470,6 +1491,14 @@ export function Dashboard({
     overlays?: ReactNode,
   ) => (
     <WorkspaceFrame
+      slug={
+        selectedSlug ??
+        (resolveAddress
+          ? workspaces?.workspaces.find(
+              (item) => item.owner === workspaces.current,
+            )?.slug
+          : undefined)
+      }
       starting={starting}
       csrf={state?.csrf}
       session={session}
@@ -1481,9 +1510,22 @@ export function Dashboard({
           ? {
               items: state.projects,
               selected: section === "findings" ? projectFilter : "",
-              href: (id) => projectHref(id, workspaces?.current),
+              href: (id) => {
+                const key = projectNumbers?.[id];
+                return selectedSlug && key
+                  ? pagePath(selectedSlug, "project", undefined, {
+                      kind: "project",
+                      key,
+                    })
+                  : projectHref(id, selectedOwner ?? workspaces?.current);
+              },
               open: (id) =>
-                navigate(openFindingsRoute({ id, owner: workspaces?.current })),
+                navigate(
+                  openFindingsRoute({
+                    id,
+                    owner: selectedOwner ?? workspaces?.current,
+                  }),
+                ),
               add:
                 !state.permissions || state.permissions.includes("write")
                   ? () => openEditor({ type: "project" })
@@ -2403,6 +2445,7 @@ function useRemembered(key: string) {
 // Navigation and settings. Identical while loading and after, so the frame
 // never moves when data arrives.
 function WorkspaceFrame({
+  slug,
   starting,
   csrf,
   session,
@@ -2416,6 +2459,7 @@ function WorkspaceFrame({
   newRun,
   children,
 }: {
+  slug?: string;
   /** The page in the address is not known yet. */
   starting: boolean;
   csrf?: string;
@@ -2482,6 +2526,7 @@ function WorkspaceFrame({
         }}
       >
         <WorkspaceSidebar
+          slug={slug}
           starting={starting}
           section={section}
           projects={projects}
@@ -2491,6 +2536,7 @@ function WorkspaceFrame({
         />
         <header className="mobile-topbar">{header}</header>
         <MobileNavigation
+          slug={slug}
           starting={starting}
           section={section}
           actions={actions}
@@ -2651,7 +2697,7 @@ function BootPage({
 }
 
 /** The workspace frame while the server is still loading workspace data. */
-export function WorkspaceLoading() {
+export function WorkspaceLoading({ slug }: { slug?: string } = {}) {
   const [route, setRoute, starting] = useRoute();
   useEffect(() => {
     const read = () => setRoute(routeFromLocation(window.location));
@@ -2689,6 +2735,7 @@ export function WorkspaceLoading() {
   const slow = useSlow(true);
   return (
     <WorkspaceFrame
+      slug={slug}
       starting={starting}
       section={sectionFor(route)}
       // Not loaded yet, but the Findings row gives way to an open one.
@@ -2831,6 +2878,7 @@ function SidebarProjects({
 }
 
 function WorkspaceSidebar({
+  slug,
   starting,
   section,
   projects,
@@ -2838,6 +2886,7 @@ function WorkspaceSidebar({
   header,
   search,
 }: {
+  slug?: string;
   starting: boolean;
   section: string;
   projects?: SidebarProjectsProps;
@@ -2915,7 +2964,7 @@ function WorkspaceSidebar({
                   aria-description={count ? `${count} ${noun}` : undefined}
                   onPointerEnter={() => prefetchSection(item.path)}
                   onFocus={() => prefetchSection(item.path)}
-                  href={sectionHref(item.path)}
+                  href={sectionHref(item.path, slug)}
                   onClick={follow(() => go(item.path))}
                 >
                   {item.label}
@@ -3061,11 +3110,13 @@ function workspaceSettingsActions(
 }
 
 function MobileNavigation({
+  slug,
   starting,
   section,
   actions,
   accountAction,
 }: {
+  slug?: string;
   starting: boolean;
   section: string;
   actions: SettingsAction[];
@@ -3102,7 +3153,7 @@ function MobileNavigation({
             {navigationItems.map((item) => (
               <a
                 key={item.path}
-                href={sectionHref(item.path)}
+                href={sectionHref(item.path, slug)}
                 data-active={section === item.path || undefined}
                 aria-current={
                   section === item.path && !starting ? "page" : undefined
@@ -6037,8 +6088,14 @@ function FindingView({
                   onClick={() =>
                     void navigator.clipboard
                       .writeText(
-                        new URL(findingHref(finding.id), window.location.href)
-                          .href,
+                        new URL(
+                          sharedFindingPath(
+                            location.pathname,
+                            location.hash,
+                            finding.id,
+                          ),
+                          location.origin,
+                        ).href,
                       )
                       .then(
                         () => notify("Link copied."),

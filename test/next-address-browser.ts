@@ -93,11 +93,107 @@ try {
   }
 
   const clerk = clerkBuildFixture();
+  const member = "user_token_email_" + randomUUID();
+  await pool.query(
+    "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES(gen_random_uuid(),$1,$2,'viewer')",
+    [company, "clerk:" + member],
+  );
+  const destination = "/northwind/finding/NOR-1";
+  const titled = destination + "/the-order-is-lost";
+  const signedOut = await fetch(origin + titled, { redirect: "manual" });
+  assert.equal(signedOut.status, 307);
+  const redirect = new URL(signedOut.headers.get("location")!, origin);
+  assert.equal(redirect.pathname, "/sign-in");
+  assert.equal(redirect.searchParams.get("redirect_url"), destination);
+  assert.ok(!(await signedOut.text()).includes("the-order-is-lost"));
+  const other = app.headers("user_token_email_" + randomUUID());
+  const refused = await fetch(origin + titled, {
+    headers: { cookie: other.cookie },
+    redirect: "manual",
+  });
+  assert.equal(refused.status, 307);
+  assert.equal(
+    new URL(refused.headers.get("location")!, origin).pathname,
+    destination,
+  );
+  assert.ok(!(await refused.text()).includes("the-order-is-lost"));
+  for (const path of [
+    destination,
+    "/northwind/finding/NOR-2",
+    "/unknown/finding/NOR-1",
+  ]) {
+    const response = await fetch(origin + path, {
+      headers: { cookie: other.cookie },
+    });
+    assert.equal(response.status, 404);
+    assert.doesNotMatch(
+      await response.text(),
+      /the-order-is-lost|The order is lost/,
+    );
+  }
+  for (const width of [1440, 390]) {
+    const context = await browser.newContext({
+      viewport: { width, height: 844 },
+      reducedMotion: "reduce",
+    });
+    try {
+      await context.route(clerk.issuer + "/**", (route) => route.abort());
+      await context.addCookies([
+        {
+          name: "__client_uat",
+          value: String(Math.floor(Date.now() / 1000)),
+          url: origin,
+        },
+        { name: "__session", value: app.token(member), url: origin },
+      ]);
+      const page = await context.newPage();
+      const title = page.locator("[data-finding-title]");
+      const { id, run } = (
+        await pool.query(
+          "SELECT id,data->>'runId' AS run FROM lux_records WHERE owner=$1 AND kind='finding'",
+          [company],
+        )
+      ).rows[0];
+      for (const path of [destination + "/earlier-title", "/#finding/" + id]) {
+        await page.goto(origin + path);
+        await title.waitFor();
+        await page.waitForURL(origin + titled);
+        assert.match(await title.innerText(), /The order is lost/);
+        await page.reload();
+        await title.waitFor();
+        assert.equal(page.url(), origin + titled);
+      }
+      const logs = origin + "/northwind/run/1/logs?finding=NOR-1";
+      await page.goto(origin + "/#logs/" + run + "?finding=" + id);
+      await page.waitForURL(logs);
+      await page
+        .getByLabel("Search records", { exact: true })
+        .first()
+        .waitFor();
+      await page.reload();
+      await page
+        .getByLabel("Search records", { exact: true })
+        .first()
+        .waitFor();
+      assert.equal(page.url(), logs);
+      await page.getByRole("link", { name: "Back to finding" }).first().click();
+      await title.waitFor();
+      await page.waitForURL(origin + titled);
+    } finally {
+      await context.close();
+    }
+  }
   for (const [label, workspace] of [
     ["personal", ""],
     ["company", company],
   ] as const)
     for (const width of [1440, 390]) {
+      const slug = (
+        await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+          workspace || owner,
+        ])
+      ).rows[0].slug as string;
+      const urlFor = (path: string) => origin + "/" + slug + "/" + path;
       const at = `${label} ${width}`;
       // Each width starts with the same unread finding. Opening it on the
       // desktop otherwise removes it from the phone's unread view.
@@ -153,7 +249,11 @@ try {
           await page.waitForTimeout(wait);
           await go(to);
           await page.waitForTimeout(800);
-          assert.equal(new URL(page.url()).hash, `#${to}`, what);
+          assert.equal(
+            page.url(),
+            urlFor(to.replace("workspace/", "settings/")),
+            what,
+          );
           await list.waitFor({ state: "detached" });
         }
       }
@@ -165,7 +265,8 @@ try {
           name: width === 1440 ? "Shop" : "Agents",
           exact: true,
         });
-      const opened = width === 1440 ? /^#findings\?.*projectId=/ : /^#agents$/;
+      const opened = urlFor(width === 1440 ? "project/1" : "agents");
+      const canonical = width === 1440 ? opened + "/shop" : opened;
       const stays = async (what: string, shown = page) => {
         if (width === 1440)
           await shown
@@ -176,7 +277,7 @@ try {
             .getByRole("heading", { name: "Agents", level: 1, exact: true })
             .waitFor();
         await shown.waitForTimeout(500);
-        assert.match(new URL(shown.url()).hash, opened, `${at}: ${what}`);
+        assert.equal(shown.url(), canonical, `${at}: ${what}`);
       };
       let start = () => {};
       const code = new Promise<void>((resolve) => (start = resolve));
@@ -185,9 +286,9 @@ try {
         await route.fallback();
       });
       await page.goto("about:blank");
-      await page.goto(origin, { waitUntil: "commit" });
+      await page.goto(urlFor("findings"), { waitUntil: "commit" });
       await press.click();
-      await page.waitForURL((url) => opened.test(url.hash), {
+      await page.waitForURL((url) => url.href === opened, {
         waitUntil: "commit",
       });
       start();
@@ -224,17 +325,16 @@ try {
           };
         },
         width === 1440
-          ? '.sidebar-projects a[href*="projectId"], #runs-nav'
-          : '.mobile-menu-bar a[href$="#runs"]',
+          ? '.sidebar-projects a[href*="/project/"], #runs-nav'
+          : '.mobile-menu-bar a[href$="runs"]',
       );
       for (const from of ["", "/#findings?severity=high&snooze=all"]) {
         await other.goto("about:blank");
         await other.goto(`${origin}${from}`);
         await other.waitForFunction(() => "pressed" in window);
         await other.waitForTimeout(1500);
-        assert.match(
-          new URL(other.url()).hash,
-          /^#(runs$|findings\?.*projectId=)/,
+        assert.ok(
+          [urlFor("runs"), urlFor("project/1/shop")].includes(other.url()),
           `${at}: a link as Next starts at ${from || "/"}`,
         );
       }
@@ -252,10 +352,12 @@ try {
           context.waitForEvent("page"),
           press.click(click),
         ]);
-        await tab.waitForURL((url) => opened.test(url.hash));
+        await tab.waitForURL(
+          (url) => url.href === opened || url.href === canonical,
+        );
         await stays("a link opened in a new tab", tab);
         await tab.close();
-        assert.equal(new URL(page.url()).hash, "#findings", at);
+        assert.equal(page.url(), urlFor("findings"), at);
       }
       await press.click();
       await stays("a link once the page has started");
@@ -280,7 +382,7 @@ try {
       await page.goto(`${origin}/#findings`);
       await row.waitFor();
       await page.waitForTimeout(500);
-      assert.equal(new URL(page.url()).hash, "#findings", at);
+      assert.equal(page.url(), urlFor("findings"), at);
 
       // The filter writes synchronously. A later Next render must not
       // replay it over the next click, or over Back during that click.
@@ -292,7 +394,7 @@ try {
         location.hash = "runs";
       });
       await page.waitForTimeout(500);
-      assert.equal(new URL(page.url()).hash, "#runs", at);
+      assert.equal(page.url(), urlFor("runs"), at);
       await page.goBack();
       await page.waitForURL(filtered);
       await page.evaluate(() => {
@@ -366,7 +468,7 @@ try {
         await list.waitFor({ state: "detached" });
         assert.equal(
           page.url(),
-          `${origin}/reviews`,
+          urlFor("reviews"),
           `${at}: Forward to a page Next renders`,
         );
 
@@ -375,26 +477,26 @@ try {
         await page.reload();
         for (const path of ["/pricing", "/signed-out", "/admin"]) {
           await row.waitFor();
-          const { hash } = new URL(page.url());
-          assert.match(hash, /severity=high/);
+          const filteredUrl = page.url();
+          assert.match(filteredUrl, /severity=high/);
           await page.evaluate((path) => location.assign(path), path);
-          await page.waitForURL((url) => !url.hash);
+          await page.waitForURL((url) => url.href !== filteredUrl && !url.hash);
           await page.waitForLoadState();
           // A signed-in person is sent on from /signed-out to the dashboard,
           // which can add a page of its own once it starts.
           if (path === "/signed-out") {
             await row.waitFor();
-            await page.waitForURL(/#findings/);
+            await page.waitForURL(urlFor("findings"));
           }
           await page.goBack();
-          if (path === "/signed-out" && new URL(page.url()).hash !== hash)
+          if (path === "/signed-out" && page.url() !== filteredUrl)
             await page.goBack();
           await row.waitFor();
-          assert.equal(new URL(page.url()).hash, hash, `${at}: ${path}`);
+          assert.equal(page.url(), filteredUrl, `${at}: ${path}`);
           await page.locator("#runs-nav").click();
           await list.waitFor({ state: "detached" });
           await page.waitForTimeout(500);
-          assert.equal(new URL(page.url()).hash, "#runs", `${at}: ${path}`);
+          assert.equal(page.url(), urlFor("runs"), `${at}: ${path}`);
           await page.goBack();
         }
       }
@@ -459,7 +561,13 @@ try {
       await page.reload();
       await match.waitFor();
       await match.click();
-      await page.waitForURL(/\/#finding\//);
+      const finding = await pool.query(
+        "SELECT data->>'code' AS code FROM lux_records WHERE owner=$1 AND kind='finding'",
+        [workspace || owner],
+      );
+      await page.waitForURL(
+        urlFor("finding/" + finding.rows[0].code + "/the-order-is-lost"),
+      );
       await page.goBack();
       await match.waitFor();
       assert.equal(
@@ -470,13 +578,13 @@ try {
 
       // Back from connecting an account elsewhere.
       await page.goto(`${origin}/?github=connected#runs`);
-      await page.waitForURL(`${origin}/#runs`);
+      await page.waitForURL(urlFor("runs"));
       await page
         .getByRole("dialog", { name: "Connections", exact: true })
         .waitFor();
       await page.reload();
       await page.waitForTimeout(500);
-      assert.equal(page.url(), `${origin}/#runs`);
+      assert.equal(page.url(), urlFor("runs"));
 
       if (width === 1440) {
         await page.locator(".lux-sidebar .workspace-switcher").click();
@@ -490,7 +598,12 @@ try {
           .locator(".lux-sidebar .workspace-switcher")
           .filter({ hasText: workspace ? "Personal" : "Northwind" })
           .waitFor();
-        assert.equal(new URL(page.url()).hash, "#runs");
+        const switched = (
+          await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+            workspace ? owner : company,
+          ])
+        ).rows[0].slug;
+        assert.equal(page.url(), origin + "/" + switched + "/runs");
       }
       await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();

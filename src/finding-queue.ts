@@ -767,7 +767,7 @@ export async function findingWorkspaces(
     );
   }
   const result = await store.query(
-    `SELECT w.owner,w.role,coalesce(n.name,'Shared finding queue') AS name,w.current
+    `SELECT w.owner,w.role,lux_workspace_slug(w.owner) AS slug,coalesce(n.name,'Shared finding queue') AS name,w.current
      FROM (
        SELECT $1::text AS owner,'admin'::text AS role,true AS current
        UNION SELECT owner,role,false AS current FROM lux_finding_team_members WHERE user_id=$2

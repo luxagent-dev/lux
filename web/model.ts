@@ -1,4 +1,4 @@
-import { replaceAddress, pushAddress } from "./address.ts";
+import { dashboardAddress, replaceAddress, pushAddress } from "./address.ts";
 import type { Execution } from "../src/execution.ts";
 import { runFinished } from "../src/run-transitions.ts";
 import { repeatBugFinding } from "../src/bug-suggestions.ts";
@@ -264,6 +264,7 @@ export type FindingQueueHistoryItem = Pick<
   | "duplicateReason"
 >;
 export type FindingWorkspace = {
+  slug?: string;
   owner: string;
   role: "owner" | "admin" | "member";
   name: string;
@@ -513,14 +514,21 @@ export const routeFromLocation = (
 ): Route => {
   if (!location.hash && location.pathname === "/search")
     return { name: "search" };
-  const review = reviewLocation(location.pathname);
-  return !location.hash && review
+  const address =
+    location === globalThis.window?.location
+      ? dashboardAddress()
+      : location.hash;
+  const review = reviewLocation(
+    address.startsWith("/") ? address : location.pathname,
+  );
+  return !address.startsWith("#") && review
     ? { name: "reviews", ...review }
-    : routeFromHash(location.hash);
+    : routeFromHash(address);
 };
 
 export const navigate = (route: string, replace = false) => {
   if (!route.startsWith("/") && route !== "reviews") {
+    if (dashboardAddress() === "#" + route) return;
     window.location.hash = route;
     return;
   }
@@ -530,6 +538,7 @@ export const navigate = (route: string, replace = false) => {
     url
   )
     return;
+  if (dashboardAddress() === url) return;
   (replace ? replaceAddress : pushAddress)(url);
   window.dispatchEvent(new PopStateEvent("popstate"));
 };

@@ -1,4 +1,4 @@
-import { replaceAddress } from "./address.ts";
+import { dashboardHash, replaceAddress } from "./address.ts";
 import {
   useCallback,
   useEffect,
@@ -385,7 +385,8 @@ export function WorkspaceMembers({
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [inviting, setInviting] = useState(
-    () => typeof location !== "undefined" && location.hash.endsWith("?invite"),
+    () =>
+      typeof location !== "undefined" && dashboardHash().endsWith("?invite"),
   );
   const [renewed, setRenewed] = useState<CreatedInvitation>();
   const load = useCallback(async () => {
@@ -397,7 +398,8 @@ export function WorkspaceMembers({
         cause instanceof Error ? cause.message : "Could not load members.",
       ),
     );
-    if (location.hash.endsWith("?invite")) replaceAddress("#workspace/members");
+    if (dashboardHash().endsWith("?invite"))
+      replaceAddress("#workspace/members");
   }, [load]);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
