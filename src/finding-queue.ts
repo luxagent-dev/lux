@@ -1,3 +1,4 @@
+import { isPersonRemoved } from "./account-status.ts";
 import {
   identityKind,
   isPersonOwner,
@@ -30,7 +31,10 @@ import {
   INVITATION_ENDED,
   inviterAccountActive,
 } from "./invitation-access.ts";
-import { removeRecipientAddresses } from "./alert-recipients.ts";
+import {
+  removeAllRecipients,
+  removeRecipientAddresses,
+} from "./alert-recipients.ts";
 import type { Finding } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
@@ -924,24 +928,53 @@ export async function removeFindingTeamMember(
       addresses,
       store.owner,
     );
-    await store.query(
-      "DELETE FROM lux_finding_notifications WHERE owner=$1 AND recipient_user_id=$2",
-      [store.owner, userId],
-    );
-    await store.query(
-      `WITH unassigned AS (
-         UPDATE lux_records
-         SET data=jsonb_strip_nulls(data || '{"assigneeId":null}'::jsonb || jsonb_build_object('updatedAt',$3::text))
-         WHERE owner=$1 AND kind='finding' AND data->>'assigneeId'=$2
-         RETURNING id
-       )
-       INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
-       SELECT $1,gen_random_uuid(),id,$4,'assignee',to_jsonb($2::text),'null'::jsonb,'Team member removed from queue'
-       FROM unassigned`,
-      [store.owner, userId, new Date().toISOString(), actor],
-    );
+    await clearFormerMember(store, userId, actor);
   });
   return { removed: true };
+}
+
+// Takes back the notifications and assignments a former member still had.
+async function clearFormerMember(
+  store: PostgresStore,
+  userId: string,
+  actor: string,
+) {
+  await store.query(
+    "DELETE FROM lux_finding_notifications WHERE owner=$1 AND recipient_user_id=$2",
+    [store.owner, userId],
+  );
+  await store.query(
+    `WITH unassigned AS (
+       UPDATE lux_records
+       SET data=jsonb_strip_nulls(data || '{"assigneeId":null}'::jsonb || jsonb_build_object('updatedAt',$3::text))
+       WHERE owner=$1 AND kind='finding' AND data->>'assigneeId'=$2
+       RETURNING id
+     )
+     INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
+     SELECT $1,gen_random_uuid(),id,$4,'assignee',to_jsonb($2::text),'null'::jsonb,'Team member removed from queue'
+     FROM unassigned`,
+    [store.owner, userId, new Date().toISOString(), actor],
+  );
+}
+
+// Ends everyone's access to a queue whose owner was removed from a self-hosted
+// server. The findings stay.
+export async function closeFindingQueue(store: PostgresStore, actor: string) {
+  await store.transaction(async () => {
+    await lockWorkspace(store);
+    if (!(await isPersonRemoved(store))) return;
+    const members = await store.query(
+      "DELETE FROM lux_finding_team_members WHERE owner=$1 RETURNING user_id",
+      [store.owner],
+    );
+    await store.query(
+      "UPDATE lux_finding_team_invites SET cancelled_at=now() WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL",
+      [store.owner],
+    );
+    await removeAllRecipients(store);
+    for (const { user_id: userId } of members.rows)
+      await clearFormerMember(store, userId, actor);
+  });
 }
 
 // Takes a person out of every queue they joined.
