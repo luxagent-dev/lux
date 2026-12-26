@@ -11,6 +11,7 @@ import { dispatch } from "../src/dispatch.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
 import {
   createAccountFromInvitation,
+  endFormerCredentials,
   readSession,
   removePerson,
   signIn,
@@ -81,6 +82,8 @@ test(
     // Somebody with a session, a token, an agent connection, a chat connection
     // and open invitations.
     const person = async (name: string) => {
+      // Sign-in attempts are limited, and these cases make many.
+      await f.pool.query("DELETE FROM lux_request_rates");
       const email = `${name}@example.test`;
       const { value: cookie } = await createAccountFromInvitation(
         "workspaceInvite",
@@ -172,6 +175,32 @@ test(
         await f.pool.query(`DROP TRIGGER refuse_change ON ${table}`);
         await run();
         assert.deepEqual(await remains(bob), nothing, table);
+      }
+    });
+
+    await t.test("one unfinished step at a time", async () => {
+      // Leaves one thing for the regular job to find.
+      const finish = [
+        "UPDATE lux_customer_tokens SET revoked_at=now() WHERE owner=$1 AND $2<>''",
+        "UPDATE lux_agent_connections SET revoked_at=now() WHERE owner=$1 AND $2<>''",
+        "DELETE FROM lux_webhooks WHERE owner=$1 AND $2<>''",
+        "UPDATE lux_workspace_invitations SET revoked_at=now() WHERE email=$2 AND $1<>''",
+        "UPDATE lux_finding_team_invites SET cancelled_at=now() WHERE email=$2 AND $1<>''",
+      ];
+      for (const left of finish.keys()) {
+        const one = await person(`one-${left}`);
+        for (const [step, sql] of finish.entries())
+          if (step !== left) await f.pool.query(sql, [one.owner, one.email]);
+        await f.pool.query(
+          "UPDATE lux_local_people SET removed_at=now() WHERE id=$1",
+          [one.id],
+        );
+        assert.deepEqual(
+          await remains(one),
+          all.map((n, step) => (step === left ? n : 0)),
+        );
+        await endFormerCredentials();
+        assert.deepEqual(await remains(one), nothing, finish[left]);
       }
     });
 

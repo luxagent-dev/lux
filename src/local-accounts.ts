@@ -617,8 +617,8 @@ export async function removePerson(id: string) {
   z.uuid().parse(id);
   const owner = localOwner(id);
   const store = new PostgresStore(owner);
-  // Everything they sign in with needs an account that is not removed. This stays
-  // a step of its own, because the later ones can fail and be repeated.
+  // This ends their access, so it stays a step of its own. The later steps can
+  // fail and be repeated.
   const found = await store.query(
     `UPDATE lux_local_people SET removed_at=COALESCE(removed_at,now()),sign_in_revision=$2,password_hash=NULL
      WHERE id=$1 RETURNING email`,
