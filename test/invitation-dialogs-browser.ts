@@ -62,7 +62,13 @@ try {
         { email: "ash@example.test", role: "viewer" },
       ]);
       await button("Done").click();
-      await page.goto(new URL("/#findings", page.url()).href);
+      // Company membership uses Members. Queue invitations belong to the
+      // personal queue, so return to it before opening Queue settings.
+      const origin = new URL(page.url()).origin;
+      await context.clearCookies();
+      await page.goto("about:blank");
+      await page.goto(origin + "/#findings");
+      await page.locator('[data-inbox-ready="true"]').waitFor();
       await pickInFindingsMenu(page, "Queue settings");
       const field = page.getByLabel("Email address", { exact: true });
       const link = page.getByLabel("Invitation link", { exact: true });
