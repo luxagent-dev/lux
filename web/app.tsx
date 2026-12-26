@@ -3946,6 +3946,7 @@ function AgentsView({
       {state.bounded ? (
         <PagedHistory<AgentListItem>
           kind="agent"
+          placeholder={<PlaceholderRows label="Loading agents" />}
           compactControls
           refreshTarget={compact ? null : refreshSlot}
           resetOnRevision
@@ -4838,6 +4839,7 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
         {tabs}
         <PagedHistory<RunSummary>
           kind="run"
+          placeholder={<PlaceholderRows label="Loading runs" />}
           compactControls
           refreshTarget={props.refreshSlot}
           revision={props.state.revision}
