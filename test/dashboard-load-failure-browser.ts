@@ -65,6 +65,28 @@ try {
       await page.goto(origin);
       const retry = page.getByRole("button", { name: "Try again" });
       await retry.waitFor();
+      const spacing = await page.evaluate(() => {
+        const failure = document.querySelector(".load-failure")!;
+        const panel = failure.closest("main")!.getBoundingClientRect();
+        const banner = failure.firstElementChild!.getBoundingClientRect();
+        const text = failure.querySelector("p")!.getBoundingClientRect();
+        const button = failure.querySelector("button")!.getBoundingClientRect();
+        return {
+          left: banner.left - panel.left,
+          right: panel.right - banner.right,
+          button: button.left - panel.left,
+          above: text.top - banner.top,
+          below: banner.bottom - text.bottom,
+        };
+      });
+      const inset = width === 390 ? 16 : 36;
+      assert(Math.abs(spacing.left - inset) <= 0.5, name);
+      assert(Math.abs(spacing.right - inset) <= 0.5, name);
+      assert(Math.abs(spacing.button - inset) <= 0.5, name);
+      assert(
+        spacing.above > 0 && Math.abs(spacing.above - spacing.below) <= 0.5,
+        name,
+      );
       const personal = page.getByRole("button", {
         name: "Open personal workspace",
       });
@@ -76,11 +98,16 @@ try {
         await page.route("**/api/state", (route) =>
           route.fulfill({ status: 503, json: { error } }),
         );
-        await retry.click();
+        // Before hydration this button reloads the document. Only the
+        // dashboard handler requests the state we replaced above.
+        await retry
+          .and(page.locator("button:not([data-startup-reload])"))
+          .click();
         await page.getByText(error, { exact: true }).waitFor();
         assert.equal(await personal.count(), 0, name);
       }
       assert.deepEqual(errors, [], name);
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   assert.deepEqual(

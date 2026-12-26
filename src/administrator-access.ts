@@ -62,7 +62,8 @@ export async function verifiedAddress(actor: string) {
   }
 }
 
-// Cancels the open invitations sent to a person who was removed.
+// Cancels the open invitations sent to a person who was removed. Someone removed
+// from a self-hosted server can be invited again, so later invitations stay.
 export async function cancelInvitationsTo(
   store: PostgresStore,
   actor: string,
@@ -78,11 +79,16 @@ export async function cancelInvitationsTo(
       UNION SELECT email FROM lux_finding_team_invites WHERE accepted_user_id=$4
       UNION SELECT email FROM lux_local_people WHERE 'local:'||id=$1) saved
     WHERE address<>'')`;
+  // The first deletion time stays the same when the event is repeated.
+  const beforeDeletion =
+    "created_at < COALESCE((SELECT deleted_at FROM lux_openai_keys WHERE owner=$1),'infinity')";
+  const beforeRemoval =
+    "created_at<=COALESCE((SELECT removed_at FROM lux_local_people WHERE 'local:'||id=$1),'infinity')";
   const values = [actor, owner ?? null, addresses, memberId(actor)];
   const cancelled = await store.query(
     `${known} UPDATE lux_workspace_invitations SET revoked_at=now()
      WHERE lower(email) IN (SELECT email FROM known) AND ($2::text IS NULL OR owner=$2)
-       AND accepted_at IS NULL AND revoked_at IS NULL RETURNING id`,
+       AND accepted_at IS NULL AND revoked_at IS NULL AND ${beforeRemoval} AND ${beforeDeletion} RETURNING id`,
     values,
   );
   for (const { id } of cancelled.rows)
@@ -90,7 +96,7 @@ export async function cancelInvitationsTo(
   await store.query(
     `${known} UPDATE lux_finding_team_invites SET cancelled_at=now()
      WHERE lower(email) IN (SELECT email FROM known) AND ($2::text IS NULL OR owner=$2)
-       AND accepted_at IS NULL AND cancelled_at IS NULL`,
+       AND accepted_at IS NULL AND cancelled_at IS NULL AND ${beforeRemoval} AND ${beforeDeletion}`,
     values,
   );
 }

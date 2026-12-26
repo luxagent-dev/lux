@@ -21,6 +21,7 @@ import { chromium, type BrowserContextOptions } from "playwright";
 import { contentPages } from "../app/content-pages.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import { checkHomepageLayout } from "./homepage-layout.ts";
 import { checkAccountPage } from "./account-page-audit.ts";
 import { startProductionApp } from "./production-app.ts";
 
@@ -79,31 +80,7 @@ try {
       .getByRole("navigation", { name: "Primary" })
       .getByRole("link", { name: "Sign in", exact: true })
       .click({ trial: true });
-    assert.equal(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth > innerWidth,
-      ),
-      false,
-      "The page must not scroll sideways.",
-    );
-    // An unloaded font falls back in silence, so ask which files arrived.
-    const fonts = await page.evaluate(async () => {
-      await document.fonts.ready;
-      const root = document.querySelector(".landing")!;
-      const family = (element: Element) =>
-        getComputedStyle(element).fontFamily.split(",")[0]!;
-      const loaded = [...document.fonts]
-        .filter((font) => font.status === "loaded")
-        .map((font) => font.family);
-      return [root, root.querySelector("h1")!, root.querySelector(".nav-link")!]
-        .map(family)
-        .map((used) => [used, loaded.includes(used)] as const);
-    });
-    assert.equal(new Set(fonts.map(([used]) => used)).size, 3);
-    assert.ok(
-      fonts.every(([, loaded]) => loaded),
-      JSON.stringify(fonts),
-    );
+    await checkHomepageLayout(page);
     checks.push(`${name}: fits the screen and loads its three fonts`);
 
     if (name === "phone") {

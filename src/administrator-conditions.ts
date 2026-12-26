@@ -5,6 +5,10 @@
 export const removedPerson = (id: string) =>
   `EXISTS(SELECT 1 FROM lux_local_people p WHERE p.id::text=${id} AND p.removed_at IS NOT NULL)`;
 
+// The same for the owner of that person's own workspace.
+export const removedOwner = (owner: string) =>
+  `EXISTS(SELECT 1 FROM lux_local_people p WHERE 'local:'||p.id=${owner} AND p.removed_at IS NOT NULL)`;
+
 // SQL condition on member m.
 export const activeAdministrator = `m.role='admin' AND m.revoked_at IS NULL
   AND NOT ${removedPerson("split_part(m.actor,':',2)")}`;

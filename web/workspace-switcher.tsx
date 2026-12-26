@@ -89,7 +89,12 @@ export function WorkspaceMenu({
   changePassword?: () => void;
   signOut?: () => void;
 }) {
-  const { isMobile, open: expanded, toggleSidebar } = useSidebar();
+  const {
+    isMobile,
+    open: expanded,
+    toggleSidebar,
+    setOpenMobile,
+  } = useSidebar();
   const current = list?.workspaces.find((w) => w.owner === list.current);
   // The saved name exists only in the browser, so read it after hydration.
   const client = useClientReady();
@@ -139,7 +144,14 @@ export function WorkspaceMenu({
           ) : null}
         </Menu.Sub>
         {settings ? (
-          <Menu.Item onClick={settings.open}>{settings.label}</Menu.Item>
+          <Menu.Item
+            onClick={() => {
+              if (isMobile) setOpenMobile(false);
+              settings.open();
+            }}
+          >
+            {settings.label}
+          </Menu.Item>
         ) : null}
         {list || signOut ? <Menu.Separator /> : null}
         {list ? (
