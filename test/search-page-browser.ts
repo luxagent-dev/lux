@@ -484,6 +484,17 @@ try {
           .last()
           .evaluate((link) => link === document.activeElement),
       );
+      await page.goForward();
+      await page.getByRole("heading", { name: "Slow help page" }).waitFor();
+      await page.goBack();
+      await rows(page, 29);
+      assert.deepEqual(await loaded(), beforeOpen);
+      assert(
+        await findingLinks
+          .last()
+          .evaluate((link) => link === document.activeElement),
+      );
+
       // A failed second page on Back keeps the first one and its retry.
       await findingLinks.last().click();
       await page.getByRole("heading", { name: "Slow help page" }).waitFor();

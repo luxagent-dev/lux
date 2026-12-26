@@ -128,10 +128,7 @@ export function SearchPage({
   const settled = results?.href === href;
   const slow = useSlow(!!query && !settled);
 
-  useEffect(() => {
-    lastFinding = undefined;
-    field.current?.focus({ preventScroll: true });
-  }, []);
+  useEffect(() => field.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
     const read = () => {
       if (!onSearchPage()) return;
@@ -143,6 +140,9 @@ export function SearchPage({
     return () => window.removeEventListener("hashchange", read);
   }, []);
   useEffect(() => {
+    // Forward can reopen the finding without another click on its link.
+    // Keep its position until the search itself changes.
+    if (lastFinding?.href !== href) lastFinding = undefined;
     rememberSearch(href);
     // Keep the words in the fragment, including on a reload.
     const address = href === "#search" ? "/search" : "/search" + href;
