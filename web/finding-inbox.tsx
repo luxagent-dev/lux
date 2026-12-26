@@ -1363,7 +1363,7 @@ export function FindingInbox({
             Updating findings…
           </p>
         ) : null}
-        {!queue && !error ? <FindingRowsPlaceholder /> : null}
+        {!queue && !error && !locationError ? <FindingRowsPlaceholder /> : null}
         {workspaceOwner ? (
           <FindingList
             key={workspaceOwner}

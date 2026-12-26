@@ -97,6 +97,7 @@ import {
   type ReactNode,
   type ReactElement,
   type ReactPromise,
+  useSyncExternalStore,
   type MouseEvent,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
@@ -254,6 +255,7 @@ import {
   PlaceholderChip,
   PlaceholderRows,
   SlowNotice,
+  SLOW_AFTER_MS,
   handOver,
   keepServerPlaceholders,
   useHandover,
@@ -564,6 +566,7 @@ export function Dashboard({
   initialState?: State;
   initialError?: string;
 }) {
+  const client = useClientReady();
   const colorScheme = useColorScheme();
   const [state, setState] = useState<State | undefined>(initialState);
   const stateRef = useRef(state);
@@ -1562,7 +1565,7 @@ export function Dashboard({
 
   if (inviteToken && state)
     return (
-      <DeferredContent>
+      <DeferredContent placeholder={<OnboardingPlaceholder />}>
         <JoinWorkspace
           request={request}
           token={inviteToken}
@@ -1573,7 +1576,7 @@ export function Dashboard({
     );
   if (route.name === "new-workspace" && state?.hosted)
     return (
-      <DeferredContent>
+      <DeferredContent placeholder={<OnboardingPlaceholder />}>
         <CreateWorkspace request={request} step={route.step} />
       </DeferredContent>
     );
@@ -1593,7 +1596,9 @@ export function Dashboard({
           <div className="load-failure">
             <Banner title={notice.message} variant="error" />
             <Button
-              onClick={() => {
+              data-startup-reload={client ? undefined : ""}
+              onClick={(event) => {
+                event.preventDefault();
                 setNotice("");
                 void refresh();
               }}
@@ -1601,11 +1606,7 @@ export function Dashboard({
               Try again
             </Button>
             {notice.message.includes("SSO") ? accountAction : null}
-            {document.cookie.includes("lux_workspace=") ? (
-              <Button onClick={() => selectWorkspace("", true)}>
-                Open personal workspace
-              </Button>
-            ) : null}
+            <OpenPersonalWorkspace />
           </div>
         ) : (
           <WorkspaceBoot
@@ -2506,7 +2507,22 @@ function WorkspaceFrame({
           accountAction={accountAction}
         />
         {children}
-        {starting ? <StartingPage /> : null}
+        {starting ? (
+          <>
+            <StartingPage />
+            {/* The browser can still reveal this if the app never starts. */}
+            <div
+              className="slow-notice startup-notice"
+              role="status"
+              style={{ animationDelay: `${SLOW_AFTER_MS}ms` }}
+            >
+              <span>This is taking longer than usual.</span>
+              <a data-startup-reload="" href="">
+                Reload
+              </a>
+            </div>
+          </>
+        ) : null}
       </Sidebar.Provider>
     </HistoryProvider>
   );
@@ -2528,8 +2544,38 @@ function StartingPage() {
   );
 }
 
+function OnboardingPlaceholder() {
+  return (
+    <div className="onboarding">
+      <div className="onboarding-top" />
+      <main className="onboarding-body">
+        <Pending label="Loading">
+          <Placeholder width="64%" />
+          <Placeholder width="42%" />
+        </Pending>
+      </main>
+    </div>
+  );
+}
+
 function mainClassFor(route: Route) {
   return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${["findings", "search"].includes(route.name) ? " findings-inbox-page" : ""}`;
+}
+
+// Only the browser reads the cookie. This also renders on the server, when the
+// first load fails there.
+const noSubscription = () => () => {};
+function OpenPersonalWorkspace() {
+  const inCompany = useSyncExternalStore(
+    noSubscription,
+    () => document.cookie.includes("lux_workspace="),
+    () => false,
+  );
+  return inCompany ? (
+    <Button onClick={() => selectWorkspace("", true)}>
+      Open personal workspace
+    </Button>
+  ) : null;
 }
 
 /**
@@ -2642,7 +2688,15 @@ export function WorkspaceLoading() {
     [],
   );
   // Another page can open while this one still waits.
-  useLayoutEffect(() => handOver, [route.name]);
+  const shownRoute = useRef(route.name);
+  shownRoute.current = route.name;
+  useLayoutEffect(
+    () => () => {
+      // Not when the frame itself goes: its placeholders may never have shown.
+      if (shownRoute.current !== route.name) handOver();
+    },
+    [route.name],
+  );
   const slow = useSlow(true);
   return (
     <WorkspaceFrame
@@ -4326,6 +4380,15 @@ function AgentView({
           </div>
         </div>
         <div className="agent-primary-controls">
+          {!(agent.regression || agent.nativeRegression) ? (
+            <IconLabelButton
+              icon={<EditIcon />}
+              label="Edit"
+              tooltip="Edit agent settings"
+              aria-label="Edit agent settings"
+              onClick={() => openEditor({ type: "agent", id })}
+            />
+          ) : null}
           {state.hosted &&
           (state.billingKeys?.filter(
             (key) => key.provider === modelProvider(agent.model),
@@ -4447,15 +4510,6 @@ function AgentView({
           <section aria-labelledby="agent-settings-heading">
             <div className="agent-section-heading">
               <h2 id="agent-settings-heading">This agent</h2>
-              {!(agent.regression || agent.nativeRegression) ? (
-                <IconLabelButton
-                  icon={<EditIcon />}
-                  label="Edit"
-                  tooltip="Edit agent settings"
-                  aria-label="Edit agent settings"
-                  onClick={() => openEditor({ type: "agent", id })}
-                />
-              ) : null}
             </div>
             <SettingsList label="This agent">
               <SettingsRow label="Role" value={agent.role} />
