@@ -253,6 +253,18 @@ export function SearchPage({
     openFirst.current = false;
     links()[0]?.click();
   }, [settled]);
+  const focusRow = (link: HTMLElement) => {
+    link.focus({ preventScroll: true });
+    const row = link.closest("li");
+    if (!row) return;
+    row.scrollIntoView({ block: "nearest" });
+    const bar = page.current?.querySelector(".search-page-top");
+    if (
+      bar &&
+      row.getBoundingClientRect().top < bar.getBoundingClientRect().bottom
+    )
+      row.scrollIntoView({ block: "center" });
+  };
   const move = (event: KeyboardEvent) => {
     const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (!by || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -268,8 +280,8 @@ export function SearchPage({
       field.current?.focus();
       setByKey(true);
     } else {
-      rows[next]?.focus({ preventScroll: true });
-      rows[next]?.closest("li")?.scrollIntoView({ block: "nearest" });
+      const link = rows[next];
+      if (link) focusRow(link);
     }
   };
   const change = (next: Search) => {

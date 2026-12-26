@@ -422,6 +422,23 @@ try {
       await page.waitForFunction(
         () => document.querySelectorAll("[data-search-row]").length === 25,
       );
+      await field(page).focus();
+      for (let step = 0; step < 22; step++)
+        await page.keyboard.press("ArrowDown");
+      for (let step = 0; step < 15; step++) {
+        await page.keyboard.press("ArrowUp");
+        const focused = page.locator("[data-search-row]:focus");
+        assert(
+          await focused.evaluate((link) => {
+            const row = link.closest("li")!.getBoundingClientRect();
+            const bar = document
+              .querySelector(".search-page-top")!
+              .getBoundingClientRect();
+            return row.top >= bar.bottom - 1 && row.bottom <= innerHeight + 1;
+          }),
+          "The focused row stays below the search field",
+        );
+      }
       await page
         .getByRole("button", { name: "Show more", exact: true })
         .click();
