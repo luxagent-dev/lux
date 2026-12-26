@@ -5,6 +5,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { PostgresStore } from "../src/postgres.ts";
+import { markFindingRead } from "../src/finding-reading.ts";
 import {
   findingQueueActivity,
   listFindingQueue,
@@ -98,6 +99,18 @@ test(
     assert.equal(queue.total, 1);
     assert.equal(queue.items[0]?.id, root.id);
     assert.equal(queue.items[0]?.observationCount, 2);
+    // Opening a finding marks it read and leaves the list in its order.
+    const later = await store.insert("finding", {
+      ...root,
+      title: "The cart page fails",
+      fingerprint: randomUUID(),
+    });
+    const order = async () =>
+      (await listFindingQueue(store, {}, "reader")).items.map(({ id }) => id);
+    assert.deepEqual(await order(), [later.id, root.id]);
+    await markFindingRead(store, root.id, "reader");
+    assert.deepEqual(await order(), [later.id, root.id]);
+    await store.update("finding", later.id, { status: "duplicate" });
     const emptyPage = await listFindingQueue(store, { page: 2, pageSize: 1 });
     assert.equal(emptyPage.total, 1);
     assert.equal(emptyPage.items.length, 0);

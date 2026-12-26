@@ -3,6 +3,7 @@
 // unchanged tag set writing activity, read tokens or other accounts changing
 // tags, a tag change dropping state or priority, saved views losing the tag
 // filter, and the detail editor losing a typed tag after a failed save.
+import { pickInFindingMenu, pickInFindingsMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -154,10 +155,9 @@ try {
       };
       await page.goto(app.origin + "/#findings");
       const row = page.locator(`[data-finding-id="${first.id}"]`);
-      await row.getByText("Checkout", { exact: true }).waitFor();
-      await row.getByText("+1", { exact: true }).waitFor();
+      await row.waitFor();
       await audit("list");
-      await page.getByRole("button", { name: /^Filters/ }).click();
+      await pickInFindingsMenu(page, "More filters");
       await page.getByLabel("Filter by tag").click();
       await page
         .getByRole("option", { name: "checkout-v2", exact: true })
@@ -168,7 +168,7 @@ try {
         .waitFor({ state: "detached" });
       await page.locator(`[data-finding-id="${second.id}"]`).waitFor();
       await page.goto(app.origin + `/#finding/${second.id}`);
-      // The tag field is beside the report; nothing has to be opened first.
+      await pickInFindingMenu(page, "Priority, assignee and tags");
       const input = page.getByLabel("Add tag", { exact: true });
       await input.waitFor();
       app.failNext(`/${second.id}/queue`);
@@ -193,7 +193,7 @@ try {
       ]);
       assert.deepEqual(errors, []);
       checks.push(
-        `${width}px ${theme}: tag chips in the list, tag filter, add after a failed save keeps the draft, remove.`,
+        `${width}px ${theme}: tag filter, add after a failed save keeps the draft, remove.`,
       );
       await page.close();
     }

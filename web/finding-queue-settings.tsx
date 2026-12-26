@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Input } from "./arc/field.tsx";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Select } from "./arc/select.tsx";
 import { DialogFrame } from "./ui.tsx";
 import type { FindingWorkspace, RequestFn } from "./model.ts";
 
@@ -27,11 +27,14 @@ type Team = {
 export function FindingQueueSettingsDialog({
   workspace,
   request,
+  readOnly,
   close,
   saved,
 }: {
   workspace: FindingWorkspace;
   request: RequestFn;
+  /** The person's role may read findings but not change them or their team. */
+  readOnly: boolean;
   close: () => void;
   saved: () => void;
 }) {
@@ -45,7 +48,8 @@ export function FindingQueueSettingsDialog({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const owner = workspace.owner;
-  const isAdmin = workspace.role === "admin" || workspace.role === "owner";
+  const isAdmin =
+    !readOnly && (workspace.role === "admin" || workspace.role === "owner");
   const query = `?workspaceOwner=${encodeURIComponent(owner)}`;
   const refresh = async () => {
     const [nextTeam, nextWorkflow] = await Promise.all([
@@ -122,7 +126,11 @@ export function FindingQueueSettingsDialog({
       <DialogFrame
         id="finding-queue-settings"
         title={workspace.current ? "Finding queue settings" : workspace.name}
-        description="Manage team access and queue states. Queue changes keep a history."
+        description={
+          isAdmin
+            ? "Manage team access and queue states. Queue changes keep a history."
+            : "Who can open this queue, and the states a finding can have."
+        }
         onClose={close}
         wide
         footer={
@@ -161,7 +169,7 @@ export function FindingQueueSettingsDialog({
                 <span className="sub">{member.role}</span>
                 {isAdmin && member.role !== "owner" ? (
                   <Button
-                    variant="secondary-destructive"
+                    variant="danger"
                     disabled={busy}
                     onClick={() =>
                       void perform(() =>
@@ -186,7 +194,7 @@ export function FindingQueueSettingsDialog({
                 </span>
                 {isAdmin ? (
                   <Button
-                    variant="secondary-destructive"
+                    variant="danger"
                     disabled={busy}
                     onClick={() =>
                       void perform(() =>
@@ -221,16 +229,20 @@ export function FindingQueueSettingsDialog({
                   items={{ member: "Member", admin: "Admin" }}
                   onValueChange={(value) => setRole(String(value))}
                 />
-                <Button type="submit" disabled={busy || !email}>
+                <Button
+                  variant="primary"
+                  type="submit"
+                  disabled={busy || !email}
+                >
                   Create invitation
                 </Button>
               </form>
             ) : (
               <p>An admin manages team access and queue states.</p>
             )}
-            {!workspace.current ? (
+            {!workspace.current && !readOnly ? (
               <Button
-                variant="secondary-destructive"
+                variant="danger"
                 disabled={busy}
                 onClick={() =>
                   void perform(() =>
@@ -297,7 +309,7 @@ export function FindingQueueSettingsDialog({
                 />
                 {isAdmin ? (
                   <Button
-                    variant="secondary-destructive"
+                    variant="danger"
                     disabled={busy || states.length <= 2}
                     onClick={() =>
                       setStates(
@@ -330,6 +342,7 @@ export function FindingQueueSettingsDialog({
             ) : null}
             {isAdmin ? (
               <Button
+                variant="primary"
                 className="queue-save-workflow"
                 disabled={busy}
                 onClick={saveWorkflow}
