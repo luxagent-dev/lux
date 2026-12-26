@@ -71,9 +71,8 @@ try {
     );
     const page = await browser.newPage({ reducedMotion: "reduce" });
     await page.goto(app.origin + "/sign-up?redirect_url=" + destination);
-    await page
-      .getByLabel("Password", { exact: true })
-      .fill(randomBytes(18).toString("hex"));
+    const password = randomBytes(18).toString("hex");
+    await page.getByLabel("Password", { exact: true }).fill(password);
     const preview = "**/api/workspace/invitations/preview";
     await page.route(preview, (route) =>
       route.fulfill({ status: 503, json: { error: email } }),
@@ -153,6 +152,25 @@ try {
       assert.equal(await retry.count(), 0);
       assert(await centered());
     }
+    // Expire the session after the dashboard loads but before the preview.
+    await page.route(preview, async (route) => {
+      await page.context().clearCookies();
+      await route.fulfill({
+        status: 401,
+        json: { error: "Sign in to continue." },
+      });
+    });
+    await page.goto(app.origin + "/?workspaceInvite=" + invitation);
+    await page.getByText("Your session ended").waitFor();
+    assert.equal(
+      new URL(page.url()).searchParams.get("redirect_url"),
+      decodeURIComponent(destination),
+    );
+    await page.unroute(preview);
+    await page.getByLabel("Email", { exact: true }).fill("new@example.test");
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await join.waitFor();
     await page.close();
   } finally {
     await browser.close();
