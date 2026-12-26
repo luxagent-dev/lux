@@ -5820,6 +5820,10 @@ ol.reproduction-steps li {
 #confirm-dialog {
   overflow-wrap: anywhere;
 }
+/* The place for a message takes no room while it is empty. */
+.admin-people > [role="alert"]:empty {
+  position: absolute;
+}
 .admin-people .admin-heading {
   margin-bottom: 0;
 }

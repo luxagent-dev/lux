@@ -8,6 +8,8 @@ import { Table } from "@cloudflare/kumo/components/table";
 import {
   createResetLink,
   removePersonFromServer,
+  type ResetLinkResult,
+  serverPeople,
 } from "../app/local-session.ts";
 import { ConfirmDialog, type Confirmation } from "./dialogs.tsx";
 import { LocalDate } from "./ui.tsx";
@@ -23,6 +25,8 @@ export interface ServerPerson {
   // How the person can sign in now.
   signIn: { password: boolean; sso: boolean };
 }
+
+const TRY_AGAIN = "That didn't work. Try again in a minute.";
 
 // The server's identity provider, when it has single sign-on.
 export interface ServerSso {
@@ -72,7 +76,9 @@ export default function AdminPeople({
   const makeResetLink = async (person: ServerPerson) => {
     setBusy(person.id);
     setError(undefined);
-    const result = await createResetLink(person.id);
+    const result = await createResetLink(person.id).catch(
+      (): ResetLinkResult => ({ error: TRY_AGAIN }),
+    );
     setBusy(undefined);
     if (result.error || !result.url) return setError(result.error);
     setReset({ email: person.email, url: result.url });
@@ -89,11 +95,24 @@ export default function AdminPeople({
         if (!confirmed) return;
         setBusy(person.id);
         setError(undefined);
-        const result = await removePersonFromServer(person.id);
-        setBusy(undefined);
-        if (result.error) setError(result.error);
-        if (!result.done) return;
-        setList((current) => current.filter((item) => item.id !== person.id));
+        const result = await removePersonFromServer(person.id).catch(
+          () => undefined,
+        );
+        if (!result) {
+          // The answer was lost, so the list shows whether they are still here.
+          const { people: current } = await serverPeople().catch(
+            (): { people?: ServerPerson[] } => ({}),
+          );
+          setBusy(undefined);
+          if (current) setList(current);
+          if (!current || current.some((item) => item.id === person.id))
+            return setError(TRY_AGAIN);
+        } else {
+          setBusy(undefined);
+          if (result.error) setError(result.error);
+          if (!result.done) return;
+          setList((current) => current.filter((item) => item.id !== person.id));
+        }
         if (reset?.email === person.email) setReset(undefined);
       },
     });
@@ -106,7 +125,10 @@ export default function AdminPeople({
       <p className="admin-people-intro">
         To add someone, invite them from a company workspace's members settings.
       </p>
-      {error ? <Banner variant="error" title={error} /> : null}
+      {/* Always on the page, so a screen reader announces a new message. */}
+      <div role="alert">
+        {error ? <Banner variant="error" title={error} /> : null}
+      </div>
       {reset ? (
         <div className="admin-people-reset">
           <Input
