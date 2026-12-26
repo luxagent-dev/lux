@@ -20,6 +20,7 @@ import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
+import { evenShapes, evenText, spaceBetween } from "./window-text.ts";
 
 const output = "test-results/credit-start";
 await rm(output, { recursive: true, force: true });
@@ -193,48 +194,6 @@ async function openingFocus(page: Page) {
     await opened(keyboard);
     await close();
   }
-}
-
-// The window's padding is the only space above and below what it shows, help
-// has one size, and field labels one weight.
-async function evenText(page: Page, id: string) {
-  const { above, below, help, labels, notices } = await page.evaluate((id) => {
-    const body = document.querySelector(`#${id} .dialog-body`)!;
-    const shown = [...body.children].filter(
-      (item) => item.getBoundingClientRect().height > 0,
-    );
-    const inside = body.getBoundingClientRect();
-    const style = getComputedStyle(body);
-    const styles = (selector: string) =>
-      [...body.querySelectorAll(selector)].map((item) =>
-        getComputedStyle(item),
-      );
-    return {
-      above:
-        shown[0]!.getBoundingClientRect().top -
-        inside.top +
-        body.scrollTop -
-        parseFloat(style.paddingTop),
-      below:
-        inside.top +
-        body.scrollHeight -
-        body.scrollTop -
-        shown.at(-1)!.getBoundingClientRect().bottom -
-        parseFloat(style.paddingBottom),
-      help: styles(".hint, .leading-snug.text-kumo-subtle").map(
-        (text) => `${text.fontSize} ${text.color}`,
-      ),
-      labels: styles("label").map((label) => label.fontWeight),
-      notices: styles("p.leading-snug").map((text) => text.marginBottom),
-    };
-  }, id);
-  assert.ok(Math.abs(above) < 1, `${id}: ${above}px more above`);
-  assert.ok(Math.abs(below) < 1, `${id}: ${below}px more below`);
-  assert.ok(help.length > 0 && labels.length > 0);
-  assert.equal(new Set(help).size, 1, `${id}: ${help.join(", ")}`);
-  assert.ok(help[0]!.startsWith("12px "), help[0]);
-  assert.deepEqual([...new Set(labels)], ["500"], id);
-  assert.ok(notices.every((margin) => margin === "0px"));
 }
 
 try {
@@ -417,6 +376,16 @@ try {
     );
     await closeButton(page, "billing-dialog", width);
     await evenText(page, "billing-dialog");
+    // The notice, then 12px, then the balance.
+    assert.equal(
+      await spaceBetween(
+        page,
+        "#billing-dialog .dialog-body > :first-child",
+        "#credit-balance",
+      ),
+      12,
+    );
+    await evenShapes(page);
     await audit(page, "paid", width, theme);
     await billing.getByRole("button", { name: "Close" }).first().click();
 
