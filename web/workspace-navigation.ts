@@ -82,7 +82,7 @@ export function useWorkspaceNavigation(
     const restore = () => {
       if (pending.current?.key !== key(route)) return true;
       if (
-        route.name === "findings" &&
+        ["findings", "search"].includes(route.name) &&
         !document.querySelector("[data-inbox-ready]")
       )
         return false;
