@@ -49,6 +49,20 @@ try {
         viewport: { width, height: 844 },
       });
       await context.addInitScript(() => {
+        // A ready Clerk client may still be fetching the form. Let the test
+        // inspect the waiting card before the first element arrives.
+        function mount(node: HTMLElement, label: string) {
+          window.addEventListener(
+            "draw-form",
+            () => {
+              const form = document.createElement("form");
+              form.textContent = label;
+              node.append(form);
+            },
+            { once: true },
+          );
+          node.dataset.waitingForForm = "";
+        }
         const client = {
           signIn: {},
           signUp: {},
@@ -81,10 +95,10 @@ try {
             },
             off() {},
             mountSignIn(node: HTMLElement) {
-              node.textContent = "Sign in form";
+              mount(node, "Sign in form");
             },
             mountSignUp(node: HTMLElement) {
-              node.textContent = "Sign up form";
+              mount(node, "Sign up form");
             },
             unmountSignIn() {},
             unmountSignUp() {},
@@ -107,6 +121,15 @@ try {
       const session = await context.newCDPSession(page);
       await session.send("Emulation.setCPUThrottlingRate", { rate: 12 });
       await page.goto(origin + path);
+      await page
+        .locator("[data-waiting-for-form]")
+        .waitFor({ state: "attached" });
+      const waiting = page.getByRole("status", {
+        name: "Loading " + path.slice(1),
+      });
+      assert.equal(await waiting.count(), 1, path);
+      assert(await waiting.isVisible(), path);
+      await page.evaluate(() => window.dispatchEvent(new Event("draw-form")));
       await page.getByText(form, { exact: true }).waitFor();
       await page.locator(".pending").waitFor({ state: "detached" });
       assert.deepEqual(errors, [], `${path} at ${width}: ${errors.join("\n")}`);
