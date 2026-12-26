@@ -119,6 +119,8 @@ async function seed(workspace: string | undefined, only: string) {
       surface: `https://shop.example.test/slow/${index + 1}`,
       queueState: index === 27 ? "fixed" : undefined,
     });
+  if (!workspace)
+    for (let i = 0; i < 51; i++) await finding(`Invoice page ${i + 1}`, {});
   // The last of the slow pages in every order, and the only one like it.
   await finding("Slow help page", {
     projectId: help.id,
@@ -271,6 +273,41 @@ try {
       assert.equal(response.status, 200);
       assert.deepEqual(response.data.items, []);
     }
+  }
+  // A failed Show more retries just the missing third page.
+  {
+    const { context, page } = await app.page(owner, "", 1440, "dark");
+    const pages: number[] = [];
+    let fail = true;
+    await page.route("**/api/findings/search", (route) => {
+      const body = route.request().postDataJSON();
+      if (body.search === "invoice") {
+        pages.push(body.page);
+        if (body.page === 3 && fail)
+          return route.fulfill({
+            status: 503,
+            json: { error: "Temporarily unavailable." },
+          });
+      }
+      return route.fallback();
+    });
+    await page.goto(
+      new URL("/search#search?q=invoice&type=finding", page.url()).href,
+    );
+    await rows(page, 25);
+    const more = page.getByRole("button", { name: "Show more" });
+    await more.click();
+    await rows(page, 50);
+    await more.click();
+    const retry = page.getByRole("button", { name: "Try again" });
+    await retry.waitFor();
+    assert.equal(await page.locator("[data-search-row]").count(), 50);
+    fail = false;
+    await retry.click();
+    await retry.waitFor({ state: "detached" });
+    assert.deepEqual(pages, [1, 2, 3, 3]);
+    await rows(page, 51);
+    await context.close();
   }
   // A second tab changes the shared workspace cookie or signs in as someone
   // else. Returning must replace both the rows and the filter choices.

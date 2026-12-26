@@ -578,7 +578,11 @@ export function SearchPage({
                   </p>
                   <Button
                     size="sm"
-                    onClick={() => setAttempt((value) => value + 1)}
+                    disabled={adding}
+                    onClick={() => {
+                      if (found.next) void addMore(kind);
+                      else setAttempt((value) => value + 1);
+                    }}
                   >
                     Try again
                   </Button>
