@@ -7,6 +7,7 @@ import { digest } from "../src/secrets.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 
 const app = await createHostedHTTPFixture({
+  LUX_RUNTIME: "local",
   LUX_IDENTITY: "local",
   LUX_OWNER_EMAIL: "owner@example.test",
   LUX_OWNER_PASSWORD: randomBytes(24).toString("hex"),
@@ -74,15 +75,14 @@ try {
       .getByLabel("Password", { exact: true })
       .fill(randomBytes(18).toString("hex"));
     const preview = "**/api/workspace/invitations/preview";
-    await page.route(
-      preview,
-      (route) => route.fulfill({ status: 503, json: { error: email } }),
-      { times: 1 },
+    await page.route(preview, (route) =>
+      route.fulfill({ status: 503, json: { error: email } }),
     );
     await page.getByRole("button", { name: "Create account" }).click();
     const retry = page.getByRole("button", { name: "Try again" });
     await retry.waitFor();
     assert(!(await page.locator("main").innerText()).includes(email));
+    await page.unroute(preview);
     const title = page.locator("main h1");
     const left = await title.evaluate((el) => el.getBoundingClientRect().left);
     // An unexpected reply must not put server data on the error screen.
