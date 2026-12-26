@@ -370,14 +370,12 @@ export function FindingInbox({
           saveListPage({ page: listPage.current });
           listAddress.current = hash;
           const entry = listPage.current + hash;
+          shownEntry.current = entry;
           // As this page last showed it: here before, or before a reload.
           hash =
             listShownAt(entry) ?? (saved?.entry === entry ? saved.hash : hash);
           // Already on screen.
-          if (event && hash && hash === shownHash.current) {
-            shownEntry.current = entry;
-            return;
-          }
+          if (event && hash && hash === shownHash.current) return;
         } else if (event) {
           if (!isFindingAddress(event.oldURL))
             saveListPage({ page: listPage.current });
