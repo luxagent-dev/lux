@@ -51,7 +51,7 @@ async function seed(workspace: string | undefined, only: string) {
       [workspace || `clerk:${owner}`, kind, record.id, JSON.stringify(record)],
     );
   const project = await call("/projects", {
-    name: `Checkout shop ${only}`,
+    name: workspace ? "Checkout B" : "Checkout A",
     origin: "https://shop.example.test",
   });
   const agent = await call("/agents", {
@@ -270,7 +270,7 @@ try {
     };
     await projects();
     const oldName = page.getByRole("menuitemradio", {
-      name: "Checkout shop personal",
+      name: personal.project.name,
     });
     await oldName.waitFor();
     await page.keyboard.press("Escape");
@@ -326,7 +326,7 @@ try {
       .waitFor();
     if (change === "workspace")
       await page
-        .getByRole("menuitemradio", { name: "Checkout shop company" })
+        .getByRole("menuitemradio", { name: shared.project.name })
         .waitFor();
     assert.equal(await oldName.count(), 0, change);
     signedInAs = undefined;
