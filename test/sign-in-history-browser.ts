@@ -233,10 +233,26 @@ try {
             await refresh();
             await read.started;
           }
+          if (timing === "during") {
+            // A failed sign-out must release the guard for a second attempt.
+            await page.route(
+              "**/hold-logout",
+              (route) => route.fulfill({ status: 503 }),
+              { times: 1 },
+            );
+            await logout();
+            await page
+              .getByRole("dialog", { name: "Could not log out" })
+              .waitFor();
+          }
           const held =
             timing === "expired" ? null : await hold("**/hold-logout");
           if (held) {
-            await logout();
+            if (timing === "during")
+              await page
+                .getByRole("button", { name: "Try again", exact: true })
+                .click();
+            else await logout();
             await held.started;
           }
           await context.clearCookies();
