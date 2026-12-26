@@ -218,14 +218,20 @@ try {
                   behavior: "instant",
                 }),
               );
-              await page.waitForFunction((selector) => {
+              await page.waitForFunction(async (selector) => {
                 const el = document.querySelector(selector)!;
                 const rect = el.getBoundingClientRect();
-                return el.contains(
-                  document.elementFromPoint(
-                    rect.left + Math.min(40, rect.width / 2),
-                    rect.top + Math.min(10, rect.height / 2),
-                  ),
+                await new Promise(requestAnimationFrame);
+                const next = el.getBoundingClientRect();
+                return (
+                  rect.y === next.y &&
+                  rect.x === next.x &&
+                  el.contains(
+                    document.elementFromPoint(
+                      rect.left + Math.min(40, rect.width / 2),
+                      rect.top + Math.min(10, rect.height / 2),
+                    ),
+                  )
                 );
               }, finding.selector);
               const [sample] = await reviewUnmeasuredContrast(page, [finding]);

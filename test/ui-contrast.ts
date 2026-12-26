@@ -94,6 +94,20 @@ export async function reviewUnmeasuredContrast(
             normal = false;
         }
         return {
+          debug: {
+            top: top?.outerHTML.slice(0, 220),
+            rect: rect.toJSON(),
+            list: el
+              .closest("[role=listbox]")
+              ?.getBoundingClientRect()
+              .toJSON(),
+            scroll: el.closest("[role=listbox]")?.scrollTop,
+            focus: document.activeElement?.textContent?.slice(0, 40),
+            innerHeight,
+            innerWidth,
+            scrollY,
+            scrollX,
+          },
           foreground: style.color,
           background,
           opaque,
