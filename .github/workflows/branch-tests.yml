@@ -1,0 +1,175 @@
+name: Branch browser tests
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full commit SHA on GitHub
+        type: string
+        required: true
+      files:
+        description: Space-separated test paths or all browser and hosted tests
+        type: string
+        default: all
+        required: true
+      repeat:
+        description: Number of runs for each test
+        type: string
+        default: "1"
+        required: true
+permissions:
+  contents: read
+env:
+  SOURCE: ${{ inputs.commit }}
+  FILES: ${{ inputs.files }}
+  REPEAT: ${{ inputs.repeat }}
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      lanes: ${{ steps.select.outputs.lanes }}
+    steps:
+      - name: Check the commit, test paths and active runs
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          env = os.environ
+          sha, files, repeat = env["SOURCE"], env["FILES"], env["REPEAT"]
+          if not re.fullmatch("[a-f0-9]{40}", sha):
+              raise SystemExit("Use a full lowercase commit SHA.")
+          if not re.fullmatch("[1-9][0-9]*", repeat) or int(repeat) > 2**53 - 1:
+              raise SystemExit("Supply a positive repeat count.")
+          def api(path, query):
+              url = "repos/" + env["GITHUB_REPOSITORY"] + "/" + path
+              return subprocess.check_output(["gh", "api", "--paginate", url, "--jq", query], text=True).splitlines()
+          if api("git/commits/" + sha, ".sha") != [sha]:
+              raise SystemExit("Unknown commit.")
+          lanes = ["browser", "hosted-1", "hosted-2"]
+          if files != "all":
+              known = set(api("git/trees/" + sha + "?recursive=1", '.tree[] | select(.type=="blob") | .path'))
+              if not files.split() or any(not re.fullmatch(r"test/[\w-]+(?:\.test)?\.ts", f, re.ASCII) or f not in known for f in files.split()):
+                  raise SystemExit("Use test paths in the selected commit.")
+              lanes = ["selected"]
+          active = set()
+          for status in ["queued", "in_progress", "requested", "pending", "waiting"]:
+              for row in api("actions/runs?per_page=100&status=" + status, ".workflow_runs[] | [.id,.name,.head_branch] | @json"):
+                  run, name, branch = json.loads(row)
+                  if name == "Queue integration":
+                      raise SystemExit("Queue integration is active. Releases go first.")
+                  if str(run) != env["GITHUB_RUN_ID"] and (name == "Branch browser tests" or (branch or "").startswith("ci/tests-")):
+                      active.add(run)
+          if len(active) >= 2:
+              raise SystemExit("Two branch test runs are already active.")
+          with open(env["GITHUB_OUTPUT"], "a") as output:
+              print("lanes=" + json.dumps(lanes), file=output)
+          PY
+  tests:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        lane: ${{ fromJSON(needs.plan.outputs.lanes) }}
+    services:
+      db:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: fixture, POSTGRES_DB: lux_test_branch }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 20
+    env:
+      LANE: ${{ matrix.lane }}
+      LUX_TEST_DATABASE_URL: postgres://postgres:fixture@127.0.0.1:5432/lux_test_branch
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$SOURCE"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+          no-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - run: bun install --frozen-lockfile
+      - run: bash scripts/ci-browser-tools.sh browser
+      - run: node node_modules/playwright/cli.js install-deps chromium
+      - run: DATABASE_URL="$LUX_TEST_DATABASE_URL" node scripts/migrate.ts
+      - run: bun run build
+      - run: bun scripts/build-web.mjs
+      - name: Record the production build for browser fixtures
+        run: |
+          node --input-type=module <<'JS'
+          import { saveProductionBuild } from "./scripts/ci-production-build.mjs";
+          await saveProductionBuild({
+            clerkPublishableKey: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+            browserAssets: true,
+          });
+          JS
+      - name: Run selected tests
+        env:
+          LUX_CI_PRODUCTION_BUILD: "true"
+          CANDIDATE: ${{ env.SOURCE }}
+        run: |
+          node --input-type=module <<'JS'
+          import { spawnSync } from "node:child_process";
+          import { existsSync } from "node:fs";
+          import { testInventory } from "./scripts/ci-plan.mjs";
+          const { FILES, REPEAT, LANE } = process.env;
+          const inventory = testInventory();
+          const browser = [...new Set([...inventory.browser, ...inventory.ui])];
+          const all = FILES === "all";
+          const files = all
+            ? LANE === "browser"
+              ? browser
+              : inventory.hosted
+            : FILES.trim().split(/\s+/);
+          if (
+            !files.length ||
+            !/^[1-9][0-9]*$/.test(REPEAT) ||
+            !Number.isSafeInteger(Number(REPEAT))
+          )
+            throw Error("Invalid test selection");
+          const groups = new Map();
+          for (const path of files) {
+            if (!/^test\/[\w-]+(?:\.test)?\.ts$/.test(path) || !existsSync(path))
+              throw Error("Invalid test file: " + path);
+            const kind = browser.includes(path)
+              ? "browser"
+              : path.endsWith(".test.ts")
+                ? "unit"
+                : "hosted";
+            if (!groups.has(kind)) groups.set(kind, []);
+            groups.get(kind).push(path);
+          }
+          const run = (args, env) => {
+            const result = spawnSync(process.execPath, args, { env, stdio: "inherit" });
+            if (result.error) throw result.error;
+            if (result.status !== 0) process.exitCode = 1;
+          };
+          for (let n = 1; n <= Number(REPEAT); n++) {
+            if (all && LANE === "browser") {
+              run(["test/traces-browser.ts"], process.env);
+              run(["test/review-browser.ts", "--cli-only"], process.env);
+            }
+            for (const [kind, paths] of groups) {
+              console.log("Run", n, "of", REPEAT, kind, paths);
+              const env = { ...process.env };
+              if (all) env.LUX_CI_CASES = "true";
+              if (all && kind === "hosted") {
+                env.LUX_TEST_SHARDS = "2";
+                env.LUX_TEST_SHARD = LANE === "hosted-1" ? "1" : "2";
+              }
+              run(["scripts/test-suite.mjs", kind, "--concurrency=4", ...paths], env);
+            }
+          }
+          JS
