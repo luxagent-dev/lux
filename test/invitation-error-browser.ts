@@ -46,10 +46,11 @@ try {
         field.evaluate((el) => el.getBoundingClientRect().top + scrollY);
       const before = await top();
       await page.getByRole("button", { name: "Create account" }).click();
-      const alert = page.getByRole("alert");
+      const alert = page
+        .getByRole("alert")
+        .filter({ hasText: "This email has an account" });
       await alert.waitFor();
       const message = await alert.innerText();
-      assert.match(message, /This email has an account/);
       assert(!message.includes(email));
       assert.equal(await top(), before, `The form moved at ${width}px`);
       assert.equal(
