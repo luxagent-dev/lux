@@ -238,6 +238,24 @@ try {
         await page
           .getByLabel("Email 1", { exact: true })
           .fill(`sent-${width}-${run}@example.test`);
+        // Removing a row by keyboard goes on to the button that adds one. A
+        // second Enter must not close the window or lose the addresses.
+        await page.getByRole("button", { name: "Add another" }).click();
+        await page.getByRole("button", { name: "Remove email 2" }).focus();
+        await page.keyboard.press("Enter");
+        const rows = page.locator("#invite-dialog .invite-row");
+        assert.equal(await rows.count(), 1);
+        assert.equal(
+          await page.evaluate(() => document.activeElement?.textContent),
+          "Add another",
+        );
+        await page.keyboard.press("Enter");
+        assert.equal(await rows.count(), 2);
+        assert.equal(
+          await page.getByLabel("Email 1", { exact: true }).inputValue(),
+          `sent-${width}-${run}@example.test`,
+        );
+        await page.getByRole("button", { name: "Remove email 2" }).click();
         await page.getByRole("button", { name: "Add another" }).click();
         await page.getByLabel("Email 2", { exact: true }).fill(refuse);
         await page.getByRole("button", { name: "Send 2 invitations" }).click();

@@ -5,6 +5,7 @@ import { Popover } from "@cloudflare/kumo/components/popover";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Input } from "@cloudflare/kumo/components/input";
 import {
+  CloseButton,
   ControlTooltip,
   TruncatedText,
   DialogFrame,
@@ -34,7 +35,6 @@ import {
   InfoIcon as Info,
   CopyIcon as Copy,
   HistoryIcon as History,
-  CloseIcon as Close,
   DownloadIcon as Download,
   SettingsIcon as Gear,
 } from "./icons.tsx";
@@ -263,15 +263,9 @@ export function Reviews({
                   <ControlTooltip label="Close repository menu">
                     <Popover.Close
                       render={
-                        <Button
-                          variant="ghost"
-                          shape="square"
-                          aria-label="Close repository menu"
-                        />
+                        <CloseButton aria-label="Close repository menu" />
                       }
-                    >
-                      <Close aria-hidden="true" />
-                    </Popover.Close>
+                    />
                   </ControlTooltip>
                 </div>
                 {connection.installations.length > 1 && (
@@ -1009,10 +1003,15 @@ function ReviewSession({
             >
               <div className="sheet-heading">
                 <h3>Pull request details</h3>
-                {icon("Close Pull request details", <Close />, () => {
-                  setDetailsOpen(false);
-                  moreTrigger.current?.focus();
-                })}
+                <ControlTooltip label="Close Pull request details">
+                  <CloseButton
+                    aria-label="Close Pull request details"
+                    onClick={() => {
+                      setDetailsOpen(false);
+                      moreTrigger.current?.focus();
+                    }}
+                  />
+                </ControlTooltip>
               </div>
               <div className="review-details">
                 <ReviewMarkdown>
@@ -1092,10 +1091,15 @@ function ReviewSession({
                   {Math.max(0, index + 1)} of {bugs.length}
                 </p>
               </div>
-              {icon("Close queue", <Close />, () => {
-                setQueueOpen(false);
-                trigger.current?.focus();
-              })}
+              <ControlTooltip label="Close queue" portal>
+                <CloseButton
+                  aria-label="Close queue"
+                  onClick={() => {
+                    setQueueOpen(false);
+                    trigger.current?.focus();
+                  }}
+                />
+              </ControlTooltip>
             </div>
             {queue}
           </aside>
