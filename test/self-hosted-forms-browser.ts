@@ -169,19 +169,6 @@ try {
     "Sign in",
   );
   await returning.page.waitForURL(password);
-  await returning.context.clearCookies();
-  await returning.page.getByLabel("Current password").fill(second);
-  await returning.page.getByLabel("New password").fill(third);
-  await returning.page.getByRole("button", { name: "Change password" }).click();
-  await returning.page.waitForURL(signIn);
-  await submit(
-    returning.page,
-    signIn,
-    { Email: email, Password: second },
-    "Sign in",
-  );
-  await returning.page.waitForURL(password);
-  checks.push("An expired session returns to Change password after sign-in");
   await returning.context.close();
   checks.push(
     "They sign in, after one mistake, and reach the page they wanted",
@@ -294,6 +281,18 @@ try {
   await page.getByLabel("Password", { exact: true }).fill(third);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL(password);
+  // A full navigation can hide a swallowed redirect by checking the session
+  // again. Submit the hydrated form after this browser loses its cookie.
+  await context.clearCookies();
+  await page.getByLabel("Current password").fill(third);
+  await page.getByLabel("New password").fill(first);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await page.waitForURL(signIn);
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(third);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL(password);
+  checks.push("An expired session returns to Change password after sign-in");
   await page.getByLabel("Current password").fill(third);
   await page.getByLabel("New password").fill(first);
   await page.getByRole("button", { name: "Change password" }).click();
