@@ -1,0 +1,81 @@
+// A slow acceptance must identify the queue action. A temporary failure
+// keeps the original invitation available for a retry without a reload.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { enterpriseBrowser } from "./enterprise-browser.ts";
+import { enterpriseFixture } from "./enterprise-fixture.ts";
+
+const f = await enterpriseFixture("queue-invitation");
+const app = await enterpriseBrowser(f, "queue-invitation");
+try {
+  for (const width of [390, 1440]) {
+    const owner = "user_owner_" + randomUUID().slice(0, 8);
+    const guest = "user_guest_" + randomUUID().slice(0, 8);
+    const invitation = await f.call(
+      owner,
+      "/findings/team/invites",
+      "POST",
+      { email: guest + "@example.test", role: "member" },
+      "",
+    );
+    assert.equal(invitation.status, 201);
+    const token = new URL(invitation.data.inviteUrl).searchParams.get("token")!;
+    const { page, context } = await app.page(guest, "", width, "light");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      page.setDefaultTimeout(10000);
+      const origin = new URL(page.url()).origin;
+      await page.goto("about:blank");
+      const attempts: string[] = [];
+      await page.route("**/api/findings/team/invites/accept", async (route) => {
+        attempts.push(route.request().postDataJSON().token);
+        if (attempts.length > 1) return route.fallback();
+        await held;
+        await route.fulfill({
+          status: 503,
+          json: { error: "Service temporarily unavailable. Try again." },
+        });
+      });
+      await page.goto(origin + "/?findingInvite=" + token + "#findings");
+      await page.locator('[data-inbox-ready="true"]').waitFor();
+      const pending = page
+        .getByRole("status")
+        .filter({ hasText: "Joining the findings queue" });
+      await pending.waitFor();
+      const heading = page.getByRole("heading", {
+        name: "Findings",
+        exact: true,
+      });
+      const position = await heading.boundingBox();
+      release();
+      const retry = page
+        .getByRole("alert")
+        .getByRole("button", { name: "Try again" });
+      await retry.waitFor();
+      assert.equal(
+        new URL(page.url()).searchParams.get("findingInvite"),
+        token,
+      );
+      assert.deepEqual(await heading.boundingBox(), position);
+      await retry.click();
+      await page.getByText("You joined the finding queue.").waitFor();
+      assert.deepEqual(attempts, [token, token]);
+      assert(!new URL(page.url()).searchParams.has("findingInvite"));
+      assert(
+        decodeURIComponent(page.url()).includes(
+          "workspaceOwner=clerk:" + owner,
+        ),
+      );
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: "wait" });
+      await context.close();
+    }
+  }
+} finally {
+  await app.close();
+  await f.close();
+}
