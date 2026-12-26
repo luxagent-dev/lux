@@ -247,13 +247,17 @@ try {
       });
       release();
       assert.equal((await failed).status(), 503);
-      await runs.waitForLoadState("networkidle");
       const retryPage = runs.getByRole("button", { name: "Retry history" });
-      assert(await retryPage.isVisible(), "The error still offers a retry");
+      await retryPage.waitFor({ timeout: 5000 });
+      await runs.clock.runFor(32);
       assert.equal(cursors.length, replace ? 2 : 1);
       fail = false;
       await retryPage.click();
       await runs.getByText("Page 2", { exact: true }).waitFor();
+      // Count through the successful render, including any read that started
+      // after the error first appeared but before the retry finished.
+      await runs.clock.runFor(32);
+      assert.equal(cursors.length, replace ? 3 : 2);
       assert(cursors[0] && cursors.every((cursor) => cursor === cursors[0]));
     } finally {
       release();

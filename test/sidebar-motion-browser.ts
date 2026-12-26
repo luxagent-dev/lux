@@ -348,6 +348,12 @@ try {
         exact: true,
       });
       await short.hover();
+      await page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
       assert.equal(
         await page.getByRole("tooltip", { name: "Shop", exact: true }).count(),
         0,

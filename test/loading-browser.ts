@@ -439,7 +439,10 @@ try {
           await item.loaded?.(page);
           await page.clock.runFor(1000);
           await page.waitForTimeout(300);
-          if (history) await item.loaded!(page);
+          if (history) {
+            await item.loaded!(page);
+            assert.equal(requests, 2, "The late response starts no extra read");
+          }
           if (before && item.anchor) {
             const after = await item.anchor(page).boundingBox();
             assert(after, `${name}: anchor is gone after loading`);
