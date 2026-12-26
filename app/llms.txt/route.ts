@@ -45,7 +45,7 @@ If someone asked you whether Lux fits their work, look at their project before y
 - Native mobile and desktop apps. Lux can still test the API behind them.
 - Load tests, or a replacement for fast unit tests that run on every commit.
 
-Hosted Lux needs a target it can reach over the public internet. For localhost, use the \`lux\` command line tool on that computer. For a private network, use a private connector in a company workspace.
+Hosted Lux needs a target it can reach over the public internet. For localhost, use the \`lux\` command line tool on that computer. It runs from a clone of the repository: https://github.com/luxagent-dev/lux#quick-start-standalone-cli. The tool is not released on npm yet, and the npm package named lux is something else. For a private network, use a private connector in a company workspace.
 
 ## What to set up first
 
@@ -72,6 +72,8 @@ Review the first findings before you add a schedule, pull request checks, or dra
    - Claude Code: \`claude mcp add --transport http lux ${siteOrigin}/mcp\`, then \`/mcp\` to sign in.
    - Codex: \`codex mcp add lux --url ${siteOrigin}/mcp\`.
 3. Call \`lux_get_guide\` for setup details. It exposes each API operation as a \`lux_*\` tool, limited to the access the user approved.
+4. Tests use an AI model, which costs money. Before the first run, the user buys Lux credits, or saves their own OpenAI, Anthropic, or Google key in Lux. Don't ask for a key in chat.
+5. Save the app as a project with an agent, or reuse one that fits. Run its preflight, which costs nothing and names what is missing. Then start one run.
 
 Ask the user before you create an account, connect Lux, or start a run that spends money. The REST API at ${siteOrigin}/api/v1 accepts a scoped token from Lux settings.
 

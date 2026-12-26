@@ -1,15 +1,15 @@
 # Lux
 
-Lux runs software test agents with a specific assignment against a web app, HTTP API, MCP tool, or CLI. Each agent stays inside the scope and limits you set. A bug counts only after a separate verification session reproduces it. Every confirmed finding comes with its recorded evidence: requests, screenshots, recordings, and reproduction steps.
+Lux runs software test agents with a specific assignment against a web app, HTTP API, MCP tool, or CLI. Each agent stays inside the scope and limits you set. Every finding comes with recorded evidence from the test that found it, and a separate session can check that the bug happens again. The evidence includes requests, screenshots, recordings, and reproduction steps.
 
 You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, Discord, or the command line.
 
 ## Features
 
 - **Scoped agents.** Set an assignment, role, method/path scope, stop rule, and limits on cost, time, actions, and findings.
-- **Multiple model providers.** OpenAI (default `gpt-6.2-sol`), Anthropic Claude, and Google Gemini managed agents. Usage is billed to your own provider key.
+- **Multiple model providers.** OpenAI (default `gpt-6.2-sol`), Anthropic Claude, and Google Gemini managed agents. On luxagent.dev, buy Lux credits to run Claude models, or save your own provider key. Everywhere else, use your own key.
 - **Hosted or local execution.** Runs use a provider-hosted sandbox by default. A local Podman worker is also available.
-- **Verified findings.** A finding must quote an expectation and include an assertion that fails on observed evidence. An independent session must then reproduce the failure.
+- **Verified findings.** A finding must quote an expectation and include an assertion that fails on observed evidence. A separate session can then check that it happens again.
 - **Findings inbox.** Triage, grouping of repeat reports, history search, fix checks, and saved regression tests.
 - **Schedules.** Interval or cron schedules with time zones, run caps, budget caps, and stop-on-finding.
 - **Credentials and files.** Saved API tokens are delivered through host-restricted vaults. `{{login:*}}` placeholders supply login details. You can attach input files to an agent.
@@ -19,9 +19,11 @@ You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, D
 
 ## Quick start: standalone CLI
 
-The `lux` CLI needs no account, database, or server. It uses an installed [Codex CLI](https://github.com/openai/codex) signed in with your account or an `OPENAI_API_KEY`. It can also use a local model.
+The `lux` CLI needs no account, database, or server. It uses an installed [Codex CLI](https://github.com/openai/codex) signed in with your account or an `OPENAI_API_KEY`. It can also use a local model. You need Node.js 24+ and [Bun](https://bun.sh) 1.4.5+.
 
 ```sh
+git clone https://github.com/luxagent-dev/lux.git
+cd lux
 bun install
 bun run lux run https://your-app.example --instructions "Invalid logins must return HTTP 401."
 bun run lux report .lux/runs/<run-id>
@@ -91,7 +93,7 @@ Every browser request needs a matching scope rule, including scripts, styles, an
 
 ## Evidence and confirmation
 
-A candidate finding must quote an expectation from the assignment or project notes. It must also include an assertion that fails on observed evidence. A separate verifier must produce a matching failure in a different context. Expected validation errors, tool failures, and blocked requests do not count as bug evidence.
+A candidate finding must quote an expectation from the assignment or project notes. It must also include an assertion that fails on observed evidence. A separate session can then try to reproduce the bug in a different context. New projects do this once for each new finding, within a check budget. Expected validation errors, tool failures, and blocked requests do not count as bug evidence.
 
 "Confirmed" means the evidence check passed. It is not a proof of correctness. The model still judges whether an expectation and procedure are appropriate, and cases with undefined expectations stay unresolved.
 
