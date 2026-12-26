@@ -259,9 +259,11 @@ try {
       firstFrame ??= performance.now();
       const drawn = [
         ...document.querySelectorAll(
-          '.app-main :is(h1, h2, p, a, button, input, .placeholder-dot, [class*="placeholder"] > span)',
+          '[role=alert] button, .app-main :is(h1, h2, p, a, button, input, .placeholder-dot, [class*="placeholder"] > span)',
         ),
       ].some((element) => {
+        if (element.closest(".lux-sidebar, .mobile-topbar, .mobile-menu-bar"))
+          return false;
         if (
           !element.matches(
             "input, [class*=placeholder], [class*=placeholder] > span",
