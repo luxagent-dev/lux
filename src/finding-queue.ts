@@ -22,6 +22,7 @@ import { ensure, UserError } from "./domain.ts";
 import {
   cancelInvitationsTo,
   personAddresses,
+  verifiedAddress,
 } from "./administrator-access.ts";
 import {
   cancelInvitationsFrom,
@@ -29,6 +30,7 @@ import {
   INVITATION_ENDED,
   inviterAccountActive,
 } from "./invitation-access.ts";
+import { removeRecipientAddresses } from "./alert-recipients.ts";
 import type { Finding } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
@@ -874,13 +876,19 @@ export async function removeFindingTeamMember(
     409,
   );
   const addresses = await personAddresses(personOwner(userId));
+  const verified = await verifiedAddress(personOwner(userId));
   await store.transaction(async () => {
     await lockWorkspace(store);
     const result = await store.query(
-      "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2 RETURNING user_id",
+      "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2 RETURNING email",
       [store.owner, userId],
     );
     ensure(result.rowCount, "Team member not found.", 404);
+    // They verified the first address when they joined.
+    await removeRecipientAddresses(
+      store,
+      [result.rows[0].email, verified].filter(Boolean),
+    );
     await cancelInvitationsFrom(store, personOwner(userId), store.owner);
     await cancelInvitationsTo(
       store,

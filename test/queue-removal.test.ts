@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { savedAddresses } from "./clerk-accounts.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { csrf, failure, hostedAPI } from "../src/hosted-api.ts";
 import { customerRequest, sessionRequest } from "../src/customer-requests.ts";
@@ -59,6 +60,35 @@ test(
         ],
       );
       return id;
+    };
+
+    // People who get the queue's alerts by email, each with a waiting alert.
+    const alerts = async (store: PostgresStore, ...emails: string[]) => {
+      for (const email of emails) {
+        const id = randomUUID();
+        await f.pool.query(
+          `INSERT INTO lux_alert_recipients(id,owner,email,token_hash,created_by,emailed_for,expires_at,confirmed_at)
+           VALUES($1,$2,$3,$4,$2,$2,now()+interval '1 day',now())`,
+          [id, store.owner, email, randomUUID()],
+        );
+        await f.pool.query(
+          "INSERT INTO lux_webhooks(id,owner,kind,target_box,secret_box) VALUES($1,$2,'recipient','{}','{}')",
+          [id, store.owner],
+        );
+      }
+    };
+    const alerted = async (store: PostgresStore) => {
+      const { rows } = await f.pool.query(
+        `SELECT r.email FROM lux_alert_recipients r JOIN lux_webhooks w USING(id,owner)
+         WHERE r.owner=$1 AND r.removed_at IS NULL ORDER BY r.email`,
+        [store.owner],
+      );
+      const { rowCount } = await f.pool.query(
+        "SELECT 1 FROM lux_webhooks WHERE owner=$1 AND kind='recipient'",
+        [store.owner],
+      );
+      assert.equal(rowCount, rows.length);
+      return rows.map((row) => row.email as string);
     };
 
     await t.test("a self-hosted server", async () => {
@@ -211,6 +241,7 @@ test(
         };
 
         const bob = await join("bob@example.test");
+        await alerts(queue, "bob@example.test", "fay@example.test");
         assert.deepEqual(await views(bob), [member, member]);
         const path = (id: string) => `/findings/team/members/${id}`;
         const other = await join("other@example.test");
@@ -240,6 +271,15 @@ test(
         assert.deepEqual(removed, { status: 200, data: { removed: true } });
         assert.deepEqual(await views(bob), [nobody, nobody]);
         await gone(bob.id);
+        assert.deepEqual(await alerted(queue), ["fay@example.test"]);
+
+        // Another member has the same address.
+        await alerts(queue, "other@example.test");
+        const sharing = randomUUID();
+        await f.pool.query(
+          "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,'Other@example.test','member')",
+          [queue.owner, sharing],
+        );
 
         // The same with a token, and by another administrator of the queue.
         const cleanup = await token("owner", "read", "cleanup");
@@ -249,6 +289,15 @@ test(
         );
         assert.deepEqual(await views(other), [nobody, nobody]);
         await gone(other.id);
+        assert.deepEqual(await alerted(queue), [
+          "fay@example.test",
+          "other@example.test",
+        ]);
+        assert.equal(
+          (await browse(owner, path(sharing), "DELETE")).status,
+          200,
+        );
+        assert.deepEqual(await alerted(queue), ["fay@example.test"]);
         const fay = await join("fay@example.test");
         const agent = await callCustomerTool(
           "lux_delete_findings_team_members_by_user_id",
@@ -274,7 +323,11 @@ test(
           "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,'dan@example.test','member')",
           [second.owner, dan.id],
         );
+        await alerts(queue, "Dan@example.test");
+        await alerts(second, "dan@example.test", "guest@example.test");
         await removePerson(dan.id);
+        assert.deepEqual(await alerted(queue), []);
+        assert.deepEqual(await alerted(second), ["guest@example.test"]);
         assert.deepEqual(await views(dan), [signedOut, signedOut]);
         await gone(dan.id);
         const joined = async (id: string) =>
@@ -304,7 +357,28 @@ test(
           [eve.id],
         );
         assert.equal((await invite("eve@example.test")).status, 409);
+        await alerts(queue, "eve@example.test");
+        // Someone who unsubscribed stays on record, so nobody can add them again.
+        const unsubscribed = async () =>
+          (
+            await f.pool.query(
+              "SELECT 1 FROM lux_alert_recipients WHERE email='eve@example.test' AND unsubscribed_at IS NOT NULL AND removed_at IS NULL",
+            )
+          ).rowCount;
+        await alerts(second, "eve@example.test");
+        await f.pool.query(
+          "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,'eve@example.test','member')",
+          [second.owner, eve.id],
+        );
+        await f.pool.query(
+          `WITH stopped AS (UPDATE lux_alert_recipients SET unsubscribed_at=now(),confirmed_at=NULL
+             WHERE owner=$1 AND email='eve@example.test' RETURNING id)
+           DELETE FROM lux_webhooks WHERE id IN (SELECT id FROM stopped)`,
+          [second.owner],
+        );
         await dispatch(undefined, undefined, false);
+        assert.deepEqual(await alerted(queue), []);
+        assert.equal(await unsubscribed(), 1);
         await gone(eve.id);
         assert.equal(await joined(eve.id), 0);
         assert.equal(await joined(back.id), 1);
@@ -400,6 +474,11 @@ test(
       });
       await dispatch(undefined, undefined, false);
       assert.equal((await f.call(bob, item)).status, 200);
+      // Bob joined with one address and signs in with a newer one. Lux does not
+      // use the others on the account, because they may not be verified.
+      const joined = `${bob}@example.test`;
+      savedAddresses.set(bob, [`new-${joined}`, `other-${joined}`]);
+      await alerts(queue, joined, `new-${joined}`, `other-${joined}`);
       const note = (text: string) => f.call(bob, item, "PUT", { note: text });
       assert.equal((await note("Seen")).status, 200);
       // A save and a removal at the same time.
@@ -434,6 +513,7 @@ test(
       } finally {
         lock.release(true);
       }
+      assert.deepEqual(await alerted(queue), [`other-${joined}`]);
       const saved = await f.call(alice, item);
       assert.match(JSON.stringify(saved.data), /Seen/);
       assert.doesNotMatch(JSON.stringify(saved.data), /Later/);
