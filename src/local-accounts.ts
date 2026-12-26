@@ -356,9 +356,9 @@ export async function signIn(email: string, password: string) {
 export const INVITATION_LINKS = {
   workspaceInvite: `SELECT i.email,i.created_by,w.name FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner)
      WHERE i.token_hash=$1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL
-       AND i.expires_at>now() AND w.deleted_at IS NULL AND ${WORKSPACE_INVITER_ACTIVE}`,
+       AND i.expires_at>statement_timestamp() AND w.deleted_at IS NULL AND ${WORKSPACE_INVITER_ACTIVE}`,
   findingInvite: `SELECT i.email,i.created_by,'a shared findings queue' AS name FROM lux_finding_team_invites i
-     WHERE i.token_hash=$1 AND i.cancelled_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>now()
+     WHERE i.token_hash=$1 AND i.cancelled_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>statement_timestamp()
        AND ${FINDING_INVITER_ACTIVE}`,
 } as const;
 export type InvitationLink = keyof typeof INVITATION_LINKS;
@@ -493,7 +493,7 @@ export async function createAccountFromInvitation(
       if (proof === "code") {
         const used = await store.query(
           `DELETE FROM lux_local_activations
-           WHERE token_hash=$1 AND invitation_hash=$2 AND email=$3 AND expires_at>now()`,
+           WHERE token_hash=$1 AND invitation_hash=$2 AND email=$3 AND expires_at>statement_timestamp()`,
           [tokenDigest(code.trim().toLowerCase()), tokenDigest(token), email],
         );
         ensure(

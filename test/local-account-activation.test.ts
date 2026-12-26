@@ -283,6 +283,79 @@ test(
         },
       );
 
+      const verified = async (address: string) => {
+        const result = await pool.query(
+          "SELECT email_verified FROM lux_local_people WHERE email=$1",
+          [address],
+        );
+        return result.rows;
+      };
+
+      await t.test("an invited person joins with single sign-on", async () => {
+        email(false);
+        const address = "identity@example.test";
+        const invitation = await invite(address, localOwner(member));
+        await signInWithSso({
+          issuer: "https://idp.example.test",
+          subject: address,
+          email: address,
+          returnPath: "/?workspaceInvite=" + invitation,
+        });
+        assert.deepEqual(await verified(address), [{ email_verified: true }]);
+      });
+
+      for (const step of ["code", "invitation"])
+        await t.test(`a password account waits for its ${step}`, async () => {
+          email(true);
+          const address = `waiting-${step}@example.test`;
+          const invitation = await invite(address, localOwner(member));
+          await sendActivationCode("workspaceInvite", invitation);
+          const code = messages.pop()!.text.match(/\b[0-9a-f]{48}\b/)![0];
+          const lock = await pool.connect();
+          try {
+            await lock.query("BEGIN");
+            await lock.query(
+              "SELECT pg_advisory_xact_lock(hashtextextended('__local_accounts__',0))",
+            );
+            const result = Promise.allSettled([join(invitation, code)]);
+            for (let tries = 0; ; tries++) {
+              const waiting = await lock.query(
+                "SELECT 1 FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))",
+              );
+              if (waiting.rowCount) break;
+              assert(tries < 200, "The account did not wait.");
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            await lock.query(
+              step === "code"
+                ? "UPDATE lux_local_activations SET expires_at=statement_timestamp() WHERE email=$1"
+                : "UPDATE lux_workspace_invitations SET expires_at=statement_timestamp() WHERE email=$1",
+              [address],
+            );
+            await lock.query("COMMIT");
+            const [attempt] = await result;
+            assert.equal(attempt.status, "rejected");
+            assert.equal(attempt.reason.status, step === "code" ? 400 : 404);
+          } finally {
+            lock.release(true);
+          }
+          assert.deepEqual(await verified(address), []);
+          if (step === "invitation") {
+            // The same code works when the invitation is extended.
+            await pool.query(
+              "UPDATE lux_workspace_invitations SET expires_at=now()+interval '1 day' WHERE email=$1",
+              [address],
+            );
+            await join(invitation, code);
+            assert.deepEqual(await verified(address), [
+              { email_verified: true },
+            ]);
+          }
+          await pool.query("DELETE FROM lux_local_activations WHERE email=$1", [
+            address,
+          ]);
+        });
+
       await t.test("with email, a code sent to the address", async () => {
         email(true);
         const address = "second@example.test";
