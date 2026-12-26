@@ -857,6 +857,12 @@ span.frame-action {
   margin-top: var(--space-2);
   font-size: var(--text-xs);
 }
+/* Kumo's help text under a field looks like .hint. */
+.leading-snug.text-kumo-subtle {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
 .cost-summary {
   margin-bottom: var(--space-6);
 }
@@ -9278,7 +9284,7 @@ body:has(.agent-list-resizer[data-dragging]) {
 .invite-note {
   margin: 0;
   color: var(--color-kumo-subtle);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
 }
 .invite-actions {
   display: flex;
