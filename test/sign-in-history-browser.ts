@@ -41,11 +41,43 @@ const lookAround = async (page: Page) => {
   await page.waitForTimeout(500);
   assert.equal(new URL(page.url()).hash, "#runs");
 };
+// Playwright can return from a same-document Back before Next has handled
+// the traversal. Wait for the new entry and a paint before pressing again.
+const stepBack = async (page: Page) => {
+  const entry = () =>
+    (window as Window & { navigation: { currentEntry: { key: string } } })
+      .navigation.currentEntry.key;
+  const before = await page.evaluate(entry);
+  await page.goBack();
+  await page.waitForFunction(
+    (key) =>
+      (window as Window & { navigation: { currentEntry: { key: string } } })
+        .navigation.currentEntry.key !== key,
+    before,
+  );
+  const address = await page.evaluate(async () => {
+    await new Promise<void>((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => done())),
+    );
+    return location.href;
+  });
+  console.log("Back", address);
+  return new URL(address);
+};
 /** Back until the page before the dashboard. */
 const backTo = async (page: Page, path: string) => {
+  console.log(
+    "Before Back",
+    await page.evaluate(() =>
+      (
+        window as Window & { navigation: { entries(): { url: string }[] } }
+      ).navigation
+        .entries()
+        .map((entry) => entry.url),
+    ),
+  );
   for (let step = 0; step < 8; step++) {
-    if (new URL(page.url()).pathname === path) return;
-    await page.goBack();
+    if ((await stepBack(page)).pathname === path) return;
   }
   assert.fail(`Back never reached ${path}, but ${page.url()}`);
 };
@@ -89,7 +121,7 @@ try {
         await page.getByRole("menuitem", { name: "Log out" }).click();
         await page.waitForURL("**/sign-in");
         await form(page).waitFor();
-        await page.goBack();
+        await stepBack(page);
         await page.waitForURL(/\/sign-in/);
         await form(page).waitFor();
       }
@@ -140,7 +172,7 @@ try {
             .click();
           await page.waitForURL(/unreadOnly=true/);
           const selected = page.url();
-          await page.goBack();
+          await stepBack(page);
           await page.waitForURL("**/sign-in");
           await heading(page, "Sign in to Lux").waitFor();
           await page.goForward();

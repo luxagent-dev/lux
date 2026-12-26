@@ -431,6 +431,10 @@ try {
     );
     await action("Next review");
     // A theme change while the queue refreshes keeps the next review open.
+    let releaseQueue = () => {};
+    const delayed = new Promise<void>((resolve) => {
+      releaseQueue = resolve;
+    });
     await page.route(
       "**/api/reviews/search",
       async (route) => {
@@ -444,6 +448,7 @@ try {
           history.replaceState(null, "", url);
           dispatchEvent(new PopStateEvent("popstate"));
         });
+        await delayed;
         await route.fulfill({ response });
       },
       { times: 1 },
@@ -461,8 +466,14 @@ try {
     const merges = calls.filter((call) => call.path.endsWith("/merge"));
     assert.equal(merges.length, 1);
     assert.equal(merges[0].body.sha, sha);
+    await page.waitForURL((url) => url.searchParams.has("mode"));
+    assert.equal(
+      new URL(page.url()).pathname,
+      "/reviews/" + headingRepository + "/pull/4",
+    );
+    releaseQueue();
     await refreshed;
-    await page.waitForLoadState("networkidle");
+    await page.waitForURL("**/reviews/" + headingRepository + "/pull/1");
     assert.equal(
       new URL(page.url()).pathname,
       "/reviews/" + headingRepository + "/pull/1",
