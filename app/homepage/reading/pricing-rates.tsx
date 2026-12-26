@@ -1,8 +1,9 @@
 "use client";
 import { useState } from "react";
-import { FilterTabs } from "../web/filter-tabs.tsx";
-import { PROVIDERS, type ProviderId } from "../src/models.ts";
-import styles from "./pricing.module.css";
+import { PROVIDERS, type ProviderId } from "../../../src/models.ts";
+import { Segmented } from "../segmented.tsx";
+import { HEADING } from "./prose.tsx";
+import { Table } from "./table.tsx";
 
 export type Rate = {
   id: string;
@@ -17,7 +18,7 @@ type Plan = "key" | "credits";
 const usd = (dollars: number) =>
   `$${(Math.round(dollars * 100 + 1e-6) / 100).toFixed(2)}`;
 
-export default function PricingRates({
+export function PricingRates({
   rates,
   markupPercent,
 }: {
@@ -35,57 +36,43 @@ export default function PricingRates({
     .sort((a, b) => a.input - b.input || a.output - b.output);
   return (
     <section aria-labelledby="rates">
-      <h2 id="rates">Model rates</h2>
-      <div className={styles.controls}>
-        <FilterTabs
+      <h2 id="rates" className={HEADING}>
+        Model rates
+      </h2>
+      <div className="mt-6 flex flex-wrap justify-between gap-3">
+        <Segmented
           label="Provider"
-          variant="pills"
           value={provider}
           options={Object.entries(PROVIDERS) as [ProviderId, string][]}
           onChange={setProvider}
+          className="max-sm:w-full"
         />
         {credits ? (
-          <FilterTabs
+          <Segmented
             label="Plan"
-            variant="pills"
             value={plan}
             options={[
               ["key", "Your key"],
-              [
-                "credits",
-                <>
-                  Lux credits{" "}
-                  <span className={styles.markup}>+{markupPercent}%</span>
-                </>,
-              ],
+              ["credits", `Lux credits +${markupPercent}%`],
             ]}
             onChange={setPlan}
+            className="max-sm:w-full"
           />
         ) : null}
       </div>
-      <table className={styles.table}>
-        <thead>
-          <tr>
-            <th>Model</th>
-            <th>Input per 1M tokens</th>
-            <th>Output per 1M tokens</th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((rate) => (
-            <tr key={rate.id}>
-              <td>
-                {rate.name}
-                {rate.isDefault ? (
-                  <span className={styles.tag}>Default</span>
-                ) : null}
-              </td>
-              <td>{usd(rate.input * factor)}</td>
-              <td>{usd(rate.output * factor)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <Table
+        head={["Model", "Input per 1M tokens", "Output per 1M tokens"]}
+        rows={shown.map((rate) => [
+          <>
+            {rate.name}
+            {rate.isDefault ? (
+              <span className="ml-2 font-normal text-[#858585]">Default</span>
+            ) : null}
+          </>,
+          usd(rate.input * factor),
+          usd(rate.output * factor),
+        ])}
+      />
     </section>
   );
 }

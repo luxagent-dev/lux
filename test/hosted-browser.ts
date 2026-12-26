@@ -425,13 +425,11 @@ async function verify() {
     )
     .waitFor();
   await page.getByRole("link", { name: "Lux home", exact: true }).click();
-  await page.waitForURL(`${origin}/home`, { waitUntil: "domcontentloaded" });
-  await page
-    .getByRole("heading", {
-      name: "Fix everything wrong with your app before you ship",
-      exact: true,
-    })
-    .waitFor();
+  // For someone who is signed in, luxagent.dev is the dashboard.
+  await page.waitForURL((address) => address.pathname === "/", {
+    waitUntil: "domcontentloaded",
+  });
+  await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
   assert.equal(initialStateReads, 0, "The first view uses server state.");

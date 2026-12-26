@@ -231,8 +231,15 @@ try {
   await phone
     .getByText("To make an account, open the invitation link you were sent.")
     .waitFor();
+  // "/" is the workspace here, so nothing on a public page leads to sections of
+  // a homepage.
+  await phone.goto(`${origin}/privacy`);
+  await phone.getByRole("contentinfo").getByText("Legal").waitFor();
+  assert.equal(await phone.locator('a[href^="/#"]').count(), 0);
   await phone.close();
-  step("signed-out visits open sign-in; sign-up needs an invitation");
+  step(
+    "signed-out visits open sign-in; sign-up needs an invitation; public pages have no homepage links",
+  );
 
   await signIn(page, ownerEmail, "wrong-password-for-release");
   await page
