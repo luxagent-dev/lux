@@ -189,6 +189,12 @@ try {
       await stays("a link before the code starts");
       await page.unroute("**/_next/static/**/*.js*");
 
+      if (width === 1440) {
+        const entry = await page.evaluate(() => history.length);
+        await press.click();
+        await stays("pressing the open project again");
+        assert.equal(await page.evaluate(() => history.length), entry, at);
+      }
       // One pressed just before Next writes the address it started with.
       await page.goto("about:blank");
       const other = await context.newPage();
@@ -246,12 +252,45 @@ try {
         `${at}: a link loaded the page again`,
       );
 
+      // Next finishes a previous route after the click, even without the
+      // Navigation API. Replaying the old address must not move this entry.
+      await page.evaluate(() =>
+        history.replaceState(
+          { ...history.state, __NA: true },
+          "",
+          "/#findings",
+        ),
+      );
+      await stays("an old address after a click");
+
       // Only a person's change is written to the address.
       await page.goto("about:blank");
       await page.goto(`${origin}/#findings`);
       await row.waitFor();
       await page.waitForTimeout(500);
       assert.equal(new URL(page.url()).hash, "#findings", at);
+
+      // The filter writes synchronously. A later Next render must not
+      // replay it over the next click, or over Back during that click.
+      await page.getByRole("button", { name: /^Filter and view/ }).click();
+      await page.getByRole("menuitemcheckbox", { name: "Unread only" }).click();
+      await page.waitForURL(/unreadOnly=true/);
+      const filtered = page.url();
+      await page.evaluate(() => {
+        location.hash = "runs";
+      });
+      await page.waitForTimeout(500);
+      assert.equal(new URL(page.url()).hash, "#runs", at);
+      await page.goBack();
+      await page.waitForURL(filtered);
+      await page.evaluate(() => {
+        location.hash = "agents";
+        history.back();
+      });
+      await page.waitForURL(filtered);
+      await page.waitForTimeout(500);
+      assert.equal(page.url(), filtered, at);
+      await row.waitFor();
 
       // Back from Runs to a list opened without an address keeps this page.
       await page.goto("about:blank");

@@ -184,6 +184,17 @@ try {
     );
     await ready(page).waitFor();
 
+    if (await page.evaluate(() => !!window.navigation)) {
+      await page.getByRole("button", { name: "Next page" }).click();
+      await row(page, ids[FINDINGS_PAGE]!).waitFor();
+      await page.locator("#runs-nav").click();
+      await heading(page, "Runs").waitFor();
+      await page.goBack();
+      await row(page, ids[FINDINGS_PAGE]!).waitFor();
+      await page.getByRole("button", { name: "Previous page" }).click();
+      await row(page, ids[0]!).waitFor();
+    }
+
     // Nothing is open, and both counts say the same.
     await nothingOpen(page, `${unread} unread findings`);
     await sidebarCount(page, unread);

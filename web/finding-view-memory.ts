@@ -101,7 +101,7 @@ export const historyPage = () => {
 const PAGES_KEY = "lux-findings-pages";
 const PAGES_KEPT = 50;
 
-function listsShown(): [entry: string, hash: string][] {
+function listsShown(): [entry: string, hash: string, page?: number][] {
   try {
     const lists = JSON.parse(sessionStorage.getItem(PAGES_KEY) || "[]");
     return Array.isArray(lists) ? lists : [];
@@ -113,13 +113,23 @@ function listsShown(): [entry: string, hash: string][] {
 export const listShownAt = (entry: string) =>
   listsShown().find(([at]) => at === entry)?.[1];
 
-export function rememberListAt(entry: string, hash: string) {
-  if (!entry || !browserEntry() || listShownAt(entry) === hash) return;
+export const listPageAt = (entry: string) => {
+  const page = listsShown().find(([at]) => at === entry)?.[2];
+  return page && Number.isSafeInteger(page) && page > 0 ? page : 1;
+};
+
+export function rememberListAt(entry: string, hash: string, page: number) {
+  if (
+    !entry ||
+    !browserEntry() ||
+    (listShownAt(entry) === hash && listPageAt(entry) === page)
+  )
+    return;
   const others = listsShown().filter(([at]) => at !== entry);
   try {
     sessionStorage.setItem(
       PAGES_KEY,
-      JSON.stringify([[entry, hash], ...others].slice(0, PAGES_KEPT)),
+      JSON.stringify([[entry, hash, page], ...others].slice(0, PAGES_KEPT)),
     );
   } catch {
     // The list then shows what its address says.
@@ -202,6 +212,18 @@ export function openFindingsRoute(
   search?: string,
   owner = project?.owner,
 ) {
+  if (project && !search && projectInAddress() === project.id) {
+    const query = new URLSearchParams(location.hash.split("?")[1]);
+    if (!query.has("workspaceOwner") || query.get("workspaceOwner") === owner) {
+      query.delete("workspaceOwner");
+      query.delete("timeZone");
+      if (
+        query.toString() ===
+        new URLSearchParams(projectHref(project.id).split("?")[1]).toString()
+      )
+        return location.hash.slice(1);
+    }
+  }
   const query = new URLSearchParams({
     ...(owner ? { workspaceOwner: owner } : {}),
     ...(project ? { projectId: project.id } : {}),

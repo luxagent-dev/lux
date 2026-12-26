@@ -1,3 +1,4 @@
+import { replaceAddress } from "./address.ts";
 import { onPageReturn, pageAttended } from "./attention.ts";
 import { FindingDateFields } from "./finding-date-fields.tsx";
 import { useTypingDelay } from "./typing-delay.ts";
@@ -43,6 +44,7 @@ import { pageKey } from "./page-keys.ts";
 import {
   historyPage,
   listShownAt,
+  listPageAt,
   rememberListAt,
   savedFindingView,
   savedListPage,
@@ -361,7 +363,7 @@ export function FindingInbox({
           // Back from a finding whose list changed beside it.
           if (left?.hash && left.page === listPage.current) {
             hash = left.hash;
-            window.history.replaceState(null, "", hash);
+            replaceAddress(hash);
             listPage.current = historyPage();
           }
           // What another page left is of no use from here on.
@@ -403,6 +405,7 @@ export function FindingInbox({
         applyView(view.query);
         applied.current = true;
         if (restore.current) setPage(restore.current.page);
+        else if (shownEntry.current) setPage(listPageAt(shownEntry.current));
       } catch (cause) {
         setLocationError(
           cause instanceof Error ? cause.message : "Could not open this view.",
@@ -454,7 +457,7 @@ export function FindingInbox({
     if (listAddress.current)
       shownEntry.current = listPage.current + listAddress.current;
     if (!edited.current) {
-      rememberListAt(shownEntry.current, viewHash);
+      rememberListAt(shownEntry.current, viewHash, page);
       return;
     }
     edited.current = false;
@@ -463,16 +466,16 @@ export function FindingInbox({
       updateFindingView({ hash: viewHash, page: 1, top: 0 });
       const left = savedListPage();
       if (left) saveListPage({ page: left.page, hash: viewHash });
-      rememberListAt(shownEntry.current, viewHash);
+      rememberListAt(shownEntry.current, viewHash, page);
       return;
     }
     // Any other address belongs to a page someone just chose.
     if (!onFindings() || window.location.hash !== listAddress.current) return;
-    window.history.replaceState(null, "", viewHash);
+    replaceAddress(viewHash);
     listAddress.current = viewHash;
     listPage.current = historyPage();
     shownEntry.current = listPage.current + viewHash;
-    rememberListAt(shownEntry.current, viewHash);
+    rememberListAt(shownEntry.current, viewHash, page);
   });
   // Remember the list for a reload, a return from a finding, and the steps
   // from one finding to the next.

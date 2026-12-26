@@ -1,4 +1,5 @@
 "use client";
+import { replaceAddress } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
 import {
@@ -652,7 +653,7 @@ export function Dashboard({
       setDialog("billing");
       url.searchParams.delete("billing");
       url.hash = "usage";
-      window.history.replaceState(null, "", url);
+      replaceAddress(url);
     }
   }, []);
   const [alertAgentId, setAlertAgentId] = useState<string>();
@@ -1017,9 +1018,7 @@ export function Dashboard({
         // The address names the queue, so their own list, which may be on screen
         // by now, gives way to it. Someone who opened another page stays there.
         const waiting = routeFromLocation(window.location).name === "findings";
-        window.history.replaceState(
-          null,
-          "",
+        replaceAddress(
           window.location.pathname +
             (waiting
               ? `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}`
@@ -1058,11 +1057,7 @@ export function Dashboard({
       else if (notification === "cancelled")
         setNotice("Channel connection was cancelled.");
       else setNotice("Could not connect the channel. Try again.");
-      window.history.replaceState(
-        null,
-        "",
-        window.location.pathname + window.location.hash,
-      );
+      replaceAddress(window.location.pathname + window.location.hash);
     }
     const callbackParams = new URLSearchParams(window.location.search);
     if (callbackParams.get("linear") === "connected") {
@@ -1070,22 +1065,14 @@ export function Dashboard({
       if (findingId) setResumeLinearFindingId(findingId);
       else setDialog("integrations");
       notify("Linear connected.");
-      window.history.replaceState(
-        null,
-        "",
-        window.location.pathname + window.location.hash,
-      );
+      replaceAddress(window.location.pathname + window.location.hash);
     }
     if (callbackParams.get("github") === "connected") {
       const agentId = callbackParams.get("agentId");
       if (agentId) setDeploymentAgentId(agentId);
       setDialog("integrations");
       notify("GitHub connected. Review the deployment rule.");
-      window.history.replaceState(
-        null,
-        "",
-        window.location.pathname + window.location.hash,
-      );
+      replaceAddress(window.location.pathname + window.location.hash);
     }
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
@@ -1097,11 +1084,7 @@ export function Dashboard({
         window.location.hash &&
         window.location.pathname.startsWith("/reviews")
       )
-        window.history.replaceState(
-          null,
-          "",
-          "/" + window.location.search + window.location.hash,
-        );
+        replaceAddress("/" + window.location.search + window.location.hash);
       syncedPath = window.location.pathname;
       // A success message belongs to the page it appeared on. Some actions show
       // one and then open the page it is about, so a new message stays.
