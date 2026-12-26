@@ -405,12 +405,11 @@ export function invitationInPath(path: string) {
 // How an invited person shows that the address is theirs. Without email, the
 // server owner's own invitation is enough: the owner already controls every
 // account on the server. Findings queue invitations store the inviter's bare ID.
+const invitedByOwner = (invitedBy: string) =>
+  invitedBy === OWNER_ID || isServerOwner(invitedBy);
+
 const addressProof = (invitedBy: string) =>
-  emailAvailable()
-    ? "code"
-    : invitedBy === OWNER_ID || isServerOwner(invitedBy)
-      ? "owner"
-      : undefined;
+  emailAvailable() ? "code" : invitedByOwner(invitedBy) ? "owner" : undefined;
 
 // Whether this person's invitations only work for people who have an account.
 export const inviteesNeedAccount = (inviter: string) =>
@@ -448,7 +447,7 @@ export async function pendingInvitation(link: InvitationLink, token: string) {
         joining: row.name as string,
         proof: addressProof(row.created_by as string),
         // The server owner's own invitations share no limit.
-        alone: isServerOwner(row.created_by as string),
+        alone: invitedByOwner(row.created_by as string),
         // Who shares a limit for this invitation: the inviter and the company.
         sources: [
           `by:${memberId(await personBehind(row.created_by as string))}`,

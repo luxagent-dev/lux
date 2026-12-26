@@ -133,6 +133,67 @@ test(
         assert(rows[0].most <= 20);
       });
 
+      await t.test("invitations across companies", async (t) => {
+        t.mock.timers.enable({
+          apis: ["Date"],
+          now: new Date("2027-01-05T12:00:00Z"),
+        });
+        const companies = Array.from(
+          { length: 3 },
+          () => `workspace:${randomUUID()}`,
+        );
+        await pool.query(
+          "INSERT INTO lux_workspaces(owner,name,owner_actor) SELECT unnest($1::text[]),'Company',$2",
+          [companies, localOwner("owner")],
+        );
+        const people = Array.from({ length: 3 }, () => randomUUID());
+        await pool.query(
+          "INSERT INTO lux_local_people(id,email,sign_in_revision) SELECT id,id::text||'@example.test',gen_random_uuid() FROM unnest($1::uuid[]) AS id",
+          [people],
+        );
+        const attempt = async (person: number, company: number) =>
+          join(
+            await invite(
+              `${randomUUID()}@example.test`,
+              people[person],
+              companies[company],
+            ),
+            "short",
+          );
+        for (const shared of ["inviter", "company"]) {
+          await pool.query("DELETE FROM lux_request_rates");
+          for (let i = 0; i < 20; i++)
+            await assert.rejects(
+              shared === "inviter" ? attempt(0, i % 2) : attempt(i % 2, 0),
+              /at least 12 characters/,
+            );
+          await assert.rejects(
+            shared === "inviter" ? attempt(0, 2) : attempt(2, 0),
+            /Too many requests/,
+          );
+          await assert.rejects(attempt(2, 2), /at least 12 characters/);
+        }
+        await pool.query("DELETE FROM lux_request_rates");
+        for (let i = 0; i < 60; i++)
+          await assert.rejects(attempt(i % 3, i % 3), /at least 12 characters/);
+        assert.equal(
+          (
+            await pool.query(
+              "SELECT count FROM lux_request_rates WHERE owner='invited-account'",
+            )
+          ).rows[0].count,
+          60,
+        );
+        const value = token();
+        await pool.query(
+          `INSERT INTO lux_finding_team_invites(owner,id,email,role,token_hash,created_by,expires_at)
+           VALUES($1,$2,'queue@example.test','member',$3,'owner',now()+interval '1 day')`,
+          [localOwner("owner"), randomUUID(), digest(value)],
+        );
+        await createAccountFromInvitation("findingInvite", value, password);
+        await pool.query("DELETE FROM lux_request_rates");
+      });
+
       await t.test("the server owner's invitations", async () => {
         await pool.query("DELETE FROM lux_request_rates");
         await pool.query(
