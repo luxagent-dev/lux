@@ -1,5 +1,6 @@
 // A partial send must not discard unsent people or resend to anyone.
 // Canceling a queue invitation must remove only its own copyable link.
+import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
