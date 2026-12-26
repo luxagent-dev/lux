@@ -21,6 +21,7 @@ import {
   signInWithSso,
 } from "../src/local-accounts.ts";
 import { database } from "../src/postgres.ts";
+import { SCHEMA_VERSION } from "../src/schema.ts";
 import {
   DAY_MS,
   enforceRate,
@@ -85,9 +86,10 @@ test(
         returnPath: "/",
       });
     try {
+      const activation = 93;
       const migrations = new URL("../migrations/", import.meta.url);
       for (const file of (await readdir(migrations)).toSorted())
-        if (/^\d+_.*\.sql$/.test(file) && Number(file.slice(0, 3)) < 93)
+        if (/^\d+_.*\.sql$/.test(file) && Number(file.slice(0, 3)) < activation)
           await pool.query(await readFile(new URL(file, migrations), "utf8"));
       const addPerson = async (address: string, subject?: string) => {
         const id = randomUUID();
@@ -122,7 +124,13 @@ test(
       );
 
       await t.test("existing members keep their access", async () => {
-        assert.deepEqual((await migrate(pool)).applied, [93]);
+        assert.deepEqual(
+          (await migrate(pool)).applied,
+          Array.from(
+            { length: SCHEMA_VERSION - activation + 1 },
+            (_, index) => activation + index,
+          ),
+        );
         assert.equal(await personIn(memberSession), member);
         assert.equal(
           await personIn(await signIn("member@example.test", password)),
