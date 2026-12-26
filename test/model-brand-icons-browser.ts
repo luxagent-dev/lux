@@ -1,3 +1,4 @@
+import { centsText } from "../src/pricing.ts";
 import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -102,18 +103,16 @@ try {
         await page.locator("#workspace-dialog").waitFor();
         await page
           .getByText(
-            "0 minutes used and 0 reserved of your 300-minute monthly limit.",
+            `${centsText(0)} spent and ${centsText(0)} held for active runs of your ${centsText(300)} monthly limit.`,
             { exact: true },
           )
           .waitFor();
       };
       await page.goto(app.origin);
-      await page
-        .getByRole("button", {
-          name: "Settings",
-          exact: true,
-        })
-        .waitFor();
+      const navigation = page.locator(
+        width === 390 ? ".mobile-menu-bar" : ".lux-sidebar",
+      );
+      await navigation.waitFor();
       await page.evaluate(
         (mode) => (document.documentElement.dataset.mode = mode),
         theme,
@@ -215,8 +214,10 @@ try {
         });
         assert.deepEqual(report.findings, [], name);
         // Saving and reopening must keep the model name and provider mark together.
-        await page.keyboard.press("Escape");
-        await page.getByRole("dialog").waitFor({ state: "hidden" });
+        await navigation
+          .getByRole("link", { name: "Findings", exact: true })
+          .click();
+        await form.waitFor({ state: "detached" });
         await openWorkspace();
         assert.equal((await control.textContent())?.trim(), label);
       }
