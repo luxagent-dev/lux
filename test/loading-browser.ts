@@ -71,6 +71,21 @@ const heading = (page: Page, name: string) =>
 
 const cases: Case[] = [
   {
+    name: "invalid-project",
+    hold: "**/api/findings/search",
+    path: "/#findings?projectId=broken",
+    check: async (page) => {
+      await page
+        .getByText("This finding view link has invalid filters.")
+        .waitFor();
+      assert.equal(await page.locator(".finding-list.pending").count(), 0);
+    },
+    loaded: async (page) => {
+      await page.getByRole("button", { name: "Reset view" }).click();
+      await page.locator('[data-inbox-ready="true"]').waitFor();
+    },
+  },
+  {
     name: "workspace",
     hold: "**/api/state",
     // Findings has a fixed title; Home's title waits for its counts.
@@ -234,7 +249,14 @@ try {
           await page.screenshot({ path: `${output}/${name}-loading.png` });
           const before = await item.anchor?.(page).boundingBox();
           // Data waits offer a retry. Code chunks fail fast to an error view.
-          if (!["findings-code", "section", "dialog"].includes(item.name)) {
+          if (
+            ![
+              "invalid-project",
+              "findings-code",
+              "section",
+              "dialog",
+            ].includes(item.name)
+          ) {
             await page.clock.runFor(8000);
             await page
               .getByText("This is taking longer than usual.")
