@@ -36,7 +36,6 @@ const config: NextConfig = {
   serverExternalPackages: ["playwright", "pg", "discord.js"],
   async redirects() {
     return [
-      { source: "/home", destination: "/", permanent: true },
       // The results page replaced these two. A link to one bug keeps its #id.
       ...["/bugs", "/accuracy"].flatMap((source) =>
         ["", ".md"].map((type) => ({

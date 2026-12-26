@@ -19,7 +19,7 @@ export const takeAskedView = () => {
 };
 
 /** "/signed-out" is what the server calls the homepage. Nobody sees that address. */
-const HOME = ["/", "/signed-out"];
+const HOME = ["/", "/home", "/signed-out"];
 /** Whether this page is the homepage, so a "#section" is on it. */
 export const useAtHome = () => HOME.includes(usePathname());
 

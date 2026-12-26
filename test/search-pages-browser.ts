@@ -974,21 +974,37 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   // The dashboard is another app, so it loads as a new page.
   await page.getByRole("link", { name: "Lux home" }).click();
   await page.getByRole("heading", { name: "Dashboard" }).waitFor();
+  // The old public address still opens the homepage for a member.
+  await page.goto(`${app.origin}/home`);
+  const product = page.getByRole("region", { name: "Product" });
+  await product.waitFor();
+  await page
+    .getByRole("link", { name: "Dashboard", exact: true })
+    .first()
+    .waitFor();
+  await page.getByRole("link", { name: "See the test run" }).click();
+  await page.waitForURL((url) => url.hash === "#console");
+  assert.equal(new URL(page.url()).pathname, "/home");
+  await product
+    .getByText("Open the same link as someone else", { exact: true })
+    .waitFor();
   await context.close();
   checks.push(`${name}: someone who is signed in gets one Dashboard button`);
 }
 
-// The homepage has one address.
+// The old address serves the public homepage but only "/" is advertised.
 async function oneAddress() {
-  const moved = await fetch(`${app.origin}/home`, { redirect: "manual" });
-  assert.equal(moved.status, 308);
-  assert.equal(
-    new URL(moved.headers.get("location")!, app.origin).pathname,
-    "/",
-  );
+  const home = await fetch(`${app.origin}/home`, { redirect: "manual" });
+  assert.equal(home.status, 200);
+  const html = await home.text();
+  assert.ok(html.includes('id="product"'));
+  const canonical = /rel="canonical" href="([^"]+)"/.exec(html)?.[1];
+  assert.ok(canonical);
+  assert.equal(new URL(canonical, app.origin).pathname, "/");
+  assert.doesNotMatch(await read("/sitemap.xml"), /\/home<\/loc>/);
   for (const path of ["", ...paths, ...textPages])
     assert.doesNotMatch(await read(`/${path}`), /href="\/home["#]/, path);
-  checks.push("The homepage is only at /, and /home leads there");
+  checks.push("Both addresses serve the homepage and only / is advertised");
 }
 
 const phone = { viewport: { width: 390, height: 844 }, hasTouch: true };
