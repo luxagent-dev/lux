@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, type Page, type Request } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 
@@ -167,23 +167,24 @@ const cases: Case[] = [
       }
       await page.getByRole("button", { name: "Run now", exact: true }).focus();
       await page.keyboard.press("Shift+Tab");
-      assert(
-        await edit.evaluate((button) => button === document.activeElement),
-      );
-      if (page.viewportSize()!.width <= 390) {
-        assert(
-          await edit.evaluate((button) => {
-            const style = getComputedStyle(button);
-            const width = parseFloat(style.outlineWidth);
-            return (
-              width > 0 &&
-              button.getBoundingClientRect().left >=
-                width + parseFloat(style.outlineOffset)
-            );
-          }),
-          "The keyboard outline fits inside the phone screen",
+      const focus = await page.evaluate(() => {
+        const button = document.activeElement!;
+        const editFocused = button.matches(
+          'button[aria-label="Edit agent settings"]',
         );
-      }
+        const style = getComputedStyle(button);
+        const width = parseFloat(style.outlineWidth);
+        return {
+          editFocused,
+          fits:
+            width > 0 &&
+            button.getBoundingClientRect().left >=
+              width + parseFloat(style.outlineOffset),
+        };
+      });
+      assert(focus.editFocused);
+      if (page.viewportSize()!.width <= 390)
+        assert(focus.fits, "The keyboard outline fits inside the phone screen");
     },
     anchor: (page) => page.getByRole("button", { name: "Edit agent settings" }),
     loaded: async (page) => {
@@ -348,8 +349,10 @@ try {
         await item.setup?.(page);
         const history = item.name === "agents" || item.name === "runs";
         let requests = 0;
+        let firstRequest: Request | undefined;
         await page.route(item.hold, async (route) => {
           if (history && ++requests > 1) return route.continue();
+          if (history) firstRequest = route.request();
           await held;
           if (history) return route.fulfill({ json: { items: [] } });
           await route.continue();
@@ -426,6 +429,13 @@ try {
             assert.equal(requests, 2);
           }
           release();
+          if (history) {
+            assert(firstRequest);
+            const response = await firstRequest.response();
+            assert(response);
+            assert.equal(await response.finished(), null);
+            await page.clock.runFor(32);
+          }
           await item.loaded?.(page);
           await page.clock.runFor(1000);
           await page.waitForTimeout(300);

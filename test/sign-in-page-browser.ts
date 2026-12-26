@@ -869,13 +869,37 @@ try {
     try {
       await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
       await page.goto(`${origin}/#agents`, { waitUntil: "commit" });
-      const notice = page.locator(".startup-notice");
-      await notice.waitFor({ timeout: 10000 });
-      await notice.evaluate((node) => node.setAttribute("data-first", ""));
+      await page.waitForFunction(
+        () => {
+          const notice = document.querySelector(".startup-notice");
+          if (
+            !notice
+              ?.querySelector("span")
+              ?.checkVisibility({ visibilityProperty: true })
+          )
+            return false;
+          notice.setAttribute("data-first", "");
+          return true;
+        },
+        undefined,
+        { timeout: 10000 },
+      );
     } finally {
       await held.query("ROLLBACK");
       held.release();
     }
+    const replacement = await page.waitForFunction(() => {
+      if (document.querySelector(".startup-notice[data-first]")) return;
+      return {
+        visible: document
+          .querySelector(".startup-notice span")
+          ?.checkVisibility({ visibilityProperty: true }),
+      };
+    });
+    assert(
+      (await replacement.jsonValue())!.visible,
+      "The replacement frame shows the notice immediately",
+    );
     await page.waitForLoadState("domcontentloaded");
     await settled(page);
     assert.equal(await page.locator(".startup-notice[data-first]").count(), 0);
