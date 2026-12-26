@@ -339,8 +339,10 @@ export function FindingInbox({
   const listAddress = useRef("");
   // The page and address that the filters on screen belong to.
   const shownEntry = useRef("");
-  // Whether the next render shows what an address asked for, or an edit.
-  const applied = useRef(false);
+  // A pending render of the previous list can finish after Back. Only the
+  // render with the requested filters may start tracking edits again.
+  const requested = useRef(0);
+  const [applied, setApplied] = useState(0);
   const shownQuery = useRef<string>(undefined);
   const edited = useRef(false);
   useEffect(() => {
@@ -394,7 +396,9 @@ export function FindingInbox({
         else if (event)
           window.dispatchEvent(new Event("lux:finding-workspace"));
         applyView(view.query);
-        applied.current = true;
+        shownQuery.current = undefined;
+        edited.current = false;
+        setApplied(++requested.current);
         if (restore.current) setPage(restore.current.page);
         else if (shownEntry.current) setPage(listPageAt(shownEntry.current));
       } catch (cause) {
@@ -436,11 +440,10 @@ export function FindingInbox({
     : "";
   const query = JSON.stringify(viewQuery);
   useEffect(() => {
-    if (!locationReady || locationError) return;
-    if (applied.current) edited.current = false;
-    else if (shownQuery.current && shownQuery.current !== query)
+    if (!locationReady || locationError || applied !== requested.current)
+      return;
+    if (shownQuery.current && shownQuery.current !== query)
       edited.current = true;
-    applied.current = false;
     shownQuery.current = query;
     if (!viewHash) return;
     shownHash.current = viewHash;
