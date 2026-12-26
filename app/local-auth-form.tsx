@@ -1,6 +1,13 @@
 "use client";
 
-import { useActionState, useId, type ReactNode } from "react";
+import {
+  useActionState,
+  useId,
+  useState,
+  useTransition,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Alert } from "./homepage/arc/alert.tsx";
 import { Button } from "./homepage/arc/button.tsx";
 import { FormField } from "./homepage/arc/form-field.tsx";
@@ -45,12 +52,29 @@ export default function LocalAuthForm({
   // Replaces the form once it succeeds, for an action that does not redirect.
   done?: ReactNode;
 }) {
-  const [result, run, pending] = useActionState(action, {});
+  const [posted, run, posting] = useActionState(action, {});
+  const [submitted, setSubmitted] = useState<FormResult>();
+  const [sending, start] = useTransition();
+  const result = submitted ?? posted;
+  const pending = posting || sending || !!result.destination;
+
+  function submitForm(event: FormEvent<HTMLFormElement>) {
+    if (done) return;
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    data.set("navigation", "document");
+    start(async () => {
+      const next = await action(result, data);
+      setSubmitted(next);
+      if (next.destination) window.location.assign(next.destination);
+    });
+  }
+
   const id = useId();
   if (result.done && done) return done;
   const firstEditable = fields.findIndex((field) => field.value === undefined);
   return (
-    <form action={run}>
+    <form action={run} onSubmit={submitForm}>
       <h1 className={look.title}>{title}</h1>
       {subtitle ? <p className={look.subtitle}>{subtitle}</p> : null}
       <div className={look.message}>

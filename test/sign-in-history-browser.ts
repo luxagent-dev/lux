@@ -6,6 +6,7 @@
 // accounts signs in for real. Clerk's own form needs Clerk, so the test takes
 // the same steps through Next's router that Clerk's library takes.
 import assert from "node:assert/strict";
+import { dashboardDocument } from "./dashboard-document.ts";
 import { randomUUID } from "node:crypto";
 import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
@@ -101,10 +102,12 @@ try {
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
       await page.goto(`${local.origin}/sign-in`);
+      const signedIn = dashboardDocument(page);
       await form(page).fill(email);
       await page.getByLabel("Password", { exact: true }).fill(password);
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await onFindings(page);
+      await signedIn();
       await lookAround(page);
 
       await backTo(page, "/sign-in");
