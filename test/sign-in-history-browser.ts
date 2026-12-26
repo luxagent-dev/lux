@@ -144,7 +144,9 @@ try {
           viewport: { width, height: 844 },
           reducedMotion: "reduce",
         });
+        const deadline = setTimeout(() => void context.close(), 30_000);
         try {
+          console.log("Workspace read", timing, width);
           const { origin } = hosted;
           await context.addCookies([
             {
@@ -184,8 +186,12 @@ try {
                 on() {},
                 off() {},
                 async signOut() {
-                  if (!(await fetch("/hold-logout")).ok)
-                    throw new Error("Failed");
+                  document.body.dataset.logout = "started";
+                  await new Promise<void>((resolve) =>
+                    window.addEventListener("finish-logout", () => resolve(), {
+                      once: true,
+                    }),
+                  );
                   location.assign("/");
                 },
               },
@@ -209,47 +215,45 @@ try {
             await menu.click();
             await page.getByRole("menuitem", { name: "Log out" }).click();
           };
-          // Returning to a visible tab starts a background read.
-          const refresh = () =>
-            page.evaluate(() => {
+          const returnTo = new URL(page.url()).hash;
+          // Hold the data response in this document. Navigating away discards
+          // the wait without leaving a network route for Playwright to finish.
+          const refresh = async () => {
+            await page.evaluate(() => {
+              const send = window.fetch;
+              window.fetch = async (input, init) => {
+                if (!String(input).startsWith("/api/state"))
+                  return send(input, init);
+                window.fetch = send;
+                document.body.dataset.read = "started";
+                await new Promise<void>((resolve) =>
+                  window.addEventListener("reject-read", () => resolve(), {
+                    once: true,
+                  }),
+                );
+                return Response.json({}, { status: 401 });
+              };
               document.dispatchEvent(new Event("visibilitychange"));
             });
-          const hold = async (pattern: string) => {
-            let release!: (status: number) => void;
-            const response = new Promise<number>((resolve) => {
-              release = resolve;
-            });
-            await page.route(
-              pattern,
-              async (route) => {
-                await route.fulfill({ status: await response, json: {} });
-              },
-              { times: 1 },
-            );
-            return { started: page.waitForRequest(pattern), release };
+            await page.locator("body[data-read]").waitFor();
           };
-          const read = await hold("**/api/state*");
-          if (timing === "before" || timing === "expired") {
-            await refresh();
-            await read.started;
-          }
-          const held =
-            timing === "expired" ? null : await hold("**/hold-logout");
-          if (held) {
+          if (timing !== "during") await refresh();
+          if (timing !== "expired") {
             await logout();
-            await held.started;
+            await page.locator("body[data-logout]").waitFor();
           }
           await context.clearCookies();
           if (timing === "during") await refresh();
-          await read.started;
-          read.release(401);
+          await page.evaluate(() =>
+            window.dispatchEvent(new Event("reject-read")),
+          );
           if (timing === "expired") {
             await page
               .getByText("Your session ended", { exact: true })
               .waitFor();
             assert.equal(
               new URL(page.url()).searchParams.get("redirect_url"),
-              "/#findings",
+              "/" + returnTo,
             );
             continue;
           }
@@ -262,17 +266,19 @@ try {
                 () => false,
               )
           ) {
-            held!.release(200);
             redirected.push(`${width} read started ${timing} logout`);
             continue;
           }
-          held!.release(200);
+          await page.evaluate(() =>
+            window.dispatchEvent(new Event("finish-logout")),
+          );
           await page.waitForURL(origin + "/");
           await page
             .getByRole("link", { name: "Sign in", exact: true })
             .first()
             .waitFor();
         } finally {
+          clearTimeout(deadline);
           await context.close();
         }
       }
