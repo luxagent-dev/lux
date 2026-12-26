@@ -19,3 +19,30 @@ registerHooks({
     return { ...result, source: source.replace(backoff, "[20, 50, 100]") };
   },
 });
+
+// Slow only the page renderer, leaving the test runner and server at full speed.
+const { chromium } = await import("playwright");
+const launch = chromium.launch.bind(chromium);
+chromium.launch = async (...args) => {
+  const browser = await launch(...args);
+  const seen = new WeakSet();
+  const slow = async (page) => {
+    if (!seen.has(page)) {
+      seen.add(page);
+      const session = await page.context().newCDPSession(page);
+      await session.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+      console.log("Page CPU slowed 4x");
+    }
+    return page;
+  };
+  const makePage = browser.newPage.bind(browser);
+  browser.newPage = async (...opts) => slow(await makePage(...opts));
+  const makeContext = browser.newContext.bind(browser);
+  browser.newContext = async (...opts) => {
+    const context = await makeContext(...opts);
+    const next = context.newPage.bind(context);
+    context.newPage = async (...params) => slow(await next(...params));
+    return context;
+  };
+  return browser;
+};
