@@ -2,7 +2,7 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { UserError } from "../src/domain.ts";
+import { FormFieldError, UserError } from "../src/user-error.ts";
 import { identityKind } from "../src/identity.ts";
 import type { LocalSession } from "../src/local-accounts.ts";
 import { log } from "../src/operational-logs.ts";
@@ -16,6 +16,7 @@ import { requireIdentity } from "./identity.ts";
 
 export interface FormResult {
   error?: string;
+  field?: string;
   done?: boolean;
 }
 
@@ -44,6 +45,8 @@ async function attempt(
     await work();
     return { done: true };
   } catch (error) {
+    if (error instanceof FormFieldError)
+      return { error: error.message, field: error.field };
     if (error instanceof UserError) return { error: error.message };
     log.error(failure, error);
     return { error: "That didn't work. Try again in a minute." };

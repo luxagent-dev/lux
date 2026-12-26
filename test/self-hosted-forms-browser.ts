@@ -108,7 +108,21 @@ try {
     { "Current password": "wrong-password", "New password": second },
     "Change password",
   );
+  const invalid = invited.page.locator('input[aria-invalid="true"]');
   await invited.page.getByRole("alert").waitFor();
+  assert.equal(await invalid.getAttribute("name"), "current_password");
+  await submit(
+    invited.page,
+    password,
+    { "Current password": first, "New password": "short" },
+    "Change password",
+  );
+  await invited.page
+    .getByRole("alert")
+    .getByText(/at least/)
+    .waitFor();
+  assert.equal(await invalid.getAttribute("name"), "password");
+  checks.push("Only the incorrect password field is marked invalid");
   await submit(
     invited.page,
     password,

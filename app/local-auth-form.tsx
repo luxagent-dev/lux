@@ -69,6 +69,10 @@ export default function LocalAuthForm({
       ))}
       {fields.map((field, index) => {
         const { label, value, type, ...names } = field;
+        const invalid =
+          result.error &&
+          value === undefined &&
+          (!result.field || result.field === field.name);
         const control = {
           ...names,
           id: `${id}-${field.name}`,
@@ -77,9 +81,8 @@ export default function LocalAuthForm({
           readOnly: value !== undefined,
           defaultValue: value,
           autoFocus: index === firstEditable,
-          "aria-invalid":
-            result.error && value === undefined ? true : undefined,
-          "aria-describedby": result.error ? "local-auth-error" : undefined,
+          "aria-invalid": invalid ? true : undefined,
+          "aria-describedby": invalid ? "local-auth-error" : undefined,
         };
         return (
           <FormField

@@ -9,6 +9,7 @@ import {
 } from "node:crypto";
 import { promisify } from "node:util";
 import * as z from "zod";
+import { FormFieldError } from "./user-error.ts";
 import { ensure, UserError } from "./domain.ts";
 import {
   FINDING_INVITER_ACTIVE,
@@ -68,7 +69,8 @@ const linkToken = /^[A-Za-z0-9_-]{20,100}$/;
 function chosenPassword(password: string) {
   const result = newPasswordInput.safeParse(password);
   if (!result.success)
-    throw new UserError(
+    throw new FormFieldError(
+      "password",
       result.error.issues[0]?.message || "Choose a password.",
     );
   return result.data;
@@ -459,11 +461,12 @@ export async function changePassword(
   await limitSignInAttempts();
   const person = await findPerson(id);
   ensure(person, "Account not found.", 404);
-  ensure(
-    await passwordMatches(current, person.passwordHash),
-    "Your current password is incorrect.",
-    401,
-  );
+  if (!(await passwordMatches(current, person.passwordHash)))
+    throw new FormFieldError(
+      "current_password",
+      "Your current password is incorrect.",
+      401,
+    );
   const hash = await hashPassword(chosenPassword(next));
   const { rows } = await database().query<{ revision: string }>(
     `UPDATE lux_local_people SET password_hash=$2,sign_in_revision=$3
