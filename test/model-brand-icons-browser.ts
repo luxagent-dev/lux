@@ -146,16 +146,6 @@ try {
         assert.notEqual(await focused.textContent(), initial);
         await page.keyboard.press(key);
         await list.waitFor({ state: "hidden" });
-        console.log(
-          key,
-          await page
-            .locator(":focus")
-            .evaluate((el) => [
-              el.tagName,
-              el.textContent?.slice(0, 45),
-              el.getAttribute("role"),
-            ]),
-        );
         await destination.and(page.locator(":focus")).waitFor();
         if (key === "Shift+Tab") {
           await page.keyboard.press("Shift+Tab");
@@ -198,11 +188,7 @@ try {
           assert.equal(await control.getAttribute("aria-expanded"), "true");
           assert.equal(await control.getAttribute("aria-controls"), id);
           assert.equal(await page.locator(`[id="${id}"]`).count(), 1);
-          const contrast = await reviewUnmeasuredContrast(
-            page,
-            report.findings,
-          );
-          const measured = new Set(contrast.map((item) => item.selector));
+          const contrast = [];
           const left = await list
             .locator(".model-label > span")
             .evaluateAll((labels) =>
@@ -214,8 +200,7 @@ try {
             const target = page.locator(finding.selector);
             if (
               finding.rule === "text-contrast" &&
-              finding.status === "unresolved" &&
-              measured.has(finding.selector)
+              finding.status === "unresolved"
             ) {
               assert(
                 await target.evaluate(
@@ -223,6 +208,19 @@ try {
                 ),
                 name,
               );
+              // The popup grows as it scrolls. Wait for the label to receive
+              // pointer events before sampling it, without clicking the option.
+              await target.evaluate((el) =>
+                el.scrollIntoView({
+                  block: "center",
+                  inline: "nearest",
+                  behavior: "instant",
+                }),
+              );
+              await target.click({ trial: true });
+              const [sample] = await reviewUnmeasuredContrast(page, [finding]);
+              assert(sample);
+              contrast.push(sample);
             } else if (
               finding.sourceRule === "aria-valid-attr-value" &&
               finding.status === "unresolved" &&
@@ -244,6 +242,7 @@ try {
             } else assert.fail(JSON.stringify(finding));
             verified++;
           }
+          await option.scrollIntoViewIfNeeded();
           reports.push({ name, model, ...report, contrast });
           await writeFile(
             `${output}/${name}.json`,
