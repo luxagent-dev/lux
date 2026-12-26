@@ -414,6 +414,25 @@ try {
       await page.keyboard.press("ArrowUp");
       assert(await field(page).evaluate((e) => e === document.activeElement));
 
+      // Back should focus the last result opened, even across groups.
+      await settled(page, "check");
+      for (const kind of ["Findings", "Runs"]) {
+        const link = group(page, kind).getByRole("link").first();
+        const linkHref = await link.getAttribute("href");
+        assert(linkHref);
+        await link.click();
+        await page.waitForURL((url) => url.hash === linkHref);
+        await field(page).waitFor({ state: "detached" });
+        await page.goBack();
+        await link.waitFor();
+        assert.equal(
+          await page.evaluate(() =>
+            document.activeElement?.getAttribute("href"),
+          ),
+          linkHref,
+        );
+      }
+
       // Words that only the finding's page shows are quoted on the row.
       await settled(page, "zebra");
       await group(page, "Findings")
