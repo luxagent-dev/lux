@@ -672,6 +672,13 @@ test(
         await alerts(vics.own, "guest@example.test");
         await dispatch(undefined, undefined, false);
         assert.deepEqual(await remains(vics.own), closed);
+        await f.pool.query(
+          "UPDATE lux_finding_team_invites SET cancelled_at=NULL WHERE owner=$1",
+          [vics.own.owner],
+        );
+        assert.deepEqual(await remains(vics.own), [0, 1, 0, 0, 0, 0]);
+        await dispatch(undefined, undefined, false);
+        assert.deepEqual(await remains(vics.own), closed);
         // Only a removed person's queue can close.
         await closeFindingQueue(wess.own, "lux");
         assert.deepEqual(await remains(wess.own), untouched);
