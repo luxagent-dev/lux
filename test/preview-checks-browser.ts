@@ -815,6 +815,16 @@ try {
       await view.getByRole("button", { name: "Tests" }).waitFor();
       assert.deepEqual(await heading(), before);
       await view.screenshot({ path: `${output}/${width}-${theme}-fixes.png` });
+      for (const name of ["Tests", "Fixes"]) {
+        await view.getByRole("button", { name, exact: true }).press("Enter");
+        await view
+          .getByRole("button", { name, exact: true, pressed: true })
+          .waitFor();
+        await view.waitForFunction(
+          (label) => document.activeElement?.textContent?.trim() === label,
+          name,
+        );
+      }
       // Fixed later: both pictures, compared with the keyboard and by dragging.
       await open(`#check/${first.id}`, "Gift wrap is missing");
       await view.getByText(/Fixed in/).waitFor();

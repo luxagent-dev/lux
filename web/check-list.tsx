@@ -8,7 +8,13 @@ import { ServiceLogo } from "./icons.tsx";
 import { leaveFor } from "./leave.ts";
 import { navigate, relativeDate, type RequestFn } from "./model.ts";
 import { PlaceholderRows, Waiting } from "./loading.tsx";
-import { EmptyState, FilterTabs, SettingsSwitch, Stepper } from "./ui.tsx";
+import {
+  EmptyState,
+  FilterTabs,
+  focusAfterKey,
+  SettingsSwitch,
+  Stepper,
+} from "./ui.tsx";
 
 type Rule = {
   id: string;
@@ -35,8 +41,17 @@ const failure = (cause: unknown) =>
 
 // The two halves of Reviews: tests of pull requests, and Lux's own fixes.
 export function ReviewHeading({ current }: { current: "tests" | "fixes" }) {
+  const heading = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body)
+      focusAfterKey(
+        heading.current?.querySelector<HTMLButtonElement>(
+          'button[aria-pressed="true"]',
+        ),
+      );
+  }, [current]);
   return (
-    <div className="review-source-heading">
+    <div ref={heading} className="review-source-heading">
       <h1>Reviews</h1>
       <FilterTabs
         label="Reviews"
