@@ -71,6 +71,32 @@ const heading = (page: Page, name: string) =>
 
 const cases: Case[] = [
   {
+    name: "agent-history",
+    hold: "**/api/history/search",
+    path: `/#agent/${agent.id}`,
+    setup: async (page) => {
+      await page.route("**/api/state*", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), bounded: true },
+        });
+      });
+    },
+    check: async (page) => {
+      await page.getByRole("button", { name: "Edit agent settings" }).waitFor();
+      await page.getByText("Loading latest result…").waitFor();
+    },
+    anchor: (page) => page.getByRole("button", { name: "Edit agent settings" }),
+    loaded: async (page) => {
+      await page
+        .getByText("Loading latest result…")
+        .waitFor({ state: "detached" });
+      await page.locator(".agent-run-history a").first().waitFor();
+    },
+  },
+
+  {
     name: "workspace",
     hold: "**/api/state",
     // Findings has a fixed title; Home's title waits for its counts.
@@ -234,7 +260,11 @@ try {
           await page.screenshot({ path: `${output}/${name}-loading.png` });
           const before = await item.anchor?.(page).boundingBox();
           // Data waits offer a retry. Code chunks fail fast to an error view.
-          if (!["findings-code", "section", "dialog"].includes(item.name)) {
+          if (
+            !["agent-history", "findings-code", "section", "dialog"].includes(
+              item.name,
+            )
+          ) {
             await page.clock.runFor(8000);
             await page
               .getByText("This is taking longer than usual.")
