@@ -7,9 +7,7 @@ CREATE TABLE IF NOT EXISTS lux_page_numbers (
   owner text NOT NULL,
   kind text NOT NULL,
   id uuid NOT NULL,
-  number integer NOT NULL CHECK (number > 0),
-  PRIMARY KEY(owner,kind,id),
-  UNIQUE(owner,kind,number)
+  number integer NOT NULL CHECK (number > 0)
 );
 CREATE TABLE IF NOT EXISTS lux_page_counters (
   owner text NOT NULL,
@@ -35,25 +33,51 @@ BEGIN
   RETURN NEW;
 END;
 $$;
-DROP TRIGGER IF EXISTS lux_record_page_created ON lux_records;
-CREATE TRIGGER lux_record_page_created AFTER INSERT ON lux_records
-  FOR EACH ROW WHEN (NEW.kind IN ('agent','project','run')) EXECUTE FUNCTION lux_number_page();
-DROP TRIGGER IF EXISTS lux_record_page_deleted ON lux_records;
-CREATE TRIGGER lux_record_page_deleted AFTER DELETE ON lux_records
-  FOR EACH ROW WHEN (OLD.kind IN ('agent','project','run')) EXECUTE FUNCTION lux_number_page();
-DROP TRIGGER IF EXISTS lux_check_page ON lux_preview_checks;
-CREATE TRIGGER lux_check_page AFTER INSERT OR DELETE ON lux_preview_checks
-  FOR EACH ROW EXECUTE FUNCTION lux_number_page();
-
+-- Read snapshots without blocking writers. Build the indexes in bulk.
 INSERT INTO lux_page_numbers
   SELECT owner,kind,id,row_number() OVER (PARTITION BY owner,kind ORDER BY data->>'createdAt',sequence)
   FROM lux_records WHERE kind IN ('agent','project','run')
-  ON CONFLICT DO NOTHING;
+  AND NOT EXISTS (SELECT 1 FROM lux_page_counters);
 INSERT INTO lux_page_numbers
   SELECT owner,'check',id,row_number() OVER (PARTITION BY owner ORDER BY created_at,id)
-  FROM lux_preview_checks ON CONFLICT DO NOTHING;
+  FROM lux_preview_checks WHERE NOT EXISTS (SELECT 1 FROM lux_page_counters);
+CREATE UNIQUE INDEX IF NOT EXISTS lux_page_id ON lux_page_numbers(owner,kind,id);
+CREATE UNIQUE INDEX IF NOT EXISTS lux_page_number ON lux_page_numbers(owner,kind,number);
 INSERT INTO lux_page_counters
   SELECT owner,kind,max(number) FROM lux_page_numbers GROUP BY owner,kind
   ON CONFLICT DO NOTHING;
+
+-- Finish any writes that raced the scans before handing off to the triggers.
+-- A deletion never releases a number that may have been shared in a link.
+LOCK TABLE lux_records, lux_preview_checks IN SHARE ROW EXCLUSIVE MODE;
+DELETE FROM lux_page_numbers n WHERE n.kind <> 'check' AND NOT EXISTS (
+  SELECT FROM lux_records r WHERE (r.owner,r.kind,r.id)=(n.owner,n.kind,n.id));
+DELETE FROM lux_page_numbers n WHERE n.kind = 'check' AND NOT EXISTS (
+  SELECT FROM lux_preview_checks r WHERE (r.owner,r.id)=(n.owner,n.id));
+WITH missing AS (
+  SELECT r.owner,r.kind,r.id,row_number() OVER (PARTITION BY r.owner,r.kind ORDER BY r.sequence) AS offset_number
+  FROM lux_records r WHERE r.kind IN ('agent','project','run')
+    AND NOT EXISTS (SELECT FROM lux_page_numbers n WHERE (n.owner,n.kind,n.id)=(r.owner,r.kind,r.id))
+  UNION ALL
+  SELECT r.owner,'check',r.id,row_number() OVER (PARTITION BY r.owner ORDER BY r.created_at,r.id)
+  FROM lux_preview_checks r WHERE NOT EXISTS (
+    SELECT FROM lux_page_numbers n WHERE (n.owner,n.kind,n.id)=(r.owner,'check',r.id))
+), added AS (
+  INSERT INTO lux_page_numbers
+    SELECT m.owner,m.kind,m.id,COALESCE(c.last_number,0)+m.offset_number
+    FROM missing m LEFT JOIN lux_page_counters c USING(owner,kind)
+    RETURNING owner,kind,number
+)
+INSERT INTO lux_page_counters
+  SELECT owner,kind,max(number) FROM added GROUP BY owner,kind
+  ON CONFLICT(owner,kind) DO UPDATE SET last_number=excluded.last_number;
+
+CREATE OR REPLACE TRIGGER lux_record_page_created AFTER INSERT ON lux_records
+  FOR EACH ROW WHEN (NEW.kind IN ('agent','project','run')) EXECUTE FUNCTION lux_number_page();
+CREATE OR REPLACE TRIGGER lux_record_page_deleted AFTER DELETE ON lux_records
+  FOR EACH ROW WHEN (OLD.kind IN ('agent','project','run')) EXECUTE FUNCTION lux_number_page();
+CREATE OR REPLACE TRIGGER lux_check_page AFTER INSERT OR DELETE ON lux_preview_checks
+  FOR EACH ROW EXECUTE FUNCTION lux_number_page();
+
 INSERT INTO lux_migrations(version) VALUES(93) ON CONFLICT DO NOTHING;
 COMMIT;

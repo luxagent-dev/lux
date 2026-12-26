@@ -454,7 +454,9 @@ test(
     const files = (await readdir(migrations))
       .filter((file) => file.endsWith(".sql"))
       .sort();
-    for (const file of files.slice(0, 92))
+    const index = files.findIndex((file) => file.endsWith("_page_numbers.sql"));
+    assert.ok(index > 0);
+    for (const file of files.slice(0, index))
       await pool.query(await readFile(new URL(file, migrations), "utf8"));
     const insert = async (owner: string, kind: string, createdAt = "2026") => {
       const id = randomUUID();
@@ -466,7 +468,28 @@ test(
     };
     const later = await insert("one", "run", "2025");
     const first = await insert("one", "run", "2024");
-    await migrate(pool);
+    // Write on a second connection while the first is filling the indexes.
+    const source = await readFile(new URL(files[index]!, migrations), "utf8");
+    const lock = source.indexOf("LOCK TABLE lux_records");
+    assert.ok(lock > 0);
+    const removed = await insert("two", "project");
+    const migration = await pool.connect();
+    try {
+      await migration.query(source.slice(0, lock));
+      await pool.query("DELETE FROM lux_records WHERE id=$1", [removed]);
+      await insert("one", "agent");
+      await migration.query(source.slice(lock));
+    } finally {
+      migration.release(true);
+    }
+    assert.equal(
+      (
+        await pool.query("SELECT id FROM lux_page_numbers WHERE id=$1", [
+          removed,
+        ])
+      ).rowCount,
+      0,
+    );
     const pages = async () =>
       (
         await pool.query(
@@ -484,8 +507,57 @@ test(
       [1, 3, 4, 5, 6, 7],
     );
     await insert("two", "run");
-    await insert("one", "agent");
     await insert("one", "project");
+    const project = await insert("two", "project");
+    const writers = await Promise.all([pool.connect(), pool.connect()]);
+    try {
+      await Promise.all(
+        writers.map(async (client) => {
+          await client.query("BEGIN");
+          await client.query(
+            "INSERT INTO lux_records(owner,kind,id,data) SELECT 'one','agent',gen_random_uuid(),'{}' FROM generate_series(1,10)",
+          );
+          await client.query("COMMIT");
+        }),
+      );
+    } finally {
+      for (const client of writers) client.release(true);
+    }
+    const agents = (
+      await pool.query(
+        "SELECT id,number FROM lux_page_numbers WHERE owner='one' AND kind='agent' ORDER BY number",
+      )
+    ).rows;
+    assert.deepEqual(
+      agents.map((row) => row.number),
+      Array.from({ length: 21 }, (_, i) => i + 1),
+    );
+    assert.equal(
+      (
+        await pool.query("SELECT number FROM lux_page_numbers WHERE id=$1", [
+          project,
+        ])
+      ).rows[0].number,
+      2,
+    );
+    const deleting = [agents[1].id, project];
+    assert.equal(
+      (
+        await pool.query("DELETE FROM lux_records WHERE id=ANY($1::uuid[])", [
+          deleting,
+        ])
+      ).rowCount,
+      2,
+    );
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT id FROM lux_page_numbers WHERE id=ANY($1::uuid[])",
+          [deleting],
+        )
+      ).rowCount,
+      0,
+    );
     assert.equal(
       (await pool.query("SELECT * FROM lux_page_numbers WHERE number=1"))
         .rowCount,
