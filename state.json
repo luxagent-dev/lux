@@ -32563,7 +32563,7 @@
       "number": 1542,
       "head": "f43c9bfad69dbd0a4e171d8802ca0d9d38248d7c",
       "devSha": "f43c9bfad69dbd0a4e171d8802ca0d9d38248d7c",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-26T20:58:48.451Z",
       "requestedAt": "2026-12-26T20:58:35.000Z",
       "separateRelease": false,
@@ -32575,7 +32575,65 @@
         "base": "d533337835803b76e863ae96d97eec6612943560",
         "head": "f43c9bfad69dbd0a4e171d8802ca0d9d38248d7c",
         "branch": "lux-queue/candidate/1542-f43c9bfad69d-d53333783580"
-      }
+      },
+      "integrationRunId": 52007781860,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "7feb3708a11e254462e7f2e90d34b3d1c58221d3",
+        "runId": "52007781860",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 468174308,
+              "files": [
+                "test/agent-page-browser.ts",
+                "test/browser-check.ts",
+                "test/credit-start-browser.ts",
+                "test/demo-page-browser.ts",
+                "test/design-explorer-browser.ts",
+                "test/device-connection-browser.ts",
+                "test/first-test-browser.ts",
+                "test/homepage-browser.ts",
+                "test/integration-screens-browser.ts",
+                "test/phone-navigation-browser.ts",
+                "test/portrait-browser.ts",
+                "test/review-description-browser.ts",
+                "test/run-page-updates-browser.ts",
+                "test/run-review-browser.ts",
+                "test/saved-message-browser.ts",
+                "test/search-pages-browser.ts",
+                "test/session-renewal-browser.ts",
+                "test/settings-hydration-browser.ts",
+                "test/theme-switch-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/run-review-browser.ts",
+                  "name": "test/run-review-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "contracts",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "security",
+            "shard": 1,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52007781860 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
