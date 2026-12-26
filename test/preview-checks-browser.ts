@@ -642,7 +642,13 @@ try {
     [ruleId],
   );
   const daily = commitId("daily");
-  app.push({ ...gift, number: 46, title: "Update footer links", sha: daily });
+  app.push({
+    ...gift,
+    number: 46,
+    title:
+      "Update footer links to the delivery and returns information on the order confirmation page and in the receipt",
+    sha: daily,
+  });
   await app.deploy({ sha: daily, url: preview("daily") });
   await app.tick();
   assert.match((await check(daily)).reason!, /Daily deployment run limit/);
@@ -777,9 +783,37 @@ try {
       assert.match(row("#50"), /from forks/);
       assert.match(row("#46"), /Daily deployment run limit/);
       await audit("list");
+      const heading = () =>
+        view.evaluate(async () => {
+          await document.fonts.ready;
+          const title = document.querySelector("main h1")!;
+          const box = title.getBoundingClientRect();
+          const tests = [...document.querySelectorAll("main button")]
+            .find((button) => button.textContent?.trim() === "Tests")!
+            .getBoundingClientRect();
+          return [
+            box.x,
+            box.y + scrollY,
+            getComputedStyle(title).fontSize,
+            tests.x,
+            tests.y + scrollY,
+          ];
+        });
+      const before = await heading();
+      const lines = await view
+        .getByRole("link", { name: /#46/ })
+        .locator("strong")
+        .evaluate(
+          (element) =>
+            element.getBoundingClientRect().height /
+            Number.parseFloat(getComputedStyle(element).lineHeight),
+        );
+      assert(Math.abs(lines - 2) < 0.1);
+
       await view.getByRole("button", { name: "Fixes" }).click();
       await view.waitForURL(/\/reviews/);
       await view.getByRole("button", { name: "Tests" }).waitFor();
+      assert.deepEqual(await heading(), before);
       await view.screenshot({ path: `${output}/${width}-${theme}-fixes.png` });
       // Fixed later: both pictures, compared with the keyboard and by dragging.
       await open(`#check/${first.id}`, "Gift wrap is missing");

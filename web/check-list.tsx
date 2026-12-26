@@ -34,20 +34,24 @@ const failure = (cause: unknown) =>
   cause instanceof Error ? cause.message : "Cannot reach Lux.";
 
 // The two halves of Reviews: tests of pull requests, and Lux's own fixes.
-export function ReviewTabs({ current }: { current: "tests" | "fixes" }) {
+export function ReviewHeading({ current }: { current: "tests" | "fixes" }) {
   return (
-    <FilterTabs
-      label="Reviews"
-      variant="pills"
-      value={current}
-      options={[
-        ["tests", "Tests"],
-        ["fixes", "Fixes"],
-      ]}
-      onChange={(next) => {
-        if (next !== current) navigate(next === "tests" ? "checks" : "reviews");
-      }}
-    />
+    <div className="review-source-heading">
+      <h1>Reviews</h1>
+      <FilterTabs
+        label="Reviews"
+        variant="pills"
+        value={current}
+        options={[
+          ["tests", "Tests"],
+          ["fixes", "Fixes"],
+        ]}
+        onChange={(next) => {
+          if (next !== current)
+            navigate(next === "tests" ? "checks" : "reviews");
+        }}
+      />
+    </div>
   );
 }
 
@@ -76,8 +80,7 @@ export function CheckList({
   return (
     <section className="checks" aria-label="Pull request tests">
       <header className="checks-heading">
-        <h1>Reviews</h1>
-        <ReviewTabs current="tests" />
+        <ReviewHeading current="tests" />
       </header>
       <CheckSetup agents={agents} request={request} canEdit={canEdit} />
       {pulls ? (
