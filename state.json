@@ -33395,7 +33395,7 @@
       "number": 1582,
       "head": "079586419f82b5e1c9b8d8327c2355a0908185a3",
       "devSha": "079586419f82b5e1c9b8d8327c2355a0908185a3",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-26T23:09:48.831Z",
       "requestedAt": "2026-12-26T23:09:35.000Z",
       "separateRelease": false,
@@ -33407,7 +33407,126 @@
         "base": "a421761efa69857f09f546de8608781fa954a845",
         "head": "079586419f82b5e1c9b8d8327c2355a0908185a3",
         "branch": "lux-queue/candidate/1582-079586419f82-a421761efa69"
-      }
+      },
+      "integrationRunId": 52022883549,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "b917a1f1684ac479417962bf7b4f918ea3036a38",
+        "runId": "52022883549",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 483275997,
+              "files": [
+                "test/hosted-browser.ts",
+                "test/run-link-browser.ts",
+                "test/fix-feed-api.ts",
+                "test/run-logs-api.ts",
+                "test/run-logs-browser.ts",
+                "test/deletion-webhook-http.ts",
+                "test/agent-status-groups-browser.ts",
+                "test/mcp-query-values-http.ts",
+                "test/connection-failure-logs-http.ts",
+                "test/request-alerts-http.ts",
+                "test/finding-views-browser.ts",
+                "test/linear-sync-browser.ts",
+                "test/enterprise-audit-browser.ts",
+                "test/enterprise-data-controls-browser.ts",
+                "test/enterprise-operations.ts",
+                "test/enterprise-run-admission-browser.ts",
+                "test/enterprise-security-policies.ts",
+                "test/enterprise-service-accounts.ts",
+                "test/enterprise-workspaces-http.ts",
+                "test/invitation-error-browser.ts",
+                "test/alert-recipients-browser.ts",
+                "test/sign-in-history-browser.ts",
+                "test/synthetics-report-http.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/sign-in-history-browser.ts",
+                  "name": "test/sign-in-history-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "hosted",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 483275997,
+              "files": [
+                "test/hosted-browser.ts",
+                "test/dispatch-idle-http.ts",
+                "test/run-closing-http.ts",
+                "test/deleted-account-recovery-http.ts",
+                "test/finding-list-filters-browser.ts",
+                "test/agent-organization-http.ts",
+                "test/database-unavailable-http.ts",
+                "test/dashboard-load-failure-browser.ts",
+                "test/expired-connection-http.ts",
+                "test/page-crash-logs-http.ts",
+                "test/action-approvals-browser.ts",
+                "test/finding-search-browser.ts",
+                "test/search-page-browser.ts",
+                "test/finding-tags-browser.ts",
+                "test/finding-fix-request-browser.ts",
+                "test/preview-checks-browser.ts",
+                "test/enterprise-data-controls.ts",
+                "test/enterprise-private-connectors.ts",
+                "test/enterprise-rollback.ts",
+                "test/enterprise-service-accounts-browser.ts",
+                "test/enterprise-sso.ts",
+                "test/enterprise-workspaces-browser.ts",
+                "test/workspace-invitation-email-http.ts",
+                "test/sign-in-page-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/dashboard-load-failure-browser.ts",
+                  "name": "test/dashboard-load-failure-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52022883549 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
