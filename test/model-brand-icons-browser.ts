@@ -188,29 +188,12 @@ try {
           assert.equal(await control.getAttribute("aria-expanded"), "true");
           assert.equal(await control.getAttribute("aria-controls"), id);
           assert.equal(await page.locator(`[id="${id}"]`).count(), 1);
-          // The list grows as it scrolls. Wait for the sample point to
-          // stop moving and become visible before checking its contrast.
+          // Only scroll the list. Scrolling the page behind it moves the
+          // trigger and repositions the popup during measurement.
           const contrast = await reviewUnmeasuredContrast(
             page,
             report.findings,
-            async (selector) => {
-              await page.waitForFunction(async (selector) => {
-                const el = document.querySelector(selector)!;
-                const rect = el.getBoundingClientRect();
-                await new Promise(requestAnimationFrame);
-                const next = el.getBoundingClientRect();
-                return (
-                  rect.y === next.y &&
-                  rect.x === next.x &&
-                  el.contains(
-                    document.elementFromPoint(
-                      rect.left + Math.min(40, rect.width / 2),
-                      rect.top + Math.min(10, rect.height / 2),
-                    ),
-                  )
-                );
-              }, selector);
-            },
+            "nearest",
           );
           const measured = new Set(contrast.map((sample) => sample.selector));
           const left = await list
