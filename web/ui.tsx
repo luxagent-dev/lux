@@ -522,7 +522,9 @@ if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", () => (lastInputWasKey = false), true);
 }
 
-export function containTabFocus(event: KeyboardEvent<HTMLElement>) {
+export function containTabFocus(
+  event: KeyboardEvent<HTMLElement> | globalThis.KeyboardEvent,
+) {
   if (
     event.key !== "Tab" ||
     event.defaultPrevented ||
@@ -531,8 +533,9 @@ export function containTabFocus(event: KeyboardEvent<HTMLElement>) {
     event.altKey
   )
     return;
+  const frame = event.currentTarget as HTMLElement;
   const controls = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
+    ...frame.querySelectorAll<HTMLElement>(
       "button, input, select, textarea, a[href], [tabindex]",
     ),
   ].filter(
@@ -544,7 +547,7 @@ export function containTabFocus(event: KeyboardEvent<HTMLElement>) {
   const edge = event.shiftKey ? controls[0] : controls.at(-1);
   const active = document.activeElement;
   // Before the first Tab, focus is on the window itself.
-  const before = event.shiftKey && active === event.currentTarget;
+  const before = event.shiftKey && active === frame;
   if (edge && (active === edge || before)) {
     event.preventDefault();
     (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
@@ -589,20 +592,7 @@ export function SettingsSurface({
   );
 }
 
-export function DialogFrame({
-  id,
-  title,
-  headingIcon,
-  headingAction,
-  description,
-  children,
-  footer,
-  onClose,
-  wide = false,
-  closeDisabled = false,
-  showCloseLabel = false,
-  container,
-}: {
+type DialogFrameProps = {
   id: string;
   title: string;
   headingIcon?: ReactNode;
@@ -615,67 +605,104 @@ export function DialogFrame({
   closeDisabled?: boolean;
   showCloseLabel?: boolean;
   container?: HTMLElement | null;
-}) {
-  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-  // A dialog focuses its first tab stop when it opens. Without a keyboard that
-  // is the window itself, so the close button opens with no outline or help.
-  const [holdsFocus, setHoldsFocus] = useState(() => !lastInputWasKey);
-  useInertBackground(frame);
+};
+
+export function DialogFrame({ wide, container, ...frame }: DialogFrameProps) {
   return (
     <Dialog
       size={wide ? "xl" : "lg"}
       className="lux-dialog"
       container={container}
     >
-      <div
-        ref={setFrame}
-        id={id}
-        className="dialog-frame"
-        tabIndex={holdsFocus ? 0 : -1}
-        onFocus={() => setHoldsFocus(false)}
-        onKeyDown={containTabFocus}
-      >
-        <div className="dialog-heading">
-          <div>
-            <Dialog.Title
-              className={headingIcon ? "dialog-title-with-icon" : undefined}
-            >
-              {headingIcon}
-              {title}
-            </Dialog.Title>
-            {description ? (
-              <Dialog.Description>{description}</Dialog.Description>
-            ) : null}
-          </div>
-          {headingAction}
-          {showCloseLabel ? (
-            <Button
-              type="button"
+      <OpenDialogFrame {...frame} />
+    </Dialog>
+  );
+}
+
+// Some windows stay on the page while they are closed. Kumo draws what is
+// inside Dialog only while it is open, so this starts anew on each opening.
+function OpenDialogFrame({
+  id,
+  title,
+  headingIcon,
+  headingAction,
+  description,
+  children,
+  footer,
+  onClose,
+  closeDisabled = false,
+  showCloseLabel = false,
+}: Omit<DialogFrameProps, "wide" | "container">) {
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+  // A dialog focuses its first tab stop when it opens. Without a keyboard that
+  // is this frame, which hands the focus to the dialog, so a screen reader
+  // reads the title and the close button shows no outline or help.
+  const [takesFocus, setTakesFocus] = useState(() => !lastInputWasKey);
+  useInertBackground(frame);
+  useEffect(() => {
+    const dialog = frame?.closest<HTMLElement>(".lux-dialog");
+    if (!dialog) return;
+    const contain = (event: globalThis.KeyboardEvent) => {
+      if (event.target === dialog) containTabFocus(event);
+    };
+    dialog.addEventListener("keydown", contain);
+    return () => dialog.removeEventListener("keydown", contain);
+  }, [frame]);
+  return (
+    <div
+      ref={setFrame}
+      id={id}
+      className="dialog-frame"
+      tabIndex={takesFocus ? 0 : undefined}
+      onFocus={(event) => {
+        setTakesFocus(false);
+        if (event.target === event.currentTarget)
+          event.currentTarget
+            .closest<HTMLElement>(".lux-dialog")
+            ?.focus({ preventScroll: true });
+      }}
+      onKeyDown={containTabFocus}
+    >
+      <div className="dialog-heading">
+        <div>
+          <Dialog.Title
+            className={headingIcon ? "dialog-title-with-icon" : undefined}
+          >
+            {headingIcon}
+            {title}
+          </Dialog.Title>
+          {description ? (
+            <Dialog.Description>{description}</Dialog.Description>
+          ) : null}
+        </div>
+        {headingAction}
+        {showCloseLabel ? (
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label={`Close ${title}`}
+            disabled={closeDisabled}
+            onClick={onClose}
+          >
+            Close
+          </Button>
+        ) : (
+          <ControlTooltip label="Close" portal>
+            <ArcButton
               variant="ghost"
+              shape="square"
+              className="dialog-close"
+              icon={<XIcon />}
               aria-label={`Close ${title}`}
               disabled={closeDisabled}
               onClick={onClose}
-            >
-              Close
-            </Button>
-          ) : (
-            <ControlTooltip label="Close" portal>
-              <ArcButton
-                variant="ghost"
-                shape="square"
-                className="dialog-close"
-                icon={<XIcon />}
-                aria-label={`Close ${title}`}
-                disabled={closeDisabled}
-                onClick={onClose}
-              />
-            </ControlTooltip>
-          )}
-        </div>
-        {children ? <div className="dialog-body">{children}</div> : null}
-        {footer ? <div className="dialog-footer">{footer}</div> : null}
+            />
+          </ControlTooltip>
+        )}
       </div>
-    </Dialog>
+      {children ? <div className="dialog-body">{children}</div> : null}
+      {footer ? <div className="dialog-footer">{footer}</div> : null}
+    </div>
   );
 }
 

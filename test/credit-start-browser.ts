@@ -4,9 +4,10 @@
 // wrong amount or skips Stripe, the return from Stripe shows no result,
 // switching to your own key keeps sending credits, an OpenAI agent is offered
 // credits, the key dialog asks for a separate alias or drops accented
-// letters from it, a window opens with a big or outlined close button, a long
-// title pushes that button out, a window has uneven space or text, and the
-// dialogs break at phone width or in either color scheme.
+// letters from it, a window opens with a big or outlined close button, or with
+// no visible focus after the keyboard opened it, a long title pushes that
+// button out, a window has uneven space or text, and the dialogs break at
+// phone width or in either color scheme.
 // Real app and dialogs; hosted account, billing and run responses are
 // intercepted, so no provider, Stripe or run work starts.
 // Evidence: test-results/credit-start/*.png, requests.json and ui.json.
@@ -144,6 +145,54 @@ async function closeButton(page: Page, id: string, width: number) {
   }, id);
   assert.ok(long.fits, "A long title runs out of the window.");
   assert.equal(long.left, opened.box[0], "A long title moved the button.");
+}
+
+// Create agent stays on the page while it is closed, so each opening must ask
+// again whether the keyboard was used.
+async function openingFocus(page: Page) {
+  const open = page.locator("#new-agent");
+  const frame = page.locator("#quickstart-create");
+  const button = frame.locator(".dialog-close");
+  const opened = async (keyboard: boolean) => {
+    await frame.waitFor();
+    // The dialog takes the focus on the next frame.
+    await page.waitForFunction(
+      () => !!document.activeElement?.closest(".lux-dialog"),
+    );
+    const { focus, name, outline, help } = await button.evaluate((element) => {
+      const active = document.activeElement!;
+      return {
+        focus: active === element ? "button" : active.getAttribute("role"),
+        name: document.getElementById(
+          active.getAttribute("aria-labelledby") ?? "",
+        )?.textContent,
+        outline: getComputedStyle(element).outlineStyle,
+        help: document
+          .getElementById(element.getAttribute("aria-describedby")!)!
+          .checkVisibility(),
+      };
+    });
+    assert.deepEqual(
+      { focus, outline, help },
+      keyboard
+        ? { focus: "button", outline: "solid", help: true }
+        : { focus: "dialog", outline: "none", help: false },
+    );
+    if (!keyboard) assert.equal(name, "Create agent");
+  };
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    await frame.waitFor({ state: "detached" });
+  };
+  await open.waitFor();
+  for (const keyboard of [true, false, true]) {
+    if (keyboard) {
+      await open.focus();
+      await page.keyboard.press("Enter");
+    } else await open.click();
+    await opened(keyboard);
+    await close();
+  }
 }
 
 // The window's padding is the only space above and below what it shows, help
@@ -309,6 +358,9 @@ try {
         json: { url: `${app.origin}/?billing=success` },
       });
     });
+
+    await page.goto(`${app.origin}/#agents`);
+    await openingFocus(page);
 
     const runNow = async (id: string) => {
       await page.goto(`${app.origin}/#agent/${id}`);
