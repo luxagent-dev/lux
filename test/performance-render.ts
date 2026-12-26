@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { PostgresStore } from "../src/postgres.ts";
@@ -108,19 +107,17 @@ try {
       cleanPasses: 0,
       discoveryVersion: 0,
     });
-    // The feed reads evidence references, not private evidence blobs.
-    const evidence = {
-      id: randomUUID(),
-      createdAt: new Date().toISOString(),
+    const evidence = await store.insert("evidence", {
       runId: run.id,
       phase: "explore",
       kind: "agent_report",
       contextId: run.id,
-    };
-    await app.pool.query(
-      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'evidence',$2,$3)",
-      ["clerk:user_performance", evidence.id, JSON.stringify(evidence)],
-    );
+      action: { action: "Agent reproduction" },
+      observation: {
+        url: "https://example.test/addresses",
+        body: "The apartment field is empty after reload.",
+      },
+    });
     const finding = await store.insert("finding", {
       projectId: project.id,
       runId: run.id,
@@ -159,6 +156,8 @@ try {
     await page.screenshot({
       path: `artifacts/performance/server-findings-${width}.png`,
     });
+    await context.unrouteAll({ behavior: "ignoreErrors" });
+    await context.close();
     await app.pool.query(
       "DELETE FROM lux_records WHERE owner=$1 AND kind IN ('agent','run','evidence','finding')",
       ["clerk:user_performance"],
@@ -172,8 +171,6 @@ try {
       accountIsolation: true,
       privateResponse: true,
     });
-    await context.unrouteAll({ behavior: "ignoreErrors" });
-    await context.close();
   }
   await writeFile(
     "artifacts/performance/server-render.json",
