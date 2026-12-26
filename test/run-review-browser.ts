@@ -528,71 +528,99 @@ try {
       ...opened,
       findings: opened.findings.filter((_, index) => !marker[index]),
     });
-    await actionsPage.setViewportSize(shown);
-    await actionsPage.keyboard.press("Escape");
-    await menu.waitFor({ state: "detached" });
-    assert(await more.evaluate((e) => e === document.activeElement));
     const devtools = await actionsPage.context().newCDPSession(actionsPage);
-    await actionsPage.evaluate(() => {
-      const events: string[] = [];
-      Object.assign(window, { events });
-      for (const name of ["pointerdown", "pointerup", "touchend", "click"]) {
-        document.addEventListener(
-          name,
-          (event) => {
-            const el = event.target as HTMLElement;
-            events.push(
-              name +
-                " " +
-                (el.closest("button,[role=menuitem]")?.textContent ||
-                  el.tagName),
-            );
+    await devtools.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    for (let sample = 1; sample <= 10; sample++) {
+      if (sample !== 1) {
+        await menu.waitFor({ state: "detached" });
+        await activate(more);
+        await menu.waitFor();
+        await actionsPage.setViewportSize({ width, height: 3200 });
+        await actionsPage.waitForFunction(() => innerHeight === 3200);
+      }
+      await actionsPage.setViewportSize(shown);
+      await actionsPage.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached" });
+      assert(await more.evaluate((e) => e === document.activeElement));
+      await actionsPage.evaluate(() => {
+        const events: string[] = [];
+        Object.assign(window, { events });
+        if ((window as any).observing) return;
+        (window as any).observing = true;
+        for (const name of ["pointerdown", "pointerup", "touchend", "click"]) {
+          document.addEventListener(
+            name,
+            (event) => {
+              const el = event.target as HTMLElement;
+              const events = (window as any).events;
+              const pt = event as PointerEvent;
+              const item = [
+                ...document.querySelectorAll("[role=menuitem]"),
+              ].find((el) => el.textContent === "Copy report");
+              events.push(
+                name +
+                  " y=" +
+                  pt.clientY +
+                  " top=" +
+                  item?.getBoundingClientRect().top,
+              );
+              events.push(
+                name +
+                  " " +
+                  (el.closest("button,[role=menuitem]")?.textContent ||
+                    el.tagName),
+              );
+            },
+            true,
+          );
+        }
+        new MutationObserver(() => {
+          const events = (window as any).events;
+          const notice =
+            "notice " + document.querySelector("#notice")?.textContent;
+          if (events.at(-1) !== notice) events.push(notice);
+        }).observe(document.body, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+      });
+      // Clipboard denial must still produce the existing failure feedback.
+      await actionsPage.evaluate(() =>
+        Object.defineProperty(navigator.clipboard, "writeText", {
+          configurable: true,
+          value: () => {
+            (window as any).events.push("denial invoked");
+            return Promise.reject(new Error("Clipboard denied"));
           },
-          true,
+        }),
+      );
+
+      await pick("Copy report");
+      try {
+        await actionsPage.waitForFunction(() =>
+          (window as any).events.includes("denial invoked"),
+        );
+        await actionsPage
+          .getByText("The browser did not permit clipboard access.", {
+            exact: true,
+          })
+          .waitFor();
+      } finally {
+        console.log(
+          "Observed",
+          sample,
+          width,
+          JSON.stringify(
+            await actionsPage.evaluate(() => ({
+              events: (window as any).events,
+              notice: document.querySelector("#notice")?.textContent,
+              open: !!document.querySelector("[role=menu]"),
+              override: Object.hasOwn(navigator.clipboard, "writeText"),
+            })),
+          ),
         );
       }
-      new MutationObserver(() => {
-        const notice =
-          "notice " + document.querySelector("#notice")?.textContent;
-        if (events.at(-1) !== notice) events.push(notice);
-      }).observe(document.body, {
-        childList: true,
-        subtree: true,
-        characterData: true,
-      });
-    });
-    // Clipboard denial must still produce the existing failure feedback.
-    await actionsPage.evaluate(() =>
-      Object.defineProperty(navigator.clipboard, "writeText", {
-        configurable: true,
-        value: () => {
-          (window as any).events.push("denial invoked");
-          return Promise.reject(new Error("Clipboard denied"));
-        },
-      }),
-    );
-    await devtools.send("HeapProfiler.collectGarbage");
-    await devtools.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-    await pick("Copy report");
-    try {
-      await actionsPage
-        .getByText("The browser did not permit clipboard access.", {
-          exact: true,
-        })
-        .waitFor();
-    } finally {
-      console.log(
-        "Observed",
-        width,
-        JSON.stringify(
-          await actionsPage.evaluate(() => ({
-            events: (window as any).events,
-            notice: document.querySelector("#notice")?.textContent,
-            open: !!document.querySelector("[role=menu]"),
-            override: Object.hasOwn(navigator.clipboard, "writeText"),
-          })),
-        ),
-      );
     }
     await actionsPage.close();
   }
