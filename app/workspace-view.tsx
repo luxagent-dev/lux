@@ -35,29 +35,24 @@ function SignedInDashboard(
 ) {
   const account = useAccountSession();
   const signingOut = useRef(false);
-  const [failed, setFailed] = useState(false);
+  const [notice, setNotice] = useState<"slow" | "failed">();
   const signOut = async () => {
-    if (signingOut.current) return;
+    if (signingOut.current) return setNotice("slow");
     // The provider owns navigation until the dashboard unmounts. A request
     // already in flight may lose its session before that happens.
     signingOut.current = true;
-    setFailed(false);
-    let timeout: number | undefined;
+    setNotice(undefined);
+    // A slow logout can still succeed. Keep its navigation and offer
+    // another attempt only when the provider has actually rejected it.
+    const timeout = window.setTimeout(() => setNotice("slow"), 10_000);
     try {
-      await Promise.race([
-        account.signOut(),
-        new Promise<never>((_, reject) => {
-          timeout = window.setTimeout(
-            () => reject(new Error("Logout timed out.")),
-            10_000,
-          );
-        }),
-      ]);
+      await account.signOut();
+      setNotice(undefined);
     } catch (error) {
       // A self-hosted server action redirects on success.
       unstable_rethrow(error);
       signingOut.current = false;
-      setFailed(true);
+      setNotice("failed");
     } finally {
       window.clearTimeout(timeout);
     }
@@ -76,13 +71,28 @@ function SignedInDashboard(
           </button>
         }
       />
-      {failed && (
-        <Dialog.Root open onOpenChange={setFailed}>
+      {notice && (
+        <Dialog.Root
+          open
+          onOpenChange={(open) => !open && setNotice(undefined)}
+        >
           <DialogFrame
-            id="logout-failed"
-            title="Could not log out"
-            onClose={() => setFailed(false)}
-            footer={<Button onClick={signOut}>Try again</Button>}
+            id="logout-notice"
+            title={
+              notice === "slow"
+                ? "Logging out is taking longer than usual"
+                : "Could not log out"
+            }
+            onClose={() => setNotice(undefined)}
+            footer={
+              notice === "slow" ? (
+                <Button onClick={() => window.location.reload()}>
+                  Reload page
+                </Button>
+              ) : (
+                <Button onClick={signOut}>Try again</Button>
+              )
+            }
           />
         </Dialog.Root>
       )}

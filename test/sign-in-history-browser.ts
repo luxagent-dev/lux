@@ -189,7 +189,8 @@ try {
                   const failure = document.body.dataset.failure;
                   delete document.body.dataset.failure;
                   if (failure === "reject") throw new Error("Logout failed.");
-                  if (failure === "silent") return new Promise<void>(() => {});
+                  if (document.body.dataset.logout)
+                    throw new Error("Duplicate logout");
                   document.body.dataset.logout = "started";
                   await new Promise<void>((resolve) =>
                     window.addEventListener("finish-logout", () => resolve(), {
@@ -242,22 +243,28 @@ try {
             await page.locator("body[data-read]").waitFor();
           };
           if (timing !== "during") await refresh();
-          if (timing === "during") {
-            await page.evaluate(
-              (failure) => {
-                document.body.dataset.failure = failure;
-              },
-              width === 1440 ? "reject" : "silent",
-            );
+          if (timing === "during" && width === 1440) {
+            await page.evaluate(() => {
+              document.body.dataset.failure = "reject";
+            });
             await logout();
             const dialog = page.getByRole("dialog", {
               name: "Could not log out",
             });
-            await dialog.waitFor({ timeout: 15_000 });
             await dialog.getByRole("button", { name: "Try again" }).click();
-          } else if (timing === "before") await logout();
+          } else if (timing !== "expired") await logout();
           if (timing !== "expired")
             await page.locator("body[data-logout]").waitFor();
+          if (timing === "during" && width === 390) {
+            // A silent provider may still complete. Do not start a second
+            // logout or let a late 401 steal the first one's navigation.
+            const slow = page.getByRole("dialog", {
+              name: "Logging out is taking longer than usual",
+            });
+            await slow.waitFor({ timeout: 15_000 });
+            assert.equal(await slow.getByText("Try again").count(), 0);
+            await slow.getByRole("button", { name: "Reload page" }).waitFor();
+          }
           await context.clearCookies();
           if (timing === "during") await refresh();
           await page.evaluate(() =>
