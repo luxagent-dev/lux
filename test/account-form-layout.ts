@@ -32,13 +32,17 @@ export async function checkAccountForms(browser: Browser, origin: string) {
     await session.send("Page.setFontSizes", { fontSizes: { standard: 32 } });
     const layout = await page
       .locator("[data-scene-after]")
-      .evaluate((host, look) => {
+      .evaluate(async (host, look) => {
         host.innerHTML = `
         <style>
           .method { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
           .feedback { position: absolute }
         </style>
-        <h1 class="${look.headerTitle}">Forgot password?</h1>
+        <div class="cl-signIn-forgotPasswordMethods">
+          <div class="cl-header">
+            <h1 class="cl-headerTitle ${look.headerTitle}">Forgot password?</h1>
+          </div>
+        </div>
         <button class="${look.socialButtonsBlockButton}">
           <span class="method ${look.socialButtonsBlockButtonText}">Continue with GitHub</span>
         </button>
@@ -56,6 +60,10 @@ export async function checkAccountForms(browser: Browser, origin: string) {
         </div>
         <button type="submit" class="${look.formButtonPrimary}">Continue</button>`;
         const heading = host.querySelector("h1")!;
+        const word = document.createRange();
+        word.selectNodeContents(heading);
+        word.setStart(heading.firstChild!, "Forgot ".length);
+        await document.fonts.load(getComputedStyle(heading).font, "password?");
         const labels = host.querySelectorAll(".method");
         const reveal = host.querySelector(
           'button[aria-label="Show password"]',
@@ -64,7 +72,9 @@ export async function checkAccountForms(browser: Browser, origin: string) {
         const error = host.querySelector("p")!;
         const input = host.querySelector("input")!;
         return {
-          headingFits: heading.scrollWidth <= heading.clientWidth,
+          headingFits:
+            heading.scrollWidth <= heading.clientWidth &&
+            word.getClientRects().length === 1,
           labelsFit: Array.from(labels).every((label) => {
             const button = label.closest("button")!.getBoundingClientRect();
             const text = label.getBoundingClientRect();

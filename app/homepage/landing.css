@@ -863,6 +863,26 @@ html[data-smooth]:has(.landing) {
     }
   }
 
+  /* In Lux Display, “password” takes 3.82em and “password?” takes
+     4.31em. Cap only these headings when the word would split. */
+  @media (width < 64rem) {
+    :where(
+      .cl-signIn-password,
+      .cl-card:has(input[name="confirmPassword"]),
+      .cl-signIn-forgotPasswordMethods
+    ) .cl-header {
+      container-type: inline-size;
+
+      .cl-headerTitle {
+        font-size: min(2.25rem, 26cqi);
+      }
+    }
+
+    .cl-signIn-forgotPasswordMethods .cl-headerTitle {
+      font-size: min(2.25rem, 23.2cqi);
+    }
+  }
+
   /* Clerk sets a one-line height inline and stacks feedback with absolute
      positioning. Share one grid cell so a second line pushes the button down. */
   .cl-formField div:has(> .cl-formFieldErrorText) {
