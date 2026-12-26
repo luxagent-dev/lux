@@ -13,6 +13,7 @@ export function FindingRowsPlaceholder({
     <Pending label={label} className="finding-list">
       {ROWS.map((title, index) => (
         <div className="finding-list-row" key={index}>
+          <span className="finding-list-dot" />
           <span className="finding-list-title">
             <Placeholder width={title} />
           </span>

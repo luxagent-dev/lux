@@ -5,7 +5,7 @@
 // the refresh builds the dashboard again, and typed text or the scroll is lost;
 // the page area is empty while the dashboard starts, for good when some of its
 // code never arrives, or again when other placeholders or the page take over;
-// the list's placeholders blink;
+// the list's placeholders blink, or start elsewhere than its titles;
 // a page that isn't open is announced as the current one;
 // while the dashboard starts, one row of the menu is paler than the others.
 // Uses the production Next server and PostgreSQL. Clerk's own form needs Clerk,
@@ -200,6 +200,8 @@ try {
     shown: Look[];
     frames: string[];
     drawn: boolean;
+    /** Where the title of a placeholder row was drawn. */
+    bar?: { left: number; width: number };
   };
   /** Notes every page and navigation mark that is visible, at each change. */
   const watch = () => {
@@ -277,6 +279,13 @@ try {
       // The list's placeholders stay until its rows replace them.
       if (visible(".finding-list.pending")) {
         waiting = true;
+        const bar = document
+          .querySelector(
+            ".finding-list.pending .finding-list-title .placeholder-line > span",
+          )!
+          .getBoundingClientRect();
+        if (bar.width)
+          Object.assign(window, { bar: { left: bar.left, width: bar.width } });
       } else if (
         !visible(".finding-inbox") ||
         visible(".finding-inbox-empty, .finding-list:not(.pending) > *")
@@ -542,6 +551,15 @@ try {
         await page.goto("about:blank");
         await page.goto(origin + place.address);
         await check(page, "opened with late code,", place);
+        const bar = await page.evaluate(() => (window as unknown as Shown).bar);
+        const title = await page
+          .locator(".finding-list-title a")
+          .first()
+          .evaluate((element) => element.getBoundingClientRect().left);
+        if (!bar || Math.abs(bar.left - title) > 1 || bar.width < 100)
+          wrong.push(
+            `Placeholder titles at ${width}: ${JSON.stringify({ bar, title })}`,
+          );
       }
       await context.close();
     }
