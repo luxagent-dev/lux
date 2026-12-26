@@ -11,34 +11,28 @@ import { hero } from "../content/site.ts";
 import { PillButton } from "../ui.tsx";
 import { HEADING, LINK, Prose, TEXT } from "../reading/prose.tsx";
 import { ReadingPage } from "../reading/reading-page.tsx";
-import { BugReplay, type Frame } from "./bug-replay.tsx";
+import { BugRecording, type Moment } from "./bug-recording.tsx";
 import { ReportList } from "./report-list.tsx";
 
 const BUGS = "Six real bugs";
 const NUMBERS = "How often Lux was right";
 
-// Each step is a line of text, then its picture. The picture's title says where
-// the pointer goes next and what to look at, in percentages of the picture.
-function frames(markdown: string): Frame[] {
+// Each step is a line of text, then its picture. The picture's title says when
+// the step starts in the recording, in seconds, and which part a phone shows.
+function moments(markdown: string): Moment[] {
   const steps = [
-    ...markdown.matchAll(/^\d+\. (.+)\n\n +!\[(.+)\]\((\S+)(?: "(.+)")?\)$/gm),
+    ...markdown.matchAll(
+      /^\d+\. (.+)\n\n +!\[(.+)\]\((\S+) "at ([\d.]+)(?:; look ([\d.]+) ([\d.]+) ([\d.]+))?"\)$/gm,
+    ),
   ];
-  if (!steps.length) throw new Error("A replay is missing its steps.");
-  return steps.map(([, text, alt, image, places = ""]) => {
-    const place = (name: string) =>
-      new RegExp(`${name} ([\\d. ]+)`)
-        .exec(places)?.[1]!
-        .trim()
-        .split(" ")
-        .map(Number);
-    return {
-      text: text!,
-      alt: alt!,
-      image: image!,
-      pointer: place("pointer") as Frame["pointer"],
-      mark: place("mark") as Frame["mark"],
-    };
-  });
+  if (!steps.length) throw new Error("A recording is missing its steps.");
+  return steps.map(([, text, alt, image, at, x, y, zoom]) => ({
+    text: text!,
+    alt: alt!,
+    image: image!,
+    at: Number(at),
+    look: x ? [Number(x), Number(y), Number(zoom)] : undefined,
+  }));
 }
 
 function Bug({ title: name, body }: { title: string; body: string }) {
@@ -49,37 +43,38 @@ function Bug({ title: name, body }: { title: string; body: string }) {
     if (!found) throw new Error(`${app} needs a "${wanted}" part.`);
     return found.body;
   };
+  const before = moments(part("The bug"));
+  const after = moments(part("After the fix"));
+  const about = (
+    <>
+      <p className="text-[max(0.9375rem,13px)] leading-5 text-[#949494]">
+        {app}
+      </p>
+      <h3 className="mt-1 text-[1.25rem] font-[650] leading-7 text-ink">
+        {title}
+      </h3>
+      <p className="mt-2 max-w-[40rem] text-[1.0625rem] leading-7 text-[#c4c4c2]">
+        {intro}
+      </p>
+    </>
+  );
+  const outcome = (
+    <dl className="grid gap-x-10 gap-y-5 border-t border-line p-5 text-[1.0625rem] leading-7 text-[#c4c4c2] sm:p-8 md:grid-cols-3">
+      {["Expected", "What Lux saw", "The fix"].map((wanted) => (
+        <div key={wanted}>
+          <dt className="font-[650] text-ink">{wanted}</dt>
+          <dd>
+            <Prose className="[&>p]:mt-0">{part(wanted)}</Prose>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
   return (
     <section id={slug(app)} aria-label={app} className="scroll-mt-28">
-      <BugReplay
-        name={app}
-        before={frames(part("The bug"))}
-        after={frames(part("After the fix"))}
-        intro={
-          <>
-            <p className="text-[max(0.9375rem,13px)] leading-5 text-[#949494]">
-              {app}
-            </p>
-            <h3 className="mt-1 text-[1.25rem] font-[650] leading-7 text-ink">
-              {title}
-            </h3>
-            <p className="mt-2 max-w-[40rem] text-[1.0625rem] leading-7 text-[#c4c4c2]">
-              {intro}
-            </p>
-          </>
-        }
-      >
-        <dl className="grid gap-x-10 gap-y-5 border-t border-line p-5 text-[1.0625rem] leading-7 text-[#c4c4c2] sm:p-8 md:grid-cols-3">
-          {["Expected", "What Lux saw", "The fix"].map((wanted) => (
-            <div key={wanted}>
-              <dt className="font-[650] text-ink">{wanted}</dt>
-              <dd>
-                <Prose className="[&>p]:mt-0">{part(wanted)}</Prose>
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </BugReplay>
+      <BugRecording name={app} before={before} after={after} intro={about}>
+        {outcome}
+      </BugRecording>
     </section>
   );
 }

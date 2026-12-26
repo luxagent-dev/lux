@@ -17,29 +17,29 @@ Choose DeepSeek and the page says 0 rows, as if DeepSeek had never released a mo
 
 1. Open the list of models.
 
-   ![The Model release dates page with a table of models and search filters.](/bugs/deepseek/before-1.webp "pointer 16.1 55.3")
+   ![The Model release dates page with a table of models and search filters.](/bugs/deepseek/before-1.webp "at 0; look 65.5 50 1.6")
 
 2. Choose DeepSeek as the provider.
 
-   ![The Provider filter set to DeepSeek.](/bugs/deepseek/before-2.webp "pointer 95.9 14.4")
+   ![The Provider filter set to DeepSeek.](/bugs/deepseek/before-2.webp "at 4.8; look 10 62 2.4")
 
 3. Press Search. The table is empty.
 
-   ![An empty table that says 200 OK, 0 rows.](/bugs/deepseek/before-3.webp "mark 86.7 19.5 11.7 2.4")
+   ![An empty table that says 200 OK, 0 rows.](/bugs/deepseek/before-3.webp "at 9.5; look 65.5 50 1.6")
 
 #### After the fix
 
 1. Open the list of models.
 
-   ![The Model release dates page with a table of models and search filters.](/bugs/deepseek/after-1.webp "pointer 16.1 55.3")
+   ![The Model release dates page with a table of models and search filters.](/bugs/deepseek/after-1.webp "at 0; look 65.5 50 1.6")
 
 2. Choose DeepSeek as the provider.
 
-   ![The Provider filter set to DeepSeek.](/bugs/deepseek/after-2.webp "pointer 95.9 14.4")
+   ![The Provider filter set to DeepSeek.](/bugs/deepseek/after-2.webp "at 4.8; look 10 62 2.4")
 
 3. Press Search. All seven models are there.
 
-   ![A table of DeepSeek models that says 200 OK, 7 rows.](/bugs/deepseek/after-3.webp "mark 86.7 19.5 11.7 2.4")
+   ![A table of DeepSeek models that says 200 OK, 7 rows.](/bugs/deepseek/after-3.webp "at 9.5; look 65.5 50 1.6")
 
 #### Expected
 
@@ -55,43 +55,43 @@ The filter now sends the name the catalog uses. [Pull request 1](https://github.
 
 ### Dailyo: The right city is marked wrong
 
-The daily puzzle asks for St. Petersburg. Put your pin on the one in Russia and you are told you missed by 8,407 km.
+The daily puzzle asks for St. Petersburg. Put your pin on the one in Russia and you are told you missed by more than 8,400 km.
 
 #### The bug
 
 1. Reach question 3 of the daily puzzle.
 
-   ![A map puzzle that says Find St. Petersburg.](/bugs/cities/before-1.webp "pointer 92.7 31.7; mark 1.2 18.6 24.6 5.6")
+   ![A map puzzle that says Find St. Petersburg.](/bugs/cities/before-1.webp "at 0; look 31 40 1.6")
 
 2. Enlarge the map.
 
-   ![The enlarged world map.](/bugs/cities/before-2.webp "pointer 59 18")
+   ![The enlarged world map.](/bugs/cities/before-2.webp "at 4.6; look 69 50 1.6")
 
 3. Put the pin on St. Petersburg, Russia.
 
-   ![A pin on St. Petersburg, Russia.](/bugs/cities/before-3.webp "pointer 50 93.7")
+   ![A pin on St. Petersburg, Russia.](/bugs/cities/before-3.webp "at 7.3; look 69 50 1.6")
 
 4. Press Check pin. The game wanted Florida.
 
-   ![The result: St. Petersburg, United States. 8,407 km away.](/bugs/cities/before-4.webp "mark 1.8 74.1 20.1 5.5")
+   ![The result: St. Petersburg, United States. 8,529 km away.](/bugs/cities/before-4.webp "at 19.5; look 31 60 1.6")
 
 #### After the fix
 
 1. Reach question 3. It now names the country.
 
-   ![A map puzzle that says Find St. Petersburg, United States.](/bugs/cities/after-1.webp "pointer 92.7 31.7; mark 1.2 18.6 41.5 5.6")
+   ![A map puzzle that says Find St. Petersburg, United States.](/bugs/cities/after-1.webp "at 0; look 31 40 1.6")
 
 2. Enlarge the map.
 
-   ![The enlarged world map.](/bugs/cities/after-2.webp "pointer 23.3 34.7")
+   ![The enlarged world map.](/bugs/cities/after-2.webp "at 4.3; look 69 50 1.6")
 
 3. Put the pin on St. Petersburg, Florida.
 
-   ![A pin on St. Petersburg, Florida.](/bugs/cities/after-3.webp "pointer 50 93.7")
+   ![A pin on St. Petersburg, Florida.](/bugs/cities/after-3.webp "at 8.7; look 69 50 1.6")
 
-4. Press Check pin. 4 km away.
+4. Press Check pin. 3 km away.
 
-   ![The result: 4 km away.](/bugs/cities/after-4.webp "mark 1.8 74.1 14.4 5.5")
+   ![The result: 3 km away.](/bugs/cities/after-4.webp "at 23.6; look 31 60 1.6")
 
 #### Expected
 
@@ -111,23 +111,31 @@ Turn on Per serving and seeds still show 24% of your daily calories. That is the
 
 #### The bug
 
-1. Open Food categories and find Seed. 100 g is 24% of your daily calories.
+1. Open Food categories.
 
-   ![Food categories, with the Seed card showing 24% calories.](/bugs/serving/before-1.webp "pointer 2.1 90.7; mark 59.9 35.6 37.9 28.8")
+   ![The Food categories page with a chart of average calories.](/bugs/serving/before-1.webp "at 0; look 31 50 1.6")
 
-2. Turn on Per serving. It still says 24%.
+2. Find Seed. 100 g is 24% of your daily calories.
 
-   ![Per serving is on and the Seed card still shows 24% calories.](/bugs/serving/before-2.webp "mark 59.9 35.6 37.9 28.8")
+   ![Food categories, with the Seed card showing 24% calories.](/bugs/serving/before-2.webp "at 5; look 78 50 1.6")
+
+3. Turn on Per serving. It still says 24%.
+
+   ![Per serving is on and the Seed card still shows 24% calories.](/bugs/serving/before-3.webp "at 11.5; look 78 55 2")
 
 #### After the fix
 
-1. Open Food categories and find Seed. 100 g is 24% of your daily calories.
+1. Open Food categories.
 
-   ![Food categories, with the Seed card showing 24% calories.](/bugs/serving/after-1.webp "pointer 2.1 90.7; mark 59.9 35.6 37.9 28.8")
+   ![The Food categories page with a chart of average calories.](/bugs/serving/after-1.webp "at 0; look 31 50 1.6")
 
-2. Turn on Per serving. It says 7%.
+2. Find Seed. 100 g is 24% of your daily calories.
 
-   ![Per serving is on and the Seed card shows 7% calories.](/bugs/serving/after-2.webp "mark 59.9 35.6 37.9 28.8")
+   ![Food categories, with the Seed card showing 24% calories.](/bugs/serving/after-2.webp "at 5; look 78 50 1.6")
+
+3. Turn on Per serving. It says 7%.
+
+   ![Per serving is on and the Seed card shows 7% calories.](/bugs/serving/after-3.webp "at 12.2; look 78 55 2")
 
 #### Expected
 
@@ -149,37 +157,37 @@ Set ivory text on navy, look at a comparison, and close it. Your colors are gone
 
 1. Set ivory text on a navy background.
 
-   ![A sample site with ivory text on navy.](/bugs/compare/before-1.webp "pointer 69.3 94.7")
+   ![A sample site with ivory text on navy.](/bugs/compare/before-1.webp "at 0; look 50 60 1.6")
 
 2. Open More tools.
 
-   ![The More tools menu, open.](/bugs/compare/before-2.webp "pointer 60.6 52.3")
+   ![The More tools menu, open.](/bugs/compare/before-2.webp "at 21.5; look 50 60 1.8")
 
-3. Choose Compare palettes.
+3. Choose Compare.
 
-   ![Two palettes side by side, with neutral text and background.](/bugs/compare/before-3.webp "pointer 2.7 4.3")
+   ![Two palettes side by side, with neutral text and background.](/bugs/compare/before-3.webp "at 24.8; look 50 50 1.6")
 
 4. Close the comparison. The navy is now black.
 
-   ![The sample site, now light gray on near-black.](/bugs/compare/before-4.webp "mark 28.6 89.6 13.6 8.4")
+   ![The sample site, now light gray on near-black.](/bugs/compare/before-4.webp "at 35.2; look 50 50 1.6")
 
 #### After the fix
 
 1. Set ivory text on a navy background.
 
-   ![A sample site with ivory text on navy.](/bugs/compare/after-1.webp "pointer 69.3 94.7")
+   ![A sample site with ivory text on navy.](/bugs/compare/after-1.webp "at 0; look 50 60 1.6")
 
 2. Open More tools.
 
-   ![The More tools menu, open.](/bugs/compare/after-2.webp "pointer 60.6 52.3")
+   ![The More tools menu, open.](/bugs/compare/after-2.webp "at 17.1; look 50 60 1.8")
 
-3. Choose Compare palettes.
+3. Choose Compare.
 
-   ![Two palettes side by side, both on navy.](/bugs/compare/after-3.webp "pointer 2.7 4.3")
+   ![Two palettes side by side. The left one still has the navy background.](/bugs/compare/after-3.webp "at 19.5; look 50 50 1.6")
 
 4. Close the comparison. The colors are still yours.
 
-   ![The sample site, still ivory on navy.](/bugs/compare/after-4.webp "mark 28.6 89.6 13.6 8.4")
+   ![The sample site, still ivory on navy.](/bugs/compare/after-4.webp "at 26.6; look 50 50 1.6")
 
 #### Expected
 
@@ -201,29 +209,29 @@ Open the command palette and type. The box stays empty and the list never gets s
 
 1. Press Control and K on the dashboard.
 
-   ![The React ASCII dashboard.](/bugs/palette/before-1.webp)
+   ![The React ASCII dashboard.](/bugs/palette/before-1.webp "at 0; look 50 45 1.6")
 
 2. The command palette opens.
 
-   ![The command palette, listing eight commands.](/bugs/palette/before-2.webp "pointer 50 24.2")
+   ![The command palette, listing eight commands.](/bugs/palette/before-2.webp "at 2.7; look 50 42 2")
 
 3. Type “scale”. The box is still empty.
 
-   ![The search box is empty and all eight commands are still listed.](/bugs/palette/before-3.webp "mark 32.7 22.8 34.6 2.8")
+   ![The search box is empty and all eight commands are still listed.](/bugs/palette/before-3.webp "at 5.4; look 50 32 2.2")
 
 #### After the fix
 
 1. Press Control and K on the dashboard.
 
-   ![The React ASCII dashboard.](/bugs/palette/after-1.webp)
+   ![The React ASCII dashboard.](/bugs/palette/after-1.webp "at 0; look 50 45 1.6")
 
 2. The command palette opens.
 
-   ![The command palette, listing eight commands.](/bugs/palette/after-2.webp "pointer 50 24.2")
+   ![The command palette, listing eight commands.](/bugs/palette/after-2.webp "at 3.5; look 50 42 2")
 
 3. Type “scale”. One command is left.
 
-   ![The search box says scale and one command is listed.](/bugs/palette/after-3.webp "mark 32.7 22.8 34.6 2.8")
+   ![The search box says scale and one command is listed.](/bugs/palette/after-3.webp "at 6.2; look 50 32 2.2")
 
 #### Expected
 
@@ -245,29 +253,29 @@ Zoom in and click a label to edit it. The box opens over empty canvas, more than
 
 1. Open the editor with its first diagram.
 
-   ![A diagram with three states.](/bugs/editbox/before-1.webp)
+   ![A diagram with three states.](/bugs/editbox/before-1.webp "at 0; look 28 42 1.6")
 
-2. Press = five times to zoom in.
+2. Zoom in with the scroll wheel.
 
-   ![The diagram zoomed in to 249%.](/bugs/editbox/before-2.webp "pointer 36.7 34.8")
+   ![The diagram, zoomed in on state q1.](/bugs/editbox/before-2.webp "at 2.8; look 45 50 1.6")
 
-3. Click the label “a”. Its edit box opens far below.
+3. Click the label “a”. Its edit box opens far to the right.
 
-   ![A small edit box over empty canvas, far from the label.](/bugs/editbox/before-3.webp "mark 42.9 46.4 3.6 4.3")
+   ![A small edit box over empty canvas, far from the label.](/bugs/editbox/before-3.webp "at 5.9; look 27 50 2")
 
 #### After the fix
 
 1. Open the editor with its first diagram.
 
-   ![A diagram with three states.](/bugs/editbox/after-1.webp)
+   ![A diagram with three states.](/bugs/editbox/after-1.webp "at 0; look 28 42 1.6")
 
-2. Press = five times to zoom in.
+2. Zoom in with the scroll wheel.
 
-   ![The diagram zoomed in to 249%.](/bugs/editbox/after-2.webp "pointer 36.7 34.8")
+   ![The diagram, zoomed in on state q1.](/bugs/editbox/after-2.webp "at 2.8; look 45 50 1.6")
 
 3. Click the label “a”. The edit box opens on it.
 
-   ![A small edit box over the label.](/bugs/editbox/after-3.webp "mark 34.9 33 3.6 4.3")
+   ![A small edit box over the label.](/bugs/editbox/after-3.webp "at 6; look 27 50 2")
 
 #### Expected
 
@@ -312,7 +320,7 @@ In December 2026, Lux reported 86 bugs in seven apps. All seven belong to the pe
 | Batch Test reports 'ERROR' (counted Failed, no reason shown) for a string that Animate rejects normally                                                                         | State diagram tool  | Low      | Arguable | Batch showed ab ACCEPTED, abc ERROR with no reason, and ba REJECTED (1 Passed, 2 Failed), while Animate said 'No transition from q2 on symbol "c". String rejected!'.                                                                                                                     | It happens, but the panel's tip tells users to use only the diagram's alphabet and the code marks other symbols as errors on purpose, so a maintainer could defend ERROR even though the missing reason is unhelpful. |                                                                                                                                                                                                                                                                                                                |                                        |
 | Batch Test labels correctly rejected strings as "Failed" (Contains '101' with 100 and 0 shows 2 Passed, 2 Failed)                                                               | State diagram tool  | Low      | Arguable | Contains '101' with 101, 1101, 100 and 0 gave 2 ACCEPTED and 2 REJECTED rows under a summary of 4 Total, 2 Passed, 2 Failed.                                                                                                                                                              | It happens and the word Failed can mislead, but the rows below say REJECTED and a maintainer could say Passed and Failed simply mean accepted and rejected.                                                           |                                                                                                                                                                                                                                                                                                                |                                        |
 | Ctrl+F, Ctrl++/Ctrl+= , Ctrl+- and Ctrl+0 are hijacked: browser Find and page zoom are blocked and the canvas zooms or fits instead                                             | State diagram tool  | Low      | Arguable | With the canvas in use, Ctrl+F fitted the view, Ctrl+= and Ctrl+- zoomed the canvas and Ctrl+0 reset it, and each key press was cancelled so the browser would not act on it.                                                                                                             | It happens, but nothing the app documents is broken, and canvas tools often take over the zoom keys, so a maintainer could keep it (Ctrl+F is the harder one to defend).                                              | Browser find is not fully unavailable: with the test-string box focused, Ctrl+F was not cancelled.                                                                                                                                                                                                             |                                        |
-| Cities asks "Find St. Petersburg" without a country and scores a correct pin in Russia as 8,407 km off (the answer is St. Petersburg, Florida)                                  | Dailyo              | Medium   | Real     | Question 3 on 2026-12-22 read only "Find St. Petersburg", and a pin at 60.16° N, 28.02° E was scored "St. Petersburg, United States", "8,407 km away".                                                                                                                                    | The game's own city list holds both cities, but the question never says which one it wants, so a correct pin in Russia is scored as a large miss.                                                                     |                                                                                                                                                                                                                                                                                                                | [Replay](/results#dailyo)              |
+| Cities asks "Find St. Petersburg" without a country and scores a correct pin in Russia as more than 8,400 km off (the answer is St. Petersburg, Florida)                        | Dailyo              | Medium   | Real     | Question 3 on 2026-12-22 read only "Find St. Petersburg", and a pin at 60.16° N, 28.02° E was scored "St. Petersburg, United States", more than 8,400 km away.                                                                                                                            | The game's own city list holds both cities, but the question never says which one it wants, so a correct pin in Russia is scored as a large miss.                                                                     |                                                                                                                                                                                                                                                                                                                | [Replay](/results#dailyo)              |
 | Saved palettes tab shows only the 6 newest palettes, with no way to reach older ones except Search                                                                              | Hexmix              | Medium   | Real     | After saving 7 palettes, the Saved tab listed only My palette 7 to My palette 2, with no count or Load more button; Search showed "7 palettes" including My palette 1.                                                                                                                    | The tab is labelled Saved but silently leaves out saved palettes, so older ones look lost.                                                                                                                            |                                                                                                                                                                                                                                                                                                                |                                        |
 | Compare replaces the palette's custom Text and Background colors with neutral ones, and Close comparison keeps the change                                                       | Hexmix              | Medium   | Real     | The editor had Text #1a1f3a and Background #f4efe6; Compare showed palette A with #171717 and #ffffff, and Close comparison returned to colors=171717-ffffff-d96c3f-f2c9a0-8a3b1a with Undo disabled.                                                                                     | Opening and closing Compare discards the user's own Text and Background colors; the project's docs describe neutral colors for the theme control, which was not used.                                                 |                                                                                                                                                                                                                                                                                                                | [Replay](/results#hexmix)              |
 | UI "DeepSeek" provider filter always returns 0 models because it sends `provider=deepseek-ai`                                                                                   | Model release dates | Medium   | Real     | Choosing DeepSeek and clicking Search requested provider=deepseek-ai and showed "200 OK · 0 rows" and "0 results", while the API returned 7 models for provider=deepseek.                                                                                                                 | The page offers a DeepSeek filter that can never match, because the catalog's provider id is deepseek.                                                                                                                | The page text contains "No models found", but the results area collapses and cuts it off, so it is not visible at any of 7 screen sizes tested (375x812 to 1920x1080); the user sees a blank table.                                                                                                            | [Replay](/results#model-release-dates) |

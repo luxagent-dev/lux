@@ -17,6 +17,7 @@ import {
   chromium,
   firefox,
   type BrowserContextOptions,
+  type Locator,
   type Page,
 } from "playwright";
 import { parse } from "yaml";
@@ -305,12 +306,48 @@ async function everyReport() {
   );
 }
 
+// A step of a recording leads to its place in the video, which plays on, and
+// the lit step follows.
+async function followsVideo(bug: Locator, step: Locator) {
+  const video = bug.locator("video:not(.invisible)");
+  await bug.getByRole("button", { name: /^Pause/ }).waitFor();
+  // Watched in the page: on a busy machine a short step can end between two calls.
+  const seen = await step.evaluate(
+    (button, element) =>
+      new Promise<{ sharp: boolean; played: number; time: number }>((done) => {
+        const video = element as HTMLVideoElement;
+        const until = performance.now() + 10_000;
+        let from: number | undefined;
+        let played = 0;
+        requestAnimationFrame(function watch() {
+          const { currentTime: time, paused, seeking, videoWidth } = video;
+          const lit = button.getAttribute("aria-current") === "step";
+          if (lit && !paused && !seeking && videoWidth) {
+            from ??= time;
+            played = Math.max(played, time - from);
+          }
+          if (played > 0.2 || performance.now() > until)
+            done({ sharp: videoWidth >= 2 * 1120, played, time });
+          else requestAnimationFrame(watch);
+        });
+      }),
+    await video.elementHandle(),
+  );
+  assert.ok(seen.sharp, "The video is not sharp.");
+  assert.ok(
+    seen.played > 0.2,
+    `${await step.textContent()}: not lit while it plays, at ${seen.time}`,
+  );
+}
+
 async function replays() {
   const { context, page, errors } = await open("results", {
     reducedMotion: "reduce",
   });
   const bugs = page.locator("section").filter({
-    has: page.getByRole("button", { name: /^(Play|Play the fix|Play again):/ }),
+    has: page.getByRole("button", {
+      name: /^(Pause|Play|Play the fix|Play again):/,
+    }),
   });
   const names = await page
     .getByRole("button", { name: /^Play:/ })
@@ -331,13 +368,45 @@ async function replays() {
           await shown.elementHandle(),
         );
         assert.ok(await shown.getAttribute("alt"));
+        await followsVideo(bug, steps.nth(step));
       }
     }
   }
-  // Reduced motion: nothing plays until it is asked to.
-  assert.equal(await page.getByRole("button", { name: /^Pause/ }).count(), 0);
   assert.deepEqual(errors, []);
   await context.close();
+
+  // Reduced motion: nothing plays until it is asked to, and no video loads
+  // before its bug is near the screen.
+  const still = await open("results", { reducedMotion: "reduce" });
+  await still.page.setViewportSize({ width: 320, height: 100 });
+  await still.page.reload();
+  await still.page.waitForTimeout(800);
+  const early = await still.page
+    .locator("video")
+    .evaluateAll((videos) =>
+      videos
+        .filter((video) => video.getBoundingClientRect().top > 100 + 600)
+        .map((video) => (video as HTMLVideoElement).readyState),
+    );
+  assert.ok(early.length > 0 && early.every((state) => state === 0));
+  await still.page
+    .locator("video")
+    .first()
+    .evaluate((video) => video.scrollIntoView({ block: "center" }));
+  await still.page.waitForTimeout(1200);
+  assert.equal(
+    await still.page.getByRole("button", { name: /^Pause/ }).count(),
+    0,
+  );
+  assert.ok(
+    await still.page
+      .locator("video")
+      .evaluateAll((all) =>
+        all.every((video) => (video as HTMLVideoElement).paused),
+      ),
+  );
+  assert.deepEqual(still.errors, []);
+  await still.context.close();
 
   const moving = await open("results");
   const first = moving.page.locator("main ol").first().locator("button");
@@ -352,7 +421,7 @@ async function replays() {
   await moving.page.waitForFunction(
     (last) => last?.getAttribute("aria-current") === "step",
     await first.last().elementHandle(),
-    { timeout: 20_000 },
+    { timeout: 30_000 },
   );
   await moving.page.screenshot({ path: `${output}/results replayed.png` });
   await moving.context.close();
