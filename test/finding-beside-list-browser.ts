@@ -14,7 +14,7 @@
 import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type { Page } from "playwright";
+import type { Page, Request } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import {
@@ -228,10 +228,14 @@ try {
         await page.locator(".finding-list-row").count(),
         FINDINGS_PAGE,
       );
+      // The sidebar also searches on return, asking for one row to get the
+      // unread count. Only the list fetches a full page.
+      const listSearch = (request: Request) =>
+        request.url().endsWith("/api/findings/search") &&
+        request.postDataJSON().pageSize === FINDINGS_PAGE;
       const searches: number[] = [];
       page.on("request", (request) => {
-        if (request.url().endsWith("/api/findings/search"))
-          searches.push(request.postDataJSON().page);
+        if (listSearch(request)) searches.push(request.postDataJSON().page);
       });
       const reopenLast = async (width: number) => {
         await page.goto("about:blank");
@@ -300,7 +304,9 @@ try {
       await heading(page, "Finding " + (FINDINGS_PAGE + 1)).waitFor();
       await sidebarCount(page, FINDINGS_PAGE);
       searches.length = 0;
-      const refreshed = page.waitForResponse("**/api/findings/search");
+      const refreshed = page.waitForResponse((response) =>
+        listSearch(response.request()),
+      );
       await comeBack(page);
       await refreshed;
       await page.waitForTimeout(500);
@@ -328,7 +334,9 @@ try {
       // must not keep requesting pages one and two while it waits.
       const resume = await hold(page, "**/api/findings/" + last + "/queue");
       searches.length = 0;
-      const reloaded = page.waitForResponse("**/api/findings/search");
+      const reloaded = page.waitForResponse((response) =>
+        listSearch(response.request()),
+      );
       try {
         await page.reload();
         await reloaded;
