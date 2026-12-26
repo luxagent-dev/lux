@@ -9195,7 +9195,13 @@ body:has(.agent-list-resizer[data-dragging]) {
   .lux-workspace:has(.mobile-topbar) .app-main {
     padding-top: var(--mobile-topbar-height);
   }
-  .lux-workspace:has(.mobile-topbar) .app-header {
+  .search-page .finding-list-row {
+    scroll-margin-bottom: calc(
+      var(--mobile-menu-height) + env(safe-area-inset-bottom)
+    );
+  }
+  .lux-workspace:has(.mobile-topbar) .app-header,
+  .lux-workspace:has(.mobile-topbar) .search-page-top {
     top: var(--mobile-topbar-height);
   }
 }
