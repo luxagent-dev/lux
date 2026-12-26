@@ -295,7 +295,8 @@ export async function reconcileRelease(
         continue;
       }
       Object.assign(release, durableBundle(bundle));
-      await queue.save();
+      // finishRelease saves the evidence and verified state together. A second
+      // immediate ref read can still return the parent of a just-written commit.
       await queue.finishRelease(release.owner, true, true, bundle.receipt);
       await cloud.cleanupRelease?.(
         state.entries.filter((e) => e.release?.owner === release.owner),
