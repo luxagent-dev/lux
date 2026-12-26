@@ -207,6 +207,27 @@ try {
     );
     assert.equal(await page.locator("#home-nav").count(), 0, "No Home page");
     const { edge } = await checkRowEdges(page);
+    // D3a: the inbox has its own presentation, without changing row navigation.
+    const list = page.locator(".finding-inbox ul.finding-list");
+    assert.equal(await list.getAttribute("data-inbox-presentation"), "true");
+    const marks = list.locator(".finding-workflow-mark");
+    assert.equal(await marks.count(), 50);
+    assert.equal(await list.locator(".severity-grid").count(), 50);
+    const firstMark = marks.first();
+    const stateName = await firstMark.getAttribute("aria-label");
+    assert(stateName);
+    const beforeStatus = page.url();
+    await firstMark.hover();
+    await page.getByRole("tooltip", { name: stateName, exact: true }).waitFor();
+    await firstMark.click();
+    assert.equal(
+      page.url(),
+      beforeStatus,
+      "Reading the status does not open a finding",
+    );
+    await firstMark.focus();
+    await page.keyboard.press("Tab");
+    await page.mouse.move(0, 0);
 
     // The sidebar's top row and the page header share one center.
     const middles = await page.evaluate(() =>
@@ -427,6 +448,20 @@ try {
     );
     await rows(phone.page, 10);
     await checkRowEdges(phone.page);
+    assert((await phone.page.locator(".finding-workflow-mark").count()) > 0);
+    assert(
+      await phone.page
+        .locator(".finding-workflow-touch-label")
+        .first()
+        .isVisible(),
+    );
+    assert(
+      await phone.page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+      "The touch status label must not cause horizontal overflow",
+    );
+
     assert.deepEqual(
       (await app.audit(phone.page, `${label}-phone-list`)).findings,
       [],

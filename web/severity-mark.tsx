@@ -2,15 +2,24 @@ import type { Finding } from "../src/domain.ts";
 
 const LEVELS = ["low", "medium", "high", "critical"] as const;
 
-/** Four bars and a word. Quiet, because red means failing here, not severe. */
-export function SeverityMark({ level }: { level: Finding["severity"] }) {
+/** A neutral severity mark and word. The inbox uses four square cells. */
+export function SeverityMark({
+  level,
+  grid = false,
+}: {
+  level: Finding["severity"];
+  grid?: boolean;
+}) {
   const at = LEVELS.indexOf(level);
   const name = level.charAt(0).toUpperCase() + level.slice(1);
   return (
     <span className="severity-mark" role="img" aria-label={`${name} severity`}>
-      <span className="severity-bars">
-        {LEVELS.map((step, index) => (
-          <span key={step} data-on={index <= at || undefined} />
+      <span
+        className={grid ? "severity-grid" : "severity-bars"}
+        aria-hidden="true"
+      >
+        {(grid ? [2, 3, 0, 1] : [0, 1, 2, 3]).map((index) => (
+          <span key={LEVELS[index]} data-on={index <= at || undefined} />
         ))}
       </span>
       {name}

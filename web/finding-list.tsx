@@ -1,7 +1,12 @@
 import type { MouseEvent, ReactNode } from "react";
 import { Button } from "./arc/button.tsx";
 import { Menu } from "./arc/menu.tsx";
-import { CHECKING_FIX, FindingStateMark } from "./finding-state-mark.tsx";
+import {
+  CHECKING_FIX,
+  FindingStateMark,
+  InboxFindingStateMark,
+  inboxStateTone,
+} from "./finding-state-mark.tsx";
 import { CheckIcon, EditIcon, MoreIcon, UserPlusIcon } from "./icons.tsx";
 import { ControlTooltip } from "./ui.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
@@ -53,6 +58,7 @@ export function FindingList({
   selected,
   open,
   unreadMarks = true,
+  inboxPresentation = false,
   selection,
   actions,
   onOpen,
@@ -66,6 +72,8 @@ export function FindingList({
   open?: string;
   /** Off for people whose role cannot save what they have read. */
   unreadMarks?: boolean;
+  /** The approved inbox list presentation does not affect Search. */
+  inboxPresentation?: boolean;
   /** While findings are being picked: the row's checkbox. */
   selection?: (item: FindingQueueItem) => ReactNode;
   onOpen?: (
@@ -83,7 +91,11 @@ export function FindingList({
   };
 }) {
   return (
-    <ul className="finding-list" data-selecting={!!selection || undefined}>
+    <ul
+      className="finding-list"
+      data-inbox-presentation={inboxPresentation || undefined}
+      data-selecting={!!selection || undefined}
+    >
       {items.map((item) => {
         const state = findingState(item, workflow);
         const area = findingArea(item.surface);
@@ -102,7 +114,7 @@ export function FindingList({
             onClick={(event) => {
               if (
                 !(event.target as Element).closest(
-                  "a, button, input, label, [role=checkbox], [role=menu]",
+                  "a, button, input, label, [role=checkbox], [role=menu], [data-finding-status]",
                 ) &&
                 event.currentTarget.contains(event.target as Element)
               )
@@ -144,14 +156,34 @@ export function FindingList({
               </a>
             </span>
             <span className="finding-list-state">
-              {selection?.(item) ?? (
-                <span role="img" aria-label={state?.name} title={state?.name}>
-                  <FindingStateMark state={state} workflow={workflow} />
-                </span>
-              )}
+              {selection?.(item) ??
+                (inboxPresentation ? (
+                  <ControlTooltip label={state?.name ?? "Unknown state"} portal>
+                    <span
+                      className="finding-workflow-mark"
+                      role="img"
+                      aria-label={state?.name ?? "Unknown state"}
+                      tabIndex={0}
+                      data-finding-status
+                      data-tone={inboxStateTone(state)}
+                    >
+                      <InboxFindingStateMark state={state} />
+                      <span
+                        className="finding-workflow-touch-label"
+                        aria-hidden="true"
+                      >
+                        {state?.name ?? "Unknown state"}
+                      </span>
+                    </span>
+                  </ControlTooltip>
+                ) : (
+                  <span role="img" aria-label={state?.name} title={state?.name}>
+                    <FindingStateMark state={state} workflow={workflow} />
+                  </span>
+                ))}
             </span>
             <span className="finding-list-facts">
-              <SeverityMark level={item.severity} />
+              <SeverityMark level={item.severity} grid={inboxPresentation} />
               <span className="finding-list-area" title={item.surface}>
                 {isFindingSnoozed(item)
                   ? `Until ${date(item.snoozedUntil!)}`

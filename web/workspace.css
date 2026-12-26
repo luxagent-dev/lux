@@ -11229,7 +11229,7 @@ input[type="search"]::-webkit-search-cancel-button {
   min-height: 0;
   margin: 0;
   /* On the titles' edge. */
-  padding: 0 calc(var(--u) * 0.5) 0 calc(var(--u) * 1.625);
+  padding: 0 calc(var(--u) * 0.5) 0 var(--space-6);
   border-bottom: 1px solid var(--console-line);
   background: var(--console-bg);
 }
@@ -11440,6 +11440,152 @@ input[type="search"]::-webkit-search-cancel-button {
     visibility: visible;
   }
 }
+
+/* D3a: retain the flat inbox surface, align the two reading lines to a shared
+   column template. Keep the header height shared with the adjacent report. */
+.finding-inbox .finding-list-row {
+  grid-template-columns: var(--space-2) minmax(0, 1fr) var(--space-8);
+  grid-template-rows: minmax(var(--space-5), auto) minmax(var(--space-4), auto);
+  gap: var(--space-1) var(--space-2);
+  min-height: var(--space-16);
+  padding: var(--space-3) var(--space-4) calc(var(--space-3) - var(--space-px))
+    var(--space-2);
+  align-items: center;
+}
+.finding-inbox .finding-list-dot {
+  justify-items: center;
+  align-self: start;
+  height: var(--space-5);
+}
+.finding-inbox .finding-list-title {
+  align-self: start;
+}
+.finding-inbox .finding-list-title a,
+.finding-inbox .finding-list-row[data-closed] .finding-list-title a {
+  color: var(--console-name);
+  font-weight: var(--font-weight-normal);
+  line-height: max(var(--space-5), 1.45em);
+}
+.finding-inbox .finding-list-row[data-unread] .finding-list-title a {
+  color: var(--color-strong);
+  font-weight: var(--font-weight-medium);
+}
+.finding-inbox .finding-list-row[data-selected] .finding-list-title a {
+  color: var(--color-strong);
+}
+.finding-inbox .finding-list-facts,
+.finding-inbox .finding-list-age {
+  font-size: var(--text-xs);
+  line-height: max(var(--space-4), 1.333em);
+}
+.finding-inbox .finding-list-facts {
+  gap: var(--space-2);
+  align-items: center;
+}
+.finding-inbox .severity-mark {
+  gap: var(--space-2);
+  flex: none;
+}
+.severity-grid {
+  display: inline-grid;
+  flex: none;
+  grid-template:
+    repeat(2, calc(var(--space-3) / 2 - var(--space-half) / 2)) /
+    repeat(2, calc(var(--space-3) / 2 - var(--space-half) / 2));
+  gap: var(--space-half);
+}
+.severity-grid > span {
+  border-radius: var(--radius-severity-cell);
+  background: var(--console-bar-off);
+}
+.severity-grid > [data-on] {
+  background: currentColor;
+}
+.finding-inbox .finding-list-state {
+  height: auto;
+  min-height: var(--space-5);
+  align-self: start;
+}
+.finding-workflow-mark {
+  display: inline-flex;
+  min-width: var(--space-5);
+  min-height: var(--space-5);
+  gap: var(--space-1);
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--console-nav);
+  padding-inline-end: var(--space-half);
+}
+.finding-workflow-mark > svg {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  color: inherit;
+}
+.finding-workflow-mark[data-tone="active"] {
+  color: var(--console-workflow-active);
+}
+.finding-workflow-mark[data-tone="fixed"] {
+  color: var(--console-success);
+}
+.finding-workflow-mark[data-tone="invalid"] {
+  color: var(--console-danger);
+}
+.finding-workflow-checking {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  box-sizing: border-box;
+  border: var(--space-half) solid var(--console-bar-off);
+  border-right-color: currentColor;
+  border-radius: var(--radius-full);
+  animation: check-spin 1s linear infinite;
+}
+.finding-workflow-mark:focus-visible {
+  outline: 2px solid var(--console-focus);
+  outline-offset: 1px;
+  border-radius: var(--radius-xs);
+}
+.finding-workflow-touch-label {
+  display: none;
+}
+.finding-inbox .finding-list-age {
+  padding-inline-end: var(--space-half);
+}
+.finding-inbox .finding-list-row > .control-tooltip {
+  bottom: calc(var(--space-3) + var(--space-2) - var(--space-px));
+}
+.finding-inbox .finding-inbox-empty,
+.finding-inbox .finding-inbox-list > .empty-card,
+.finding-inbox .inbox-feedback,
+.finding-inbox .locked-feature.finding-locked {
+  padding-inline-start: var(--space-6);
+}
+@media (hover: none) {
+  .finding-inbox .finding-list:not([data-selecting]) .finding-list-row {
+    grid-template-columns: var(--space-2) minmax(0, 1fr) minmax(
+        var(--space-8),
+        calc(var(--space-16) + var(--space-8))
+      );
+  }
+  .finding-workflow-mark {
+    text-align: end;
+  }
+  .finding-workflow-touch-label {
+    display: inline;
+    min-width: 0;
+    color: var(--console-nav);
+    font-size: var(--text-xs);
+    line-height: 1.333;
+    overflow-wrap: anywhere;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .finding-workflow-checking {
+    animation: none;
+  }
+}
+
 .finding-inbox nav[aria-label="Pagination"],
 .finding-inbox > .finding-inbox-list > :has(> nav[aria-label="Pagination"]) {
   padding: calc(var(--u) * 0.75) calc(var(--u) * 1);

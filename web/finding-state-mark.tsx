@@ -1,4 +1,12 @@
-import { StateIcon } from "./icons.tsx";
+import {
+  CheckIcon,
+  CloseIcon,
+  InboxIcon,
+  LinkIcon,
+  ScheduleIcon,
+  StateIcon,
+  WrenchIcon,
+} from "./icons.tsx";
 import type { FindingQueue } from "./model.ts";
 
 type WorkflowState = FindingQueue["workflow"][number];
@@ -28,4 +36,33 @@ export function FindingStateMark({
   return (
     <StateIcon state={index > (open.length - 1) / 2 ? "started" : "open"} />
   );
+}
+
+/** Only the inbox uses semantic marks. Custom workflow categories retain their
+    meaning without assigning an icon from the spelling of an arbitrary name. */
+export function InboxFindingStateMark({ state }: { state?: WorkflowState }) {
+  if (state?.key === CHECKING_FIX.key)
+    return <span className="finding-workflow-checking" aria-hidden="true" />;
+  if (state?.category === "done") return <CheckIcon />;
+  if (state?.category === "canceled") {
+    if (state.key === "invalid") return <CloseIcon />;
+    if (state.key === "duplicate") return <LinkIcon />;
+    return <StateIcon state="closed" />;
+  }
+  if (state?.key === "triage") return <InboxIcon />;
+  if (state?.key === "planned") return <ScheduleIcon />;
+  if (state?.key === "in_progress") return <WrenchIcon />;
+  return <StateIcon state="open" />;
+}
+
+export function inboxStateTone(state?: WorkflowState) {
+  if (
+    state?.key === CHECKING_FIX.key ||
+    (state?.key === "in_progress" && state.category === "open")
+  )
+    return "active";
+  if (state?.category === "done") return "fixed";
+  if (state?.key === "invalid" && state.category === "canceled")
+    return "invalid";
+  return "neutral";
 }
