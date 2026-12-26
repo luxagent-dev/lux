@@ -236,12 +236,13 @@ try {
       if (last?.address !== address || last.page !== page || last.mark !== mark)
         shown.push({ address, page, mark });
     };
-    // Once the browser has drawn a page or placeholders, each frame has one of
-    // them in it. The frames before are the HTML arriving, whose placeholders
-    // come last; the test holds the server to see that they are there.
+    // Count every painted frame, including one where the whole shell disappears.
     const frames: string[] = [];
     Object.assign(window, { frames, drawn: false });
     let waiting = false;
+    let list = "";
+    let firstFrame: number | undefined;
+    let signingIn = false;
     const opaque = (element: Element | null): boolean =>
       !element ||
       (getComputedStyle(element).opacity !== "0" &&
@@ -250,23 +251,33 @@ try {
       requestAnimationFrame(frame);
       // A colour can still change after the last change to the page.
       look();
-      if (!document.querySelector(".lux-workspace")) return;
+      if (!document.body || location.protocol === "about:") return;
+      if (location.pathname === "/sign-in") {
+        signingIn = true;
+        return;
+      }
+      firstFrame ??= performance.now();
       const drawn = [
         ...document.querySelectorAll(
-          'body :is(h1, h2, p, a, button, input, .placeholder-dot, [class*="placeholder"] > span)',
+          '.app-main :is(h1, h2, p, a, button, input, .placeholder-dot, [class*="placeholder"] > span)',
         ),
       ].some((element) => {
-        // Everything but the navigation around the page.
         if (
-          element.closest(
-            ".lux-sidebar, .mobile-topbar, .mobile-menu-shell, .mobile-menu-bar",
-          )
+          !element.matches(
+            "input, [class*=placeholder], [class*=placeholder] > span",
+          ) &&
+          !element.textContent?.trim()
         )
           return false;
-        const { width, height } = element.getBoundingClientRect();
+        const { width, height, top, bottom, left, right } =
+          element.getBoundingClientRect();
         return (
           width &&
           height &&
+          bottom > 0 &&
+          top < innerHeight &&
+          right > 0 &&
+          left < innerWidth &&
           element.checkVisibility({ visibilityProperty: true }) &&
           opaque(element)
         );
@@ -293,9 +304,27 @@ try {
       )
         waiting = false;
       else if (waiting) frames.push("list blinked");
+      const route = location.hash.match(/^#(agents|runs)$/)?.[1] ?? "";
+      if (route !== list) list = "";
+      if (route && visible(".placeholder-rows .placeholder-line > span"))
+        list = route;
+      if (
+        list &&
+        !visible(".placeholder-rows .placeholder-line > span") &&
+        !visible(
+          list === "agents" ? ".agent-list-row .name" : ".run-row .run-agent",
+        )
+      )
+        frames.push(list + " rows blinked");
       const page = window as unknown as Shown;
       page.drawn ||= drawn;
-      if (!drawn && page.drawn) frames.push("empty");
+      // A fresh document may still be waiting for its first 150ms fade.
+      // Once sign-in gives way to the dashboard its title is there immediately.
+      if (
+        !drawn &&
+        (page.drawn || signingIn || performance.now() - firstFrame > 500)
+      )
+        frames.push("empty");
       const announced = document.querySelector<HTMLElement>(
         '.starting :is(.lux-sidebar, .mobile-menu-bar) [aria-current="page"]',
       );
@@ -459,7 +488,7 @@ try {
     const waitsWithPlaceholders = (page: Page, what: string) =>
       page
         .waitForFunction(() => (window as unknown as Shown).drawn, undefined, {
-          timeout: 10_000,
+          timeout: 1000,
         })
         .catch(() => {
           wrong.push(`${what} at ${width}: empty while the server is slow`);
@@ -491,6 +520,7 @@ try {
           width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar",
         );
         await bar.waitFor();
+        await waitsWithPlaceholders(page, "after sign-in");
         // Its panel would be empty.
         if (width === 390)
           assert(
@@ -664,6 +694,19 @@ try {
     // The address names another page, so no row is marked yet.
     await page.goto(`${origin}/#agents`);
     await settled(page);
+    // Simulate an error in the server frame before any client script runs.
+    const fallback = page.locator(".starting-page");
+    assert(await fallback.isVisible());
+    const main = page.locator("main.app-main");
+    assert(!(await main.isVisible()));
+    await main.evaluate((element) => {
+      const error = document.createElement("div");
+      error.className = "load-failure";
+      error.textContent = "Request failed";
+      element.replaceChildren(error);
+    });
+    assert(await main.locator(".load-failure").isVisible());
+    assert(!(await fallback.isVisible()));
     const strengths: Record<string, number> = {};
     for (const name of ["Findings", "Agents", "Reviews", "Runs"]) {
       const picture = await page
