@@ -33163,11 +33163,19 @@
       "number": 1571,
       "head": "edf4a7e864257c67ced2fafd03ed1a0dc6e3db61",
       "devSha": "edf4a7e864257c67ced2fafd03ed1a0dc6e3db61",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-26T22:50:18.010Z",
       "requestedAt": "2026-12-26T22:50:03.000Z",
       "separateRelease": true,
-      "checkId": 160843998503
+      "checkId": 160843998503,
+      "base": "54e6839b5cc46750ccb67a8e2a10a9460fa80a2c",
+      "candidate": {
+        "sha": "ea2fffe8dae1279025bfcf4c9b0c0c0691fffbff",
+        "tree": "8ba928cafa2640dc2bc38f611ba153c51fc4e2bd",
+        "base": "54e6839b5cc46750ccb67a8e2a10a9460fa80a2c",
+        "head": "edf4a7e864257c67ced2fafd03ed1a0dc6e3db61",
+        "branch": "lux-queue/candidate/1571-edf4a7e86425-54e6839b5cc4"
+      }
     }
   ],
   "release": null,
