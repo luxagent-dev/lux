@@ -57,11 +57,11 @@ jobs:
               lanes = ["selected"]
           active = set()
           for status in ["queued", "in_progress", "requested", "pending", "waiting"]:
-              for row in api("actions/runs?per_page=100&status=" + status, ".workflow_runs[] | [.id,.name,.head_branch] | @json"):
+              for row in api("actions/runs?per_page=100&status=" + status, ".workflow_runs[] | [.id,.path,.head_branch] | @json"):
                   run, name, branch = json.loads(row)
-                  if name == "Queue integration":
+                  if name == ".github/workflows/queue-integration.yml":
                       raise SystemExit("Queue integration is active. Releases go first.")
-                  if str(run) != env["GITHUB_RUN_ID"] and (name == "Branch browser tests" or (branch or "").startswith("ci/tests-")):
+                  if str(run) != env["GITHUB_RUN_ID"] and (name == ".github/workflows/branch-tests.yml" or (branch or "").startswith("ci/tests-")):
                       active.add(run)
           if len(active) >= 2:
               raise SystemExit("Two branch test runs are already active.")
