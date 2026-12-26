@@ -2,6 +2,7 @@
 
 import {
   useActionState,
+  useEffect,
   useId,
   useState,
   useTransition,
@@ -57,6 +58,16 @@ export default function LocalAuthForm({
   const [sending, start] = useTransition();
   const result = submitted ?? posted;
   const pending = posting || sending || !!result.destination;
+
+  // A page restored from the back-forward cache can still show a pending
+  // submission. Read the current session and form state from the server.
+  useEffect(() => {
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) window.location.reload();
+    }
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, []);
 
   function submitForm(event: FormEvent<HTMLFormElement>) {
     if (done) return;
