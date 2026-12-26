@@ -7,7 +7,7 @@ import { identityKind } from "../src/identity.ts";
 import type { LocalSession } from "../src/local-accounts.ts";
 import { log } from "../src/operational-logs.ts";
 import { adminOwner } from "./admin/access.ts";
-import { safeAuthRedirect } from "./auth-redirect.ts";
+import { authUrl, safeAuthRedirect } from "./auth-redirect.ts";
 import { sessionCookie } from "./local-cookies.ts";
 import { requireIdentity } from "./identity.ts";
 import type { ServerPerson } from "../web/admin-people.tsx";
@@ -131,9 +131,15 @@ export async function changeOwnPassword(
   }, "Password change failed.");
 }
 
-export async function signOutOfLocalSession() {
+export async function signOutOfLocalSession(workspaceInvite?: string) {
   const { SESSION_COOKIE } = await accounts();
   (await cookies()).delete({ name: SESSION_COOKIE, path: "/" });
+  if (typeof workspaceInvite === "string" && workspaceInvite) {
+    const path = safeAuthRedirect(
+      `/?${new URLSearchParams({ workspaceInvite })}`,
+    );
+    if (path !== "/") redirect(authUrl("/sign-in", path));
+  }
   redirect("/sign-in");
 }
 
