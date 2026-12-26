@@ -178,33 +178,40 @@ try {
     );
     const reset = await browser.newPage();
     const url = local.origin + "/reset-password?token=" + token;
+    const expired = "This reset link has expired or was already used.";
+    const states: string[] = [];
+    reset.on("console", (message) => {
+      if (message.text().startsWith("reset-form:")) states.push(message.text());
+    });
+    await reset.addInitScript((expired) => {
+      if (location.pathname !== "/reset-password") return;
+      let saving = false;
+      new MutationObserver(() => {
+        const button = document.querySelector('button[aria-busy="true"]');
+        if (document.body?.innerText.includes(expired))
+          console.log("reset-form:expired");
+        if (button?.textContent?.includes("Saving…")) {
+          if (!saving) console.log("reset-form:saving");
+          saving = true;
+        } else if (saving) console.log("reset-form:missing");
+      }).observe(document, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        characterData: true,
+      });
+    }, expired);
     await reset.goto(url);
     await reset.getByLabel("New password").fill(password);
-    const expired = "This reset link has expired or was already used.";
-    // Hold the dashboard while the cookie update renders the reset page again.
-    let saving = false;
+    // Let the cookie update render while the dashboard document is in flight.
     await reset.route(local.origin + "/", async (route) => {
-      if (route.request().isNavigationRequest()) {
-        saving = await reset.evaluate(async (expired) => {
-          await new Promise<void>((done) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => done())),
-          );
-          return (
-            !document.body.innerText.includes(expired) &&
-            document
-              .querySelector('button[aria-busy="true"]')
-              ?.textContent?.includes("Saving…") === true
-          );
-        }, expired);
-      }
+      if (route.request().isNavigationRequest())
+        await new Promise((resolve) => setTimeout(resolve, 500));
       await route.continue();
     });
     await reset.getByRole("button", { name: "Save password" }).click();
     await onFindings(reset);
-    assert.ok(
-      saving,
-      "The form must keep showing Saving… until the dashboard opens",
-    );
+    assert.deepEqual(states, ["reset-form:saving"]);
     await reset.goto(url);
     await reset.getByText(expired).waitFor();
     await reset.close();
