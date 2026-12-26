@@ -10,3 +10,11 @@ export const contentPages = {
   "guides/claude-code-and-codex": "Use Lux in Claude Code and Codex",
 } as const;
 export type ContentPath = keyof typeof contentPages;
+
+export const markdownPages = [
+  ...Object.keys(contentPages),
+  "home",
+  "privacy",
+  "terms",
+  "support",
+];
