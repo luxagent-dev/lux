@@ -165,12 +165,27 @@ try {
       });
       assert.equal(await waiting.count(), 1, path);
       assert(await waiting.isVisible(), path);
+      if (path === "/sign-up" && width === 390) {
+        // Switch both ways while waiting. Even after the timeout, a late
+        // form must replace the error without a reload.
+        await link.click();
+        await page.waitForURL((url) => url.pathname === "/sign-in");
+        await page.getByRole("status", { name: "Loading sign-in" }).waitFor();
+        await page.getByRole("link", { name: "Sign up", exact: true }).click();
+        await page.waitForURL((url) => url.pathname === "/sign-up");
+        await host.waitFor({ state: "attached" });
+        await page
+          .getByRole("alert")
+          .getByText(/didn’t load/)
+          .waitFor();
+      }
       const draw = async () => {
         await page.evaluate(() => window.dispatchEvent(new Event("draw-form")));
         await page.getByText(form, { exact: true }).waitFor();
         await page.locator(".pending").waitFor({ state: "detached" });
       };
       await draw();
+      assert.equal(await page.getByText(/didn’t load/).count(), 0);
       const email = host.locator('input[type="email"]');
       assert(!(await email.evaluate((el) => el === document.activeElement)));
       if (path === "/sign-in") {
