@@ -86,12 +86,16 @@ try {
           }
           await page.goto(new URL("/#runs", page.url()).href);
           await main.getByText("No runs yet", { exact: true }).waitFor();
-          assert.equal(
-            await main
-              .getByText(/run (it|an agent) to see results here/i)
-              .count(),
-            user === owner ? 1 : 0,
-          );
+          for (const [needsAgent, instruction] of [
+            [true, "Create an agent, then run it to see results here."],
+            [false, "Run an agent to see its results here."],
+          ] as const) {
+            assert.equal(
+              await main.getByText(instruction, { exact: true }).count(),
+              user === owner && needsAgent !== populated ? 1 : 0,
+              instruction,
+            );
+          }
         } finally {
           await context.unrouteAll({ behavior: "ignoreErrors" });
           await context.close();
