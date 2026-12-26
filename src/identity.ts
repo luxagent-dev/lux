@@ -52,6 +52,8 @@ const personIds: Record<IdentityKind, RegExp> = {
     /^(?:owner|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
 };
 
+export const personIdPattern = () => personIds[identityKind()];
+
 export function personOwner(personId: string, kind = identityKind()) {
   ensure(personIds[kind].test(personId), "Account access is invalid.", 401);
   return `${kind}:${personId}`;
@@ -93,7 +95,7 @@ export interface IdentityDirectory {
   requireActiveAccount(owner: string): Promise<Account>;
   // Fails with 403 unless the browser session is live and belongs to owner.
   requireActiveSession(owner: string, sessionId: string): Promise<void>;
-  // Every address of the account, or none when there is no account.
+  // Every verified address of the account, or none when there is no account.
   addresses(owner: string): Promise<string[]>;
 }
 

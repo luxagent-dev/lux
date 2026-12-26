@@ -1,4 +1,5 @@
 "use client";
+import { replaceAddress } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
 import {
@@ -249,6 +250,7 @@ import {
   PlaceholderChip,
   PlaceholderRows,
   SlowNotice,
+  SLOW_AFTER_MS,
   handOver,
   keepServerPlaceholders,
   useHandover,
@@ -555,6 +557,7 @@ export function Dashboard({
   initialState?: State;
   initialError?: string;
 }) {
+  const client = useClientReady();
   const colorScheme = useColorScheme();
   const [state, setState] = useState<State | undefined>(initialState);
   const stateRef = useRef(state);
@@ -653,7 +656,7 @@ export function Dashboard({
       setDialog("billing");
       url.searchParams.delete("billing");
       url.hash = "usage";
-      window.history.replaceState(null, "", url);
+      replaceAddress(url);
     }
   }, []);
   const [alertAgentId, setAlertAgentId] = useState<string>();
@@ -1018,9 +1021,7 @@ export function Dashboard({
         // The address names the queue, so their own list, which may be on screen
         // by now, gives way to it. Someone who opened another page stays there.
         const waiting = routeFromLocation(window.location).name === "findings";
-        window.history.replaceState(
-          null,
-          "",
+        replaceAddress(
           window.location.pathname +
             (waiting
               ? `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}`
@@ -1059,11 +1060,7 @@ export function Dashboard({
       else if (notification === "cancelled")
         setNotice("Channel connection was cancelled.");
       else setNotice("Could not connect the channel. Try again.");
-      window.history.replaceState(
-        null,
-        "",
-        window.location.pathname + window.location.hash,
-      );
+      replaceAddress(window.location.pathname + window.location.hash);
     }
     const callbackParams = new URLSearchParams(window.location.search);
     if (callbackParams.get("linear") === "connected") {
@@ -1071,22 +1068,14 @@ export function Dashboard({
       if (findingId) setResumeLinearFindingId(findingId);
       else setDialog("integrations");
       notify("Linear connected.");
-      window.history.replaceState(
-        null,
-        "",
-        window.location.pathname + window.location.hash,
-      );
+      replaceAddress(window.location.pathname + window.location.hash);
     }
     if (callbackParams.get("github") === "connected") {
       const agentId = callbackParams.get("agentId");
       if (agentId) setDeploymentAgentId(agentId);
       setDialog("integrations");
       notify("GitHub connected. Review the deployment rule.");
-      window.history.replaceState(
-        null,
-        "",
-        window.location.pathname + window.location.hash,
-      );
+      replaceAddress(window.location.pathname + window.location.hash);
     }
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
@@ -1098,11 +1087,7 @@ export function Dashboard({
         window.location.hash &&
         window.location.pathname.startsWith("/reviews")
       )
-        window.history.replaceState(
-          null,
-          "",
-          "/" + window.location.search + window.location.hash,
-        );
+        replaceAddress("/" + window.location.search + window.location.hash);
       syncedPath = window.location.pathname;
       // A success message belongs to the page it appeared on. Some actions show
       // one and then open the page it is about, so a new message stays.
@@ -1128,8 +1113,12 @@ export function Dashboard({
       // Create agent belongs to the Agents page; leaving the page closes it.
       if (next.name !== "agents") setQuickStartOpen(false);
     };
-    if (!window.location.hash && window.location.pathname === "/")
-      window.location.hash = "findings";
+    if (!window.location.hash && window.location.pathname === "/") {
+      // The first list belongs to the entry that sign-in opened. Otherwise
+      // Forward stops on a blank address before reaching the chosen filters.
+      replaceAddress("#findings");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    }
     // A change of hash alone also fires hashchange, which syncs it.
     const syncPathRoute = () => {
       if (!window.location.hash || window.location.pathname !== syncedPath)
@@ -1570,7 +1559,9 @@ export function Dashboard({
           <div className="load-failure">
             <Banner title={notice.message} variant="error" />
             <Button
-              onClick={() => {
+              data-startup-reload={client ? undefined : ""}
+              onClick={(event) => {
+                event.preventDefault();
                 setNotice("");
                 void refresh();
               }}
@@ -2465,7 +2456,22 @@ function WorkspaceFrame({
           accountAction={accountAction}
         />
         {children}
-        {starting ? <StartingPage /> : null}
+        {starting ? (
+          <>
+            <StartingPage />
+            {/* The browser can still reveal this if the app never starts. */}
+            <div
+              className="slow-notice startup-notice"
+              role="status"
+              style={{ animationDelay: `${SLOW_AFTER_MS}ms` }}
+            >
+              <span>This is taking longer than usual.</span>
+              <a data-startup-reload="" href="">
+                Reload
+              </a>
+            </div>
+          </>
+        ) : null}
       </Sidebar.Provider>
     </HistoryProvider>
   );
@@ -2631,7 +2637,15 @@ export function WorkspaceLoading() {
     [],
   );
   // Another page can open while this one still waits.
-  useLayoutEffect(() => handOver, [route.name]);
+  const shownRoute = useRef(route.name);
+  shownRoute.current = route.name;
+  useLayoutEffect(
+    () => () => {
+      // Not when the frame itself goes: its placeholders may never have shown.
+      if (shownRoute.current !== route.name) handOver();
+    },
+    [route.name],
+  );
   const slow = useSlow(true);
   return (
     <WorkspaceFrame
