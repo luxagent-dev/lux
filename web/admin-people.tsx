@@ -43,12 +43,12 @@ function signInMethods(person: ServerPerson, sso: ServerSso) {
 function removalEffects({ queueMembers }: ServerPerson) {
   return [
     "They're signed out, leave every workspace, and their API tokens and agent connections stop working.",
-    "Their work stays in company workspaces.",
     ...(queueMembers
       ? [
           `Their own findings queue closes for the ${queueMembers === 1 ? "person" : `${queueMembers} people`} they shared it with.`,
         ]
       : []),
+    "Their work stays in company workspaces.",
     "You can invite them again later.",
   ].join(" ");
 }
