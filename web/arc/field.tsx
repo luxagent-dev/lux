@@ -2,6 +2,8 @@ import {
   forwardRef,
   useRef,
   type InputHTMLAttributes,
+  type KeyboardEvent,
+  type RefObject,
   type TextareaHTMLAttributes,
 } from "react";
 import { Field } from "@cloudflare/kumo/primitives/field";
@@ -65,6 +67,8 @@ export function SearchField({
   placeholder,
   maxLength,
   className,
+  inputRef,
+  onKeyDown,
 }: {
   label: string;
   value: string;
@@ -72,8 +76,11 @@ export function SearchField({
   placeholder?: string;
   maxLength?: number;
   className?: string;
+  inputRef?: RefObject<HTMLInputElement | null>;
+  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const own = useRef<HTMLInputElement>(null);
+  const input = inputRef ?? own;
   return (
     <div className={className ? `arc-search ${className}` : "arc-search"}>
       <SearchIcon />
@@ -86,6 +93,7 @@ export function SearchField({
         maxLength={maxLength}
         value={value}
         onChange={(event) => onValueChange(event.currentTarget.value)}
+        onKeyDown={onKeyDown}
       />
       {value ? (
         <ControlTooltip label="Clear search" portal placement="below">

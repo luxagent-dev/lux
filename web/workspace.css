@@ -109,6 +109,7 @@
 .mobile-topbar .arc-button.frame-action {
   border-radius: var(--radius-full);
 }
+.arc-button.frame-action[aria-current="page"],
 .lux-sidebar .arc-button.frame-action + .frame-action,
 .lux-sidebar .control-tooltip + .control-tooltip .frame-action {
   background: var(--console-active);
@@ -11629,6 +11630,157 @@ input[type="search"]::-webkit-search-cancel-button {
   .finding-list-row:hover:has(.finding-list-more) > .finding-list-age {
     visibility: visible;
   }
+}
+/* Search: the field is one line across the top of the panel, without a box,
+   and results have the look of the findings. */
+.search-page-top {
+  position: sticky;
+  z-index: 10;
+  top: var(--inset);
+  background: var(--console-bg);
+}
+.search-page-top > .arc-search {
+  position: relative;
+  height: calc(var(--u) * 3.5);
+  padding: 0 calc(var(--u) * 0.5) 0 calc(var(--u) * 1);
+  gap: calc(var(--u) * 0.75);
+  border: 0;
+  border-bottom: 1px solid var(--console-line);
+  border-radius: 0;
+  background: none;
+  transition: none;
+}
+.search-page-top > .arc-search:focus-within {
+  border-color: var(--console-line);
+}
+.search-page-top > .arc-search > input {
+  caret-color: var(--console-focus);
+  font-size: var(--text-console);
+}
+.search-page-top > .arc-search > svg {
+  width: calc(var(--u) * 1.0625);
+  height: calc(var(--u) * 1.0625);
+}
+.search-page-top > .arc-search:has(> input:focus) > svg {
+  color: var(--color-strong);
+}
+/* The focus outline of a field without a box: the line under it, shown to
+   people who got there with a key. */
+.search-page-top[data-by-key] > .arc-search:has(> input:focus)::after {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  background: var(--color-kumo-focus);
+  content: "";
+}
+/* Read aloud, not shown. */
+.lux-workspace .search-page > h1 {
+  font-size: var(--text-console);
+}
+.search-page-filters {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.5);
+  padding: calc(var(--u) * 0.5) calc(var(--u) * 0.5) calc(var(--u) * 0.5)
+    calc(var(--u) * 1.625);
+}
+.search-page-filters > .lux-filter-pills {
+  flex: 1;
+  min-width: 0;
+}
+.search-page-top > .finding-chips {
+  padding-top: 0;
+  padding-left: calc(var(--u) * 1.625);
+}
+/* One row, which scrolls where five types don't fit. */
+.search-page-filters > .lux-filter-pills {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.search-page-filters > .lux-filter-pills > button {
+  flex: none;
+  min-height: calc(var(--u) * 2);
+  padding: 0 calc(var(--u) * 0.75);
+  border-radius: var(--radius-button);
+  color: var(--color-subtle);
+  font-size: var(--text-console);
+}
+.search-page-filters
+  > .lux-filter-pills
+  > button:is([aria-pressed="true"], :hover) {
+  background: var(--console-active);
+  color: var(--color-strong);
+}
+/* The outline stays inside the row that scrolls. */
+.search-page-filters > .lux-filter-pills > button:focus-visible {
+  outline-offset: -2px;
+}
+@media (max-width: 1023px) {
+  .search-page-filters > .lux-filter-pills > button {
+    min-height: calc(var(--u) * 2.5);
+    padding: 0 calc(var(--u) * 0.3125);
+  }
+}
+/* When a group disappears, the rows taking its place cannot wait to show. */
+.search-page[data-refreshing] > .pending {
+  animation: none;
+}
+.search-group {
+  display: flex;
+  min-height: calc(var(--u) * 2.75);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: calc(var(--u) * 0.5) calc(var(--u) * 0.5) 0 calc(var(--u) * 1.625);
+}
+.lux-workspace .search-group > h2 {
+  margin: 0;
+  color: var(--color-subtle);
+  font-size: var(--text-console);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0;
+}
+/* The whole row opens the result, through its one link. */
+.search-page
+  .finding-list-row:not([data-finding-id])
+  .finding-list-title
+  a::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.search-page .finding-list-state > :is(.lux-icon, svg) {
+  width: calc(var(--u) * 0.9375);
+  height: calc(var(--u) * 0.9375);
+  color: var(--console-icon);
+}
+.search-page .finding-list-state > .run-mark {
+  justify-self: center;
+}
+.search-page mark {
+  border-radius: var(--radius-xs);
+  background: var(--console-selected);
+  color: var(--color-strong);
+}
+.search-detail {
+  display: block;
+  color: var(--color-subtle);
+  font-weight: var(--font-weight-normal);
+}
+.search-more {
+  padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
+}
+.search-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.search-failed > p {
+  margin: 0;
 }
 .finding-inbox nav[aria-label="Pagination"],
 .finding-inbox > .finding-inbox-list > :has(> nav[aria-label="Pagination"]) {

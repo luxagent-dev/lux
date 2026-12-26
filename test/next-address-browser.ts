@@ -9,7 +9,6 @@ import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
-import { newTab } from "./new-tab.ts";
 import { performanceDatabase } from "./performance-database.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { PostgresStore, database as appDatabase } from "../src/postgres.ts";
@@ -249,14 +248,11 @@ try {
         { modifiers: ["ControlOrMeta" as const] },
         { button: "middle" as const },
       ]) {
-        const { address } = await newTab(
-          page,
-          () => press.click(click),
-          (address) =>
-            URL.canParse(address) && opened.test(new URL(address).hash),
-        );
-        const tab = await context.newPage();
-        await tab.goto(address);
+        const [tab] = await Promise.all([
+          context.waitForEvent("page"),
+          press.click(click),
+        ]);
+        await tab.waitForURL((url) => opened.test(url.hash));
         await stays("a link opened in a new tab", tab);
         await tab.close();
         assert.equal(new URL(page.url()).hash, "#findings", at);
@@ -402,6 +398,75 @@ try {
           await page.goBack();
         }
       }
+
+      // Slash works in the loading frame before workspace data arrives.
+      await page.goto("about:blank");
+      const pressSlashWhileLoading = async (url: string, hash: string) => {
+        const held = await pool.connect();
+        await held.query("BEGIN");
+        try {
+          await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
+          await page.goto(url, { waitUntil: "commit" });
+          await page
+            .locator(
+              hash === "#search"
+                ? "main.app-main[aria-busy] .finding-inbox"
+                : ".lux-workspace.starting .starting-page",
+            )
+            .first()
+            .waitFor();
+          await page.keyboard.press("/");
+          await page.waitForURL((url) => url.hash === hash, {
+            waitUntil: "commit",
+          });
+        } finally {
+          await held.query("ROLLBACK");
+          held.release();
+        }
+      };
+      await pressSlashWhileLoading(origin, "#search");
+      const search = page.getByRole("searchbox", {
+        name: "Search this workspace",
+      });
+      await search.waitFor();
+      await page.waitForURL(`${origin}/search`);
+      assert.equal(page.url(), `${origin}/search`, at);
+      assert(
+        await search.evaluate((input) => document.activeElement === input),
+        at,
+      );
+      await page.keyboard.type("order");
+      await page
+        .locator(".search-page [data-search-row]", {
+          hasText: "The order is lost",
+        })
+        .waitFor();
+
+      // A copied search opens on the production route, even after a reload.
+      const hash = "#search?q=order&type=finding";
+      await page.goto("about:blank");
+      await pressSlashWhileLoading(origin + "/search" + hash, hash);
+      await search.waitFor();
+      assert.equal(await search.inputValue(), "order");
+      await page
+        .locator(".search-page-top")
+        .getByRole("button", { name: "Findings", pressed: true })
+        .waitFor();
+      const match = page.locator(".search-page [data-search-row]", {
+        hasText: "The order is lost",
+      });
+      await match.waitFor();
+      await page.reload();
+      await match.waitFor();
+      await match.click();
+      await page.waitForURL(/\/#finding\//);
+      await page.goBack();
+      await match.waitFor();
+      assert.equal(
+        page.url(),
+        `${origin}/search#search?q=order&type=finding`,
+        at,
+      );
 
       // Back from connecting an account elsewhere.
       await page.goto(`${origin}/?github=connected#runs`);
