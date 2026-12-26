@@ -338,7 +338,13 @@ test(
             pool,
             "query",
             async (...input: unknown[]) => {
-              if (String(input[0]).includes("INSERT INTO lux_local_people")) {
+              if (
+                String(input[0]).includes(
+                  way === "password"
+                    ? "lux_local_people WHERE email=$1"
+                    : "INSERT INTO lux_local_people",
+                )
+              ) {
                 mocked.mock.restore();
                 await f.pool.query(change, [email]);
               }
