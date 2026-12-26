@@ -47,7 +47,8 @@ try {
     });
     await page.goto(`${app.origin}/#agents`);
     await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
-    const opener = page.locator(".mobile-topbar .workspace-switcher");
+    const topbar = page.locator(".mobile-topbar");
+    const opener = topbar.getByRole("button", { name: "Search", exact: true });
     await opener.focus();
     await page.keyboard.press("[");
     const drawer = page.locator('.lux-sidebar[data-mobile="true"]');
@@ -60,13 +61,48 @@ try {
     await page.keyboard.press("Shift+Tab");
     assert(await last.evaluate((link) => link === document.activeElement));
     await page.keyboard.press("Escape");
-    await page.locator(".mobile-topbar .workspace-switcher:focus").waitFor();
+    await opener.and(page.locator(":focus")).waitFor();
     await page.keyboard.press("[");
     await drawer.locator(".workspace-switcher:focus").waitFor();
     await page.keyboard.press("[");
-    await page.locator(".mobile-topbar .workspace-switcher:focus").waitFor();
+    await opener.and(page.locator(":focus")).waitFor();
     await page.keyboard.press("Shift+Tab");
     assert.equal(await drawer.locator(":focus").count(), 0);
+    // Changing pages gives the workspace button focus, even when a different
+    // control opened the drawer.
+    for (const target of ["settings", "agents", "project"]) {
+      await opener.focus();
+      await page.keyboard.press("[");
+      await drawer.locator(".workspace-switcher:focus").waitFor();
+      if (target === "settings") {
+        await first.tap();
+        await page.getByRole("menuitem", { name: "Workspace settings" }).tap();
+        await page.waitForURL("**/#workspace/general");
+      } else if (target === "agents") {
+        await drawer.locator("#agents-nav").tap();
+        await page.waitForURL("**/#agents");
+      } else {
+        await last.tap();
+        await page.waitForURL((url) => url.href.includes(project.id));
+      }
+      await topbar
+        .locator(".workspace-switcher:focus")
+        .waitFor({ timeout: 2000 });
+    }
+    // On Search the shortcut moves focus immediately, before the drawer closes.
+    await page.goto(`${app.origin}/search`);
+    const field = page.getByRole("searchbox", {
+      name: "Search this workspace",
+    });
+    await field.and(page.locator(":focus")).waitFor();
+    await opener.focus();
+    await page.keyboard.press("[");
+    await drawer.locator(".workspace-switcher:focus").waitFor();
+    await page.keyboard.press("/");
+    await page
+      .locator('.lux-sidebar[aria-hidden="true"]')
+      .waitFor({ state: "attached" });
+    await field.and(page.locator(":focus")).waitFor();
     await page.close();
   }
   const names = ["Findings", "Agents", "Reviews", "Runs", "Settings"];

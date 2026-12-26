@@ -2852,8 +2852,17 @@ function WorkspaceSidebar({
     // The drawer focuses its first button on the next frame. Return focus
     // after React has finished restoring the selection on close.
     const opener = document.activeElement;
+    const address = window.location.href;
     return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      // Search owns focus, including when its field is already on screen.
+      if (document.activeElement?.closest(".search-page")) return;
+      if (address !== window.location.href) {
+        document
+          .querySelector<HTMLElement>(".mobile-topbar .workspace-switcher")
+          ?.focus();
+      } else if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus();
+      }
     };
   }, [isMobile, openMobile]);
   const go = (path: (typeof navigationItems)[number]["path"]) => {
