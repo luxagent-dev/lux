@@ -518,7 +518,15 @@ export function useInertBackground(frame: HTMLElement | null) {
 
 let lastInputWasKey = false;
 if (typeof window !== "undefined") {
-  window.addEventListener("keydown", () => (lastInputWasKey = true), true);
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      // Leaving the browser with Command and Tab sends only the first key.
+      if (!["Alt", "Control", "Meta", "Shift"].includes(event.key))
+        lastInputWasKey = true;
+    },
+    true,
+  );
   window.addEventListener("pointerdown", () => (lastInputWasKey = false), true);
 }
 
@@ -645,8 +653,19 @@ function OpenDialogFrame({
     const contain = (event: globalThis.KeyboardEvent) => {
       if (event.target === dialog) containTabFocus(event);
     };
+    // When the focused control goes away, as New token does in API tokens, the
+    // focus moves to the dialog, which shows nothing. With the keyboard, it
+    // goes on to the close button.
+    const show = (event: FocusEvent) => {
+      if (event.target === dialog && lastInputWasKey)
+        frame?.querySelector<HTMLElement>(".dialog-close")?.focus();
+    };
     dialog.addEventListener("keydown", contain);
-    return () => dialog.removeEventListener("keydown", contain);
+    dialog.addEventListener("focus", show);
+    return () => {
+      dialog.removeEventListener("keydown", contain);
+      dialog.removeEventListener("focus", show);
+    };
   }, [frame]);
   return (
     <div
