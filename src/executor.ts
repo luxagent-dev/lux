@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import {
   MASKED_FIELDS,
   RUN_SCREENSHOT_BUDGET_BYTES,
@@ -26,7 +27,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_RECORDING_BYTES } from "./finding-reproduction.ts";
-import { Cookie, CookieJar } from "tough-cookie";
+import { Cookie, CookieJar, getPublicSuffix } from "tough-cookie";
 import { randomUUID, randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -51,6 +52,7 @@ import { evidenceTrace, activeTrace, traceContext } from "./traces.ts";
 import { checkedAddress, Connections, safeRequest } from "./network.ts";
 import { blockedAction, noLabel } from "./browser-failure.ts";
 import {
+  browserRoutesRedirects,
   browserTrustHome,
   startBrowser,
   startBrowserProxy,
@@ -65,6 +67,21 @@ import { startsLuxRun, startsLuxRunThroughMcp } from "./self-test.ts";
 import { SoftwareComputer } from "./software.ts";
 import type { ConnectorTargetPolicy } from "./connector-target-policy.ts";
 import { softwareSurface } from "./software-plan.ts";
+
+// Whether cookies can reach both addresses. Cookies ignore ports, and one site's
+// subdomains can share them.
+function sharesCookies(url: string, origins: string[]) {
+  const site = (value: string) => {
+    const { hostname } = new URL(value);
+    return isIP(hostname.replace(/^\[|\]$/g, ""))
+      ? hostname
+      : (getPublicSuffix(hostname, {
+          allowSpecialUseDomain: true,
+          ignoreError: true,
+        }) ?? hostname);
+  };
+  return origins.some((origin) => site(origin) === site(url));
+}
 
 export function stripDependencyCredentials(headers: Record<string, string>) {
   delete headers.authorization;
@@ -132,6 +149,7 @@ interface Identity {
   page?: Page;
   secrets: Map<string, string>;
   blocked: string[];
+  stopped: Set<string>;
   proxy?: BrowserProxy;
   assets: Map<string, { response: HttpResult; expires: number }>;
   assetBytes: number;
@@ -372,6 +390,7 @@ export class Executor {
         jar: new CookieJar(),
         secrets: new Map(),
         blocked: [],
+        stopped: new Set(),
         pending: new Set(),
         saving: new Set(),
         loading: new Set(),
@@ -870,27 +889,24 @@ export class Executor {
         }
       });
       // Requests Chromium sends itself, saved as evidence once they finish.
-      // Chromium follows their redirects, so each hop is traced to the request
-      // Lux checked.
-      const native = new WeakMap<
-        Request,
-        { asset: boolean; parent: ReturnType<typeof activeTrace.get> }
-      >();
+      // When Chromium follows a redirect, the hop is traced to the request Lux
+      // checked.
+      const routesRedirects = browserRoutesRedirects();
+      const native = new WeakMap<Request, ReturnType<typeof activeTrace.get>>();
       const checked = (request: Request) => {
+        if (routesRedirects) return native.has(request) ? request : undefined;
         for (let hop: Request | null = request; hop; hop = hop.redirectedFrom())
-          if (native.has(hop)) return native.get(hop);
+          if (native.has(hop)) return hop;
       };
       const record = async (request: Request) => {
         const sent = checked(request);
         if (!sent) return;
+        const parent = native.get(sent);
         try {
           const response = await request.response();
           if (!response) return;
-          const bytes = sent.asset
-            ? Buffer.alloc((await request.sizes()).responseBodySize)
-            : await response.body().catch(() => Buffer.alloc(0));
+          const bytes = await response.body().catch(() => Buffer.alloc(0));
           network.bytes += bytes.length;
-          if (sent.asset) return;
           const url = request.url();
           const body = bytes.toString("utf8");
           const headers = await response.allHeaders();
@@ -914,7 +930,7 @@ export class Executor {
             },
             identity,
             false,
-            sent.parent,
+            parent,
           );
         } catch {
           // The page or run closed before the response could be read.
@@ -972,34 +988,35 @@ export class Executor {
           // Background reads that cannot change state go out from Chromium, so
           // long polls and streams stay open as long as the page needs them.
           // Page loads, writes, and assets stay here: routing turns off
-          // Chromium's cache, so Lux caches assets. Requests to the project
-          // outside the agent's rules stay here too: they must not carry or set
-          // the project's cookies, and Chromium cannot leave its cookies out.
+          // Chromium's cache, so Lux caches assets. Reads outside the agent's
+          // rules that could carry or set the project's cookies stay here too,
+          // because Chromium cannot leave its cookies out. With the Playwright
+          // patch, each redirect comes back here before Chromium sends it.
+          const scoped = inScope(request.url(), request.method(), run.snapshot);
+          const origins = targetOrigins(run.snapshot);
           if (
             background &&
             !asset &&
             ["GET", "HEAD", "OPTIONS"].includes(request.method()) &&
-            (inScope(request.url(), request.method(), run.snapshot) ||
-              !targetOrigins(run.snapshot).includes(
-                new URL(request.url()).origin,
-              ))
+            (scoped ||
+              (routesRedirects
+                ? !sharesCookies(request.url(), origins)
+                : !origins.includes(new URL(request.url()).origin)))
           ) {
             ensure(
               network.bytes <= 1_000_000_000,
               "Browser transfer limit reached.",
             );
-            const url = await this.guard(
+            await this.guard(
               run,
               request.url(),
               request.method(),
               false,
               true,
               false,
-              "",
             );
-            native.set(request, { asset, parent });
-            if (inScope(url, request.method(), run.snapshot))
-              return await route.continue();
+            native.set(request, parent);
+            if (scoped) return await route.continue();
             ensure(
               ![...this.loginSecrets(), ...identity.secrets.values()].some(
                 (secret) => request.url().includes(secret),
@@ -1009,6 +1026,25 @@ export class Executor {
             const headers = await request.allHeaders();
             stripDependencyCredentials(headers);
             return await route.continue({ headers });
+          }
+          // Lux reads the whole answer from here on, so a stream never reaches
+          // the page. Say so, or the page looks broken.
+          const stopped = (what: string) => {
+            const { origin, pathname } = new URL(request.url());
+            return `Lux stopped this ${what}; the site did not fail. To test it, add ${origins.includes(origin) ? `${pathname} to the agent's allowed paths` : `${origin} to the agent's other approved sites`}.`;
+          };
+          if (
+            background &&
+            !scoped &&
+            request.headers().accept?.includes("text/event-stream")
+          ) {
+            const reason = stopped("live stream");
+            // The page retries a stream every few seconds. Say this once.
+            if (identity.stopped.size < 20 && !identity.stopped.has(reason)) {
+              identity.stopped.add(reason);
+              await failed(new Error(reason));
+            }
+            return await route.abort();
           }
           // One request on the way to the page's response. A redirect repeats
           // it, so every step passes the same scope and credential checks.
@@ -1068,6 +1104,17 @@ export class Executor {
               connections: identity.connections,
             }).catch(async (error) => {
               if (!external) await this.uncertain(run, method);
+              if (
+                background &&
+                !asset &&
+                !scoped &&
+                error instanceof Error &&
+                error.name === "TimeoutError"
+              ) {
+                const reason = stopped("request after 60 seconds");
+                if (identity.stopped.size < 20) identity.stopped.add(reason);
+                throw new Error(reason);
+              }
               throw error;
             });
             network.bytes += response.bytes.length;
@@ -1134,6 +1181,8 @@ export class Executor {
             }
             const next = { ...headers };
             delete next.cookie;
+            if (new URL(location).origin !== new URL(url).origin)
+              delete next.authorization;
             if (!body) delete next["content-type"];
             const cookies = await context.cookies(location);
             if (cookies.length)
@@ -2031,6 +2080,7 @@ export class Executor {
             defaultValue: dialog.defaultValue(),
           },
           blocked: identity.blocked,
+          ...(identity.stopped.size ? { stopped: [...identity.stopped] } : {}),
         },
         identity,
       );
@@ -2134,6 +2184,7 @@ export class Executor {
             }
           : {}),
         blocked: identity.blocked,
+        ...(identity.stopped.size ? { stopped: [...identity.stopped] } : {}),
       },
       identity,
     );

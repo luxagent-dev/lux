@@ -1,3 +1,4 @@
+import { findingHref } from "./finding-address.ts";
 import { useEffect, useState } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
@@ -145,7 +146,7 @@ export function AgentLatestResult({
         <article className="agent-bug-card" key={bug.id}>
           <div>
             <p className="agent-result-title">
-              <Link href={`#finding/${bug.id}`}>{bug.title}</Link>
+              <Link href={findingHref(bug.id)}>{bug.title}</Link>
             </p>
             {bug.impact ? (
               <p className="agent-result-impact">{bug.impact}</p>

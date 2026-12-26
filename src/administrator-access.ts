@@ -1,0 +1,96 @@
+import { identityDirectory, memberId } from "./identity.ts";
+import { creator, fingerprint } from "./administrator-conditions.ts";
+import { cancelInvitationsFrom } from "./invitation-access.ts";
+import { log } from "./operational-logs.ts";
+import type { PostgresStore } from "./postgres.ts";
+
+// Stops the admin tokens an actor created, the ones created with those, and
+// the open invitations sent through them.
+async function stopAdministratorTokens(
+  store: PostgresStore,
+  actor: string,
+  owner?: string,
+) {
+  const created = `WITH RECURSIVE created(id,owner,service_account_id,created_at,revoked_at,expires_at) AS (
+    SELECT t.id,t.owner,t.service_account_id,t.created_at,t.revoked_at,t.expires_at FROM lux_customer_tokens t
+    WHERE ($2::text IS NULL OR t.owner=$2) AND t.service_account_id IS NOT NULL
+      AND 'admin'=ANY(t.scopes) AND ${creator("t")}=${fingerprint("$1::text")}
+    UNION
+    SELECT t.id,t.owner,t.service_account_id,t.created_at,t.revoked_at,t.expires_at FROM created c
+    JOIN lux_customer_tokens t ON t.owner=c.owner AND t.service_account_id IS NOT NULL
+      AND 'admin'=ANY(t.scopes) AND ${creator("t")}=${fingerprint("'service:'||c.service_account_id")}
+      AND t.created_at BETWEEN c.created_at AND LEAST(COALESCE(c.revoked_at,'infinity'),c.expires_at))`;
+  const invitations = await store.query(
+    `${created} UPDATE lux_workspace_invitations i SET revoked_at=now()
+     WHERE i.accepted_at IS NULL AND i.revoked_at IS NULL AND EXISTS(
+       SELECT 1 FROM created c WHERE c.owner=i.owner AND i.created_by='service:'||c.service_account_id
+         AND i.created_at BETWEEN c.created_at AND LEAST(COALESCE(c.revoked_at,'infinity'),c.expires_at))
+     RETURNING i.id`,
+    [actor, owner ?? null],
+  );
+  for (const { id } of invitations.rows)
+    store.noteAuditResource("workspace-invitation", id, "cancel");
+  const tokens = await store.query(
+    `${created} UPDATE lux_customer_tokens SET revoked_at=now()
+     WHERE id IN (SELECT id FROM created) AND revoked_at IS NULL RETURNING id`,
+    [actor, owner ?? null],
+  );
+  for (const { id } of tokens.rows)
+    store.noteAuditResource("service-token", id, "revoke");
+}
+
+// The addresses the sign-in system has for a person. When the lookup fails, the
+// saved addresses are used. Call this before taking a workspace lock, since it
+// can be a network request.
+export async function personAddresses(actor: string) {
+  try {
+    return await (await identityDirectory()).addresses(actor);
+  } catch (error) {
+    log.warn("A person's addresses could not be read.", error);
+    return [];
+  }
+}
+
+// Cancels the open invitations sent to a person who was removed.
+export async function cancelInvitationsTo(
+  store: PostgresStore,
+  actor: string,
+  addresses: string[],
+  owner?: string,
+) {
+  const known = `WITH known AS (
+    SELECT lower(address) AS email FROM (
+      SELECT unnest($3::text[]) AS address
+      UNION SELECT email FROM lux_workspace_members WHERE actor=$1
+      UNION SELECT email FROM lux_workspace_invitations WHERE accepted_by=$1
+      UNION SELECT email FROM lux_finding_team_members WHERE user_id=$4
+      UNION SELECT email FROM lux_finding_team_invites WHERE accepted_user_id=$4
+      UNION SELECT email FROM lux_local_people WHERE 'local:'||id=$1) saved
+    WHERE address<>'')`;
+  const values = [actor, owner ?? null, addresses, memberId(actor)];
+  const cancelled = await store.query(
+    `${known} UPDATE lux_workspace_invitations SET revoked_at=now()
+     WHERE lower(email) IN (SELECT email FROM known) AND ($2::text IS NULL OR owner=$2)
+       AND accepted_at IS NULL AND revoked_at IS NULL RETURNING id`,
+    values,
+  );
+  for (const { id } of cancelled.rows)
+    store.noteAuditResource("workspace-invitation", id, "cancel");
+  await store.query(
+    `${known} UPDATE lux_finding_team_invites SET cancelled_at=now()
+     WHERE lower(email) IN (SELECT email FROM known) AND ($2::text IS NULL OR owner=$2)
+       AND accepted_at IS NULL AND cancelled_at IS NULL`,
+    values,
+  );
+}
+
+// Call this when someone is removed or stops being an administrator. Without
+// an owner, this covers every company and queue.
+export async function endAdministratorAccess(
+  store: PostgresStore,
+  actor: string,
+  owner?: string,
+) {
+  await stopAdministratorTokens(store, actor, owner);
+  await cancelInvitationsFrom(store, actor, owner);
+}

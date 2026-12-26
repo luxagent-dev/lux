@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
+import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Input } from "./arc/field.tsx";
 import { DialogFrame } from "./ui.tsx";
 import type { RequestFn } from "./model.ts";
 import {
@@ -34,21 +40,34 @@ type Panel =
       error?: string;
     };
 
+/** What the filter menu asks for. Focus returns to the element it names. */
+export type FindingViewActions = {
+  list: (from: HTMLElement | null) => void;
+  save: (from: HTMLElement | null) => void;
+  copyLink: () => void;
+};
+
+/** The dialogs for saved views. The filter menu opens them. */
 export function FindingViews({
+  ref,
   request,
   workspaceOwner,
+  readOnly,
   query,
-  filtered,
   apply,
+  say,
 }: {
+  ref: Ref<FindingViewActions>;
   request: RequestFn;
   workspaceOwner: string;
+  /** The person's role may open saved views but not change them. */
+  readOnly: boolean;
   query: FindingViewQuery;
-  filtered: boolean;
   apply: (query: FindingViewQuery) => void;
+  /** Reports what happened to a copied link. */
+  say: (message: string, failed?: boolean) => void;
 }) {
   const [panel, setPanel] = useState<Panel>({ kind: "closed" });
-  const [copyMessage, setCopyMessage] = useState("");
   const generation = useRef(0),
     trigger = useRef<HTMLElement | null>(null);
   useEffect(
@@ -140,62 +159,34 @@ export function FindingViews({
         });
     }
   };
+  useImperativeHandle(ref, () => ({
+    list: (from) => {
+      trigger.current = from;
+      void list();
+    },
+    save: (from) => {
+      trigger.current = from;
+      setPanel({
+        kind: "edit",
+        phase: "editing",
+        id: crypto.randomUUID(),
+        name: "",
+        query,
+        rename: false,
+      });
+    },
+    copyLink: () => {
+      const link = new URL(window.location.pathname, window.location.origin);
+      link.hash = findingViewHash(query, workspaceOwner);
+      void navigator.clipboard.writeText(link.href).then(
+        () => say("View link copied."),
+        () =>
+          say("Could not copy the link. Copy the page address instead.", true),
+      );
+    },
+  }));
   return (
-    <div className="finding-view-controls">
-      <Button
-        variant="secondary"
-        disabled={!workspaceOwner}
-        onClick={(event) => {
-          trigger.current = event.currentTarget;
-          void list();
-        }}
-      >
-        Views
-      </Button>
-      {filtered ? (
-        <>
-          <Button
-            variant="ghost"
-            onClick={(event) => {
-              trigger.current = event.currentTarget;
-              setPanel({
-                kind: "edit",
-                phase: "editing",
-                id: crypto.randomUUID(),
-                name: "",
-                query,
-                rename: false,
-              });
-            }}
-          >
-            Save view
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={() => {
-              const link = new URL(
-                window.location.pathname,
-                window.location.origin,
-              );
-              link.hash = findingViewHash(query, workspaceOwner);
-              void navigator.clipboard.writeText(link.href).then(
-                () => setCopyMessage("View link copied."),
-                () =>
-                  setCopyMessage(
-                    "Could not copy the link. Copy the page address instead.",
-                  ),
-              );
-            }}
-          >
-            Copy view link
-          </Button>
-        </>
-      ) : null}
-      {copyMessage ? (
-        <span className="finding-view-feedback" role="status">
-          {copyMessage}
-        </span>
-      ) : null}
+    <>
       <Dialog.Root
         open={panel.kind !== "closed"}
         onOpenChange={(open) => {
@@ -223,6 +214,7 @@ export function FindingViews({
                     Cancel
                   </Button>
                   <Button
+                    variant="primary"
                     type="submit"
                     form="finding-view-form"
                     disabled={busy || !panel.name.trim()}
@@ -244,7 +236,7 @@ export function FindingViews({
                     Cancel
                   </Button>
                   <Button
-                    variant="secondary-destructive"
+                    variant="danger"
                     disabled={busy}
                     onClick={() => void remove()}
                   >
@@ -276,41 +268,46 @@ export function FindingViews({
                       >
                         {view.name}
                       </Button>
-                      <Button
-                        variant="ghost"
-                        aria-label={`Rename ${view.name}`}
-                        onClick={() =>
-                          setPanel({
-                            kind: "edit",
-                            phase: "editing",
-                            id: view.id,
-                            name: view.name,
-                            query: view.query,
-                            rename: true,
-                          })
-                        }
-                      >
-                        Rename
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        aria-label={`Delete ${view.name}`}
-                        onClick={() =>
-                          setPanel({
-                            kind: "delete",
-                            phase: "confirming",
-                            view,
-                          })
-                        }
-                      >
-                        Delete
-                      </Button>
+                      {readOnly ? null : (
+                        <>
+                          <Button
+                            variant="ghost"
+                            aria-label={`Rename ${view.name}`}
+                            onClick={() =>
+                              setPanel({
+                                kind: "edit",
+                                phase: "editing",
+                                id: view.id,
+                                name: view.name,
+                                query: view.query,
+                                rename: true,
+                              })
+                            }
+                          >
+                            Rename
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            aria-label={`Delete ${view.name}`}
+                            onClick={() =>
+                              setPanel({
+                                kind: "delete",
+                                phase: "confirming",
+                                view,
+                              })
+                            }
+                          >
+                            Delete
+                          </Button>
+                        </>
+                      )}
                     </div>
                   ))
                 ) : (
                   <p>
-                    No saved views yet. Filter your findings, then choose Save
-                    view.
+                    {readOnly
+                      ? "No saved views yet."
+                      : "No saved views yet. Filter your findings, then choose Save this view."}
                   </p>
                 )}
               </div>
@@ -350,6 +347,6 @@ export function FindingViews({
           </DialogFrame>
         ) : null}
       </Dialog.Root>
-    </div>
+    </>
   );
 }
