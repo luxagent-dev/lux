@@ -676,6 +676,12 @@ export function FindingInbox({
       void request<FindingQueue>("/api/findings/search", "POST", query)
         .then((value) => {
           if (attempt !== sequence.current) return;
+          // Another tab can shrink the list while this history entry is away.
+          const last = Math.max(1, Math.ceil(value.total / value.pageSize));
+          if (page > last) {
+            setPage(last);
+            return;
+          }
           // An answer from before a finding was read still calls it unread.
           const since = [...readTimes.current]
             .filter(([, time]) => time > started)

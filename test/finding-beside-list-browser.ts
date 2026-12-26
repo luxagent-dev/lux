@@ -195,6 +195,48 @@ try {
       await row(page, ids[0]!).waitFor();
     }
 
+    // Another tab reads the last item on page two while the list is away.
+    if (!workspace) {
+      const changed = ids.slice(unread, FINDINGS_PAGE + 1);
+      const saved = (
+        await f.pool.query(
+          "SELECT id,data->'readBy' AS readers FROM lux_records WHERE id=ANY($1::uuid[])",
+          [changed],
+        )
+      ).rows;
+      await f.pool.query(
+        "UPDATE lux_records SET data=data-'readBy' WHERE id=ANY($1::uuid[])",
+        [changed],
+      );
+      await page.goto("about:blank");
+      await page.goto(origin + "/#findings?unreadOnly=true&snooze=all");
+      await ready(page).waitFor();
+      await page.getByRole("button", { name: "Next page" }).click();
+      const last = ids[FINDINGS_PAGE]!;
+      await row(page, last).waitFor();
+      await page.locator("#runs-nav").click();
+      await heading(page, "Runs").waitFor();
+      const second = await context.newPage();
+      await second.goto(origin + "/#finding/" + last);
+      await heading(second, "Finding " + (FINDINGS_PAGE + 1)).waitFor();
+      await sidebarCount(second, FINDINGS_PAGE);
+      assert.ok(await readBy(last, user));
+      await second.close();
+      await page.goBack();
+      await row(page, ids[0]!).waitFor();
+      assert.equal(
+        await page.locator(".finding-list-row").count(),
+        FINDINGS_PAGE,
+      );
+      await f.pool.query(
+        "UPDATE lux_records SET data=jsonb_set(data,'{readBy}',saved.readers) FROM jsonb_to_recordset($1::jsonb) saved(id uuid,readers jsonb) WHERE lux_records.id=saved.id",
+        [JSON.stringify(saved)],
+      );
+      await page.goto("about:blank");
+      await page.goto(origin + "/#findings");
+      await ready(page).waitFor();
+    }
+
     // Nothing is open, and both counts say the same.
     await nothingOpen(page, `${unread} unread findings`);
     await sidebarCount(page, unread);
