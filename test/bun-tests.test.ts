@@ -49,7 +49,7 @@ const passing = {
   "local-settings":
     'test("env",()=>{assert.equal(process.env.PLANTED_SETTING,undefined);assert.equal(execFileSync(process.execPath,["-p","process.env.PLANTED_SETTING"],{encoding:"utf8"}).trim(),"undefined")});',
   "node-children":
-    'test("child",()=>{assert.equal(execFileSync(process.execPath,["-p","typeof Bun"],{encoding:"utf8"}).trim(),"undefined")});',
+    'test("child",()=>{assert.equal(execFileSync(process.execPath,[...process.execArgv,"-p","typeof Bun"],{encoding:"utf8"}).trim(),"undefined")});',
 };
 
 test("every planted failure turns the unit suite red under Bun", async () => {
@@ -92,6 +92,9 @@ ${body}\n`,
       ).files as { file: string; passed: boolean }[];
       return { status, timings, output: stdout + stderr };
     };
+    // A single file inherits Bun's CLI flags, unlike parallel workers.
+    const single = await run(["node-children"]);
+    assert.equal(single.status, 0, single.output);
     const good = await run(Object.keys(passing));
     assert.equal(good.status, 0, good.output);
     assert.equal(good.timings.length, Object.keys(passing).length);

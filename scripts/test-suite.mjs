@@ -169,6 +169,26 @@ if (
       timeout: 240_000,
     });
 }
+// Few tests use Firefox. Only the machine that runs one downloads it, so the
+// other jobs and the shared browser cache stay as they are.
+// This finds `import { firefox } from "playwright"` in a browser or hosted test
+// itself, not in a unit test or in a file the test imports.
+if (
+  kind !== "unit" &&
+  files.some((file) =>
+    /import\s*\{[^}]*\bfirefox\b[^}]*\}\s*from "playwright"/.test(
+      readFileSync(file, "utf8"),
+    ),
+  )
+)
+  execFileSync(
+    "bash",
+    [join(import.meta.dirname, "ci-browser-tools.sh"), "firefox"],
+    {
+      stdio: "inherit",
+      timeout: 240_000,
+    },
+  );
 const environment = { ...process.env };
 if (checkedBrowserBuild) environment.LUX_CI_PRODUCTION_BUILD = "true";
 // Fixtures own their disposable connection strings. Never inherit the local

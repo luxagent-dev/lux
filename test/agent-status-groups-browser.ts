@@ -765,6 +765,7 @@ try {
         lintapple: "no findings",
         screenshot: `${output}/hosted-${label}-${scheme}.png`,
       });
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
 
@@ -825,6 +826,7 @@ try {
         "Review opens the latest run",
       ],
     });
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   }
 
@@ -874,6 +876,7 @@ try {
       contrastProof,
       screenshot: `${output}/hosted-agent-with-list.png`,
     });
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   }
 
@@ -944,6 +947,7 @@ try {
         contrastProof,
         screenshot: `${output}/hosted-runs-${label}-${scheme}.png`,
       });
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
 

@@ -268,11 +268,15 @@ try {
   const runId = started.body.id;
   let runState = "";
   const end = Date.now() + 240000;
+  // The scheduler runs the shop test on the server. Use that time to check
+  // the company workspace before reading the personal report.
+  await people(page, api);
   while (Date.now() < end && runState !== "completed") {
     runState = (await api(`/runs/${runId}`)).body.run?.state;
     if (["failed", "stopped", "blocked"].includes(runState))
       throw new Error(`The run ended as ${runState}.`);
-    await new Promise((done) => setTimeout(done, 5000));
+    if (runState !== "completed")
+      await new Promise((done) => setTimeout(done, 5000));
   }
   assert.equal(runState, "completed");
   step("test ran against the fixture and finished", { runId });
@@ -286,8 +290,6 @@ try {
   await page.getByText(findingTitle).first().waitFor();
   await page.screenshot({ path: `${output}/report-desktop.png` });
   step("report shows the finding", { evidenceId });
-
-  await people(page, api);
 
   const secondPassword = randomBytes(18).toString("base64url");
   await server.updateSettings({ LUX_OWNER_PASSWORD: secondPassword });
