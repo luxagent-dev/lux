@@ -26,6 +26,7 @@
 // Podman. Containers reach this machine at LUX_TEST_HOST_FROM_CONTAINER.
 import { openSettingsMenu } from "./settings-page.ts";
 import assert from "node:assert/strict";
+import { dashboardDocument } from "./dashboard-document.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
@@ -240,12 +241,14 @@ try {
     .getByRole("alert")
     .filter({ hasText: "That email and password don't match." })
     .waitFor();
+  const signedIn = dashboardDocument(page);
   await signIn(page, ownerEmail, server.ownerPassword);
   await page.waitForURL(`${origin}/`);
   const api = apiFor(page);
   step("owner signed in with email and password");
 
   const state = (await api("/state")).body;
+  await signedIn();
   assert.equal(state.operator, true);
   assert.equal(state.identity, "local");
 
@@ -362,8 +365,11 @@ async function people(owner: Page, ownerApi: Api) {
     .filter({ hasText: "Use at least 12 characters." })
     .waitFor();
   const firstMemberPassword = randomBytes(12).toString("base64url");
+  const registered = dashboardDocument(memberPage);
   await memberPage.getByLabel("Password").fill(firstMemberPassword);
   await memberPage.getByRole("button", { name: "Create account" }).click();
+  await memberPage.getByRole("button", { name: "Join Release team" }).waitFor();
+  await registered();
   await joinWorkspace(memberPage, "Release team");
   const memberApi = apiFor(memberPage);
   const joined = (await memberApi("/workspaces")).body.workspaces as {
@@ -421,9 +427,11 @@ async function people(owner: Page, ownerApi: Api) {
   const resetPage = await resetContext.newPage();
   await resetPage.goto(resetUrl);
   const thirdMemberPassword = randomBytes(12).toString("base64url");
+  const reset = dashboardDocument(resetPage);
   await resetPage.getByLabel("New password").fill(thirdMemberPassword);
   await resetPage.getByRole("button", { name: "Save password" }).click();
   await resetPage.waitForURL(`${origin}/`);
+  await reset();
   await memberPage.goto(origin);
   await memberPage.waitForURL(/\/sign-in(?:\?|$)/);
   await resetPage.goto(resetUrl);
