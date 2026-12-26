@@ -357,6 +357,8 @@ export async function createAccountFromInvitation(
     revision: randomUUID(),
     passwordHash: await hashPassword(chosen),
   };
+  // The invitation may have ended since it was read.
+  ensure(await pendingInvitation(link, token), INVITATION_ENDED, 404);
   try {
     await database().query(
       "INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision) VALUES($1,$2,$3,$4)",

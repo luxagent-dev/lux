@@ -6,15 +6,17 @@ import test from "node:test";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { createToken } from "../src/customer-access.ts";
 import { customerAccount } from "../src/customer-account.ts";
-import { customerRequest } from "../src/customer-requests.ts";
+import { customerRequest, sessionRequest } from "../src/customer-requests.ts";
 import { dispatch } from "../src/dispatch.ts";
-import { hostedAPI } from "../src/hosted-api.ts";
+import { csrf, failure, hostedAPI } from "../src/hosted-api.ts";
 import {
   createAccountFromInvitation,
   endFormerCredentials,
+  pendingInvitation,
   readSession,
   removePerson,
   signIn,
+  signInWithSso,
 } from "../src/local-accounts.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { digest } from "../src/secrets.ts";
@@ -201,6 +203,90 @@ test(
         );
         await endFormerCredentials();
         assert.deepEqual(await remains(one), nothing, finish[left]);
+      }
+    });
+
+    await t.test("an invitation link", async () => {
+      const second = await company();
+      await join(second, "local:owner");
+      const ended = {
+        status: 404,
+        message:
+          "This invitation has expired or was cancelled. Ask for a new link.",
+      };
+      for (const name of ["fay", "gus"]) {
+        const member = await person(name);
+        const old = await invite(second, member.email);
+        const queueLink = randomBytes(32).toString("base64url");
+        await f.pool.query(
+          "UPDATE lux_finding_team_invites SET token_hash=$2 WHERE email=$1",
+          [member.email, digest(queueLink)],
+        );
+        const sso = (path: string) =>
+          signInWithSso({
+            issuer: "https://sso.example.test",
+            subject: member.id,
+            email: member.email,
+            returnPath: path,
+          });
+        assert(await pendingInvitation("workspaceInvite", old));
+        assert(await pendingInvitation("findingInvite", queueLink));
+        // Only the first step of the removal is finished.
+        await f.pool.query(
+          "UPDATE lux_local_people SET removed_at=now() WHERE id=$1",
+          [member.id],
+        );
+        for (const [link, token] of [
+          ["workspaceInvite", old],
+          ["findingInvite", queueLink],
+        ] as const) {
+          await assert.rejects(
+            createAccountFromInvitation(link, token, PASSWORD),
+            ended,
+          );
+          await assert.rejects(sso(`/?${link}=${token}`), {
+            reason: "no-account",
+          });
+        }
+        // An invitation made after it works, with a password or single sign-on.
+        const fresh = await invite(second, member.email);
+        const { value } =
+          name === "fay"
+            ? await createAccountFromInvitation(
+                "workspaceInvite",
+                fresh,
+                PASSWORD,
+              )
+            : await sso(`/?workspaceInvite=${fresh}`);
+        const back = (await readSession(value))!.personId;
+        assert.notEqual(back, member.id);
+        // The older link stays closed for the new account too.
+        const accept = (token: string) =>
+          sessionRequest(
+            new Request(
+              `${process.env.APP_ORIGIN}/api/workspace/invitations/accept`,
+              {
+                method: "POST",
+                headers: {
+                  origin: process.env.APP_ORIGIN!,
+                  "content-type": "application/json",
+                  "x-lux-csrf": csrf(`local:${back}`),
+                  "idempotency-key": randomUUID(),
+                },
+                body: JSON.stringify({ token }),
+              },
+            ),
+            `local:${back}`,
+            (buffered, store) =>
+              hostedAPI(buffered, `local:${back}`, undefined, store, {
+                userId: back,
+                email: member.email,
+              }),
+          )
+            .catch(failure)
+            .then((response) => response.status);
+        assert.equal(await accept(old), 404);
+        assert.equal(await accept(fresh), 200);
       }
     });
 
