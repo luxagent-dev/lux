@@ -2393,6 +2393,29 @@ span.frame-action {
   overflow-y: auto;
   padding: var(--space-6);
 }
+/* The window's own padding is the space around what it shows, so the first and
+   the last item add none. */
+.dialog-body > :first-child,
+.dialog-body > :first-child > :first-child {
+  margin-top: 0;
+}
+.dialog-body > .options-panel > :first-child {
+  padding-top: 0;
+}
+.dialog-body > :last-child,
+.dialog-body > :last-child p:last-child,
+.dialog-body > :has(+ .preflight-list:empty) {
+  margin-bottom: 0;
+}
+/* A Kumo field or notice between other items keeps its distance to the next. */
+:where(.dialog-body > :is(.gap-2, .gap-3)):not(:last-child) {
+  margin-bottom: var(--space-3);
+}
+/* A Kumo notice has its own padding too. */
+p.leading-snug,
+.leading-snug > p {
+  margin-bottom: 0;
+}
 .dialog-footer {
   flex: 0 0 auto;
   justify-content: flex-end;
@@ -2404,6 +2427,7 @@ span.frame-action {
 #openai-form,
 #token-form,
 #outgoing-webhook-form,
+#continue-run-form,
 #workspace-form {
   display: grid;
   gap: var(--space-4);
@@ -2412,7 +2436,8 @@ span.frame-action {
 #openai-form .hint {
   margin: 0;
 }
-#editor-form .model-choice {
+#editor-form .model-choice,
+#continue-run-form > p {
   margin: 0;
 }
 .model-pricing,
