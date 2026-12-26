@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 // This invokes the installed runtime sandbox only; it performs no model request.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -19,7 +19,7 @@ test(
     const root = await mkdtemp(join(tmpdir(), "lux-boundary-"));
     const workspace = join(root, "work");
     await mkdir(workspace);
-    await mkdir(join(root, "config"));
+
     const ledger = join(root, "ledger");
     await writeFile(ledger, "owner");
     let requests = 0;
@@ -28,6 +28,10 @@ test(
       res.end("reachable");
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    // On Linux the CLI refuses to create its helpers under /tmp.
+    const home = await mkdtemp(
+      join(process.env.RUNNER_TEMP || homedir(), ".lux-sandbox-"),
+    );
     try {
       const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
       assert.equal(await (await fetch(url)).text(), "reachable");
@@ -54,8 +58,8 @@ test(
           cwd: workspace,
           env: {
             NODE_ENV: "test",
-            HOME: root,
-            CODEX_HOME: join(root, "config"),
+            HOME: home,
+            CODEX_HOME: home,
             PATH: process.env.PATH,
           },
           stdio: ["ignore", "pipe", "pipe"],
@@ -64,7 +68,7 @@ test(
       let output = "";
       child.stdout.on("data", (data) => (output += data));
       child.stderr.on("data", (data) => (output += data));
-      assert.equal((await once(child, "exit"))[0], 0, output);
+      assert.equal((await once(child, "close"))[0], 0, output);
       assert.equal(requests, 0, output);
       assert.equal(await readFile(ledger, "utf8"), "owner");
       assert.match(output, /fetch|permission|denied|permitted|network/i);
@@ -84,6 +88,7 @@ test(
     } finally {
       server.closeAllConnections();
       await new Promise<void>((done) => server.close(() => done()));
+      await rm(home, { recursive: true, force: true });
       await rm(root, { recursive: true, force: true });
     }
   },
