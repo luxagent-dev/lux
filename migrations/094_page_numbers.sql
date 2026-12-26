@@ -32,9 +32,10 @@ BEGIN
   ELSE category := NEW.kind; END IF;
   IF TG_TABLE_NAME='lux_records' AND category NOT IN ('project','agent','run') THEN RETURN NULL; END IF;
 
-  -- Record inserts already hold the workspace revision row. Take the same
-  -- lock for checks and moves before taking any per-kind counter lock.
-  IF TG_TABLE_NAME='lux_preview_checks' OR TG_OP='UPDATE' THEN
+  -- Moves follow the lock order of record inserts. A new preview only
+  -- needs its check counter and may already hold the deployment rule.
+  -- Never create a check and a record in the same transaction without the workspace lock.
+  IF TG_OP='UPDATE' THEN
     INSERT INTO lux_state_revisions(owner) VALUES(NEW.owner) ON CONFLICT DO NOTHING;
     PERFORM 1 FROM lux_state_revisions WHERE owner=NEW.owner FOR UPDATE;
   END IF;
@@ -68,7 +69,26 @@ SET LOCAL enable_mergejoin = off;
 
 -- Finish any writes that raced the scans before handing off to the triggers.
 -- A deletion never releases a number that may have been shared in a link.
-LOCK TABLE lux_records, lux_preview_checks IN SHARE ROW EXCLUSIVE MODE;
+-- A preview may hold the checks table and still need to write a run.
+-- Roll back both lock requests together to give that writer a turn.
+DO $lock_pages$
+DECLARE
+  previous_timeout text := current_setting('lock_timeout');
+  deadline timestamptz := clock_timestamp() + interval '29 seconds';
+BEGIN
+  SET LOCAL lock_timeout = '500ms';
+  LOOP
+    BEGIN
+      LOCK TABLE lux_records, lux_preview_checks IN SHARE ROW EXCLUSIVE MODE;
+      EXIT;
+    EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+      IF clock_timestamp() >= deadline THEN RAISE; END IF;
+    END;
+    PERFORM pg_sleep(0.2);
+  END LOOP;
+  PERFORM set_config('lock_timeout', previous_timeout, true);
+END;
+$lock_pages$;
 DELETE FROM lux_page_numbers n WHERE n.kind <> 'check' AND NOT EXISTS (
   SELECT FROM lux_records r WHERE (r.owner,r.kind,r.id)=(n.owner,n.kind,n.id));
 DELETE FROM lux_page_numbers n WHERE n.kind = 'check' AND NOT EXISTS (
@@ -90,6 +110,8 @@ WITH missing AS (
 INSERT INTO lux_page_counters
   SELECT owner,kind,max(number) FROM added GROUP BY owner,kind
   ON CONFLICT(owner,kind) DO UPDATE SET last_number=excluded.last_number;
+
+SET LOCAL enable_mergejoin TO DEFAULT;
 
 -- PostgreSQL orders triggers by name. Run after lux_state_record_insert,
 -- so writers creating different kinds take their locks in the same order.

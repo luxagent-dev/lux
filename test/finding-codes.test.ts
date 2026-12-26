@@ -470,15 +470,40 @@ test(
     const first = await insert("one", "run", "2024");
     // Write on a second connection while the first is filling the indexes.
     const source = await readFile(new URL(files[index]!, migrations), "utf8");
-    const lock = source.indexOf("LOCK TABLE lux_records");
+    const lock = source.indexOf("DO $lock_pages$");
     assert.ok(lock > 0);
     const removed = await insert("two", "project");
     const migration = await pool.connect();
     try {
       await migration.query(source.slice(0, lock));
       await pool.query("DELETE FROM lux_records WHERE id=$1", [removed]);
-      await insert("one", "agent");
-      await migration.query(source.slice(lock));
+      const duringScan = await insert("one", "agent");
+      const locked = source.indexOf("DELETE FROM lux_page_numbers n", lock);
+      assert.ok(locked > lock);
+      await migration.query(source.slice(lock, locked));
+      const writer = await pool.connect();
+      try {
+        await writer.query("BEGIN");
+        await writer.query("SET LOCAL lock_timeout='150ms'");
+        await assert.rejects(
+          writer.query(
+            "INSERT INTO lux_records(owner,kind,id,data) VALUES('one','agent',gen_random_uuid(),'{}')",
+          ),
+          { code: "55P03" },
+        );
+      } finally {
+        await writer.query("ROLLBACK");
+        writer.release();
+      }
+      await migration.query(source.slice(locked));
+      assert.deepEqual(
+        (
+          await pool.query("SELECT number FROM lux_page_numbers WHERE id=$1", [
+            duringScan,
+          ])
+        ).rows,
+        [{ number: 1 }],
+      );
     } finally {
       migration.release(true);
     }
@@ -718,5 +743,177 @@ test(
       ).rows[0].number,
       2,
     );
+  },
+);
+
+async function deploymentRule(pool: Pool, owner: string) {
+  const rule = randomUUID();
+  await pool.query(
+    "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,1,'fixture',1,'unused')",
+    [owner],
+  );
+  await pool.query(
+    "INSERT INTO lux_deployment_rules(id,owner,installation_id,repository_id,repository_name,agent_id) VALUES($1,$2,1,1,'a/b',gen_random_uuid())",
+    [rule, owner],
+  );
+  return rule;
+}
+
+test(
+  "closing an account can remove a deployment rule while a preview arrives",
+  options,
+  async (t) => {
+    const pool = await numberedWorkspace(t);
+    const owner = "clerk:user_deleting";
+    const rule = await deploymentRule(pool, owner);
+    const account = new PostgresStore(owner, pool);
+    const preview = new PostgresStore(owner, pool);
+    await account.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'agent',gen_random_uuid(),'{}')",
+      [owner],
+    );
+    const { requestAccountDeletion } = await import("../src/account-openai.ts");
+    const { receivePreviewDeployment } =
+      await import("../src/preview-checks.ts");
+    let updated!: () => void;
+    const ready = new Promise<void>((resolve) => (updated = resolve));
+    const query = account.query.bind(account);
+    account.query = async (sql, values) => {
+      const result = await query(sql, values);
+      if (
+        sql.startsWith("UPDATE lux_records SET") &&
+        sql.includes("kind='agent'")
+      ) {
+        updated();
+        await query("SELECT pg_sleep(0.1)");
+      }
+      return result;
+    };
+    await Promise.all([
+      requestAccountDeletion(account),
+      ready.then(() =>
+        receivePreviewDeployment(preview, rule, {
+          repository: "a/b",
+          deploymentId: 1,
+          environment: "preview",
+          sha: "a".repeat(40),
+          url: "https://shop.example.org",
+        }),
+      ),
+    ]);
+    assert.equal(
+      (await pool.query("SELECT id FROM lux_deployment_rules")).rowCount,
+      0,
+    );
+    assert.equal(
+      (await pool.query("SELECT id FROM lux_page_numbers WHERE kind='check'"))
+        .rowCount,
+      0,
+    );
+  },
+);
+
+test(
+  "a new preview does not wait for a busy workspace revision",
+  options,
+  async (t) => {
+    const pool = await numberedWorkspace(t);
+    const rule = await deploymentRule(pool, "one");
+    const busy = await pool.connect();
+    const preview = await pool.connect();
+    try {
+      await busy.query("BEGIN");
+      await busy.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES('one','run',gen_random_uuid(),'{}')",
+      );
+      await preview.query("BEGIN");
+      await preview.query("SET LOCAL lock_timeout='1s'");
+      await preview.query(
+        "INSERT INTO lux_preview_checks(id,owner,rule_id,repository,deployment_id,sha,preview_origin) VALUES(gen_random_uuid(),'one',$1,'a/b',1,'a','https://example.org')",
+        [rule],
+      );
+      await preview.query("COMMIT");
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT number FROM lux_page_numbers WHERE kind='check'",
+          )
+        ).rows[0].number,
+        1,
+      );
+      await Promise.all(
+        [2, 3].map((deployment) =>
+          pool.query(
+            "INSERT INTO lux_preview_checks(id,owner,rule_id,repository,deployment_id,sha,preview_origin) VALUES(gen_random_uuid(),'one',$1,'a/b',$2,'a','https://example.org')",
+            [rule, deployment],
+          ),
+        ),
+      );
+      assert.deepEqual(
+        (
+          await pool.query(
+            "SELECT number FROM lux_page_numbers WHERE kind='check' ORDER BY number",
+          )
+        ).rows.map((row) => row.number),
+        [1, 2, 3],
+      );
+    } finally {
+      await busy.query("ROLLBACK");
+      busy.release(true);
+      preview.release(true);
+    }
+  },
+);
+
+test(
+  "a preview can finish writing its run while the migration takes its locks",
+  options,
+  async (t) => {
+    const pool = await schema(t);
+    const files = (await readdir(migrations))
+      .filter((file) => file.endsWith(".sql"))
+      .sort();
+    const index = files.findIndex((file) => file.endsWith("_page_numbers.sql"));
+    for (const file of files.slice(0, index))
+      await pool.query(await readFile(new URL(file, migrations), "utf8"));
+    const rule = await deploymentRule(pool, "one");
+    await pool.query(
+      "INSERT INTO lux_preview_checks(id,owner,rule_id,repository,deployment_id,sha,preview_origin) VALUES(gen_random_uuid(),'one',$1,'a/b',1,'a','https://example.org')",
+      [rule],
+    );
+    const source = await readFile(new URL(files[index]!, migrations), "utf8");
+    const writer = await pool.connect();
+    const migration = await pool.connect();
+    try {
+      await writer.query("BEGIN");
+      await writer.query(
+        "UPDATE lux_preview_checks SET attempts=1 WHERE rule_id=$1",
+        [rule],
+      );
+      await Promise.all([
+        migration.query(source),
+        (async () => {
+          await writer.query("SELECT pg_sleep(3)");
+          await writer.query(
+            "INSERT INTO lux_records(owner,kind,id,data) VALUES('one','run',gen_random_uuid(),'{}')",
+          );
+          await writer.query("COMMIT");
+        })(),
+      ]);
+      assert.deepEqual(
+        (
+          await pool.query(
+            "SELECT kind,number FROM lux_page_numbers ORDER BY kind",
+          )
+        ).rows,
+        [
+          { kind: "check", number: 1 },
+          { kind: "run", number: 1 },
+        ],
+      );
+    } finally {
+      writer.release(true);
+      migration.release(true);
+    }
   },
 );
