@@ -153,6 +153,69 @@ try {
     );
     await page.goto(`${origin}/design/preview?screen=agents&mode=light`);
     await page.locator('[data-design-ready="true"]').waitFor();
+    page.on("console", (message) => {
+      if (message.text().startsWith("Filter proof"))
+        console.log(width, message.text());
+    });
+    await page.evaluate(() => {
+      const timer = window.setTimeout;
+      const query = document.querySelectorAll.bind(document);
+      const attribute = Element.prototype.getAttribute;
+      let release: (() => void) | undefined;
+      window.setTimeout = ((
+        fn: TimerHandler,
+        delay?: number,
+        ...args: unknown[]
+      ) => {
+        if (
+          delay === 150 &&
+          typeof fn === "function" &&
+          document.querySelector<HTMLInputElement>('input[type="search"]')
+            ?.value === "Checkout"
+        ) {
+          console.log(
+            "Filter proof held search",
+            document.documentElement.dataset.mode,
+          );
+          release = () => fn(...args);
+          return 0;
+        }
+        return timer(fn, delay, ...args);
+      }) as typeof window.setTimeout;
+      document.querySelectorAll = ((s: string) => {
+        const result = query(s);
+        if (s === "body, body *" && release) {
+          console.log(
+            "Filter proof audit snapshot",
+            JSON.stringify(
+              [...query(".agent-group-toggle")].map((el) => [
+                el.getAttribute("aria-controls"),
+                el.getAttribute("aria-expanded"),
+                el.textContent,
+              ]),
+            ),
+          );
+          const start = release;
+          release = undefined;
+          queueMicrotask(start);
+        }
+        return result;
+      }) as typeof document.querySelectorAll;
+      Element.prototype.getAttribute = function (name) {
+        const result = attribute.call(this, name);
+        if (name === "aria-controls" && !this.isConnected && result)
+          console.log(
+            "Filter proof detached",
+            result,
+            this.textContent,
+            document.documentElement.dataset.mode,
+            JSON.stringify(
+              [...query(".agent-list-row .name")].map((el) => el.textContent),
+            ),
+          );
+        return result;
+      };
+    });
     await page
       .getByRole("searchbox", { name: "Search", exact: true })
       .fill("Checkout");
