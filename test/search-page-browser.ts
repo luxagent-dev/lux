@@ -173,21 +173,27 @@ async function checkEdges(page: Page, width: number, filtered = false) {
   const viewport = page.viewportSize()!;
   for (const size of [width, width === 390 ? 320 : 1024]) {
     await page.setViewportSize({ ...viewport, width: size });
-    const title = await page
+    // The sidebar can move the whole page during a resize. Compare the
+    // controls and title in the same layout frame.
+    const { title, edges } = await page
       .locator(".search-page .finding-list-title a")
       .first()
-      .boundingBox();
-    assert(title);
-    const edges = await page
-      .locator(
-        ".search-group h2, .search-page-filters .lux-filter-pills > button:first-child, .search-page .finding-chip:first-child",
-      )
-      .evaluateAll((elements) =>
-        elements.map((element) => ({
+      .evaluate((link) => ({
+        title: {
+          x: link.getBoundingClientRect().x,
+          width: link.getBoundingClientRect().width,
+          height: link.getBoundingClientRect().height,
+        },
+        edges: [
+          ...document.querySelectorAll(
+            ".search-group h2, .search-page-filters .lux-filter-pills > button:first-child, .search-page .finding-chip:first-child",
+          ),
+        ].map((element) => ({
           name: element.textContent,
           x: element.getBoundingClientRect().left,
         })),
-      );
+      }));
+    assert(title.width && title.height);
     assert.equal(edges.length, filtered ? 3 : 4);
     for (const edge of edges)
       assert(
