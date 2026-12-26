@@ -100,7 +100,59 @@ try {
   );
   const destination = "/northwind/finding/NOR-1";
   const titled = destination + "/the-order-is-lost";
-  const signedOut = await fetch(origin + titled, { redirect: "manual" });
+  const expired = app.headers(member, {
+    exp: Math.floor(Date.now() / 1000) - 300,
+  });
+  for (const path of ["/pricing", "/terms"]) {
+    const publicPage = await fetch(origin + path);
+    const returning = await fetch(origin + path, {
+      headers: {
+        ...expired,
+        "sec-fetch-dest": "document",
+        accept: "text/html",
+      },
+      redirect: "manual",
+    });
+    assert.equal(returning.status, 200, path);
+    assert.equal(
+      returning.headers.get("cache-control"),
+      publicPage.headers.get("cache-control"),
+    );
+    assert.doesNotMatch(
+      returning.headers.get("cache-control") ?? "",
+      /no-store/,
+    );
+  }
+  for (const path of [
+    destination,
+    "/northwind/project/1",
+    "/northwind/agent/1",
+  ]) {
+    const response = await fetch(origin + path + "/the-order-is-lost", {
+      headers: {
+        ...expired,
+        "sec-fetch-dest": "document",
+        accept: "text/html",
+      },
+      redirect: "manual",
+    });
+    assert.equal(response.status, 307);
+    assert.equal(
+      new URL(response.headers.get("location")!, origin).href,
+      origin + path,
+    );
+    assert.doesNotMatch(
+      JSON.stringify([...response.headers]) + (await response.text()),
+      /the-order-is-lost/,
+    );
+  }
+  const stripped = await fetch(origin + titled, { redirect: "manual" });
+  assert.equal(stripped.status, 307);
+  assert.equal(
+    new URL(stripped.headers.get("location")!, origin).href,
+    origin + destination,
+  );
+  const signedOut = await fetch(origin + destination, { redirect: "manual" });
   assert.equal(signedOut.status, 307);
   const redirect = new URL(signedOut.headers.get("location")!, origin);
   assert.equal(redirect.pathname, "/sign-in");

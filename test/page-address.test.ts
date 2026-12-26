@@ -467,7 +467,16 @@ test("the public home anchor stays public and the signed-in app opens Findings",
 
 test("the workspace route leaves public pages and sign-in alone", async () => {
   const { workspaceRewrite } = await import("../src/page-address.ts");
+  const { readdir, readFile } = await import("node:fs/promises");
+  const app = new URL("../app/", import.meta.url);
+  const source = await readFile(new URL("public-links.tsx", app), "utf8");
+  const pages = source.match(/publicPages = \{([^}]*)\}/)?.[1];
+  assert.ok(pages);
   for (const path of [
+    ...[...pages.matchAll(/^\s*"?([\w-]+)"?:/gm)].map(
+      (match) => "/" + match[1],
+    ),
+    ...(await readdir(new URL("(public)/", app))).map((name) => "/" + name),
     "/",
     "/pricing",
     "/search",
