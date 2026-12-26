@@ -252,7 +252,9 @@ export function JoinWorkspace({
         setPreview(result);
       })
       .catch((cause) => {
-        if (current) setFailure(cause?.status === 404 ? "gone" : "retry");
+        if (!current) return;
+        const status = cause?.status;
+        setFailure(status === 400 || status === 404 ? "gone" : "retry");
       });
     return () => {
       current = false;

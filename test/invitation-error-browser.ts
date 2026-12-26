@@ -84,7 +84,12 @@ try {
     assert(!(await page.locator("main").innerText()).includes(email));
     await page.unroute(preview);
     const title = page.locator("main h1");
-    const left = await title.evaluate((el) => el.getBoundingClientRect().left);
+    const centered = () =>
+      title.evaluate((el) => {
+        const { left, right } = el.getBoundingClientRect();
+        return Math.abs(left + right - innerWidth) < 1;
+      });
+    assert(await centered());
     // An unexpected reply must not put server data on the error screen.
     await page.route(
       preview,
@@ -101,10 +106,7 @@ try {
       exact: true,
     });
     await join.waitFor();
-    assert.equal(
-      await title.evaluate((el) => el.getBoundingClientRect().left),
-      left,
-    );
+    assert(await centered());
     for (const width of [320, 390, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       await page.evaluate(() => document.fonts.ready);
@@ -142,11 +144,15 @@ try {
       release();
     }
     await join.waitFor();
-    await page.goto(
-      app.origin + "/?workspaceInvite=" + randomBytes(32).toString("base64url"),
-    );
-    await page.getByText("This invitation isn’t available").waitFor();
-    assert.equal(await retry.count(), 0);
+    for (const token of [
+      invitation.slice(0, -1),
+      randomBytes(32).toString("base64url"),
+    ]) {
+      await page.goto(app.origin + "/?workspaceInvite=" + token);
+      await page.getByText("This invitation isn’t available").waitFor();
+      assert.equal(await retry.count(), 0);
+      assert(await centered());
+    }
     await page.close();
   } finally {
     await browser.close();
