@@ -18,15 +18,15 @@ export function FindingPlaceholder({ title }: { title?: string }) {
           {title ? (
             <h1>{title}</h1>
           ) : (
-            <div className="pending">
+            <Pending>
               <Placeholder width="62%" size="title" />
-            </div>
+            </Pending>
           )}
           <Pending label="Loading finding" className="finding-facts">
             <Placeholder width={150} />
           </Pending>
         </div>
-        <div className="finding-content pending">
+        <Pending className="finding-content">
           <div className="finding-impact">
             <Placeholder width="72%" />
             <SecondLine width="54%" />
@@ -43,7 +43,7 @@ export function FindingPlaceholder({ title }: { title?: string }) {
               </section>
             ))}
           </div>
-        </div>
+        </Pending>
         <section className="finding-screenshot" aria-hidden="true">
           <h3>Screenshot</h3>
           <ScreenshotPlaceholder />
@@ -59,11 +59,11 @@ export function FindingPlaceholder({ title }: { title?: string }) {
 /** The screenshot's frame, at the size the picture will have. */
 export function ScreenshotPlaceholder() {
   return (
-    <div className="finding-evidence-preview pending">
+    <Pending className="finding-evidence-preview">
       <div className="finding-evidence-caption">
         <Placeholder width={112} />
       </div>
       <div className="finding-evidence-ground" />
-    </div>
+    </Pending>
   );
 }

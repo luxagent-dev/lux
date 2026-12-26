@@ -2091,6 +2091,28 @@ span.frame-action {
     opacity: 0;
   }
 }
+/* While the page starts, the server's copy replaces the loading frame. The wait
+   is counted on the root, so the new placeholders go on where the old were. */
+@property --waited {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+:root:has(.lux-workspace.starting) {
+  animation: waited 280ms cubic-bezier(0.16, 1, 0.3, 1) 150ms both;
+}
+@keyframes waited {
+  from {
+    --waited: 0;
+  }
+  to {
+    --waited: 1;
+  }
+}
+.starting .pending {
+  animation: none;
+  opacity: var(--waited);
+}
 .placeholder-line {
   display: flex;
   align-items: center;
@@ -2285,8 +2307,12 @@ span.frame-action {
   flex: 1;
 }
 @media (prefers-reduced-motion: reduce) {
+  :root:has(.lux-workspace.starting),
   .pending {
     animation: none;
+  }
+  .starting .pending {
+    opacity: 1;
   }
   .placeholder-line > span,
   .placeholder-button > span,

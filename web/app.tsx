@@ -247,6 +247,8 @@ import {
   PlaceholderChip,
   PlaceholderRows,
   SlowNotice,
+  handOver,
+  useHandover,
   useSlow,
   Waiting,
 } from "./loading.tsx";
@@ -2483,11 +2485,7 @@ function StartingPage() {
   return (
     <div className="app-main starting-page">
       <div className="page-shell">
-        <section className="page-top">
-          <div>
-            <Placeholder width={120} size="title" />
-          </div>
-        </section>
+        <BootTitle width={120} />
         <PlaceholderRows label="Loading your workspace" />
       </div>
     </div>
@@ -2607,6 +2605,8 @@ export function WorkspaceLoading() {
     },
     [],
   );
+  // Another page can open while this one still waits.
+  useLayoutEffect(() => handOver, [route.name]);
   const slow = useSlow(true);
   return (
     <WorkspaceFrame
@@ -3291,6 +3291,19 @@ const STATIC_TITLES: Partial<Record<Route["name"], string>> = {
   usage: "Usage and billing",
 };
 
+/** A page's title while the page loads. It shows at once, unlike the rows. */
+function BootTitle({ title, width }: { title?: string; width: number }) {
+  const element = useRef<HTMLElement>(null);
+  useHandover(element);
+  return (
+    <section className="page-top" ref={element}>
+      <div>
+        {title ? <h1>{title}</h1> : <Placeholder width={width} size="title" />}
+      </div>
+    </section>
+  );
+}
+
 // Shown before the workspace loads. The frame around it is already real.
 function WorkspaceBoot({
   route,
@@ -3306,15 +3319,7 @@ function WorkspaceBoot({
     <>
       {/* Findings and a finding have their titles in their own layout. */}
       {["findings", "finding"].includes(route.name) ? null : (
-        <section className="page-top">
-          <div>
-            {title ? (
-              <h1>{title}</h1>
-            ) : (
-              <Placeholder width={240} size="title" />
-            )}
-          </div>
-        </section>
+        <BootTitle title={title} width={240} />
       )}
       {slow ? <SlowNotice retry={retry} /> : null}
       <RoutePlaceholder route={route} />
