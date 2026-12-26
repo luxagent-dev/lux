@@ -3342,6 +3342,11 @@ textarea,
   *::after {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+  /* The startup timer changes visibility once, without motion. */
+  *:not(.startup-notice),
+  *::before,
+  *::after {
     animation: none !important;
   }
   svg[role="status"] circle:has(animate) {
