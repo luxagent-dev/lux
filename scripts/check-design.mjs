@@ -69,13 +69,22 @@ function sizesCloseButton(selector) {
   if (!/(?:^|[\s>+~])button(?::[\w-]+(?:\([^)]*\))?)*$/.test(selector))
     return false;
   if (/:not\([^)]*\.dialog-close/.test(selector)) return false;
-  // These parts of a window never hold its close button.
-  if (/\.dialog-(?:body|footer)\b|\bform\b/.test(selector)) return false;
   // It sits in its own wrapper, never right under the heading.
   if (/>\s*button[^\s>+~]*$/.test(selector)) return false;
+  // The nearest class or id must be the window or its heading. Any other part
+  // of a window, such as its body or a row of tabs, never holds the button.
+  // .control-tooltip is the button's own wrapper.
+  const holder = selector
+    .split(/[\s>+~]+(?![^(]*\))/)
+    .slice(0, -1)
+    .findLast(
+      (part) =>
+        /[.#]|^form\b/.test(part) && !part.startsWith(".control-tooltip"),
+    );
   return (
-    /\.(?:lux-dialog|dialog-frame|dialog-heading)\b/.test(selector) ||
-    WINDOWS.some((id) => new RegExp(`#${id}(?![\\w-])`).test(selector))
+    !!holder &&
+    (/\.(?:lux-dialog|dialog-frame|dialog-heading)\b/.test(holder) ||
+      WINDOWS.some((id) => new RegExp(`#${id}(?![\\w-])`).test(holder)))
   );
 }
 
@@ -225,7 +234,26 @@ function checkTsx(file) {
         `Add icons to ${ICON_MODULE}; do not draw SVG icons.`,
       );
   if (file === COMPONENT_MODULE) return;
-  if (/from\s+"@cloudflare\/kumo(?:\/components\/dialog)?"/.test(source))
+  for (const match of source.matchAll(
+    /["\s](dialog-heading|dialog-close)["\s]|<\w+\s(?:[^<]*?\s)?role="(dialog)"/g,
+  ))
+    report(
+      file,
+      source,
+      match.index,
+      `${match[1] ?? match[2]}: use DialogFrame from web/ui.tsx, which has the title and the close button.`,
+    );
+  const kumo =
+    /import\s*\{([^}]*)\}\s*from\s+"@cloudflare\/kumo(?:\/components\/dialog)?"/;
+  const renamed = kumo.exec(source)?.[1].match(/\bDialog\s+as\s+\w+/);
+  if (renamed)
+    report(
+      file,
+      source,
+      source.indexOf(renamed[0]),
+      `${renamed[0]}: import Dialog by its own name, so this check can find it.`,
+    );
+  if (kumo.test(source))
     for (const match of source.matchAll(/<Dialog(?:\.Close)?(?=[\s>])/g))
       if (!OWN_HEADING.test(source.slice(match.index)))
         report(
