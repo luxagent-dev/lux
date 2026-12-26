@@ -35,6 +35,50 @@ function files(directory, pattern) {
     .map((entry) => relative(root, join(entry.parentPath, entry.name)));
 }
 
+// The windows of the dashboard, by the id they give DialogFrame.
+const WINDOWS = files("web", /\.tsx$/).flatMap((file) =>
+  [
+    ...readFileSync(join(root, file), "utf8").matchAll(
+      /<(?:DialogFrame|SettingsSurface)\s[^>]*?\bid="([\w-]+)"/g,
+    ),
+  ].map((match) => match[1]),
+);
+// Two windows draw their own heading: search has only its field, and the
+// Settings sheet on phones closes with a word.
+const OWN_HEADING =
+  /^<Dialog className="(?:palette|mobile-settings-dialog)">|^<Dialog\.Close\s+aria-label="Close Settings"/;
+const SIZE =
+  /(?:^|[\s;])(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding(?:-[a-z-]+)?|border-radius)\s*:/;
+
+// Split a selector list at its own commas, not at those inside :is().
+function selectors(list) {
+  let depth = 0;
+  const parts = [""];
+  for (const character of list) {
+    if (character === "(") depth++;
+    if (character === ")") depth--;
+    if (character === "," && !depth) parts.push("");
+    else parts[parts.length - 1] += character;
+  }
+  return parts.map((part) => part.trim());
+}
+
+// A rule for every button of a window once made its close button a 44px
+// square on phones, and 28 by 44px in two others.
+function sizesCloseButton(selector) {
+  if (!/(?:^|[\s>+~])button(?::[\w-]+(?:\([^)]*\))?)*$/.test(selector))
+    return false;
+  if (/:not\([^)]*\.dialog-close/.test(selector)) return false;
+  // These parts of a window never hold its close button.
+  if (/\.dialog-(?:body|footer)\b|\bform\b/.test(selector)) return false;
+  // It sits in its own wrapper, never right under the heading.
+  if (/>\s*button[^\s>+~]*$/.test(selector)) return false;
+  return (
+    /\.(?:lux-dialog|dialog-frame|dialog-heading)\b/.test(selector) ||
+    WINDOWS.some((id) => new RegExp(`#${id}(?![\\w-])`).test(selector))
+  );
+}
+
 const problems = [];
 function report(file, source, index, message) {
   const line = source.slice(0, index).split("\n").length;
@@ -125,20 +169,15 @@ function checkCss(file) {
       ? first
       : file === TOKEN_FILE && selector === ":root";
     first = false;
-    // A window's close button has one size. A rule for every button in the
-    // heading once made it a 44px square on phones.
-    if (
-      /\.dialog-heading[^,]*\bbutton\b(?!:not\(\.dialog-close\))/.test(
-        selector,
-      ) &&
-      /\b(width|height|padding|border-radius)\s*:/.test(rule[2])
-    )
-      report(
-        file,
-        source,
-        rule.index + rule[1].search(/\S/),
-        ".dialog-heading button: add :not(.dialog-close), so the close button keeps its size.",
-      );
+    if (SIZE.test(rule[2]))
+      for (const part of selectors(selector))
+        if (sizesCloseButton(part))
+          report(
+            file,
+            source,
+            rule.index + rule[1].indexOf(part),
+            `${part}: add :not(.dialog-close), so the close button of the window keeps its size.`,
+          );
     const bodyStart = rule.index + rule[1].length + 1;
     for (const declaration of rule[2].matchAll(/([\w-]+)\s*:\s*([^;]+)/g)) {
       const property = declaration[1];
@@ -186,15 +225,15 @@ function checkTsx(file) {
         `Add icons to ${ICON_MODULE}; do not draw SVG icons.`,
       );
   if (file === COMPONENT_MODULE) return;
-  for (const match of source.matchAll(
-    /["\s](dialog-heading|dialog-close)["\s]/g,
-  ))
-    report(
-      file,
-      source,
-      match.index,
-      `${match[1]}: use DialogFrame from web/ui.tsx, which has the title and the close button.`,
-    );
+  if (/from\s+"@cloudflare\/kumo(?:\/components\/dialog)?"/.test(source))
+    for (const match of source.matchAll(/<Dialog(?:\.Close)?(?=[\s>])/g))
+      if (!OWN_HEADING.test(source.slice(match.index)))
+        report(
+          file,
+          source,
+          match.index,
+          `${match[0]}: use DialogFrame from web/ui.tsx, which has the title and the close button.`,
+        );
   for (const match of source.matchAll(
     /<(button|input|select|textarea)\b([^>]*)/g,
   )) {
