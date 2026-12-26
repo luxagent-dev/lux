@@ -222,3 +222,46 @@ if (args[0] === "push") {
     assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), expected);
   }
 });
+
+test("the server check needs the build and both Compose images", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "lux-server-build-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const calls = join(root, "calls");
+  writeFileSync(
+    join(root, "podman"),
+    `#!/bin/sh
+echo "$*" >> "$CALLS"
+case "$*" in
+  *"$FAIL"*) exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const build = (runner: string, fail = "none") => {
+    writeFileSync(calls, "");
+    execFileSync(process.execPath, ["scripts/build-test-server.mjs"], {
+      env: {
+        ...process.env,
+        PATH: root + ":" + process.env.PATH,
+        CALLS: calls,
+        FAIL: fail,
+        RUNNER_ENVIRONMENT: runner,
+      },
+      stdio: "pipe",
+    });
+    return readFileSync(calls, "utf8").trim().split("\n").sort();
+  };
+  const args =
+    "-f Containerfile --ignorefile Containerfile.dockerignore -t localhost/lux-server:dev .";
+  assert.deepEqual(build("self-hosted"), ["build " + args]);
+  const hosted = build("github-hosted");
+  assert.equal(hosted.length, 3);
+  assert.equal(hosted[0], "build --jobs=2 --layers=false " + args);
+  assert.match(hosted[1]!, /^pull docker\.io\/library\/postgres:/);
+  assert.match(hosted[2]!, /^pull ghcr\.io\/coollabsio\/minio@/);
+  for (const failure of ["build", "postgres", "minio"])
+    assert.throws(
+      () => build("github-hosted", failure),
+      /podman (build|pull) failed/,
+    );
+});

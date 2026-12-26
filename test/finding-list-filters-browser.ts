@@ -620,6 +620,7 @@ try {
         await shows("personal, after a shared queue", []);
       }
     }
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   };
   // One person after the other, since reading a finding changes their list.

@@ -41,7 +41,11 @@ export function AccountPage({
               {NAME}
             </span>
           </a>
-          <div className="mx-auto w-full max-w-[25rem] pb-12 pt-12 sm:pt-[max(3rem,13svh)]">
+          {/* the lighthouse waits for this form */}
+          <div
+            data-scene-after
+            className="mx-auto w-full max-w-[25rem] pb-12 pt-12 sm:pt-[max(3rem,13svh)]"
+          >
             {children}
           </div>
           {links.length > 0 && (

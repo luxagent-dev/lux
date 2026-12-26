@@ -424,6 +424,7 @@ try {
           .waitFor();
         assert.equal(new URL(page.url()).hash, "#runs");
       }
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
       console.log(`ok   ${at}`);
     }

@@ -19,6 +19,8 @@ export async function performanceNext(
   const child = spawn(
     process.execPath,
     [
+      "--import",
+      new URL("./clerk-accounts.ts", import.meta.url).href,
       "node_modules/next/dist/bin/next",
       "start",
       "-p",
