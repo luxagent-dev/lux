@@ -248,6 +248,7 @@ import {
   PlaceholderChip,
   PlaceholderRows,
   SlowNotice,
+  SLOW_AFTER_MS,
   handOver,
   keepServerPlaceholders,
   useHandover,
@@ -554,6 +555,7 @@ export function Dashboard({
   initialState?: State;
   initialError?: string;
 }) {
+  const client = useClientReady();
   const colorScheme = useColorScheme();
   const [state, setState] = useState<State | undefined>(initialState);
   const stateRef = useRef(state);
@@ -1577,7 +1579,7 @@ export function Dashboard({
               Try again
             </Button>
             {notice.message.includes("SSO") ? accountAction : null}
-            {document.cookie.includes("lux_workspace=") ? (
+            {client && document.cookie.includes("lux_workspace=") ? (
               <Button onClick={() => selectWorkspace("", true)}>
                 Open personal workspace
               </Button>
@@ -2468,7 +2470,20 @@ function WorkspaceFrame({
           accountAction={accountAction}
         />
         {children}
-        {starting ? <StartingPage /> : null}
+        {starting ? (
+          <>
+            <StartingPage />
+            {/* The browser can still reveal this if the app never starts. */}
+            <div
+              className="slow-notice startup-notice"
+              role="status"
+              style={{ animationDelay: `${SLOW_AFTER_MS}ms` }}
+            >
+              <span>This is taking longer than usual.</span>
+              <a href="">Reload</a>
+            </div>
+          </>
+        ) : null}
       </Sidebar.Provider>
     </HistoryProvider>
   );
@@ -2604,7 +2619,15 @@ export function WorkspaceLoading() {
     [],
   );
   // Another page can open while this one still waits.
-  useLayoutEffect(() => handOver, [route.name]);
+  const shownRoute = useRef(route.name);
+  shownRoute.current = route.name;
+  useLayoutEffect(
+    () => () => {
+      // Not when the frame itself goes: its placeholders may never have shown.
+      if (shownRoute.current !== route.name) handOver();
+    },
+    [route.name],
+  );
   const slow = useSlow(true);
   return (
     <WorkspaceFrame

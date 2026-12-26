@@ -476,6 +476,72 @@ try {
         held.release();
       }
     };
+    // Hold the first document open. The message must work before hydration,
+    // even when the page named in the address differs from the server view.
+    {
+      const { context, page, signIn } = await enter();
+      await signIn();
+      await slowly(async () => {
+        await page.goto(origin + "/#agents", { waitUntil: "commit" });
+        await page.locator(".lux-workspace").waitFor();
+        assert(await page.locator(".slow-notice").first().isHidden());
+        await page
+          .getByText("This is taking longer than usual.", { exact: true })
+          .waitFor({ timeout: 10000 });
+      });
+      await started(page);
+      await page.locator(".slow-notice").waitFor({ state: "hidden" });
+      await context.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
+
+    // A fast sign-in can replace the frame before its first animation starts.
+    // Freeze only that frame at its initial opacity, then hold the real queue.
+    {
+      const { context, page, signIn } = await enter();
+      await page.goto(origin + "/sign-in");
+      await page.waitForFunction(() => "next" in window);
+      await signIn();
+      await page.addStyleTag({
+        content: `
+        :root { --waited: 0 !important }
+        main[aria-busy] .pending { opacity: 0 !important }
+      `,
+      });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await context.route("**/api/findings/search", async (route) => {
+        await held;
+        await route.continue();
+      });
+      try {
+        await slowly(async () => {
+          await page.evaluate(() =>
+            (window as unknown as NextWindow).next.router.push("/"),
+          );
+          await page
+            .locator("main[aria-busy] .pending")
+            .first()
+            .waitFor({ state: "attached" });
+        }, 0);
+        await page.locator(".lux-workspace:not(.starting)").waitFor();
+        const rows = page.locator(
+          "main:not([aria-busy]) .finding-list.pending",
+        );
+        await rows.waitFor({ state: "attached" });
+        assert.equal(
+          await rows.evaluate((el) => getComputedStyle(el).animationDelay),
+          "0.15s",
+          "The first rows should still wait before appearing",
+        );
+      } finally {
+        release();
+        await context.unrouteAll({ behavior: "ignoreErrors" });
+        await context.close();
+      }
+    }
     for (const place of places) {
       const { context, page, signIn } = await enter();
       await page.goto(`${origin}/sign-in`);
@@ -697,6 +763,21 @@ try {
       Math.min(...all) > 50 && Math.max(...all) - Math.min(...all) <= 8,
       `Rows while the page starts, ${colorScheme}: ${JSON.stringify(strengths)}`,
     );
+    // The external scripts are all blocked. Recovery must still be possible.
+    await page
+      .getByRole("link", { name: "Reload", exact: true })
+      .waitFor({ timeout: 10000 });
+    await context.addCookies([
+      { name: "lux_workspace", value: "missing", url: origin },
+    ]);
+    await page.goto(origin + "/#agents");
+    await settled(page);
+    await page
+      .locator(".load-failure")
+      .getByText("Workspace not found.", { exact: true })
+      .waitFor();
+    assert(await page.locator(".starting-page").isHidden());
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
     console.log(`ok   the menu while the page starts, ${colorScheme}`);
   }
