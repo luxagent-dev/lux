@@ -324,6 +324,8 @@ test(
     );
     assert.deepEqual(alerts.rows, [{ status: "pending", attempts: 0 }]);
     assert.deepEqual(requests, []);
+    // The other parts end although one keeps failing.
+    assert.deepEqual(await remains(eves), [0, 0, 0, 0, 0, 0, 0, 3, 3, 0]);
     // The account counts for a start, not whether the other steps are finished.
     await assert.rejects(startManualRun(eves.store, eves.hourly.id), disabled);
     await f.pool.query("DROP TRIGGER refuse_stop ON lux_webhooks");
@@ -331,6 +333,19 @@ test(
     assert.deepEqual(await remains(eves), nothing);
     assert.deepEqual(await history(eves), kept);
     await untouched();
+
+    // The same when the first part, the runs, fails during the removal.
+    const ivy = await person("ivy");
+    const ivys = await workspace(`local:${ivy}`, HOUR);
+    await f.pool.query(
+      `CREATE TRIGGER refuse_stop BEFORE UPDATE ON lux_records
+       FOR EACH ROW WHEN (OLD.owner='${ivys.store.owner}' AND OLD.kind='run') EXECUTE FUNCTION refuse_stop()`,
+    );
+    await assert.rejects(removePerson(ivy));
+    assert.deepEqual(await remains(ivys), [0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    await f.pool.query("DROP TRIGGER refuse_stop ON lux_records");
+    await stopFormerWork();
+    assert.deepEqual(await remains(ivys), nothing);
 
     // One kind of work is enough for the regular job to find a workspace.
     const everyKind = {
@@ -379,6 +394,34 @@ test(
       "blocked",
     );
     assert.deepEqual(await removedPersonWorkspaces(), []);
+
+    // A blocked run can still have a worker, which has to go.
+    const gil = await person("gil");
+    const gils = await workspace(`local:${gil}`, HOUR);
+    await removePerson(gil);
+    await gils.store.update("run", gils.active.id, {
+      state: "blocked",
+      execution: "local_worker",
+    });
+    await f.pool.query(
+      "INSERT INTO lux_jobs(run_id,owner,token_hash,token_box,attempt_id,expires_at,state) VALUES($1,$2,'','',$3,now()+interval '1 hour','active')",
+      [gils.active.id, gils.store.owner, randomUUID()],
+    );
+    assert.deepEqual(await removedPersonWorkspaces(), [gils.store.owner]);
+    await stopFormerWork();
+    assert.deepEqual(await removedPersonWorkspaces(), []);
+    assert.equal(
+      (
+        await f.pool.query(
+          "SELECT expires_at<=now() AS ended FROM lux_jobs WHERE run_id=$1",
+          [gils.active.id],
+        )
+      ).rows[0].ended,
+      true,
+    );
+    await f.pool.query("DELETE FROM lux_jobs WHERE owner=$1", [
+      gils.store.owner,
+    ]);
 
     // A person who is invited again starts with an empty workspace.
     const invitation = await createFindingTeamInvite(
