@@ -337,7 +337,7 @@ try {
         await sidebarCount(page, FINDINGS_PAGE);
         searches.length = 0;
         const requested = page.waitForRequest(detail);
-        const answered = failure ? page.waitForResponse(detail) : undefined;
+        const answered = page.waitForResponse(detail);
         if (failure)
           await page.route(detail, (route) =>
             route.fulfill({ status: 503, json: { error: "Unavailable" } }),
@@ -346,15 +346,20 @@ try {
         try {
           await page.reload();
           await requested;
-          if (answered) assert.equal((await answered).status(), 503);
+          if (failure) assert.equal((await answered).status(), 503);
           await previous.waitFor();
           assert.equal(await page.locator(".finding-list-row").count(), 0);
           await previous.click();
           await row(page, ids[0]!).waitFor();
         } finally {
           release?.();
-          await page.unroute(detail);
         }
+        // Removing a handler during fallback can send the request past
+        // the fixture before it answers.
+        const response = await answered;
+        assert.equal(response.status(), failure ? 503 : 200);
+        await response.finished();
+        await page.unroute(detail);
         if (!failure)
           await heading(page, "Finding " + (FINDINGS_PAGE + 1)).waitFor();
         await page.waitForTimeout(500);
