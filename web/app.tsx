@@ -4272,6 +4272,15 @@ function AgentView({
           </div>
         </div>
         <div className="agent-primary-controls">
+          {!(agent.regression || agent.nativeRegression) ? (
+            <IconLabelButton
+              icon={<EditIcon />}
+              label="Edit"
+              tooltip="Edit agent settings"
+              aria-label="Edit agent settings"
+              onClick={() => openEditor({ type: "agent", id })}
+            />
+          ) : null}
           {state.hosted &&
           (state.billingKeys?.filter(
             (key) => key.provider === modelProvider(agent.model),
@@ -4393,15 +4402,6 @@ function AgentView({
           <section aria-labelledby="agent-settings-heading">
             <div className="agent-section-heading">
               <h2 id="agent-settings-heading">This agent</h2>
-              {!(agent.regression || agent.nativeRegression) ? (
-                <IconLabelButton
-                  icon={<EditIcon />}
-                  label="Edit"
-                  tooltip="Edit agent settings"
-                  aria-label="Edit agent settings"
-                  onClick={() => openEditor({ type: "agent", id })}
-                />
-              ) : null}
             </div>
             <SettingsList label="This agent">
               <SettingsRow label="Role" value={agent.role} />
