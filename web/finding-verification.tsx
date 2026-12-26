@@ -1,9 +1,8 @@
-import { VerifyFixIcon } from "./icons.tsx";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import { useEffect, useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Input } from "./arc/field.tsx";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { DialogFrame, SettingsRow } from "./ui.tsx";
 import type { RequestFn } from "./model.ts";
@@ -18,16 +17,16 @@ type ReviewState =
   | { state: "ready" | "starting"; review: FixReview }
   | { state: "error"; message: string };
 
-export function VerifyFinding({
+/** Replays the reported failure. Opened from the finding's menu. */
+export function VerifyFindingDialog({
   findingId,
   request,
-  active = false,
+  close,
 }: {
   findingId: string;
   request: RequestFn;
-  active?: boolean;
+  close: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [minutes, setMinutes] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [view, setView] = useState<ReviewState>({ state: "loading" });
@@ -50,133 +49,120 @@ export function VerifyFinding({
         }),
       );
   };
+  // Reads the limits once, when the dialog opens.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => load(), []);
   return (
-    <>
-      <Button
-        variant="ghost"
-        icon={<VerifyFixIcon />}
-        disabled={active}
-        onClick={() => {
-          setOpen(true);
-          load();
+    <Dialog.Root
+      open
+      onOpenChange={(next) => {
+        if (!next && view.state !== "starting") close();
+      }}
+    >
+      <DialogFrame
+        id="verify-finding"
+        title="Verify this finding"
+        closeDisabled={view.state === "starting"}
+        onClose={() => {
+          if (view.state !== "starting") close();
         }}
       >
-        Verify
-      </Button>
-      <Dialog.Root
-        open={open}
-        onOpenChange={(next) => {
-          if (view.state !== "starting") setOpen(next);
-        }}
-      >
-        {open ? (
-          <DialogFrame
-            id="verify-finding"
-            title="Verify this finding"
-            closeDisabled={view.state === "starting"}
-            onClose={() => {
-              if (view.state !== "starting") setOpen(false);
-            }}
-          >
-            {view.state === "loading" ? (
-              <p role="status">Loading verification limits…</p>
-            ) : view.state === "error" ? (
-              <div role="alert">
-                <p>{view.message}</p>
-                <Button onClick={() => load()}>Review again</Button>
+        {view.state === "loading" ? (
+          <p role="status">Loading verification limits…</p>
+        ) : view.state === "error" ? (
+          <div role="alert">
+            <p>{view.message}</p>
+            <Button onClick={() => load()}>Review again</Button>
+          </div>
+        ) : (
+          <>
+            <p>Replay the reported failure on {view.review.target}.</p>
+            <dl className="verification-limits">
+              <div>
+                <dt>Projected cost limit</dt>
+                <dd>{money(view.review.maxCostCents || 0)}</dd>
               </div>
-            ) : (
-              <>
-                <p>Replay the reported failure on {view.review.target}.</p>
-                <dl className="verification-limits">
-                  <div>
-                    <dt>Projected cost limit</dt>
-                    <dd>{money(view.review.maxCostCents || 0)}</dd>
-                  </div>
-                </dl>
-                <details
-                  className="verification-advanced"
-                  open={advanced}
-                  onToggle={(event) => setAdvanced(event.currentTarget.open)}
+            </dl>
+            <details
+              className="verification-advanced"
+              open={advanced}
+              onToggle={(event) => setAdvanced(event.currentTarget.open)}
+            >
+              <summary>Advanced</summary>
+              <Input
+                label="Time limit (minutes)"
+                type="number"
+                min={1}
+                max={MAX_RUN_MINUTES}
+                step={1}
+                value={minutes}
+                onValueChange={setMinutes}
+                disabled={view.state === "starting"}
+              />
+              {Number(minutes) !== view.review.maxMinutes ? (
+                <Button
+                  variant="secondary"
+                  disabled={
+                    !Number.isInteger(Number(minutes)) ||
+                    Number(minutes) < 1 ||
+                    Number(minutes) > MAX_RUN_MINUTES
+                  }
+                  onClick={() => load(Number(minutes))}
                 >
-                  <summary>Advanced</summary>
-                  <Input
-                    label="Time limit (minutes)"
-                    type="number"
-                    min={1}
-                    max={MAX_RUN_MINUTES}
-                    step={1}
-                    value={minutes}
-                    onValueChange={setMinutes}
-                    disabled={view.state === "starting"}
-                  />
-                  {Number(minutes) !== view.review.maxMinutes ? (
-                    <Button
-                      variant="secondary"
-                      disabled={
-                        !Number.isInteger(Number(minutes)) ||
-                        Number(minutes) < 1 ||
-                        Number(minutes) > MAX_RUN_MINUTES
-                      }
-                      onClick={() => load(Number(minutes))}
-                    >
-                      Update review
-                    </Button>
-                  ) : null}
-                </details>
-                <p className="hint">
-                  Delayed provider usage can exceed the projected limit.
-                </p>
-                <div className="verification-actions">
-                  <Button
-                    variant="secondary"
-                    disabled={view.state === "starting"}
-                    onClick={() => setOpen(false)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    disabled={
-                      view.state === "starting" ||
-                      Number(minutes) !== view.review.maxMinutes
-                    }
-                    onClick={() => {
-                      const review = view.review;
-                      setView({ state: "starting", review });
-                      void request<Run>(
-                        `/api/findings/${findingId}/verify-fix`,
-                        "POST",
-                        {
-                          revision: review.revision,
-                          maxMinutes: review.maxMinutes,
-                        },
-                      )
-                        .then((run) => {
-                          setOpen(false);
-                          navigate(`run/${run.id}`);
-                        })
-                        .catch((error) =>
-                          setView({
-                            state: "error",
-                            message:
-                              error instanceof Error
-                                ? error.message
-                                : "Could not start verification.",
-                          }),
-                        );
-                    }}
-                  >
-                    {view.state === "starting"
-                      ? "Starting…"
-                      : "Start verification"}
-                  </Button>
-                </div>
-              </>
-            )}
-          </DialogFrame>
-        ) : null}
-      </Dialog.Root>
-    </>
+                  Update review
+                </Button>
+              ) : null}
+            </details>
+            <p className="hint">
+              Delayed provider usage can exceed the projected limit.
+            </p>
+            <div className="verification-actions">
+              <Button
+                variant="secondary"
+                disabled={view.state === "starting"}
+                onClick={close}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                disabled={
+                  view.state === "starting" ||
+                  Number(minutes) !== view.review.maxMinutes
+                }
+                onClick={() => {
+                  const review = view.review;
+                  setView({ state: "starting", review });
+                  void request<Run>(
+                    `/api/findings/${findingId}/verify-fix`,
+                    "POST",
+                    {
+                      revision: review.revision,
+                      maxMinutes: review.maxMinutes,
+                    },
+                  )
+                    .then((run) => {
+                      close();
+                      navigate(`run/${run.id}`);
+                    })
+                    .catch((error) =>
+                      setView({
+                        state: "error",
+                        message:
+                          error instanceof Error
+                            ? error.message
+                            : "Could not start verification.",
+                      }),
+                    );
+                }}
+              >
+                {view.state === "starting" ? "Starting…" : "Start verification"}
+              </Button>
+            </div>
+          </>
+        )}
+      </DialogFrame>
+    </Dialog.Root>
   );
 }
 
@@ -340,7 +326,7 @@ export function VerificationSettings({
                   >
                     Cancel
                   </Button>
-                  <Button type="submit" disabled={busy}>
+                  <Button variant="primary" type="submit" disabled={busy}>
                     {busy ? "Saving…" : "Save verification"}
                   </Button>
                 </div>

@@ -200,13 +200,19 @@ const failed = run(5, {
   state: "failed",
   actions: 12,
   completedAt: at(4),
+  blockers: [
+    "The target returned HTTP 503 for every request after login. Lux stopped to avoid retrying against an unavailable app.",
+  ],
   error:
     "The target returned HTTP 503 for every request after login. Lux stopped to avoid retrying against an unavailable app.",
 });
 const blocked = run(6, {
   state: "blocked",
   actions: 9,
-  stopReason:
+  blockers: [
+    "The login page asks for a one-time code. Add a test account without two-factor sign-in, then resume.",
+  ],
+  error:
     "The login page asks for a one-time code. Add a test account without two-factor sign-in, then resume.",
 });
 const vanillaRun = run(7, {

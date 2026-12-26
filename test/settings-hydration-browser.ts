@@ -1,5 +1,6 @@
 // Delay the real Dashboard's hydration: Settings must not accept a click before
 // its handlers exist, then must open with the first click at either breakpoint.
+import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -111,21 +112,14 @@ try {
             ? page
                 .getByRole("navigation", { name: "Mobile navigation" })
                 .getByRole("button", { name: "Settings", exact: true })
-            : page.locator(
-                'button[data-sidebar="menu-button"][aria-label="Settings"]',
-              );
+            : page.locator(".lux-sidebar .workspace-switcher");
         await settings.waitFor();
         assert(
           await settings.isDisabled(),
           "Server Settings must wait for its event handlers.",
         );
         release();
-        await settings.click();
-        await page
-          .getByRole(width === 390 ? "button" : "menuitem", {
-            name: /^AI provider keys(?:\s|$)/,
-          })
-          .click();
+        await openSetting(page, "AI provider keys");
         await page.getByLabel("Provider", { exact: true }).waitFor();
         await page.getByLabel("Saved key", { exact: true }).waitFor();
         await page.evaluate((mode) => {

@@ -1,0 +1,67 @@
+diff --git a/lib/coreBundle.js b/lib/coreBundle.js
+index 8ed8bb5de1b12c7c050191123b22a119298826bb..6e0459618bf8d77af3cfd6cfb94485095870d11b 100644
+--- a/lib/coreBundle.js
++++ b/lib/coreBundle.js
+@@ -36181,7 +36181,10 @@ var init_crNetworkManager = __esm({
+       }
+       _onRequestPaused(sessionInfo, event) {
+         if (!event.networkId) {
+-          sessionInfo.session._sendMayFail("Fetch.continueRequest", { requestId: event.requestId });
++          if (event.redirectedRequestId && this._userRequestInterceptionEnabled)
++            sessionInfo.session._sendMayFail("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" });
++          else
++            sessionInfo.session._sendMayFail("Fetch.continueRequest", { requestId: event.requestId });
+           return;
+         }
+         if (event.request.url.startsWith("data:"))
+@@ -36241,20 +36244,19 @@ var init_crNetworkManager = __esm({
+           return;
+         }
+         if (!frame && !this._serviceWorker) {
+-          if (requestPausedEvent)
+-            requestPausedSessionInfo.session._sendMayFail("Fetch.continueRequest", { requestId: requestPausedEvent.requestId });
++          if (requestPausedEvent) {
++            if (this._userRequestInterceptionEnabled && (requestPausedEvent.redirectedRequestId || requestWillBeSentEvent.redirectResponse))
++              requestPausedSessionInfo.session._sendMayFail("Fetch.failRequest", { requestId: requestPausedEvent.requestId, errorReason: "BlockedByClient" });
++            else
++              requestPausedSessionInfo.session._sendMayFail("Fetch.continueRequest", { requestId: requestPausedEvent.requestId });
++          }
+           return;
+         }
+         let route2 = null;
+-        let headersOverride;
+         if (requestPausedEvent) {
+-          if (redirectedFrom || !this._userRequestInterceptionEnabled && this._protocolRequestInterceptionEnabled) {
+-            headersOverride = redirectedFrom?._originalRequestRoute?._alreadyContinuedParams?.headers;
+-            if (headersOverride) {
+-              const originalHeaders = Object.entries(requestPausedEvent.request.headers).map(([name, value2]) => ({ name, value: value2 }));
+-              headersOverride = removeCookieHeader(applyHeadersOverrides(originalHeaders, headersOverride));
+-            }
+-            requestPausedSessionInfo.session._sendMayFail("Fetch.continueRequest", { requestId: requestPausedEvent.requestId, headers: headersOverride });
++          // Lux routes each redirect hop before Chromium can send it.
++          if (!this._userRequestInterceptionEnabled && this._protocolRequestInterceptionEnabled) {
++            requestPausedSessionInfo.session._sendMayFail("Fetch.continueRequest", { requestId: requestPausedEvent.requestId });
+           } else {
+             route2 = new RouteImpl(requestPausedSessionInfo.session, requestPausedEvent.requestId);
+           }
+@@ -36271,7 +36273,7 @@ var init_crNetworkManager = __esm({
+           requestWillBeSentEvent,
+           requestPausedEvent,
+           redirectedFrom,
+-          headersOverride: headersOverride || null
++          headersOverride: null
+         });
+         this._requestIdToRequest.set(requestWillBeSentEvent.requestId, request2);
+         if (route2) {
+diff --git a/package.json b/package.json
+index d3f67886aea85989fe1175237086a21e5742f01c..c163752f588cdb1809cb0ab6b4f69455b35adb48 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,7 @@
+ {
+   "name": "playwright-core",
+   "version": "1.63.0",
++  "luxRoutesChromiumRedirects": true,
+   "description": "A high-level API to automate web browsers",
+   "repository": {
+     "type": "git",
