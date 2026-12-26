@@ -8,6 +8,7 @@ import { createToken } from "../src/customer-access.ts";
 import { customerAccount } from "../src/customer-account.ts";
 import { customerRequest, sessionRequest } from "../src/customer-requests.ts";
 import { dispatch } from "../src/dispatch.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
 import { csrf, failure, hostedAPI } from "../src/hosted-api.ts";
 import {
   createAccountFromInvitation,
@@ -19,6 +20,7 @@ import {
   signInWithSso,
 } from "../src/local-accounts.ts";
 import { PostgresStore } from "../src/postgres.ts";
+import { startQueuedRun } from "../src/run-admission.ts";
 import { digest } from "../src/secrets.ts";
 import { revokeActorWorkspaces } from "../src/workspaces.ts";
 
@@ -288,6 +290,65 @@ test(
         assert.equal(await accept(old), 404);
         assert.equal(await accept(fresh), 200);
       }
+    });
+
+    await t.test("a start that waits", async () => {
+      const hal = await person("hal");
+      await join(first, hal.owner);
+      const { rows } = await f.pool.query(
+        "SELECT id FROM lux_customer_tokens WHERE owner=$1",
+        [hal.owner],
+      );
+      const waiting: [PostgresStore, string][] = [];
+      for (const owner of [hal.owner, first]) {
+        const store = new PostgresStore(owner, f.pool);
+        const project = await store.insert(
+          "project",
+          projectSchema.parse({ origin: "https://shop.example.test" }),
+        );
+        for (const [source, authority] of [
+          ["api", { accessId: rows[0].id, accessKind: "token" }],
+          ["slack", { chatConnectionId: randomUUID() }],
+        ] as const) {
+          const agent = await store.insert(
+            "agent",
+            agentSchema.parse({ projectId: project.id, mode: "vanilla" }),
+          );
+          await store.query(
+            `INSERT INTO lux_run_admissions(id,owner,agent_id,request,authority,agent_revision,reason)
+             VALUES($1,$2,$3,$4,$5,'legacy','{"kind":"retry"}')`,
+            [
+              randomUUID(),
+              owner,
+              agent.id,
+              { source },
+              { actor: hal.owner, delegatedScopes: ["run"], ...authority },
+            ],
+          );
+          waiting.push([store, agent.id]);
+        }
+      }
+      const answer = async ([store, id]: [PostgresStore, string]) => {
+        await store
+          .transaction(async () => {
+            await startQueuedRun(store, id);
+            answers.push((await store.get("agent", id)).queuedStartError);
+            // Keeps the request for the next question.
+            throw new Error("Undo");
+          })
+          .catch(() => {});
+        return answers.pop();
+      };
+      const answers: (string | undefined)[] = [];
+      const disabled =
+        "This run did not start: The person who started this run no longer has access.";
+      for (const start of waiting)
+        assert.notEqual(await answer(start), disabled);
+      await f.pool.query(
+        "UPDATE lux_local_people SET removed_at=now() WHERE id=$1",
+        [hal.id],
+      );
+      for (const start of waiting) assert.equal(await answer(start), disabled);
     });
 
     await t.test("a token that is locked", async () => {
