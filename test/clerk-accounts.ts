@@ -8,6 +8,8 @@ export const blockedAccounts = new Set<string>();
 export const deletedAccounts = new Set<string>();
 // Addresses other than <id>@example.test, or a lookup that fails.
 export const savedAddresses = new Map<string, string[] | "unavailable">();
+// Addresses with the status "unverified".
+export const unverifiedAddresses = new Set<string>();
 process.env.CLERK_SECRET_KEY ||= "sk_test_offline";
 const upstream = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
@@ -33,7 +35,9 @@ globalThis.fetch = async (input, init) => {
       id: index ? `idn_${index}` : "idn_fixture",
       linked_to: [],
       email_address: address,
-      verification: { status: "verified" },
+      verification: {
+        status: unverifiedAddresses.has(address) ? "unverified" : "verified",
+      },
     })),
     external_accounts: [],
     enterprise_accounts: [],
