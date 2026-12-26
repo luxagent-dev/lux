@@ -20,7 +20,7 @@ import {
 } from "../src/customer-permissions.ts";
 import { CopyIcon, KeyIcon, PlusIcon } from "./icons.tsx";
 import { date, type RequestFn, type TokenRecord } from "./model.ts";
-import { Collapsible, DialogFrame } from "./ui.tsx";
+import { Collapsible, DialogFrame, focusAfterKey } from "./ui.tsx";
 
 const expiryChoices = [1, 7, 30, 90] as const;
 const day = 86400000;
@@ -154,6 +154,7 @@ export function TokenDialog({
   const pendingCreate = useRef(false);
   const pendingRevoke = useRef(false);
   const pendingCopy = useRef(false);
+  const nameField = useRef<HTMLInputElement>(null);
   const secret = useRef<HTMLTextAreaElement>(null);
   const load = useCallback(async () => {
     const attempt = ++loadAttempt.current;
@@ -181,17 +182,22 @@ export function TokenDialog({
       loadAttempt.current++;
     };
   }, [load]);
+  const failed = flow.step === "create" && !!flow.error;
   useEffect(() => {
+    // Kumo gives the field its id too late to find it by. A second Enter in a
+    // field that has a name would create the token.
+    if (flow.step === "create" && !failed && !nameField.current?.value)
+      focusAfterKey(nameField.current);
     const id =
       flow.step === "list"
         ? "new-token-button"
-        : flow.step === "create"
+        : failed
           ? "token-name"
           : flow.step === "result"
             ? "copy-token"
             : undefined;
     if (id) document.getElementById(id)?.focus();
-  }, [flow.step]);
+  }, [flow.step, failed]);
   const create = async (event: FormEvent) => {
     event.preventDefault();
     if (flow.step !== "create" || pendingCreate.current) return;
@@ -491,6 +497,7 @@ export function TokenDialog({
           <form id="token-form" onSubmit={(event) => void create(event)}>
             <fieldset className="token-fields" disabled={creating}>
               <Input
+                ref={nameField}
                 id="token-name"
                 label="Token name"
                 description="Name it after where it will run."

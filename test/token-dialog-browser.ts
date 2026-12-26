@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Locator } from "playwright";
 import { createLux } from "./local-server.ts";
+import { openSetting } from "./settings-page.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import type { TokenRecord } from "../web/model.ts";
@@ -150,15 +151,7 @@ try {
       const activate = async (locator: Locator) =>
         width === 390 ? locator.tap() : locator.click();
       const open = async () => {
-        await activate(
-          page.getByRole("button", { name: "Settings", exact: true }),
-        );
-        await activate(
-          page.getByRole(width === 390 ? "button" : "menuitem", {
-            name: "Lux API tokens",
-            exact: true,
-          }),
-        );
+        await openSetting(page, "Lux API tokens");
         await page
           .getByRole("heading", { name: "API tokens", exact: true })
           .waitFor();
@@ -167,6 +160,33 @@ try {
             exact: true,
           })
           .waitFor();
+      };
+      // New token goes away when it is pressed. The focus stays in the window,
+      // and shows where it is only to someone who uses the keyboard.
+      const focusAfterPress = async (keyboard: boolean) => {
+        await page.waitForFunction(
+          () => !!document.activeElement?.closest(".lux-dialog"),
+        );
+        // The dialog takes the focus after the button is gone.
+        await page.evaluate(
+          () =>
+            new Promise((done) =>
+              requestAnimationFrame(() => requestAnimationFrame(done)),
+            ),
+        );
+        assert.deepEqual(
+          await page.evaluate(() => ({
+            focus:
+              document.activeElement!.getAttribute("role") ||
+              document.activeElement!.id,
+            outline: getComputedStyle(
+              document.querySelector("#token-editor .dialog-close")!,
+            ).outlineStyle,
+          })),
+          keyboard
+            ? { focus: "token-name", outline: "none" }
+            : { focus: "dialog", outline: "none" },
+        );
       };
       const inspect = async (state: string) => {
         const report = await checkPage(page, policy);
@@ -317,6 +337,20 @@ try {
       await page
         .getByRole("heading", { name: "New token", exact: true })
         .waitFor();
+      await focusAfterPress(false);
+      await activate(page.getByRole("button", { name: "Cancel", exact: true }));
+      await page
+        .getByRole("button", { name: "New token", exact: true })
+        .focus();
+      await page.keyboard.press("Enter");
+      await page
+        .getByRole("heading", { name: "New token", exact: true })
+        .waitFor();
+      await focusAfterPress(true);
+      // A second Enter, as from a held key, must not close the window.
+      await page.keyboard.press("Enter");
+      await focusAfterPress(true);
+      assert.equal(posts, 0);
       await page
         .getByLabel("Token name", { exact: true })
         .fill("Phone automation");
@@ -363,6 +397,22 @@ try {
           .evaluate((el) => el === document.activeElement),
         true,
       );
+      // The name is kept. With the keyboard, a second Enter must not create the
+      // token.
+      await page.keyboard.press("Enter");
+      await page
+        .getByRole("heading", { name: "New token", exact: true })
+        .waitFor();
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+      );
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(300);
+      assert.equal(posts, 0, "A second Enter must not create the token.");
+      await activate(page.getByRole("button", { name: "Cancel", exact: true }));
       await activate(
         page.getByRole("button", { name: "New token", exact: true }),
       );

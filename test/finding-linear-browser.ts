@@ -1,6 +1,7 @@
 // Failures: cross-workspace access, duplicate tickets after concurrent clicks
 // or lost responses, unverified reports exported as confirmed, permission drift
 // between REST/MCP, and browser failures that lose the retry action.
+import { pickInFindingMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -201,7 +202,7 @@ try {
       .getByRole("link", { name: "Open ENG-126", exact: true })
       .waitFor();
     assert.equal(linear.created.length, 3);
-    // The menu beside the issue action opens the dialog on linking.
+    // The finding's menu opens the dialog on linking.
     const linkFinding = {
       ...base,
       id: randomUUID(),
@@ -214,30 +215,7 @@ try {
     );
     await page.goto(app.origin + `/#finding/${linkFinding.id}`);
     await page.locator("[data-linear-ready]").waitFor();
-    const options = page.getByRole("button", {
-      name: "More Linear actions",
-      exact: true,
-    });
-    await options.hover();
-    const help = page.getByRole("tooltip", {
-      name: "More Linear actions",
-      exact: true,
-    });
-    await help.waitFor();
-    // The report card clips its own content, so the help renders outside it.
-    assert.equal(
-      await help.evaluate((element) => element.parentElement === document.body),
-      true,
-    );
-    const helpBox = (await help.boundingBox())!;
-    assert(
-      helpBox.y >= 0 && helpBox.x >= 0 && helpBox.x + helpBox.width <= 1440,
-    );
-    await options.click();
-    await help.waitFor({ state: "hidden" });
-    await page
-      .getByRole("menuitem", { name: "Link an existing issue", exact: true })
-      .click();
+    await pickInFindingMenu(page, "Link a Linear issue");
     await page
       .getByRole("dialog")
       .getByRole("button", { name: "Search", exact: true })
@@ -250,12 +228,16 @@ try {
     await page
       .getByRole("link", { name: "Open ENG-81", exact: true })
       .waitFor();
+    await page
+      .getByRole("button", { name: "More actions", exact: true })
+      .click();
     assert.equal(
       await page
-        .getByRole("button", { name: "More Linear actions", exact: true })
+        .getByRole("menuitem", { name: "Link a Linear issue", exact: true })
         .count(),
       0,
     );
+    await page.keyboard.press("Escape");
     assert.equal(linear.created.length, 3);
     // Without a connection the action names the first step, not an issue.
     const connection = await app.pool.query(
@@ -281,12 +263,13 @@ try {
         exact: true,
       });
       await connect.waitFor();
-      for (const name of ["Create Linear issue", "More Linear actions"])
-        assert.equal(
-          await page.getByRole("button", { name, exact: true }).count(),
-          0,
-          `${name} must wait for a Linear connection.`,
-        );
+      assert.equal(
+        await page
+          .getByRole("button", { name: "Create Linear issue", exact: true })
+          .count(),
+        0,
+        "An issue must wait for a Linear connection.",
+      );
       await connect.click();
       const dialog = page.getByRole("dialog", { name: "Connect Linear" });
       await dialog
@@ -334,7 +317,7 @@ try {
           "lost-response reconciliation",
           "REST/MCP parity",
           "browser error and explicit retry",
-          "linking from the menu beside the issue action",
+          "linking from the finding's menu",
           "no issue action before Linear is connected",
         ],
       },

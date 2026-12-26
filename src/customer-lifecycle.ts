@@ -31,11 +31,15 @@ import {
 
 export function hostedProject(input: unknown) {
   const project = projectSchema.parse(input);
+  requirePublicProject(project);
+  return project;
+}
+
+function requirePublicProject(project: { allowLocal: boolean }) {
   ensure(
     !project.allowLocal || localRuntime(),
     "Hosted projects cannot access private networks.",
   );
-  return project;
 }
 
 export async function runCleanup(store: PostgresStore, id: string) {
@@ -324,7 +328,7 @@ export async function customerLifecycle(
         (await store.list("project")).filter((p) => p.id !== id),
         (await store.list("agent")).filter((a) => a.projectId === id),
       );
-      hostedProject(next);
+      requirePublicProject(next);
       if (accessChanged) await requireProjectAccessIdle(store, id);
       const saved = await store.update("project", id, next);
       return Response.json(saved, {

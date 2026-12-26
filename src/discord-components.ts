@@ -1,6 +1,7 @@
 import { discordReceiptId } from "./discord-receipts.ts";
 import { discordFindingCopy } from "./discord-finding-presentation.ts";
 import { discordRunOutcome, discordRunFailure } from "./discord-run-outcome.ts";
+import { publicReason, publicReasons } from "./public-reason.ts";
 import { runFinished } from "./run-transitions.ts";
 import {
   scheduleFrequency,
@@ -820,6 +821,8 @@ export function renderDiscord(
   } else {
     const { run, report } = view;
     const ended = finishedRun(run);
+    const reason = publicReason(run);
+    const { error, stopReason } = publicReasons(run);
     const bugs =
       report?.findings.filter((f) =>
         ["confirmed", "suspected"].includes(f.status),
@@ -852,10 +855,7 @@ export function renderDiscord(
             : "Checking the saved steps with the native agent.",
         ),
       );
-      if (run.error || run.stopReason)
-        card.addTextDisplayComponents(
-          text(clean(run.error || run.stopReason!, 500)),
-        );
+      if (reason) card.addTextDisplayComponents(text(clean(reason, 500)));
       card.addActionRowComponents(
         row(
           link(
@@ -893,9 +893,7 @@ export function renderDiscord(
       );
     } else if (run.state === "blocked") {
       card.addTextDisplayComponents(
-        text(
-          `**${clean(run.error || run.stopReason || "The run needs attention.", 700)}**`,
-        ),
+        text(`**${clean(reason || "The run needs attention.", 700)}**`),
       );
       const canReplay = run.snapshot.agent.mode !== "vanilla" || !!run.fixCheck;
       const resumable =
@@ -933,8 +931,8 @@ export function renderDiscord(
       const resultContext = [
         ...(untested ? [`${untested} untested.`] : []),
         ...(outstanding ? [`${outstanding} resources outstanding.`] : []),
-        ...(run.stopReason && run.stopReason !== "Agent finished task"
-          ? [clean(run.stopReason, 180)]
+        ...(stopReason && stopReason !== "Agent finished task"
+          ? [clean(stopReason, 180)]
           : []),
       ]
         .filter(Boolean)
@@ -967,8 +965,8 @@ export function renderDiscord(
         text(
           run.vanillaResult
             ? clean(run.vanillaResult, 3000)
-            : run.stopReason
-              ? `Stop reason: ${clean(run.stopReason, 180)}`
+            : reason
+              ? `Stop reason: ${clean(reason, 180)}`
               : "The agent is working on the assignment.",
         ),
       );
@@ -991,10 +989,8 @@ export function renderDiscord(
             ...(["stopped", "failed", "blocked"].includes(run.state)
               ? ["This run did not complete all planned tests."]
               : []),
-            ...(run.stopReason
-              ? [`Stop reason: ${clean(run.stopReason, 180)}`]
-              : []),
-            ...(run.error ? [`Error: ${clean(run.error, 180)}`] : []),
+            ...(stopReason ? [`Stop reason: ${clean(stopReason, 180)}`] : []),
+            ...(error ? [`Error: ${clean(error, 180)}`] : []),
           ].join("\n"),
         ),
       );

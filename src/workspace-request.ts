@@ -10,8 +10,10 @@ import type { PostgresStore } from "./postgres.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import { scopes } from "./customer-permissions.ts";
 import { ensure } from "./domain.ts";
+import { TOKEN_CREATOR_ACTIVE } from "./administrator-conditions.ts";
 
 export type WorkspaceRequest = {
+  chatConnectionId?: string;
   accessId?: string;
   accessKind?: "token" | "oauth";
   sessionId?: string;
@@ -69,6 +71,10 @@ export async function withWorkspaceRequest<T>(
     method: request.method,
     path: url.pathname,
     selectedOwner,
+    chatConnectionId:
+      owner === actor
+        ? undefined
+        : access?.id.match(/^chat:(?:slack|discord):([a-f0-9-]{36})$/)?.[1],
     serviceAccountId: access?.serviceAccountId,
     serviceTokenId:
       access?.serviceAccountId && /^[a-f0-9-]{36}$/.test(access.id)
@@ -136,7 +142,8 @@ export async function requireWorkspaceGrant(
         `SELECT s.role FROM lux_workspace_service_accounts s JOIN lux_workspaces w USING(owner)
      WHERE s.owner=$1 AND s.id=$2 AND s.revoked_at IS NULL AND w.deleted_at IS NULL
        AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM lux_customer_tokens t WHERE t.owner=s.owner AND t.id=$3
-         AND t.service_account_id=s.id AND t.revoked_at IS NULL AND t.expires_at>now()))`,
+         AND t.service_account_id=s.id AND t.revoked_at IS NULL AND t.expires_at>now()
+         AND ${TOKEN_CREATOR_ACTIVE}))`,
         [
           context.owner,
           context.serviceAccountId,

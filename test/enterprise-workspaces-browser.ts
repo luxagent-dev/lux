@@ -5,6 +5,7 @@
 // loses the page, or a screen fails the UI policy at phone or desktop width.
 // Browser uses the built app and real PostgreSQL handlers. Only Clerk identity
 // is supplied by this fixture; no provider calls or customer resources are used.
+import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -15,7 +16,7 @@ import { migrate } from "../scripts/migrate.ts";
 import { createLux } from "./local-server.ts";
 import { hostedAPI, failure } from "../src/hosted-api.ts";
 import { sessionRequest } from "../src/customer-requests.ts";
-import { checkPage } from "./ui-audit.ts";
+import { checkPage, insideOpenMenu } from "./ui-audit.ts";
 
 assert(process.env.DATABASE_URL?.includes("/lux_test_"));
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -112,17 +113,7 @@ async function audit(page: Page, label: string, wholePage = true) {
   await writeFile(`${output}/${label}.json`, JSON.stringify(report, null, 2));
   const findings = wholePage
     ? report.findings
-    : (
-        await Promise.all(
-          report.findings.map(async (finding) =>
-            (await page
-              .locator(finding.selector)
-              .evaluate((element) => !!element.closest('[role="menu"]')))
-              ? finding
-              : null,
-          ),
-        )
-      ).filter(Boolean);
+    : await insideOpenMenu(page, report.findings);
   reports.push({
     label,
     screenshot,
@@ -139,6 +130,12 @@ const switcher = (page: Page) =>
       ? ".mobile-topbar .workspace-switcher"
       : ".lux-sidebar .workspace-switcher",
   );
+const openWorkspaces = async (page: Page) => {
+  await switcher(page).click();
+  await page
+    .getByRole("menuitem", { name: "Switch workspace", exact: true })
+    .click();
+};
 
 try {
   for (const width of [1440, 390])
@@ -158,7 +155,7 @@ try {
       await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
       await switcher(page).waitFor();
       await audit(page, `${state}-personal`);
-      await switcher(page).click();
+      await openWorkspaces(page);
       await page
         .getByRole("menuitem", { name: "Create company workspace" })
         .waitFor();
@@ -213,7 +210,9 @@ try {
         .waitFor();
       await audit(page, `${state}-links`);
       await page.getByRole("button", { name: `Open ${name}` }).click();
-      await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+      await page
+        .getByRole("heading", { name: "Findings", exact: true })
+        .waitFor();
       assert.equal(await switcher(page).innerText(), name);
 
       // Pending invitations show the role and who sent them.
@@ -239,6 +238,24 @@ try {
         await page
           .getByLabel("Email 1", { exact: true })
           .fill(`sent-${width}-${run}@example.test`);
+        // Removing a row by keyboard goes on to the button that adds one. A
+        // second Enter must not close the window or lose the addresses.
+        await page.getByRole("button", { name: "Add another" }).click();
+        await page.getByRole("button", { name: "Remove email 2" }).focus();
+        await page.keyboard.press("Enter");
+        const rows = page.locator("#invite-dialog .invite-row");
+        assert.equal(await rows.count(), 1);
+        assert.equal(
+          await page.evaluate(() => document.activeElement?.textContent),
+          "Add another",
+        );
+        await page.keyboard.press("Enter");
+        assert.equal(await rows.count(), 2);
+        assert.equal(
+          await page.getByLabel("Email 1", { exact: true }).inputValue(),
+          `sent-${width}-${run}@example.test`,
+        );
+        await page.getByRole("button", { name: "Remove email 2" }).click();
         await page.getByRole("button", { name: "Add another" }).click();
         await page.getByLabel("Email 2", { exact: true }).fill(refuse);
         await page.getByRole("button", { name: "Send 2 invitations" }).click();
@@ -298,7 +315,7 @@ try {
       await joined.page.getByRole("button", { name: `Join ${name}` }).click();
       await entered;
       await joined.page
-        .getByRole("heading", { name: "Home", exact: true })
+        .getByRole("heading", { name: "Findings", exact: true })
         .waitFor();
       await joined.page.waitForFunction(
         (label) =>
@@ -313,7 +330,7 @@ try {
       await joined.page
         .getByRole("heading", { name: "Runs", exact: true })
         .waitFor();
-      await switcher(joined.page).click();
+      await openWorkspaces(joined.page);
       const switched = joined.page.waitForNavigation({
         waitUntil: "domcontentloaded",
       });

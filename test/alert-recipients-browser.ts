@@ -23,6 +23,7 @@
 // - The screens break at phone or desktop width, or in light or dark.
 // Uses the production Next server and PostgreSQL. Clerk and the email provider
 // are local fixtures; nothing leaves the machine.
+import { openSetting, openSettingsMenu } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -31,6 +32,7 @@ import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
+import { checkAccountPage } from "./account-page-audit.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { agentSchema, projectSchema, type Finding } from "../src/domain.ts";
@@ -225,12 +227,15 @@ try {
       deviceScaleFactor: 2,
     });
     await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    // Read before the session is signed. Clerk sends a browser to its own site
+    // when the session is older than this.
+    const signedInAt = String(Math.floor(Date.now() / 1000));
     if (who)
       await context.addCookies([
         { name: "__session", value: app!.token(who.id), url: origin },
         {
           name: "__client_uat",
-          value: String(Math.floor(Date.now() / 1000)),
+          value: signedInAt,
           url: origin,
         },
         ...(workspace
@@ -254,28 +259,29 @@ try {
       name,
     );
   };
-  const openSettings = async (page: Page, width: number) => {
-    const settings =
-      width === 390
-        ? page
-            .getByRole("navigation", { name: "Mobile navigation" })
-            .getByRole("button", { name: "Settings", exact: true })
-        : page.getByRole("button", { name: "Settings", exact: true });
-    await settings.click();
+  // The page an email opens looks like the homepage, not like the dashboard.
+  const auditEmailPage = async (page: Page, name: string) => {
+    for (const [width, height] of [
+      [1440, 960],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      const { failures, ...report } = await checkAccountPage(page, policy);
+      await page.screenshot({ path: `${output}/${name}-${width}.png` });
+      await writeFile(
+        `${output}/${name}-${width}.json`,
+        JSON.stringify(report, null, 2),
+      );
+      assert.deepEqual(failures, [], `${name}-${width}`);
+    }
   };
-  const openConnections = async (page: Page, width: number) => {
+  const openConnections = async (page: Page) => {
     await page.goto(origin);
-    await openSettings(page, width);
-    await page
-      .getByRole(width === 390 ? "button" : "menuitem", {
-        name: "Connections",
-        exact: true,
-      })
-      .click();
+    await openSetting(page, "Connections");
     return page.getByRole("dialog", { name: "Connections", exact: true });
   };
-  const openEmail = async (page: Page, width: number) => {
-    const dialog = await openConnections(page, width);
+  const openEmail = async (page: Page) => {
+    const dialog = await openConnections(page);
     await dialog.getByRole("button", { name: /^Email/ }).click();
     await dialog.getByRole("heading", { name: "Other people" }).waitFor();
     return dialog;
@@ -289,7 +295,7 @@ try {
   const { context, page } = await open(alice, 1440, "dark");
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  const dialog = await openEmail(page, 1440);
+  const dialog = await openEmail(page);
   await audit(page, "empty-1440-dark");
   for (const email of [carol, dan]) {
     await dialog.getByLabel("Email address", { exact: true }).fill(email);
@@ -317,18 +323,18 @@ try {
 
   const visitor = await open(undefined, 1440, "dark");
   await visitor.page.goto(carolLink);
-  await audit(visitor.page, "confirm-1440");
+  await auditEmailPage(visitor.page, "confirm");
   await visitor.page.getByRole("button", { name: "Get alerts" }).click();
   await visitor.page
     .getByRole("heading", { name: "You get bugs by email" })
     .waitFor();
-  await audit(visitor.page, "confirmed-1440");
+  await auditEmailPage(visitor.page, "confirmed");
   assert.equal((await act(linkFor(dan), "confirm")).status, 303);
   assert.deepEqual(
     (await list(alice)).map((item) => item.state),
     ["confirmed", "confirmed"],
   );
-  await openEmail(page, 1440);
+  await openEmail(page);
   await audit(page, "confirmed-list-1440-dark");
   checks.push(
     "A signed-out person confirms from the email; settings shows it.",
@@ -395,7 +401,7 @@ try {
     409,
   );
   await visitor.page.goto(carolLink);
-  await audit(visitor.page, "unsubscribed-1440");
+  await auditEmailPage(visitor.page, "unsubscribed");
   await visitor.page.getByRole("button", { name: "Subscribe again" }).click();
   await visitor.page.getByRole("button", { name: "Unsubscribe" }).click();
   await visitor.page
@@ -426,7 +432,7 @@ try {
   await visitor.page
     .getByRole("heading", { name: "This link expired" })
     .waitFor();
-  await audit(visitor.page, "expired-1440");
+  await auditEmailPage(visitor.page, "expired");
   const erinRow = (await list(alice)).find((item) => item.email === erin)!;
   assert.equal(erinRow.state, "expired");
   // Every state at once, at both widths and themes.
@@ -434,7 +440,7 @@ try {
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"] as const) {
       const view = await open(alice, width, theme);
-      const panel = await openEmail(view.page, width);
+      const panel = await openEmail(view.page);
       await panel.getByText("Link expired").waitFor();
       await panel.getByText("Unsubscribed").waitFor();
       // A scroll edge must not cut a button through its label.
@@ -457,21 +463,67 @@ try {
             (await list(alice)).find((item) => item.state === "pending")!.email,
           ),
     );
-    await audit(phone.page, `link-${state}-390`);
+    await auditEmailPage(phone.page, `link-${state}`);
     await phone.context.close();
   }
-  const again = await openEmail(page, 1440);
+  const again = await openEmail(page);
+  // By keyboard, the focus goes on to the empty address field. A second Enter
+  // there sends nothing and leaves the window open.
   await again
     .getByRole("button", { name: `Remove ${erin}`, exact: true })
-    .click();
+    .focus();
+  await page.keyboard.press("Enter");
+  assert.ok(
+    await again
+      .getByLabel("Email address", { exact: true })
+      .evaluate((field) => field === document.activeElement),
+  );
+  await page.keyboard.press("Enter");
   await again
     .getByRole("button", { name: `Remove ${erin}`, exact: true })
     .waitFor({ state: "detached" });
+  assert.ok(await again.isVisible());
+  // With an address typed, a second Enter must not invite that person.
+  const field = again.getByLabel("Email address", { exact: true });
+  const addPerson = again.getByRole("button", { name: "Add person" });
+  const removed = address("removed");
+  await field.fill(removed);
+  await addPerson.click();
+  const remove = again.getByRole("button", {
+    name: `Remove ${removed}`,
+    exact: true,
+  });
+  await remove.waitFor();
+  const typed = address("typed");
+  await field.fill(typed);
+  const invited: string[] = [];
+  const watch = (request: { method(): string; url(): string }) => {
+    if (request.method() === "POST" && request.url().endsWith("/recipients"))
+      invited.push(request.url());
+  };
+  page.on("request", watch);
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  await remove.waitFor({ state: "detached" });
+  // While the list is busy, the form sends nothing anyway.
+  await page.waitForFunction(
+    () =>
+      !document.querySelector<HTMLButtonElement>(
+        ".email-recipients button[type=submit]",
+      )!.disabled,
+  );
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  assert.deepEqual(invited, [], "A second Enter must not invite anyone.");
+  assert.equal(await field.inputValue(), typed);
+  assert.equal(sentTo(typed).length, 0);
+  page.off("request", watch);
+  await field.fill("");
   await visitor.page.goto(newLink);
   await visitor.page
     .getByRole("heading", { name: "This link no longer works" })
     .waitFor();
-  await audit(visitor.page, "removed-1440");
+  await auditEmailPage(visitor.page, "removed");
   assert.equal((await act(newLink)).status, 404);
   checks.push("Replaced, expired and removed links do not subscribe anyone.");
 
@@ -584,7 +636,7 @@ try {
   for (const theme of ["light", "dark"] as const)
     for (const width of [1440, 390]) {
       const view = await open(nina, width, theme);
-      const panel = await openEmail(view.page, width);
+      const panel = await openEmail(view.page);
       await panel.getByText("Docs", { exact: true }).waitFor();
       await panel.getByText("Lux", { exact: true }).waitFor();
       await panel
@@ -752,15 +804,16 @@ try {
   assert.equal(sentTo(ivan).at(-1)!.message.subject, "Bug found: Company bug");
   for (const width of [1440, 390]) {
     const adminView = await open(admin, width, "light", workspace);
-    const panel = await openEmail(adminView.page, width);
+    const panel = await openEmail(adminView.page);
     await panel.getByText(ivan).waitFor();
     await audit(adminView.page, `company-admin-${width}`);
     await adminView.context.close();
     const memberView = await open(member, width, "light", workspace);
     await memberView.page.goto(origin);
-    await openSettings(memberView.page, width);
+    await openSettingsMenu(memberView.page);
     await memberView.page
-      .getByText("Sign out", { exact: true })
+      .getByText("Log out", { exact: true })
+      .filter({ visible: true })
       .first()
       .waitFor();
     assert.equal(

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Button } from "./arc/button.tsx";
 import type { WorkspaceSection } from "./model.ts";
 import { navigate } from "./model.ts";
 import { NativeSelect, SettingsPageContext } from "./ui.tsx";
@@ -18,10 +19,13 @@ export function WorkspaceSettingsPage({
   sections,
   workspaceName,
   notice,
+  more,
 }: {
   section: WorkspaceSection;
   sections: WorkspaceSettingsSection[];
   workspaceName: string;
+  /** What opens over the page instead of in it. */
+  more: { label: string; select: () => void }[];
   /** Results and errors from the last action. */
   notice?: ReactNode;
 }) {
@@ -46,6 +50,15 @@ export function WorkspaceSettingsPage({
               {item.label}
             </a>
           ))}
+          {more.length ? (
+            <div className="workspace-settings-more">
+              {more.map((item) => (
+                <Button key={item.label} variant="ghost" onClick={item.select}>
+                  {item.label}
+                </Button>
+              ))}
+            </div>
+          ) : null}
         </nav>
         <div className="workspace-settings-picker">
           <label htmlFor="workspace-settings-section">Settings section</label>
