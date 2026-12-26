@@ -68,7 +68,7 @@ test(
         [randomUUID(), owner],
       );
       deletedAccounts.add(user);
-      return { user, owner };
+      return { user, owner, workspace };
     };
     // Company memberships, keys in use, tokens and alert destinations.
     const remains = async (owner: string) =>
@@ -83,6 +83,145 @@ test(
           [owner],
         )
       ).rows[0].n as number[];
+
+    await t.test("company invitations and shared queues", async () => {
+      const { user, owner, workspace } = await account();
+      const email = `${randomUUID()}@example.test`;
+      const invitation = randomUUID();
+      await f.pool.query(
+        "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES('clerk:user_other',$1,$2,'member')",
+        [user, email],
+      );
+      await f.pool.query(
+        `INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role)
+         VALUES($1,$2,$3,$4,'clerk:user_owner',now()+interval '7 days','admin')`,
+        [invitation, workspace, email, randomUUID()],
+      );
+      await f.pool.query(
+        `CREATE TRIGGER refuse_membership BEFORE UPDATE ON lux_workspace_members
+         FOR EACH ROW WHEN (OLD.actor='${owner}') EXECUTE FUNCTION refuse_step()`,
+      );
+      await assert.rejects(deleted(user), {
+        message: "lux_workspace_members fails.",
+      });
+      assert.deepEqual(await remains(owner), [1, 0, 0, 0]);
+      const result = await f.pool.query(
+        `SELECT revoked_at IS NOT NULL AS cancelled,
+          NOT EXISTS(SELECT 1 FROM lux_finding_team_members WHERE user_id=$2) AS left
+         FROM lux_workspace_invitations WHERE id=$1`,
+        [invitation, user],
+      );
+      assert.deepEqual(result.rows, [{ cancelled: true, left: true }]);
+      await f.pool.query(
+        "DROP TRIGGER refuse_membership ON lux_workspace_members",
+      );
+      assert.equal((await deleted(user)).status, 200);
+      assert.deepEqual(await remains(owner), [0, 0, 0, 0]);
+    });
+
+    await t.test("each company and queue finishes independently", async () => {
+      const { user, owner, workspace } = await account();
+      const email = `${randomUUID()}@example.test`;
+      const other = `workspace:${randomUUID()}`;
+      const [first, second] = [workspace, other].sort();
+      await f.pool.query(
+        "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Other','clerk:user_owner')",
+        [other],
+      );
+      await f.pool.query(
+        "INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,$3,$4,'admin')",
+        [randomUUID(), other, owner, email],
+      );
+      await f.pool.query(
+        "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES('clerk:user_other',$1,$2,'member')",
+        [user, email],
+      );
+      const invite = (company: string, id: string) =>
+        f.pool.query(
+          `INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role)
+         VALUES($1,$2,$3,$4,'clerk:user_owner',now()+interval '7 days','admin')`,
+          [id, company, email, randomUUID()],
+        );
+      const old = randomUUID();
+      await invite(first!, old);
+      await invite(second!, randomUUID());
+      await f.pool.query(
+        `CREATE TRIGGER refuse_invitation BEFORE UPDATE ON lux_workspace_invitations
+         FOR EACH ROW WHEN (OLD.owner='${first}') EXECUTE FUNCTION refuse_step()`,
+      );
+      await assert.rejects(deleted(user), {
+        message: "lux_workspace_invitations fails.",
+      });
+      const open = async () =>
+        (
+          await f.pool.query(
+            "SELECT id FROM lux_workspace_invitations WHERE email=$1 AND revoked_at IS NULL",
+            [email],
+          )
+        ).rows;
+      assert.deepEqual(await open(), [{ id: old }]);
+      assert.equal(
+        (
+          await f.pool.query(
+            "SELECT 1 FROM lux_finding_team_members WHERE user_id=$1",
+            [user],
+          )
+        ).rowCount,
+        0,
+      );
+      await f.pool.query(
+        "DROP TRIGGER refuse_invitation ON lux_workspace_invitations",
+      );
+      const fresh = randomUUID();
+      await invite(first!, fresh);
+      for (let i = 0; i < 2; i++) {
+        assert.equal((await deleted(user)).status, 200);
+        assert.deepEqual(await open(), [{ id: fresh }]);
+      }
+    });
+
+    await t.test(
+      "the inbox follows the person in a company workspace",
+      async () => {
+        const { user, owner, workspace } = await account();
+        const finding = randomUUID();
+        await f.pool.query(
+          "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES('clerk:user_other',$1,$2,'member')",
+          [user, `${user}@example.test`],
+        );
+        await f.pool.query(
+          `INSERT INTO lux_records(owner,kind,id,data) VALUES('clerk:user_other','finding',$1,'{"title":"Shared finding"}')`,
+          [finding],
+        );
+        const inbox = async () => {
+          await f.pool.query(
+            "INSERT INTO lux_finding_notifications(owner,id,recipient_user_id,finding_id,actor_user_id,kind) VALUES('clerk:user_other',$1,$2,$3,'user_other','updated')",
+            [randomUUID(), user, finding],
+          );
+          const response = await f.call(
+            user,
+            "/findings/notifications",
+            "GET",
+            undefined,
+            workspace,
+          );
+          assert.equal(response.status, 200);
+          return response.data;
+        };
+        assert.equal((await inbox())[0].title, "Shared finding");
+        await f.pool
+          .query(`CREATE TRIGGER wait_membership BEFORE UPDATE ON lux_workspace_members FOR EACH ROW WHEN (OLD.actor='${owner}') EXECUTE FUNCTION refuse_step();
+        CREATE TRIGGER wait_queue BEFORE DELETE ON lux_finding_team_members FOR EACH ROW WHEN (OLD.user_id='${user}') EXECUTE FUNCTION refuse_step()`);
+        await assert.rejects(deleted(user), {
+          message: "lux_workspace_members fails.",
+        });
+        assert.deepEqual(await inbox(), []);
+        await f.pool.query(
+          "DROP TRIGGER wait_membership ON lux_workspace_members; DROP TRIGGER wait_queue ON lux_finding_team_members",
+        );
+        assert.equal((await deleted(user)).status, 200);
+      },
+    );
 
     for (const { table, column, left } of [
       { table: "lux_workspace_members", column: "actor", left: [1, 0, 0, 0] },
