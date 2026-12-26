@@ -17,6 +17,9 @@ export interface ServerPerson {
   email: string;
   owner: boolean;
   joinedAt: string | null;
+  // How many people they shared their own findings queue with. The server owner
+  // can't be removed, so this is 0 for them.
+  queueMembers: number;
   // How the person can sign in now.
   signIn: { password: boolean; sso: boolean };
 }
@@ -35,6 +38,19 @@ function signInMethods(person: ServerPerson, sso: ServerSso) {
   ];
   // A person without a link is linked by email the first time they use it.
   return methods.join(" and ") || `${sso.name}, not used yet`;
+}
+
+function removalEffects({ queueMembers }: ServerPerson) {
+  return [
+    "They're signed out, leave every workspace, and their API tokens and agent connections stop working.",
+    "Their work stays in company workspaces.",
+    ...(queueMembers
+      ? [
+          `Their own findings queue closes for the ${queueMembers === 1 ? "person" : `${queueMembers} people`} they shared it with.`,
+        ]
+      : []),
+    "You can invite them again later.",
+  ].join(" ");
 }
 
 // The server owner's list of accounts on a self-hosted server. People join
@@ -65,8 +81,7 @@ export default function AdminPeople({
   const remove = (person: ServerPerson) =>
     setConfirmation({
       title: `Remove ${person.email}?`,
-      description:
-        "They're signed out, leave every workspace, and their API tokens and agent connections stop working. Their work stays in company workspaces. You can invite them again later.",
+      description: removalEffects(person),
       action: "Remove",
       destructive: true,
       resolve: async (confirmed) => {

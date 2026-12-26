@@ -563,8 +563,9 @@ export async function listPeople() {
   const sso = ssoSettings();
   const rows = (
     await database().query(
-      `SELECT id,email,created_at,password_hash IS NOT NULL AS password,sso_subject IS NOT NULL AS sso
-       FROM lux_local_people WHERE removed_at IS NULL ORDER BY created_at,id LIMIT 1000`,
+      `SELECT id,email,created_at,password_hash IS NOT NULL AS password,sso_subject IS NOT NULL AS sso,
+         (SELECT count(*)::int FROM lux_finding_team_members m WHERE m.owner='local:'||p.id) AS queue_members
+       FROM lux_local_people p WHERE removed_at IS NULL ORDER BY created_at,id LIMIT 1000`,
     )
   ).rows;
   // How each person can sign in now.
@@ -578,6 +579,7 @@ export async function listPeople() {
       email: owner.email,
       owner: true,
       joinedAt: null,
+      queueMembers: 0,
       signIn: { password: true, sso: Boolean(sso) },
     },
     ...rows.map((row) => ({
@@ -585,6 +587,7 @@ export async function listPeople() {
       email: row.email as string,
       owner: false,
       joinedAt: (row.created_at as Date).toISOString(),
+      queueMembers: row.queue_members as number,
       signIn: signIn(row.password as boolean, row.sso as boolean),
     })),
   ];

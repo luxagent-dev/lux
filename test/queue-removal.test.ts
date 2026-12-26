@@ -16,6 +16,7 @@ import { projectSchema } from "../src/domain.ts";
 import { updateFindingQueue } from "../src/finding-queue.ts";
 import {
   createAccountFromInvitation,
+  listPeople,
   readSession,
   removePerson,
   signIn,
@@ -577,6 +578,14 @@ test(
         const zoe = await join("zoe@example.test");
         const zoes = await shareQueue(zoe);
         assert.deepEqual(await remains(zoes.own), untouched);
+        // The People page counts who shares each queue.
+        const counts = new Map(
+          (await listPeople()).map((p) => [p.id, p.queueMembers]),
+        );
+        assert.deepEqual(
+          [zoe.id, admin.id, back.id].map((id) => counts.get(id)),
+          [2, 1, 0],
+        );
         const stopped = "s".repeat(43);
         await f.pool.query(
           `WITH stopped AS (UPDATE lux_alert_recipients SET unsubscribed_at=now(),confirmed_at=NULL,token_hash=$2
