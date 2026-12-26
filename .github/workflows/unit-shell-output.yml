@@ -1,0 +1,40 @@
+name: Unit shell output
+on:
+  push:
+    branches: [ci/unit-shell-marker]
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+          no-cache: true
+      - name: Inspect child output
+        run: |
+          cd scripts/release-sandbox
+          npm ci --no-audit --no-fund --ignore-scripts --fetch-retries=0
+          export LUX_SANDBOX_CLI="$PWD/node_modules/.bin/codex"
+          export LUX_TEST_NODE="$(command -v node)"
+          cd ../..
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          if node --test test/codex-sandbox.test.ts > "$RUNNER_TEMP/blocked" 2>&1; then
+            echo 'Expected blocked startup'; exit 1
+          fi
+          cat "$RUNNER_TEMP/blocked"
+          grep -F 'The sandbox did not start.' "$RUNNER_TEMP/blocked"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          node --test test/codex-sandbox.test.ts
+          cat test-results/codex-sandbox.json
+          echo 'process.execPath=process.env.LUX_TEST_NODE;' > "$RUNNER_TEMP/use-node.mjs"
+          bun test --preload="$RUNNER_TEMP/use-node.mjs" ./test/codex-sandbox.test.ts
+          cat test-results/codex-sandbox.json
