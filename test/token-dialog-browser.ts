@@ -176,17 +176,15 @@ try {
         );
         assert.deepEqual(
           await page.evaluate(() => ({
-            focus: document.activeElement!.matches(
-              "#token-editor .dialog-close",
-            )
-              ? "close button"
-              : document.activeElement!.getAttribute("role"),
+            focus:
+              document.activeElement!.getAttribute("role") ||
+              document.activeElement!.id,
             outline: getComputedStyle(
               document.querySelector("#token-editor .dialog-close")!,
             ).outlineStyle,
           })),
           keyboard
-            ? { focus: "close button", outline: "solid" }
+            ? { focus: "token-name", outline: "none" }
             : { focus: "dialog", outline: "none" },
         );
       };
@@ -349,6 +347,10 @@ try {
         .getByRole("heading", { name: "New token", exact: true })
         .waitFor();
       await focusAfterPress(true);
+      // A second Enter, as from a held key, must not close the window.
+      await page.keyboard.press("Enter");
+      await focusAfterPress(true);
+      assert.equal(posts, 0);
       await page
         .getByLabel("Token name", { exact: true })
         .fill("Phone automation");

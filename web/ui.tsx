@@ -530,6 +530,14 @@ if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", () => (lastInputWasKey = false), true);
 }
 
+// For a step that takes the pressed button away. Someone who uses the keyboard
+// goes on from the given control. After a tap, the focus stays, so no phone
+// keyboard opens. A second Enter must do no harm there: never give it a control
+// that removes, closes or sends something.
+export function focusAfterKey(control: HTMLElement | null | undefined) {
+  if (lastInputWasKey) control?.focus();
+}
+
 export function containTabFocus(
   event: KeyboardEvent<HTMLElement> | globalThis.KeyboardEvent,
 ) {
@@ -653,19 +661,8 @@ function OpenDialogFrame({
     const contain = (event: globalThis.KeyboardEvent) => {
       if (event.target === dialog) containTabFocus(event);
     };
-    // When the focused control goes away, as New token does in API tokens, the
-    // focus moves to the dialog, which shows nothing. With the keyboard, it
-    // goes on to the close button.
-    const show = (event: FocusEvent) => {
-      if (event.target === dialog && lastInputWasKey)
-        frame?.querySelector<HTMLElement>(".dialog-close")?.focus();
-    };
     dialog.addEventListener("keydown", contain);
-    dialog.addEventListener("focus", show);
-    return () => {
-      dialog.removeEventListener("keydown", contain);
-      dialog.removeEventListener("focus", show);
-    };
+    return () => dialog.removeEventListener("keydown", contain);
   }, [frame]);
   return (
     <div
