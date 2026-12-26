@@ -5815,6 +5815,11 @@ ol.reproduction-steps li {
   gap: var(--space-4);
   align-content: start;
 }
+/* Messages and questions can name a long address. */
+.admin-people,
+#confirm-dialog {
+  overflow-wrap: anywhere;
+}
 .admin-people .admin-heading {
   margin-bottom: 0;
 }
@@ -5832,9 +5837,6 @@ ol.reproduction-steps li {
   grid-column: 1 / -1;
   margin: 0;
   color: var(--color-default);
-}
-.admin-people-email {
-  overflow-wrap: anywhere;
 }
 .admin-people-actions {
   display: flex;

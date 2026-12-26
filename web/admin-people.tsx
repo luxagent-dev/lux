@@ -137,9 +137,7 @@ export default function AdminPeople({
         <Table.Body>
           {list.map((person) => (
             <Table.Row key={person.id}>
-              <Table.Cell className="admin-people-email">
-                {person.email}
-              </Table.Cell>
+              <Table.Cell>{person.email}</Table.Cell>
               <Table.Cell>
                 {person.joinedAt ? (
                   <LocalDate value={person.joinedAt} />
