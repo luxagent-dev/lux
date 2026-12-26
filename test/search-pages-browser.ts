@@ -100,6 +100,54 @@ async function agentsAndSearch() {
     read("/llms.txt"),
     read("/sitemap.xml"),
   ]);
+  for (const path of ["home", "privacy", "terms", "support"]) {
+    const address = `/${path}.md`;
+    assert.ok(llms.includes(address), address);
+    const response = await fetch(app.origin + address);
+    assert.equal(response.status, 200, address);
+    assert.match(response.headers.get("content-type")!, /^text\/markdown/);
+    const plain = (text: string) =>
+      text
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/[^\p{L}\p{N}]+/gu, "")
+        .toLowerCase();
+    const markdown = plain(await response.text());
+    const { page, context } = await open(path === "home" ? "" : path);
+    try {
+      const href = await page
+        .locator('link[rel="alternate"][type="text/markdown"]')
+        .getAttribute("href");
+      assert.equal(new URL(href!, app.origin).pathname, address);
+      // Read the page's own copy in order, excluding the interactive demos.
+      const selector =
+        path === "home"
+          ? [
+              "#top .hero-copy",
+              "main > section > div > div:has(> h2)",
+              "#how-it-works article > div:first-child",
+              "#features article",
+              "#pricing article",
+            ].join(", ")
+          : "main header, main article";
+      const visible = await page.locator(selector).evaluateAll((blocks) =>
+        blocks
+          .map((block) => {
+            const copy = block.cloneNode(true) as Element;
+            // The three step numbers are decorative.
+            if (block.closest("#how-it-works"))
+              copy.querySelector("h3 > span")?.remove();
+            return copy.textContent;
+          })
+          .join(" "),
+      );
+      assert.ok(
+        markdown === plain(visible),
+        `${address} differs from the page`,
+      );
+    } finally {
+      await context.close();
+    }
+  }
   for (const path of paths) {
     const source = await file(path);
     const { title, description } = facts(source);
