@@ -32943,7 +32943,7 @@
       "number": 1562,
       "head": "86011bcc6a89e6ef00dbbe0d5eae1842e5751b02",
       "devSha": "86011bcc6a89e6ef00dbbe0d5eae1842e5751b02",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-26T22:06:30.199Z",
       "separateRelease": true,
       "checkId": 160827939539,
@@ -32954,7 +32954,23 @@
         "base": "359a9cfb45d617d963f0ce28e33cb7980c3c8a34",
         "head": "86011bcc6a89e6ef00dbbe0d5eae1842e5751b02",
         "branch": "lux-queue/candidate/1562-86011bcc6a89-359a9cfb45d6"
-      }
+      },
+      "integrationRunId": 52015666296,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "8cf6be4689e98f3d9a49385249f97d025fcd171c",
+        "runId": "52015666296",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "server",
+            "shard": 1,
+            "kind": "test-failure"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52015666296 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
