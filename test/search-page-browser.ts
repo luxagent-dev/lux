@@ -444,22 +444,43 @@ try {
       await page.waitForFunction(
         () => document.querySelectorAll("[data-search-row]").length === 25,
       );
-      await field(page).focus();
-      for (let step = 0; step < 22; step++)
-        await page.keyboard.press("ArrowDown");
-      for (let step = 0; step < 15; step++) {
-        await page.keyboard.press("ArrowUp");
-        const focused = page.locator("[data-search-row]:focus");
-        assert(
-          await focused.evaluate((link) => {
-            const row = link.closest("li")!.getBoundingClientRect();
-            const bar = document
-              .querySelector(".search-page-top")!
-              .getBoundingClientRect();
-            return row.top >= bar.bottom - 1 && row.bottom <= innerHeight + 1;
-          }),
-          "The focused row stays below the search field",
-        );
+      const viewport = page.viewportSize()!;
+      for (const size of width === 390 ? [320, 820, 390] : [width]) {
+        await page.setViewportSize({ ...viewport, width: size });
+        await field(page).focus();
+        for (let step = 0; step < 22; step++)
+          await page.keyboard.press("ArrowDown");
+        if (width === 390) {
+          const top = await page.locator(".mobile-topbar").boundingBox();
+          const search = await page.locator(".search-page-top").boundingBox();
+          assert(
+            top && search && Math.abs(search.y - top.y - top.height) <= 1,
+            `${size}px: the search field stays below the mobile header`,
+          );
+        }
+        for (let step = 0; step < 15; step++) {
+          await page.keyboard.press("ArrowUp");
+          const focused = page.locator("[data-search-row]:focus");
+          assert(
+            await focused.evaluate((link) => {
+              const row = link.closest("li")!.getBoundingClientRect();
+              const bar = document
+                .querySelector(".search-page-top")!
+                .getBoundingClientRect();
+              return row.top >= bar.bottom - 1 && row.bottom <= innerHeight + 1;
+            }),
+            "The focused row stays below the search field",
+          );
+        }
+        const filter = page.getByRole("button", {
+          name: "Filter",
+          exact: true,
+        });
+        if (width === 390) await filter.tap();
+        else await filter.click();
+        await page.getByRole("menuitem", { name: /^Project/ }).waitFor();
+        await page.keyboard.press("Escape");
+        await page.getByRole("menu").first().waitFor({ state: "detached" });
       }
       await page
         .getByRole("button", { name: "Show more", exact: true })
