@@ -1,0 +1,40 @@
+name: Repeat four tests
+on:
+  push:
+    branches: [ci/bench-stuck]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    services:
+      db:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: x, POSTGRES_DB: lux_test_stuck }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env:
+      LUX_TEST_DATABASE_URL: postgres://postgres:x@127.0.0.1:5432/lux_test_stuck
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with: { mode: browser }
+      - run: DATABASE_URL="$LUX_TEST_DATABASE_URL" node scripts/migrate.ts > /dev/null
+      - run: bun run build > build.log 2>&1 || { tail -30 build.log; exit 1; }
+      - run: bun scripts/build-web.mjs
+      - run: |
+          for i in 1 2 3; do
+            timeout 700 node scripts/test-suite.mjs hosted --concurrency=6 test/enterprise-audit-browser.ts test/enterprise-security-policies-browser.ts test/enterprise-workspaces-browser.ts test/finding-tags-browser.ts test/findings-workspace-browser.ts test/finding-fix-request-browser.ts test/alert-recipients-browser.ts test/next-address-browser.ts test/finding-list-filters-browser.ts test/sign-in-page-browser.ts > out.log 2>&1 || true
+            grep -E "^. test/.*ms" out.log | sort -u | sed "s/^/RESULT $i /"
+            echo "RESULT $i STEPS filters ok $(grep -cE '^ok +(personal|company viewer)' out.log) bad $(grep -cE '^FAIL (personal|company viewer)' out.log); other tests ok $(grep -cE '^ok ' out.log | cat) bad $(grep -cE '^FAIL' out.log | cat)"
+            grep -E '^FAIL ' out.log | sed 's/^/LOG /'
+            grep -vE '^\{"_time"' out.log | grep -A14 -E '^(locator|page|browserContext)\.|AssertionError|^[A-Za-z]*Error' | sed 's/^/LOG /' | head -60
+          done
