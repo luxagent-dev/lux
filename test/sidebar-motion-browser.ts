@@ -104,7 +104,7 @@ const settle = (page: Page) =>
 
 try {
   const longName = "Checkout and order confirmation on the mobile storefront";
-  app.store.insert(
+  const storefront = app.store.insert(
     "project",
     projectSchema.parse({
       name: longName,
@@ -142,6 +142,16 @@ try {
       ),
     "Touch shows the full name without a hover",
   );
+  for (const link of await touch.locator(".sidebar-projects a").all()) {
+    assert(
+      await link.evaluate((element) => {
+        const row = element.closest("li")!.getBoundingClientRect();
+        const target = element.getBoundingClientRect();
+        return target.top >= row.top && target.bottom <= row.bottom;
+      }),
+      "Each touch target fits its own project row",
+    );
+  }
   await touch.close();
 
   // The workspace switcher appears only on hosted Lux, in place of the logo. These variants serve
@@ -185,6 +195,7 @@ try {
           });
         });
       }
+      app.store.update("project", storefront.id, { name: longName });
       await page.goto(`${app.origin}/#agents`);
       await page
         .getByRole("heading", { name: "Agents", exact: true })
@@ -214,7 +225,11 @@ try {
       await tooltip.waitFor();
       await page.keyboard.press("Escape");
       await tooltip.waitFor({ state: "hidden" });
-      await long.blur();
+      // Use names that fit for the motion audit, which checks for any clipping.
+      app.store.update("project", storefront.id, { name: "Storefront" });
+      await page.reload();
+      await projects.getByRole("link", { name: "Storefront" }).waitFor();
+      await page.locator(".lux-sidebar .workspace-switcher").waitFor();
 
       // One column: the workspace mark, page icons and project icons share a
       // center line, and every row is as tall as the next.
