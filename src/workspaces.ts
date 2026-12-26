@@ -19,6 +19,8 @@ import {
   inviterAccountActive,
   WORKSPACE_INVITER_ACTIVE,
 } from "./invitation-access.ts";
+import { isPersonRemoved } from "./account-status.ts";
+import { inviteesNeedAccount } from "./identity.ts";
 import { digest } from "./secrets.ts";
 import { emailAvailable } from "./email.ts";
 import {
@@ -296,6 +298,7 @@ export async function workspaceAPI(
       ownerActive: await workspaceOwnerActive(store, workspace.ownerActor),
       directoryEnabled: await directoryEnabled(store),
       emailsInvitations: emailAvailable(),
+      inviteesNeedAccount: await inviteesNeedAccount(actor),
       members: members.rows,
       invitations: invitations.rows,
     });
@@ -484,22 +487,33 @@ export async function revokeActorWorkspaces(
     "SELECT owner FROM lux_workspace_members WHERE actor=$1 AND revoked_at IS NULL ORDER BY owner",
     [actor],
   );
+  // Someone put back on a self-hosted server in the meantime keeps their access.
+  const gone = async (store: PostgresStore) =>
+    !actor.startsWith("local:") || (await isPersonRemoved(store, actor));
+  // A company that fails doesn't keep the person in the others.
+  let failure: Error | undefined;
   for (const { owner } of memberships.rows) {
     const store = new PostgresStore(owner, personal.pool);
-    await store.transaction(async () => {
-      await store.query(
-        "UPDATE lux_workspace_members SET revoked_at=now() WHERE owner=$1 AND actor=$2 AND revoked_at IS NULL",
-        [owner, actor],
-      );
-      await endAdministratorAccess(store, actor, owner);
-      await cancelInvitationsTo(store, actor, addresses, owner);
-      await recordWorkspaceAudit(store, {
-        actor: by,
-        action: "workspace.member.revoked",
-        resourceId: actor,
+    try {
+      await store.transaction(async () => {
+        if (!(await gone(store))) return;
+        await store.query(
+          "UPDATE lux_workspace_members SET revoked_at=now() WHERE owner=$1 AND actor=$2 AND revoked_at IS NULL",
+          [owner, actor],
+        );
+        await endAdministratorAccess(store, actor, owner);
+        await cancelInvitationsTo(store, actor, addresses, owner);
+        await recordWorkspaceAudit(store, {
+          actor: by,
+          action: "workspace.member.revoked",
+          resourceId: actor,
+        });
       });
-    });
+    } catch (error) {
+      failure ??= error as Error;
+    }
   }
   // Findings queues, and invitations left from a company they left earlier.
-  await endAdministratorAccess(personal, actor);
+  if (await gone(personal)) await endAdministratorAccess(personal, actor);
+  if (failure) throw failure;
 }

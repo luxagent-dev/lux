@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import * as z from "zod";
+import { isPersonRemoved } from "./account-status.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { UserError } from "./domain.ts";
 import type { FixRequestStatus } from "./fix-request-status.ts";
@@ -143,6 +144,7 @@ export async function reportFixCheckToLinear(
   status: FixRequestStatus,
 ) {
   if (status.state !== "passed" && status.state !== "still_broken") return;
+  if (await isPersonRemoved(store)) return;
   if (!(await linearStatus(store)).syncsStatus) return;
   const link = await linearLink(store, findingId);
   if (!link) return;

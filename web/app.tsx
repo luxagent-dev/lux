@@ -256,7 +256,6 @@ import {
   PlaceholderChip,
   PlaceholderRows,
   SlowNotice,
-  SLOW_AFTER_MS,
   handOver,
   keepServerPlaceholders,
   useHandover,
@@ -1621,7 +1620,6 @@ export function Dashboard({
     route.name === "finding" && queueFinding?.finding.id === route.id
       ? queueFinding.finding
       : undefined;
-  const canCreate = ["agents", "runs"].includes(route.name);
   const can = (permission: string) =>
     !state.permissions || state.permissions.includes(permission);
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
@@ -1960,20 +1958,14 @@ export function Dashboard({
                     <Placeholder width={280} size="title" />
                   )}
                 </div>
-                {canCreate &&
-                route.name !== "runs" &&
-                !(route.name === "agents" && !state.agents.length) ? (
+                {route.name === "agents" &&
+                can("write") &&
+                state.agents.length > 0 ? (
                   <Button
                     id="new-agent"
                     className="primary-action"
                     icon={<PlusIcon />}
-                    onClick={() =>
-                      route.name === "agents"
-                        ? setQuickStartOpen(true)
-                        : openEditor({
-                            type: state.projects.length ? "agent" : "setup",
-                          })
-                    }
+                    onClick={() => setQuickStartOpen(true)}
                   >
                     Create agent
                   </Button>
@@ -1983,7 +1975,7 @@ export function Dashboard({
             {route.name === "agents" ? (
               <LockedFeature name="Agent swarm" className="mobile-locked" />
             ) : null}
-            {route.name === "agents" && session === "ready" ? (
+            {route.name === "agents" && session === "ready" && can("write") ? (
               <QuickStart
                 request={request}
                 refresh={refresh}
@@ -2457,7 +2449,10 @@ function WorkspaceFrame({
             aria-current={section === "search" ? "page" : undefined}
             onPointerEnter={() => void loadSearch().catch(() => undefined)}
             icon={<SearchIcon size={17} />}
-            onClick={search}
+            onClick={() => {
+              setDrawer(false);
+              search();
+            }}
           />
         </ControlTooltip>
       ) : null}
@@ -2485,6 +2480,7 @@ function WorkspaceFrame({
           projects={projects}
           counts={counts}
           header={header}
+          search={search}
         />
         <header className="mobile-topbar">{header}</header>
         <MobileNavigation
@@ -2498,11 +2494,7 @@ function WorkspaceFrame({
           <>
             <StartingPage />
             {/* The browser can still reveal this if the app never starts. */}
-            <div
-              className="slow-notice startup-notice"
-              role="status"
-              style={{ animationDelay: `${SLOW_AFTER_MS}ms` }}
-            >
+            <div className="slow-notice startup-notice" role="status">
               <span>This is taking longer than usual.</span>
               <a data-startup-reload="" href="">
                 Reload
@@ -2635,7 +2627,10 @@ function BootPage({
       </main>
     );
   return (
-    <main className={mainClassFor(route)} aria-busy="true">
+    <main
+      className={loading ? mainClassFor(route) : "app-main"}
+      aria-busy="true"
+    >
       <FindingPane shown={route.name === "finding"}>
         {route.name === "finding" ? (
           <div className="finding-bar" />
@@ -2774,6 +2769,7 @@ function SidebarProjects({
   open: openProject,
   add,
 }: SidebarProjectsProps) {
+  const { isMobile, setOpenMobile } = useSidebar();
   const [shown, setShown] = useRemembered("lux-projects-open");
   if (!items.length && !add) return null;
   return (
@@ -2802,17 +2798,24 @@ function SidebarProjects({
       {shown ? (
         <Sidebar.Menu>
           {items.map((project) => (
-            <Sidebar.MenuButton
-              key={project.id}
-              icon={FolderIcon}
-              active={selected === project.id}
-              aria-current={selected === project.id ? "page" : undefined}
-              tooltip={project.name}
-              href={href(project.id)}
-              onClick={follow(() => openProject(project.id))}
-            >
-              {project.name}
-            </Sidebar.MenuButton>
+            <Sidebar.MenuItem key={project.id}>
+              <ControlTooltip label={project.name} portal onlyWhenClipped>
+                <Sidebar.MenuButton
+                  icon={FolderIcon}
+                  active={selected === project.id}
+                  aria-current={selected === project.id ? "page" : undefined}
+                  href={href(project.id)}
+                  onClick={follow(() => {
+                    openProject(project.id);
+                    if (isMobile) setOpenMobile(false);
+                  })}
+                >
+                  <span className="project-name" data-tooltip-label="">
+                    {project.name}
+                  </span>
+                </Sidebar.MenuButton>
+              </ControlTooltip>
+            </Sidebar.MenuItem>
           ))}
         </Sidebar.Menu>
       ) : null}
@@ -2826,27 +2829,53 @@ function WorkspaceSidebar({
   projects,
   counts,
   header,
+  search,
 }: {
   starting: boolean;
   section: string;
   projects?: SidebarProjectsProps;
   counts?: { findings: number; runs: number };
   header: ReactNode;
+  search?: () => void;
 }) {
-  const { isMobile, setOpenMobile, open, toggleSidebar } = useSidebar();
+  const { isMobile, openMobile, setOpenMobile, open, toggleSidebar } =
+    useSidebar();
+  useEffect(() => {
+    if (!isMobile || !openMobile) return;
+    // The drawer focuses its first button on the next frame. Return focus
+    // after React has finished restoring the selection on close.
+    const opener = document.activeElement;
+    const address = window.location.href;
+    return () => {
+      // Search owns focus, including when its field is already on screen.
+      if (document.activeElement?.closest(".search-page")) return;
+      if (address !== window.location.href) {
+        document
+          .querySelector<HTMLElement>(".mobile-topbar .workspace-switcher")
+          ?.focus();
+      } else if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus();
+      }
+    };
+  }, [isMobile, openMobile]);
   const go = (path: (typeof navigationItems)[number]["path"]) => {
     openSection(path);
     if (isMobile) setOpenMobile(false);
   };
   useEffect(() => {
     const toggle = (event: KeyboardEvent) => {
-      if (event.key !== "[" || !pageKey(event)) return;
+      if (event.key !== "[" && event.key !== "/") return;
+      if (!pageKey(event)) return;
+      if (event.key === "/") {
+        if (isMobile && search) setOpenMobile(false);
+        return;
+      }
       event.preventDefault();
       toggleSidebar();
     };
-    document.addEventListener("keydown", toggle);
-    return () => document.removeEventListener("keydown", toggle);
-  }, [toggleSidebar]);
+    document.addEventListener("keydown", toggle, true);
+    return () => document.removeEventListener("keydown", toggle, true);
+  }, [toggleSidebar, isMobile, setOpenMobile, search]);
   // What the number beside a page counts.
   const counted: Partial<
     Record<(typeof navigationItems)[number]["path"], [number, string]>
@@ -2855,7 +2884,10 @@ function WorkspaceSidebar({
     runs: [counts?.runs ?? 0, "waiting on you"],
   };
   return (
-    <Sidebar className="lux-sidebar">
+    <Sidebar
+      className="lux-sidebar"
+      onKeyDown={isMobile && openMobile ? containTabFocus : undefined}
+    >
       <Sidebar.Header>{header}</Sidebar.Header>
       <Sidebar.Content>
         <Sidebar.Group>
@@ -3826,7 +3858,10 @@ function AgentsView({
   const [phone] = useState(
     () => window.matchMedia("(max-width: 640px)").matches,
   );
-  if (!state.agents.length) return null;
+  if (!state.agents.length)
+    return state.permissions && !state.permissions.includes("write") ? (
+      <EmptyState title="No agents yet" />
+    ) : null;
   const grouped = agentSort === "status";
   const sort = grouped ? "custom" : agentSort;
   const organize = async (agent: Agent, action: AgentOrganizationAction) => {
@@ -4104,6 +4139,15 @@ function agentRowSummary(agent: AgentListItem, state: State) {
     detail = ["Archived", detail].filter(Boolean).join(" · ");
     action = action === "review" || action === "open" ? action : undefined;
   }
+  if (state.permissions) {
+    if (
+      (action === "run" || action === "retry") &&
+      !state.permissions.includes("run")
+    )
+      action = action === "retry" ? "open" : undefined;
+    if (action === "edit" && !state.permissions.includes("write"))
+      action = undefined;
+  }
   return { run, recent, label, tone, detail, action };
 }
 
@@ -4213,101 +4257,105 @@ function AgentRow({
           </Button>
         ) : null}
       </div>
-      <DropdownMenu
-        onOpenChange={(open, details) => {
-          if (!open && details.reason === "escape-key")
-            requestAnimationFrame(() => trigger.current?.focus());
-        }}
-      >
-        <ControlTooltip label="Agent actions" portal>
-          <DropdownMenu.Trigger
-            render={
-              <Button
-                ref={trigger}
-                variant="ghost"
-                shape="square"
-                className="agent-actions-trigger"
-                aria-label={`Actions for ${agent.name}`}
-                disabled={organizationBusy}
-              >
-                <MoreIcon />
-              </Button>
-            }
-          />
-        </ControlTooltip>
-        <DropdownMenu.Content align="end" className="agent-actions-menu">
-          <DropdownMenu.Group ref={setMenu}>
-            {agent.archivedAt ? null : active ? (
-              <DropdownMenu.Item
-                aria-label="Open run"
-                onClick={() => navigate(`run/${run.id}`)}
-              >
-                <OpenIcon />
-                <span>Open run</span>
-              </DropdownMenu.Item>
-            ) : (
-              <DropdownMenu.Item
-                aria-label="Run now"
-                disabled={Boolean(startProgress)}
-                onClick={() => start(agent.id)}
-              >
-                <PlayIcon />
-                <span>Run now</span>
-              </DropdownMenu.Item>
-            )}
-            <DropdownMenu.Item
-              aria-label="Edit"
-              onClick={() => openEditor({ type: "agent", id: agent.id })}
-            >
-              <EditIcon />
-              <span>Edit</span>
-            </DropdownMenu.Item>
-            {reorder && !agent.archivedAt ? (
-              <>
-                <DropdownMenu.Item
-                  aria-label="Move up"
-                  disabled={!canMoveUp}
-                  onClick={() => organize("up")}
+      {!state.permissions || state.permissions.includes("write") ? (
+        <DropdownMenu
+          onOpenChange={(open, details) => {
+            if (!open && details.reason === "escape-key")
+              requestAnimationFrame(() => trigger.current?.focus());
+          }}
+        >
+          <ControlTooltip label="Agent actions" portal>
+            <DropdownMenu.Trigger
+              render={
+                <Button
+                  ref={trigger}
+                  variant="ghost"
+                  shape="square"
+                  className="agent-actions-trigger"
+                  aria-label={`Actions for ${agent.name}`}
+                  disabled={organizationBusy}
                 >
-                  <MoveUpIcon />
-                  <span>Move up</span>
-                </DropdownMenu.Item>
+                  <MoreIcon />
+                </Button>
+              }
+            />
+          </ControlTooltip>
+          <DropdownMenu.Content align="end" className="agent-actions-menu">
+            <DropdownMenu.Group ref={setMenu}>
+              {agent.archivedAt ? null : active ? (
                 <DropdownMenu.Item
-                  aria-label="Move down"
-                  disabled={!canMoveDown}
-                  onClick={() => organize("down")}
+                  aria-label="Open run"
+                  onClick={() => navigate(`run/${run.id}`)}
                 >
-                  <MoveDownIcon />
-                  <span>Move down</span>
+                  <OpenIcon />
+                  <span>Open run</span>
                 </DropdownMenu.Item>
-              </>
-            ) : null}
-            <DropdownMenu.Separator />
-            <DropdownMenu.Item
-              aria-label={agent.archivedAt ? "Restore" : "Archive"}
-              disabled={Boolean(active)}
-              onClick={() => organize(agent.archivedAt ? "restore" : "archive")}
-            >
-              {agent.archivedAt ? <RestoreIcon /> : <ArchiveIcon />}
-              <span>
-                {agent.archivedAt
-                  ? scheduleEnabled({ ...agent, archivedAt: undefined })
-                    ? "Restore and resume schedule"
-                    : "Restore"
-                  : "Archive"}
-              </span>
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              aria-label="Delete"
-              disabled={Boolean(active)}
-              onClick={() => organize("delete")}
-            >
-              <TrashIcon />
-              <span>Delete</span>
-            </DropdownMenu.Item>
-          </DropdownMenu.Group>
-        </DropdownMenu.Content>
-      </DropdownMenu>
+              ) : (
+                <DropdownMenu.Item
+                  aria-label="Run now"
+                  disabled={Boolean(startProgress)}
+                  onClick={() => start(agent.id)}
+                >
+                  <PlayIcon />
+                  <span>Run now</span>
+                </DropdownMenu.Item>
+              )}
+              <DropdownMenu.Item
+                aria-label="Edit"
+                onClick={() => openEditor({ type: "agent", id: agent.id })}
+              >
+                <EditIcon />
+                <span>Edit</span>
+              </DropdownMenu.Item>
+              {reorder && !agent.archivedAt ? (
+                <>
+                  <DropdownMenu.Item
+                    aria-label="Move up"
+                    disabled={!canMoveUp}
+                    onClick={() => organize("up")}
+                  >
+                    <MoveUpIcon />
+                    <span>Move up</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    aria-label="Move down"
+                    disabled={!canMoveDown}
+                    onClick={() => organize("down")}
+                  >
+                    <MoveDownIcon />
+                    <span>Move down</span>
+                  </DropdownMenu.Item>
+                </>
+              ) : null}
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item
+                aria-label={agent.archivedAt ? "Restore" : "Archive"}
+                disabled={Boolean(active)}
+                onClick={() =>
+                  organize(agent.archivedAt ? "restore" : "archive")
+                }
+              >
+                {agent.archivedAt ? <RestoreIcon /> : <ArchiveIcon />}
+                <span>
+                  {agent.archivedAt
+                    ? scheduleEnabled({ ...agent, archivedAt: undefined })
+                      ? "Restore and resume schedule"
+                      : "Restore"
+                    : "Archive"}
+                </span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                aria-label="Delete"
+                disabled={Boolean(active)}
+                onClick={() => organize("delete")}
+              >
+                <TrashIcon />
+                <span>Delete</span>
+              </DropdownMenu.Item>
+            </DropdownMenu.Group>
+          </DropdownMenu.Content>
+        </DropdownMenu>
+      ) : null}
     </li>
   );
 }
@@ -4780,6 +4828,8 @@ function scheduleText(agent: Agent) {
 function RunsEmpty(props: Parameters<typeof WorkspaceView>[0]) {
   if (props.search || props.projectFilter)
     return <EmptyState title="No matching runs" />;
+  if (props.state.permissions && !props.state.permissions.includes("run"))
+    return <EmptyState title="No runs yet" />;
   if (!props.state.agents.length)
     return (
       <EmptyState title="No runs yet">

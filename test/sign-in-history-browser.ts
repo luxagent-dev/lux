@@ -7,7 +7,10 @@
 // the same steps through Next's router that Clerk's library takes.
 import assert from "node:assert/strict";
 import { dashboardDocument } from "./dashboard-document.ts";
-import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { randomBytes, randomUUID } from "node:crypto";
+import { digest } from "../src/secrets.ts";
 import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
@@ -83,15 +86,84 @@ const backTo = async (page: Page, path: string) => {
   assert.fail(`Back never reached ${path}, but ${page.url()}`);
 };
 
+// Deliver Back as the filtered list arrives, before its effects have run.
+// That earlier render must not count the restored filters as a human edit.
+async function backDuringListUpdate(page: Page) {
+  await page.addInitScript(() => {
+    window.addEventListener(
+      "hashchange",
+      function holdBack(event) {
+        if (
+          location.hash !== "#findings" ||
+          !event.oldURL.includes("severity=high")
+        )
+          return;
+        window.removeEventListener("hashchange", holdBack, true);
+        event.stopImmediatePropagation();
+        const inbox = document.querySelector(".finding-inbox")!;
+        const set = inbox.setAttribute;
+        inbox.setAttribute = (name, value) => {
+          set.call(inbox, name, value);
+          if (name !== "data-inbox-ready") return;
+          inbox.setAttribute = set;
+          window.dispatchEvent(new HashChangeEvent("hashchange", event));
+        };
+      },
+      { capture: true },
+    );
+  });
+  await page.reload();
+  await heading(page, "Runs").waitFor();
+  const path = "**/api/findings/search";
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(path, async (route) => {
+    if (route.request().postDataJSON().severity === "high") await held;
+    await route.continue();
+  });
+  try {
+    const filtered = page.waitForRequest(
+      (request) =>
+        request.url().endsWith("/api/findings/search") &&
+        request.postDataJSON().severity === "high",
+    );
+    await stepBack(page);
+    await filtered;
+    const restored = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/findings/search") &&
+        !response.request().postDataJSON().severity,
+    );
+    await stepBack(page);
+    release();
+    await restored;
+    assert.equal(new URL(page.url()).hash, "#findings");
+  } finally {
+    release();
+    await page.unroute(path);
+  }
+}
+
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
+let delivered = "";
+const mail = createServer(async (request, response) => {
+  let body = "";
+  for await (const chunk of request) body += chunk;
+  delivered = JSON.parse(body).text.match(/\b[0-9a-f]{48}\b/)?.[0] ?? "";
+  response.writeHead(200).end("{}");
+});
+await new Promise<void>((resolve) => mail.listen(0, "127.0.0.1", resolve));
 try {
   const local = await createHostedHTTPFixture({
     LUX_RUNTIME: "local",
     LUX_IDENTITY: "local",
     LUX_OWNER_EMAIL: email,
     LUX_OWNER_PASSWORD: password,
+    RESEND_API_KEY: "fixture",
+    LUX_EMAIL_FROM: "Lux <mail@example.test>",
+    EMAIL_API_URL: `http://127.0.0.1:${(mail.address() as AddressInfo).port}`,
   });
   try {
     for (const width of [1440, 390]) {
@@ -131,6 +203,195 @@ try {
       await context.close();
       console.log(`ok   own accounts ${width}`);
     }
+
+    // Chromium automation disables its back-forward cache by default.
+    // Trigger the event that a browser sends when restoring the form.
+    const restored = await browser.newPage();
+    const signIn = local.origin + "/sign-in";
+    await restored.goto(signIn);
+    await form(restored).fill(email);
+    await restored
+      .getByLabel("Password", { exact: true })
+      .fill("wrong password");
+    await restored
+      .getByRole("button", { name: "Sign in", exact: true })
+      .click();
+    const refusal = restored
+      .getByRole("alert")
+      .filter({ hasText: "That email and password don't match." });
+    await refusal.waitFor();
+    await Promise.all([
+      restored.waitForEvent("load"),
+      restored.evaluate(() => {
+        window.dispatchEvent(
+          new PageTransitionEvent("pageshow", { persisted: true }),
+        );
+      }),
+    ]);
+    assert.equal(restored.url(), signIn);
+    assert.ok(
+      await restored
+        .getByRole("button", { name: "Sign in", exact: true })
+        .isEnabled(),
+    );
+    assert.equal(await refusal.count(), 0);
+    await restored.close();
+
+    const workspace = `workspace:${randomUUID()}`;
+    await local.pool.query(
+      "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Harbor','local:owner')",
+      [workspace],
+    );
+    await local.pool.query(
+      "INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,'local:owner',$3,'admin')",
+      [randomUUID(), workspace, email],
+    );
+    for (const outcome of ["created", "retry"]) {
+      const address = `${outcome}@example.test`;
+      const invitation = randomBytes(32).toString("base64url");
+      await local.pool.query(
+        "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES($1,$2,$3,$4,'local:owner',now()+interval '1 day','viewer')",
+        [randomUUID(), workspace, address, digest(invitation)],
+      );
+      const destination = `/?workspaceInvite=${invitation}`;
+      const page = await browser.newPage();
+      page.setDefaultTimeout(15_000);
+      const code = page.getByLabel("Code", { exact: true });
+      const submit = page.getByRole("button", {
+        name: "Create account",
+        exact: true,
+      });
+      const create = async (value: string) => {
+        await code.fill(value);
+        await page.getByLabel("Password", { exact: true }).fill(password);
+        await submit.click();
+      };
+      try {
+        delivered = "";
+        const signUp =
+          local.origin +
+          "/sign-up?redirect_url=" +
+          encodeURIComponent(destination);
+        await page.goto(signUp);
+        await page.getByRole("button", { name: "Email me a code" }).click();
+        await code.waitFor();
+        assert.ok(delivered);
+        if (outcome === "retry") {
+          await create("incorrect");
+          await page.getByText(/That code doesn't work/).waitFor();
+          const invalid = page.locator('input[aria-invalid="true"]:focus');
+          await invalid.and(code).waitFor();
+          assert.equal(await code.inputValue(), "incorrect");
+          const secret = page.getByLabel("Password", { exact: true });
+          assert.equal(await secret.getAttribute("aria-invalid"), null);
+          await secret.fill("short");
+          await submit.click();
+          await invalid.and(secret).waitFor();
+          assert.equal(await code.getAttribute("aria-invalid"), null);
+          assert.equal(await code.inputValue(), "incorrect");
+          await page.goto(signIn);
+          await form(page).waitFor();
+        } else {
+          await create(delivered);
+          await page.waitForURL(local.origin + destination);
+        }
+        await page.goBack();
+        await page.locator("h1:visible").first().waitFor();
+        if (outcome === "retry") {
+          await create(delivered);
+          await page.waitForURL(local.origin + destination);
+        } else if (new URL(page.url()).pathname === "/sign-up") {
+          await heading(page, "Create your account").waitFor();
+          await code.waitFor();
+          assert.ok(!(await code.inputValue()), "Back restored a used code");
+          assert.ok(await code.isEditable());
+          assert.ok(await submit.isEnabled());
+        } else {
+          await onFindings(page);
+        }
+        assert.equal(
+          (
+            await local.pool.query(
+              "SELECT 1 FROM lux_local_people WHERE email=$1 AND email_verified",
+              [address],
+            )
+          ).rowCount,
+          1,
+        );
+        if (outcome === "created") {
+          // The invitation is still open, but the address now has an account.
+          await page.context().clearCookies();
+          await page.goto(signUp);
+          await page.getByRole("button", { name: "Email me a code" }).click();
+          await page.getByText(/This email has an account/).waitFor();
+          await form(page)
+            .and(page.locator('input[aria-invalid="true"]:focus'))
+            .waitFor();
+        }
+        console.log("ok   Back after account", outcome);
+      } catch (error) {
+        const url = new URL(page.url());
+        const title = await page
+          .locator("h1:visible, h2:visible")
+          .first()
+          .innerText({ timeout: 1000 })
+          .catch(() => "(no heading)");
+        console.error("Back", outcome, url.origin + url.pathname, title);
+        throw error;
+      } finally {
+        await page.close();
+      }
+    }
+
+    const person = randomUUID();
+    const token = randomUUID();
+    await local.pool.query(
+      "INSERT INTO lux_local_people(id,email,sign_in_revision) VALUES($1,'member@example.test',gen_random_uuid())",
+      [person],
+    );
+    await local.pool.query(
+      "INSERT INTO lux_local_password_resets(id,person_id,token_hash,expires_at) VALUES(gen_random_uuid(),$1,$2,now()+interval '1 hour')",
+      [person, digest(token)],
+    );
+    const reset = await browser.newPage();
+    const url = local.origin + "/reset-password?token=" + token;
+    const expired = "This reset link has expired or was already used.";
+    const states: string[] = [];
+    reset.on("console", (message) => {
+      if (message.text().startsWith("reset-form:")) states.push(message.text());
+    });
+    await reset.addInitScript((expired) => {
+      if (location.pathname !== "/reset-password") return;
+      let saving = false;
+      new MutationObserver(() => {
+        const button = document.querySelector('button[aria-busy="true"]');
+        if (document.body?.innerText.includes(expired))
+          console.log("reset-form:expired");
+        if (button?.textContent?.includes("Saving…")) {
+          if (!saving) console.log("reset-form:saving");
+          saving = true;
+        } else if (saving) console.log("reset-form:missing");
+      }).observe(document, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        characterData: true,
+      });
+    }, expired);
+    await reset.goto(url);
+    await reset.getByLabel("New password").fill(password);
+    // Let the cookie update render while the dashboard document is in flight.
+    await reset.route(local.origin + "/", async (route) => {
+      if (route.request().isNavigationRequest())
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.continue();
+    });
+    await reset.getByRole("button", { name: "Save password" }).click();
+    await onFindings(reset);
+    assert.deepEqual(states, ["reset-form:saving"]);
+    await reset.goto(url);
+    await reset.getByText(expired).waitFor();
+    await reset.close();
   } finally {
     await local.close();
   }
@@ -186,13 +447,23 @@ try {
           continue;
         }
         await lookAround(page);
-        await page.reload();
-        await heading(page, "Runs").waitFor();
-
+        if (width === 1440) await backDuringListUpdate(page);
+        else {
+          await page.reload();
+          await heading(page, "Runs").waitFor();
+        }
         await backTo(page, "/sign-in");
         await heading(page, "Sign in to Lux").waitFor();
         await page.goForward();
         await onFindings(page);
+        if (width === 1440) {
+          await page.locator(".finding-inbox[data-inbox-ready]").waitFor();
+          await page.getByRole("button", { name: /^Filter and view/ }).click();
+          await page
+            .getByRole("menuitemcheckbox", { name: "Unread only" })
+            .click();
+          await page.waitForURL(/unreadOnly=true/);
+        }
         await lookAround(page);
         await context.close();
         console.log(`ok   Clerk ${width}`);
@@ -201,6 +472,7 @@ try {
     await hosted.close();
   }
 } finally {
+  mail.close();
   await browser.close();
   await database.close();
 }

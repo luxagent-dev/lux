@@ -83,7 +83,9 @@ function appendPage(before: Found, more: Found): Found {
 
 // Remember the position, never the records. Back reads the pages again
 // with the permissions of the workspace that is open now.
-let lastFinding: { href: string; id: string; pages: number } | undefined;
+let lastResult:
+  | { href: string; target: string; kind: Kind; pages: number }
+  | undefined;
 
 function onSearchPage() {
   return (
@@ -118,7 +120,7 @@ export function SearchPage({
   const openFirst = useRef(false);
   const latest = useRef(0);
   const href = searchHref(search);
-  const restore = useRef(lastFinding?.href === href ? lastFinding : undefined);
+  const restore = useRef(lastResult?.href === href ? lastResult : undefined);
   // The search as its address holds it: the same until something changes it.
   const asked = useMemo(() => readSearch(href), [href]);
   const { query, type, filters } = asked;
@@ -128,10 +130,7 @@ export function SearchPage({
   const settled = results?.href === href;
   const slow = useSlow(!!query && !settled);
 
-  useEffect(() => {
-    lastFinding = undefined;
-    field.current?.focus({ preventScroll: true });
-  }, []);
+  useEffect(() => field.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
     const read = () => {
       if (!onSearchPage()) return;
@@ -143,6 +142,9 @@ export function SearchPage({
     return () => window.removeEventListener("hashchange", read);
   }, []);
   useEffect(() => {
+    // Forward can reopen the result without another click on its link.
+    // Keep its position until the search itself changes.
+    if (lastResult?.href !== href) lastResult = undefined;
     rememberSearch(href);
     // Keep the words in the fragment, including on a reload.
     const address = href === "#search" ? "/search" : "/search" + href;
@@ -225,6 +227,25 @@ export function SearchPage({
     [request, owner],
   );
 
+  // A retry on Back resumes at the failed page and continues to the saved row.
+  const readMore = useCallback(
+    async (kind: Kind, before: Found, count: number, turn: number) => {
+      let found = before;
+      for (let n = 0; n < count && found.next && turn === latest.current; n++) {
+        try {
+          found = appendPage(found, await read(kind, asked, MANY, found.next));
+        } catch (cause) {
+          return {
+            ...found,
+            error: cause instanceof Error ? cause.message : "Cannot reach Lux.",
+          };
+        }
+      }
+      return found;
+    },
+    [asked, read],
+  );
+
   useEffect(() => {
     const turn = ++latest.current;
     if (restore.current?.href !== href) restore.current = undefined;
@@ -235,16 +256,9 @@ export function SearchPage({
       return;
     }
     const initial = async (kind: Kind) => {
-      let found = await read(kind, asked, type === "all" ? FEW : MANY);
-      if (kind !== "finding" || type !== "finding") return found;
-      const pages = restore.current?.pages ?? 1;
-      while (
-        found.next?.page &&
-        found.next.page <= pages &&
-        turn === latest.current
-      )
-        found = appendPage(found, await read(kind, asked, MANY, found.next));
-      return found;
+      const found = await read(kind, asked, type === "all" ? FEW : MANY);
+      if (kind !== type || restore.current?.kind !== kind) return found;
+      return readMore(kind, found, restore.current.pages - 1, turn);
     };
     const timer = window.setTimeout(() => {
       const kinds = type === "all" ? KINDS : [type];
@@ -270,7 +284,7 @@ export function SearchPage({
       latest.current++;
       window.clearTimeout(timer);
     };
-  }, [asked, href, query, type, attempt, read, delay]);
+  }, [asked, href, query, type, attempt, read, readMore, delay]);
 
   const links = () => [
     ...(page.current?.querySelectorAll<HTMLElement>("[data-search-row]") ?? []),
@@ -293,14 +307,22 @@ export function SearchPage({
       row.scrollIntoView({ block: "center" });
   };
   useEffect(() => {
-    if (!settled || !restore.current) return;
-    const { id } = restore.current;
+    if (
+      !settled ||
+      !restore.current ||
+      results.found[restore.current.kind]?.error
+    )
+      return;
+    const { target } = restore.current;
     restore.current = undefined;
-    const link = links().find(
-      (link) => link.getAttribute("href") === findingHref(id),
-    );
-    if (link && document.activeElement === field.current) focusRow(link);
-  }, [settled]);
+    const link = links().find((link) => link.getAttribute("href") === target);
+    if (
+      link &&
+      (document.activeElement === field.current ||
+        document.activeElement === document.body)
+    )
+      focusRow(link);
+  }, [settled, results]);
   const move = (event: KeyboardEvent) => {
     const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (!by || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -338,16 +360,11 @@ export function SearchPage({
     if (!before?.next || adding) return;
     const turn = latest.current;
     setAdding(true);
-    let after: Found;
-    try {
-      const more = await read(kind, asked, MANY, before.next);
-      after = appendPage(before, more);
-    } catch (cause) {
-      after = {
-        ...before,
-        error: cause instanceof Error ? cause.message : "Cannot reach Lux.",
-      };
-    }
+    const count =
+      restore.current?.kind === kind
+        ? restore.current.pages - Math.ceil(before.rows.length / MANY)
+        : 1;
+    const after = await readMore(kind, before, count, turn);
     if (turn !== latest.current) return;
     setAdding(false);
     setResults(
@@ -482,7 +499,29 @@ export function SearchPage({
           aria-busy={!settled || undefined}
         >
           {groups.map(({ kind, found }) => (
-            <section key={kind} aria-labelledby={`search-${kind}`}>
+            <section
+              key={kind}
+              aria-labelledby={`search-${kind}`}
+              onClickCapture={(event) => {
+                if (
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return;
+                const target = (event.target as Element)
+                  .closest("a[data-search-row]")
+                  ?.getAttribute("href");
+                if (target)
+                  lastResult = {
+                    href,
+                    target,
+                    kind,
+                    pages: Math.ceil(found.rows.length / MANY),
+                  };
+              }}
+            >
               <header className="search-group">
                 <h2 id={`search-${kind}`}>{NAMES[kind]}</h2>
                 {type === "all" && found.next ? (
@@ -507,19 +546,6 @@ export function SearchPage({
                     )}
                     workflow={found.workflow ?? []}
                     unreadMarks={unreadMarks}
-                    onOpen={(item, event) => {
-                      if (
-                        !event.ctrlKey &&
-                        !event.metaKey &&
-                        !event.shiftKey &&
-                        !event.altKey
-                      )
-                        lastFinding = {
-                          href,
-                          id: item.id,
-                          pages: Math.ceil(found.rows.length / MANY),
-                        };
-                    }}
                     match={{
                       mark: (text) => (
                         <Marked text={text} query={results.query} />
@@ -555,7 +581,11 @@ export function SearchPage({
                   </p>
                   <Button
                     size="sm"
-                    onClick={() => setAttempt((value) => value + 1)}
+                    disabled={adding}
+                    onClick={() => {
+                      if (found.next) void addMore(kind);
+                      else setAttempt((value) => value + 1);
+                    }}
                   >
                     Try again
                   </Button>

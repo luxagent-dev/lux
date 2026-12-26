@@ -5,6 +5,7 @@ import { requireRunNotDeleting } from "./workspace-data.ts";
 import { requireWorkspaceRunPolicy } from "./workspace-policy.ts";
 import { requireAgentExecution } from "./connectors.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
+import { isPersonRemoved } from "./account-status.ts";
 import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { prepareVerification } from "./verification.ts";
@@ -426,6 +427,8 @@ export async function enqueue(
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
   return store.transaction(async () => {
+    // The account may have changed since the request arrived.
+    ensure(!(await isPersonRemoved(store)), "Account access is disabled.", 403);
     const fix = repairRequest
       ? await prepareRepair(store, repairRequest)
       : findingId
@@ -778,6 +781,7 @@ export async function continueRun(
   const fingerprint = digest(JSON.stringify([runId, data]));
   return store.transaction(async () => {
     await requireRunNotDeleting(store, runId);
+    ensure(!(await isPersonRemoved(store)), "Account access is disabled.", 403);
     const receipt = (
       await store.query(
         "SELECT fingerprint,response FROM lux_customer_requests WHERE owner=$1 AND request_key=$2",
