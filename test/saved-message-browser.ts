@@ -62,6 +62,8 @@ try {
 
   // Lux shows some messages and then opens the page they are about.
   await save(true);
+  await new Promise((resolve) => setTimeout(resolve, 1250));
+  console.log("ORDER driver resumes after notice window");
   await page.evaluate(() => {
     location.hash = "agents";
   });

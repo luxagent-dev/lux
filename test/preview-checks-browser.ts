@@ -203,9 +203,18 @@ try {
       response.request().method() === "POST" &&
       response.request().postDataJSON().maxRunsPerDay === 20,
   );
+  const earlySave = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/github/rules") &&
+      r.request().postDataJSON().maxRunsPerDay === 20,
+  );
   for (let i = 0; i < 17; i++)
     await page.getByRole("button", { name: "Increase tests a day" }).click();
   await page.getByText("Up to about $40.00 a day").waitFor();
+  console.log(
+    "ORDER save finished before driver resumed",
+    (await earlySave).status(),
+  );
   assert.ok((await finalSave).ok());
   const saved = await (await request("GET", "/deployments/github")).json();
   assert.equal(saved.rules.length, 1);

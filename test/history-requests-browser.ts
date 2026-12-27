@@ -139,6 +139,16 @@ try {
       await page.waitForLoadState("networkidle");
       calls.length = 0;
       // Checkout is already visible before the search starts.
+      await page.evaluate(() => {
+        const timer = window.setTimeout.bind(window);
+        window.setTimeout = new Proxy(timer, {
+          apply(target, self, args) {
+            if (args[1] === 150) args[1] = 1800;
+            return Reflect.apply(target, self, args);
+          },
+        });
+      });
+
       const searched = page.waitForResponse((response) => {
         if (new URL(response.url()).pathname !== "/api/history/search")
           return false;
@@ -149,6 +159,7 @@ try {
         .getByRole("searchbox", { name: "Search", exact: true })
         .pressSequentially("Checkout", { delay: 20 });
       await searched;
+      console.log("ORDER search at sample", JSON.stringify(calls));
       await page.waitForLoadState("networkidle");
       receipts.push({
         case: "typing",
