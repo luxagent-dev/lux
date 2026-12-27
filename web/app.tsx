@@ -1043,12 +1043,17 @@ export function Dashboard({
     [request, route],
   );
 
-  useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get(
-      "findingInvite",
-    );
+  const [queueJoin, setQueueJoin] = useState<"pending" | "retry">();
+  // Search and Reviews replace the address while a join is in progress.
+  const retryInvite = useRef("");
+  const joinQueue = useCallback(() => {
+    const token =
+      retryInvite.current ||
+      new URLSearchParams(window.location.search).get("findingInvite");
     if (!token || !state?.csrf || acceptedInvite.current === token) return;
     acceptedInvite.current = token;
+    retryInvite.current = token;
+    setQueueJoin("pending");
     void request<{ joined: boolean; workspaceOwner: string }>(
       "/api/findings/team/invites/accept",
       "POST",
@@ -1068,17 +1073,27 @@ export function Dashboard({
         // Told here and not by the browser, so that only one address is written.
         if (waiting) window.dispatchEvent(new HashChangeEvent("hashchange"));
         window.dispatchEvent(new Event("lux:finding-workspace"));
+        retryInvite.current = "";
+        setQueueJoin(undefined);
         notify("You joined the finding queue.");
       })
       .catch((cause) => {
         acceptedInvite.current = "";
+        const status = cause?.status;
+        if (!status || status === 408 || status === 429 || status >= 500) {
+          setQueueJoin("retry");
+          return;
+        }
+        retryInvite.current = "";
+        setQueueJoin(undefined);
         setNotice(
           cause instanceof Error
             ? cause.message
             : "Could not accept invitation.",
         );
       });
-  }, [request, state?.csrf]);
+  }, [request, state?.csrf, notify, setNotice]);
+  useEffect(joinQueue, [joinQueue]);
 
   useEffect(() => {
     const notification = new URLSearchParams(window.location.search).get(
@@ -1750,6 +1765,23 @@ export function Dashboard({
       <SessionNotice />
     ) : notice.message ? (
       <Banner id="notice" variant={notice.variant} title={notice.message} />
+    ) : queueJoin ? (
+      <Banner
+        id="notice"
+        className="session-notice"
+        role={queueJoin === "pending" ? "status" : "alert"}
+        variant={queueJoin === "pending" ? "default" : "error"}
+        title={
+          queueJoin === "pending"
+            ? "Joining the findings queue…"
+            : "Couldn’t join the queue."
+        }
+        action={
+          queueJoin === "retry" && (
+            <Banner.Action onClick={joinQueue}>Try again</Banner.Action>
+          )
+        }
+      />
     ) : null;
   const settingsPage =
     route.name === "workspace" ? (
