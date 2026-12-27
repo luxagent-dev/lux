@@ -1,3 +1,4 @@
+import { isSearchPath } from "../src/page-address.ts";
 import { dashboardAddress, replaceAddress, pushAddress } from "./address.ts";
 import type { Execution } from "../src/execution.ts";
 import { runFinished } from "../src/run-transitions.ts";
@@ -512,7 +513,7 @@ export function waitingRuns(state: Pick<State, "runs" | "agents">) {
 export const routeFromLocation = (
   location: Pick<Location, "pathname" | "hash">,
 ): Route => {
-  if (!location.hash && location.pathname.endsWith("/search"))
+  if (!location.hash && isSearchPath(location.pathname))
     return { name: "search" };
   const address =
     location === globalThis.window?.location

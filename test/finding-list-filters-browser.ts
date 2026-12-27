@@ -389,6 +389,12 @@ try {
       await fresh();
       await openProject(shop);
       await shows("a project, to change beside a finding", [shop]);
+      const firstProject = first.url();
+      assert.match(
+        new URL(firstProject).pathname,
+        /^\/[^/]+\/project\/1\//,
+        at,
+      );
       await open(`${shop} page is blank`);
       await first
         .getByRole("button", { name: `Remove project filter: ${shop}` })
@@ -403,11 +409,11 @@ try {
       await list.waitFor({ state: "detached" });
       for (let step = 0; step < 6; step++) {
         await first.goBack();
-        const { hash } = new URL(first.url());
-        if (hash.includes(mine.projects[shop]!)) break;
+        if (first.url() === firstProject) break;
       }
-      assert(
-        new URL(first.url()).hash.includes(mine.projects[shop]!),
+      assert.equal(
+        first.url(),
+        firstProject,
         `${at}: Back never reached the first project`,
       );
       await shows("Back to the list whose filter was removed", []);

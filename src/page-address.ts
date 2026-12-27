@@ -234,3 +234,10 @@ export function workspaceRewrite(pathname: string) {
   if (publicRoots.has(pathname.split("/")[1] ?? "")) return;
   if (pageAddress(pathname)) return "/dashboard" + pathname;
 }
+
+export function isSearchPath(pathname: string) {
+  if (pathname === "/search") return true;
+  const parts = pathname.split("/");
+  if (parts.length !== 3 || parts[2] !== "search") return false;
+  return !!workspaceRewrite(pathname);
+}

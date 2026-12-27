@@ -1,3 +1,4 @@
+import { isSearchPath } from "../src/page-address.ts";
 import {
   useCallback,
   useEffect,
@@ -91,7 +92,7 @@ let lastResult:
 function onSearchPage() {
   return (
     /^#search(\?|$)/.test(location.hash) ||
-    (location.pathname.endsWith("/search") && !location.hash)
+    (isSearchPath(location.pathname) && !location.hash)
   );
 }
 
