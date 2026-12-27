@@ -457,6 +457,48 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   checks.push(`${name}: the top bar stays in place from page to page`);
 }
 
+// Keep the two trips to Features together so a failure shows which one moved.
+function traceSectionLinks() {
+  const events: unknown[] = [];
+  const controller = new AbortController();
+  const record = (source: string) => {
+    const sections =
+      source === "scroll"
+        ? undefined
+        : [...document.querySelectorAll("main section[id]")].map((section) => [
+            section.id,
+            section.getBoundingClientRect().top + scrollY,
+            section.clientHeight,
+          ]);
+    events.push({
+      ms: Math.round(performance.now()),
+      source,
+      hash: location.hash,
+      y: scrollY,
+      saved: history.state?.top,
+      bottom: sections && document.documentElement.scrollHeight - innerHeight,
+      sections,
+    });
+  };
+  for (const type of ["click", "popstate", "scroll", "scrollend"])
+    window.addEventListener(type, () => record(type), {
+      signal: controller.signal,
+    });
+  const original = window.scrollTo;
+  window.scrollTo = new Proxy(original, {
+    apply(target, receiver, args) {
+      record(`scrollTo ${JSON.stringify(args)} ${new Error().stack}`);
+      return Reflect.apply(target, receiver, args);
+    },
+  });
+  return () => {
+    record("stop");
+    controller.abort();
+    window.scrollTo = original;
+    return events;
+  };
+}
+
 // Back returns to the place the visitor left, though the page they come from is
 // shorter. The mistake depends on timing, so this tries many times.
 async function goingBack(
@@ -487,21 +529,29 @@ async function goingBack(
       document.querySelector<HTMLElement>('.nav a[href="#features"]')!.click(),
     );
 
-  // A busy machine takes longer to scroll there.
+  // A busy browser can report the same position twice mid-scroll. Check that
+  // the Features section has reached its target before recording the position.
   const scrollEnd = async () => {
-    const ended = await page.evaluate(async () => {
+    const position = await page.evaluate(async () => {
       const until = performance.now() + 20_000;
-      for (let last = -1; last !== scrollY || last < 1000;) {
-        if (performance.now() > until) return false;
+      const features = document.getElementById("features")!;
+      const atFeatures = () =>
+        Math.abs(
+          features.getBoundingClientRect().top -
+            parseFloat(getComputedStyle(features).scrollMarginTop),
+        ) < 4;
+      for (let last = -1; last !== scrollY || last < 1000 || !atFeatures();) {
+        if (performance.now() > until) return null;
         last = scrollY;
         await new Promise((resolve) => setTimeout(resolve, 300));
       }
-      return true;
+      return scrollY;
     });
     assert.ok(
-      ended,
+      position !== null,
       `${name}: 20 seconds after a section link, the page is at ${await place()} and not at rest in the section.`,
     );
+    return position;
   };
 
   for (const link of [
@@ -577,18 +627,28 @@ async function goingBack(
   await page.goto(`${app.origin}/`);
   await home.waitFor();
   await page.waitForTimeout(400);
-  await scrollTop(200);
-  await page.waitForTimeout(200);
-  await toSection();
-  await scrollEnd();
-  const section = await place();
-  // The same link works again after the visitor scrolls on.
-  await scrollTop(section + 700);
-  await page.waitForTimeout(200);
-  await toSection();
-  await page.waitForTimeout(100);
-  await scrollEnd();
-  near(await place(), section, `${name}, the same section again`);
+  const trace = await page.evaluateHandle(traceSectionLinks);
+  let section: number;
+  try {
+    await scrollTop(200);
+    await page.waitForTimeout(200);
+    await toSection();
+    section = await scrollEnd();
+    // The same link works again after the visitor scrolls on.
+    await scrollTop(section + 700);
+    await page.waitForTimeout(200);
+    await toSection();
+    await page.waitForTimeout(100);
+    await scrollEnd();
+    near(await place(), section, `${name}, the same section again`);
+  } catch (error) {
+    console.error(name, JSON.stringify(await trace.evaluate((stop) => stop())));
+    throw error;
+  }
+  await trace.evaluate((stop) => {
+    stop();
+  });
+  await trace.dispose();
   await page.evaluate(() => Object.assign(window, { sameDocument: true }));
   await leaveBy("Privacy");
   await page.goBack();
