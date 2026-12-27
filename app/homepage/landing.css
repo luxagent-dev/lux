@@ -927,10 +927,11 @@ html .landing .nav:not(:has(.nav-links)) {
      4.31em. Cap only these headings when the word would split. */
   @media (width < 64rem) {
     :where(
-      .cl-signIn-password,
-      .cl-card:has(input[name="confirmPassword"]),
-      .cl-signIn-forgotPasswordMethods
-    ) .cl-header {
+        .cl-signIn-password,
+        .cl-card:has(input[name="confirmPassword"]),
+        .cl-signIn-forgotPasswordMethods
+      )
+      .cl-header {
       container-type: inline-size;
 
       .cl-headerTitle {
