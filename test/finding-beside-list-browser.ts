@@ -927,6 +927,20 @@ try {
     await retry.click();
     await dialog.waitFor({ state: "detached" });
     assert.deepEqual(writes, [second, third, third]);
+
+    // If the last row leaves an unsaved draft, the bulk trigger disappears.
+    // The filter button is the same fallback as when closing the dialog.
+    await page.getByLabel("Select Cart link", { exact: true }).check();
+    await bulk.getByRole("button", { name: "Assign" }).click();
+    await dialog.getByLabel("Assignee", { exact: true }).click();
+    await page.getByRole("option", { name: "Unassigned", exact: true }).click();
+    await readElsewhere(second);
+    await dialog.waitFor({ state: "detached" });
+    await page
+      .getByRole("button", { name: /^Filter and view/ })
+      .and(page.locator(":focus"))
+      .waitFor();
+    assert.deepEqual(writes, [second, third, third]);
     await context.close();
   }
 

@@ -82,6 +82,9 @@ export default function LocalAuthForm({
   }
 
   const id = useId();
+  useEffect(() => {
+    if (result.field) document.getElementById(`${id}-${result.field}`)?.focus();
+  }, [id, result]);
   if (result.done && done) return done;
   const firstEditable = fields.findIndex((field) => field.value === undefined);
   return (
@@ -104,6 +107,9 @@ export default function LocalAuthForm({
       ))}
       {fields.map((field, index) => {
         const { label, value, type, ...names } = field;
+        const invalid =
+          result.error &&
+          (result.field ? result.field === field.name : value === undefined);
         const control = {
           ...names,
           id: `${id}-${field.name}`,
@@ -111,10 +117,11 @@ export default function LocalAuthForm({
           required: true,
           readOnly: value !== undefined,
           defaultValue: value ?? result.kept?.[field.name],
-          autoFocus: index === firstEditable,
-          "aria-invalid":
-            result.error && value === undefined ? true : undefined,
-          "aria-describedby": result.error ? "local-auth-error" : undefined,
+          autoFocus: result.field
+            ? result.field === field.name
+            : index === firstEditable,
+          "aria-invalid": invalid ? true : undefined,
+          "aria-describedby": invalid ? "local-auth-error" : undefined,
         };
         return (
           <FormField

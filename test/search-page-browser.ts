@@ -119,6 +119,8 @@ async function seed(workspace: string | undefined, only: string) {
       surface: `https://shop.example.test/slow/${index + 1}`,
       queueState: index === 27 ? "fixed" : undefined,
     });
+  if (!workspace)
+    for (let i = 0; i < 51; i++) await finding(`Invoice page ${i + 1}`, {});
   // The last of the slow pages in every order, and the only one like it.
   await finding("Slow help page", {
     projectId: help.id,
@@ -272,6 +274,63 @@ try {
       assert.deepEqual(response.data.items, []);
     }
   }
+  // A failed Show more retries just the missing third page.
+  {
+    const { context, page } = await app.page(owner, "", 1440, "dark");
+    const pages: number[] = [];
+    let failedPage = 3;
+    await page.route("**/api/findings/search", (route) => {
+      const body = route.request().postDataJSON();
+      if (body.search === "invoice") {
+        pages.push(body.page);
+        if (body.page === failedPage)
+          return route.fulfill({
+            status: 503,
+            json: { error: "Temporarily unavailable." },
+          });
+      }
+      return route.fallback();
+    });
+    await page.goto(
+      new URL("/search#search?q=invoice&type=finding", page.url()).href,
+    );
+    await rows(page, 25);
+    const more = page.getByRole("button", { name: "Show more" });
+    await more.click();
+    await rows(page, 50);
+    await more.click();
+    const retry = page.getByRole("button", { name: "Try again" });
+    await retry.waitFor();
+    assert.equal(await page.locator("[data-search-row]").count(), 50);
+    failedPage = 0;
+    await retry.click();
+    await retry.waitFor({ state: "detached" });
+    assert.deepEqual(pages, [1, 2, 3, 3]);
+    await rows(page, 51);
+
+    // Back needs the third page even if the second one failed first.
+    const last = page.locator("[data-search-row]").last();
+    const target = await last.getAttribute("href");
+    assert(target);
+    await last.click();
+    await page.waitForURL((url) => url.hash === target);
+    await field(page).waitFor({ state: "detached" });
+    pages.length = 0;
+    failedPage = 2;
+    await page.goBack();
+    await retry.waitFor();
+    await rows(page, 25);
+    failedPage = 0;
+    await retry.click();
+    await retry.waitFor({ state: "detached" });
+    assert.deepEqual(pages, [1, 2, 2, 3]);
+    await rows(page, 51);
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute("href")),
+      target,
+    );
+    await context.close();
+  }
   // A second tab changes the shared workspace cookie or signs in as someone
   // else. Returning must replace both the rows and the filter choices.
   for (const change of ["workspace", "account"] as const) {
@@ -413,6 +472,25 @@ try {
       await page.keyboard.press("ArrowUp");
       await page.keyboard.press("ArrowUp");
       assert(await field(page).evaluate((e) => e === document.activeElement));
+
+      // Back should focus the last result opened, even across groups.
+      await settled(page, "check");
+      for (const kind of ["Findings", "Runs"]) {
+        const link = group(page, kind).getByRole("link").first();
+        const linkHref = await link.getAttribute("href");
+        assert(linkHref);
+        await link.click();
+        await page.waitForURL((url) => url.hash === linkHref);
+        await field(page).waitFor({ state: "detached" });
+        await page.goBack();
+        await link.waitFor();
+        assert.equal(
+          await page.evaluate(() =>
+            document.activeElement?.getAttribute("href"),
+          ),
+          linkHref,
+        );
+      }
 
       // Words that only the finding's page shows are quoted on the row.
       await settled(page, "zebra");
