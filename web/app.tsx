@@ -1577,6 +1577,12 @@ export function Dashboard({
     </WorkspaceFrame>
   );
 
+  if (inviteToken && state && session === "expired")
+    return (
+      <main className="onboarding-body">
+        <SessionNotice />
+      </main>
+    );
   if (inviteToken && state)
     return (
       <DeferredContent placeholder={<OnboardingPlaceholder />}>
