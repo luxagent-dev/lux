@@ -713,9 +713,11 @@ export function ConnectionsDialog({
       loaded,
       loadError,
     ),
-    email: canManageEmail
-      ? (reported.email ?? { state: "loading" })
-      : { state: "hidden" },
+    email: !canManageEmail
+      ? { state: "hidden" }
+      : reported.email?.state === "off" && !loaded
+        ? { state: loadError ? "unavailable" : "loading" }
+        : (reported.email ?? { state: "loading" }),
     webhook: loadError
       ? { state: "unavailable" }
       : !loaded

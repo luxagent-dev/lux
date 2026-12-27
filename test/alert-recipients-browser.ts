@@ -325,7 +325,9 @@ try {
     const failure = panel.getByText("Destinations unavailable.");
     await failure.waitFor();
     if (email) {
-      await panel.getByRole("button", { name: /^Email/ }).click();
+      const emailRow = panel.getByRole("button", { name: /^Email/ });
+      await emailRow.getByText("Status unavailable").waitFor();
+      await emailRow.click();
       await panel.getByRole("button", { name: "Turn on email alerts" }).click();
       await panel.getByText(`Sending new bugs to ${target}.`).waitFor();
       await panel.getByText("Recipients unavailable.").waitFor();
