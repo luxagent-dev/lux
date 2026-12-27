@@ -1,6 +1,10 @@
 "use client";
 import { openWorkspace, searchPath, workspaceApi } from "./workspace-api.ts";
-import { pagePath, sharedFindingPath } from "../src/page-address.ts";
+import {
+  isSearchPath,
+  pagePath,
+  sharedFindingPath,
+} from "../src/page-address.ts";
 import { followPagePaths } from "./page-paths.ts";
 import { dashboardAddress, replaceAddress } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
@@ -1161,7 +1165,7 @@ export function Dashboard({
       if (
         window.location.hash &&
         (window.location.pathname.startsWith("/reviews") ||
-          (window.location.pathname.endsWith("/search") &&
+          (isSearchPath(window.location.pathname) &&
             !/^#search(\?|$)/.test(window.location.hash)))
       )
         replaceAddress("/" + window.location.search + window.location.hash);

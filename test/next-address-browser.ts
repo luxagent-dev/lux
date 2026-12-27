@@ -341,6 +341,25 @@ try {
       await page.getByRole("link", { name: "Back to finding" }).first().click();
       await title.waitFor();
       await page.waitForURL(origin + titled);
+      const rename = (name: string) =>
+        pool.query(
+          "UPDATE lux_records SET data=jsonb_set(data,'{title}',to_jsonb($3::text)) WHERE owner=$1 AND kind='finding' AND id=$2",
+          [company, id, name],
+        );
+      await rename("Search");
+      try {
+        const address = origin + destination + "/search";
+        await page.goto(address);
+        await title.waitFor();
+        assert.equal((await title.innerText()).trim(), "Search");
+        await page.goto(origin + "/northwind/findings");
+        await page.getByRole("link", { name: "Search", exact: true }).click();
+        await page.waitForURL(address);
+        await title.waitFor();
+        assert.equal((await title.innerText()).trim(), "Search");
+      } finally {
+        await rename("The order is lost");
+      }
     } finally {
       await context.close();
     }

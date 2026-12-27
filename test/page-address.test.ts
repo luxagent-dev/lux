@@ -725,3 +725,44 @@ test("a saved feed applies its filters before the list rewrites the address", as
   });
   assert.equal(findingViewLocation(dashboardHash())?.query.severity, "high");
 });
+
+test("Search is a page only at the root or under a workspace", async (t) => {
+  const { routeFromLocation } = await import("../web/model.ts");
+  const { installPage } = await import("../web/address.ts");
+  for (const pathname of ["/search", "/plain/search"])
+    assert.equal(routeFromLocation({ pathname, hash: "" }).name, "search");
+  for (const pathname of [
+    "/reviews/search",
+    "/pricing/search",
+    "/plain/other/search",
+  ])
+    assert.notEqual(routeFromLocation({ pathname, hash: "" }).name, "search");
+  assert.deepEqual(
+    routeFromLocation({ pathname: "/reviews/acme/search", hash: "" }),
+    { name: "reviews", repository: "acme/search" },
+  );
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "location");
+  });
+  for (const [path, address, name] of [
+    ["/plain/finding/PLA-1/search", "#finding/a", "finding"],
+    ["/plain/agent/1/search", "#agent/b", "agent"],
+    ["/plain/project/1/search", "#findings?projectId=c", "findings"],
+  ] as const) {
+    const location = new URL(path, "https://lux.example");
+    Object.assign(globalThis, { location, window: { location } });
+    const remove = installPage({
+      path,
+      address,
+      owner: "owner",
+      requested: path,
+      slug: "plain",
+    });
+    try {
+      assert.equal(routeFromLocation(location).name, name, path);
+    } finally {
+      remove();
+    }
+  }
+});
