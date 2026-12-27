@@ -193,25 +193,43 @@ const warmPage = async (path) => {
     checksDone.signal,
     AbortSignal.timeout(3000),
   ]);
-  const start = performance.now();
+  let status = "release-unconfirmed";
+  let stale = false;
   try {
-    const page = await fetch(`https://luxagent.dev${path}`, {
-      credentials: "omit",
-      redirect: "manual",
-      signal,
-    });
-    console.log(
-      `${path} status=${page.status} ttfb=${Math.round(performance.now() - start)}ms`,
-    );
-    void page.body?.cancel().catch(() => {});
+    // Retry a stale response once immediately and once at the Discord retry interval.
+    for (const delay of [0, 0, 2000]) {
+      if (delay) await setTimeout(delay, undefined, { signal, ref: false });
+      signal.throwIfAborted();
+      const start = performance.now();
+      const page = await fetch(`https://luxagent.dev${path}`, {
+        credentials: "omit",
+        redirect: "manual",
+        signal,
+      });
+      const ttfb = Math.round(performance.now() - start);
+      // Next inserts the build ID on the opening html tag (see ci-vercel-build.mjs).
+      let prefix = "";
+      if (page.body) {
+        for await (const chunk of page.body) {
+          prefix += Buffer.from(chunk.subarray(0, 1024)).toString();
+          if (/<html[^>]*>/.test(prefix) || prefix.length >= 1024) break;
+        }
+      }
+      if (prefix.includes(`<html data-dpl-id="${sha.slice(0, 32)}"`)) {
+        console.log(`${path} status=${page.status} ttfb=${ttfb}ms`);
+        return;
+      }
+      stale = true;
+    }
   } catch {
-    const status = checksDone.signal.aborted
-      ? "cancelled"
-      : signal.aborted
-        ? "timeout"
-        : "failed";
-    console.log(`${path} status=${status} ttfb=unavailable`);
+    if (!stale)
+      status = checksDone.signal.aborted
+        ? "cancelled"
+        : signal.aborted
+          ? "timeout"
+          : "failed";
   }
+  console.log(`${path} status=${status} ttfb=unavailable`);
 };
 void warmPage("/sign-in");
 void warmPage("/sign-up");

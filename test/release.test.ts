@@ -145,10 +145,15 @@ globalThis.fetch=async(input,options={})=>{
           });
         });
       }
-      return new Response('ok');
+      const attempt=pages.filter(path=>path===url.pathname).length;
+      const old=process.env.OLD_EDGE && (attempt===1 || process.env.OLD_EDGE==='always');
+      const id=old?'b'.repeat(32):'${sha.slice(0, 32)}';
+      if(process.env.OLD_EDGE)console.log(url.pathname+' served '+id);
+      return new Response('<!doctype html><html data-dpl-id="'+id+'"><body>ok</body></html>');
     }
     if(url.pathname==='/' && promoted)assert.deepEqual(pages.sort(),['/sign-in','/sign-up']);
     if(url.pathname==='/' && process.env.PAGE_TIMEOUT)await new Promise(resolve=>setTimeout(resolve,25));
+    if(url.pathname==='/' && process.env.OLD_EDGE)await new Promise(resolve=>setTimeout(resolve,50));
     assert(promoted);if(url.pathname==='/api/integrations/discord/interactions')return Response.json({error:'Discord request is invalid.'},{status:401});return new Response('ok');
   }
   assert.equal(url.origin,'https://api.vercel.com');assert.equal(url.searchParams.get('teamId'),'team_test');
@@ -214,6 +219,20 @@ globalThis.fetch=async(input,options={})=>{
         success.stdout,
         new RegExp(`^${path} status=200 ttfb=[0-9]+ms$`, "m"),
       );
+    const switched = await run("release.mjs", "promote", { OLD_EDGE: "first" });
+    const stale = await run("release.mjs", "promote", { OLD_EDGE: "always" });
+    for (const path of ["/sign-in", "/sign-up"]) {
+      assert(switched.stdout.includes(`${path} served ${sha.slice(0, 32)}`));
+      assert.match(
+        switched.stdout,
+        new RegExp(`^${path} status=200 ttfb=[0-9]+ms$`, "m"),
+      );
+      assert.match(
+        stale.stdout,
+        new RegExp(`^${path} status=release-unconfirmed `, "m"),
+      );
+      assert.doesNotMatch(stale.stdout, new RegExp(`^${path} status=200`, "m"));
+    }
     const timedOut = await run("release.mjs", "promote", { PAGE_TIMEOUT: "1" });
     for (const path of ["/sign-in", "/sign-up"])
       assert.match(
