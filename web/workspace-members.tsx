@@ -391,7 +391,8 @@ export function WorkspaceMembers({
   const load = useCallback(async () => {
     setDetails(await request<WorkspaceDetails>("/api/workspace"));
   }, [request]);
-  useEffect(() => {
+  const start = useCallback(() => {
+    setError("");
     void load().catch((cause) =>
       setError(
         cause instanceof Error ? cause.message : "Could not load members.",
@@ -399,6 +400,7 @@ export function WorkspaceMembers({
     );
     if (location.hash.endsWith("?invite")) replaceAddress("#workspace/members");
   }, [load]);
+  useEffect(start, [start]);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -419,7 +421,12 @@ export function WorkspaceMembers({
       <div className="workspace-members">
         <h1 id="workspace-settings-title">Members</h1>
         {error ? (
-          <Banner variant="error">{error}</Banner>
+          <>
+            <Banner variant="error">{error}</Banner>
+            <Button variant="secondary" onClick={start}>
+              Try again
+            </Button>
+          </>
         ) : (
           <p role="status">Loading members…</p>
         )}

@@ -1,7 +1,7 @@
 import { pageMetadata, readPage, section } from "../../../content";
-import { GuidePage } from "../../../guide-page";
-import { Prose } from "../../../prose";
-import { TraceDemo, type Trace } from "../../../trace-demo";
+import { GuidePage } from "../../../homepage/reading/guide-page";
+import { Prose } from "../../../homepage/reading/prose";
+import { TraceDemo, type Trace } from "../../../homepage/reading/trace-demo";
 
 export const metadata = pageMetadata("guides/test-mcp-server");
 
@@ -9,6 +9,7 @@ export default function TestMcpServerPage() {
   const page = readPage("guides/test-mcp-server");
   return (
     <GuidePage
+      path="guides/test-mcp-server"
       page={page}
       demos={{
         "Try one": (

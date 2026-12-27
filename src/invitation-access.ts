@@ -32,7 +32,9 @@ const SENT_BEFORE_REMOVAL = `EXISTS(SELECT 1 FROM lux_local_people r
 // bare ID, and belong to a person's own queue or to a company.
 export const WORKSPACE_INVITER_ACTIVE = `(${companyInviter("m.actor=i.created_by")}
   AND NOT ${SENT_BEFORE_REMOVAL})`;
-export const FINDING_INVITER_ACTIVE = `(
+export const FINDING_QUEUE_ACTIVE = `(i.owner NOT LIKE 'workspace:%'
+  OR EXISTS(SELECT 1 FROM lux_workspaces w WHERE w.owner=i.owner AND w.deleted_at IS NULL))`;
+export const FINDING_INVITER_ACTIVE = `(${FINDING_QUEUE_ACTIVE} AND
   (i.owner IN ('clerk:'||i.created_by,'local:'||i.created_by)
     OR EXISTS(SELECT 1 FROM lux_finding_team_members t
       WHERE t.owner=i.owner AND t.user_id=i.created_by AND t.role='admin')

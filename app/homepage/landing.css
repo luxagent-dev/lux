@@ -13,6 +13,44 @@
  */
 @import "tailwindcss/theme" theme(reference inline);
 
+/*
+ * What text shows in until its own font loads (typefaces.ts), scaled to the same width, so
+ * nothing moves. Liberation Sans and Arimo are as wide as Arial, and Roboto within 0.4%.
+ */
+@font-face {
+  font-family: "sans Fallback";
+  src:
+    local("Arial"), local("Liberation Sans"), local("Arimo"),
+    local("Arimo Regular"), local("Arimo-Regular"), local("Roboto"),
+    local("Roboto Regular"), local("Roboto-Regular");
+  size-adjust: 103.22%;
+  ascent-override: 93.97%;
+  descent-override: 24.22%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "ui Fallback";
+  src:
+    local("Arial"), local("Liberation Sans"), local("Arimo"),
+    local("Arimo Regular"), local("Arimo-Regular"), local("Roboto"),
+    local("Roboto Regular"), local("Roboto-Regular");
+  size-adjust: 107.89%;
+  ascent-override: 89.79%;
+  descent-override: 22.36%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "display Fallback";
+  src:
+    local("Arial"), local("Liberation Sans"), local("Arimo"),
+    local("Arimo Regular"), local("Arimo-Regular"), local("Roboto"),
+    local("Roboto Regular"), local("Roboto-Regular");
+  size-adjust: 100.99%;
+  ascent-override: 96.05%;
+  descent-override: 24.75%;
+  line-gap-override: 0%;
+}
+
 @theme reference inline {
   --font-sans:
     var(--font-instrument-sans), ui-sans-serif, system-ui, sans-serif;
@@ -67,6 +105,22 @@ html[data-smooth]:has(.landing) {
   }
 }
 
+/* What signed-in.ts marks. */
+html[data-signed-in] .landing .for-visitors,
+html:not([data-signed-in]) .landing .for-members {
+  display: none;
+}
+
+html[data-signed-in] .landing .nav .for-members {
+  display: flex;
+}
+
+/* Without the links in the middle, two pills have one gap to close. */
+html[data-signed-in] .landing .nav:has(.nav-links.for-visitors),
+html .landing .nav:not(:has(.nav-links)) {
+  --shift: calc(var(--gap) / 2);
+}
+
 .landing {
   /* The tokens this page's own rules and drawings read as variables. */
   --font-sans:
@@ -85,6 +139,9 @@ html[data-smooth]:has(.landing) {
   letter-spacing: normal;
   tab-size: 4;
   -webkit-text-size-adjust: 100%;
+  /* Chrome on Linux rounds each letter to whole pixels without this, so a word changes its
+     width when its font arrives. */
+  text-rendering: geometricPrecision;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -291,6 +348,8 @@ html[data-smooth]:has(.landing) {
    */
   .nav {
     --gap: 0.5rem;
+    /* how far the outer pills move to join */
+    --shift: var(--gap);
     --move: 0.42s cubic-bezier(0.32, 0.72, 0.2, 1);
     position: fixed;
     inset: 1rem 0 auto;
@@ -313,7 +372,7 @@ html[data-smooth]:has(.landing) {
 
   .nav-plate {
     position: absolute;
-    inset: 0 var(--gap);
+    inset: 0 var(--shift);
     border-radius: 0.625rem;
     background: #151515;
     box-shadow:
@@ -438,11 +497,11 @@ html[data-smooth]:has(.landing) {
   }
 
   .nav[data-docked] .nav-logo {
-    transform: translateX(var(--gap));
+    transform: translateX(var(--shift));
   }
 
   .nav[data-docked] .nav-account {
-    transform: translateX(calc(var(--gap) * -1));
+    transform: translateX(calc(var(--shift) * -1));
   }
 
   /* leaves only once the bar is in, so the page never shows through */
@@ -562,6 +621,7 @@ html[data-smooth]:has(.landing) {
 
   /* Until the highlight has been placed, the selected item paints it itself. */
   :not([data-glide-ready]) > [data-glide][aria-checked="true"],
+  :not([data-glide-ready]) > [data-glide][aria-pressed="true"],
   :not([data-glide-ready]) > [data-glide]:has(> [aria-pressed="true"]) {
     background: #222;
   }

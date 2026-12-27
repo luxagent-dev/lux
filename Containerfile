@@ -19,7 +19,9 @@ RUN node node_modules/playwright/cli.js install --with-deps --only-shell chromiu
     && rm -rf /var/lib/apt/lists/*
 COPY . .
 ARG LUX_BUILD_SOURCE_SHA=""
-ENV NEXT_TELEMETRY_DISABLED=1 LUX_BUILD_SOURCE_SHA=${LUX_BUILD_SOURCE_SHA}
+# The public pages are made during the build. They leave out links to the
+# homepage, which a self-hosted server does not have.
+ENV NEXT_TELEMETRY_DISABLED=1 LUX_BUILD_SOURCE_SHA=${LUX_BUILD_SOURCE_SHA} LUX_IDENTITY=local
 RUN bun run build && rm -rf .next/cache
 
 FROM dependencies AS server

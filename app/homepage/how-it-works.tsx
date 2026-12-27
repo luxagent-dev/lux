@@ -1,8 +1,7 @@
 import type { ComponentType } from "react";
 import { how } from "./content/site.ts";
-import { ActionLink } from "./action-link.tsx";
+import { TextLink } from "./action-link.tsx";
 import { ChangeMap, Proof, Session } from "./islands.tsx";
-import { Icon } from "./icons.tsx";
 import { Glow } from "./motion.tsx";
 import { Stack } from "./stack.tsx";
 import { Section, SectionHeading } from "./ui.tsx";
@@ -40,16 +39,7 @@ export function HowItWorks() {
                 )}
                 {step.link && (
                   <div className="mt-6 lg:mt-auto lg:pt-6">
-                    <ActionLink
-                      to={step.link}
-                      className="group inline-flex items-center gap-[0.3125rem] rounded text-[1.125rem] font-medium leading-[1.375rem] text-[#fcfcfa] transition-opacity active:opacity-70"
-                    >
-                      {step.link.label}
-                      <Icon
-                        name="out"
-                        className="size-[1.375rem] transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
-                      />
-                    </ActionLink>
+                    <TextLink to={step.link} />
                   </div>
                 )}
               </div>

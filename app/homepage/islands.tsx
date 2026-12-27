@@ -1,22 +1,44 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import {
+  lazy,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentType,
+} from "react";
 
 /*
  * The demos below the fold. The server renders them in full, so the page is complete without
  * scripts. In the browser that markup is left alone, and the code that makes a demo interactive
  * is only fetched when it is about to scroll into view; the live version then takes its place.
+ *
+ * Someone who comes from another page has no such markup. The demos then load before the homepage
+ * is shown, so nothing on it moves.
  */
+const nothing = () => () => {};
+/** True while the page the server sent comes alive, and false on a page opened from another one. */
+const useServerMarkup = () =>
+  useSyncExternalStore(
+    nothing,
+    () => false,
+    () => true,
+  );
 
 function island<P extends object>(
   onServer: () => ComponentType<P>,
   load: () => Promise<ComponentType<P>>,
 ) {
   const Static = typeof window === "undefined" ? onServer() : null;
+  const Ready = lazy(() =>
+    load().then((component) => ({ default: component })),
+  );
 
   return function Island(props: P) {
     const box = useRef<HTMLDivElement>(null);
     const [Live, setLive] = useState<ComponentType<P> | null>(null);
+    const [sent] = useState(useServerMarkup());
 
     useEffect(() => {
       if (!box.current) return;
@@ -42,6 +64,12 @@ function island<P extends object>(
       return (
         <div key="live" className="w-full">
           <Live {...props} />
+        </div>
+      );
+    if (!sent)
+      return (
+        <div className="w-full">
+          <Ready {...props} />
         </div>
       );
     // While hydrating, React keeps whatever the server put inside this element.
