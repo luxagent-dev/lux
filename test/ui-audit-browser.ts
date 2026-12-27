@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { checkPage } from "./ui-audit.ts";
 
 // A text button scrolled above its container is not an icon-only button.
@@ -29,6 +30,24 @@ await writeFile(`${output}/policy.json`, JSON.stringify(policy, null, 2));
 const browser = await chromium.launch();
 const failures: unknown[] = [];
 try {
+  const labelPage = await browser.newPage();
+  await labelPage.setContent(`
+    <button style="position: relative; background: white; color: black">
+      <span style="display: contents; pointer-events: none"><span id="label">Save view</span></span>
+      <span id="cover" hidden style="position: absolute; inset: 0; background: white"></span>
+    </button>`);
+  const findings = [
+    { rule: "text-contrast", status: "unresolved", selector: "#label" },
+  ];
+  assert.equal((await reviewUnmeasuredContrast(labelPage, findings)).length, 1);
+  await labelPage
+    .locator("#cover")
+    .evaluate((cover) => cover.removeAttribute("hidden"));
+  await assert.rejects(
+    reviewUnmeasuredContrast(labelPage, findings),
+    /"unobstructed":false/,
+  );
+  await labelPage.close();
   for (const width of [390, 1440]) {
     for (const colorScheme of ["light", "dark"] as const) {
       for (let repeat = 0; repeat < 2; repeat++) {
