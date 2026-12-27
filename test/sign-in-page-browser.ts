@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium, type Page } from "playwright";
+import { checkAccountForms } from "./account-form-layout.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
@@ -66,6 +67,7 @@ try {
   app = undefined;
   app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   const { origin, pool, token } = app;
+  await checkAccountForms(browser, origin);
   const clerk = clerkBuildFixture();
   const focusFailures: string[] = [];
   // Clerk can finish before React reaches the server's waiting card.
@@ -251,7 +253,7 @@ try {
       await page.addInitScript(() => {
         const { replaceState } = History.prototype;
         History.prototype.replaceState = function (state, unused, url) {
-          if (url === "/" && location.hash)
+          if (url === "/" && (location.hash || location.pathname !== "/"))
             Object.assign(window, { wrote: true });
           replaceState.call(this, state, unused, url);
         };
@@ -280,12 +282,14 @@ try {
           (window as unknown as NextWindow).next.router.push("/");
         });
         await page.waitForURL((url) => url.pathname === "/");
-        if (!loading) await page.waitForURL(/#findings/);
+        if (!loading) await page.waitForURL(/\/personal-[a-f0-9]+\/findings$/);
         await page
           .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
           .getByText("Agents", { exact: true })
           .click();
-        await page.waitForURL(/#agents$/);
+        await page.waitForURL(
+          loading ? /#agents$/ : /\/personal-[a-f0-9]+\/agents$/,
+        );
         await page.evaluate(() =>
           (window as unknown as NextWindow).next.router.refresh(),
         );
@@ -298,16 +302,16 @@ try {
       }
       await started(page);
       await page.waitForTimeout(500);
-      assert.equal(new URL(page.url()).hash, "#agents", at);
+      assert.match(page.url(), /\/personal-[a-f0-9]+\/agents$/, at);
       await heading("Agents");
 
       // Back is not such a write.
       await page.goBack();
       await heading("Findings");
-      assert.match(new URL(page.url()).hash, /^(#findings.*)?$/, at);
+      assert.match(page.url(), /\/personal-[a-f0-9]+\/findings$/, at);
       await page.goForward();
       await heading("Agents");
-      assert.equal(new URL(page.url()).hash, "#agents", at);
+      assert.match(page.url(), /\/personal-[a-f0-9]+\/agents$/, at);
 
       // Nor are the pages after it, there and back.
       const pages = ["Runs", "Reviews"] as const;
@@ -322,7 +326,7 @@ try {
       await heading("Runs");
       await page.goBack();
       await heading("Agents");
-      assert.equal(new URL(page.url()).hash, "#agents", at);
+      assert.match(page.url(), /\/personal-[a-f0-9]+\/agents$/, at);
       await page.goBack();
       await heading("Findings");
       for (const name of ["Agents", ...pages]) {
@@ -395,6 +399,19 @@ try {
       "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
       [owner, kind, record.id, JSON.stringify(record)],
     );
+  const workspacePath =
+    "/" +
+    (await pool.query("SELECT lux_workspace_slug($1) AS slug", [owner])).rows[0]
+      .slug;
+  const readable = new Map([
+    ["Agents", "agents"],
+    ["Runs", "runs"],
+    ["Reviews", "reviews"],
+    ["Usage", "usage"],
+    ["Settings", "settings/general"],
+    ["a project's findings", "project/1/shop"],
+    ["a finding", "finding/PER-1/order-0-is-lost"],
+  ]);
   type Look = { address: string; page: string; mark: string };
   type Shown = Window & {
     shown: Look[];
@@ -430,7 +447,7 @@ try {
         )
         .map((row) => (row as HTMLElement).innerText.split("\n")[0])
         .join();
-      const address = location.pathname + location.hash;
+      const address = location.hash ? "/" + location.hash : location.pathname;
       const last = shown.at(-1);
       if (last?.address !== address || last.page !== page || last.mark !== mark)
         shown.push({ address, page, mark });
@@ -511,7 +528,10 @@ try {
       )
         waiting = false;
       else if (waiting) frames.push("list blinked");
-      const route = location.hash.match(/^#(agents|runs)$/)?.[1] ?? "";
+      const route =
+        location.hash.match(/^#(agents|runs)$/)?.[1] ??
+        (!location.hash && location.pathname.match(/\/(agents|runs)$/)?.[1]) ??
+        "";
       if (route !== list) list = "";
       if (route && visible(".placeholder-rows .placeholder-line > span"))
         list = route;
@@ -610,7 +630,13 @@ try {
     await page.waitForTimeout(500);
     const shown = await page.evaluate(() => (window as unknown as Shown).shown);
     // Right after a click the last page stays until the next one is there.
-    const start = shown.findIndex(({ address }) => address === place.address);
+    const path = readable.get(place.name);
+    const canonical = path ? workspacePath + "/" + path : place.address;
+    const start = shown.findIndex(
+      ({ address }) => address === place.address || address === canonical,
+    );
+    if (path)
+      assert.equal(page.url(), origin + canonical, how + " " + place.name);
     const before = shown[start - 1];
     let left = !before;
     const width = page.viewportSize()!.width;
@@ -754,7 +780,7 @@ try {
       await page
         .getByRole("heading", { name: "Agents", exact: true })
         .waitFor();
-      assert.equal(new URL(page.url()).hash, "#agents");
+      await page.waitForURL(origin + workspacePath + "/agents");
       await page.locator(".slow-notice").waitFor({ state: "hidden" });
       await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
@@ -1100,13 +1126,16 @@ try {
       activate(reload),
     ]);
     await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
-    assert.equal(new URL(page.url()).hash, "#agents");
+    await page.waitForURL(origin + workspacePath + "/agents");
 
     // A server error must also be recoverable without any page scripts.
     await context.route("**/_next/static/**/*.js*", (route) => route.abort());
     await context.addCookies([
       { name: "lux_workspace", value: "missing", url: origin },
     ]);
+    // A readable workspace path wins over the cookie. Use the original
+    // cookie-based entry to exercise a missing workspace before scripts start.
+    await page.goto(origin + "/#agents");
     await page.reload();
     await settled(page);
     await page

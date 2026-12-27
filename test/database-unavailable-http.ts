@@ -7,7 +7,7 @@ import { connect, createServer } from "node:net";
 import type { Socket } from "node:net";
 import { performanceDatabase } from "./performance-database.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
-import { freePort } from "../scripts/local.ts";
+import { once } from "node:events";
 import { digest } from "../src/secrets.ts";
 // Failures: the database rejects connections because the hosting plan's quota
 // is spent, and Lux answers with a generic 500, so agents report that Lux is
@@ -62,10 +62,11 @@ const proxy = createServer((client) => {
   server.on("close", () => client.destroy());
   client.pipe(server).pipe(client);
 });
-const proxyPort = await freePort();
-await new Promise<void>((resolve) =>
-  proxy.listen(proxyPort, "127.0.0.1", resolve),
-);
+proxy.listen(0, "127.0.0.1");
+await once(proxy, "listening");
+const address = proxy.address();
+assert(address && typeof address === "object");
+const proxyPort = address.port;
 const setDown = (value: boolean) => {
   down = value;
   if (value) for (const socket of sockets) socket.destroy();

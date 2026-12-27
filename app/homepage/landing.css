@@ -893,8 +893,12 @@ html .landing .nav:not(:has(.nav-links)) {
     *::before,
     *::after {
       animation: none !important;
-      transition-duration: 0.01ms !important;
+      transition-duration: 0s !important;
       transition-delay: 0s !important;
+    }
+    /* The replay positions its pointer again when the form finishes moving. */
+    .transition-transform {
+      transition-duration: 0.01ms !important;
     }
   }
 
@@ -906,6 +910,55 @@ html .landing .nav:not(:has(.nav-links)) {
   .account-field:focus {
     outline: 2px solid var(--color-accent);
     outline-offset: -1px;
+  }
+
+  /* Leave room between the icon and arrow for the address when enlarged
+     text makes the viewport narrower than 20rem. */
+  .account-method {
+    padding-inline: min(1rem, 16px);
+
+    @media (width < 20rem) {
+      padding-inline: 0.25rem;
+
+      &,
+      > span {
+        gap: 0.25rem;
+      }
+    }
+  }
+
+  /* Two lines and the two borders must fit the waiting button’s 3rem. */
+  @media (width < 20rem) {
+    .cl-socialButtonsBlockButtonText {
+      line-height: calc(1.5rem - 1px);
+    }
+  }
+
+  /* The widest word in Clerk’s headings, “compromised”, takes 5.62em
+     in Lux Display. Let it fit even when the browser enlarges text. */
+  @media (width < 64rem) {
+    .cl-header {
+      container-type: inline-size;
+    }
+
+    /* Both first screens use look.title, just like the waiting card. */
+    .cl-headerTitle:not(.cl-signIn-start *, .cl-signUp-start *) {
+      font-size: min(2.25rem, 17.75cqi);
+    }
+  }
+
+  /* Clerk sets a one-line height inline and stacks feedback with absolute
+     positioning. Share one grid cell so a second line pushes the button down. */
+  .cl-formField div:has(> .cl-formFieldErrorText) {
+    display: grid;
+    min-height: min-content;
+    padding-bottom: 0.25rem;
+
+    > p {
+      position: static;
+      grid-area: 1 / 1;
+      line-height: max(1.25rem, 1.25em);
+    }
   }
 
   /* Browsers paint a saved address blue. */

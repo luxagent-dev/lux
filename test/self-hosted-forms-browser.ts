@@ -49,11 +49,12 @@ try {
     "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES($1,$2,$3,$4,'local:owner',now()+interval '1 day','operator')",
     [randomUUID(), workspace, email, digest(invitation)],
   );
+  const ownerPassword = randomBytes(18).toString("base64url");
   app = await startProductionApp(".", {
     DATABASE_URL: database.url,
     LUX_IDENTITY: "local",
     LUX_OWNER_EMAIL: "owner@forms.test",
-    LUX_OWNER_PASSWORD: randomBytes(18).toString("base64url"),
+    LUX_OWNER_PASSWORD: ownerPassword,
   });
   const { origin } = app;
   const invitePath = `/?workspaceInvite=${invitation}`;
@@ -377,6 +378,61 @@ try {
   await page.getByRole("heading", { name: "Password changed" }).waitFor();
   assert.equal(page.url(), password);
   checks.push("Signing in and changing a password work with scripts too");
+
+  const people = `${origin}/admin/people`;
+  await page.goto(people);
+  await page.getByRole("heading", { name: "Admin access required" }).waitFor();
+  assert.equal(await page.getByRole("table").count(), 0);
+  await context.close();
+
+  // Keep both targets separate from the password checks above.
+  const resetTarget = "reset@forms.test";
+  const removeTarget = "remove@forms.test";
+  for (const address of [resetTarget, removeTarget]) {
+    await pool.query(
+      "INSERT INTO lux_local_people(id,email,sign_in_revision) VALUES($1,$2,$3)",
+      [randomUUID(), address, randomUUID()],
+    );
+  }
+  const owner = await browser.newPage();
+  await submit(
+    owner,
+    `${origin}/sign-in?redirect_url=${encodeURIComponent("/admin/people")}`,
+    { Email: "owner@forms.test", Password: ownerPassword },
+    "Sign in",
+  );
+  await owner.waitForURL(people);
+  const rows = owner.getByRole("row");
+  await rows
+    .filter({ hasText: resetTarget })
+    .getByRole("button", { name: "Create reset link" })
+    .click();
+  const link = await owner
+    .getByLabel(`Reset link for ${resetTarget}`)
+    .inputValue();
+  assert.equal(new URL(link).pathname, "/reset-password");
+  assert(new URL(link).searchParams.get("token"));
+
+  const removed = rows.filter({ hasText: removeTarget });
+  await removed.getByRole("button", { name: "Remove" }).click();
+  // Lose the response after removal so the page asks the server for the list.
+  await owner.route(
+    people,
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await owner
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await removed.waitFor({ state: "detached" });
+  await rows.filter({ hasText: resetTarget }).waitFor();
+  checks.push(
+    "Only the owner can open People, create a reset link and remove a person",
+  );
   console.log(checks.map((check) => `ok - ${check}`).join("\n"));
 } catch (error) {
   console.error(`Passed before failing: ${checks.join("; ") || "none"}`);
