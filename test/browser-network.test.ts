@@ -722,7 +722,7 @@ test("the browser proxy passes the method and URL to the request check", async (
   });
   try {
     const url = "http://127.0.0.1:8080/forms/save?id=2";
-    const status = await new Promise<number | undefined>((resolve, reject) => {
+    const answer = new Promise<number | undefined>((resolve, reject) => {
       const req = httpRequest(
         proxy.server,
         { method: "POST", path: url },
@@ -734,7 +734,7 @@ test("the browser proxy passes the method and URL to the request check", async (
       req.on("error", reject);
       req.end();
     });
-    assert.equal(status, 403);
+    await assert.rejects(answer, { code: "ECONNRESET" });
     assert.deepEqual(checks, [`POST ${url}`]);
   } finally {
     await proxy.close();
@@ -809,15 +809,18 @@ test("the browser proxy records path and method decisions in run activity", asyn
       req.on("error", reject);
       req.end(body);
     });
+  // The page sees a failed request, never an answer the site did not give.
+  const refused = (...args: Parameters<typeof send>) =>
+    assert.rejects(send(...args), { code: "ECONNRESET" });
   assert.equal(await send("GET", "/read"), 204);
   assert.equal(await send("POST", "/save", "saved"), 204);
-  assert.equal(await send("POST", "/read"), 403);
-  assert.equal(await send("GET", "/other?detail=private"), 403);
+  await refused("POST", "/read");
+  await refused("GET", "/other?detail=private");
   const password = randomUUID();
   runner.executor.useRunAccess(project.id, {
     login: { username: "fixture", password },
   });
-  assert.equal(await send("PUT", "/update", password), 403);
+  await refused("PUT", "/update", password);
   assert.deepEqual(received, ["GET /read", "POST /save"]);
   const evidence = store
     .forRun("evidence", run.id)
@@ -851,22 +854,16 @@ test("the browser proxy records path and method decisions in run activity", asyn
     "content-length": "4",
   };
   assert.equal(await send("OPTIONS", "/read", "data", preflight), 204);
-  assert.equal(await send("OPTIONS", "/save", "data", preflight), 403);
-  assert.equal(await send("OPTIONS", "/other", "data", preflight), 403);
-  assert.equal(
-    await send("OPTIONS", "/read", "data", {
-      ...preflight,
-      origin: "http://127.0.0.1:1",
-    }),
-    403,
-  );
-  assert.equal(await send("OPTIONS", "/read"), 403);
-  assert.equal(
-    await send("OPTIONS", "/read", undefined, {
-      "access-control-request-method": "GET",
-    }),
-    403,
-  );
+  await refused("OPTIONS", "/save", "data", preflight);
+  await refused("OPTIONS", "/other", "data", preflight);
+  await refused("OPTIONS", "/read", "data", {
+    ...preflight,
+    origin: "http://127.0.0.1:1",
+  });
+  await refused("OPTIONS", "/read");
+  await refused("OPTIONS", "/read", undefined, {
+    "access-control-request-method": "GET",
+  });
   assert.deepEqual(received.slice(2), ["OPTIONS /read"]);
   assert.equal(await send("POST", "/save", "ready"), 204);
   for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
@@ -887,7 +884,7 @@ test("the browser proxy records path and method decisions in run activity", asyn
     );
   }
   store.update("run", run.id, { state: "cleaning" });
-  assert.equal(await send("POST", "/save", "done"), 403);
+  await refused("POST", "/save", "done");
   assert.deepEqual(
     received.slice(3).filter((entry) => entry.endsWith("/save")),
     ["POST /save"],
