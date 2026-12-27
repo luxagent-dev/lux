@@ -743,6 +743,14 @@ try {
             )
             .first()
             .waitFor();
+          // During hydration a key can reach the document but never bubble.
+          await page.evaluate(() => {
+            document.addEventListener(
+              "keydown",
+              (event) => event.stopPropagation(),
+              { capture: true, once: true },
+            );
+          });
           await page.keyboard.press("/");
           await page.waitForURL((url) => url.hash === hash, {
             waitUntil: "commit",
