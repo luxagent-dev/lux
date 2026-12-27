@@ -1,5 +1,6 @@
 ---
 title: Use Lux in Claude Code and Codex
+summary: Ask your coding agent to run a Lux test and fix the bugs it finds.
 description: Connect Lux with one command, then ask your agent to test your app, read what broke, and fix it. Includes a real session.
 ---
 

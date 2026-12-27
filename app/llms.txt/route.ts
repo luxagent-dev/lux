@@ -93,6 +93,7 @@ Read the [API guide](${siteOrigin}/api/v1) with \`GET\` and the header \`Authori
 
 - [Home](${siteOrigin}/home.md): what Lux does, with its screens on sample data
 - [Demo](${siteOrigin}/demo): the Lux dashboard on sample data, no account needed
+- [Guides](${siteOrigin}/guides.md): how to test apps and MCP servers with Lux
 ${evidence}
 - [Every report as data](${siteOrigin}/results.csv): the reports on the results page as CSV, or as JSON at ${siteOrigin}/results.json
 - [Pricing](${siteOrigin}/pricing): how model and sandbox usage is billed

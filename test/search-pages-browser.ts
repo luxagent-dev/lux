@@ -82,7 +82,7 @@ const policy = {
   ],
 };
 const paths = Object.keys(contentPages);
-const textPages = ["pricing", "privacy", "terms", "support"];
+const textPages = ["guides", "pricing", "privacy", "terms", "support"];
 const checks: string[] = [];
 const read = async (path: string) => (await fetch(app.origin + path)).text();
 const file = (path: string) => readFile(`content/${path}.md`, "utf8");
@@ -107,6 +107,12 @@ async function agentsAndSearch() {
     read("/llms.txt"),
     read("/sitemap.xml"),
   ]);
+  assert.match(
+    llms,
+    /^- \[Guides\]\(https?:\/\/[^/]+\/guides\.md\): how to test apps and MCP servers with Lux$/m,
+  );
+  assert.equal(sitemap.match(/\/guides<\/loc>/g)?.length, 1);
+
   for (const [guide, target] of [
     ["beyond-code-review", "model-release-dates"],
     ["keep-bugs-fixed", "model-release-dates"],
@@ -116,7 +122,7 @@ async function agentsAndSearch() {
     assert.ok(source.includes(`](/results#${target})`), guide);
   }
   assert.ok(llms.includes("/pricing)"), "The index links to pricing");
-  for (const path of ["home", "privacy", "terms", "support"]) {
+  for (const path of ["home", "guides", "privacy", "terms", "support"]) {
     const address = `/${path}.md`;
     assert.ok(llms.includes(address), address);
     const response = await fetch(app.origin + address);
@@ -663,15 +669,64 @@ async function oneSite(name: string, options: BrowserContextOptions) {
     if (request.resourceType() === "font") fonts++;
     if (request.isNavigationRequest()) loads++;
   });
-  // Where every part of the top bar is, on every frame.
+  // Where every part of the top bar is, on every frame. Also where the title, the
+  // list and the footer of Guides are, against the first frame that shows them.
   await page.evaluate(() => {
     const seen = new Set<string>();
-    Object.assign(window, { seen, shift: 0 });
+    const shifts: { at: number; value: number; footer: boolean }[] = [];
+    // From the last frame of one page to the first of the next, where either is so
+    // short that its footer is on screen. The footer has another place on the next
+    // page, so the browser counts a shift, though nothing moved on either page.
+    const swaps: { from: number; to: number }[] = [];
+    const visits: { frames: number; parts: number; moved: string[] }[] = [];
+    Object.assign(window, { seen, shifts, swaps, visits });
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries())
-        (window as any).shift += (entry as any).value;
+        shifts.push({
+          at: entry.startTime,
+          value: (entry as any).value,
+          footer: (entry as any).sources.every(({ node }: { node?: Node }) =>
+            document.querySelector("footer")!.contains(node ?? null),
+          ),
+        });
     }).observe({ type: "layout-shift" });
+    let title = document.querySelector("h1");
+    let last = performance.now();
+    let short = false;
+    let swap: { from: number; to: number } | undefined;
+    let first: number[] | undefined;
+    const watch = () => {
+      const now = performance.now();
+      if (swap) swap.to = now;
+      swap = undefined;
+      const footer = document.querySelector("footer")!;
+      const next = document.querySelector("h1");
+      if (next !== title) {
+        title = next;
+        const wasShort = short;
+        short = footer.getBoundingClientRect().top < innerHeight;
+        if (short || wasShort)
+          swaps.push((swap = { from: last, to: Infinity }));
+        first = undefined;
+        if (location.pathname === "/guides")
+          visits.push({ frames: 0, parts: 0, moved: [] });
+      }
+      last = now;
+      if (location.pathname !== "/guides") return;
+      const tops = [
+        title!,
+        ...document.querySelectorAll("main li"),
+        footer,
+      ].map((part) => part.getBoundingClientRect().top);
+      const visit = visits.at(-1)!;
+      first ??= tops;
+      visit.frames++;
+      visit.parts = tops.length;
+      if (tops.join() !== first.join())
+        visit.moved.push(`${first.join(" ")} to ${tops.join(" ")}`);
+    };
     const look = () => {
+      watch();
       seen.add(
         [...document.querySelectorAll(".nav-bar, .nav-bar a")]
           .map((part) => {
@@ -684,6 +739,16 @@ async function oneSite(name: string, options: BrowserContextOptions) {
     };
     Object.assign(window, { look });
   });
+  // Long enough to see a part that moves after the page appears. A busy machine
+  // draws few frames, so the time alone is not enough.
+  const watchGuides = async (visit: number) => {
+    await page.waitForTimeout(800);
+    await page.waitForFunction(
+      (visit) => (window as any).visits[visit - 1]?.frames > 5,
+      visit,
+      { timeout: 20_000 },
+    );
+  };
   const footer = page.getByRole("contentinfo");
   await footer.scrollIntoViewIfNeeded();
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
@@ -706,20 +771,62 @@ async function oneSite(name: string, options: BrowserContextOptions) {
     undefined,
     { timeout: 20_000 },
   );
-  await footer.getByRole("link", { name: "Test an MCP server" }).click();
+  await footer.getByRole("link", { name: "Guides" }).click();
+  await page.getByRole("heading", { level: 1, name: "Guides" }).waitFor();
+  const list = page.locator("main li");
+  const guides = paths.filter((path) => path.startsWith("guides/"));
+  assert.equal(await list.count(), guides.length);
+  assert.equal(
+    await list.first().locator("..").getAttribute("role"),
+    "list",
+    "Safari doesn't announce the guides as a list.",
+  );
+  for (const [index, path] of guides.entries()) {
+    const row = list.nth(index);
+    const { title, summary, description } = facts(await file(path));
+    assert.equal(
+      await row
+        .getByRole("link", { name: title, exact: true })
+        .getAttribute("href"),
+      `/${path}`,
+    );
+    assert.equal(await row.locator("p").innerText(), summary ?? description);
+  }
+  await watchGuides(1);
+  await page.getByRole("link", { name: "How to test an MCP server" }).click();
   await page
     .getByRole("heading", { level: 1, name: "How to test an MCP server" })
     .waitFor();
   await page.waitForTimeout(800);
   assert.equal(await page.evaluate(() => scrollY), 0);
+  await page.getByRole("link", { name: "All guides" }).click();
+  await page.waitForURL(`${app.origin}/guides`);
+  await watchGuides(2);
   await page.getByRole("link", { name: "Lux home" }).click();
   await page.waitForURL(`${app.origin}/`);
   await page.getByRole("region", { name: "Product" }).waitFor();
   await page.waitForTimeout(800);
-  const { bars, shift } = await page.evaluate(() => ({
-    bars: [...((window as any).seen as Set<string>)],
-    shift: (window as any).shift as number,
-  }));
+  const { bars, shift, visits } = await page.evaluate(() => {
+    const { seen, shifts, swaps, visits } = window as any;
+    return {
+      bars: [...(seen as Set<string>)],
+      visits: visits as { frames: number; parts: number; moved: string[] }[],
+      shift: (shifts as { at: number; value: number; footer: boolean }[])
+        .filter(
+          ({ at, footer }) =>
+            !footer ||
+            !(swaps as { from: number; to: number }[]).some(
+              ({ from, to }) => at >= from && at < to,
+            ),
+        )
+        .reduce((sum, { value }) => sum + value, 0),
+    };
+  });
+  assert.equal(visits.length, 2);
+  for (const { parts, moved } of visits) {
+    assert.equal(parts, guides.length + 2);
+    assert.deepEqual(moved.slice(0, 3), [], "Guides moved after it appeared.");
+  }
   assert.equal(bars.length, 1, `The top bar moved: ${bars.join("\n")}`);
   assert.ok(shift < 0.01, `The page jumped by ${shift}.`);
   assert.equal(loads, 0, "A link between public pages reloaded the site.");
@@ -742,7 +849,7 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   checks.push(`${name}: the top bar stays in place from page to page`);
 }
 
-// Keep the two trips to Features together so a failure shows which one moved.
+// What moved the page, so a failure shows it. The two trips to Features stay together.
 function traceSectionLinks() {
   const events: unknown[] = [];
   const controller = new AbortController();
@@ -758,6 +865,7 @@ function traceSectionLinks() {
     events.push({
       ms: Math.round(performance.now()),
       source,
+      path: location.pathname,
       hash: location.hash,
       y: scrollY,
       saved: history.state?.top,
@@ -839,12 +947,7 @@ async function goingBack(
     return position;
   };
 
-  for (const link of [
-    "See what a test costs",
-    "Privacy",
-    "Terms",
-    "Test an MCP server",
-  ])
+  for (const link of ["See what a test costs", "Privacy", "Terms", "Guides"])
     for (const [round, start] of [
       "end",
       "middle",
@@ -889,6 +992,10 @@ async function goingBack(
           return { before, clicked, left: top };
         };
       });
+      const moves =
+        start === "still scrolling"
+          ? await page.evaluateHandle(traceSectionLinks)
+          : undefined;
       await leaveBy(link);
       const { before, clicked, left } = await lastPosition.evaluate((read) =>
         read(),
@@ -901,7 +1008,11 @@ async function goingBack(
         near(clicked, before, `${what}, at the click`);
         near(left, clicked, `${what}, before leaving`);
       }
-      near(await place(), 0, `${what}, the top of the page`);
+      const top = await place();
+      const trace =
+        moves && JSON.stringify(await moves.evaluate((stop) => stop()));
+      await moves?.dispose();
+      near(top, 0, `${what}, the top of the page ${trace ?? ""}`);
       await page.goBack();
       await home.waitFor();
       await page.waitForTimeout(500);

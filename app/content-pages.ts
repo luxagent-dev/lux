@@ -12,9 +12,14 @@ export const contentPages = {
 } as const;
 export type ContentPath = keyof typeof contentPages;
 
+export const guidePaths = (Object.keys(contentPages) as ContentPath[]).filter(
+  (path) => path.startsWith("guides/"),
+);
+
 export const markdownPages = [
   ...Object.keys(contentPages),
   "home",
+  "guides",
   "privacy",
   "terms",
   "support",
