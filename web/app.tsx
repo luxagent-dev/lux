@@ -97,6 +97,7 @@ import {
   type ComponentProps,
   type ReactNode,
   type ReactElement,
+  type RefObject,
   type ReactPromise,
   useSyncExternalStore,
   type MouseEvent,
@@ -557,12 +558,14 @@ export function Dashboard({
   accountAction,
   accountEmail,
   signOut,
+  signingOut,
   initialState,
   initialError,
 }: {
   accountAction?: ReactElement;
   accountEmail?: string;
   signOut?: () => void;
+  signingOut?: RefObject<boolean>;
   initialState?: State;
   initialError?: string;
 }) {
@@ -596,8 +599,11 @@ export function Dashboard({
     variant: "error" as "error" | "default",
   });
   const setNotice = useCallback(
-    (message: string) => setNoticeState({ message, variant: "error" }),
-    [],
+    (message: string) => {
+      if (signingOut?.current && message === "Sign in to continue.") return;
+      setNoticeState({ message, variant: "error" });
+    },
+    [signingOut],
   );
   const notifiedAt = useRef(0);
   const notify = useCallback((message: string) => {
@@ -765,7 +771,12 @@ export function Dashboard({
       let response: Response;
       try {
         response = await send();
-        if (response.status === 401 && (await renewSession())) {
+        if (
+          response.status === 401 &&
+          !signingOut?.current &&
+          (await renewSession()) &&
+          !signingOut?.current
+        ) {
           requireSession();
           response = await send();
         }
@@ -774,6 +785,8 @@ export function Dashboard({
         throw error;
       }
       if (response.status === 401) {
+        // Logout may start during either fetch or while Clerk renews.
+        if (signingOut?.current) throw new Error("Sign in to continue.");
         sessionRef.current = "expired";
         setSession("expired");
         setDialog(undefined);
@@ -813,7 +826,7 @@ export function Dashboard({
         );
       return result;
     },
-    [],
+    [signingOut],
   );
   const workspaces = useWorkspaceList(request, !!state?.hosted, state?.csrf);
 
