@@ -197,14 +197,16 @@ try {
   await page.screenshot({ path: `${output}/setup-off.png` });
   await setup.click();
   await page.getByText("Up to about $6.00 a day").waitFor();
+  const finalSave = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/github/rules") &&
+      response.request().method() === "POST" &&
+      response.request().postDataJSON().maxRunsPerDay === 20,
+  );
   for (let i = 0; i < 17; i++)
     await page.getByRole("button", { name: "Increase tests a day" }).click();
   await page.getByText("Up to about $40.00 a day").waitFor();
-  await page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/github/rules") &&
-      response.request().method() === "POST",
-  );
+  assert.ok((await finalSave).ok());
   const saved = await (await request("GET", "/deployments/github")).json();
   assert.equal(saved.rules.length, 1);
   assert.equal(saved.rules[0].environment, "preview");
