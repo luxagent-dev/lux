@@ -478,11 +478,19 @@ try {
       const other = await context.newPage();
       await other.addInitScript(
         (link) => {
+          if (location.pathname !== "/") return;
           const { replaceState } = History.prototype;
           History.prototype.replaceState = function (state, unused, url) {
             History.prototype.replaceState = replaceState;
-            document.querySelector<HTMLAnchorElement>(link)!.click();
-            Object.assign(window, { pressed: true });
+            const source = location.href;
+            const anchor = document.querySelector<HTMLAnchorElement>(link)!;
+            const target = anchor.href.includes("/project/")
+              ? "project/1/shop"
+              : "runs";
+            anchor.click();
+            // A real path can load a new document before hydration. Record
+            // the click in this tab and never click again on the destination.
+            sessionStorage.setItem("pressed:" + source, target);
             replaceState.call(this, state, unused, url);
           };
         },
@@ -490,15 +498,33 @@ try {
           ? '.sidebar-projects a[href*="/project/"], #runs-nav'
           : '.mobile-menu-bar a[href$="runs"]',
       );
-      for (const from of ["", "/#findings?severity=high&snooze=all"]) {
-        await other.goto("about:blank");
-        await other.goto(`${origin}${from}`);
-        await other.waitForFunction(() => "pressed" in window);
-        await other.waitForTimeout(1500);
-        assert.ok(
-          [urlFor("runs"), urlFor("project/1/shop")].includes(other.url()),
-          `${at}: a link as Next starts at ${from || "/"}`,
-        );
+      for (const buffered of [false, true]) {
+        if (buffered)
+          await other.route(origin + "/", async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({ response, body: await response.body() });
+          });
+        for (const from of ["", "/#findings?severity=high&snooze=all"]) {
+          const source = new URL(from || "/", origin).href;
+          await other.goto("about:blank");
+          await other.goto(source, { waitUntil: "commit" });
+          await other.waitForFunction(
+            (key) => sessionStorage.getItem(key),
+            "pressed:" + source,
+          );
+          await other.waitForTimeout(1500);
+          const target = await other.evaluate((key) => {
+            const result = sessionStorage.getItem(key);
+            sessionStorage.removeItem(key);
+            return result;
+          }, "pressed:" + source);
+          assert.ok(target);
+          assert.equal(
+            other.url(),
+            urlFor(target),
+            `${at}: a link as Next starts at ${from || "/"}, buffered ${buffered}`,
+          );
+        }
       }
       await other.close();
 
