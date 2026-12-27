@@ -128,6 +128,9 @@ try {
           },
         }),
       );
+      // Keep the ten-second poll out of the button checks.
+      await page.clock.install();
+      await page.clock.pauseAt(Date.now() + 5000);
       await page.goto(app.origin);
       await page.evaluate((value) => {
         document.documentElement.dataset.mode = value;
@@ -163,17 +166,24 @@ try {
         .getByRole("button", { name: "Connect this device", exact: true })
         .focus();
       await page.keyboard.press("Enter");
-      await page
-        .getByRole("button", { name: "Check connection", exact: true })
-        .waitFor();
+      const check = page.getByRole("button", {
+        name: "Check connection",
+        exact: true,
+      });
+      await check.waitFor();
       await capture("waiting");
       assert.equal(
         await page.getByText("Ready on this device", { exact: true }).count(),
         0,
       );
-      await page
-        .getByRole("button", { name: "Check connection", exact: true })
-        .click();
+      const nextStatus = () =>
+        page
+          .waitForResponse(`**/api/connection-requests/${attempt.id}`)
+          .then((response) => response.json());
+      const waiting = nextStatus();
+      await check.click();
+      assert.equal((await waiting).status, "waiting");
+      await check.waitFor();
       assert.equal(
         await page.getByText("Ready on this device", { exact: true }).count(),
         0,
@@ -223,6 +233,19 @@ try {
         .click();
       await page.getByText("Setup request expired.", { exact: true }).waitFor();
       await capture("expired");
+
+      // A fresh request should become ready without a button press.
+      await page
+        .getByRole("button", { name: "Try again", exact: true })
+        .click();
+      proofStatus = "waiting";
+      await connectButton.click();
+      await check.waitFor();
+      proofStatus = "ready";
+      const poll = nextStatus();
+      await page.clock.fastForward(10000);
+      assert.equal((await poll).status, "ready");
+      await page.getByText("Ready on this device", { exact: true }).waitFor();
       assert.deepEqual(failures, []);
       reports.push({
         width,
