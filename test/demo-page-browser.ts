@@ -19,6 +19,7 @@ try {
   for (const width of [390, 1440]) {
     const page = await browser.newPage({
       colorScheme: "dark",
+      hasTouch: width === 390,
       viewport: { width, height: width < 600 ? 844 : 900 },
     });
     const errors: string[] = [];
@@ -43,6 +44,27 @@ try {
       .getByRole("heading", { name: "Agents", exact: true })
       .first()
       .waitFor();
+    if (width === 390) {
+      await page.getByPlaceholder("Search agents").tap();
+      const create = page.locator("#new-agent:visible");
+      // Chrome delivers clicks even when Firefox loses the tap on a
+      // display:contents label. Check the hit target as well as the result.
+      assert.equal(
+        await create.evaluate((button) =>
+          Array.from(button.children).some((child) => {
+            const style = getComputedStyle(child);
+            return (
+              style.display === "contents" && style.pointerEvents !== "none"
+            );
+          }),
+        ),
+        false,
+        "A label without a box must pass taps through to Create agent",
+      );
+      await create.tap();
+      await page.locator("#quickstart-create").waitFor();
+      checks.push("390px: opens Create agent on the first tap after search");
+    }
     assert.deepEqual(errors, []);
     checks.push(`${width}px: opens another view`);
     await page.close();

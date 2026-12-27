@@ -3832,6 +3832,12 @@ textarea,
   display: none;
 }
 
+/* Firefox can drop touch events on text inside a display:contents span.
+   Let the button receive taps on plain labels directly. */
+button[data-kumo-component="Button"] > .contents:not(:has(*)) {
+  pointer-events: none;
+}
+
 /* Kumo wraps button children in a display:contents span. Rules below give
    that span a box, which makes it the flex container for the icon and label.
    Keep the button's own spacing and alignment inside it. */
