@@ -272,6 +272,32 @@ try {
       );
       assert.deepEqual(searches, [2, 1]);
 
+      // If a different finding leaves the 51 unread results, the last
+      // finding moves to page one and stays selected.
+      await reopenLast(390);
+      await pickInFindingsMenu(page, "Select findings");
+      const chosen = page.getByLabel("Select Finding " + (FINDINGS_PAGE + 1), {
+        exact: true,
+      });
+      await chosen.check();
+      await bulk.getByText("1 selected", { exact: true }).waitFor();
+      const read = await f.call(
+        user,
+        "/findings/" + ids[0] + "/read",
+        "PUT",
+        {},
+      );
+      assert.equal(read.status, 200);
+      await comeBack(page);
+      await row(page, ids[1]!).waitFor();
+      assert(await chosen.isChecked());
+      await bulk.getByText("1 selected", { exact: true }).waitFor();
+      assert.deepEqual(searches, [2, 1]);
+      await f.pool.query(
+        "UPDATE lux_records SET data=data-'readBy' WHERE id=$1",
+        [ids[0]],
+      );
+
       // An open finding stays on its page even though reading it dropped it
       // from the search results. Returning to the tab must not move the list.
       await reopenLast(1440);
