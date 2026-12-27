@@ -79,6 +79,7 @@ export function AgentLatestResult({
       current = false;
     };
   }, [agentId, latestRunId, requestPage, request, attempt]);
+  if (!canRun && result.phase === "empty") return null;
   const detail = result.phase === "ready" ? result.detail : undefined;
   const regression =
     detail &&
@@ -111,7 +112,7 @@ export function AgentLatestResult({
         <p role="status">Loading latest result…</p>
       ) : null}
       {result.phase === "empty" ? (
-        <p>{canRun ? "Run this agent to check for bugs." : "No runs yet."}</p>
+        <p>Run this agent to check for bugs.</p>
       ) : null}
       {result.phase === "error" ? (
         <div role="alert">

@@ -70,16 +70,27 @@ try {
                 visible ? 1 : 0,
               );
             if (path.startsWith("agent/")) {
-              if (controls.includes("Run now")) {
-                await main
-                  .locator(".agent-open-bugs")
-                  .getByText(
-                    visible
-                      ? "Run this agent to check for bugs."
-                      : "No runs yet.",
-                    { exact: true },
-                  )
+              const bugs = main.locator(".agent-open-bugs");
+              if (controls.includes("Restore")) {
+                await bugs
+                  .getByRole("link", { name: "View result" })
                   .waitFor({ timeout: 5000 });
+              } else if (visible) {
+                await bugs
+                  .getByText("Run this agent to check for bugs.", {
+                    exact: true,
+                  })
+                  .waitFor({ timeout: 5000 });
+              } else {
+                await main
+                  .locator(".agent-run-history")
+                  .getByText("No runs yet.", { exact: true })
+                  .waitFor({ timeout: 5000 });
+                await bugs.waitFor({ state: "detached", timeout: 5000 });
+                assert.equal(
+                  await main.getByText("No runs yet.", { exact: true }).count(),
+                  1,
+                );
               }
               for (const label of [
                 "Schedule",
