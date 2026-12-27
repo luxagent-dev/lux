@@ -6,14 +6,15 @@ import { otherPageHash } from "./model.ts";
 export const keptPageScript = `(() => {
 // The server can show the loading frame before React handles shortcuts.
 // A hash survives the router starting and Search sets its path once loaded.
-document.addEventListener("keydown", (event) => {
+// Hydration can stop the key at the document before it bubbles.
+window.addEventListener("keydown", (event) => {
   if (event.key !== "/" || event.defaultPrevented || event.metaKey || event.ctrlKey ||
       event.altKey || event.isComposing || !document.querySelector(".lux-workspace main.app-main[aria-busy=true]") ||
       event.target.closest?.("input, textarea, select, [contenteditable], [role=combobox]") ||
       document.querySelector("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
   event.preventDefault();
   if (!/^#search(?:[?]|$)/.test(location.hash)) location.hash = "search";
-});
+}, true);
 const dashboard = path => path === "/" || path === "/search" || path === "/reviews" || path.startsWith("/reviews/");
 const stale = (state, from, to) => state?.__NA && from.href !== to.href &&
   dashboard(from.pathname) && dashboard(to.pathname) && document.querySelector(".lux-workspace");
