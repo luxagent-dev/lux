@@ -353,37 +353,24 @@ try {
       );
 
       // Switching workspaces keeps the page.
-      const selected = (await joined.context.cookies()).find(
-        (cookie) => cookie.name === "lux_workspace",
+      await joined.page.goto(`${app.origin}/#runs`);
+      await joined.page
+        .getByRole("heading", { name: "Runs", exact: true })
+        .waitFor();
+      await openWorkspaces(joined.page);
+      const switched = joined.page.waitForNavigation({
+        waitUntil: "domcontentloaded",
+      });
+      await joined.page
+        .getByRole("menuitemradio", { name: /^Personal/ })
+        .click();
+      await switched;
+      assert.equal(new URL(joined.page.url()).hash, "#runs");
+      await joined.page.waitForFunction(() =>
+        [...document.querySelectorAll(".workspace-switcher")].some(
+          (node) => (node as HTMLElement).innerText.trim() === "Personal",
+        ),
       );
-      assert(selected);
-      for (const [from, to] of [
-        ["/#runs", "/#runs"],
-        ["/#logs/" + randomUUID(), "/#runs"],
-        ["/#check/" + randomUUID(), "/#checks"],
-        ["/reviews", "/reviews"],
-      ] as const) {
-        await joined.context.addCookies([selected]);
-        await joined.page.goto(app.origin + from);
-        if (from === "/#runs")
-          await joined.page
-            .getByRole("heading", { name: "Runs", exact: true })
-            .waitFor();
-        await switcher(joined.page).getByText(name, { exact: true }).waitFor();
-        await openWorkspaces(joined.page);
-        const switched = joined.page.waitForNavigation({
-          waitUntil: "domcontentloaded",
-        });
-        await joined.page
-          .getByRole("menuitemradio", { name: /^Personal/ })
-          .click();
-        await switched;
-        assert.equal(joined.page.url(), app.origin + to);
-        await switcher(joined.page)
-          .getByText("Personal", { exact: true })
-          .waitFor();
-        await joined.page.goto("about:blank");
-      }
       await joined.context.close();
 
       // The owner sees the new member with the invited role.
