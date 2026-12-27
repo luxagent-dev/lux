@@ -20,7 +20,9 @@ type Policy = {
   fontSizes: number[];
   typeRules?: { selector: string; sizes: number[] }[];
 };
-async function onPage<T>(page: Page, policy: T): Promise<T> {
+export const auditViewports: { width: number; height: number }[] =
+  checker.defaultPolicy.viewports;
+export async function onPage<T>(page: Page, policy: T): Promise<T> {
   const values = await page.evaluate(() => {
     if (!document.querySelector(".lux-workspace")) return null;
     const probe = document.createElement("i");
