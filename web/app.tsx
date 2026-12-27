@@ -1046,6 +1046,7 @@ export function Dashboard({
   const [queueJoin, setQueueJoin] = useState<"pending" | "retry">();
   // Search and Reviews replace the address while a join is in progress.
   const retryInvite = useRef("");
+  const inCompany = !!state?.permissions;
   const joinQueue = useCallback(() => {
     const token =
       retryInvite.current ||
@@ -1064,12 +1065,12 @@ export function Dashboard({
         // The address names the queue, so their own list, which may be on screen
         // by now, gives way to it. Someone who opened another page stays there.
         const waiting = routeFromLocation(window.location).name === "findings";
-        replaceAddress(
-          window.location.pathname +
-            (waiting
-              ? `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}`
-              : window.location.hash),
-        );
+        const hash = waiting
+          ? `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}`
+          : window.location.hash;
+        // A queue shared with the person opens in their personal workspace.
+        if (waiting && inCompany) return selectWorkspace("", true, hash);
+        replaceAddress(window.location.pathname + hash);
         // Told here and not by the browser, so that only one address is written.
         if (waiting) window.dispatchEvent(new HashChangeEvent("hashchange"));
         window.dispatchEvent(new Event("lux:finding-workspace"));
@@ -1092,7 +1093,7 @@ export function Dashboard({
             : "Could not accept invitation.",
         );
       });
-  }, [request, state?.csrf, notify, setNotice]);
+  }, [request, state?.csrf, inCompany, notify, setNotice]);
   useEffect(joinQueue, [joinQueue]);
 
   useEffect(() => {

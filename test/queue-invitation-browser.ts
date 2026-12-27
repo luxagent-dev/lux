@@ -9,6 +9,63 @@ import { enterpriseFixture } from "./enterprise-fixture.ts";
 const f = await enterpriseFixture("queue-invitation");
 const app = await enterpriseBrowser(f, "queue-invitation");
 try {
+  const admin = "user_admin_" + randomUUID();
+  const company = (
+    await f.call(admin, "/workspaces", "POST", { name: "Northwind" })
+  ).data.owner;
+  for (const width of [390, 1440]) {
+    const guest = "user_guest_" + randomUUID();
+    const email = guest + "@example.test";
+    const membership = await f.call(
+      admin,
+      "/workspace/invitations",
+      "POST",
+      { email, role: "viewer" },
+      company,
+    );
+    assert.equal(
+      (
+        await f.call(guest, "/workspace/invitations/accept", "POST", {
+          token: membership.data.token,
+        })
+      ).status,
+      200,
+    );
+    const invitation = await f.call(
+      admin,
+      "/findings/team/invites",
+      "POST",
+      { email, role: "member" },
+      "",
+    );
+    assert.equal(invitation.status, 201);
+    const token = new URL(invitation.data.inviteUrl).searchParams.get("token")!;
+    const { page, context } = await app.page(guest, company, width, "light");
+    try {
+      const joined = page.waitForResponse(
+        "**/api/findings/team/invites/accept",
+      );
+      const queue = page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/findings/search") &&
+          response.request().postDataJSON()?.workspaceOwner ===
+            "clerk:" + admin,
+      );
+      await page.goto(
+        new URL("/?findingInvite=" + token + "#findings", page.url()).href,
+      );
+      assert.equal((await joined).status(), 200);
+      assert.equal((await queue).status(), 200);
+      assert(!new URL(page.url()).searchParams.has("findingInvite"));
+      assert(
+        !(await context.cookies()).some(
+          (cookie) => cookie.name === "lux_workspace" && cookie.value,
+        ),
+      );
+    } finally {
+      await context.close();
+    }
+  }
   for (const [width, openSearch] of [
     [390, true],
     [1440, true],
