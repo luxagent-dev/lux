@@ -164,10 +164,12 @@ try {
         return saved;
       };
       await fixes.filter({ hasText: /Off|On/ }).waitFor();
+      // The latest result loads above the settings and can move the row.
+      await page.getByRole("link", { name: "View result" }).waitFor();
+      await page.waitForLoadState("networkidle");
       await fixes.scrollIntoViewIfNeeded();
       const position = await fixes.boundingBox();
       await openSettings();
-      await page.waitForLoadState("networkidle");
       const audit = async (state: string) => {
         // Tall enough for the whole report, so its action bar covers none of it.
         if (state.startsWith("finding-"))
