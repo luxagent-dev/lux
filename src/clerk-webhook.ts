@@ -5,7 +5,7 @@ import { directoryNotification } from "./workspace-directory.ts";
 import { revokeActorWorkspaces } from "./workspaces.ts";
 import { requestAccountDeletion } from "./account-openai.ts";
 import { PostgresStore } from "./postgres.ts";
-import { endAdministratorAccess } from "./administrator-access.ts";
+import { endAdministratorAccessEverywhere } from "./administrator-access.ts";
 import { refusal } from "./hosted-api.ts";
 export async function clerkWebhook(request: Request) {
   let event;
@@ -43,7 +43,7 @@ export async function clerkWebhook(request: Request) {
       .parse(event.data);
     const owner = personOwner(user.id, "clerk");
     if (user.banned || user.deprovisioned)
-      await endAdministratorAccess(new PostgresStore(owner), owner);
+      await endAdministratorAccessEverywhere(owner);
   }
   return Response.json({ received: true });
 }

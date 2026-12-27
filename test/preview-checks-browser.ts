@@ -855,6 +855,13 @@ try {
       // Fixed later: both pictures, compared with the keyboard and by dragging.
       await open(`#check/${first.id}`, "Gift wrap is missing");
       await view.getByText(/Fixed in/).waitFor();
+      const back = view.getByRole("link", {
+        name: "Back to pull request tests",
+      });
+      await back.press("Tab");
+      await view.keyboard.press("Shift+Tab");
+      await view.getByRole("tooltip", { name: "Back", exact: true }).waitFor();
+      await view.keyboard.press("Escape");
       const slider = view.getByRole("slider", {
         name: "Compare before and now",
       });

@@ -163,6 +163,7 @@ export function InviteForm({
   emails,
   needsAccount,
   onCreated,
+  onPartial,
   secondary,
 }: {
   request: RequestFn;
@@ -172,8 +173,10 @@ export function InviteForm({
   /** Whether people without an account can't use these links. */
   needsAccount: boolean;
   onCreated: (invitations: CreatedInvitation[]) => void;
+  onPartial?: () => void;
   secondary?: ReactNode;
 }) {
+  const [completed, setCompleted] = useState<CreatedInvitation[]>([]);
   const [rows, setRows] = useState<InviteRow[]>(() => [blankRow()]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -191,7 +194,6 @@ export function InviteForm({
         event.preventDefault();
         if (busy || !filled.length) return;
         setBusy(true);
-        setError("");
         const created: CreatedInvitation[] = [];
         void (async () => {
           try {
@@ -208,24 +210,42 @@ export function InviteForm({
                 inviteUrl: result.inviteUrl,
                 emailed: result.emailed,
               });
-              setRows((current) => current.filter((r) => r.id !== row.id));
             }
-            onCreated(created);
+            onCreated([...completed, ...created]);
           } catch (cause) {
-            if (created.length) onCreated(created);
+            // Requests run in order. Leave the failed row and every row
+            // after it editable, and never submit the successful ones again.
+            if (created.length) {
+              setRows(filled.slice(created.length));
+              setCompleted([...completed, ...created]);
+              onPartial?.();
+            }
             setError(
               cause instanceof Error
                 ? cause.message
                 : "Could not create the invitation.",
             );
-            setRows((current) => (current.length ? current : [blankRow()]));
           } finally {
             setBusy(false);
           }
         })();
       }}
     >
-      {error ? <Banner variant="error">{error}</Banner> : null}
+      {completed.length ? (
+        <div>
+          <InvitationLinks
+            invitations={completed}
+            needsAccount={needsAccount}
+          />
+        </div>
+      ) : null}
+      {error ? (
+        <Banner
+          variant="error"
+          title={completed.length ? "Invitations still to send" : undefined}
+          description={error}
+        />
+      ) : null}
       <div className="invite-rows">
         {rows.map((row, index) => (
           <div className="invite-row" key={row.id}>
@@ -350,6 +370,7 @@ function InviteDialog({
             request={request}
             workspaceName={workspaceName}
             emails={emails}
+            onPartial={changed}
             needsAccount={needsAccount}
             onCreated={(next) => {
               setCreated(next);

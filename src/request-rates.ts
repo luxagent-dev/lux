@@ -23,8 +23,40 @@ export async function enforceRequestRate(
   owner: string,
   method: string,
   now = new Date(),
+  context?: { path: string; actor: string },
 ) {
   if (process.env.LUX_REQUEST_RATE_LIMITS === "off") return;
+  const path = context?.path
+    .replace(/^\/api\/v1(?=\/)/, "/api")
+    .replace(/\/$/, "");
+  if (
+    context &&
+    method === "POST" &&
+    (path === "/api/findings/search" || path === "/api/history/search")
+  ) {
+    // Stop here when this person is over their limit. A refused request
+    // must not use up the searches left for everyone else.
+    await enforceRate(
+      connection,
+      {
+        key: `search:${JSON.stringify([owner, context.actor])}`,
+        bucket: "write",
+        limit: Math.min(300, REQUEST_RATE_LIMITS.write),
+        storage: "allow",
+      },
+      now,
+    );
+    return enforceRate(
+      connection,
+      {
+        key: `search-workspace:${owner}`,
+        bucket: "write",
+        limit: 1200,
+        storage: "allow",
+      },
+      now,
+    );
+  }
   const bucket = method === "GET" || method === "HEAD" ? "read" : "write";
   // Rate limiting must not take the API down when its storage is unavailable.
   await enforceRate(
