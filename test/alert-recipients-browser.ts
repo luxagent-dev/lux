@@ -324,6 +324,19 @@ try {
     const panel = await openConnections(page);
     const failure = panel.getByText("Destinations unavailable.");
     await failure.waitFor();
+    const alerts = panel
+      .locator(".connections-group")
+      .filter({ hasText: "Bug alerts" });
+    const retry = alerts.getByRole("button", { name: "Try again" });
+    await retry.waitFor();
+    const icon = alerts
+      .getByRole("button", { name: /^Webhook/ })
+      .locator("svg")
+      .first();
+    const left = (await icon.boundingBox())!.x;
+    for (const item of [failure, retry])
+      assert.ok(Math.abs((await item.boundingBox())!.x - left) < 1);
+    const height = (await panel.boundingBox())!.height;
     if (email) {
       const emailRow = panel.getByRole("button", { name: /^Email/ });
       await emailRow.getByText("Status unavailable").waitFor();
@@ -344,6 +357,7 @@ try {
       await panel.getByText(`Current destination: ${target}.`).waitFor();
     }
     assert.equal(await failure.count(), 0);
+    assert.equal((await panel.boundingBox())!.height, height);
     await view.context.close();
   }
   const carol = address("carol"),
@@ -934,9 +948,6 @@ try {
       name: "Connections",
     });
     await connections.getByText("Deployment access denied.").waitFor();
-    await connections
-      .getByText("Your workspace role does not permit this operation.")
-      .waitFor();
     assert.equal(
       await connections.getByRole("button", { name: "Try again" }).count(),
       0,
@@ -946,6 +957,17 @@ try {
         .getByRole("button", { name: "All connections" })
         .click();
     await connections.getByRole("button", { name: /^Webhook/ }).waitFor();
+    await connections.getByText("An admin manages bug alerts.").waitFor();
+    assert.equal(
+      await connections.getByRole("button", { name: "Try again" }).count(),
+      0,
+    );
+    assert.equal(
+      await connections
+        .getByText("Your workspace role does not permit this operation.")
+        .count(),
+      0,
+    );
     assert.equal(
       await connections.getByRole("button", { name: /^Email/ }).count(),
       0,

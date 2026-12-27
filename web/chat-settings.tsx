@@ -875,6 +875,11 @@ export function ConnectionsDialog({
           ) : null}
         </div>
       </form>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
   const visible = (id: ServiceId) => summaries[id].state !== "hidden";
@@ -941,6 +946,19 @@ export function ConnectionsDialog({
                       );
                     })}
                   </ul>
+                  {group.ids.includes("webhook") && webhookError && (
+                    <div className="connections-error">
+                      <ReadError
+                        {...webhookError}
+                        message={
+                          webhookError.status === 403 && !canManageEmail
+                            ? "An admin manages bug alerts."
+                            : webhookError.message
+                        }
+                        text="form-error"
+                      />
+                    </div>
+                  )}
                 </div>
               ) : null;
             })}
@@ -970,12 +988,6 @@ export function ConnectionsDialog({
             ))}
           </div>
         </div>
-        {webhookError && <ReadError {...webhookError} text="form-error" />}
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
       </DialogFrame>
     </Dialog.Root>
   );
