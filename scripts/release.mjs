@@ -186,6 +186,35 @@ assert.equal(
   "The canonical domain does not serve this deployment.",
 );
 await current();
+// Give the account pages only the time the required checks already take.
+const checksDone = new AbortController();
+const warmPage = async (path) => {
+  const signal = AbortSignal.any([
+    checksDone.signal,
+    AbortSignal.timeout(3000),
+  ]);
+  const start = performance.now();
+  try {
+    const page = await fetch(`https://luxagent.dev${path}`, {
+      credentials: "omit",
+      redirect: "manual",
+      signal,
+    });
+    console.log(
+      `${path} status=${page.status} ttfb=${Math.round(performance.now() - start)}ms`,
+    );
+    void page.body?.cancel().catch(() => {});
+  } catch {
+    const status = checksDone.signal.aborted
+      ? "cancelled"
+      : signal.aborted
+        ? "timeout"
+        : "failed";
+    console.log(`${path} status=${status} ttfb=unavailable`);
+  }
+};
+void warmPage("/sign-in");
+void warmPage("/sign-up");
 const response = await fetch("https://luxagent.dev", {
   signal: AbortSignal.timeout(30000),
 });
@@ -239,6 +268,7 @@ Object.assign(receipt, {
   canonicalStatus: response.status,
 });
 await saveReceipt();
+checksDone.abort();
 console.log(
   JSON.stringify({
     sha,
