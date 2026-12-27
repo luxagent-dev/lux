@@ -383,7 +383,9 @@ export function FindingInbox({
           // Already on screen.
           if (event && hash && hash === shownHash.current) return;
         } else if (event) {
-          if (!isFindingAddress(event.oldURL))
+          // Back to a short finding path replays the route without an old
+          // fragment. It must not erase the edits left for the next Back.
+          if (event.oldURL && !isFindingAddress(event.oldURL))
             saveListPage({ page: listPage.current });
           return;
         }

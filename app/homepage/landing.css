@@ -893,8 +893,12 @@ html .landing .nav:not(:has(.nav-links)) {
     *::before,
     *::after {
       animation: none !important;
-      transition-duration: 0.01ms !important;
+      transition-duration: 0s !important;
       transition-delay: 0s !important;
+    }
+    /* The replay positions its pointer again when the form finishes moving. */
+    .transition-transform {
+      transition-duration: 0.01ms !important;
     }
   }
 

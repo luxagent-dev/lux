@@ -381,6 +381,8 @@ try {
       await first.locator("[data-finding-title]").waitFor();
       await first.goBack();
       await shows("Back past Runs and the finding keeps it", [hand.chip]);
+      await first.reload();
+      await shows("reload after both Back steps keeps it", [hand.chip]);
     }
 
     // The address of a list left behind still names the project whose filter
