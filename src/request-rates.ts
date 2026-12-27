@@ -23,16 +23,30 @@ export async function enforceRequestRate(
   owner: string,
   method: string,
   now = new Date(),
+  context?: { path: string; actor: string },
 ) {
   if (process.env.LUX_REQUEST_RATE_LIMITS === "off") return;
-  const bucket = method === "GET" || method === "HEAD" ? "read" : "write";
+  const path = context?.path
+    .replace(/^\/api\/v1(?=\/)/, "/api")
+    .replace(/\/$/, "");
+  const search =
+    context &&
+    ((method === "POST" &&
+      (path === "/api/findings/search" || path === "/api/history/search")) ||
+      (method === "GET" && path === "/api/findings/team"));
+  // Filter names and results share one counter per person in this workspace.
+  // The existing table uses the owner key to separate independent counters.
+  const bucket =
+    !search && (method === "GET" || method === "HEAD") ? "read" : "write";
   // Rate limiting must not take the API down when its storage is unavailable.
   await enforceRate(
     connection,
     {
-      key: owner,
+      key: search ? `search:${JSON.stringify([owner, context.actor])}` : owner,
       bucket,
-      limit: REQUEST_RATE_LIMITS[bucket],
+      limit: search
+        ? Math.min(300, REQUEST_RATE_LIMITS.write)
+        : REQUEST_RATE_LIMITS[bucket],
       storage: "allow",
     },
     now,

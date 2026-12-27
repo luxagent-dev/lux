@@ -59,3 +59,46 @@ test("request limits fail open when their storage is unavailable", async () => {
     "GET",
   );
 });
+
+// The same workspace serves the dashboard and the versioned API.
+test("searches share a separate allowance for each person in each workspace", async () => {
+  const pool = fakePool();
+  const now = new Date("2026-11-29T04:00:30Z");
+  const hit = (method: string, path: string, actor = "one", owner = "team") =>
+    enforceRequestRate(pool, owner, method, now, { path, actor });
+  const searches = [
+    ["POST", "/api/findings/search"],
+    ["POST", "/api/v1/history/search"],
+    ["GET", "/api/findings/team"],
+    ["POST", "/api/history/search/"],
+    ["POST", "/api/v1/findings/search"],
+    ["GET", "/api/v1/findings/team"],
+  ] as const;
+  const limit = Math.min(300, REQUEST_RATE_LIMITS.write);
+  for (let i = 0; i < limit; i++) {
+    const [method, path] = searches[i % searches.length]!;
+    await hit(method, path);
+  }
+  for (const [method, path] of searches)
+    await assert.rejects(hit(method, path), RateLimitError);
+  await hit("POST", "/api/projects");
+  await hit("POST", "/api/history/search", "two");
+  await hit("POST", "/api/history/search", "one", "other");
+});
+
+test("a full write allowance still permits a search", async () => {
+  const pool = fakePool();
+  const now = new Date("2026-11-29T04:00:30Z");
+  const hit = (method: string, path: string) =>
+    enforceRequestRate(pool, "team", method, now, { path, actor: "one" });
+  for (let i = 0; i < REQUEST_RATE_LIMITS.write; i++)
+    await hit("PUT", "/api/projects/one");
+  await assert.rejects(hit("POST", "/api/v1/projects"), RateLimitError);
+  await assert.rejects(
+    hit("POST", "/api/findings/team/invites"),
+    RateLimitError,
+  );
+  await hit("POST", "/api/history/search");
+  await hit("POST", "/api/v1/findings/search");
+  await hit("GET", "/api/findings/team");
+});
