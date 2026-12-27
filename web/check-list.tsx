@@ -1,3 +1,4 @@
+import { workspaceApi } from "./workspace-api.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Select } from "@cloudflare/kumo/components/select";
@@ -271,7 +272,11 @@ function CheckSetup({
               variant="primary"
               icon={<ServiceLogo service="github" />}
               onClick={() =>
-                leaveFor("/api/integrations/github/start?returnTo=checks")
+                leaveFor(
+                  workspaceApi(
+                    "/api/integrations/github/start?returnTo=checks",
+                  ),
+                )
               }
             >
               Connect GitHub

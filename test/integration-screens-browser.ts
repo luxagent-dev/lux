@@ -6,6 +6,8 @@
 // Repeat: node test/integration-screens-browser.ts
 // Evidence: test-results/integration-screens/ (screenshots, Lintapple reports,
 // receipt.json with the page hash and per-size results).
+import { saveElementPicture } from "./element-picture.ts";
+import { checkElementPictures } from "./element-picture-checks.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -58,6 +60,7 @@ const sizes = [
 const results: Record<string, unknown>[] = [];
 const browser = await chromium.launch();
 try {
+  await checkElementPictures(browser, output);
   for (const size of sizes)
     for (const colorScheme of ["light", "dark"] as const) {
       const name = `${size.name}-${colorScheme}`;
@@ -146,13 +149,18 @@ try {
 
       await page.evaluate(() => scrollTo(0, 0));
       await page.screenshot({ path: join(output, name, "overview.png") });
-      await page
-        .locator("[data-brand]")
-        .screenshot({ path: join(output, name, "brand.png") });
-      for (const flow of flows)
-        await page
-          .locator(`[data-flow="${flow}"]`)
-          .screenshot({ path: join(output, name, `${flow}.png`) });
+      console.log(`Saving ${name} brand`);
+      await saveElementPicture(
+        page.locator("[data-brand]"),
+        join(output, name, "brand.png"),
+      );
+      for (const flow of flows) {
+        console.log(`Saving ${name} flow ${flow}`);
+        await saveElementPicture(
+          page.locator(`[data-flow="${flow}"]`),
+          join(output, name, `${flow}.png`),
+        );
+      }
       assert.deepEqual(errors, [], `${name}: page errors`);
       results.push({
         ...size,

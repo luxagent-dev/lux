@@ -10,6 +10,7 @@ import { ReadingPage } from "./reading-page.tsx";
 
 const shortLabels: Partial<Record<ContentPath, string>> = {
   "guides/preview-deployments": "Test pull requests",
+  "guides/beyond-code-review": "Beyond code review",
   "guides/claude-code-and-codex": "Claude Code and Codex",
 };
 

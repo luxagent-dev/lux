@@ -7,6 +7,7 @@
 // either color scheme, the setup doesn't start on the title's edge or touches a
 // side, or clicking the example card gives no feedback. All
 // requests use an offline fixture.
+import { saveElementPicture } from "./element-picture.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -281,7 +282,7 @@ try {
     // The plan's cost and time limits read as limits, as on the agent page.
     assert.match(await review.innerText(), /Limits\s*\$2\.50 or 2 hours/);
     assert.doesNotMatch(await review.innerText(), /Stops at/);
-    await review.screenshot({ path: `${output}/1440-dark-review.png` });
+    await saveElementPicture(review, `${output}/1440-dark-review.png`);
     await review.getByRole("button", { name: "Start run" }).click();
     await review.waitFor({ state: "detached" });
     const agents = app.store.list("agent");

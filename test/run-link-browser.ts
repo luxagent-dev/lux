@@ -164,7 +164,19 @@ try {
         exact: true,
       })
       .waitFor();
-    assert.equal(new URL(page.url()).hash, `#run/${run.id}`);
+    const { slug, number } = (
+      await app.pool.query(
+        "SELECT lux_workspace_slug(owner) AS slug, number FROM lux_page_numbers WHERE owner=$1 AND kind='run' AND id=$2",
+        [store.owner, run.id],
+      )
+    ).rows[0];
+    const readable = `${app.origin}/${slug}/run/${number}`;
+    await page.waitForURL(readable);
+    await page.reload();
+    await page
+      .getByRole("heading", { name: "Discord run link", exact: true })
+      .waitFor();
+    assert.equal(page.url(), readable);
     assert.equal(
       (await context.request.get(`${app.origin}/api/runs/${run.id}`)).status(),
       200,
@@ -185,7 +197,9 @@ try {
       const request = page.waitForRequest(accept);
       await page.goto(app.origin + queue);
       assert.equal((await request).postDataJSON().token, queueToken);
-      assert.equal(new URL(page.url()).pathname, "/");
+      await page.getByText("Invitation unavailable.").first().waitFor();
+      await page.waitForURL(`${app.origin}/${slug}/findings`);
+      assert.equal(page.url(), `${app.origin}/${slug}/findings`);
     }
     results.push({
       width,
