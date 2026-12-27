@@ -2,6 +2,7 @@ import { isSearchPath } from "../src/page-address.ts";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -132,7 +133,14 @@ export function SearchPage({
   const settled = results?.href === href;
   const slow = useSlow(!!query && !settled);
 
-  useEffect(() => field.current?.focus({ preventScroll: true }), []);
+  useLayoutEffect(() => {
+    // Keys can arrive between the first render and the field taking focus.
+    const current = readSearch(window.location.hash);
+    setSearch((initial) =>
+      initial.query === current.query ? initial : current,
+    );
+    field.current?.focus({ preventScroll: true });
+  }, []);
   useEffect(() => {
     const read = () => {
       if (!onSearchPage()) return;

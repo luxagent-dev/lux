@@ -276,6 +276,7 @@ export function JiraFindingDialog({
               </Button>
               <Button
                 className="primary-action"
+                aria-busy={busy}
                 disabled={busy}
                 onClick={() => void create()}
               >
