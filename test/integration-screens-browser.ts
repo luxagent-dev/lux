@@ -55,6 +55,7 @@ const sizes = [
   { name: "desktop", width: 1440, height: 960 },
   { name: "mobile", width: 390, height: 844 },
 ] as const;
+const failures: string[] = [];
 const results: Record<string, unknown>[] = [];
 const browser = await chromium.launch();
 try {
@@ -149,10 +150,71 @@ try {
       await page
         .locator("[data-brand]")
         .screenshot({ path: join(output, name, "brand.png") });
-      for (const flow of flows)
-        await page
-          .locator(`[data-flow="${flow}"]`)
-          .screenshot({ path: join(output, name, `${flow}.png`) });
+      const mode = ["normal", "paused", "moving", "resizing"][results.length]!;
+      const cdp = await page.context().newCDPSession(page);
+      for (const flow of flows) {
+        const target = page.locator(`[data-flow="${flow}"]`);
+        const cutting = flow === flows[1];
+        if (cutting)
+          await target.evaluate((el, mode) => {
+            const state = {
+              frames: 0,
+              changes: 0,
+              animations: document.getAnimations().length,
+            };
+            (window as Window & { state?: unknown }).state = state;
+            let last = "";
+            const frame = () => {
+              state.frames++;
+              const box = el.getBoundingClientRect();
+              const current = JSON.stringify([
+                box.x,
+                box.y,
+                box.width,
+                box.height,
+                document.documentElement.scrollHeight,
+              ]);
+              if (last && current !== last) state.changes++;
+              last = current;
+              if (mode === "resizing")
+                (el as HTMLElement).style.paddingTop =
+                  state.frames % 2 ? "3px" : "0px";
+              requestAnimationFrame(frame);
+            };
+            requestAnimationFrame(frame);
+            if (mode === "moving")
+              el.animate(
+                [
+                  { transform: "translateX(0)" },
+                  { transform: "translateX(50px)" },
+                ],
+                { duration: 500, iterations: Infinity },
+              );
+          }, mode);
+        if (cutting && mode === "paused")
+          await cdp.send("Emulation.setVirtualTimePolicy", { policy: "pause" });
+        console.log("FLOW", name, flow, mode);
+        let failure = "";
+        try {
+          await target.screenshot({ path: join(output, name, `${flow}.png`) });
+        } catch (error) {
+          failure = String(error);
+          console.log("FAILURE", name, flow, mode, failure.slice(0, 650));
+        }
+        if (cutting)
+          console.log(
+            "STATS",
+            name,
+            mode,
+            JSON.stringify(
+              await page.evaluate(
+                () => (window as Window & { state?: unknown }).state,
+              ),
+            ),
+          );
+        if (failure) failures.push(mode);
+        if (cutting && mode !== "normal") break;
+      }
       assert.deepEqual(errors, [], `${name}: page errors`);
       results.push({
         ...size,
@@ -184,3 +246,5 @@ await writeFile(
   ) + "\n",
 );
 console.log(`Checked ${total} integration screens. Evidence: ${output}`);
+
+assert.deepEqual(failures, []);
