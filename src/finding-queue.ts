@@ -1,4 +1,11 @@
-import { identityKind, isPersonOwner, memberId } from "./identity.ts";
+import { isPersonRemoved } from "./account-status.ts";
+import {
+  identityKind,
+  inviteesNeedAccount,
+  isPersonOwner,
+  memberId,
+  personOwner,
+} from "./identity.ts";
 import {
   currentWorkspaceRequest,
   requireWorkspaceGrant,
@@ -14,6 +21,22 @@ import { presentFinding } from "./finding-reading.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
+import {
+  cancelInvitationsTo,
+  personAddresses,
+  verifiedAddress,
+} from "./administrator-access.ts";
+import {
+  cancelInvitationsFrom,
+  FINDING_INVITER_ACTIVE,
+  FINDING_QUEUE_ACTIVE,
+  INVITATION_ENDED,
+  inviterAccountActive,
+} from "./invitation-access.ts";
+import {
+  removeAllRecipients,
+  removeRecipientAddresses,
+} from "./alert-recipients.ts";
 import type { Finding } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
@@ -143,7 +166,8 @@ export async function listFindingQueue(
     AND ($${index + 1}::date IS NULL OR (data->>'createdAt')::timestamptz < (($${index + 1}::date + 1)::timestamp AT TIME ZONE $${index + 2}::text))`;
   const created = "data->>'createdAt'";
   const order = {
-    default: `CASE WHEN $12::boolean THEN ${created} ELSE NULL END DESC, CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, coalesce(data->>'updatedAt',${created}) DESC,id DESC`,
+    // Someone who typed a whole code wants that finding, not NOR-12 for NOR-1.
+    default: `CASE WHEN lower(data->>'code')=lower($3) THEN 0 ELSE 1 END, CASE WHEN $12::boolean THEN ${created} ELSE NULL END DESC, CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, coalesce(data->>'updatedAt',${created}) DESC,id DESC`,
     newest: `${created} DESC,id DESC`,
     oldest: `${created} ASC,id ASC`,
     severity: `CASE data->>'severity' WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,${created} DESC,id DESC`,
@@ -157,18 +181,24 @@ export async function listFindingQueue(
     `AND ($${index}::text IS NULL OR EXISTS (
       SELECT 1 FROM jsonb_array_elements_text(coalesce(data->'tags','[]'::jsonb)) t
       WHERE lower(t)=lower($${index}::text)))`;
+  // The words a finding shows: its title, page, what happened, code and tags.
+  const matchesText = `strpos(lower(concat_ws(' ',data->>'title',data->>'surface',data->>'actual',data->>'code',
+      (SELECT string_agg(t,' ') FROM jsonb_array_elements_text(coalesce(data->'tags','[]'::jsonb)) t))), lower($3)) > 0`;
   const siteFilter = (index: number) =>
     `AND ($${index}::text[] IS NULL OR data->>'projectId' IN (
       SELECT id::text FROM lux_records WHERE owner=$1 AND kind='project'
         AND data->>'origin'=ANY($${index}::text[])
     ))`;
   const [countResult, result, projects, tags] = await Promise.all([
+    // Check the selection against the entire filtered list before pagination.
     store.query(
-      `SELECT count(*)::int AS total FROM lux_records
+      `SELECT count(*)::int AS total
+         ${query.selectedIds?.length ? ", array_agg(id) FILTER (WHERE id = ANY($21::uuid[])) AS selected" : ""}
+       FROM lux_records
        WHERE owner=$1 AND kind='finding'
          AND coalesce(data->>'status','') <> 'duplicate'
          AND ($2='' OR data->>'projectId'=$2)
-         AND ($3='' OR strpos(lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')), lower($3)) > 0)
+         AND ($3='' OR ${matchesText})
          AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
          AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
          AND ($6::text IS NULL OR data->>'severity'=$6)
@@ -197,6 +227,7 @@ export async function listFindingQueue(
         query.timeZone,
         query.tag || null,
         query.assignedToMe,
+        ...(query.selectedIds?.length ? [query.selectedIds] : []),
       ],
     ),
     store.query(
@@ -204,7 +235,7 @@ export async function listFindingQueue(
      WHERE owner=$1 AND kind='finding'
        AND coalesce(data->>'status','') <> 'duplicate'
        AND ($2='' OR data->>'projectId'=$2)
-       AND ($3::text IS NULL OR strpos(lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')), lower($3)) > 0)
+       AND ($3::text IS NULL OR ${matchesText})
        AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
        AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
        AND ($6::text IS NULL OR data->>'severity'=$6)
@@ -340,11 +371,52 @@ export async function listFindingQueue(
     page: query.page,
     pageSize: query.pageSize,
     total: Number(countResult.rows[0]?.total || 0),
+    ...(query.selectedIds?.length
+      ? { matchingSelectedIds: countResult.rows[0]?.selected ?? [] }
+      : {}),
     workflow: states,
     projects: projects.map(({ id, name, origin }) => ({ id, name, origin })),
     tags,
   };
 }
+
+// Call this after lockWorkspace. Company workspaces check their members in the
+// transaction.
+async function requireQueueMember(store: PostgresStore, userId: string) {
+  if (
+    userId === "lux" ||
+    !isPersonOwner(store.owner) ||
+    userId === findingUserId(store.owner)
+  )
+    return;
+  const member = await store.query(
+    "SELECT 1 FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+    [store.owner, userId],
+  );
+  ensure(member.rowCount, "Finding not found.", 404);
+}
+
+// These make a change in the same transaction as the check of who makes it.
+export const asQueueMember = <T>(
+  store: PostgresStore,
+  userId: string,
+  change: () => Promise<T>,
+) =>
+  store.transaction(async () => {
+    await lockWorkspace(store);
+    await requireQueueMember(store, userId);
+    return change();
+  });
+export const asQueueAdmin = <T>(
+  store: PostgresStore,
+  userId: string,
+  change: () => Promise<T>,
+) =>
+  store.transaction(async () => {
+    await lockWorkspace(store);
+    await requireFindingTeamAdmin(store, userId);
+    return change();
+  });
 
 export async function updateFindingQueue(
   store: PostgresStore,
@@ -355,6 +427,7 @@ export async function updateFindingQueue(
   const input = findingQueueUpdateSchema.parse(raw);
   return store.transaction(async () => {
     await lockWorkspace(store);
+    await requireQueueMember(store, actor);
     const rawFinding = await store.get("finding", id);
     const { findings, runs } = await store.findingHistory(
       rawFinding.projectId,
@@ -525,10 +598,17 @@ export async function findingNotifications(
     `SELECT n.id,n.owner AS "workspaceOwner",n.finding_id AS "findingId",n.actor_user_id AS "actorUserId",n.kind,
        n.created_at AS "createdAt",n.read_at AS "readAt",f.data->>'title' AS title
      FROM lux_finding_notifications n JOIN lux_records f ON f.owner=n.owner AND f.kind='finding' AND f.id=n.finding_id
-     WHERE n.recipient_user_id=$2 AND n.created_at<=now() AND coalesce(f.data->>'snoozedUntil','')<=$3 AND n.owner IN (
+     WHERE n.recipient_user_id=$2
+       AND NOT EXISTS(SELECT 1 FROM lux_openai_keys WHERE owner=$4 AND deleted_at IS NOT NULL)
+       AND n.created_at<=now() AND coalesce(f.data->>'snoozedUntil','')<=$3 AND n.owner IN (
        SELECT $1::text UNION SELECT owner FROM lux_finding_team_members WHERE user_id=$2
      ) ORDER BY n.created_at DESC LIMIT 100`,
-    [store.owner, userId, new Date().toISOString()],
+    [
+      store.owner,
+      userId,
+      new Date().toISOString(),
+      currentWorkspaceRequest()?.actor ?? store.owner,
+    ],
   );
   return result.rows;
 }
@@ -570,7 +650,7 @@ export async function createFindingTeamInvite(
       [store.owner],
     );
     const pendingCount = await store.query(
-      "SELECT count(*)::int AS count FROM lux_finding_team_invites WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at>now()",
+      `SELECT count(*)::int AS count FROM lux_finding_team_invites i WHERE i.owner=$1 AND i.accepted_at IS NULL AND i.cancelled_at IS NULL AND i.expires_at>now() AND ${FINDING_INVITER_ACTIVE}`,
       [store.owner],
     );
     ensure(
@@ -600,6 +680,7 @@ export async function createFindingTeamInvite(
       role: input.role,
       expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(),
       inviteUrl: `${origin}/finding-invite?token=${encodeURIComponent(token)}`,
+      needsAccount: await inviteesNeedAccount(actor),
     };
   });
 }
@@ -613,12 +694,12 @@ export async function acceptFindingTeamInvite(
   const token = findingTeamInviteAcceptSchema.parse(raw).token;
   const invite = (
     await store.query(
-      `SELECT owner,email,role,accepted_user_id AS "acceptedUserId",accepted_at AS "acceptedAt"
-     FROM lux_finding_team_invites WHERE token_hash=$1 AND cancelled_at IS NULL`,
+      `SELECT owner,email,role,created_by AS "createdBy",accepted_user_id AS "acceptedUserId",accepted_at AS "acceptedAt"
+     FROM lux_finding_team_invites i WHERE token_hash=$1 AND cancelled_at IS NULL AND ${FINDING_QUEUE_ACTIVE}`,
       [digest(token)],
     )
   ).rows[0];
-  ensure(invite, "This invitation is not valid.", 404);
+  ensure(invite, INVITATION_ENDED, 404);
   ensure(
     invite.email === email.trim().toLowerCase(),
     "Sign in with the email address that received this invitation.",
@@ -632,14 +713,16 @@ export async function acceptFindingTeamInvite(
     );
     return { joined: true, workspaceOwner: invite.owner };
   }
+  ensure(await inviterAccountActive(invite.createdBy), INVITATION_ENDED, 404);
   const result = new PostgresStore(invite.owner, store.pool);
   await result.transaction(async () => {
     await lockWorkspace(result);
     const current = (
       await result.query(
-        `SELECT email,role,accepted_user_id AS "acceptedUserId",accepted_at AS "acceptedAt"
-         FROM lux_finding_team_invites WHERE owner=$1 AND token_hash=$2
-         AND cancelled_at IS NULL AND expires_at>now() FOR UPDATE`,
+        `SELECT i.email,i.role,i.accepted_user_id AS "acceptedUserId",i.accepted_at AS "acceptedAt",
+           ${FINDING_INVITER_ACTIVE} AS "inviterActive"
+         FROM lux_finding_team_invites i WHERE i.owner=$1 AND i.token_hash=$2
+         AND i.cancelled_at IS NULL AND i.expires_at>now() AND ${FINDING_QUEUE_ACTIVE} FOR UPDATE`,
         [invite.owner, digest(token)],
       )
     ).rows[0];
@@ -657,11 +740,15 @@ export async function acceptFindingTeamInvite(
       );
       return;
     }
+    ensure(current.inviterActive, INVITATION_ENDED, 404);
     await result.query(
       `INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,$3,$4)
        ON CONFLICT(owner,user_id) DO UPDATE SET email=EXCLUDED.email,role=EXCLUDED.role`,
       [invite.owner, userId, email.trim().toLowerCase(), current.role],
     );
+    // Joining again with a lower role ends the right to invite.
+    if (current.role !== "admin")
+      await cancelInvitationsFrom(result, personOwner(userId), invite.owner);
     const accepted = await result.query(
       "UPDATE lux_finding_team_invites SET accepted_at=now(),accepted_user_id=$3 WHERE owner=$1 AND token_hash=$2 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at>now() RETURNING id",
       [invite.owner, digest(token), userId],
@@ -750,7 +837,9 @@ export async function storeForFindingMember(
     [z.string().uuid().parse(findingId), userOwner, userId],
   );
   ensure(result.rows[0], "Finding not found.", 404);
-  return new PostgresStore(result.rows[0].owner, store.pool);
+  // A chat request may already hold this workspace's transaction lock.
+  const owner = result.rows[0].owner;
+  return owner === store.owner ? store : new PostgresStore(owner, store.pool);
 }
 
 export async function requireFindingTeamAdmin(
@@ -804,7 +893,7 @@ export async function findingTeam(store: PostgresStore) {
       [store.owner],
     ),
     store.query(
-      'SELECT id,email,role,created_by AS "createdBy",created_at AS "createdAt",expires_at AS "expiresAt" FROM lux_finding_team_invites WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at>now() ORDER BY created_at DESC',
+      `SELECT id,email,role,created_by AS "createdBy",created_at AS "createdAt",expires_at AS "expiresAt" FROM lux_finding_team_invites i WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at>now() AND ${FINDING_INVITER_ACTIVE} ORDER BY created_at DESC`,
       [store.owner],
     ),
   ]);
@@ -833,31 +922,102 @@ export async function removeFindingTeamMember(
     "The workspace owner cannot leave its own queue.",
     409,
   );
+  const addresses = await personAddresses(personOwner(userId));
+  const verified = await verifiedAddress(personOwner(userId));
   await store.transaction(async () => {
     await lockWorkspace(store);
+    if (actor !== userId && actor !== "lux")
+      await requireFindingTeamAdmin(store, actor);
     const result = await store.query(
-      "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2 RETURNING user_id",
+      "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2 RETURNING email",
       [store.owner, userId],
     );
     ensure(result.rowCount, "Team member not found.", 404);
-    await store.query(
-      "DELETE FROM lux_finding_notifications WHERE owner=$1 AND recipient_user_id=$2",
-      [store.owner, userId],
+    // They verified the first address when they joined.
+    await removeRecipientAddresses(
+      store,
+      [result.rows[0].email, verified].filter(Boolean),
     );
-    await store.query(
-      `WITH unassigned AS (
-         UPDATE lux_records
-         SET data=jsonb_strip_nulls(data || '{"assigneeId":null}'::jsonb || jsonb_build_object('updatedAt',$3::text))
-         WHERE owner=$1 AND kind='finding' AND data->>'assigneeId'=$2
-         RETURNING id
-       )
-       INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
-       SELECT $1,gen_random_uuid(),id,$4,'assignee',to_jsonb($2::text),'null'::jsonb,'Team member removed from queue'
-       FROM unassigned`,
-      [store.owner, userId, new Date().toISOString(), actor],
+    await cancelInvitationsFrom(store, personOwner(userId), store.owner);
+    await cancelInvitationsTo(
+      store,
+      personOwner(userId),
+      addresses,
+      store.owner,
     );
+    await clearFormerMember(store, userId, actor);
   });
   return { removed: true };
+}
+
+// Takes back the notifications and assignments a former member still had.
+async function clearFormerMember(
+  store: PostgresStore,
+  userId: string,
+  actor: string,
+) {
+  await store.query(
+    "DELETE FROM lux_finding_notifications WHERE owner=$1 AND recipient_user_id=$2",
+    [store.owner, userId],
+  );
+  await store.query(
+    `WITH unassigned AS (
+       UPDATE lux_records
+       SET data=jsonb_strip_nulls(data || '{"assigneeId":null}'::jsonb || jsonb_build_object('updatedAt',$3::text))
+       WHERE owner=$1 AND kind='finding' AND data->>'assigneeId'=$2
+       RETURNING id
+     )
+     INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
+     SELECT $1,gen_random_uuid(),id,$4,'assignee',to_jsonb($2::text),'null'::jsonb,'Team member removed from queue'
+     FROM unassigned`,
+    [store.owner, userId, new Date().toISOString(), actor],
+  );
+}
+
+// Ends everyone's access to a queue whose owner was removed from a self-hosted
+// server. The findings stay.
+export async function closeFindingQueue(store: PostgresStore, actor: string) {
+  await store.transaction(async () => {
+    await lockWorkspace(store);
+    if (!(await isPersonRemoved(store))) return;
+    const members = await store.query(
+      "DELETE FROM lux_finding_team_members WHERE owner=$1 RETURNING user_id",
+      [store.owner],
+    );
+    await store.query(
+      "UPDATE lux_finding_team_invites SET cancelled_at=now() WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL",
+      [store.owner],
+    );
+    await removeAllRecipients(store);
+    for (const { user_id: userId } of members.rows)
+      await clearFormerMember(store, userId, actor);
+  });
+}
+
+// Takes a person out of every queue they joined.
+export async function leaveFindingQueues(
+  store: PostgresStore,
+  userId: string,
+  actor: string,
+) {
+  const queues = await store.query(
+    "SELECT owner FROM lux_finding_team_members WHERE user_id=$1 ORDER BY owner",
+    [userId],
+  );
+  let failure: Error | undefined;
+  for (const { owner } of queues.rows)
+    try {
+      await removeFindingTeamMember(
+        new PostgresStore(owner, store.pool),
+        userId,
+        actor,
+      );
+    } catch (error) {
+      // Someone else removed them first.
+      if (!notFound(error)) failure ??= error as Error;
+    }
+  // The other queues are finished before a failure is reported.
+  if (failure) throw failure;
 }
 
 export async function cancelFindingTeamInvite(

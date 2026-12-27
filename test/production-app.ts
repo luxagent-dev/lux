@@ -3,7 +3,10 @@ import { freePort } from "../scripts/local.ts";
 
 // Starts the app built in a checkout without a database. The homepage and demo
 // need none.
-export async function startProductionApp(directory = ".") {
+export async function startProductionApp(
+  directory = ".",
+  settings: Record<string, string> = {},
+) {
   const port = await freePort();
   const origin = `http://localhost:${port}`;
   const child = spawn(
@@ -27,6 +30,7 @@ export async function startProductionApp(directory = ".") {
         DATABASE_URL: "postgres://unused@127.0.0.1:1/unused",
         LUX_CSRF_SECRET: "local-demo-csrf-secret",
         LUX_ENCRYPTION_KEY: Buffer.alloc(32, 8).toString("base64"),
+        ...settings,
       },
       stdio: ["ignore", "ignore", "inherit"],
     },

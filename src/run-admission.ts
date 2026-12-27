@@ -1,3 +1,4 @@
+import { isAccountDeleted, isPersonRemoved } from "./account-status.ts";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import * as z from "zod";
@@ -43,6 +44,7 @@ type StartRequest = Pick<
 const authorityInput = z
   .object({
     actor: z.string().min(1).max(200),
+    chatConnectionId: z.uuid().optional(),
     delegatedScopes: z.array(z.enum(scopes)).max(scopes.length),
     sessionId: z.string().max(200).optional(),
     serviceAccountId: z.uuid().optional(),
@@ -115,6 +117,7 @@ async function authority(store: PostgresStore, agent: Agent) {
   if (current)
     return authorityInput.parse({
       actor: current.actor,
+      chatConnectionId: current.chatConnectionId,
       delegatedScopes: current.delegatedScopes,
       sessionId: current.sessionId,
       serviceAccountId: current.serviceAccountId,
@@ -135,7 +138,38 @@ async function withAuthority<T>(
   work: () => Promise<T>,
 ) {
   const saved = authorityInput.parse(row.authority);
+  // The account may have changed since the start was requested.
+  ensure(
+    !(await isPersonRemoved(store, saved.actor)),
+    "The person who asked for it no longer has access.",
+    403,
+  );
   let delegated = [...saved.delegatedScopes];
+  const { source } = requestInput.parse(row.request);
+  if (
+    store.owner.startsWith("workspace:") &&
+    (source === "slack" || source === "discord")
+  ) {
+    const linked =
+      saved.chatConnectionId &&
+      !saved.serviceAccountId &&
+      (await store.query(
+        "SELECT 1 FROM lux_webhooks WHERE owner=$1 AND id=$2 AND kind=$3 AND oauth_managed=true AND connected_actor=$4 AND (kind<>'slack' OR slack_mentions_enabled=true)",
+        [store.owner, saved.chatConnectionId, source, saved.actor],
+      ));
+    ensure(
+      linked && linked.rowCount,
+      "The chat connection that requested this start is unavailable. Request a new start.",
+      403,
+    );
+    ensure(
+      !(await isAccountDeleted(store, saved.actor)),
+      "Account is deleted.",
+      403,
+    );
+    const automation = await workspaceAutomationAccess(store);
+    delegated = delegated.filter((scope) => automation?.scopes.includes(scope));
+  }
   if (saved.accessId && saved.accessKind) {
     const tokenOwner = saved.serviceAccountId ? store.owner : saved.actor;
     const table =

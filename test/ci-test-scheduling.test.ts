@@ -1,6 +1,7 @@
 // Failures: seeded ordering leaves the longest file last, reordering drops a
 // file, or the recorded order disagrees with the real child execution. Unit
 // files take turns without a database, or run together when they share one.
+// The machine with a Firefox test does not get Firefox, or the others do.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -105,6 +106,40 @@ test("browser scheduling starts the measured longest file first", async () => {
       );
       assert.deepEqual(receipt.tasks, ["test/a-order-browser.ts"]);
     }
+    // Only the machine that runs the Firefox test installs Firefox.
+    await writeFile(
+      join(directory, tied[0]!),
+      'import {\n  chromium,\n  firefox,\n} from "playwright";\nvoid [chromium, firefox];\n',
+    );
+    const bin = join(directory, "bin");
+    await mkdir(bin);
+    await writeFile(
+      join(bin, "bash"),
+      `#!/bin/sh\necho "$2" >> "${directory}/installed-$LUX_TEST_SHARD"\n`,
+      { mode: 0o755 },
+    );
+    for (const shard of ["1", "2"])
+      execFileSync(
+        process.execPath,
+        [resolve("scripts/test-suite.mjs"), "browser", ...tied],
+        {
+          cwd: directory,
+          env: {
+            ...env,
+            PATH: `${bin}:${process.env.PATH}`,
+            LUX_TEST_SHARD: shard,
+            LUX_TEST_SHARDS: "2",
+          },
+          stdio: "pipe",
+        },
+      );
+    assert.equal(
+      await readFile(join(directory, "installed-2"), "utf8"),
+      "firefox\n",
+    );
+    await assert.rejects(readFile(join(directory, "installed-1")), {
+      code: "ENOENT",
+    });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

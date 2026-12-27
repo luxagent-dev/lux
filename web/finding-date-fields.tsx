@@ -1,5 +1,5 @@
-import { Select } from "@cloudflare/kumo/components/select";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Select } from "./arc/select.tsx";
+import { Input } from "./arc/field.tsx";
 import { datePeriodLabels, type FindingDates } from "../src/finding-dates.ts";
 
 export function FindingDateFields({
@@ -14,6 +14,7 @@ export function FindingDateFields({
       <legend>Created</legend>
       <Select
         aria-label="Created date"
+        className={value.createdPeriod === "all" ? "arc-select-any" : undefined}
         value={value.createdPeriod}
         items={datePeriodLabels}
         onValueChange={(period) =>

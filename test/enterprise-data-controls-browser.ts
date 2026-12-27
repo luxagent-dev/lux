@@ -40,7 +40,23 @@ try {
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"] as const) {
       const { page, context } = await app.page(user, owner, width, theme);
+      await page.route(
+        "**/api/workspace/data",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Temporarily unavailable." },
+          }),
+        { times: 1 },
+      );
       await app.openSettings(page, width, "Data and retention");
+      await page.getByText("Temporarily unavailable.").waitFor();
+      assert.equal(await page.getByText("Loading data controls…").count(), 0);
+      assert.equal(await page.getByText("No deletion requests.").count(), 0);
+      await page.getByRole("button", { name: "Try again" }).click();
+      await page
+        .getByText("Temporarily unavailable.")
+        .waitFor({ state: "detached" });
       await page
         .getByRole("button", { name: "Save data controls", exact: true })
         .waitFor();

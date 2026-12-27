@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { ensure } from "./domain.ts";
+import { tokenOrigin } from "./administrator-access.ts";
+import { cancelInvitationsFrom } from "./invitation-access.ts";
 import type { Agent } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { CustomerAccess } from "./customer-access.ts";
@@ -94,12 +96,16 @@ export async function serviceAccountAPI(
   }
   if (!match[2] && method === "PATCH") {
     const input = serviceAccountInput.parse(await jsonBody(request));
-    const updated = await store.query(
-      "UPDATE lux_workspace_service_accounts SET name=$3,role=$4 WHERE owner=$1 AND id=$2 AND revoked_at IS NULL RETURNING id,name,role",
-      [store.owner, id, input.name, input.role],
-    );
-    ensure(updated.rowCount, "Service account not found.", 404);
-    return send(updated.rows[0]);
+    return store.transaction(async () => {
+      const updated = await store.query(
+        "UPDATE lux_workspace_service_accounts SET name=$3,role=$4 WHERE owner=$1 AND id=$2 AND revoked_at IS NULL RETURNING id,name,role",
+        [store.owner, id, input.name, input.role],
+      );
+      ensure(updated.rowCount, "Service account not found.", 404);
+      if (input.role !== "admin")
+        await cancelInvitationsFrom(store, `service:${id}`, store.owner);
+      return send(updated.rows[0]);
+    });
   }
   if (!match[2] && method === "DELETE")
     return store.transaction(async () => {
@@ -112,6 +118,7 @@ export async function serviceAccountAPI(
         "UPDATE lux_customer_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1 AND service_account_id=$2",
         [store.owner, id],
       );
+      await cancelInvitationsFrom(store, `service:${id}`, store.owner);
       return send({ revoked: true });
     });
   if (match[2] && method === "POST") {
@@ -129,7 +136,7 @@ export async function serviceAccountAPI(
     return store.transaction(async () => {
       const prior = (
         await store.query(
-          "SELECT id,issuance_fingerprint FROM lux_customer_tokens WHERE owner=$1 AND issuance_key=$2",
+          "SELECT id,issuance_fingerprint FROM lux_customer_tokens WHERE owner=$1 AND (issuance_key=$2 OR starts_with(issuance_key,$2||':'))",
           [store.owner, issuanceKey],
         )
       ).rows[0];
@@ -181,6 +188,9 @@ export async function serviceAccountAPI(
         "Revoke a token before creating another.",
         409,
       );
+      const origin = context.serviceTokenId
+        ? await tokenOrigin(store, context.serviceTokenId)
+        : undefined;
       const token = `lux_${randomBytes(32).toString("base64url")}`,
         tokenId = randomUUID();
       const expiresAt = new Date(
@@ -196,7 +206,7 @@ export async function serviceAccountAPI(
           [...new Set(input.scopes)],
           expiresAt,
           id,
-          issuanceKey,
+          origin ? `${issuanceKey}:${origin}` : issuanceKey,
           fingerprint,
         ],
       );

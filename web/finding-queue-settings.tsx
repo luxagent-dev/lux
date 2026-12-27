@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Input } from "./arc/field.tsx";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Select } from "./arc/select.tsx";
 import { DialogFrame } from "./ui.tsx";
+import { accountNeeded } from "./workspace-members.tsx";
 import type { FindingWorkspace, RequestFn } from "./model.ts";
 
 type State = {
@@ -27,11 +28,14 @@ type Team = {
 export function FindingQueueSettingsDialog({
   workspace,
   request,
+  readOnly,
   close,
   saved,
 }: {
   workspace: FindingWorkspace;
   request: RequestFn;
+  /** The person's role may read findings but not change them or their team. */
+  readOnly: boolean;
   close: () => void;
   saved: () => void;
 }) {
@@ -40,12 +44,17 @@ export function FindingQueueSettingsDialog({
   const [states, setStates] = useState<State[]>([]);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
-  const [inviteUrl, setInviteUrl] = useState("");
+  const [invitation, setInvitation] = useState<{
+    id: string;
+    inviteUrl: string;
+    needsAccount: boolean;
+  }>();
   const [newState, setNewState] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const owner = workspace.owner;
-  const isAdmin = workspace.role === "admin" || workspace.role === "owner";
+  const isAdmin =
+    !readOnly && (workspace.role === "admin" || workspace.role === "owner");
   const query = `?workspaceOwner=${encodeURIComponent(owner)}`;
   const refresh = async () => {
     const [nextTeam, nextWorkflow] = await Promise.all([
@@ -84,12 +93,12 @@ export function FindingQueueSettingsDialog({
   const invite = async (event: FormEvent) => {
     event.preventDefault();
     await perform(async () => {
-      const result = await request<{ inviteUrl: string }>(
+      const result = await request<NonNullable<typeof invitation>>(
         `/api/findings/team/invites${query}`,
         "POST",
         { email, role },
       );
-      setInviteUrl(result.inviteUrl);
+      setInvitation(result);
       setEmail("");
     });
   };
@@ -122,7 +131,11 @@ export function FindingQueueSettingsDialog({
       <DialogFrame
         id="finding-queue-settings"
         title={workspace.current ? "Finding queue settings" : workspace.name}
-        description="Manage team access and queue states. Queue changes keep a history."
+        description={
+          isAdmin
+            ? "Manage team access and queue states. Queue changes keep a history."
+            : "Who can open this queue, and the states a finding can have."
+        }
         onClose={close}
         wide
         footer={
@@ -161,7 +174,7 @@ export function FindingQueueSettingsDialog({
                 <span className="sub">{member.role}</span>
                 {isAdmin && member.role !== "owner" ? (
                   <Button
-                    variant="secondary-destructive"
+                    variant="danger"
                     disabled={busy}
                     onClick={() =>
                       void perform(() =>
@@ -186,15 +199,19 @@ export function FindingQueueSettingsDialog({
                 </span>
                 {isAdmin ? (
                   <Button
-                    variant="secondary-destructive"
+                    variant="danger"
                     disabled={busy}
+                    aria-label={`Cancel invitation for ${invite.email}`}
                     onClick={() =>
-                      void perform(() =>
-                        request(
+                      void perform(async () => {
+                        await request(
                           `/api/findings/team/invites/${invite.id}${query}`,
                           "DELETE",
-                        ),
-                      )
+                        );
+                        setInvitation((current) =>
+                          current?.id === invite.id ? undefined : current,
+                        );
+                      })
                     }
                   >
                     Cancel invitation
@@ -221,16 +238,20 @@ export function FindingQueueSettingsDialog({
                   items={{ member: "Member", admin: "Admin" }}
                   onValueChange={(value) => setRole(String(value))}
                 />
-                <Button type="submit" disabled={busy || !email}>
+                <Button
+                  variant="primary"
+                  type="submit"
+                  disabled={busy || !email}
+                >
                   Create invitation
                 </Button>
               </form>
             ) : (
               <p>An admin manages team access and queue states.</p>
             )}
-            {!workspace.current ? (
+            {!workspace.current && !readOnly ? (
               <Button
-                variant="secondary-destructive"
+                variant="danger"
                 disabled={busy}
                 onClick={() =>
                   void perform(() =>
@@ -241,18 +262,26 @@ export function FindingQueueSettingsDialog({
                 Leave this queue
               </Button>
             ) : null}
-            {inviteUrl ? (
+            {invitation ? (
               <div className="queue-invite-link">
-                <Input label="Invitation link" value={inviteUrl} readOnly />
+                <Input
+                  label="Invitation link"
+                  value={invitation.inviteUrl}
+                  readOnly
+                />
                 <Button
                   variant="secondary"
-                  onClick={() => void navigator.clipboard.writeText(inviteUrl)}
+                  disabled={busy}
+                  onClick={() =>
+                    void navigator.clipboard.writeText(invitation.inviteUrl)
+                  }
                 >
                   Copy link
                 </Button>
                 <p>
                   The recipient must sign in with the invited email. This link
                   expires after seven days.
+                  {invitation.needsAccount ? ` ${accountNeeded}` : null}
                 </p>
               </div>
             ) : null}
@@ -297,7 +326,7 @@ export function FindingQueueSettingsDialog({
                 />
                 {isAdmin ? (
                   <Button
-                    variant="secondary-destructive"
+                    variant="danger"
                     disabled={busy || states.length <= 2}
                     onClick={() =>
                       setStates(
@@ -330,6 +359,7 @@ export function FindingQueueSettingsDialog({
             ) : null}
             {isAdmin ? (
               <Button
+                variant="primary"
                 className="queue-save-workflow"
                 disabled={busy}
                 onClick={saveWorkflow}

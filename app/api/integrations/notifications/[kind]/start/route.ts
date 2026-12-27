@@ -31,7 +31,13 @@ async function execute(
       undefined,
       async (context) => context.owner,
     );
-    const { url, cookie } = chatAuthorization(workspace, kind, choice, agentId);
+    const { url, cookie } = chatAuthorization(
+      workspace,
+      kind,
+      choice,
+      agentId,
+      identity.owner,
+    );
     const response = NextResponse.redirect(url);
     response.cookies.set(`lux_chat_${kind}_oauth`, cookie, {
       httpOnly: true,

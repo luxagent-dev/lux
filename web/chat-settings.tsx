@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -17,7 +18,7 @@ import { LinearConnection } from "./linear.tsx";
 import { JiraConnection } from "./jira.tsx";
 import { GitHubDeployments } from "./github-deployments.tsx";
 import type { Agent, Project } from "../src/domain.ts";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, focusAfterKey } from "./ui.tsx";
 import {
   LinkIcon,
   MailIcon,
@@ -84,7 +85,7 @@ function chatSummary(
   const detail = status.channelName
     ? `${status.channelName} in ${status.workspaceName}`
     : (status.target ?? "Connected");
-  return status.lastError || status.needsReconnect
+  return status.lastError || status.needsReconnect || status.commandsStopped
     ? { state: "attention", detail }
     : { state: "connected", detail };
 }
@@ -190,16 +191,30 @@ function ChatDestination({
       {status?.lastDeliveryStatus ? (
         <p className="hint">Last delivery: {status.lastDeliveryStatus}.</p>
       ) : null}
-      {status?.needsReconnect ? (
+      {status?.commandsStopped ? (
         <p className="hint">
-          {status.oauthManaged ? "Reconnect" : "Connect"} Slack to enable run
+          {
+            {
+              unknown: `Reconnect ${name} to use Lux commands in this channel.`,
+              left: `The person who connected this channel left this workspace. Reconnect ${name} to use Lux commands here.`,
+              billing: `The person who connected this channel has the Billing role, which can't use Lux commands. Reconnect ${name} to use them here.`,
+              sso: "Lux commands don't work in this channel because this workspace requires single sign-on.",
+            }[status.commandsStopped]
+          }
+        </p>
+      ) : status?.needsReconnect ? (
+        <p className="hint">
+          {status.oauthManaged ? "Reconnect" : "Connect"} {name} to enable run
           threads and mentions.
         </p>
       ) : null}
       {status?.lastError ? (
         <p className="form-error">{status.lastError}</p>
       ) : null}
-      {kind === "slack" && status?.configured && !status.needsReconnect ? (
+      {kind === "slack" &&
+      status?.configured &&
+      !status.needsReconnect &&
+      !status.commandsStopped ? (
         <p>Mention Lux in this channel to run a saved agent.</p>
       ) : null}
       {loaded ? notificationChoice : null}
@@ -217,8 +232,8 @@ function ChatDestination({
           <Button disabled={busy || !loaded} onClick={connect}>
             {status.needsReconnect
               ? status.oauthManaged
-                ? "Reconnect Slack"
-                : "Connect Slack"
+                ? `Reconnect ${name}`
+                : `Connect ${name}`
               : "Choose another channel"}
           </Button>
           {choice === "other" ? (
@@ -315,6 +330,7 @@ function EmailRecipients({
   notify: (message: string) => void;
 }) {
   const [address, setAddress] = useState("");
+  const addressField = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const act = async (action: () => Promise<void>) => {
@@ -374,15 +390,17 @@ function EmailRecipients({
                     variant="ghost"
                     disabled={busy}
                     aria-label={`Remove ${recipient.email}`}
-                    onClick={() =>
+                    onClick={() => {
+                      // Enter would send an invitation from a filled field.
+                      if (!address) focusAfterKey(addressField.current);
                       void act(async () => {
                         await request(
                           `/api/account/webhook/recipients/${recipient.id}`,
                           "DELETE",
                         );
                         notify(`${recipient.email} removed.`);
-                      })
-                    }
+                      });
+                    }}
                   >
                     Remove
                   </Button>
@@ -404,6 +422,7 @@ function EmailRecipients({
         }}
       >
         <Input
+          ref={addressField}
           label="Email address"
           description="They get bugs after they accept by email."
           type="email"

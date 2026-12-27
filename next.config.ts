@@ -34,9 +34,6 @@ const config: NextConfig = {
       "",
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
-  async redirects() {
-    return [{ source: "/home", destination: "/", permanent: true }];
-  },
   async rewrites() {
     return [
       // Crawlers and feed readers ask for this address without reading the page.
@@ -83,6 +80,15 @@ const config: NextConfig = {
         source: "/approve/:id",
         headers: [{ key: "Referrer-Policy", value: "same-origin" }],
       },
+      // Self-hosted account forms post natively until their scripts load, and
+      // Next refuses them without this site's Origin. Their addresses can hold
+      // an invitation or reset token, and still never reach another site.
+      ...["/sign-in", "/sign-up", "/reset-password", "/account/password"].map(
+        (source) => ({
+          source,
+          headers: [{ key: "Referrer-Policy", value: "same-origin" }],
+        }),
+      ),
     ];
   },
 };

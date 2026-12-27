@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import type { ComponentProps, ReactNode } from "react";
 import type { LinkTo } from "./content/types.ts";
 import { Icon } from "./icons.tsx";
+import { holdStill } from "./kept-place.ts";
 import { isSignedIn } from "./signed-in.ts";
 
 export const VIEW_EVENT = "console:view";
@@ -18,7 +19,7 @@ export const takeAskedView = () => {
 };
 
 /** "/signed-out" is what the server calls the homepage. Nobody sees that address. */
-const HOME = ["/", "/signed-out"];
+const HOME = ["/", "/home", "/signed-out"];
 /** Whether this page is the homepage, so a "#section" is on it. */
 export const useAtHome = () => HOME.includes(usePathname());
 
@@ -33,6 +34,16 @@ export const hrefFrom = (atHome: boolean, href: string) =>
 const PUBLIC =
   /^\/(?:docs|pricing|privacy|terms|support|results|bugs|accuracy|guides\/[\w-]+)?(?:#.*)?$/;
 
+let smooth = 0;
+/** Only the way to a section is smooth. Firefox would also smooth its own return to a place. */
+function smoothly() {
+  const root = document.documentElement;
+  root.setAttribute("data-smooth", "");
+  const done = () => root.removeAttribute("data-smooth");
+  clearTimeout(smooth);
+  smooth = window.setTimeout(done, 1600);
+}
+
 /** Every link on a public page. Between public pages only the middle of the page changes. */
 export function PublicLink({ href = "", ...props }: ComponentProps<"a">) {
   return PUBLIC.test(href) ? (
@@ -41,13 +52,20 @@ export function PublicLink({ href = "", ...props }: ComponentProps<"a">) {
       {...props}
       // For someone who is signed in, "/" is the dashboard, which is not in this frame.
       onNavigate={(event) => {
-        if (!/^\/(?:#|$)/.test(href) || !isSignedIn()) return;
+        if (!/^\/(?:#|$)/.test(href) || !isSignedIn()) return holdStill();
         event.preventDefault();
         location.assign(href);
       }}
     />
   ) : (
-    <a href={href} {...props} />
+    <a
+      href={href}
+      {...props}
+      onClick={(event) => {
+        if (href.startsWith("#")) smoothly();
+        props.onClick?.(event);
+      }}
+    />
   );
 }
 

@@ -9,7 +9,20 @@ const forVisitors = ({ href }: { href: string }) =>
   href.startsWith("#") || href === "/" || href === "/sign-in";
 
 /** The words sit over the dark upper part of the photograph, which opens up below them. */
-export function Footer() {
+export function Footer({
+  homepage,
+}: {
+  /** Whether this server has a homepage to link to. */
+  homepage: boolean;
+}) {
+  const columns = footer.columns
+    .map(({ title, links }) => ({
+      title,
+      links: links.filter(
+        ({ href }) => homepage || !(href.startsWith("#") || href === "/"),
+      ),
+    }))
+    .filter(({ links }) => links.length);
   return (
     <footer className="relative isolate overflow-hidden bg-page lg:h-svh lg:min-h-[44rem]">
       <PhotoScene photo={southStack} grain={grain} />
@@ -31,7 +44,7 @@ export function Footer() {
               </p>
             </div>
             <div className="grid grid-cols-2 gap-x-6 gap-y-9 sm:grid-cols-[repeat(3,auto)] lg:gap-x-14 xl:grid-cols-[repeat(5,auto)]">
-              {footer.columns.map(({ title, links }) => (
+              {columns.map(({ title, links }) => (
                 <nav
                   key={title}
                   aria-label={title}

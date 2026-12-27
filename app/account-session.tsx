@@ -7,7 +7,7 @@ import { useClerk, useUser } from "@clerk/nextjs";
 // account through this context, never from a sign-in SDK directly.
 export interface AccountSession {
   email?: string;
-  signOut: () => void;
+  signOut: () => Promise<void>;
 }
 
 const AccountSessionContext = createContext<AccountSession | null>(null);
@@ -21,12 +21,33 @@ export function useAccountSession() {
 // Clerk hooks need ClerkProvider above them.
 export function ClerkAccountSession({ children }: { children: ReactNode }) {
   const { user } = useUser();
-  const { signOut } = useClerk();
+  const clerk = useClerk();
   return (
     <AccountSessionContext.Provider
       value={{
         email: user?.primaryEmailAddress?.emailAddress,
-        signOut: () => void signOut(),
+        signOut: async () => {
+          // Clerk queues an early signOut but resolves it immediately.
+          // Wait for the client so we can observe the actual logout result.
+          if (!clerk.loaded)
+            await new Promise<void>((resolve, reject) => {
+              const ready = (status: string) => {
+                if (status === "loading") return;
+                clerk.off("status", ready);
+                if (status === "error")
+                  reject(new Error("Clerk is unavailable."));
+                else resolve();
+              };
+              clerk.on("status", ready, { notify: true });
+            });
+          // Another tab may have signed out already. Clerk returns without
+          // navigating in that case. Otherwise it owns the redirect.
+          if (!clerk.client?.sessions.length) {
+            window.location.assign("/");
+            return;
+          }
+          await clerk.signOut();
+        },
       }}
     >
       {children}
@@ -42,13 +63,19 @@ export function LocalAccountSession({
   children,
 }: {
   email?: string;
-  signOut: () => Promise<void>;
+  signOut: (workspaceInvite?: string) => Promise<void>;
   children: ReactNode;
 }) {
+  const leave = () => {
+    // On the join page, signing out means switching to the invited account.
+    const invitation =
+      window.location.pathname === "/"
+        ? new URLSearchParams(window.location.search).get("workspaceInvite")
+        : null;
+    return signOut(invitation ?? undefined);
+  };
   return (
-    <AccountSessionContext.Provider
-      value={{ email, signOut: () => void signOut() }}
-    >
+    <AccountSessionContext.Provider value={{ email, signOut: leave }}>
       {children}
     </AccountSessionContext.Provider>
   );

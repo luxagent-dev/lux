@@ -1,3 +1,4 @@
+import { findingHref } from "./finding-address.ts";
 import { useEffect, useState } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
@@ -21,6 +22,7 @@ type Result =
   | { phase: "ready"; detail: Detail };
 
 export function AgentLatestResult({
+  canRun,
   agentId,
   revision,
   request,
@@ -28,6 +30,7 @@ export function AgentLatestResult({
   findings,
   runs,
 }: {
+  canRun: boolean;
   agentId: string;
   revision?: string;
   request: RequestFn;
@@ -76,6 +79,7 @@ export function AgentLatestResult({
       current = false;
     };
   }, [agentId, latestRunId, requestPage, request, attempt]);
+  if (!canRun && result.phase === "empty") return null;
   const detail = result.phase === "ready" ? result.detail : undefined;
   const regression =
     detail &&
@@ -145,7 +149,7 @@ export function AgentLatestResult({
         <article className="agent-bug-card" key={bug.id}>
           <div>
             <p className="agent-result-title">
-              <Link href={`#finding/${bug.id}`}>{bug.title}</Link>
+              <Link href={findingHref(bug.id)}>{bug.title}</Link>
             </p>
             {bug.impact ? (
               <p className="agent-result-impact">{bug.impact}</p>

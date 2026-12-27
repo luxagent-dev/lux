@@ -174,6 +174,10 @@ test(
         !requested.some((id) => ["escape", "big", "old", "other"].includes(id)),
       );
       for (const file of files) {
+        const { id, ...metadata } = file;
+        const detail = await call(`/evidence/${id}`);
+        assert.equal(detail.status, 200);
+        assert.deepEqual((await detail.json()).observation.file, metadata);
         const downloaded = await (
           await call(`/evidence/${file.id}/file`)
         ).json();

@@ -1,3 +1,5 @@
+import { replaceAddress } from "./address.ts";
+import { forgetLists } from "./finding-view-memory.ts";
 import { routeFromHash } from "./model.ts";
 
 // Where the same page lives in another workspace. Records belong to one
@@ -9,7 +11,7 @@ function equivalentHash(hash: string, personal: boolean) {
   if (route.name === "finding") return "#findings";
   if (route.name === "workspace")
     return personal ? "#workspace/general" : `#workspace/${route.section}`;
-  if (route.name === "new-workspace") return "#home";
+  if (route.name === "new-workspace") return "#findings";
   return `#${route.name}`;
 }
 
@@ -20,6 +22,7 @@ export function selectWorkspace(
 ) {
   document.cookie = `lux_workspace=${personal ? "" : owner}; Path=/; SameSite=Lax; ${location.protocol === "https:" ? "Secure; " : ""}${personal ? "Max-Age=0" : "Max-Age=2592000"}`;
 
-  history.replaceState(null, "", `/${hash}`);
+  forgetLists();
+  replaceAddress(`/${hash}`);
   location.reload();
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -8,6 +9,7 @@ import { REPAIR_WORKSPACE_DEFAULTS as DEFAULTS } from "../src/repair-defaults.ts
 import {
   ControlTooltip,
   DialogFrame,
+  focusAfterKey,
   NativeSelect,
   SettingsList,
   SettingsRow,
@@ -91,7 +93,16 @@ function NameList({
                 icon={<CloseIcon />}
                 aria-label={removeLabel}
                 disabled={items.length <= min}
-                onClick={() => onChange(items.filter((_, at) => at !== index))}
+                onClick={(event) => {
+                  const list = event.currentTarget.closest(".settings-list");
+                  // From a full list, the row that adds one comes back first.
+                  flushSync(() =>
+                    onChange(items.filter((_, at) => at !== index)),
+                  );
+                  focusAfterKey(
+                    list?.querySelector<HTMLElement>(".fix-add-row"),
+                  );
+                }}
               />
             </ControlTooltip>
           </div>
@@ -110,12 +121,14 @@ function NameList({
 }
 
 export function FixSettingsDialog({
+  readOnly,
   projectId,
   projectName,
   request,
   onSaved,
   onClose,
 }: {
+  readOnly?: boolean;
   projectId: string;
   projectName?: string;
   request: RequestFn;
@@ -145,6 +158,10 @@ export function FixSettingsDialog({
               : "Could not load fix settings.",
           );
       });
+    if (readOnly)
+      return () => {
+        current = false;
+      };
     request<{ installations: Installation[] }>("/api/deployments/github")
       .then((value) => {
         if (current) setInstallations(value.installations);
@@ -155,12 +172,12 @@ export function FixSettingsDialog({
     return () => {
       current = false;
     };
-  }, [projectId, request]);
+  }, [projectId, request, readOnly]);
 
   useEffect(() => {
     let current = true;
     setRepositories([]);
-    if (!installationId) return;
+    if (readOnly || !installationId) return;
     request<{ repositories: { full_name: string }[] }>(
       "/api/reviews/repositories",
       "POST",
@@ -174,14 +191,14 @@ export function FixSettingsDialog({
     return () => {
       current = false;
     };
-  }, [installationId, request]);
+  }, [installationId, request, readOnly]);
 
   const update = (change: Partial<RepairSettings>) =>
     setSettings((current) => current && { ...current, ...change });
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!settings || saving) return;
+    if (readOnly || !settings || saving) return;
     const names = (items: string[]) =>
       items.map((item) => item.trim()).filter(Boolean);
     setSaving(true);
@@ -225,20 +242,22 @@ export function FixSettingsDialog({
         description={`For every agent in ${projectName || "this project"}.`}
         onClose={onClose}
         footer={
-          <>
-            <Button type="button" variant="secondary" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              form="fix-settings-form"
-              variant="secondary"
-              className="primary-action"
-              disabled={!settings || saving}
-            >
-              {saving ? "Saving…" : "Save"}
-            </Button>
-          </>
+          readOnly ? undefined : (
+            <>
+              <Button type="button" variant="secondary" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                form="fix-settings-form"
+                variant="secondary"
+                className="primary-action"
+                disabled={!settings || saving}
+              >
+                {saving ? "Saving…" : "Save"}
+              </Button>
+            </>
+          )
         }
       >
         {error ? (
@@ -250,6 +269,21 @@ export function FixSettingsDialog({
           error ? null : (
             <p role="status">Loading fix settings…</p>
           )
+        ) : readOnly ? (
+          <SettingsList label="Automatic fixes">
+            <SettingsRow
+              label="Repository"
+              value={settings.repository || "None"}
+            />
+            <SettingsRow
+              label="Time limit"
+              value={settings.maxMinutes + " min"}
+            />
+            <SettingsRow
+              label="Cost limit"
+              value={`$${(settings.maxCostCents / 100).toFixed(2)}`}
+            />
+          </SettingsList>
         ) : (
           <form
             id="fix-settings-form"

@@ -26,11 +26,11 @@ const OWN_DESIGN = /^app\/homepage\//;
 // Illustrations and charts, not icons, may draw their own SVG.
 const ILLUSTRATIONS = new Set([
   "web/admin-overview.tsx",
-  "web/home.tsx",
+  "web/activity.tsx",
   "web/run-log-timeline.tsx",
 ]);
 const ICON_PACKAGES =
-  /from\s+["'](@phosphor-icons\/|@primer\/octicons|lucide|react-icons|@heroicons|nucleo)/;
+  /from\s+["'](@phosphor-icons\/|@primer\/octicons|@hugeicons\/|lucide|react-icons|@heroicons|nucleo)/;
 const COLOR =
   /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|light-dark)\(|(?<![-\w])(?:white|black|Canvas|CanvasText|GrayText)(?![-\w])/i;
 
@@ -41,6 +41,59 @@ function files(directory, pattern) {
   })
     .filter((entry) => entry.isFile() && pattern.test(entry.name))
     .map((entry) => relative(root, join(entry.parentPath, entry.name)));
+}
+
+// The windows of the dashboard, by the id they give DialogFrame.
+const WINDOWS = files("web", /\.tsx$/).flatMap((file) =>
+  [
+    ...readFileSync(join(root, file), "utf8").matchAll(
+      /<(?:DialogFrame|SettingsSurface)\s[^>]*?\bid="([\w-]+)"/g,
+    ),
+  ].map((match) => match[1]),
+);
+// Two windows draw their own heading: search has only its field, and the
+// Settings sheet on phones closes with a word.
+const OWN_HEADING =
+  /^<Dialog className="(?:palette|mobile-settings-dialog)">|^<Dialog\.Close\s+aria-label="Close Settings"/;
+const SIZE =
+  /(?:^|[\s;])(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding(?:-[a-z-]+)?|border-radius)\s*:/;
+
+// Split a selector list at its own commas, not at those inside :is().
+function selectors(list) {
+  let depth = 0;
+  const parts = [""];
+  for (const character of list) {
+    if (character === "(") depth++;
+    if (character === ")") depth--;
+    if (character === "," && !depth) parts.push("");
+    else parts[parts.length - 1] += character;
+  }
+  return parts.map((part) => part.trim());
+}
+
+// A rule for every button of a window once made its close button a 44px
+// square on phones, and 28 by 44px in two others.
+function sizesCloseButton(selector) {
+  if (!/(?:^|[\s>+~])button(?::[\w-]+(?:\([^)]*\))?)*$/.test(selector))
+    return false;
+  if (/:not\([^)]*\.dialog-close/.test(selector)) return false;
+  // It sits in its own wrapper, never right under the heading.
+  if (/>\s*button[^\s>+~]*$/.test(selector)) return false;
+  // The nearest class or id must be the window or its heading. Any other part
+  // of a window, such as its body or a row of tabs, never holds the button.
+  // .control-tooltip is the button's own wrapper.
+  const holder = selector
+    .split(/[\s>+~]+(?![^(]*\))/)
+    .slice(0, -1)
+    .findLast(
+      (part) =>
+        /[.#]|^form\b/.test(part) && !part.startsWith(".control-tooltip"),
+    );
+  return (
+    !!holder &&
+    (/\.(?:lux-dialog|dialog-frame|dialog-heading)\b/.test(holder) ||
+      WINDOWS.some((id) => new RegExp(`#${id}(?![\\w-])`).test(holder)))
+  );
 }
 
 const problems = [];
@@ -124,10 +177,24 @@ function checkCss(file) {
   let first = true;
   for (const rule of code.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
     const selector = rule[1].trim();
+    // A font file names itself here; everything else uses the token.
+    if (selector === "@font-face") {
+      first = false;
+      continue;
+    }
     const tokenRule = module
       ? first
       : file === TOKEN_FILE && selector === ":root";
     first = false;
+    if (SIZE.test(rule[2]))
+      for (const part of selectors(selector))
+        if (sizesCloseButton(part))
+          report(
+            file,
+            source,
+            rule.index + rule[1].indexOf(part),
+            `${part}: add :not(.dialog-close), so the close button of the window keeps its size.`,
+          );
     const bodyStart = rule.index + rule[1].length + 1;
     for (const declaration of rule[2].matchAll(/([\w-]+)\s*:\s*([^;]+)/g)) {
       const property = declaration[1];
@@ -175,6 +242,34 @@ function checkTsx(file) {
         `Add icons to ${ICON_MODULE}; do not draw SVG icons.`,
       );
   if (file === COMPONENT_MODULE) return;
+  for (const match of source.matchAll(
+    /["\s](dialog-heading|dialog-close)["\s]|<\w+\s(?:[^<]*?\s)?role="(dialog)"/g,
+  ))
+    report(
+      file,
+      source,
+      match.index,
+      `${match[1] ?? match[2]}: use DialogFrame from web/ui.tsx, which has the title and the close button.`,
+    );
+  const kumo =
+    /import\s*\{([^}]*)\}\s*from\s+"@cloudflare\/kumo(?:\/components\/dialog)?"/;
+  const renamed = kumo.exec(source)?.[1].match(/\bDialog\s+as\s+\w+/);
+  if (renamed)
+    report(
+      file,
+      source,
+      source.indexOf(renamed[0]),
+      `${renamed[0]}: import Dialog by its own name, so this check can find it.`,
+    );
+  if (kumo.test(source))
+    for (const match of source.matchAll(/<Dialog(?:\.Close)?(?=[\s>])/g))
+      if (!OWN_HEADING.test(source.slice(match.index)))
+        report(
+          file,
+          source,
+          match.index,
+          `${match[0]}: use DialogFrame from web/ui.tsx, which has the title and the close button.`,
+        );
   for (const match of source.matchAll(
     /<(button|input|select|textarea)\b([^>]*)/g,
   )) {

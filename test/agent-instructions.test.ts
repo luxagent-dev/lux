@@ -50,6 +50,13 @@ test("hosted SDK session receives the shared prompt and private login environmen
       return Response.json({ id: "session-test", status: "running" });
     },
   );
+  const support = {
+    name: "support",
+    url: "https://support.example.com/mcp",
+    apiToken: "Support token",
+    tools: ["read", "delete"],
+    readOnlyTools: ["read"],
+  };
   await new AgentsAPI("sk-test-never-real").createVanilla(
     "Test checkout.",
     "run-test",
@@ -59,16 +66,17 @@ test("hosted SDK session receives the shared prompt and private login environmen
     "Focus on checkout.",
     {
       credentials: { APP_TOKEN: "private-app-token" },
-      connectionTokens: { support: "private-mcp-token" },
-      mcps: [
-        {
-          name: "support",
-          url: "https://support.example.com/mcp",
-          apiToken: "Support token",
-          tools: ["read", "delete"],
-          readOnlyTools: ["read"],
-        },
-      ],
+      connectionTokens: new Map([
+        [
+          support,
+          {
+            name: support.apiToken,
+            hosts: ["support.example.com"],
+            value: "private-mcp-token",
+          },
+        ],
+      ]),
+      mcps: [support],
       mcpTools: ["support/read"],
       browser: {
         origin: "https://lux.test",

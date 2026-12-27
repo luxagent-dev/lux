@@ -1,3 +1,4 @@
+import { replaceAddress } from "./address.ts";
 import { useSyncExternalStore } from "react";
 import {
   THEME_CHANGE_EVENT,
@@ -21,6 +22,17 @@ const serverSnapshot = (): ColorScheme => "light";
 export const useColorScheme = () =>
   useSyncExternalStore(subscribe, snapshot, serverSnapshot);
 
+/** The saved choice, or the system's when none was made. */
+export function savedColorScheme(): ColorScheme | "system" {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    /* Without storage the system decides. */
+  }
+  return "system";
+}
+
 export function setColorScheme(mode: ColorScheme | "system") {
   try {
     if (mode === "system") localStorage.removeItem(THEME_STORAGE_KEY);
@@ -39,6 +51,6 @@ export function applyColorScheme(mode: ColorScheme | "system") {
   const url = new URL(location.href);
   if (mode === "system") url.searchParams.delete("mode");
   else url.searchParams.set("mode", mode);
-  history.replaceState(null, "", url);
+  replaceAddress(url);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }

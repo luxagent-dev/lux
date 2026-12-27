@@ -1,3 +1,4 @@
+import { findingHref } from "./finding-address.ts";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import type {
@@ -25,7 +26,7 @@ import {
 } from "./icons.tsx";
 import { dollars, type RequestFn } from "./model.ts";
 import { Waiting } from "./loading.tsx";
-import { Disclosure, EmptyState, SpendMeter } from "./ui.tsx";
+import { ControlTooltip, Disclosure, EmptyState, SpendMeter } from "./ui.tsx";
 
 const UNFINISHED = ["waiting", "running", "reporting"];
 export const unfinished = (check: Pick<PreviewCheckView, "state">) =>
@@ -281,13 +282,15 @@ function CheckHeader({ check }: { check: PreviewCheckDetail }) {
   const name = pullRequest?.title || `Commit ${commit(check.sha)}`;
   return (
     <header className="check-header">
-      <LinkButton
-        variant="ghost"
-        shape="square"
-        icon={<ArrowLeftIcon />}
-        aria-label="Back to pull request tests"
-        href="#checks"
-      />
+      <ControlTooltip label="Back" portal placement="below">
+        <LinkButton
+          variant="ghost"
+          shape="square"
+          icon={<ArrowLeftIcon />}
+          aria-label="Back to pull request tests"
+          href="#checks"
+        />
+      </ControlTooltip>
       <p>
         <strong title={name}>{name}</strong>
         <span>
@@ -375,7 +378,7 @@ function BugReport({
         <LinkButton
           variant="ghost"
           className="check-open"
-          href={`#finding/${bug.id}`}
+          href={findingHref(bug.id)}
         >
           Open finding
         </LinkButton>
