@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Menu } from "./arc/menu.tsx";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Banner } from "@cloudflare/kumo/components/banner";
 
@@ -48,13 +49,32 @@ export function ReadError({
   retry,
   text,
   primary,
+  menu,
 }: {
   message: string;
   pending: boolean;
   retry: () => void;
   text?: string;
   primary?: boolean;
+  menu?: boolean;
 }) {
+  const onClick = () => {
+    if (!pending) retry();
+  };
+  if (menu)
+    return (
+      <>
+        <Menu.Item disabled>{message}</Menu.Item>
+        <Menu.Item
+          closeOnClick={false}
+          aria-disabled={pending}
+          aria-busy={pending}
+          onClick={onClick}
+        >
+          Try again
+        </Menu.Item>
+      </>
+    );
   return (
     <>
       {text !== undefined ? (
@@ -69,9 +89,7 @@ export function ReadError({
         variant={primary ? "primary" : "secondary"}
         aria-disabled={pending}
         aria-busy={pending}
-        onClick={() => {
-          if (!pending) retry();
-        }}
+        onClick={onClick}
       >
         Try again
       </Button>

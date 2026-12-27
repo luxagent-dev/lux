@@ -1,3 +1,4 @@
+import { ReadError } from "./read-error.tsx";
 import {
   useCallback,
   useEffect,
@@ -38,10 +39,12 @@ type Names = {
 export function useFilterNames(request: RequestFn, filters: SearchFilters) {
   const [names, setNames] = useState<Names>();
   const [failed, setFailed] = useState(false);
+  const [pending, setPending] = useState(false);
   const asked = useRef(false);
   const load = useCallback(() => {
     if (asked.current) return;
     asked.current = true;
+    setPending(true);
     void Promise.all([
       request<FindingQueue>("/api/findings/search", "POST", {
         pageSize: 1,
@@ -53,6 +56,7 @@ export function useFilterNames(request: RequestFn, filters: SearchFilters) {
       ),
     ]).then(
       ([queue, team]) => {
+        setPending(false);
         setFailed(false);
         setNames({
           project: Object.fromEntries(
@@ -78,6 +82,7 @@ export function useFilterNames(request: RequestFn, filters: SearchFilters) {
       () => {
         // Opening the menu again asks again.
         asked.current = false;
+        setPending(false);
         setFailed(true);
       },
     );
@@ -87,7 +92,7 @@ export function useFilterNames(request: RequestFn, filters: SearchFilters) {
   useEffect(() => {
     if (unnamed) load();
   }, [unnamed, load]);
-  return { names, failed, load };
+  return { names, failed, pending, load };
 }
 
 export function searchChips(
@@ -173,6 +178,7 @@ export function SearchFilterMenu({
   change,
   names,
   failed,
+  pending,
   load,
   trigger,
 }: {
@@ -180,6 +186,7 @@ export function SearchFilterMenu({
   change: (next: Search) => void;
   names?: Names;
   failed: boolean;
+  pending: boolean;
   load: () => void;
   trigger: RefObject<HTMLButtonElement | null>;
 }) {
@@ -329,7 +336,12 @@ export function SearchFilterMenu({
             </>
           ) : null}
           {failed ? (
-            <Menu.Item disabled>Some filters could not be loaded.</Menu.Item>
+            <ReadError
+              menu
+              message="Some filters could not be loaded."
+              pending={pending}
+              retry={load}
+            />
           ) : null}
         </Menu.Content>
       </Menu>

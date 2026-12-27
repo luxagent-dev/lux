@@ -125,7 +125,12 @@ export function SearchPage({
   const asked = useMemo(() => readSearch(href), [href]);
   const { query, type, filters } = asked;
   const filtered = Object.keys(filters).length > 0;
-  const { names, failed: unnamed, load } = useFilterNames(request, filters);
+  const {
+    names,
+    failed: unnamed,
+    pending: loadingFilters,
+    load,
+  } = useFilterNames(request, filters);
   const delay = useTypingDelay(query, 200);
   const settled = results?.href === href;
   const slow = useSlow(!!query && !settled);
@@ -443,6 +448,7 @@ export function SearchPage({
             change={change}
             names={names}
             failed={unnamed}
+            pending={loadingFilters}
             load={load}
             trigger={filterTrigger}
           />
