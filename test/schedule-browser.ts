@@ -61,6 +61,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
   });
   try {
     let saved: boolean | undefined;
+    let updatedAt: string | null = null;
     app.store.update("agent", id, {
       lastScheduleSkipReason: "Scheduled tests need your own AI key.",
       skippedScheduledRuns: 1,
@@ -80,7 +81,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
                 validated: saved,
                 isDefault: true,
                 name: "Default",
-                updatedAt: null,
+                updatedAt,
               },
             ];
       await route.fulfill({
@@ -184,6 +185,19 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
       member ? 0 : 1,
     );
 
+    updatedAt = new Date(
+      Date.parse(app.store.get("agent", id).updatedAt!) + 1000,
+    ).toISOString();
+    await page.reload();
+    await page.getByRole("heading", { name: "When it runs" }).waitFor();
+    assert.equal(await page.locator(".schedule-key").count(), 0);
+    saved = false;
+    await page.reload();
+    await page
+      .getByText("The last test was skipped. Your AI key was refused.")
+      .waitFor();
+
+    saved = true;
     app.store.update("agent", id, { lastScheduleSkipReason: undefined });
     await page.reload();
     await page.getByRole("heading", { name: "When it runs" }).waitFor();
