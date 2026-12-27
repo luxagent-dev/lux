@@ -6,7 +6,7 @@ import {
   sharedFindingPath,
 } from "../src/page-address.ts";
 import { followPagePaths } from "./page-paths.ts";
-import { dashboardAddress, replaceAddress } from "./address.ts";
+import { dashboardAddress, dashboardHash, replaceAddress } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
 import {
@@ -1081,6 +1081,7 @@ export function Dashboard({
   const [queueJoin, setQueueJoin] = useState<"pending" | "retry">();
   // Search and Reviews replace the address while a join is in progress.
   const retryInvite = useRef("");
+  const inCompany = !!state?.permissions;
   const joinQueue = useCallback(() => {
     const token =
       retryInvite.current ||
@@ -1088,6 +1089,14 @@ export function Dashboard({
     if (!token || !state?.csrf || acceptedInvite.current === token) return;
     acceptedInvite.current = token;
     retryInvite.current = token;
+    const removeInvite = () => {
+      const here = new URL(window.location.href);
+      if (here.searchParams.get("findingInvite") === token) {
+        here.searchParams.delete("findingInvite");
+        replaceAddress(here);
+        window.dispatchEvent(new Event("lux:address"));
+      }
+    };
     setQueueJoin("pending");
     void request<{ joined: boolean; workspaceOwner: string }>(
       "/api/findings/team/invites/accept",
@@ -1099,14 +1108,20 @@ export function Dashboard({
         // The address names the queue, so their own list, which may be on screen
         // by now, gives way to it. Someone who opened another page stays there.
         const waiting = routeFromLocation(window.location).name === "findings";
-        replaceAddress(
-          window.location.pathname +
-            (waiting
-              ? `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}`
-              : window.location.hash),
-        );
-        // Told here and not by the browser, so that only one address is written.
-        if (waiting) window.dispatchEvent(new HashChangeEvent("hashchange"));
+        if (waiting) {
+          const hash = `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}`;
+          // A queue shared with the person opens in their personal workspace.
+          if (inCompany) {
+            try {
+              sessionStorage.setItem("lux-joined-queue", hash);
+            } catch {
+              // The queue still opens if the confirmation cannot be saved.
+            }
+            return selectWorkspace("", true, hash);
+          }
+          replaceAddress(window.location.pathname + hash);
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+        } else removeInvite();
         window.dispatchEvent(new Event("lux:finding-workspace"));
         retryInvite.current = "";
         setQueueJoin(undefined);
@@ -1123,20 +1138,27 @@ export function Dashboard({
         setQueueJoin(undefined);
         // A finished invitation must not be sent again on reload. Keep a
         // page chosen while the request was in flight.
-        const here = new URL(window.location.href);
-        if (here.searchParams.get("findingInvite") === token) {
-          here.searchParams.delete("findingInvite");
-          replaceAddress(here);
-          window.dispatchEvent(new Event("lux:address"));
-        }
+        removeInvite();
         setNotice(
           cause instanceof Error
             ? cause.message
             : "Could not accept invitation.",
         );
       });
-  }, [request, state?.csrf, notify, setNotice]);
+  }, [request, state?.csrf, inCompany, notify, setNotice]);
   useEffect(joinQueue, [joinQueue]);
+  useEffect(() => {
+    if (!state?.csrf) return;
+    try {
+      const joined = sessionStorage.getItem("lux-joined-queue");
+      if (!joined) return;
+      sessionStorage.removeItem("lux-joined-queue");
+      if (joined === dashboardHash() && !inCompany)
+        notify("You joined the finding queue.");
+    } catch {
+      // Session storage is unavailable.
+    }
+  }, [state?.csrf, inCompany, notify]);
 
   useEffect(() => {
     const notification = new URLSearchParams(window.location.search).get(
@@ -5682,7 +5704,8 @@ function FindingView({
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [githubIssueOpen, setGithubIssueOpen] = useState(false);
   const [jiraOpen, setJiraOpen] = useState(false);
-  const [noteOpen, setNoteOpen] = useState(false);
+  const editNote = useRef<HTMLButtonElement>(null);
+  const [noteOpen, setNoteOpen] = useState<"add" | "edit">();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
@@ -5898,7 +5921,8 @@ function FindingView({
                 <ArcButton
                   variant="ghost"
                   size="sm"
-                  onClick={() => setNoteOpen(true)}
+                  ref={editNote}
+                  onClick={() => setNoteOpen("edit")}
                 >
                   Edit note
                 </ArcButton>
@@ -5968,7 +5992,8 @@ function FindingView({
             ["confirmed", "suspected"].includes(finding.status) ? (
               <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
-                  key={`${finding.id}-${fixesRevision}`}
+                  key={finding.id}
+                  revision={fixesRevision}
                   configure={
                     !state.permissions || state.permissions.includes("admin")
                       ? () => openProjectFixSettings(finding.projectId)
@@ -6012,7 +6037,7 @@ function FindingView({
         {noteOpen ? (
           <DeferredContent
             title={finding.note ? "Edit note" : "Add note"}
-            close={() => setNoteOpen(false)}
+            close={() => setNoteOpen(undefined)}
           >
             <FindingNoteDialog
               id={finding.id}
@@ -6020,8 +6045,11 @@ function FindingView({
               request={request}
               saved={changed}
               close={() => {
-                setNoteOpen(false);
-                focusActions();
+                setNoteOpen(undefined);
+                requestAnimationFrame(() => {
+                  const opener = noteOpen === "edit" && editNote.current;
+                  (opener || actionsTrigger.current)?.focus();
+                });
               }}
             />
           </DeferredContent>
@@ -6186,7 +6214,7 @@ function FindingView({
                 {canEdit && !finding.note ? (
                   <Menu.Item
                     icon={<EditIcon />}
-                    onClick={() => setNoteOpen(true)}
+                    onClick={() => setNoteOpen("add")}
                   >
                     Add note
                   </Menu.Item>

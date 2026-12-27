@@ -372,7 +372,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "POST /findings/team": { roles: ["admin", "operator", "viewer"] },
   "POST /findings/workflow": { roles: ["admin", "operator", "viewer"] },
   "POST /findings/team/invites": { roles: ["admin", "operator"] },
-  "POST /findings/team/invites/accept": { roles: ["admin", "operator"] },
+  "POST /findings/team/invites/accept": "person",
   "DELETE /findings/team/invites/{id}": { roles: ["admin", "operator"] },
   "DELETE /findings/team/members/{userId}": { roles: ["admin", "operator"] },
   "POST /findings/team/leave": { roles: ["admin", "operator"] },
