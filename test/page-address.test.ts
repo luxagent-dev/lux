@@ -314,6 +314,10 @@ test(
         logs.path,
         "/northwind/run/1/logs?finding=NOR-1&record=event",
       );
+      const { messageLinks } = await import("../src/message-links.ts");
+      const { PostgresStore } = await import("../src/postgres.ts");
+      const store = new PostgresStore(owner);
+      const sent = await messageLinks(store, "", [agent, run, finding]);
       await f.pool.query(
         "UPDATE lux_workspaces SET name='Meadow' WHERE owner=$1",
         [owner],
@@ -321,6 +325,37 @@ test(
       assert.equal(
         (await openPage(identity(member), path))?.path,
         "/meadow/project/1/my-shop",
+      );
+      const current = await messageLinks(store, "", [agent, run, finding]);
+      for (const [kind, record, key] of [
+        ["agent", agent, "1"],
+        ["run", run, "1"],
+        ["finding", finding, "NOR-1"],
+      ] as const) {
+        const link = sent.url(kind, record);
+        assert.equal(link, `/northwind/${kind}/${key}`);
+        assert.equal(current.url(kind, record), `/meadow/${kind}/${key}`);
+        assert.ok(current.paths(kind, record).includes(link));
+        assert.equal(
+          (await openPage(identity(member), pageAddress(link)!))?.address,
+          "#" + kind + "/" + record,
+        );
+      }
+      await f.pool.query(
+        "DELETE FROM lux_page_numbers WHERE owner=$1 AND kind='run' AND id=$2",
+        [owner, run],
+      );
+      const fallback = await messageLinks(store, "", [run, finding]);
+      assert.equal(fallback.url("run", run), "/#run/" + run);
+      assert.equal(fallback.url("finding", finding), "/meadow/finding/NOR-1");
+      assert.equal(
+        await oldPageWorkspace(
+          identity(member),
+          "run",
+          run,
+          identity(member).owner,
+        ),
+        "meadow",
       );
       assert.match(
         (await openPage(identity(member), pageAddress("/personal/findings")!))!
