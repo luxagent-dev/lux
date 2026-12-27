@@ -3835,13 +3835,6 @@ textarea,
   display: none;
 }
 
-/* Firefox can drop touch events on text inside a display:contents span.
-   Pass taps through the label to the button or link. */
-[data-kumo-component="Button"] .contents,
-[data-kumo-component="LinkButton"] .contents {
-  pointer-events: none;
-}
-
 /* Kumo wraps button children in a display:contents span. Rules below give
    that span a box, which makes it the flex container for the icon and label.
    Keep the button's own spacing and alignment inside it. */
@@ -7127,6 +7120,24 @@ g[data-partial][data-dim] > .overview-bar {
   .settings-switch-track,
   .settings-switch-track::after {
     transition: none;
+  }
+}
+.schedule-key {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.schedule-key > p {
+  margin: 0;
+}
+.schedule-key > button {
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .schedule-key {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 .settings-list-note {
