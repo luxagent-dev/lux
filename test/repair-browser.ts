@@ -1,4 +1,3 @@
-import { saveElementPicture } from "./element-picture.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import assert from "node:assert/strict";
@@ -46,9 +45,18 @@ const finding = app.store.insert("finding", {
   fingerprint: "fixture",
   assertion: { field: "body", operator: "contains", value: "green" },
 });
+let holdRefresh: Promise<void> | undefined;
+const repairs = `/api/projects/${project.id}/repairs`;
+const result = `/api/runs/${source.id}`;
 const original = app.server.listeners("request")[0] as any;
 app.server.removeAllListeners("request");
 app.server.on("request", async (req, res) => {
+  if (
+    holdRefresh &&
+    req.method === "GET" &&
+    (req.url === repairs || req.url === result)
+  )
+    await holdRefresh;
   if (
     req.url === `/api/findings/${finding.id}/repair` &&
     req.method === "POST"
@@ -67,7 +75,7 @@ app.server.on("request", async (req, res) => {
     res.end(JSON.stringify({ id: source.id }));
     return;
   }
-  if (req.url?.startsWith(`/api/projects/${project.id}/repairs`)) {
+  if (req.url?.startsWith(repairs)) {
     if (req.method === "GET") {
       statusReads++;
       if (failStatus) {
@@ -187,7 +195,13 @@ try {
               section.className;
             return [{ name, top, height }];
           });
-          return { scrollX, scrollY, rowTop, sections };
+          return {
+            scrollX,
+            scrollY,
+            height: document.documentElement.scrollHeight,
+            rowTop,
+            sections,
+          };
         });
       const before = await layout();
       const position = await fixes.boundingBox();
@@ -209,15 +223,17 @@ try {
           `${output}/${width}-${theme}-${state}.json`,
           JSON.stringify({ ...report, contrastProof }, null, 2),
         );
-        await page.screenshot({
-          path: `${output}/${width}-${theme}-${state}.png`,
-          fullPage: true,
-        });
-        if (await page.getByRole("dialog").isVisible())
-          await saveElementPicture(
-            page.getByRole("dialog"),
-            `${output}/${width}-${theme}-${state}-dialog.png`,
-          );
+        // Full-page captures can briefly shorten the document in Chrome
+        // and clamp the page scroll behind a fixed dialog.
+        const clip = (await dialog.isVisible())
+          ? await dialog.boundingBox()
+          : null;
+        const path = `${output}/${width}-${theme}-${state}`;
+        await page.screenshot({ path: `${path}.png`, fullPage: !clip });
+        if (clip) {
+          await page.screenshot({ path: `${path}-dialog.png`, clip });
+          assert.deepEqual(await layout(), before, state);
+        }
         assert.deepEqual(
           report.findings.filter((finding) => !measured.has(finding.selector)),
           [],
@@ -290,8 +306,35 @@ try {
           .click();
       await dialog.getByText("5 min", { exact: true }).waitFor();
       await dialog.getByText("$0.50", { exact: true }).waitFor();
-      assert.equal((await save()).status(), 200);
-      await dialog.waitFor({ state: "hidden" });
+      // Hold the first settings read after Save. A tab returning to the
+      // foreground can refresh the latest result at the same time.
+      let release!: () => void;
+      holdRefresh = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const read = (path: string) =>
+        page.waitForRequest(
+          (request) =>
+            request.method() === "GET" &&
+            new URL(request.url()).pathname === path,
+        );
+      const pending = read(repairs);
+      try {
+        assert.equal((await save()).status(), 200);
+        await dialog.waitFor({ state: "hidden" });
+        await pending;
+        assert.deepEqual(await layout(), before);
+        app.store.update("run", source.id, { state: "completed" });
+        const latest = read(result);
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        );
+        await latest;
+        assert.deepEqual(await layout(), before);
+      } finally {
+        release();
+        holdRefresh = undefined;
+      }
       assert.equal(settings.enabled, true);
       assert.equal(settings.repository, "acme/shop");
       assert.equal(settings.installationId, 42);
