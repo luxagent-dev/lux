@@ -169,7 +169,10 @@ try {
         await rows.locator(".verification-settings:enabled").waitFor();
         assert.equal((await label.boundingBox())!.x, left);
         assert.equal(await message.count(), 0);
-        // Both the project settings and the GitHub connection can fail at once.
+        // The row and dialog both read repairs. Fail only the dialog requests.
+        await rows
+          .getByRole("button", { name: /^Automatic fixes\s*Off$/ })
+          .waitFor();
         await page.route(
           "**/api/deployments/github",
           (route) =>
@@ -192,21 +195,25 @@ try {
             { times: 1 },
           );
         }
-        const failed = Promise.all(
-          ["/repairs", "/deployments/github"].map((path) =>
-            page.waitForResponse(
-              (response) =>
-                response.url().endsWith(path) && response.status() === 503,
+        const reads = (status: number) =>
+          Promise.all(
+            ["/repairs", "/deployments/github"].map((path) =>
+              page.waitForResponse(
+                (response) =>
+                  response.url().endsWith(path) && response.status() === status,
+              ),
             ),
-          ),
-        );
+          );
+        const failed = reads(503);
         await fixes.click();
         await failed;
         const dialog = page.getByRole("dialog", { name: "Automatic fixes" });
         const unavailable = dialog.getByText("Temporarily unavailable.");
         await unavailable.waitFor();
         const tryAgain = dialog.getByRole("button", { name: "Try again" });
+        const recovered = reads(200);
         await tryAgain.press("Enter");
+        await recovered;
         await unavailable.waitFor({ state: "detached" });
         await dialog.getByRole("link", { name: "Connect GitHub" }).waitFor();
         await page.keyboard.press("Escape");
