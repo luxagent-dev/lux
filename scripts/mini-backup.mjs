@@ -161,6 +161,11 @@ export function ciCommands(directory, baseSha) {
       ["scripts/ci-feedback.mjs", "--base", baseSha],
     ]);
   }
+  if (workflow.includes("scripts/ci-pages.mjs")) {
+    if (!/^[a-f0-9]{40}$/.test(baseSha || ""))
+      throw new Error("Page checks need the exact merge base.");
+    commands.push(["node", ["scripts/ci-pages.mjs", "--base", baseSha]]);
+  }
   return commands;
 }
 

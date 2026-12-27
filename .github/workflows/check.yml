@@ -99,3 +99,38 @@ jobs:
           name: queue-main-${{ github.sha }}
           path: queue-main-receipt.json
           retention-days: 30
+  pages:
+    if: github.event_name == 'pull_request' && github.base_ref == 'dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - id: pages
+        run: node scripts/ci-pages.mjs --base "$CI_BASE_SHA" --plan
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      - uses: ./.github/actions/browser-tools
+        if: steps.pages.outputs.checks != ''
+        with:
+          mode: browser
+      - if: steps.pages.outputs.checks != ''
+        run: node node_modules/playwright/cli.js install-deps chromium
+      - if: steps.pages.outputs.checks != ''
+        run: bun scripts/build-web.mjs
+      - if: steps.pages.outputs.checks != ''
+        run: bun run --parallel --no-exit-on-error $CHECKS
+        env:
+          CHECKS: ${{ steps.pages.outputs.checks }}
+      - uses: actions/upload-artifact@v4
+        if: failure() && contains(steps.pages.outputs.checks, 'ci:review')
+        with:
+          name: review-report
+          path: artifacts/reviews/lintapple.json
+          retention-days: 3
