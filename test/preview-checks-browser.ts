@@ -181,7 +181,11 @@ try {
       (route) =>
         route.fulfill({
           status: 503,
-          json: { error: "Temporarily unavailable." },
+          json: {
+            error: path.includes("repositories")
+              ? "Repositories unavailable."
+              : "Temporarily unavailable.",
+          },
         }),
       { times: 1 },
     );
@@ -189,9 +193,14 @@ try {
   await page.goto(`${app.origin}/#checks`);
   await page.getByText("Temporarily unavailable.").waitFor();
   const retrySetup = page.getByRole("button", { name: "Try again" });
-  await retrySetup.click();
+  await retrySetup.focus();
+  await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "Test pull requests" }).waitFor();
-  await retrySetup.click();
+  await page.getByText("Repositories unavailable.").waitFor();
+  assert(
+    await retrySetup.evaluate((button) => button === document.activeElement),
+  );
+  await page.keyboard.press("Enter");
   const setup = page.getByRole("switch", { name: REPOSITORY.full_name });
   assert.equal(await setup.getAttribute("aria-checked"), "false");
   await page.screenshot({ path: `${output}/setup-off.png` });

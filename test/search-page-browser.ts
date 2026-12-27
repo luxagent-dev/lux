@@ -401,7 +401,24 @@ try {
       await page.getByRole("button", { name: "Filter", exact: true }).click();
       await page.getByRole("menuitem", { name: /^Project/ }).click();
     };
-    await projects();
+    await page.route(
+      "**/api/findings/team",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Temporarily unavailable." },
+        }),
+      { times: 1 },
+    );
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
+    const failure = page.getByText("Some filters could not be loaded.");
+    await failure.waitFor();
+    await page
+      .getByRole("menuitem", { name: "Try again", exact: true })
+      .press("Enter");
+    await failure.waitFor({ state: "detached" });
+    assert(await page.getByRole("menu").first().isVisible());
+    await page.getByRole("menuitem", { name: /^Project/ }).click();
     const oldName = page.getByRole("menuitemradio", {
       name: personal.project.name,
     });
