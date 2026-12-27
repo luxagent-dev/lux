@@ -208,8 +208,51 @@ try {
       .waitFor();
     assert.equal(new URL(page.url()).hash, "#console");
     const back = product.getByRole("button", { name: "Back", exact: true });
+
+    const cancel = async (target: typeof back, label: string) => {
+      const old = await target.evaluate(async (button) => {
+        const original = button.animate(
+          [{ outlineOffset: "0px" }, { outlineOffset: "2px" }],
+          1000,
+        );
+        const oldWait = Promise.all(
+          button.getAnimations({ subtree: true }).map((move) => move.finished),
+        );
+        original.cancel();
+        try {
+          await oldWait;
+          return "resolved";
+        } catch (e) {
+          return (e as Error).name;
+        }
+      });
+      assert.equal(old, "AbortError");
+      await target.evaluate((button) => {
+        const animations = button.getAnimations.bind(button);
+        const first = button.animate(
+          [{ outlineOffset: "0px" }, { outlineOffset: "2px" }],
+          1000,
+        );
+        button.getAnimations = (options) => {
+          const current = animations(options);
+          Object.defineProperty(button, "getAnimations", { value: animations });
+          queueMicrotask(() => {
+            first.cancel();
+            const replacement = button.animate(
+              [{ outlineOffset: "0px" }, { outlineOffset: "1px" }],
+              700,
+            );
+            replacement.onfinish = () =>
+              button.setAttribute("data-complete", "true");
+          });
+          return current;
+        };
+      });
+      console.log("CANCEL", name, label, old);
+    };
     if (name === "desktop") {
       await back.hover();
+      await cancel(back, "back");
       const tip = await page.waitForFunction(
         (button) => {
           const style = getComputedStyle(button, "::after");
@@ -266,6 +309,36 @@ try {
         selector: '#replay button[aria-current="step"] > span:last-child',
       },
     ]);
+    if (name === "desktop")
+      assert.equal(await back.getAttribute("data-complete"), "true");
+    const oldColor = await page.addStyleTag({
+      content:
+        '#replay button[aria-current="step"] > span:last-child { color: #7f7f7f !important; }',
+    });
+    try {
+      await assert.rejects(
+        reviewUnmeasuredContrast(page, [
+          {
+            rule: "text-contrast",
+            status: "unresolved",
+            selector: '#replay button[aria-current="step"] > span:last-child',
+          },
+        ]),
+        (error) => {
+          const result = JSON.parse((error as Error).message);
+          console.log("OLD_COLOR", name, result.ratio);
+          return (
+            result.ratio > 4.42 &&
+            result.ratio < 4.45 &&
+            result.unobstructed &&
+            result.opaque &&
+            result.normal
+          );
+        },
+      );
+    } finally {
+      await oldColor.evaluate((style) => style.remove());
+    }
     checks.push(`${name}: the console, its menus, and links into it work`);
     assert.deepEqual(errors, []);
     await context.close();
