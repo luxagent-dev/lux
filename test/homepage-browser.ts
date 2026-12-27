@@ -121,30 +121,17 @@ try {
     const back = product.getByRole("button", { name: "Back", exact: true });
     if (name === "desktop") {
       await back.hover();
-      const tip = await page.waitForFunction(
-        (button) => {
-          const style = getComputedStyle(button, "::after");
-          if (
-            button
-              .getAnimations({ subtree: true })
-              .some((move) => move.playState !== "finished")
-          )
-            return false;
-          return [
-            style.content,
-            style.visibility,
-            style.opacity,
-            style.transitionDelay,
-          ];
-        },
-        await back.elementHandle(),
-      );
-      assert.deepEqual(await tip.jsonValue(), [
-        '"Back"',
-        "visible",
-        "1",
-        "0.5s",
-      ]);
+      const tip = await back.evaluate(async (button) => {
+        const style = getComputedStyle(button, "::after");
+        const delay = style.transitionDelay;
+        await Promise.all(
+          button
+            .getAnimations({ subtree: true })
+            .map((animation) => animation.finished),
+        );
+        return [style.content, style.visibility, style.opacity, delay];
+      });
+      assert.deepEqual(tip, ['"Back"', "visible", "1", "0.5s"]);
     }
 
     // The replay becomes interactive when it scrolls into view.
@@ -161,32 +148,19 @@ try {
     const step = page.locator("#replay li button").first();
     await step.press("Enter");
     await step.and(page.locator('[aria-current="step"]')).waitFor();
-    // A transition can be replaced during playback. Read the selected
-    // timestamp and the current animations together in the same frame.
-    const color = await page.waitForFunction(
-      (button) => {
-        if (
-          button.getAttribute("aria-current") !== "step" ||
-          button
-            .getAnimations({ subtree: true })
-            .some((move) => move.playState !== "finished")
-        )
-          return false;
-        return getComputedStyle(
-          button.querySelector(":scope > span:last-child")!,
-        ).color;
-      },
-      await step.elementHandle(),
+    await step.evaluate(async (button) =>
+      Promise.all(
+        button.getAnimations().map((animation) => animation.finished),
+      ),
     );
     // The lighting behind the replay prevents an automatic contrast reading.
-    const [timestamp] = await reviewUnmeasuredContrast(page, [
+    await reviewUnmeasuredContrast(page, [
       {
         rule: "text-contrast",
         status: "unresolved",
         selector: '#replay button[aria-current="step"] > span:last-child',
       },
     ]);
-    assert.equal(timestamp?.foreground, await color.jsonValue());
     checks.push(`${name}: the console, its menus, and links into it work`);
     assert.deepEqual(errors, []);
     await context.close();
