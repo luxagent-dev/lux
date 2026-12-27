@@ -14,7 +14,10 @@ import { build } from "esbuild";
 import { WebSocketServer } from "ws";
 import type { Request } from "playwright";
 import { Store } from "./sqlite-store.ts";
-import { startBrowserProxy } from "../src/browser-network.ts";
+import {
+  browserRoutesRedirects,
+  startBrowserProxy,
+} from "../src/browser-network.ts";
 import { Runner } from "../src/runner.ts";
 import { canAssert, agentSchema, projectSchema } from "../src/domain.ts";
 
@@ -320,6 +323,7 @@ test("a stream or long poll that Lux stops names the address to approve", async 
   const app = createServer((req, res) => {
     if (req.url !== "/") return;
     res.setHeader("content-type", "text/html");
+    res.setHeader("set-cookie", "session=fixture; Path=/");
     res.end(`<!doctype html><p id="stream"></p><p id="reader"></p><p id="poll"></p>
       <script>
         const live = new EventSource("http://203.0.113.5:8080/events");
@@ -332,7 +336,12 @@ test("a stream or long poll that Lux stops names the address to approve", async 
       </script>`);
   });
   // The same host on another port. It accepts requests and never answers.
-  const silent = createServer(() => {});
+  const waiting: { url?: string; cookie?: string; open: boolean }[] = [];
+  const silent = createServer((req, res) => {
+    const request = { url: req.url, cookie: req.headers.cookie, open: true };
+    waiting.push(request);
+    res.on("close", () => (request.open = false));
+  });
   const proxy = createServer();
   const tunnels = new Set<Socket>();
   proxy.on("connect", (req, client: Socket, head: Buffer) => {
@@ -385,8 +394,35 @@ test("a stream or long poll that Lux stops names the address to approve", async 
       });
       return observation;
     };
+    const opened = await browser("navigate", { url: "http://203.0.113.5/" });
+    if (!browserRoutesRedirects()) {
+      // With Playwright as published, Chromium sends reads to the other port
+      // itself and the proxy leaves the cookies out. Lux has no reason to stop
+      // them, so they stay open. It still stops the project's own unlisted path.
+      const { page } = await runner.executor.page(run, "browser");
+      await page.waitForTimeout(3000);
+      assert.deepEqual(
+        waiting.toSorted((a, b) => a.url!.localeCompare(b.url!)),
+        ["/events", "/poll", "/reader"].map((url) => ({
+          url,
+          cookie: undefined,
+          open: true,
+        })),
+      );
+      assert.equal(
+        await page.locator("p").allTextContents().then(String),
+        ",,",
+      );
+      const { stopped } = await browser("inspect", {});
+      assert.equal(stopped!.length, 1);
+      assert.match(
+        stopped![0]!,
+        /add \/private-events to the agent's allowed paths/,
+      );
+      return;
+    }
     const seen = [
-      await browser("navigate", { url: "http://203.0.113.5/" }),
+      opened,
       await browser("wait", { selector: "#stream:text('Stream stopped')" }),
       // The page sees a lost connection, not an answer it could act on.
       await browser("wait", { selector: "#reader:text('Connection failed')" }),
@@ -722,7 +758,7 @@ test("the browser proxy passes the method and URL to the request check", async (
   });
   try {
     const url = "http://127.0.0.1:8080/forms/save?id=2";
-    const status = await new Promise<number | undefined>((resolve, reject) => {
+    const answer = new Promise<number | undefined>((resolve, reject) => {
       const req = httpRequest(
         proxy.server,
         { method: "POST", path: url },
@@ -734,7 +770,7 @@ test("the browser proxy passes the method and URL to the request check", async (
       req.on("error", reject);
       req.end();
     });
-    assert.equal(status, 403);
+    await assert.rejects(answer, { code: "ECONNRESET" });
     assert.deepEqual(checks, [`POST ${url}`]);
   } finally {
     await proxy.close();
@@ -809,15 +845,18 @@ test("the browser proxy records path and method decisions in run activity", asyn
       req.on("error", reject);
       req.end(body);
     });
+  // The page sees a failed request, never an answer the site did not give.
+  const refused = (...args: Parameters<typeof send>) =>
+    assert.rejects(send(...args), { code: "ECONNRESET" });
   assert.equal(await send("GET", "/read"), 204);
   assert.equal(await send("POST", "/save", "saved"), 204);
-  assert.equal(await send("POST", "/read"), 403);
-  assert.equal(await send("GET", "/other?detail=private"), 403);
+  await refused("POST", "/read");
+  await refused("GET", "/other?detail=private");
   const password = randomUUID();
   runner.executor.useRunAccess(project.id, {
     login: { username: "fixture", password },
   });
-  assert.equal(await send("PUT", "/update", password), 403);
+  await refused("PUT", "/update", password);
   assert.deepEqual(received, ["GET /read", "POST /save"]);
   const evidence = store
     .forRun("evidence", run.id)
@@ -851,22 +890,16 @@ test("the browser proxy records path and method decisions in run activity", asyn
     "content-length": "4",
   };
   assert.equal(await send("OPTIONS", "/read", "data", preflight), 204);
-  assert.equal(await send("OPTIONS", "/save", "data", preflight), 403);
-  assert.equal(await send("OPTIONS", "/other", "data", preflight), 403);
-  assert.equal(
-    await send("OPTIONS", "/read", "data", {
-      ...preflight,
-      origin: "http://127.0.0.1:1",
-    }),
-    403,
-  );
-  assert.equal(await send("OPTIONS", "/read"), 403);
-  assert.equal(
-    await send("OPTIONS", "/read", undefined, {
-      "access-control-request-method": "GET",
-    }),
-    403,
-  );
+  await refused("OPTIONS", "/save", "data", preflight);
+  await refused("OPTIONS", "/other", "data", preflight);
+  await refused("OPTIONS", "/read", "data", {
+    ...preflight,
+    origin: "http://127.0.0.1:1",
+  });
+  await refused("OPTIONS", "/read");
+  await refused("OPTIONS", "/read", undefined, {
+    "access-control-request-method": "GET",
+  });
   assert.deepEqual(received.slice(2), ["OPTIONS /read"]);
   assert.equal(await send("POST", "/save", "ready"), 204);
   for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
@@ -887,7 +920,7 @@ test("the browser proxy records path and method decisions in run activity", asyn
     );
   }
   store.update("run", run.id, { state: "cleaning" });
-  assert.equal(await send("POST", "/save", "done"), 403);
+  await refused("POST", "/save", "done");
   assert.deepEqual(
     received.slice(3).filter((entry) => entry.endsWith("/save")),
     ["POST /save"],
