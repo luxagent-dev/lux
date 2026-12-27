@@ -7116,6 +7116,24 @@ g[data-partial][data-dim] > .overview-bar {
     transition: none;
   }
 }
+.schedule-key {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.schedule-key > p {
+  margin: 0;
+}
+.schedule-key > button {
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .schedule-key {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
 .settings-list-note {
   margin: 0;
   color: var(--color-subtle);

@@ -1,4 +1,5 @@
 "use client";
+import { ScheduleKey, type OpenProviderKeys } from "./schedule-key.tsx";
 import { openWorkspace, searchPath, workspaceApi } from "./workspace-api.ts";
 import {
   isSearchPath,
@@ -29,7 +30,11 @@ import { reportBrowserError } from "./browser-diagnostics.ts";
 import { renewSession } from "./session-renewal.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 
-import { scheduleEnabled } from "../src/schedule-limits.ts";
+import {
+  scheduleEnabled,
+  scheduleKeyRequired,
+  scheduleKeyRefused,
+} from "../src/schedule-limits.ts";
 import {
   agentListGroup,
   agentListGroups,
@@ -1418,6 +1423,10 @@ export function Dashboard({
       );
     }
   };
+  const openProviderKeys: OpenProviderKeys = (provider) => {
+    setKeyProvider(provider);
+    setDialog("openai");
+  };
   const openEditor = (next: EditorState) => {
     void openEditorWithSettings(next);
   };
@@ -1498,8 +1507,7 @@ export function Dashboard({
         ? ready.configured && ready.validated
         : provider === "openai" && state.keyPresent);
     if (missingKey && !creditsOffered) {
-      setKeyProvider(provider);
-      setDialog("openai");
+      openProviderKeys(provider);
     } else if (!preflightRef.current) {
       preflightRef.current = agentId;
       setNotice("");
@@ -1770,6 +1778,21 @@ export function Dashboard({
   const currentWorkspace = workspaces?.workspaces.find(
     (workspace) => workspace.owner === workspaces.current,
   );
+  const providerKeyDialog =
+    dialog === "openai" ? (
+      <DeferredContent
+        title="AI provider keys"
+        close={() => setDialog(undefined)}
+      >
+        <OpenAISettingsDialog
+          initialProvider={keyProvider}
+          model={state.model}
+          request={request}
+          close={() => setDialog(undefined)}
+          refresh={refresh}
+        />
+      </DeferredContent>
+    ) : null;
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     route,
     workspaceOwner: workspaces?.current,
@@ -1808,6 +1831,7 @@ export function Dashboard({
     findingRead,
     refreshSlot,
     openEditor,
+    openProviderKeys,
     editorOpen: Boolean(editor),
     start,
     startProgress: preflightAgent
@@ -2260,6 +2284,8 @@ export function Dashboard({
           <EditorDialog
             key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : editor.rerun ? "rerun" : "edit"}`}
             editor={editor}
+            openProviderKeys={openProviderKeys}
+            providerKeyDialog={providerKeyDialog}
             state={state}
             request={request}
             close={() => setEditor(undefined)}
@@ -2362,20 +2388,7 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
-      {dialog === "openai" ? (
-        <DeferredContent
-          title="AI provider keys"
-          close={() => setDialog(undefined)}
-        >
-          <OpenAISettingsDialog
-            initialProvider={keyProvider}
-            model={state.model}
-            request={request}
-            close={() => setDialog(undefined)}
-            refresh={refresh}
-          />
-        </DeferredContent>
-      ) : null}
+      {!editor && providerKeyDialog}
       {dialog === "billing" ? (
         <DeferredContent
           title="Credits"
@@ -3348,6 +3361,7 @@ function WorkspaceView(props: {
   findingChanged?: () => void;
   findingRead?: (id: string) => void;
   refreshSlot?: HTMLElement | null;
+  openProviderKeys: OpenProviderKeys;
   openEditor: (editor: EditorState) => void;
   editorOpen: boolean;
   start: (id: string, review?: boolean) => void;
@@ -4517,6 +4531,7 @@ function allowed(state: State, permission: string) {
 function AgentView({
   id,
   state,
+  openProviderKeys,
   openEditor,
   start,
   request,
@@ -4848,6 +4863,17 @@ function AgentView({
                 />
               ) : null}
             </SettingsList>
+            {scheduleEnabled(agent) &&
+            (agent.lastScheduleSkipReason === scheduleKeyRequired ||
+              agent.lastScheduleSkipReason === scheduleKeyRefused) ? (
+              <ScheduleKey
+                state={state}
+                model={agent.model}
+                selected={agent.providerKeyId}
+                open={openProviderKeys}
+                skipped={agent.lastScheduleSkipReason}
+              />
+            ) : null}
           </section>
           <section aria-labelledby="agent-bug-heading">
             <h2 id="agent-bug-heading">After it finds a bug</h2>
@@ -5004,7 +5030,9 @@ function scheduleText(agent: Agent) {
     agent.maxScheduledCostCents
       ? `$${((agent.scheduledCostCapacityCents ?? 0) / 100).toFixed(2)} of $${(agent.maxScheduledCostCents / 100).toFixed(2)} cost capacity`
       : "",
-    agent.lastScheduleSkipReason
+    agent.lastScheduleSkipReason &&
+    agent.lastScheduleSkipReason !== scheduleKeyRequired &&
+    agent.lastScheduleSkipReason !== scheduleKeyRefused
       ? `last skipped: ${agent.lastScheduleSkipReason}`
       : "",
   ]
