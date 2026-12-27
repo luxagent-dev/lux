@@ -1701,8 +1701,7 @@ export function Dashboard({
     route.name === "finding" && queueFinding?.finding.id === route.id
       ? queueFinding.finding
       : undefined;
-  const can = (permission: string) =>
-    !state.permissions || state.permissions.includes(permission);
+  const can = (permission: string) => allowed(state, permission);
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
   settings.push(
     ...(can("read") && state.role !== "billing"
@@ -2379,6 +2378,7 @@ export function Dashboard({
           close={() => setDialog(undefined)}
         >
           <FixSettingsDialog
+            readOnly={!allowed(state, "admin")}
             projectId={fixProjectId}
             projectName={
               state.projects.find((project) => project.id === fixProjectId)
@@ -3979,7 +3979,7 @@ function AgentsView({
     () => window.matchMedia("(max-width: 640px)").matches,
   );
   if (!state.agents.length)
-    return state.permissions && !state.permissions.includes("write") ? (
+    return !allowed(state, "write") ? (
       <EmptyState title="No agents yet" />
     ) : null;
   const grouped = agentSort === "status";
@@ -4259,15 +4259,9 @@ function agentRowSummary(agent: AgentListItem, state: State) {
     detail = ["Archived", detail].filter(Boolean).join(" · ");
     action = action === "review" || action === "open" ? action : undefined;
   }
-  if (state.permissions) {
-    if (
-      (action === "run" || action === "retry") &&
-      !state.permissions.includes("run")
-    )
-      action = action === "retry" ? "open" : undefined;
-    if (action === "edit" && !state.permissions.includes("write"))
-      action = undefined;
-  }
+  if ((action === "run" || action === "retry") && !allowed(state, "run"))
+    action = action === "retry" ? "open" : undefined;
+  if (action === "edit" && !allowed(state, "write")) action = undefined;
   return { run, recent, label, tone, detail, action };
 }
 
@@ -4377,7 +4371,7 @@ function AgentRow({
           </Button>
         ) : null}
       </div>
-      {!state.permissions || state.permissions.includes("write") ? (
+      {allowed(state, "write") ? (
         <DropdownMenu
           onOpenChange={(open, details) => {
             if (!open && details.reason === "escape-key")
@@ -4480,6 +4474,10 @@ function AgentRow({
   );
 }
 
+function allowed(state: State, permission: string) {
+  return state.permissions?.includes(permission) ?? true;
+}
+
 function AgentView({
   id,
   state,
@@ -4503,6 +4501,8 @@ function AgentView({
       </Waiting>
     );
   const runs = state.runs.filter((run) => run.agentId === id);
+  const canEdit = allowed(state, "write");
+  const canRun = allowed(state, "run");
   const settingsDisabled =
     Boolean(startProgress) || runs.some((run) => !terminalRun(run.state));
   const project = state.projects.find((item) => item.id === agent.projectId);
@@ -4534,57 +4534,64 @@ function AgentView({
             <span>{scheduleSummary(agent)}</span>
           </div>
         </div>
-        <div className="agent-primary-controls">
-          {!(agent.regression || agent.nativeRegression) ? (
-            <IconLabelButton
-              icon={<EditIcon />}
-              label="Edit"
-              tooltip="Edit agent settings"
-              aria-label="Edit agent settings"
-              onClick={() => openEditor({ type: "agent", id })}
-            />
-          ) : null}
-          {state.hosted &&
-          (state.billingKeys?.filter(
-            (key) => key.provider === modelProvider(agent.model),
-          ).length || 0) > 1 ? (
-            <Button
-              variant="secondary"
-              disabled={
-                editorOpen || settingsDisabled || Boolean(agent.archivedAt)
-              }
-              onClick={() => start(id, true)}
-            >
-              Run with another key
-            </Button>
-          ) : null}
-          <RunButton
-            agentId={id}
-            disabled={editorOpen || Boolean(agent.archivedAt)}
-            progress={startProgress}
-            onClick={() => start(id)}
-          />
-        </div>
+        {canEdit || canRun ? (
+          <div className="agent-primary-controls">
+            {canEdit && !(agent.regression || agent.nativeRegression) ? (
+              <IconLabelButton
+                icon={<EditIcon />}
+                label="Edit"
+                tooltip="Edit agent settings"
+                aria-label="Edit agent settings"
+                onClick={() => openEditor({ type: "agent", id })}
+              />
+            ) : null}
+            {canRun &&
+            state.hosted &&
+            (state.billingKeys?.filter(
+              (key) => key.provider === modelProvider(agent.model),
+            ).length || 0) > 1 ? (
+              <Button
+                variant="secondary"
+                disabled={
+                  editorOpen || settingsDisabled || Boolean(agent.archivedAt)
+                }
+                onClick={() => start(id, true)}
+              >
+                Run with another key
+              </Button>
+            ) : null}
+            {canRun ? (
+              <RunButton
+                agentId={id}
+                disabled={editorOpen || Boolean(agent.archivedAt)}
+                progress={startProgress}
+                onClick={() => start(id)}
+              />
+            ) : null}
+          </div>
+        ) : null}
       </div>
       {agent.archivedAt ? (
         <Banner
           className="agent-detail-banner"
           title="This agent is archived"
           action={
-            <Button
-              variant="secondary"
-              onClick={() =>
-                void act(() =>
-                  request(`/api/agents/${id}/organization`, "POST", {
-                    action: "restore",
-                  }),
-                )
-              }
-            >
-              {scheduleEnabled({ ...agent, archivedAt: undefined })
-                ? "Restore and resume schedule"
-                : "Restore"}
-            </Button>
+            canEdit ? (
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  void act(() =>
+                    request(`/api/agents/${id}/organization`, "POST", {
+                      action: "restore",
+                    }),
+                  )
+                }
+              >
+                {scheduleEnabled({ ...agent, archivedAt: undefined })
+                  ? "Restore and resume schedule"
+                  : "Restore"}
+              </Button>
+            ) : undefined
           }
         />
       ) : null}
@@ -4595,16 +4602,18 @@ function AgentView({
           title={admissionWait(agent.queuedStart)}
           description={admissionDescription(agent.queuedStart)}
           action={
-            <Button
-              variant="secondary"
-              onClick={() =>
-                void act(() =>
-                  request(`/api/agents/${id}/queued-start`, "DELETE"),
-                )
-              }
-            >
-              Cancel
-            </Button>
+            canRun ? (
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  void act(() =>
+                    request(`/api/agents/${id}/queued-start`, "DELETE"),
+                  )
+                }
+              >
+                Cancel
+              </Button>
+            ) : undefined
           }
         />
       ) : agent.queuedStartError ? (
@@ -4624,6 +4633,7 @@ function AgentView({
       <div className="agent-detail-grid">
         <div className="agent-results-column">
           <AgentLatestResult
+            canRun={canRun}
             key={id}
             agentId={id}
             request={request}
@@ -4668,6 +4678,16 @@ function AgentView({
             </div>
             <SettingsList label="This agent">
               <SettingsRow label="Role" value={agent.role} />
+              {!canEdit ? (
+                <SettingsRow
+                  label="Verification time limit"
+                  value={
+                    agent.verificationMaxMinutes
+                      ? runDuration(agent.verificationMaxMinutes)
+                      : "Default"
+                  }
+                />
+              ) : null}
               <SettingsRow
                 label="Stops at"
                 value={
@@ -4707,7 +4727,7 @@ function AgentView({
                 value={EXECUTIONS[agent.execution || "openai_hosted"]}
               />
             </SettingsList>
-            {agent.regression || agent.nativeRegression ? (
+            {canEdit && (agent.regression || agent.nativeRegression) ? (
               <Button
                 variant="secondary"
                 onClick={() => openEditor({ type: "agent", id })}
@@ -4763,11 +4783,13 @@ function AgentView({
                 <ContractGoals expectations={agent.expectations} />
               </Disclosure>
             ) : null}
-            <VerificationTimeDefault
-              key={agent.id}
-              agentId={agent.id}
-              request={request}
-            />
+            {canEdit ? (
+              <VerificationTimeDefault
+                key={agent.id}
+                agentId={agent.id}
+                request={request}
+              />
+            ) : null}
           </section>
           <section aria-labelledby="agent-schedule-heading">
             <h2 id="agent-schedule-heading">When it runs</h2>
@@ -4775,14 +4797,18 @@ function AgentView({
               <SettingsRow
                 label="Schedule"
                 value={scheduleText(agent)}
-                onClick={() => openEditor({ type: "agent", id })}
+                onClick={
+                  canEdit ? () => openEditor({ type: "agent", id }) : undefined
+                }
               />
               {state.hosted ? (
                 <DeploymentRow
                   agentId={id}
                   request={request}
                   revision={state.revision}
-                  open={() => openDeploymentConnection(id)}
+                  open={
+                    canEdit ? () => openDeploymentConnection(id) : undefined
+                  }
                 />
               ) : null}
             </SettingsList>
@@ -4791,6 +4817,7 @@ function AgentView({
             <h2 id="agent-bug-heading">After it finds a bug</h2>
             <SettingsList label="After it finds a bug">
               <VerificationSettings
+                readOnly={!canEdit}
                 projectId={agent.projectId}
                 request={request}
               />
@@ -4799,6 +4826,7 @@ function AgentView({
                   key={fixesRevision}
                   projectId={agent.projectId}
                   request={request}
+                  readOnly={!canEdit}
                   configure={() => openProjectFixSettings(agent.projectId)}
                 />
               </DeferredContent>
@@ -4809,21 +4837,23 @@ function AgentView({
                 : "Applies to every agent in this project."}
             </p>
           </section>
-          <SettingsList label="Agent actions">
-            {!(agent.regression || agent.nativeRegression) ? (
+          {canEdit ? (
+            <SettingsList label="Agent actions">
+              {!(agent.regression || agent.nativeRegression) ? (
+                <SettingsRow
+                  icon={<CopyIcon />}
+                  label="Copy agent"
+                  onClick={() => openEditor({ type: "agent", id, copy: true })}
+                />
+              ) : null}
               <SettingsRow
-                icon={<CopyIcon />}
-                label="Copy agent"
-                onClick={() => openEditor({ type: "agent", id, copy: true })}
+                icon={<TrashIcon />}
+                tone="danger"
+                label="Delete agent"
+                onClick={() => void remove()}
               />
-            ) : null}
-            <SettingsRow
-              icon={<TrashIcon />}
-              tone="danger"
-              label="Delete agent"
-              onClick={() => void remove()}
-            />
-          </SettingsList>
+            </SettingsList>
+          ) : null}
         </aside>
       </div>
     </div>
@@ -4948,8 +4978,7 @@ function scheduleText(agent: Agent) {
 function RunsEmpty(props: Parameters<typeof WorkspaceView>[0]) {
   if (props.search || props.projectFilter)
     return <EmptyState title="No matching runs" />;
-  if (props.state.permissions && !props.state.permissions.includes("run"))
-    return <EmptyState title="No runs yet" />;
+  if (!allowed(props.state, "run")) return <EmptyState title="No runs yet" />;
   if (!props.state.agents.length)
     return (
       <EmptyState title="No runs yet">
@@ -4980,7 +5009,7 @@ function DeploymentRow({
   agentId: string;
   request: RequestFn;
   revision?: string;
-  open: () => void;
+  open?: () => void;
 }) {
   const [value, setValue] = useState<string>();
   useEffect(() => {
@@ -5395,6 +5424,7 @@ function FindingsView({
       projectId={props.projectFilter}
       setProjectId={props.setProjectFilter}
       empty={
+        !allowed(props.state, "write") ||
         props.state.agents.length ||
         props.state.runs.some((run) => !terminalRun(run.state)) ? (
           <BugFeedEmpty {...props} />
@@ -5409,9 +5439,7 @@ function FindingsView({
       hasFindings={props.state.findings.length > 0}
       companyName={props.companyName}
       changed={props.findingChanged}
-      readOnly={
-        !!props.state.permissions && !props.state.permissions.includes("write")
-      }
+      readOnly={!allowed(props.state, "write")}
     />
   );
 }
@@ -5465,17 +5493,20 @@ function BugFeedEmpty({
     stopped: "No bugs found yet.",
     failed: "The last run could not finish.",
   };
-  const title = active
-    ? activeTitles[active.state]
-    : !agent
-      ? "Find your first bug."
-      : !latest
-        ? "Ready to test your app."
-        : failed
-          ? "The last run could not finish."
-          : latest.state === "completed"
-            ? "No bugs found in the last run."
-            : "No bugs found yet.";
+  const title =
+    !active && !failed && (!latest || !agent) && !allowed(state, "run")
+      ? "No bugs found yet."
+      : active
+        ? activeTitles[active.state]
+        : !agent
+          ? "Find your first bug."
+          : !latest
+            ? "Ready to test your app."
+            : failed
+              ? "The last run could not finish."
+              : latest.state === "completed"
+                ? "No bugs found in the last run."
+                : "No bugs found yet.";
   return (
     <div data-bug-feed-empty>
       <ArcEmptyState
@@ -5489,7 +5520,7 @@ function BugFeedEmpty({
             >
               View run
             </ArcButton>
-          ) : agent ? (
+          ) : !allowed(state, "run") ? null : agent ? (
             <RunButton
               agentId={agent.id}
               progress={startProgress}
@@ -6690,6 +6721,8 @@ function RunView(
     startProgress,
   } = props;
   const { run } = detail;
+  const canRun = allowed(state, "run");
+  const canEdit = allowed(state, "write");
   const [showContinue, setShowContinue] = useState(false);
   const [selectedFindingId, setSelectedFindingId] = useState(
     props.returnFindingId || "",
@@ -6813,7 +6846,8 @@ function RunView(
           >
             Run details
           </Button>
-          {(["completed", "failed"].includes(run.state) ||
+          {canRun &&
+          (["completed", "failed"].includes(run.state) ||
             (run.state === "blocked" && terminal)) &&
           !run.fixCheck &&
           !run.nativeCheck &&
@@ -6830,7 +6864,8 @@ function RunView(
               </RunButton>
             </>
           ) : null}
-          {["stopped", "blocked"].includes(run.state) &&
+          {canRun &&
+          ["stopped", "blocked"].includes(run.state) &&
           !run.fixCheck &&
           !run.nativeCheck &&
           !hasFixedRunBudget(run) &&
@@ -6854,12 +6889,16 @@ function RunView(
           ) : null}
           {["stopped", "blocked"].includes(run.state) &&
           detail.evidenceExpired ? (
-            <p className="hint">Evidence expired. Start a new run.</p>
+            <p className="hint">
+              {canRun
+                ? "Evidence expired. Start a new run."
+                : "Evidence expired."}
+            </p>
           ) : null}
-          {canPause && !showBudgetRecovery ? (
+          {canRun && canPause && !showBudgetRecovery ? (
             <PauseButton onClick={() => void control("pause")} />
           ) : null}
-          {canResume && !run.budgetPause ? (
+          {canRun && canResume && !run.budgetPause ? (
             <Button
               variant="secondary"
               disabled={Boolean(resumeBlocker)}
@@ -6868,7 +6907,9 @@ function RunView(
               Resume
             </Button>
           ) : null}
-          {!terminal && !["stopping", "cleaning"].includes(run.state) ? (
+          {canRun &&
+          !terminal &&
+          !["stopping", "cleaning"].includes(run.state) ? (
             <Button
               variant="secondary"
               icon={<StopIcon />}
@@ -6882,7 +6923,9 @@ function RunView(
               render={<Button variant="secondary">More</Button>}
             />
             <DropdownMenu.Content align="end">
-              {["completed", "failed"].includes(run.state) &&
+              {canEdit &&
+              canRun &&
+              ["completed", "failed"].includes(run.state) &&
               !run.fixCheck &&
               !run.nativeCheck &&
               state.agents.some((agent) => agent.id === run.agentId) ? (
@@ -6905,7 +6948,9 @@ function RunView(
                 Export
               </DropdownMenu.Item>
 
-              {detail.worker?.state === "retired" && run.state === "blocked" ? (
+              {canRun &&
+              detail.worker?.state === "retired" &&
+              run.state === "blocked" ? (
                 <DropdownMenu.Item onClick={() => void control("close")}>
                   Close after manual review
                 </DropdownMenu.Item>
@@ -6946,7 +6991,7 @@ function RunView(
           {resumeBlocker && resumeBlocker !== run.error ? (
             <p>{resumeBlocker}</p>
           ) : null}
-          {state.agents.some((agent) => agent.id === run.agentId) ? (
+          {canEdit && state.agents.some((agent) => agent.id === run.agentId) ? (
             <div className="actions">
               <Button
                 variant="secondary"
@@ -6999,6 +7044,7 @@ function RunView(
       ) : null}
       {showBudgetRecovery ? (
         <RunBudgetRecovery
+          readOnly={!canRun}
           run={run}
           cost={detail.cost}
           request={request}
@@ -7074,7 +7120,8 @@ function RunView(
             ) : null}
             {runTab === "details" ? <RunDetails detail={detail} /> : null}
           </div>
-          {!run.fixCheck &&
+          {canRun &&
+          !run.fixCheck &&
           !run.nativeCheck &&
           ["running", "verifying"].includes(run.state) ? (
             <MessageForm
