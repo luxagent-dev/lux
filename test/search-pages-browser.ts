@@ -75,7 +75,7 @@ const policy = {
   ],
 };
 const paths = Object.keys(contentPages);
-const textPages = ["pricing", "privacy", "terms", "support"];
+const textPages = ["guides", "pricing", "privacy", "terms", "support"];
 const checks: string[] = [];
 const read = async (path: string) => (await fetch(app.origin + path)).text();
 const file = (path: string) => readFile(`content/${path}.md`, "utf8");
@@ -100,6 +100,11 @@ async function agentsAndSearch() {
     read("/llms.txt"),
     read("/sitemap.xml"),
   ]);
+  assert.match(
+    llms,
+    /^- \[Guides\]\(https?:\/\/[^/]+\/guides\): how to test apps and MCP servers with Lux$/m,
+  );
+  assert.equal(sitemap.match(/\/guides<\/loc>/g)?.length, 1);
   for (const path of paths) {
     const source = await file(path);
     const { title, description } = facts(source);
@@ -411,12 +416,30 @@ async function oneSite(name: string, options: BrowserContextOptions) {
     undefined,
     { timeout: 20_000 },
   );
-  await footer.getByRole("link", { name: "Test an MCP server" }).click();
+  await footer.getByRole("link", { name: "Guides" }).click();
+  await page.getByRole("heading", { level: 1, name: "Guides" }).waitFor();
+  const list = page.locator("main li");
+  const guides = paths.filter((path) => path.startsWith("guides/"));
+  assert.equal(await list.count(), guides.length);
+  for (const [index, path] of guides.entries()) {
+    const row = list.nth(index);
+    const { title, summary, description } = facts(await file(path));
+    assert.equal(
+      await row
+        .getByRole("link", { name: title, exact: true })
+        .getAttribute("href"),
+      `/${path}`,
+    );
+    assert.equal(await row.locator("p").innerText(), summary ?? description);
+  }
+  await page.getByRole("link", { name: "How to test an MCP server" }).click();
   await page
     .getByRole("heading", { level: 1, name: "How to test an MCP server" })
     .waitFor();
   await page.waitForTimeout(800);
   assert.equal(await page.evaluate(() => scrollY), 0);
+  await page.getByRole("link", { name: "All guides" }).click();
+  await page.waitForURL(`${app.origin}/guides`);
   await page.getByRole("link", { name: "Lux home" }).click();
   await page.waitForURL(`${app.origin}/`);
   await page.getByRole("region", { name: "Product" }).waitFor();
@@ -494,12 +517,7 @@ async function goingBack(
     );
   };
 
-  for (const link of [
-    "See what a test costs",
-    "Privacy",
-    "Terms",
-    "Test an MCP server",
-  ])
+  for (const link of ["See what a test costs", "Privacy", "Terms", "Guides"])
     for (const [round, start] of [
       "end",
       "middle",

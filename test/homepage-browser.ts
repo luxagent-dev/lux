@@ -50,9 +50,7 @@ const LINKS: Record<string, string> = {
   "Sign in": "/sign-in",
   Website: "/",
   "For agents": "/llms.txt",
-  "Test an MCP server": "/guides/test-mcp-server",
-  "Test pull requests": "/guides/preview-deployments",
-  "Claude Code and Codex": "/guides/claude-code-and-codex",
+  Guides: "/guides",
   Support: "/support",
   Privacy: "/privacy",
   Terms: "/terms",
@@ -304,7 +302,13 @@ try {
       }
     }
     // Search engines find a page through the links to it.
-    for (const path of Object.keys(contentPages))
+    assert.deepEqual(
+      await page.locator('footer a[href^="/guides"]').allTextContents(),
+      ["Guides"],
+    );
+    for (const path of Object.keys(contentPages).filter(
+      (path) => !path.startsWith("guides/"),
+    ))
       assert.ok(links.includes(`/${path}`), `Nothing links to /${path}.`);
     checks.push(`links: all ${links.length} lead to a real page or part`);
 
