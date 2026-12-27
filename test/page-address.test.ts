@@ -370,6 +370,7 @@ test("theme links open the readable page while callback addresses stay intact", 
   const mocks = {
     location: here,
     window: events,
+    HashChangeEvent: Event,
     History: BrowserHistory,
     history: new BrowserHistory(),
   };
@@ -402,6 +403,9 @@ test("theme links open the readable page while callback addresses stay intact", 
   );
 
   assert.equal(here.href, "https://lux.example/northwind/runs?mode=dark");
+  here.href = "https://lux.example/";
+  events.dispatchEvent(new Event("popstate"));
+  assert.equal(here.pathname, "/northwind/findings");
   here.href = "https://lux.example/#home";
   events.dispatchEvent(new Event("hashchange"));
   assert.equal(here.href, "https://lux.example/northwind");
@@ -612,5 +616,28 @@ test("review recordings and examples stay with their workspace", async () => {
     const parsed = new URL(url, "https://lux.example");
     assert.equal(parsed.pathname, "/api/reviews/media");
     assert.equal(parsed.searchParams.get("workspace"), "workspace:company");
+  }
+});
+
+test("a reloaded list recognizes the page saved before Runs", async () => {
+  const { listEntry } = await import("../web/finding-view-memory.ts");
+  for (const [before, after] of [
+    [
+      "#findings",
+      "#findings?workspaceOwner=one&snooze=active&feedStatus=needs_review",
+    ],
+    [
+      "#findings?severity=high&snooze=all",
+      "#findings?snooze=all&workspaceOwner=one&severity=high",
+    ],
+  ] as const) {
+    assert.equal(
+      listEntry("entry", before, "one"),
+      listEntry("entry", after, "one"),
+    );
+    assert.notEqual(
+      listEntry("entry", before, "one"),
+      listEntry("entry", after, "two"),
+    );
   }
 });

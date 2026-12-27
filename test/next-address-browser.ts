@@ -724,6 +724,37 @@ try {
         ).rows[0].slug;
         assert.equal(page.url(), origin + "/" + switched + "/runs");
       }
+      if (width === 390) {
+        await pool.query(
+          `INSERT INTO lux_records(owner,kind,id,data)
+           SELECT owner,kind,extra.id,(data-'code'-'readBy') || jsonb_build_object('id',extra.id,'title','Another finding '||extra.id,'fingerprint',extra.id)
+           FROM lux_records CROSS JOIN (SELECT gen_random_uuid() AS id FROM generate_series(1,50)) extra
+           WHERE owner=$1 AND kind='finding'`,
+          [workspace || owner],
+        );
+        for (const suffix of ["", "?severity=high&snooze=all"]) {
+          const plain = urlFor("findings" + suffix);
+          await page.goto(plain);
+          await page.getByRole("button", { name: "Next page" }).click();
+          const previous = page.getByRole("button", { name: "Previous page" });
+          await page.waitForFunction(
+            () => document.querySelectorAll("[data-finding-id]").length === 1,
+          );
+          const last = await page
+            .locator("[data-finding-id]")
+            .first()
+            .getAttribute("data-finding-id");
+          assert.ok(last);
+          await go("runs");
+          await page.waitForURL(urlFor("runs"));
+          await page.reload();
+          await page.getByRole("heading", { name: "Runs", level: 1 }).waitFor();
+          await page.goBack();
+          await page.locator(`[data-finding-id="${last}"]`).waitFor();
+          assert.equal(await previous.isEnabled(), true);
+          assert.equal(page.url(), plain);
+        }
+      }
       await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
       console.log(`ok   ${at}`);

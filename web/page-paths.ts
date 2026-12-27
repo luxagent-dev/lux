@@ -135,6 +135,10 @@ export function followPagePaths(
       }
       showPath(location.pathname + location.search, "#findings?" + query);
     }
+    if (!location.hash && location.pathname === "/" && !location.search) {
+      // A click on the loading frame can leave the first entry at the root.
+      showPath(pagePath(slug, "findings"), "#findings");
+    }
     if (!location.hash && knownPath()) {
       window.dispatchEvent(
         new HashChangeEvent("hashchange", { newURL: location.href }),

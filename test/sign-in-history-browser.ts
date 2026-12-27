@@ -90,19 +90,17 @@ const backTo = async (page: Page, path: string) => {
 // That earlier render must not count the restored filters as a human edit.
 async function backDuringListUpdate(page: Page) {
   await page.addInitScript(() => {
-    let filtered = false;
     window.addEventListener(
-      "hashchange",
+      "popstate",
       function holdBack(event) {
-        if (location.search.includes("severity=high")) filtered = true;
         if (
-          !filtered ||
+          !document.querySelector(".finding-inbox") ||
           !location.pathname.endsWith("/findings") ||
           location.search ||
           location.hash
         )
           return;
-        window.removeEventListener("hashchange", holdBack, true);
+        window.removeEventListener("popstate", holdBack, true);
         event.stopImmediatePropagation();
         const inbox = document.querySelector(".finding-inbox")!;
         const set = inbox.setAttribute;
@@ -110,8 +108,13 @@ async function backDuringListUpdate(page: Page) {
           set.call(inbox, name, value);
           if (name !== "data-inbox-ready") return;
           inbox.setAttribute = set;
-          inbox.setAttribute("data-restored-during-update", "true");
-          window.dispatchEvent(new HashChangeEvent("hashchange", event));
+          document.documentElement.setAttribute(
+            "data-restored-during-update",
+            "true",
+          );
+          window.dispatchEvent(
+            new PopStateEvent("popstate", { state: event.state }),
+          );
         };
       },
       { capture: true },
@@ -143,7 +146,14 @@ async function backDuringListUpdate(page: Page) {
     release();
     await restored;
     assert.match(page.url(), /\/personal-[a-f0-9]+\/findings$/);
-    await page.locator('[data-restored-during-update="true"]').waitFor();
+    await page.locator('html[data-restored-during-update="true"]').waitFor();
+    await page.getByRole("button", { name: /^Filter and view/ }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Unread only" }).click();
+    await page.waitForURL(/unreadOnly=true/);
+    assert.ok(!page.url().includes("severity=high"));
+    await page.getByRole("button", { name: /^Filter and view/ }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Unread only" }).click();
+    await page.waitForURL(/\/findings$/);
   } finally {
     release();
     await page.unroute(path);

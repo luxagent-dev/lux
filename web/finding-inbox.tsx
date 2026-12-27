@@ -46,6 +46,7 @@ import { findingHref, isFindingAddress } from "./finding-address.ts";
 import { pageKey } from "./page-keys.ts";
 import {
   historyPage,
+  listEntry,
   listShownAt,
   listPageAt,
   rememberListAt,
@@ -368,7 +369,7 @@ export function FindingInbox({
           // What another page left is of no use from here on.
           saveListPage({ page: listPage.current });
           listAddress.current = hash;
-          const entry = listPage.current + hash;
+          const entry = listEntry(listPage.current, hash);
           shownEntry.current = entry;
           // As this page last showed it: here before, or before a reload.
           hash =
@@ -455,7 +456,7 @@ export function FindingInbox({
     shownHash.current = viewHash;
     // Opened beside a finding, the list still belongs to the page before it.
     if (listAddress.current)
-      shownEntry.current = listPage.current + listAddress.current;
+      shownEntry.current = listEntry(listPage.current, listAddress.current);
     if (!edited.current) {
       rememberListAt(shownEntry.current, viewHash, page);
       return;
@@ -474,7 +475,7 @@ export function FindingInbox({
     replaceAddress(viewHash);
     listAddress.current = viewHash;
     listPage.current = historyPage();
-    shownEntry.current = listPage.current + viewHash;
+    shownEntry.current = listEntry(listPage.current, viewHash);
     rememberListAt(shownEntry.current, viewHash, page);
   });
   // Remember the list for a reload, a return from a finding, and the steps

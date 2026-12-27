@@ -1,3 +1,4 @@
+import { findingFilters } from "../src/page-address.ts";
 import { openWorkspace } from "./workspace-api.ts";
 import { dashboardHash, openedFindingQueue } from "./address.ts";
 import { validTimeZone } from "../src/time-zone.ts";
@@ -105,6 +106,28 @@ export const historyPage = () => {
     /(?:^|; )lux_workspace=([^;]*)/.exec(document.cookie)?.[1];
   return `${workspace ?? ""} ${browserEntry() ?? `${visit()}${dashboardHash()}`}`;
 };
+
+// The address restored after a reload has explicit defaults and can put
+// filters in another order. A shared queue must still have its own key.
+export function listEntry(
+  entry: string,
+  hash: string,
+  owner = openWorkspace(),
+) {
+  if (!owner || !/^#(?:feed|findings)(?:\?|$)/.test(hash)) return entry + hash;
+  const query = new URLSearchParams(hash.split("?")[1]);
+  const workspace = query.get("workspaceOwner");
+  if (query.size && !query.has("snooze") && !query.has("feedStatus"))
+    query.set("snooze", "all");
+  query.delete("mode");
+  query.sort();
+  return (
+    entry +
+    "#findings" +
+    (workspace && workspace !== owner ? "/" + workspace : "") +
+    findingFilters(query)
+  );
+}
 
 // What the list showed at each page of the browser's history, since the
 // address of a page can say less. Without the Navigation API two pages with
