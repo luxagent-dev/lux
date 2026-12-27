@@ -1,6 +1,16 @@
 "use client";
 
-import { createContext, useContext, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  type ReactNode,
+} from "react";
+import {
+  invitationSignIn,
+  resumeInvitation,
+  workspaceInvitation,
+} from "./workspace-invitation-return";
 import { useClerk, useUser } from "@clerk/nextjs";
 
 // The signed-in person as the browser sees them. Client components read the
@@ -22,11 +32,13 @@ export function useAccountSession() {
 export function ClerkAccountSession({ children }: { children: ReactNode }) {
   const { user } = useUser();
   const clerk = useClerk();
+  useLayoutEffect(resumeInvitation, []);
   return (
     <AccountSessionContext.Provider
       value={{
         email: user?.primaryEmailAddress?.emailAddress,
         signOut: async () => {
+          const invitation = workspaceInvitation();
           // Clerk queues an early signOut but resolves it immediately.
           // Wait for the client so we can observe the actual logout result.
           if (!clerk.loaded)
@@ -40,13 +52,15 @@ export function ClerkAccountSession({ children }: { children: ReactNode }) {
               };
               clerk.on("status", ready, { notify: true });
             });
+          const next = invitation ? invitationSignIn(invitation) : "/";
           // Another tab may have signed out already. Clerk returns without
           // navigating in that case. Otherwise it owns the redirect.
           if (!clerk.client?.sessions.length) {
-            window.location.assign("/");
+            window.location.assign(next);
             return;
           }
-          await clerk.signOut();
+          if (next === "/") await clerk.signOut();
+          else await clerk.signOut({ redirectUrl: next });
         },
       }}
     >
@@ -66,14 +80,7 @@ export function LocalAccountSession({
   signOut: (workspaceInvite?: string) => Promise<void>;
   children: ReactNode;
 }) {
-  const leave = () => {
-    // On the join page, signing out means switching to the invited account.
-    const invitation =
-      window.location.pathname === "/"
-        ? new URLSearchParams(window.location.search).get("workspaceInvite")
-        : null;
-    return signOut(invitation ?? undefined);
-  };
+  const leave = () => signOut(workspaceInvitation() ?? undefined);
   return (
     <AccountSessionContext.Provider value={{ email, signOut: leave }}>
       {children}

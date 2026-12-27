@@ -29,7 +29,8 @@ export const findingQueueQueryBaseSchema = z
   })
   .strict();
 
-export const findingQueueQuerySchema = findingQueueQueryBaseSchema.refine(
-  validFindingDates,
-  "Choose a valid created date range.",
-);
+export const findingQueueQuerySchema = findingQueueQueryBaseSchema
+  .extend({
+    selectedIds: z.array(z.string().uuid()).max(50).optional(),
+  })
+  .refine(validFindingDates, "Choose a valid created date range.");
