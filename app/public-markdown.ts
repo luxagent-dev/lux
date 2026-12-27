@@ -29,11 +29,10 @@ export function homeMarkdown() {
       link(hero.cta),
       ...heading(product),
       ...heading(how),
-      ...how.steps.flatMap(({ title, text, you, link: action }) => [
+      ...how.steps.flatMap(({ title, text, you }) => [
         `### ${title}`,
         text,
         you,
-        action && link(action),
       ]),
       ...heading(features),
       ...features.cells.flatMap((cell) => [

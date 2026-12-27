@@ -134,9 +134,11 @@ async function agentsAndSearch() {
         blocks
           .map((block) => {
             const copy = block.cloneNode(true) as Element;
-            // The three step numbers are decorative.
-            if (block.closest("#how-it-works"))
+            // Step numbers and controls belong to the interactive demo.
+            if (block.closest("#how-it-works")) {
               copy.querySelector("h3 > span")?.remove();
+              copy.querySelector('a[href="#console"]')?.remove();
+            }
             return copy.textContent;
           })
           .join(" "),
