@@ -710,8 +710,8 @@ function OpenDialogFrame({
     const contain = (event: globalThis.KeyboardEvent) => {
       if (event.target === dialog) containTabFocus(event);
     };
-    // Disabling the focused button sends focus to the page. Keep it in
-    // the dialog until the button returns, unless the person moved on.
+    // Only hold focus while a button is busy. At a limit, the browser
+    // needs the disabled button's position for the next Tab.
     const pending = new MutationObserver(() => {
       if (!button || button.disabled) return;
       pending.disconnect();
@@ -721,7 +721,8 @@ function OpenDialogFrame({
     const holdFocus = (event: FocusEvent) => {
       if (
         !(event.target instanceof HTMLButtonElement) ||
-        !event.target.disabled
+        !event.target.disabled ||
+        event.target.getAttribute("aria-busy") !== "true"
       )
         return;
       button = event.target;
