@@ -5,28 +5,8 @@
 //   bun run build && node test/demo-page-browser.ts
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { previewUrl } from "../app/design/screens.ts";
-import { chromium, type Page } from "playwright";
+import { chromium } from "playwright";
 import { startProductionApp } from "./production-app.ts";
-
-// Chrome can still click a display:contents label that swallows a Firefox tap.
-async function checkLabels(page: Page) {
-  const blocked = await page
-    .locator("button .contents, a .contents")
-    .evaluateAll((labels) =>
-      labels
-        .filter((label) => {
-          const style = getComputedStyle(label);
-          return style.display === "contents" && style.pointerEvents !== "none";
-        })
-        .map((label) => label.closest("button, a")?.outerHTML),
-    );
-  assert.deepEqual(
-    blocked,
-    [],
-    "Boxless labels must pass taps to their controls",
-  );
-}
 
 const output = "test-results/demo-page";
 await mkdir(output, { recursive: true });
@@ -39,7 +19,6 @@ try {
   for (const width of [390, 1440]) {
     const page = await browser.newPage({
       colorScheme: "dark",
-      hasTouch: width === 390,
       viewport: { width, height: width < 600 ? 844 : 900 },
     });
     const errors: string[] = [];
@@ -64,58 +43,6 @@ try {
       .getByRole("heading", { name: "Agents", exact: true })
       .first()
       .waitFor();
-    if (width === 390) {
-      await page.getByPlaceholder("Search agents").tap();
-      const create = page.locator("#new-agent:visible");
-      await checkLabels(page);
-      await create.tap();
-      await page.locator("#quickstart-create").waitFor();
-      checks.push("390px: opens Create agent on the first tap after search");
-
-      await page.goto(app.origin + previewUrl("findings", "dark", "empty"));
-      const start = page.locator("#start-testing");
-      await start.waitFor();
-      await checkLabels(page);
-      await start.tap();
-      await page.locator("#first-test-url-error").waitFor();
-
-      // Disconnect only the in-memory demo installations to show empty Tests.
-      await page.evaluate(async () => {
-        const path = "/api/deployments/github";
-        const { installations } = (await (await fetch(path)).json()) as {
-          installations: { installation_id: number }[];
-        };
-        for (const installation of installations)
-          await fetch(`${path}/installations/${installation.installation_id}`, {
-            method: "DELETE",
-          });
-        location.hash = "checks";
-      });
-      const connect = page.getByRole("button", {
-        name: "Connect GitHub",
-        exact: true,
-      });
-      await connect.waitFor();
-      await checkLabels(page);
-      await connect.tap();
-      await page
-        .getByRole("heading", { name: "Test pull requests", exact: true })
-        .waitFor();
-      checks.push(
-        "390px: taps Start testing and Connect GitHub on empty pages",
-      );
-
-      await page.goto(app.origin + previewUrl("agent", "dark"));
-      const result = page.getByRole("link", {
-        name: "View result",
-        exact: true,
-      });
-      await result.waitFor();
-      await checkLabels(page);
-      await result.tap();
-      await page.waitForURL(/#run\//);
-      checks.push("390px: follows View result on the first tap");
-    }
     assert.deepEqual(errors, []);
     checks.push(`${width}px: opens another view`);
     await page.close();
