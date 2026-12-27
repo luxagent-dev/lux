@@ -1,3 +1,4 @@
+import { nextReady } from "./next-ready.ts";
 // Real Next production server, Clerk verifier, PostgreSQL and Chromium.
 // Axiom is the only stand-in (test/axiom-fixture.ts): no paid or external calls.
 // Leaves screenshots and a receipt in test-results/admin-overview/.
@@ -146,8 +147,12 @@ const child = spawn(
       LUX_ENCRYPTION_KEY: encryptionKey,
       CRON_SECRET: randomBytes(32).toString("hex"),
     },
-    stdio: ["ignore", "ignore", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   },
+);
+// Browser launch and server startup run together. Check both inside cleanup.
+const startup = nextReady(child, origin, "/api/state", 15000).catch(
+  (error: Error) => error,
 );
 const loopback = (await lookup("localhost")).address;
 const browser = await chromium.launch({
@@ -225,20 +230,8 @@ async function shot(page: Page, name: string, fullPage = false) {
 const headline = (page: Page) => page.locator(".overview-status h1");
 
 try {
-  let ready = false;
-  for (let i = 0; i < 150 && !ready; i++) {
-    try {
-      ready =
-        (
-          await fetch(`${origin}/api/state`, {
-            signal: AbortSignal.timeout(2000),
-          })
-        ).status === 401;
-    } catch {
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  }
-  assert(ready, "Next server did not start.");
+  const failure = await startup;
+  if (failure instanceof Error) throw failure;
 
   // Operator access is enforced on the server.
   const denied = await fetch(`${origin}/api/operator/overview`, {

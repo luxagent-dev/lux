@@ -1,3 +1,4 @@
+import { nextReady } from "./next-ready.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import assert from "node:assert/strict";
 import {
@@ -139,30 +140,12 @@ export async function createHostedHTTPFixture(
             ? settings(url.toString())
             : settings),
         },
-        stdio: ["ignore", "ignore", onLogLine ? "pipe" : "inherit"],
+        stdio: ["ignore", "pipe", "pipe"],
       },
     );
     if (onLogLine && child.stderr)
       createInterface({ input: child.stderr }).on("line", onLogLine);
-    let ready = false;
-    for (let index = 0; index < 100; index++) {
-      try {
-        if (
-          (
-            await fetch(origin + "/api/state", {
-              signal: AbortSignal.timeout(2000),
-            })
-          ).status === 401
-        ) {
-          ready = true;
-          break;
-        }
-      } catch {
-        // Not ready yet; poll again.
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    assert(ready, "The production Next server did not start.");
+    await nextReady(child, origin, "/api/state", 10000, !onLogLine);
     return {
       pool,
       origin,

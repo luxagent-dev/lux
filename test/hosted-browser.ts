@@ -1,3 +1,4 @@
+import { nextReady } from "./next-ready.ts";
 import {
   openSetting as openSettingOn,
   openSettingsMenu,
@@ -121,8 +122,12 @@ const child = spawn(
       CRON_SECRET: randomBytes(32).toString("hex"),
       GITHUB_APP_WEBHOOK_SECRET: "local-github-webhook-test",
     },
-    stdio: ["ignore", "ignore", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   },
+);
+// Browser launch and server startup run together. Check both inside cleanup.
+const startup = nextReady(child, origin, "/api/state", 10000).catch(
+  (error: Error) => error,
 );
 // Next binds the first Node-resolved localhost address. Pin Chromium to that
 // same address so DNS cache failures cannot interrupt a local navigation.
@@ -137,25 +142,8 @@ const externalSDK = new Promise<void>((resolve) => {
   releaseSDK = resolve;
 });
 async function verify() {
-  let ready = false;
-  for (let i = 0; i < 100; i++) {
-    try {
-      if (
-        (
-          await fetch(`${origin}/api/state`, {
-            signal: AbortSignal.timeout(2000),
-          })
-        ).status === 401
-      ) {
-        ready = true;
-        break;
-      }
-    } catch {
-      // Not ready yet; poll again.
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  assert(ready, "Next server did not start.");
+  const failure = await startup;
+  if (failure instanceof Error) throw failure;
   // This test checks Clerk's real server verifier with a local signing key.
   // Hold the external browser SDK: real Clerk sign-in, renewal and sign-out
   // require a configured Clerk instance and a separate live acceptance check.
