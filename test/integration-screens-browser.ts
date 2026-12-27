@@ -154,10 +154,64 @@ try {
       );
       for (const flow of flows) {
         console.log(`Saving ${name} flow ${flow}`);
+        const paused =
+          name === "desktop-dark" && flow === "discord-start-a-run";
+        const cdp = paused ? await page.context().newCDPSession(page) : null;
+        if (cdp) {
+          await page.locator(`[data-flow="${flow}"]`).evaluate((el) => {
+            const state = {
+              frames: 0,
+              changes: 0,
+              animations: document.getAnimations().length,
+            };
+            (window as Window & { state?: unknown }).state = state;
+            let last = "";
+            const frame = () => {
+              state.frames++;
+              const box = el.getBoundingClientRect();
+              const current = JSON.stringify([
+                box.x,
+                box.y,
+                box.width,
+                box.height,
+                document.documentElement.scrollHeight,
+              ]);
+              if (last && current !== last) state.changes++;
+              last = current;
+              requestAnimationFrame(frame);
+            };
+            requestAnimationFrame(frame);
+          });
+          await cdp.send("Emulation.setVirtualTimePolicy", { policy: "pause" });
+        }
         await saveElementPicture(
           page.locator(`[data-flow="${flow}"]`),
           join(output, name, `${flow}.png`),
         );
+        if (cdp) {
+          const png = await readFile(join(output, name, `${flow}.png`));
+          const bounds = await page
+            .locator(`[data-flow="${flow}"]`)
+            .evaluate((el) => ({
+              box: el.getBoundingClientRect().toJSON(),
+              state: (window as Window & { state?: unknown }).state,
+              scrollY,
+            }));
+          console.log(
+            "PROOF",
+            JSON.stringify(bounds),
+            png.readUInt32BE(16),
+            png.readUInt32BE(20),
+          );
+          const data = png.toString("base64");
+          console.log("DIGEST", createHash("sha256").update(png).digest("hex"));
+          for (let i = 0; i < data.length; i += 3000)
+            console.log("PICDATA", data.slice(i, i + 3000));
+          await cdp.send("Emulation.setVirtualTimePolicy", {
+            policy: "advance",
+          });
+          await cdp.detach();
+        }
       }
       assert.deepEqual(errors, [], `${name}: page errors`);
       results.push({
