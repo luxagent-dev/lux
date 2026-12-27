@@ -1,3 +1,4 @@
+import { workspaceApi } from "./workspace-api.ts";
 import { useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Banner } from "@cloudflare/kumo/components/banner";
@@ -185,7 +186,9 @@ export function WorkspaceDataDialog({
           disabled={busy}
         />
         {runId ? (
-          <a href={`/api/runs/${encodeURIComponent(runId)}/export`}>
+          <a
+            href={workspaceApi(`/api/runs/${encodeURIComponent(runId)}/export`)}
+          >
             Download run data
           </a>
         ) : null}

@@ -1,3 +1,4 @@
+import { workspaceApi } from "./workspace-api.ts";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -345,7 +346,9 @@ export function Reviews({
                     <LinkButton
                       variant="ghost"
                       shape="square"
-                      href="/api/integrations/github/start?returnTo=reviews"
+                      href={workspaceApi(
+                        "/api/integrations/github/start?returnTo=reviews",
+                      )}
                       aria-label="Manage GitHub access"
                     >
                       <Gear aria-hidden="true" />
@@ -360,7 +363,11 @@ export function Reviews({
             <h2>Connect a repository</h2>
             <p>Choose the repositories Lux can access on GitHub.</p>
             {connection.configured ? (
-              <a href="/api/integrations/github/start?returnTo=reviews">
+              <a
+                href={workspaceApi(
+                  "/api/integrations/github/start?returnTo=reviews",
+                )}
+              >
                 Connect GitHub
               </a>
             ) : (

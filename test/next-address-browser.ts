@@ -100,6 +100,54 @@ try {
   );
   const destination = "/northwind/finding/NOR-1";
   const titled = destination + "/the-order-is-lost";
+  // Two tabs must keep their own downloads without changing the saved selection.
+  const tabs = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  try {
+    await tabs.route(clerk.issuer + "/**", (r) => r.abort());
+    await tabs.addCookies([
+      {
+        name: "__client_uat",
+        value: String(Math.floor(Date.now() / 1000)),
+        url: origin,
+      },
+      { name: "__session", value: app.token(user), url: origin },
+    ]);
+    const personal = await tabs.newPage();
+    const shared = await tabs.newPage();
+    await personal.goto(origin + "/personal/finding/PER-1");
+    await shared.goto(origin + destination);
+    for (const [tab, selected] of [
+      [shared, company],
+      [personal, owner],
+    ] as const) {
+      await tab.locator("[data-finding-title]").waitFor();
+      await tab
+        .getByRole("button", { name: "More actions", exact: true })
+        .click();
+      const report = tab
+        .locator('a[href*="/report"]')
+        .filter({ hasText: "Download report" });
+      await report.waitFor();
+      const url = new URL((await report.getAttribute("href"))!, origin);
+      assert.equal(url.searchParams.get("workspace"), selected);
+      assert.equal((await tabs.request.get(url.href)).status(), 200);
+      assert.equal(
+        (
+          await fetch(url, {
+            headers: { cookie: app.headers("user_outsider").cookie },
+          })
+        ).ok,
+        false,
+      );
+    }
+    assert.ok(
+      !(await tabs.cookies()).some((cookie) => cookie.name === "lux_workspace"),
+    );
+  } finally {
+    await tabs.close();
+  }
   const expired = app.headers(member, {
     exp: Math.floor(Date.now() / 1000) - 300,
   });

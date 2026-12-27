@@ -2,6 +2,7 @@
 
 import { recordAddress } from "./record-address";
 import { useInsertionEffect } from "react";
+import { bindWorkspace } from "../web/workspace-api.ts";
 import { installPage } from "../web/address.ts";
 import type { OpenPage } from "../src/open-page.ts";
 import { Dashboard, WorkspaceLoading } from "../web/app.tsx";
@@ -25,6 +26,7 @@ export default function WorkspaceView({
   initialState?: State;
   initialError?: string;
 }) {
+  useInsertionEffect(() => bindWorkspace(selectedOwner), [selectedOwner]);
   useInsertionEffect(
     () => (opened ? installPage(opened) : undefined),
     [opened],

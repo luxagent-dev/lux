@@ -1,4 +1,5 @@
 "use client";
+import { openWorkspace, workspaceApi } from "./workspace-api.ts";
 import { pagePath, sharedFindingPath } from "../src/page-address.ts";
 import { followPagePaths } from "./page-paths.ts";
 import { dashboardAddress, replaceAddress } from "./address.ts";
@@ -1750,7 +1751,9 @@ export function Dashboard({
         .then((settings) => {
           if (settings.configured && !settings.installations.length) {
             leaveFor(
-              `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+              workspaceApi(
+                `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+              ),
             );
           } else {
             setDeploymentAgentId(id);
@@ -2600,7 +2603,9 @@ const noSubscription = () => () => {};
 function OpenPersonalWorkspace() {
   const inCompany = useSyncExternalStore(
     noSubscription,
-    () => document.cookie.includes("lux_workspace="),
+    () =>
+      openWorkspace()?.startsWith("workspace:") ??
+      document.cookie.includes("lux_workspace="),
     () => false,
   );
   return inCompany ? (
@@ -6126,7 +6131,11 @@ function FindingView({
                 </Menu.Item>
                 <Menu.Item
                   icon={<DownloadIcon />}
-                  render={<a href={`/api/findings/${finding.id}/report`} />}
+                  render={
+                    <a
+                      href={workspaceApi(`/api/findings/${finding.id}/report`)}
+                    />
+                  }
                 >
                   Download report
                 </Menu.Item>
@@ -6815,7 +6824,9 @@ function RunView(
                   Edit and rerun
                 </DropdownMenu.Item>
               ) : null}
-              <DropdownMenu.Item href={`/api/runs/${run.id}/export`}>
+              <DropdownMenu.Item
+                href={workspaceApi(`/api/runs/${run.id}/export`)}
+              >
                 Export
               </DropdownMenu.Item>
 
@@ -7807,7 +7818,7 @@ function FindingAttachments({
               />
               {kind === "screenshot" ? (
                 <Link
-                  href={`/api/evidence/${item.id}/screenshot`}
+                  href={workspaceApi(`/api/evidence/${item.id}/screenshot`)}
                   target="_blank"
                   rel="noopener"
                 >
@@ -7854,7 +7865,7 @@ function RepeatBugCard({
     <Link className="repeat-bug" href={findingHref(finding.id)}>
       {screenshot ? (
         <img
-          src={`/api/evidence/${item.id}/screenshot`}
+          src={workspaceApi(`/api/evidence/${item.id}/screenshot`)}
           alt=""
           loading="lazy"
         />
@@ -7989,7 +8000,7 @@ function RunProgress({ detail }: { detail: Detail }) {
       {shot ? (
         <a
           className="run-progress-page"
-          href={`/api/evidence/${shot.id}/screenshot`}
+          href={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
           target="_blank"
           rel="noopener"
           aria-label="Open the latest screenshot"
@@ -7999,7 +8010,7 @@ function RunProgress({ detail }: { detail: Detail }) {
           </span>
           <img
             key={shot.id}
-            src={`/api/evidence/${shot.id}/screenshot`}
+            src={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
             alt="The page the agent saw last"
           />
         </a>
@@ -8235,13 +8246,13 @@ function ActivityGroup({
             return (
               <a
                 key={shot.id}
-                href={`/api/evidence/${shot.id}/screenshot`}
+                href={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
                 target="_blank"
                 rel="noopener"
                 aria-label={`Open screenshot of ${page}`}
               >
                 <img
-                  src={`/api/evidence/${shot.id}/screenshot`}
+                  src={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
                   alt=""
                   loading="lazy"
                 />

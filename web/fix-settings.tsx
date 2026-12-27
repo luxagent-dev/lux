@@ -1,3 +1,4 @@
+import { workspaceApi } from "./workspace-api.ts";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -309,7 +310,9 @@ export function FixSettingsDialog({
                     ) : null}
                     <ControlRow label="Repository">
                       {installations && !installations.length ? (
-                        <a href="/api/integrations/github/start">
+                        <a
+                          href={workspaceApi("/api/integrations/github/start")}
+                        >
                           Connect GitHub
                         </a>
                       ) : (

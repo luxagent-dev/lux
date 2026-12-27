@@ -1088,6 +1088,7 @@ async function handleHostedAPI(
         await listReviews(api, input),
         input.installationId,
         access ? "/api/v1" : "/api",
+        access ? undefined : store.owner,
       ),
     );
   }

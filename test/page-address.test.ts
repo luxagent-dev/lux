@@ -504,3 +504,96 @@ test("the workspace route leaves public pages and sign-in alone", async () => {
   ])
     assert.equal(workspaceRewrite(path), "/dashboard" + path);
 });
+
+test("a direct download or connection uses the open tab, even with another workspace saved", async (t) => {
+  const { workspaceApi, bindWorkspace, openWorkspace } =
+    await import("../web/workspace-api.ts");
+  Object.assign(globalThis, {
+    document: { cookie: "lux_workspace=workspace:saved" },
+  });
+  t.after(() => Reflect.deleteProperty(globalThis, "document"));
+  for (const owner of ["workspace:company", "clerk:personal"]) {
+    const clear = bindWorkspace(owner);
+    try {
+      assert.equal(openWorkspace(), owner);
+      for (const path of [
+        "/api/findings/1/report",
+        "/api/evidence/1/screenshot",
+        "/api/evidence/1",
+        "/api/runs/1/trace",
+        "/api/runs/1/export",
+        "/api/runs/1/diagnostics",
+        "/api/integrations/github/start?returnTo=reviews",
+        "/api/integrations/linear/start",
+        "/api/integrations/notifications/slack/start",
+        "/api/reviews/media?src=a%23b",
+      ]) {
+        const url = new URL(workspaceApi(path), "https://lux.example");
+        assert.equal(url.searchParams.get("workspace"), owner);
+        url.searchParams.delete("workspace");
+        assert.equal(url.pathname + url.search, path);
+      }
+      assert.equal(
+        workspaceApi("https://other.example/api/report"),
+        "https://other.example/api/report",
+      );
+      assert.equal(document.cookie, "lux_workspace=workspace:saved");
+    } finally {
+      clear();
+    }
+  }
+});
+
+test("dashboard links, images and full page requests carry their workspace", async () => {
+  const { readdir, readFile } = await import("node:fs/promises");
+  const dir = new URL("../web/", import.meta.url);
+  for (const file of await readdir(dir)) {
+    if (!/\.tsx?$/.test(file)) continue;
+    const source = await readFile(new URL(file, dir), "utf8");
+    const direct =
+      /(?:\b(?:href|src|action)\s*=\s*\{?|\b(?:leaveFor|fetch|location\.assign|location\.replace|window\.open)\s*\()\s*["'`]\/api\/(?!operator\/|diagnostics\/browser)/g;
+    assert.doesNotMatch(source, direct, file);
+  }
+});
+
+test("review recordings and examples stay with their workspace", async () => {
+  const { hostedReviewMedia } = await import("../src/reviews.ts");
+  const sha = "a".repeat(40);
+  const source = "https://raw.githubusercontent.com/acme/shop/" + sha + "/";
+  const feed = hostedReviewMedia(
+    {
+      targetBranch: "main",
+      repository: "acme/shop",
+      hasMore: false,
+      bugs: [
+        {
+          id: "1",
+          title: "Example",
+          url: "https://github.com/acme/shop/pull/1",
+          sha,
+          draft: false,
+          evidence: {
+            kind: "video",
+            steps: [],
+            summary: "",
+            commit: sha,
+            before: source + "before.mp4",
+            after: source + "after.mp4",
+            examples: [
+              { kind: "image", src: source + "one.png", description: "One" },
+            ],
+          },
+        },
+      ],
+    },
+    1,
+    "/api",
+    "workspace:company",
+  );
+  const media = feed.bugs[0]!.evidence!;
+  for (const url of [media.before, media.after, media.examples![0]!.src]) {
+    const parsed = new URL(url, "https://lux.example");
+    assert.equal(parsed.pathname, "/api/reviews/media");
+    assert.equal(parsed.searchParams.get("workspace"), "workspace:company");
+  }
+});

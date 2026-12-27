@@ -1,3 +1,4 @@
+import { openWorkspace } from "./workspace-api.ts";
 import { dashboardHash, openedFindingQueue } from "./address.ts";
 import { validTimeZone } from "../src/time-zone.ts";
 // What the findings list last showed in this tab: its filters (as the list's
@@ -99,7 +100,9 @@ const browserEntry = () =>
  * the filters of one workspace never belong to another.
  */
 export const historyPage = () => {
-  const workspace = /(?:^|; )lux_workspace=([^;]*)/.exec(document.cookie)?.[1];
+  const workspace =
+    openWorkspace() ??
+    /(?:^|; )lux_workspace=([^;]*)/.exec(document.cookie)?.[1];
   return `${workspace ?? ""} ${browserEntry() ?? `${visit()}${dashboardHash()}`}`;
 };
 
