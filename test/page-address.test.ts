@@ -433,6 +433,19 @@ test("a copied log record keeps the finding code and drops any previous page tit
   );
 });
 
+test("list and log addresses drop redirect_url like record pages do", () => {
+  assert.equal(
+    withoutPageTitle("/northwind/findings?redirect_url=%2Fruns"),
+    "/northwind/findings",
+  );
+  assert.equal(
+    withoutPageTitle(
+      "/northwind/run/1/logs?finding=NOR-1&redirect_url=%2Fruns",
+    ),
+    "/northwind/run/1/logs?finding=NOR-1",
+  );
+});
+
 test("every sign-in handoff leaves the private title behind", async () => {
   const { safeAuthRedirect, authUrl, sessionEndedUrl } =
     await import("../app/auth-redirect.ts");

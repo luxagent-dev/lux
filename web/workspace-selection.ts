@@ -15,12 +15,16 @@ function equivalentHash(hash: string, personal: boolean) {
   return `#${route.name}`;
 }
 
+export function rememberWorkspace(owner: string, personal: boolean) {
+  document.cookie = `lux_workspace=${personal ? "" : owner}; Path=/; SameSite=Lax; ${location.protocol === "https:" ? "Secure; " : ""}${personal ? "Max-Age=0" : "Max-Age=2592000"}`;
+}
+
 export function selectWorkspace(
   owner: string,
   personal = false,
   hash = equivalentHash(dashboardHash(), personal),
 ) {
-  document.cookie = `lux_workspace=${personal ? "" : owner}; Path=/; SameSite=Lax; ${location.protocol === "https:" ? "Secure; " : ""}${personal ? "Max-Age=0" : "Max-Age=2592000"}`;
+  rememberWorkspace(owner, personal);
 
   forgetLists();
   replaceAddress(`/${hash}`);

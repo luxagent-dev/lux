@@ -10,11 +10,14 @@ import type { FindingWorkspace } from "./model.ts";
 import type { WorkspaceList } from "./workspace-switcher.tsx";
 
 export function followPagePaths(
-  list: WorkspaceList,
+  list: WorkspaceList | { current: string; slug: string },
   resolve: typeof recordAddress,
   request: <T>(url: string) => Promise<T>,
 ) {
-  const current = list.workspaces.find((item) => item.owner === list.current);
+  const current =
+    "slug" in list
+      ? { owner: list.current, slug: list.slug }
+      : list.workspaces.find((item) => item.owner === list.current);
   if (!current?.slug) return;
   const slug = current.slug;
   let version = 0;
@@ -51,6 +54,7 @@ export function followPagePaths(
     const record = project ? "project" : route === "logs" ? "run" : route;
     const key = project || id;
     const preferred = query.get("workspaceOwner") || list.current;
+    if ("slug" in list && preferred !== list.current) return;
     if (
       record &&
       key &&
@@ -90,7 +94,10 @@ export function followPagePaths(
       )
     )
       return;
-    const target = list.workspaces.find((item) => item.owner === preferred);
+    const target =
+      "slug" in list
+        ? current
+        : list.workspaces.find((item) => item.owner === preferred);
     if (!target) {
       if (resource !== "findings" && resource !== "feed") return;
       const queues = await request<FindingWorkspace[]>(

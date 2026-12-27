@@ -136,12 +136,16 @@ test("the workflow keeps the selected machine when routing gives no answer", asy
   const step = jobs.route.steps.find(
     (item: { id?: string }) => item.id === "route",
   );
+  assert.equal(
+    jobs.route.if,
+    "github.server_url == 'https://github.com' && github.event_name == 'pull_request' && vars.LUX_FEEDBACK_RUNNER == 'lux-mini-feedback'",
+  );
   assert.equal(step.env.FEEDBACK_RUNNER, "${{ " + selection + " }}");
   assert(
-    jobs.test["runs-on"].endsWith(
+    jobs.validation["runs-on"].endsWith(
       "needs.route.outputs.runner || " + selection + " }}",
     ),
   );
-  assert.equal(jobs.test.needs, "route");
-  assert.equal(jobs.test.if, "${{ !cancelled() }}");
+  assert.equal(jobs.validation.needs, "route");
+  assert.equal(jobs.validation.if, "${{ !cancelled() }}");
 });

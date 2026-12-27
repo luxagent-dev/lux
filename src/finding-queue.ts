@@ -190,8 +190,11 @@ export async function listFindingQueue(
         AND data->>'origin'=ANY($${index}::text[])
     ))`;
   const [countResult, result, projects, tags] = await Promise.all([
+    // Check the selection against the entire filtered list before pagination.
     store.query(
-      `SELECT count(*)::int AS total FROM lux_records
+      `SELECT count(*)::int AS total
+         ${query.selectedIds?.length ? ", array_agg(id) FILTER (WHERE id = ANY($21::uuid[])) AS selected" : ""}
+       FROM lux_records
        WHERE owner=$1 AND kind='finding'
          AND coalesce(data->>'status','') <> 'duplicate'
          AND ($2='' OR data->>'projectId'=$2)
@@ -224,6 +227,7 @@ export async function listFindingQueue(
         query.timeZone,
         query.tag || null,
         query.assignedToMe,
+        ...(query.selectedIds?.length ? [query.selectedIds] : []),
       ],
     ),
     store.query(
@@ -367,6 +371,9 @@ export async function listFindingQueue(
     page: query.page,
     pageSize: query.pageSize,
     total: Number(countResult.rows[0]?.total || 0),
+    ...(query.selectedIds?.length
+      ? { matchingSelectedIds: countResult.rows[0]?.selected ?? [] }
+      : {}),
     workflow: states,
     projects: projects.map(({ id, name, origin }) => ({ id, name, origin })),
     tags,

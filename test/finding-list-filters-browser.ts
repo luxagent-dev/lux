@@ -381,6 +381,8 @@ try {
       await first.locator("[data-finding-title]").waitFor();
       await first.goBack();
       await shows("Back past Runs and the finding keeps it", [hand.chip]);
+      await first.reload();
+      await shows("reload after both Back steps keeps it", [hand.chip]);
     }
 
     // The address of a list left behind still names the project whose filter
@@ -501,7 +503,13 @@ try {
     await shows("second tab, no filters", [], { page: second });
     await second.close();
 
-    if (!workspace) {
+    if (workspace) {
+      // A company viewer cannot open another person's personal queue.
+      await fresh(
+        `#findings?workspaceOwner=${encodeURIComponent(owner)}&projectId=${queues.personal.projects["My Shop"]}&${usual}`,
+      );
+      await first.getByText("Can't load findings").first().waitFor();
+    } else {
       await fresh();
       await shows("before a saved view", []);
       await pickInFindingsMenu(first, "Saved views");
@@ -570,15 +578,27 @@ try {
           queue: queues.company,
         });
         await first.goBack();
-        await shows("Back in the other workspace", [], {
+        await shows("Back to the personal list", []);
+        await first.goForward();
+        await shows("Forward to the company list", [], {
           queue: queues.company,
         });
+        await first.goBack();
+        await shows("Back leaves the saved workspace alone", []);
+        const home = await context.newPage();
+        await home.goto(origin);
+        await shows("the saved company in a new tab", [], {
+          page: home,
+          queue: queues.company,
+        });
+        await home.close();
         await switchTo(/^Personal/);
-        await shows("and back again", []);
+        await shows("choose the already open personal workspace", []);
 
-        // An address of one workspace under another says that it can't open.
+        // History keeps the workspace that owned the project, even after
+        // choosing a different default for new tabs.
         await fresh();
-        await shows("start, before a project", []);
+        await shows("the saved personal workspace at the root", []);
         await openProject(shop);
         await shows("a project, to switch workspace", [shop]);
         await go("runs");
@@ -589,9 +609,16 @@ try {
           .filter({ hasText: "Northwind" })
           .waitFor();
         await first.goBack();
-        await first.getByText("Can't load findings").first().waitFor();
+        await shows("Back to the personal project", [shop]);
         await first.goBack();
-        await shows("Back to the start in the other workspace", [], {
+        await shows("Back to the personal list before the project", []);
+        await first.goForward();
+        await shows("Forward to the personal project", [shop]);
+        await first.goForward();
+        await first.waitForURL("**/northwind/runs");
+        await first.getByRole("heading", { name: "Runs", level: 1 }).waitFor();
+        await go("findings");
+        await shows("the company list after Forward", [], {
           queue: queues.company,
         });
 

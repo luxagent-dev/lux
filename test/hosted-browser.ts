@@ -1,3 +1,4 @@
+import { nextReady } from "./next-ready.ts";
 import {
   openSetting as openSettingOn,
   openSettingsMenu,
@@ -21,7 +22,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { chromium, type Locator } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { defaultScope } from "../src/scope.ts";
 import { DEFAULT_MODEL, MODELS, modelRates } from "../src/models.ts";
@@ -42,7 +43,7 @@ assert(
 const pool = new Pool({ connectionString: url });
 await migrate(pool);
 const secret = randomBytes(32).toString("hex"),
-  port = await freePort(),
+  port = await testPort(),
   origin = `http://localhost:${port}`,
   userId = `user_${randomUUID()}`,
   owner = `clerk:${userId}`;
@@ -77,7 +78,7 @@ const encryptionKey = randomBytes(32).toString("base64");
 process.env.LUX_ENCRYPTION_KEY = encryptionKey;
 // The API token journey serves a synthetic provider on this port. The server's
 // own hosted run checks reach it through test/openai-fixture.ts.
-const providerPort = await freePort();
+const providerPort = await testPort();
 const child = spawn(
   process.execPath,
   [
@@ -121,9 +122,11 @@ const child = spawn(
       CRON_SECRET: randomBytes(32).toString("hex"),
       GITHUB_APP_WEBHOOK_SECRET: "local-github-webhook-test",
     },
-    stdio: ["ignore", "ignore", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   },
 );
+// Browser launch and server startup run together. Check both inside cleanup.
+const startup = nextReady(child, origin).catch((error: Error) => error);
 // Next binds the first Node-resolved localhost address. Pin Chromium to that
 // same address so DNS cache failures cannot interrupt a local navigation.
 const loopback = (await lookup("localhost")).address;
@@ -137,25 +140,8 @@ const externalSDK = new Promise<void>((resolve) => {
   releaseSDK = resolve;
 });
 async function verify() {
-  let ready = false;
-  for (let i = 0; i < 100; i++) {
-    try {
-      if (
-        (
-          await fetch(`${origin}/api/state`, {
-            signal: AbortSignal.timeout(2000),
-          })
-        ).status === 401
-      ) {
-        ready = true;
-        break;
-      }
-    } catch {
-      // Not ready yet; poll again.
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  assert(ready, "Next server did not start.");
+  const failure = await startup;
+  if (failure instanceof Error) throw failure;
   // This test checks Clerk's real server verifier with a local signing key.
   // Hold the external browser SDK: real Clerk sign-in, renewal and sign-out
   // require a configured Clerk instance and a separate live acceptance check.
