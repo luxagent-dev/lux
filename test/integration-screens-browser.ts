@@ -154,6 +154,118 @@ try {
         page.locator("[data-brand]"),
         join(output, name, "brand.png"),
       );
+      if (name === "desktop-dark") {
+        let baseline = "";
+        for (const limit of [60, 5, 4, 6, 3, 7, 2, 8, 9, 1, 10]) {
+          const pair: boolean[] = [];
+          for (const method of ["old", "new"]) {
+            const sample = await browser.newPage({
+              viewport: { width: size.width, height: size.height },
+              colorScheme,
+              reducedMotion: "reduce",
+            });
+            await sample.goto(`file://${first.page}`);
+            const target = sample.locator('[data-flow="discord-start-a-run"]');
+            await target.waitFor();
+            await sample.evaluate(async () => {
+              await document.fonts.ready;
+            });
+            await saveElementPicture(
+              sample.locator('[data-flow="discord-home"]'),
+              join(output, name, `home-${method}-${limit}.png`),
+            );
+            const cdp = await sample.context().newCDPSession(sample);
+            console.log("START", method, limit);
+            const guard = setTimeout(() => {
+              console.error("Probe stalled", method, limit);
+              process.exit(1);
+            }, 35000);
+            const path = join(output, name, `discord-${method}-${limit}.png`);
+            const start = performance.now();
+            const picture = (
+              method === "old"
+                ? target.screenshot({ path })
+                : saveElementPicture(target, path)
+            ).then(
+              () => true,
+              (e: Error) => {
+                console.log("ERROR", method, limit, String(e), String(e.cause));
+                return false;
+              },
+            );
+            await sample.evaluate(
+              (limit) =>
+                new Promise<void>((resolve) => {
+                  const w = window as Window & { count?: number };
+                  let n = 0;
+                  const tick = () => {
+                    w.count = ++n;
+                    if (n === limit) resolve();
+                    requestAnimationFrame(tick);
+                  };
+                  requestAnimationFrame(tick);
+                }),
+              limit,
+            );
+            await cdp.send("Emulation.setVirtualTimePolicy", {
+              policy: "pause",
+            });
+            console.log("PAUSED", method, limit);
+            const ok = await picture;
+            const elapsed = performance.now() - start;
+            const bounds = await target.evaluate((el) => ({
+              box: el.getBoundingClientRect().toJSON(),
+              frames: (window as Window & { count?: number }).count,
+              scrollY,
+            }));
+            console.log(
+              "BUDGET",
+              method,
+              limit,
+              ok,
+              elapsed,
+              JSON.stringify(bounds),
+            );
+            pair.push(ok);
+            if (ok) {
+              const png = await readFile(path);
+              const digest = createHash("sha256").update(png).digest("hex");
+              console.log(
+                "SAVED",
+                method,
+                limit,
+                png.readUInt32BE(16),
+                png.readUInt32BE(20),
+                digest,
+              );
+              if (method === "new") {
+                if (limit === 60) baseline = digest;
+                if (!pair[0]) {
+                  console.log(
+                    "PROOF",
+                    JSON.stringify(bounds),
+                    png.readUInt32BE(16),
+                    png.readUInt32BE(20),
+                  );
+                  console.log("DIGEST", digest);
+                  const data = png.toString("base64");
+                  for (let i = 0; i < data.length; i += 3000)
+                    console.log("PICDATA", data.slice(i, i + 3000));
+                  assert.equal(digest, baseline);
+                }
+              }
+            }
+            await cdp.send("Emulation.setVirtualTimePolicy", {
+              policy: "advance",
+            });
+            await cdp.detach();
+            await sample.close();
+            clearTimeout(guard);
+          }
+          if (limit === 60) assert.deepEqual(pair, [true, true]);
+          if (!pair[0] && pair[1]) break;
+        }
+      }
       for (const flow of flows) {
         console.log(`Saving ${name} flow ${flow}`);
         await saveElementPicture(
