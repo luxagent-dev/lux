@@ -710,8 +710,32 @@ function OpenDialogFrame({
     const contain = (event: globalThis.KeyboardEvent) => {
       if (event.target === dialog) containTabFocus(event);
     };
+    // Disabling the focused button sends focus to the page. Keep it in
+    // the dialog until the button returns, unless the person moved on.
+    const pending = new MutationObserver(() => {
+      if (!button || button.disabled) return;
+      pending.disconnect();
+      if (document.activeElement === dialog) button.focus();
+    });
+    let button: HTMLButtonElement | undefined;
+    const holdFocus = (event: FocusEvent) => {
+      if (
+        !(event.target instanceof HTMLButtonElement) ||
+        !event.target.disabled
+      )
+        return;
+      button = event.target;
+      pending.disconnect();
+      pending.observe(button, { attributeFilter: ["disabled"] });
+      dialog.focus({ preventScroll: true });
+    };
+    dialog.addEventListener("focusout", holdFocus);
     dialog.addEventListener("keydown", contain);
-    return () => dialog.removeEventListener("keydown", contain);
+    return () => {
+      pending.disconnect();
+      dialog.removeEventListener("focusout", holdFocus);
+      dialog.removeEventListener("keydown", contain);
+    };
   }, [frame]);
   return (
     <div
