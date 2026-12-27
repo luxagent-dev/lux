@@ -41,6 +41,7 @@ try {
   });
   assert.equal(created.status, 201);
   const company = (await created.json()).owner as string;
+  let companyAgent = "";
   for (const workspace of [owner, company]) {
     const store = new PostgresStore(workspace);
     const project = await store.insert(
@@ -51,6 +52,7 @@ try {
       "agent",
       agentSchema.parse({ projectId: project.id, name: "Checkout" }),
     );
+    if (workspace === company) companyAgent = agent.id;
     const now = new Date().toISOString();
     const runId = randomUUID();
     const findingId = randomUUID();
@@ -325,6 +327,18 @@ try {
         await title.waitFor();
         assert.equal(page.url(), origin + titled);
       }
+      const agent = origin + "/northwind/agent/1/checkout";
+      const checkout = page.getByRole("heading", {
+        name: "Checkout",
+        level: 1,
+        exact: true,
+      });
+      await page.goto(origin + "/#agent/" + companyAgent);
+      await page.waitForURL(agent);
+      await checkout.waitFor();
+      await page.reload();
+      await checkout.waitFor();
+      assert.equal(page.url(), agent);
       const logs = origin + "/northwind/run/1/logs?finding=NOR-1";
       await page.goto(origin + "/#logs/" + run + "?finding=" + id);
       await page.waitForURL(logs);
