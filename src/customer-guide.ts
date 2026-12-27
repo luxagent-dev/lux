@@ -190,7 +190,7 @@ export const customerGuide = {
       "POST",
       "/workspace/connectors",
       "admin",
-      "Create a workspace connector with name, origins (exact HTTP/HTTPS origins), immutable Podman image sha256 ID, and capacity 1–5. Save the returned token once. On the customer host, clone https://github.com/luxagent-dev/lux, run bun install, then bun run lux connector --help. The worker image (ghcr.io/luxagent-dev/lux-worker) is not public: ask Lux support at /support for access, then pull it with Podman first. lux connector init accepts its name or ID and installs the Chromium security profile. The connector uses outbound HTTPS and existing run-scoped worker RPC; it never receives model billing keys or database access.",
+      "Ask Lux support at /support for access to ghcr.io/luxagent-dev/lux-worker. Pull the image with Podman on the connector host. Create the connector with a name, exact HTTP or HTTPS origins, the immutable sha256 image ID and a capacity of 1–5 workers. Save the token now. On the host, clone https://github.com/luxagent-dev/lux. In the repository, run bun install, set LUX_CONNECTOR_TOKEN to the returned token, then run bun run lux connector --help. The init command accepts the image name or ID and installs the Chromium security profile. The connector uses outbound HTTPS and run-scoped RPC. It never receives model billing keys or database access.",
     ],
     [
       "PUT",

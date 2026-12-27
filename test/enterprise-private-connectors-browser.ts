@@ -69,22 +69,39 @@ try {
       await page
         .getByLabel("Connector token (shown once)", { exact: true })
         .waitFor();
-      assert(
-        (
-          await page
-            .getByLabel("Connector token (shown once)", { exact: true })
-            .inputValue()
-        ).length >= 40,
+      const token = page.getByLabel("Connector token (shown once)", {
+        exact: true,
+      });
+      const unchanged = await token.evaluateHandle(
+        (field: HTMLInputElement) => {
+          const value = field.value;
+          return () =>
+            field.isConnected && value.length >= 40 && field.value === value;
+        },
       );
       // The buttons are off until the list has reloaded.
       await page
         .getByRole("button", { name: "Copy token", exact: true })
         .click({ trial: true });
       assert.deepEqual(
-        (await app.audit(page, `${width}-${theme}-token`)).findings,
+        (await app.audit(page, `${width}-${theme}-token`, [token])).findings,
         [],
       );
+      const repository = "https://github.com/luxagent-dev/lux";
+      await context.route(repository, (route) =>
+        route.fulfill({ body: "Repository" }),
+      );
+      const [tab] = await Promise.all([
+        page.waitForEvent("popup"),
+        page.getByRole("link", { name: "the Lux repository" }).click(),
+      ]);
+      assert.equal(tab.url(), repository);
+      await tab.close();
+      assert(await token.isVisible());
+      assert(await unchanged.evaluate((same) => same()));
+      await unchanged.dispose();
       await page.getByRole("button", { name: "Done", exact: true }).click();
+      await token.waitFor({ state: "detached" });
       const row = page
         .locator(".record-row")
         .filter({ has: page.getByText(name, { exact: true }) });

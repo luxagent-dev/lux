@@ -97,13 +97,16 @@ export function ConnectorsDialog({
             <Button onClick={() => setToken("")}>Done</Button>
           </div>
           <p>
-            The machine in the private network needs Podman, the approved worker
-            image, and a clone of{" "}
-            <Link href="https://github.com/luxagent-dev/lux">
+            On a machine in your private network, clone{" "}
+            <Link
+              href="https://github.com/luxagent-dev/lux"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               the Lux repository
             </Link>
-            . In the clone, run <code>bun install</code>, set{" "}
-            <code>LUX_CONNECTOR_TOKEN</code> to this token, and run{" "}
+            . In the repository, run <code>bun install</code>, set{" "}
+            <code>LUX_CONNECTOR_TOKEN</code> to this token, then run{" "}
             <code>bun run lux connector --help</code>.
           </p>
         </section>
@@ -138,8 +141,11 @@ export function ConnectorsDialog({
         >
           {editing === "new" ? (
             <p>
-              Setup needs help from Lux, because the worker image is not public.{" "}
-              <Link href="/support">Contact support</Link>
+              <Link href="/support" target="_blank" rel="noopener noreferrer">
+                Contact Lux support
+              </Link>{" "}
+              for access to the worker image. Pull it with Podman on a machine
+              in your private network.
             </p>
           ) : null}
           <Input
