@@ -117,7 +117,10 @@
     "test/self-hosted-forms-browser.ts": 20666,
     "test/session-origin-http.ts": 3678,
     "test/sign-in-history-browser.ts": 59892,
-    "test/sign-in-page-browser.ts": 252056,
+    "test/sign-in-page-browser.ts#journey=desktop": 78996,
+    "test/sign-in-page-browser.ts#journey=forms": 79988,
+    "test/sign-in-page-browser.ts#journey=phone": 71839,
+    "test/sign-in-page-browser.ts#journey=recovery": 70961,
     "test/signed-out-browser-errors-http.ts": 5748,
     "test/synthetics-report-http.ts": 16955,
     "test/workspace-invitation-email-http.ts": 14547
