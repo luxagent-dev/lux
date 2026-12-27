@@ -132,9 +132,12 @@ test("the PR feedback command blocks a real transitive error and records recover
   const f = await fixture();
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: f.root, encoding: "utf8" }).trim();
-  const execute = (base: string) => {
+  const execute = (base: string, runner = "self-hosted") => {
     const env = { ...process.env };
+    env.RUNNER_ENVIRONMENT = runner;
     delete env.NODE_TEST_CONTEXT;
+    delete env.DATABASE_URL;
+    delete env.LUX_TEST_DATABASE_URL;
     return spawnSync(
       process.execPath,
       [resolve("scripts/ci-feedback.mjs"), "--base", base],
@@ -148,8 +151,13 @@ test("the PR feedback command blocks a real transitive error and records recover
     await writeFile(join(f.root, "src/value.ts"), "export const value = 2;\n");
     git("add", ".");
     git("commit", "-m", "Broken transitive value");
+    const concurrency = async () =>
+      JSON.parse(
+        await readFile(join(f.root, "test-results/suite-unit.json"), "utf8"),
+      ).concurrency;
     const broken = execute(base);
     assert.equal(broken.status, 1, broken.stdout + broken.stderr);
+    assert.equal(await concurrency(), 3);
     const receiptPath = join(f.root, "test-results/ci-feedback.json");
     const failed = JSON.parse(await readFile(receiptPath, "utf8"));
     assert.equal(failed.state, "failed");
@@ -161,8 +169,9 @@ test("the PR feedback command blocks a real transitive error and records recover
     );
     git("add", "src/value.ts");
     git("commit", "-m", "Repair transitive value");
-    const repaired = execute(base);
+    const repaired = execute(base, "github-hosted");
     assert.equal(repaired.status, 0, repaired.stdout + repaired.stderr);
+    assert.equal(await concurrency(), 5);
     const passed = JSON.parse(await readFile(receiptPath, "utf8"));
     assert.equal(passed.state, "passed");
     assert.deepEqual(passed.files, ["test/value.test.ts"]);

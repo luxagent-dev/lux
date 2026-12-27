@@ -12,7 +12,22 @@ try {
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"] as const) {
       const { page, context } = await app.page(user, workspace, width, theme);
+      await page.route(
+        "**/api/workspace/service-accounts",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Temporarily unavailable." },
+          }),
+        { times: 1 },
+      );
       await app.openSettings(page, width, "Service accounts");
+      await page.getByText("Temporarily unavailable.").waitFor();
+
+      await page.getByRole("button", { name: "Try again" }).click();
+      await page
+        .getByText("Temporarily unavailable.")
+        .waitFor({ state: "detached" });
       await page
         .getByRole("button", { name: "New service account", exact: true })
         .click();

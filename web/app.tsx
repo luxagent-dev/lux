@@ -97,6 +97,7 @@ import {
   type ComponentProps,
   type ReactNode,
   type ReactElement,
+  type RefObject,
   type ReactPromise,
   useSyncExternalStore,
   type MouseEvent,
@@ -557,12 +558,14 @@ export function Dashboard({
   accountAction,
   accountEmail,
   signOut,
+  signingOut,
   initialState,
   initialError,
 }: {
   accountAction?: ReactElement;
   accountEmail?: string;
   signOut?: () => void;
+  signingOut?: RefObject<boolean>;
   initialState?: State;
   initialError?: string;
 }) {
@@ -596,8 +599,11 @@ export function Dashboard({
     variant: "error" as "error" | "default",
   });
   const setNotice = useCallback(
-    (message: string) => setNoticeState({ message, variant: "error" }),
-    [],
+    (message: string) => {
+      if (signingOut?.current && message === "Sign in to continue.") return;
+      setNoticeState({ message, variant: "error" });
+    },
+    [signingOut],
   );
   const notifiedAt = useRef(0);
   const notify = useCallback((message: string) => {
@@ -765,7 +771,12 @@ export function Dashboard({
       let response: Response;
       try {
         response = await send();
-        if (response.status === 401 && (await renewSession())) {
+        if (
+          response.status === 401 &&
+          !signingOut?.current &&
+          (await renewSession()) &&
+          !signingOut?.current
+        ) {
           requireSession();
           response = await send();
         }
@@ -774,6 +785,8 @@ export function Dashboard({
         throw error;
       }
       if (response.status === 401) {
+        // Logout may start during either fetch or while Clerk renews.
+        if (signingOut?.current) throw new Error("Sign in to continue.");
         sessionRef.current = "expired";
         setSession("expired");
         setDialog(undefined);
@@ -813,7 +826,7 @@ export function Dashboard({
         );
       return result;
     },
-    [],
+    [signingOut],
   );
   const workspaces = useWorkspaceList(request, !!state?.hosted, state?.csrf);
 
@@ -1030,12 +1043,17 @@ export function Dashboard({
     [request, route],
   );
 
-  useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get(
-      "findingInvite",
-    );
+  const [queueJoin, setQueueJoin] = useState<"pending" | "retry">();
+  // Search and Reviews replace the address while a join is in progress.
+  const retryInvite = useRef("");
+  const joinQueue = useCallback(() => {
+    const token =
+      retryInvite.current ||
+      new URLSearchParams(window.location.search).get("findingInvite");
     if (!token || !state?.csrf || acceptedInvite.current === token) return;
     acceptedInvite.current = token;
+    retryInvite.current = token;
+    setQueueJoin("pending");
     void request<{ joined: boolean; workspaceOwner: string }>(
       "/api/findings/team/invites/accept",
       "POST",
@@ -1055,17 +1073,27 @@ export function Dashboard({
         // Told here and not by the browser, so that only one address is written.
         if (waiting) window.dispatchEvent(new HashChangeEvent("hashchange"));
         window.dispatchEvent(new Event("lux:finding-workspace"));
+        retryInvite.current = "";
+        setQueueJoin(undefined);
         notify("You joined the finding queue.");
       })
       .catch((cause) => {
         acceptedInvite.current = "";
+        const status = cause?.status;
+        if (!status || status === 408 || status === 429 || status >= 500) {
+          setQueueJoin("retry");
+          return;
+        }
+        retryInvite.current = "";
+        setQueueJoin(undefined);
         setNotice(
           cause instanceof Error
             ? cause.message
             : "Could not accept invitation.",
         );
       });
-  }, [request, state?.csrf]);
+  }, [request, state?.csrf, notify, setNotice]);
+  useEffect(joinQueue, [joinQueue]);
 
   useEffect(() => {
     const notification = new URLSearchParams(window.location.search).get(
@@ -1549,6 +1577,12 @@ export function Dashboard({
     </WorkspaceFrame>
   );
 
+  if (inviteToken && state && session === "expired")
+    return (
+      <main className="onboarding-body">
+        <SessionNotice />
+      </main>
+    );
   if (inviteToken && state)
     return (
       <DeferredContent placeholder={<OnboardingPlaceholder />}>
@@ -1737,6 +1771,23 @@ export function Dashboard({
       <SessionNotice />
     ) : notice.message ? (
       <Banner id="notice" variant={notice.variant} title={notice.message} />
+    ) : queueJoin ? (
+      <Banner
+        id="notice"
+        className="session-notice"
+        role={queueJoin === "pending" ? "status" : "alert"}
+        variant={queueJoin === "pending" ? "default" : "error"}
+        title={
+          queueJoin === "pending"
+            ? "Joining the findings queue…"
+            : "Couldn’t join the queue."
+        }
+        action={
+          queueJoin === "retry" && (
+            <Banner.Action onClick={joinQueue}>Try again</Banner.Action>
+          )
+        }
+      />
     ) : null;
   const settingsPage =
     route.name === "workspace" ? (
@@ -3220,7 +3271,15 @@ function WorkspaceView(props: {
   workspaceOwner?: string;
 }) {
   if (props.route.name === "reviews")
-    return <Reviews request={props.request} location={props.route} />;
+    return (
+      <Reviews
+        request={props.request}
+        location={props.route}
+        canDecide={
+          !props.state.permissions || props.state.permissions.includes("admin")
+        }
+      />
+    );
   const canEdit =
     !props.state.permissions || props.state.permissions.includes("run");
   if (props.route.name === "checks")

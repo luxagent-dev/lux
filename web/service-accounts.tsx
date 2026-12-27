@@ -20,7 +20,7 @@ export function ServiceAccountsDialog({
   request: RequestFn;
   close: () => void;
 }) {
-  const [accounts, setAccounts] = useState<ServiceAccountSummary[]>([]);
+  const [accounts, setAccounts] = useState<ServiceAccountSummary[]>();
   const [editing, setEditing] = useState<ServiceAccountSummary | "new">();
   const [tokens, setTokens] = useState<ServiceAccountSummary>();
   const [name, setName] = useState("");
@@ -38,7 +38,8 @@ export function ServiceAccountsDialog({
       ),
     [request],
   );
-  useEffect(() => {
+  const start = useCallback(() => {
+    setError("");
     void load().catch((cause) =>
       setError(
         cause instanceof Error
@@ -47,6 +48,7 @@ export function ServiceAccountsDialog({
       ),
     );
   }, [load]);
+  useEffect(start, [start]);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -63,6 +65,25 @@ export function ServiceAccountsDialog({
       setBusy(false);
     }
   };
+  if (!accounts)
+    return (
+      <SettingsSurface
+        id="service-accounts-dialog"
+        title="Service accounts"
+        close={close}
+      >
+        {error ? (
+          <>
+            <Banner variant="error">{error}</Banner>
+            <Button variant="secondary" onClick={start}>
+              Try again
+            </Button>
+          </>
+        ) : (
+          <p role="status">Loading service accounts…</p>
+        )}
+      </SettingsSurface>
+    );
   if (tokens)
     return (
       <TokenDialog

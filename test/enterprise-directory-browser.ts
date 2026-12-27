@@ -30,11 +30,27 @@ try {
         theme,
         "sess_fixture",
       );
+      await page.route(
+        "**/api/workspace/directory",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Temporarily unavailable." },
+          }),
+        { times: 1 },
+      );
       await app.openSettings(page, width, "Sign-in and security");
       await page
         .getByRole("heading", { name: "Company sign-in", exact: true })
         .waitFor();
       await page.getByText("Directory provisioning", { exact: true }).click();
+      const directory = page.locator(".workspace-directory");
+      await directory.getByText("Temporarily unavailable.").waitFor();
+      assert.equal(
+        await directory.getByText("Loading directory settings…").count(),
+        0,
+      );
+      await directory.getByRole("button", { name: "Try again" }).click();
       await page
         .getByRole("button", { name: "Enable directory sync", exact: true })
         .click();
