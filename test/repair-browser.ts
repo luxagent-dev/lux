@@ -243,6 +243,15 @@ try {
         "typecheck",
       );
       await dialog.getByRole("button", { name: "Remove check 3" }).click();
+      // The first Remove button stays mounted but becomes disabled.
+      const addFolder = dialog.getByRole("button", { name: "Add folder" });
+      await addFolder.press("Enter");
+      await dialog.getByRole("textbox", { name: "Folder 2" }).fill("lib");
+      await dialog.getByRole("button", { name: "Remove src" }).press("Enter");
+      await addFolder.and(page.locator(":focus")).waitFor();
+      const folder = dialog.getByRole("textbox", { name: "Folder 1" });
+      assert.equal(await folder.inputValue(), "lib");
+      await folder.fill("src");
       await dialog.getByRole("button", { name: "Back", exact: true }).click();
       assert.match(await buildRow.innerText(), /Custom/);
       // 10 min down to 5 min, and $1.00 down to $0.50.
@@ -305,8 +314,28 @@ try {
         .waitFor();
       await audit("access-error");
       fail = false;
+      // At the maximum, Tab in either direction continues from the stepper.
+      const increase = dialog.getByRole("button", {
+        name: "Increase time limit",
+      });
+      const decrease = dialog.getByRole("button", {
+        name: "Decrease time limit",
+      });
+      await increase.focus();
+      for (let minute = 5; minute < 20; minute++)
+        await page.keyboard.press("Enter");
+      await dialog.getByText("20 min", { exact: true }).waitFor();
+      assert.ok(await increase.isDisabled());
+      await page.keyboard.press("Tab");
+      await dialog
+        .getByRole("button", { name: "Decrease cost limit" })
+        .and(page.locator(":focus"))
+        .waitFor();
+      await decrease.press("Enter");
+      await increase.press("Enter");
+      await page.keyboard.press("Shift+Tab");
+      await decrease.and(page.locator(":focus")).waitFor();
       // Cancel discards the unsaved change.
-      await dialog.getByRole("button", { name: "Increase time limit" }).click();
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
       await fixes.and(page.locator(":focus")).waitFor();
