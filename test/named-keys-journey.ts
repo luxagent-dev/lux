@@ -188,7 +188,9 @@ export async function verifyNamedKeys({
   const { slug } = (
     await pool.query("SELECT lux_workspace_slug($1) AS slug", [owner])
   ).rows[0];
-  await page.waitForURL(`${origin}/${slug}/agent/1/checkout-tests`);
+  await page.waitForURL(`${origin}/${slug}/agent/1/checkout-tests`, {
+    waitUntil: "domcontentloaded",
+  });
   const agent = await api("GET", `/agents/${created.id}`);
   assert.equal(agent.providerKeyId, "acme");
   assert.equal(agent.model, model);

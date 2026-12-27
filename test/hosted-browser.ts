@@ -837,7 +837,9 @@ async function verify() {
       "Your agent is ready. Choose where new bugs from your agents go.",
     )
     .waitFor();
-  await page.waitForURL(`${origin}/${slug}/agent/2/hosted-login`);
+  await page.waitForURL(`${origin}/${slug}/agent/2/hosted-login`, {
+    waitUntil: "domcontentloaded",
+  });
   await page
     .getByRole("button", { name: "Close Connections", exact: true })
     .click();
@@ -960,7 +962,7 @@ async function verify() {
     /Actions used\s*0/,
   );
   const stoppingRunUrl = `${origin}/${slug}/run/1`;
-  await page.waitForURL(stoppingRunUrl);
+  await page.waitForURL(stoppingRunUrl, { waitUntil: "domcontentloaded" });
   let releaseUsage!: () => void, usageRequested!: () => void;
   const usageHeld = new Promise<void>((resolve) => {
     releaseUsage = resolve;
