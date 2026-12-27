@@ -25,7 +25,7 @@ try {
   }
   const failures: number[] = [];
   await mkdir("artifacts/performance", { recursive: true });
-  for (let n = 0; n < 120; n++) {
+  const probe = async (n: number) => {
     const width = 390;
     const context = await browser.newContext({
       viewport: { width, height: 900 },
@@ -45,6 +45,10 @@ try {
     ]);
     const page = await context.newPage();
 
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", {
+      rate: [1, 3, 5, 8][Math.floor(n / 40) % 4]!,
+    });
     await page.addInitScript(() => {
       type State = Window & {
         trace?: unknown[];
@@ -131,11 +135,20 @@ try {
       width > 900 ? 1 : 0,
     );
     if (width <= 900) {
-      const main = await page.locator("main:visible").boundingBox();
+      const visible = page.locator("main:visible");
+      const handle = n % 2 ? await visible.elementHandle() : null;
+      const main = handle
+        ? await handle.boundingBox()
+        : await visible.boundingBox();
 
       if (main?.x !== 0 || main.width < width - 1 || n < 2) {
-        const [picture, trace] = await Promise.all([
+        const [picture, selected, trace] = await Promise.all([
           page.screenshot(),
+          handle?.evaluate((el) => ({
+            connected: el.isConnected,
+            hidden: el.closest("[hidden]")?.id,
+            rect: el.getBoundingClientRect().toJSON(),
+          })),
           page.evaluate(() => {
             const w = window as Window & {
               trace?: unknown[];
@@ -145,7 +158,7 @@ try {
             return w.trace;
           }),
         ]);
-        console.log("PROOF", n, JSON.stringify({ main, trace }));
+        console.log("PROOF", n, JSON.stringify({ main, selected, trace }));
         const data = picture.toString("base64").match(/.{1,3000}/g)!;
         data.forEach((chunk, i) =>
           console.log("PICTURE", n, i, data.length, chunk),
@@ -155,7 +168,9 @@ try {
     }
     assert(html.includes("Current account project"));
     await context.close();
-  }
+  };
+  for (let i = 0; i < 320; i += 4)
+    await Promise.all([0, 1, 2, 3].map((offset) => probe(i + offset)));
   console.log("TOTAL", JSON.stringify(failures));
   assert.deepEqual(failures, []);
 } finally {
