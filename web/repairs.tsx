@@ -253,7 +253,7 @@ export function Repairs({
       <SettingsRow
         className="agent-fix-summary"
         label="Automatic fixes"
-        onClick={configure}
+        onClick={readOnly ? undefined : configure}
         value={
           status ? (
             status.settings.enabled ? (

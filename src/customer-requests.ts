@@ -89,6 +89,8 @@ async function scopedCustomerRequest(
     sharedStore?.pool || database,
     owner,
     request.method,
+    new Date(),
+    currentWorkspaceRequest(),
   );
   ensure(
     access.scopes.includes(
@@ -245,7 +247,13 @@ async function scopedSessionRequest(
   execute: (request: Request, store?: PostgresStore) => Promise<Response>,
 ) {
   if (request.method === "GET" || !request.headers.has("idempotency-key")) {
-    await enforceRequestRate(database, owner, request.method);
+    await enforceRequestRate(
+      database,
+      owner,
+      request.method,
+      new Date(),
+      currentWorkspaceRequest(),
+    );
     return executeCustomerRequest(request, execute, new PostgresStore(owner));
   }
   ensure(
