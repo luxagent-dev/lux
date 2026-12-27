@@ -32,7 +32,7 @@
     "build:local": "bun scripts/build-native-browser.mjs && bun scripts/build-web.mjs && node scripts/design-thumbnails.ts",
     "format:check": "bun fmt --no-script --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github .oxfmtrc.json .oxlintrc.json",
     "test": "bun scripts/build-native-browser.mjs && node scripts/test-suite.mjs unit test/*.test.ts",
-    "test:feedback": "node scripts/test-suite.mjs unit test/ci-*.test.ts test/design-thumbnail-capture.test.ts test/discord-release-setup.test.ts test/queued-release.test.ts test/release.test.ts test/release-discord-http.test.ts test/release-migrations.test.ts test/release-migration-client.test.ts test/verify-parallel.test.ts test/mini-backup.test.ts test/pre-push.test.ts test/test-cases.test.ts",
+    "test:feedback": "node scripts/test-suite.mjs unit test/ci-*.test.ts test/design-thumbnail-capture.test.ts test/discord-release-setup.test.ts test/queued-release.test.ts test/release.test.ts test/release-discord-http.test.ts test/release-migrations.test.ts test/release-migration-client.test.ts test/check-design.test.ts test/verify-parallel.test.ts test/mini-backup.test.ts test/pre-push.test.ts test/test-cases.test.ts",
     "ci:security": "node scripts/ci-security.mjs",
     "ci:browser": "node scripts/test-suite.mjs browser",
     "ci:traces": "node test/traces-browser.ts",
