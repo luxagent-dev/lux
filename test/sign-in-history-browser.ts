@@ -86,6 +86,64 @@ const backTo = async (page: Page, path: string) => {
   assert.fail(`Back never reached ${path}, but ${page.url()}`);
 };
 
+// Deliver Back as the filtered list arrives, before its effects have run.
+// That earlier render must not count the restored filters as a human edit.
+async function backDuringListUpdate(page: Page) {
+  await page.addInitScript(() => {
+    window.addEventListener(
+      "hashchange",
+      function holdBack(event) {
+        if (
+          location.hash !== "#findings" ||
+          !event.oldURL.includes("severity=high")
+        )
+          return;
+        window.removeEventListener("hashchange", holdBack, true);
+        event.stopImmediatePropagation();
+        const inbox = document.querySelector(".finding-inbox")!;
+        const set = inbox.setAttribute;
+        inbox.setAttribute = (name, value) => {
+          set.call(inbox, name, value);
+          if (name !== "data-inbox-ready") return;
+          inbox.setAttribute = set;
+          window.dispatchEvent(new HashChangeEvent("hashchange", event));
+        };
+      },
+      { capture: true },
+    );
+  });
+  await page.reload();
+  await heading(page, "Runs").waitFor();
+  const path = "**/api/findings/search";
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(path, async (route) => {
+    if (route.request().postDataJSON().severity === "high") await held;
+    await route.continue();
+  });
+  try {
+    const filtered = page.waitForRequest(
+      (request) =>
+        request.url().endsWith("/api/findings/search") &&
+        request.postDataJSON().severity === "high",
+    );
+    await stepBack(page);
+    await filtered;
+    const restored = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/findings/search") &&
+        !response.request().postDataJSON().severity,
+    );
+    await stepBack(page);
+    release();
+    await restored;
+    assert.equal(new URL(page.url()).hash, "#findings");
+  } finally {
+    release();
+    await page.unroute(path);
+  }
+}
+
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
@@ -210,18 +268,27 @@ try {
       };
       try {
         delivered = "";
-        await page.goto(
+        const signUp =
           local.origin +
-            "/sign-up?redirect_url=" +
-            encodeURIComponent(destination),
-        );
+          "/sign-up?redirect_url=" +
+          encodeURIComponent(destination);
+        await page.goto(signUp);
         await page.getByRole("button", { name: "Email me a code" }).click();
         await code.waitFor();
         assert.ok(delivered);
         if (outcome === "retry") {
           await create("incorrect");
           await page.getByText(/That code doesn't work/).waitFor();
-          assert.ok((await code.inputValue()) === "incorrect");
+          const invalid = page.locator('input[aria-invalid="true"]:focus');
+          await invalid.and(code).waitFor();
+          assert.equal(await code.inputValue(), "incorrect");
+          const secret = page.getByLabel("Password", { exact: true });
+          assert.equal(await secret.getAttribute("aria-invalid"), null);
+          await secret.fill("short");
+          await submit.click();
+          await invalid.and(secret).waitFor();
+          assert.equal(await code.getAttribute("aria-invalid"), null);
+          assert.equal(await code.inputValue(), "incorrect");
           await page.goto(signIn);
           await form(page).waitFor();
         } else {
@@ -251,6 +318,16 @@ try {
           ).rowCount,
           1,
         );
+        if (outcome === "created") {
+          // The invitation is still open, but the address now has an account.
+          await page.context().clearCookies();
+          await page.goto(signUp);
+          await page.getByRole("button", { name: "Email me a code" }).click();
+          await page.getByText(/This email has an account/).waitFor();
+          await form(page)
+            .and(page.locator('input[aria-invalid="true"]:focus'))
+            .waitFor();
+        }
         console.log("ok   Back after account", outcome);
       } catch (error) {
         const url = new URL(page.url());
@@ -322,6 +399,231 @@ try {
   const hosted = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   try {
     const clerk = clerkBuildFixture();
+    // Hold Clerk's navigation until the dashboard has handled a rejected
+    // workspace read. A deliberate logout must win in either order.
+    const redirected: string[] = [];
+    for (const width of [1440, 390]) {
+      for (const timing of ["before", "during", "expired", "gone"]) {
+        const context = await browser.newContext({
+          viewport: { width, height: 844 },
+          reducedMotion: "reduce",
+        });
+        const deadline = setTimeout(() => void context.close(), 30_000);
+        try {
+          console.log("Workspace read", timing, width);
+          const { origin } = hosted;
+          await context.addCookies([
+            {
+              name: "__client_uat",
+              value: String(Math.floor(Date.now() / 1000)),
+              url: origin,
+            },
+            {
+              name: "__session",
+              value: hosted.token(`user_token_email_${randomUUID()}`),
+              url: origin,
+            },
+          ]);
+          await context.addInitScript(() => {
+            if (location.pathname !== "/") return;
+            const resources = {
+              client: {
+                signIn: {},
+                signUp: {},
+                get sessions() {
+                  return document.body?.hasAttribute("data-signed-out")
+                    ? []
+                    : [{}];
+                },
+                activeSessions: [],
+              },
+              session: null,
+              user: null,
+              organization: null,
+            };
+            Object.assign(window, {
+              Clerk: {
+                ...resources,
+                version: "6.0.0",
+                get loaded() {
+                  return !document.body?.hasAttribute("data-clerk-loading");
+                },
+                get status(): string {
+                  return this.loaded ? "ready" : "loading";
+                },
+                addListener(listener: (value: typeof resources) => void) {
+                  listener(resources);
+                  return () => {};
+                },
+                on(
+                  event: string,
+                  listener: (status: string) => void,
+                  options?: { notify: boolean },
+                ) {
+                  if (event !== "status") return;
+                  if (options?.notify) listener(this.status);
+                  if (!this.loaded)
+                    window.addEventListener(
+                      "clerk-ready",
+                      () => listener("ready"),
+                      { once: true },
+                    );
+                },
+                off() {},
+                async signOut() {
+                  const failure = document.body.dataset.failure;
+                  delete document.body.dataset.failure;
+                  if (failure === "reject") throw new Error("Logout failed.");
+                  if (document.body.dataset.logout)
+                    throw new Error("Duplicate logout");
+                  document.body.dataset.logout = "started";
+                  await new Promise<void>((resolve) =>
+                    window.addEventListener("finish-logout", () => resolve(), {
+                      once: true,
+                    }),
+                  );
+                  location.assign("/");
+                },
+              },
+            });
+          });
+          await context.route(`${clerk.issuer}/**`, (route) =>
+            route.fulfill({
+              contentType: "text/javascript",
+              headers: { "access-control-allow-origin": "*" },
+              body: "",
+            }),
+          );
+          const page = await context.newPage();
+          page.setDefaultTimeout(10_000);
+          await page.goto(origin + "/#findings");
+          await onFindings(page);
+          const menu = page.locator(
+            width === 1440
+              ? ".lux-sidebar .workspace-switcher:enabled"
+              : ".mobile-topbar .workspace-switcher:enabled",
+          );
+          await menu.waitFor();
+          await page.waitForLoadState("networkidle");
+          const logout = async () => {
+            await menu.click();
+            await page.getByRole("menuitem", { name: "Log out" }).click();
+          };
+          if (timing === "gone") {
+            // Another tab has removed the last session. Clerk would resolve
+            // without a redirect, so this page must open the homepage itself.
+            await context.clearCookies();
+            await page.evaluate(() => {
+              document.body.dataset.signedOut = "";
+            });
+            await logout();
+            await page.waitForURL(origin + "/");
+            await page
+              .getByRole("link", { name: "Sign in", exact: true })
+              .first()
+              .waitFor();
+            continue;
+          }
+          const returnTo = new URL(page.url()).hash;
+          // Hold the data response in this document. Navigating away discards
+          // the wait without leaving a network route for Playwright to finish.
+          const refresh = async () => {
+            await page.evaluate(() => {
+              const send = window.fetch;
+              window.fetch = async (input, init) => {
+                if (!String(input).startsWith("/api/state"))
+                  return send(input, init);
+                window.fetch = send;
+                document.body.dataset.read = "started";
+                await new Promise<void>((resolve) =>
+                  window.addEventListener("reject-read", () => resolve(), {
+                    once: true,
+                  }),
+                );
+                return Response.json({}, { status: 401 });
+              };
+              document.dispatchEvent(new Event("visibilitychange"));
+            });
+            await page.locator("body[data-read]").waitFor();
+          };
+          if (timing !== "during") await refresh();
+          if (timing === "during" && width === 1440) {
+            await page.evaluate(() => {
+              document.body.dataset.failure = "reject";
+            });
+            await logout();
+            const dialog = page.getByRole("dialog", {
+              name: "Could not log out",
+            });
+            await dialog.getByRole("button", { name: "Try again" }).click();
+          } else if (timing === "before") {
+            // The dashboard can be interactive before Clerk finishes loading.
+            await page.evaluate(() => {
+              document.body.dataset.clerkLoading = "";
+            });
+            await logout();
+            assert.equal(await page.getByText("Could not log out").count(), 0);
+            assert.equal(await page.locator("body[data-logout]").count(), 0);
+            await page.evaluate(() => {
+              delete document.body.dataset.clerkLoading;
+              window.dispatchEvent(new Event("clerk-ready"));
+            });
+          } else if (timing !== "expired") await logout();
+          if (timing !== "expired")
+            await page.locator("body[data-logout]").waitFor();
+          if (timing === "during" && width === 390) {
+            // A silent provider may still complete. Do not start a second
+            // logout or let a late 401 steal the first one's navigation.
+            const slow = page.getByRole("dialog", {
+              name: "Logging out is taking longer than usual",
+            });
+            await slow.waitFor({ timeout: 15_000 });
+            assert.equal(await slow.getByText("Try again").count(), 0);
+            await slow.getByRole("button", { name: "Reload page" }).waitFor();
+          }
+          await context.clearCookies();
+          if (timing === "during") await refresh();
+          await page.evaluate(() =>
+            window.dispatchEvent(new Event("reject-read")),
+          );
+          if (timing === "expired") {
+            await page
+              .getByText("Your session ended", { exact: true })
+              .waitFor();
+            assert.equal(
+              new URL(page.url()).searchParams.get("redirect_url"),
+              "/" + returnTo,
+            );
+            continue;
+          }
+          // Give the 401 a full second to start a competing navigation.
+          if (
+            await page
+              .waitForURL(/reason=session-ended/, { timeout: 1000 })
+              .then(
+                () => true,
+                () => false,
+              )
+          ) {
+            redirected.push(`${width} read started ${timing} logout`);
+            continue;
+          }
+          await page.evaluate(() =>
+            window.dispatchEvent(new Event("finish-logout")),
+          );
+          await page.waitForURL(origin + "/");
+          await page
+            .getByRole("link", { name: "Sign in", exact: true })
+            .first()
+            .waitFor();
+        } finally {
+          clearTimeout(deadline);
+          await context.close();
+        }
+      }
+    }
+    assert.deepEqual(redirected, []);
+
     for (const width of [1440, 390])
       for (const destination of ["/", "/#findings", undefined]) {
         const user = `user_token_email_${randomUUID()}`;
@@ -370,13 +672,23 @@ try {
           continue;
         }
         await lookAround(page);
-        await page.reload();
-        await heading(page, "Runs").waitFor();
-
+        if (width === 1440) await backDuringListUpdate(page);
+        else {
+          await page.reload();
+          await heading(page, "Runs").waitFor();
+        }
         await backTo(page, "/sign-in");
         await heading(page, "Sign in to Lux").waitFor();
         await page.goForward();
         await onFindings(page);
+        if (width === 1440) {
+          await page.locator(".finding-inbox[data-inbox-ready]").waitFor();
+          await page.getByRole("button", { name: /^Filter and view/ }).click();
+          await page
+            .getByRole("menuitemcheckbox", { name: "Unread only" })
+            .click();
+          await page.waitForURL(/unreadOnly=true/);
+        }
         await lookAround(page);
         await context.close();
         console.log(`ok   Clerk ${width}`);

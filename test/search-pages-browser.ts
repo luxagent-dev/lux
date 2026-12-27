@@ -6,12 +6,19 @@
 // motion is reduced; a picture is missing; a report can't be reached by
 // keyboard; the log-line demo disagrees with the server's rule; the push demo or
 // the guide promises limits the product doesn't have; Copy says it worked when
-// it didn't; or a page breaks the UI policy, logs an error, or scrolls sideways.
+// it didn't; Back loses the visitor's place; the top bar moves, reloads or loses its links between the homepage
+// and a guide; or a page breaks the UI policy, logs an error, or scrolls
+// sideways.
 //
 //   bun run build && node test/search-pages-browser.ts
 import assert from "node:assert/strict";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, type BrowserContextOptions, type Page } from "playwright";
+import {
+  chromium,
+  firefox,
+  type BrowserContextOptions,
+  type Page,
+} from "playwright";
 import { parse } from "yaml";
 import { contentPages } from "../app/content-pages.ts";
 import { startProductionApp } from "./production-app.ts";
@@ -22,18 +29,64 @@ import { checkPage } from "./typeface-audit.ts";
 const output = "test-results/search-pages";
 await mkdir(output, { recursive: true });
 const app = await startProductionApp();
-const browser = await chromium.launch(
-  process.platform === "darwin" ? { channel: "chrome" } : {},
-);
-const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const browser = await chromium.launch({
+  ...(process.platform === "darwin" ? { channel: "chrome" } : {}),
+  args: ["--host-resolver-rules=MAP lux.test localhost"],
+});
+// Firefox scrolls and keeps its history in its own way.
+const otherBrowser = await firefox.launch();
+const shared = JSON.parse(await readFile("ui-policy.json", "utf8"));
+// These pages use the homepage's fonts and sizes, from DESIGN.md. The sizes
+// follow the window, so they have no fixed list here.
+const policy = {
+  ...shared,
+  fonts: ["sans", "ui", "display", "ui-monospace"],
+  colorSchemes: ["dark"],
+  typeRules: [],
+  exceptions: [
+    ...shared.exceptions,
+    {
+      selector: ".landing, .landing *",
+      rules: ["font-size"],
+      reason: "Sizes are in rem, and the root size follows the window.",
+    },
+    {
+      selector: ".landing > .nav *, .landing > footer *",
+      rules: ["text-contrast"],
+      reason:
+        "The bar floats over the page and the footer over a photograph, so the checker cannot measure what is behind their text.",
+    },
+    {
+      selector: ".nav-skip",
+      rules: ["viewport-bounds"],
+      reason: "The skip link waits above the screen until it has focus.",
+    },
+    {
+      selector: "[data-glide]",
+      rules: ["control-gap"],
+      reason:
+        "The choices of a segmented control touch, so the pointer never leaves it on the way from one to the next.",
+    },
+    {
+      selector: ".sr-only",
+      rules: ["content-clipping"],
+      reason: "Words for screen readers only.",
+    },
+  ],
+};
 const paths = Object.keys(contentPages);
+const textPages = ["pricing", "privacy", "terms", "support"];
 const checks: string[] = [];
 const read = async (path: string) => (await fetch(app.origin + path)).text();
 const file = (path: string) => readFile(`content/${path}.md`, "utf8");
 const facts = (markdown: string) => parse(markdown.split("---")[1]!);
 
-async function open(path: string, options: BrowserContextOptions = {}) {
-  const context = await browser.newContext(options);
+async function open(
+  path: string,
+  options: BrowserContextOptions = {},
+  engine = browser,
+) {
+  const context = await engine.newContext(options);
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", ({ message }) => errors.push(message));
@@ -58,7 +111,8 @@ async function agentsAndSearch() {
     assert.ok(llms.includes(`/${path}.md`), `${path} is not in llms.txt`);
     assert.ok(sitemap.includes(`/${path}<`), `${path} is not in the sitemap`);
     const html = await read(`/${path}`);
-    assert.ok(html.includes(`<h1>${title}</h1>`), `${path} has no title`);
+    const heading = /<h1[^>]*>([^<]*)<\/h1>/.exec(html)?.[1];
+    assert.equal(heading, title, `${path} has no title`);
     assert.ok(html.includes(description.slice(0, 40)), path);
     assert.match(html, new RegExp(`rel="canonical" href="[^"]*/${path}"`));
     // Every picture and every link to this site works.
@@ -145,7 +199,7 @@ async function replays() {
   const { context, page, errors } = await open("bugs", {
     reducedMotion: "reduce",
   });
-  const bugs = page.locator("article, section").filter({
+  const bugs = page.locator("section").filter({
     has: page.getByRole("button", { name: /^(Play|Play the fix|Play again):/ }),
   });
   const names = await page
@@ -277,13 +331,18 @@ const sideways = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 async function looks(name: string, options: BrowserContextOptions) {
   const problems: string[] = [];
-  for (const path of paths) {
+  for (const path of [...paths, ...textPages]) {
     const { context, page, errors } = await open(path, {
       ...options,
       reducedMotion: "reduce",
     });
     const file = `${output}/${path.replaceAll("/", " ")} ${name}`;
     await page.screenshot({ path: `${file}.png`, fullPage: true });
+    // A zoomed bug picture reaches past its frame, which clips it. The checker
+    // counts the hidden part as behind the text, so measure it at its own size.
+    await page.addStyleTag({
+      content: `.landing [style*="scale("] { transform: none !important }`,
+    });
     const report = await checkPage(page, policy);
     await writeFile(`${file}.json`, JSON.stringify(report, null, 2));
     problems.push(
@@ -300,6 +359,471 @@ async function looks(name: string, options: BrowserContextOptions) {
   checks.push(`Every page follows the UI policy: ${name}`);
 }
 
+// Going from the homepage to a guide and back must feel like one site.
+async function oneSite(name: string, options: BrowserContextOptions) {
+  const { context, page, errors } = await open("", options);
+  let fonts = 0;
+  let loads = 0;
+  page.on("request", (request) => {
+    if (request.resourceType() === "font") fonts++;
+    if (request.isNavigationRequest()) loads++;
+  });
+  // Where every part of the top bar is, on every frame.
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { seen, shift: 0 });
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries())
+        (window as any).shift += (entry as any).value;
+    }).observe({ type: "layout-shift" });
+    const look = () => {
+      seen.add(
+        [...document.querySelectorAll(".nav-bar, .nav-bar a")]
+          .map((part) => {
+            const { x, y, width, height } = part.getBoundingClientRect();
+            return [x, y, width, height].map(Math.round).join(" ");
+          })
+          .join("; "),
+      );
+      requestAnimationFrame(look);
+    };
+    Object.assign(window, { look });
+  });
+  const footer = page.getByRole("contentinfo");
+  await footer.scrollIntoViewIfNeeded();
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(1200);
+  // At the end of the page the bar is joined. A busy machine takes longer.
+  await page.locator(".nav[data-docked]").waitFor();
+  const joined = await page.evaluate(async () => {
+    const moves = document
+      .querySelector(".nav")!
+      .getAnimations({ subtree: true });
+    const ended = await Promise.race([
+      Promise.all(moves.map((move) => move.finished)).then(() => true),
+      new Promise((resolve) => setTimeout(resolve, 20_000, false)),
+    ]);
+    (window as any).look();
+    return ended;
+  });
+  assert.ok(joined, `${name}: the top bar still moves after 20 seconds.`);
+  await footer.getByRole("link", { name: "Test an MCP server" }).click();
+  await page
+    .getByRole("heading", { level: 1, name: "How to test an MCP server" })
+    .waitFor();
+  await page.waitForTimeout(800);
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  await page.getByRole("link", { name: "Lux home" }).click();
+  await page.waitForURL(`${app.origin}/`);
+  await page.getByRole("region", { name: "Product" }).waitFor();
+  await page.waitForTimeout(800);
+  const { bars, shift } = await page.evaluate(() => ({
+    bars: [...((window as any).seen as Set<string>)],
+    shift: (window as any).shift as number,
+  }));
+  assert.equal(bars.length, 1, `The top bar moved: ${bars.join("\n")}`);
+  assert.ok(shift < 0.01, `The page jumped by ${shift}.`);
+  assert.equal(loads, 0, "A link between public pages reloaded the site.");
+  assert.equal(fonts, 0, "The fonts loaded again.");
+
+  const bar = page.getByRole("navigation", { name: "Primary" });
+  await page.goto(`${app.origin}/guides/test-mcp-server`);
+  assert.equal(await bar.getByRole("link", { name: "Dashboard" }).count(), 0);
+  // From any page, the bar's links lead to the homepage's sections.
+  await bar.getByRole("link", { name: "Features" }).click();
+  await page.waitForURL(`${app.origin}/#features`);
+  await page.waitForFunction(
+    () =>
+      Math.abs(
+        document.getElementById("features")!.getBoundingClientRect().top,
+      ) < 150,
+  );
+  assert.deepEqual(errors, []);
+  await context.close();
+  checks.push(`${name}: the top bar stays in place from page to page`);
+}
+
+// Back returns to the place the visitor left, though the page they come from is
+// shorter. The mistake depends on timing, so this tries many times.
+async function goingBack(
+  name: string,
+  options: BrowserContextOptions,
+  engine = browser,
+) {
+  const { context, page, errors } = await open("", options, engine);
+  const place = () => page.evaluate(() => scrollY);
+  const scrollTop = (top: number) =>
+    page.evaluate((top) => scrollTo({ top, behavior: "instant" }), top);
+  // Playwright's own click would scroll to the link first.
+  const follow = (link: string) =>
+    page.evaluate((link) => {
+      const links = [...document.querySelectorAll("a")];
+      links.findLast((a) => a.textContent.trim() === link)!.click();
+    }, link);
+  const home = page.getByRole("region", { name: "Product" });
+  const leaveBy = async (link: string) => {
+    await follow(link);
+    await page.waitForURL((address) => address.pathname !== "/");
+  };
+  const near = (is: number, was: number, what: string) =>
+    assert.ok(Math.abs(is - was) < 4, `${what}: ${is}, not ${was}.`);
+
+  const toSection = () =>
+    page.evaluate(() =>
+      document.querySelector<HTMLElement>('.nav a[href="#features"]')!.click(),
+    );
+
+  // A busy machine takes longer to scroll there.
+  const scrollEnd = async () => {
+    const ended = await page.evaluate(async () => {
+      const until = performance.now() + 20_000;
+      for (let last = -1; last !== scrollY || last < 1000;) {
+        if (performance.now() > until) return false;
+        last = scrollY;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+      return true;
+    });
+    assert.ok(
+      ended,
+      `${name}: 20 seconds after a section link, the page is at ${await place()} and not at rest in the section.`,
+    );
+  };
+
+  for (const link of [
+    "See what a test costs",
+    "Privacy",
+    "Terms",
+    "Test an MCP server",
+  ])
+    for (const [round, start] of [
+      "end",
+      "middle",
+      "section",
+      "end",
+      "still scrolling",
+      "middle",
+    ].entries()) {
+      // Some rounds start on a fresh page, which still has parts to load.
+      if (round % 3 === 0) {
+        await page.goto(`${app.origin}/`);
+        await home.waitFor();
+      }
+      if (start === "end") await scrollTop(1e6);
+      else if (start === "middle") await scrollTop(2500);
+      else {
+        await scrollTop(0);
+        await toSection();
+      }
+      if (start === "section") await scrollEnd();
+      else await page.waitForTimeout(start === "still scrolling" ? 250 : 400);
+      // The click can beat the first scroll event. Read the position at the
+      // click, then follow any remaining motion until the homepage goes away.
+      const lastPosition = await page.evaluateHandle(() => {
+        const before = scrollY;
+        let clicked: number | undefined;
+        let top = before;
+        const record = () => {
+          if (document.querySelector("#product")) top = scrollY;
+        };
+        addEventListener(
+          "click",
+          () => {
+            clicked = scrollY;
+            record();
+          },
+          { capture: true, once: true },
+        );
+        addEventListener("scroll", record);
+        return () => {
+          removeEventListener("scroll", record);
+          return { before, clicked, left: top };
+        };
+      });
+      await leaveBy(link);
+      const { before, clicked, left } = await lastPosition.evaluate((read) =>
+        read(),
+      );
+      await lastPosition.dispose();
+      await page.waitForTimeout(round % 2 ? 400 : 100);
+      const what = `${name}, ${link} from ${start}, round ${round + 1}`;
+      assert.ok(clicked !== undefined, `${what}, no click recorded`);
+      if (start !== "still scrolling") {
+        near(clicked, before, `${what}, at the click`);
+        near(left, clicked, `${what}, before leaving`);
+      }
+      near(await place(), 0, `${what}, the top of the page`);
+      await page.goBack();
+      await home.waitFor();
+      await page.waitForTimeout(500);
+      near(await place(), left, `${what}, back`);
+    }
+
+  // A link to a section is a step of its own, and Back from it doesn't reload.
+  await page.goto(`${app.origin}/`);
+  await home.waitFor();
+  await page.waitForTimeout(400);
+  await scrollTop(200);
+  await page.waitForTimeout(200);
+  await toSection();
+  await scrollEnd();
+  const section = await place();
+  // The same link works again after the visitor scrolls on.
+  await scrollTop(section + 700);
+  await page.waitForTimeout(200);
+  await toSection();
+  await page.waitForTimeout(100);
+  await scrollEnd();
+  near(await place(), section, `${name}, the same section again`);
+  await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+  await leaveBy("Privacy");
+  await page.goBack();
+  await home.waitFor();
+  await page.waitForTimeout(900);
+  near(await place(), section, `${name}, back to a section`);
+  await page.goBack();
+  await page.waitForTimeout(900);
+  near(await place(), 200, `${name}, back from a section`);
+  assert.ok(await page.evaluate(() => "sameDocument" in window));
+
+  // Each history entry keeps what Next.js needs to draw its page. That name is
+  // private to Next.js, so an update can change it.
+  assert.ok(
+    await page.evaluate(() => history.state?.__NA),
+    "Next.js moved it.",
+  );
+
+  // Forward keeps the other page's place, and a page opened from a link starts
+  // at its top.
+  await leaveBy("Privacy");
+  await page.waitForTimeout(700);
+  assert.equal(await place(), 0);
+  await scrollTop(700);
+  await page.waitForTimeout(400);
+  await page.goBack();
+  await home.waitFor();
+  await page.goForward();
+  await page.waitForURL(`${app.origin}/privacy`);
+  await page.waitForTimeout(900);
+  near(await place(), 700, `${name}, forward`);
+
+  // Sign-in has its own history listener and opens outside the public layout.
+  await page.goto(`${app.origin}/`);
+  await home.waitFor();
+  await scrollTop(2500);
+  await page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("link", { name: "Sign in", exact: true })
+    .click();
+  await page.waitForURL(`${app.origin}/sign-in`);
+  await page.getByRole("heading", { name: "Sign in to Lux" }).waitFor();
+  await page.goBack();
+  await home.waitFor();
+  await page.waitForFunction(() => Math.abs(scrollY - 2500) < 4);
+  near(await place(), 2500, `${name}, back from sign-in`);
+
+  // A link followed while Back is still loading opens its page at the top.
+  await page.goto(`${app.origin}/`);
+  await home.waitFor();
+  await page.waitForTimeout(400);
+  await scrollTop(1e6);
+  await page.waitForTimeout(200);
+  await leaveBy("Privacy");
+  // After a reload the browser has only this page, so Back has to load.
+  await page.reload();
+  await page.waitForTimeout(700);
+  await page.route(/_rsc/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await route.continue().catch(() => {});
+  });
+  await page.evaluate(() => history.back());
+  await page.waitForTimeout(150);
+  await follow("Terms");
+  await page.waitForURL(`${app.origin}/terms`);
+  await page.waitForTimeout(1200);
+  near(await place(), 0, `${name}, a link followed during Back`);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  assert.deepEqual(errors, []);
+  await context.close();
+  checks.push(`${name}: Back and Forward keep the visitor's place`);
+}
+
+// Safari allows 100 history changes in ten seconds. After that the next link
+// can't open its page. CI has no Safari, so this counts the changes.
+async function quickClicks(name: string, engine = browser) {
+  const { context, page, errors } = await open("privacy", desktop, engine);
+  await page.addInitScript(() => {
+    const seen = window as { changes?: number };
+    seen.changes = 0;
+    for (const change of ["pushState", "replaceState"] as const) {
+      const original = history[change];
+      history[change] = function (...args) {
+        seen.changes!++;
+        return original.apply(this, args);
+      };
+    }
+  });
+  await page.goto(`${app.origin}/`);
+  await page.waitForTimeout(600);
+  const changes = await page.evaluate(async () => {
+    const seen = window as { changes?: number };
+    const before = seen.changes!;
+    const links = ["#features", "#top"].map((href) =>
+      document.querySelector<HTMLElement>(`.nav a[href="${href}"]`)!,
+    );
+    for (let click = 0; click < 12; click++) {
+      links[click % 2]!.click();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    return seen.changes! - before;
+  });
+  assert.ok(changes <= 60, `${name}: ${changes} history changes in 5 seconds.`);
+  await page
+    .getByRole("contentinfo")
+    .getByRole("link", { name: "Privacy" })
+    .click();
+  await page.waitForURL(`${app.origin}/privacy`);
+  await page.getByRole("heading", { level: 1 }).waitFor();
+  assert.deepEqual(errors, []);
+  await context.close();
+  checks.push(`${name}: quick clicks leave room for the next link`);
+}
+
+// A self-hosted server can be on plain http, where browsers leave out some
+// features. The pages open there, and also when keeping the place fails.
+async function plainHttp() {
+  const { context, page, errors } = await open("");
+  await page.addInitScript(() => {
+    performance.getEntriesByType = () => undefined as never;
+    const replace = history.replaceState;
+    history.replaceState = function (state, ...rest) {
+      if (state && "top" in state) throw new Error("Too many changes");
+      return replace.call(this, state, ...rest);
+    };
+  });
+  for (const origin of [
+    app.origin,
+    app.origin.replace("localhost", "lux.test"),
+  ])
+    for (const path of ["", "privacy", "guides/test-mcp-server"]) {
+      await page.goto(`${origin}/${path}`);
+      assert.equal(
+        await page.evaluate(() => isSecureContext),
+        origin === app.origin,
+      );
+      await page.evaluate(() => scrollTo({ top: 900, behavior: "instant" }));
+      await page.waitForTimeout(400);
+      await page
+        .getByRole("contentinfo")
+        .getByRole("link", { name: "Terms" })
+        .click();
+      await page.waitForURL(`${origin}/terms`);
+      await page.goBack();
+      await page.waitForURL(`${origin}/${path}`);
+      await page.getByRole("heading", { level: 1 }).waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(await page.getByText("Could not load this view").count(), 0);
+    }
+  assert.deepEqual(errors, []);
+  await context.close();
+  checks.push("Pages open on plain http, and when a place can't be kept");
+}
+
+// "/" is the dashboard for someone who is signed in, so the other public pages
+// offer that, and no links to the homepage. The page itself is the same.
+async function signedIn(name: string, options: BrowserContextOptions) {
+  const context = await browser.newContext(options);
+  await context.addCookies([
+    { name: "__client_uat", value: "1766600000", url: app.origin },
+  ]);
+  const page = await context.newPage();
+  await page.route(`${app.origin}/`, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>Dashboard</h1>" }),
+  );
+  // What the bar shows at each paint, from the first one.
+  await page.addInitScript(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { seen });
+    const look = () => {
+      const bar = document.querySelector(".nav-bar");
+      if (bar && document.readyState !== "loading")
+        seen.add(
+          [...bar.querySelectorAll("a")]
+            .filter((link) => link.getClientRects().length)
+            .map((link) => {
+              const { x, width } = link.getBoundingClientRect();
+              return `${link.textContent} ${Math.round(x)} ${Math.round(width)}`;
+            })
+            .join("; "),
+        );
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.goto(`${app.origin}/guides/test-mcp-server`);
+  await page.waitForTimeout(600);
+  const seen = await page.evaluate(() => [
+    ...((window as any).seen as Set<string>),
+  ]);
+  for (const bar of seen)
+    assert.match(
+      bar,
+      /^Lux \d+ \d+; Dashboard \d+ \d+$/,
+      "Another link flashed.",
+    );
+  // The first text is in a stand-in for the font, up to a pixel wider.
+  const places = seen.map((bar) => bar.match(/\d+/g)!.map(Number));
+  for (const place of places)
+    place.forEach((x, at) =>
+      assert.ok(Math.abs(x - places[0]![at]!) <= 2, seen.join("\n")),
+    );
+  const home = await page
+    .locator("footer a:visible")
+    .evaluateAll((links) =>
+      links
+        .map((link) => link.getAttribute("href")!)
+        .filter((href) => href.startsWith("/#") || href === "/sign-in"),
+    );
+  assert.deepEqual(home, []);
+  await page.evaluate(() => scrollTo({ top: 900, behavior: "instant" }));
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: `${output}/signed in ${name}.png` });
+  // The dashboard is another app, so it loads as a new page.
+  await page.getByRole("link", { name: "Lux home" }).click();
+  await page.getByRole("heading", { name: "Dashboard" }).waitFor();
+  // The old public address still opens the homepage for a member.
+  await page.goto(`${app.origin}/home`);
+  const product = page.getByRole("region", { name: "Product" });
+  await product.waitFor();
+  await page
+    .getByRole("link", { name: "Dashboard", exact: true })
+    .first()
+    .waitFor();
+  await page.getByRole("link", { name: "See the test run" }).click();
+  await page.waitForURL((url) => url.hash === "#console");
+  assert.equal(new URL(page.url()).pathname, "/home");
+  await product
+    .getByText("Open the same link as someone else", { exact: true })
+    .waitFor();
+  await context.close();
+  checks.push(`${name}: someone who is signed in gets one Dashboard button`);
+}
+
+// The old address serves the public homepage but only "/" is advertised.
+async function oneAddress() {
+  const home = await fetch(`${app.origin}/home`, { redirect: "manual" });
+  assert.equal(home.status, 200);
+  const html = await home.text();
+  assert.ok(html.includes('id="product"'));
+  const canonical = /rel="canonical" href="([^"]+)"/.exec(html)?.[1];
+  assert.ok(canonical);
+  assert.equal(new URL(canonical, app.origin).pathname, "/");
+  assert.doesNotMatch(await read("/sitemap.xml"), /\/home<\/loc>/);
+  for (const path of ["", ...paths, ...textPages])
+    assert.doesNotMatch(await read(`/${path}`), /href="\/home["#]/, path);
+  checks.push("Both addresses serve the homepage and only / is advertised");
+}
+
 const phone = { viewport: { width: 390, height: 844 }, hasTouch: true };
 const desktop = { viewport: { width: 1440, height: 900 } };
 try {
@@ -312,7 +836,25 @@ try {
     logLine(),
     pushes(),
     copying(),
+    oneSite("phone", phone),
+    oneSite("desktop", desktop),
+    signedIn("phone", phone),
+    signedIn("desktop", desktop),
+    oneAddress(),
+    plainHttp(),
+    quickClicks("Chrome"),
+    quickClicks("Firefox", otherBrowser),
+    goingBack("phone", phone),
+    goingBack("desktop", desktop),
   ]);
+  // On their own, so other work doesn't change how far a scroll has come.
+  results.push(
+    ...(await Promise.allSettled([
+      goingBack("phone in Firefox", phone, otherBrowser),
+      goingBack("desktop in Firefox", desktop, otherBrowser),
+    ])),
+  );
+  // The pages are dark whatever the visitor prefers.
   for (const colorScheme of ["light", "dark"] as const)
     results.push(
       ...(await Promise.allSettled([
@@ -330,6 +872,6 @@ try {
   for (const check of checks) console.log(`Passed: ${check}`);
   if (failed.length) throw new AggregateError(failed, "Some checks failed");
 } finally {
-  await browser.close();
+  await Promise.all([browser.close(), otherBrowser.close()]);
   app.close();
 }
