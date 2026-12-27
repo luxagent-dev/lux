@@ -140,7 +140,8 @@ try {
       calls.length = 0;
       await page.evaluate(() => {
         const timer = window.setTimeout.bind(window);
-        window.setTimeout = (fn, ms, ...args) => timer(fn, ms === 150 ? 1800 : ms, ...args);
+        window.setTimeout = (fn, ms, ...args) =>
+          timer(fn, ms === 150 ? 1800 : ms, ...args);
       });
       await page
         .getByRole("searchbox", { name: "Search", exact: true })

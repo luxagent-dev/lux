@@ -309,12 +309,17 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll(".finding-list-row").length === 2,
   );
-  const earlyRead = page.waitForResponse((r) => r.url().endsWith("/read") && r.ok());
+  const earlyRead = page.waitForResponse(
+    (r) => r.url().endsWith("/read") && r.ok(),
+  );
   await page
     .locator(`[data-finding-id="${findings[1]!.id}"]`)
     .getByRole("link", { name: titles[1], exact: true })
     .click();
-  console.log("ORDER read finished before driver resumed", (await earlyRead).status());
+  console.log(
+    "ORDER read finished before driver resumed",
+    (await earlyRead).status(),
+  );
   await page.waitForResponse((r) => r.url().endsWith("/read") && r.ok());
   await page.locator(".queue-detail-card").waitFor();
   await page.goBack();

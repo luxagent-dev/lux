@@ -197,11 +197,18 @@ try {
   await page.screenshot({ path: `${output}/setup-off.png` });
   await setup.click();
   await page.getByText("Up to about $6.00 a day").waitFor();
-  const earlySave = page.waitForResponse((r) => r.url().endsWith("/github/rules") && r.request().postDataJSON().maxRunsPerDay === 20);
+  const earlySave = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/github/rules") &&
+      r.request().postDataJSON().maxRunsPerDay === 20,
+  );
   for (let i = 0; i < 17; i++)
     await page.getByRole("button", { name: "Increase tests a day" }).click();
   await page.getByText("Up to about $40.00 a day").waitFor();
-  console.log("ORDER save finished before driver resumed", (await earlySave).status());
+  console.log(
+    "ORDER save finished before driver resumed",
+    (await earlySave).status(),
+  );
   await page.waitForResponse(
     (response) =>
       response.url().endsWith("/github/rules") &&
