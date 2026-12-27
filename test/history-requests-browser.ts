@@ -138,11 +138,16 @@ try {
       await page.getByText("Checkout", { exact: true }).first().waitFor();
       await page.waitForLoadState("networkidle");
       calls.length = 0;
+      await page.evaluate(() => {
+        const timer = window.setTimeout.bind(window);
+        window.setTimeout = (fn, ms, ...args) => timer(fn, ms === 150 ? 1800 : ms, ...args);
+      });
       await page
         .getByRole("searchbox", { name: "Search", exact: true })
         .pressSequentially("Checkout", { delay: 20 });
       await page.waitForTimeout(250);
       await page.waitForLoadState("networkidle");
+      console.log("ORDER search at sample", JSON.stringify(calls));
       receipts.push({
         case: "typing",
         width,

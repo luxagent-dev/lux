@@ -327,6 +327,8 @@ try {
     });
     const box = (await row.boundingBox())!;
     await preloadPage.mouse.move(box.x + 5, box.y + box.height / 2);
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    console.log("ORDER mouse between moves", runReads.length);
     await preloadPage.mouse.move(box.x + 5, box.y - 200);
     await preloadPage.waitForTimeout(300);
     const passedOver = runReads.length;
