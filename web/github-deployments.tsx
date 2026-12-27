@@ -47,7 +47,7 @@ export function GitHubDeployments({
 }) {
   const [settings, setSettings] = useState<Settings>();
   const [installation, setInstallation] = useState("");
-  const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [repositories, setRepositories] = useState<Repository[]>();
   const [repository, setRepository] = useState("");
   const [agent, setAgent] = useState("");
   const [dailyLimit, setDailyLimit] = useState("1");
@@ -103,7 +103,7 @@ export function GitHubDeployments({
   }, [agentId, agents]);
   const readRepositories = useCallback(
     async (signal: AbortSignal) => {
-      setRepositories([]);
+      setRepositories(undefined);
       setRepository("");
       setPage(1);
       setHasMore(false);
@@ -147,7 +147,7 @@ export function GitHubDeployments({
   };
   const save = (event: FormEvent) => {
     event.preventDefault();
-    const selectedRepository = repositories.find(
+    const selectedRepository = repositories?.find(
       (item) => String(item.id) === repository,
     );
     if (!selectedRepository) return;
@@ -205,9 +205,9 @@ export function GitHubDeployments({
                   )}
                 />
               ) : null}
-              {repositories.length === 1 && !hasMore ? (
+              {repositories?.length === 1 && !hasMore ? (
                 <p>Repository: {repositories[0]?.full_name}</p>
-              ) : repositories.length ? (
+              ) : repositories?.length ? (
                 <Select
                   label="Repository"
                   value={repository}
@@ -220,7 +220,7 @@ export function GitHubDeployments({
                   )}
                 />
               ) : null}
-              {!repositories.length ? (
+              {repositories?.length === 0 ? (
                 <p className="hint">
                   No repositories are available for this GitHub account.
                 </p>
@@ -239,7 +239,7 @@ export function GitHubDeployments({
                         `/api/deployments/github/repositories?installationId=${installation}&page=${page + 1}`,
                       );
                       setRepositories((current) => [
-                        ...current,
+                        ...(current ?? []),
                         ...next.repositories,
                       ]);
                       setPage(page + 1);

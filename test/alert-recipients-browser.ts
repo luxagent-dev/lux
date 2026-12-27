@@ -295,6 +295,43 @@ try {
   const { context, page } = await open(alice, 1440, "dark");
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.route(
+    "**/api/deployments/github",
+    (route) =>
+      route.fulfill({
+        json: {
+          configured: true,
+          installations: [{ installation_id: 1, account_login: "Shop" }],
+          rules: [],
+        },
+      }),
+    { times: 1 },
+  );
+  const repositories = "**/api/deployments/github/repositories?*";
+  await page.route(
+    repositories,
+    (route) => route.fulfill({ json: { repositories: [], hasMore: false } }),
+    { times: 1 },
+  );
+  await page.route(
+    repositories,
+    (route) =>
+      route.fulfill({
+        status: 503,
+        json: { error: "Repositories unavailable." },
+      }),
+    { times: 1 },
+  );
+  const connections = await openConnections(page);
+  await connections.getByRole("button", { name: /^GitHub\b/ }).click();
+  const github = connections.locator(".deployment-settings");
+  await github.getByText("Repositories unavailable.").waitFor();
+  const emptyRepositories = github.getByText(
+    "No repositories are available for this GitHub account.",
+  );
+  assert.equal(await emptyRepositories.count(), 0);
+  await github.getByRole("button", { name: "Try again" }).click();
+  await emptyRepositories.waitFor();
   const dialog = await openEmail(page);
   await audit(page, "empty-1440-dark");
   for (const email of [carol, dan]) {
