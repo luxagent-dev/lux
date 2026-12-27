@@ -128,9 +128,34 @@ try {
           },
         }),
       );
-      // Keep the ten-second poll out of the button checks.
-      await page.clock.install();
-      await page.clock.pauseAt(Date.now() + 5000);
+      // Hold the ten-second poll without stopping rendering or page checks.
+      await page.addInitScript(() => {
+        const start = window.setTimeout;
+        const cancel = window.clearTimeout;
+        const held = new Map<number, () => void>();
+        let id = 0;
+        window.setTimeout = ((
+          run: () => void,
+          ms?: number,
+          ...args: unknown[]
+        ) => {
+          if (ms !== 10_000) return start(run, ms, ...args);
+          // Native timer IDs are positive.
+          held.set(--id, run);
+          return id;
+        }) as typeof setTimeout;
+        window.clearTimeout = ((timer?: number) => {
+          if (timer !== undefined && held.delete(timer)) return;
+          cancel(timer);
+        }) as typeof clearTimeout;
+        Object.assign(window, {
+          poll() {
+            for (const [timer, run] of held) {
+              if (held.delete(timer)) run();
+            }
+          },
+        });
+      });
       await page.goto(app.origin);
       await page.evaluate((value) => {
         document.documentElement.dataset.mode = value;
@@ -293,7 +318,7 @@ try {
       await check.waitFor();
       proofStatus = "ready";
       const poll = nextStatus();
-      await page.clock.fastForward(10000);
+      await page.evaluate("poll()");
       assert.equal((await poll).status, "ready");
       await page.getByText("Ready on this device", { exact: true }).waitFor();
       assert.deepEqual(failures, []);
