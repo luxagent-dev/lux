@@ -114,6 +114,19 @@ test(
       const owner = (
         await f.call(actor, "/workspaces", "POST", { name: "Northwind" })
       ).data.owner;
+      const download =
+        "/workspace/audit/export?direction=backward&limit=100&workspace=" +
+        encodeURIComponent(owner);
+      const events = await f.call(actor, download);
+      assert.equal(events.status, 200);
+      assert.equal(
+        events.response.headers.get("content-type"),
+        "application/x-ndjson",
+      );
+      assert.equal(
+        (await f.call(actor, download + "&extra=invalid")).status,
+        400,
+      );
       const invite = await f.call(
         actor,
         "/workspace/invitations",

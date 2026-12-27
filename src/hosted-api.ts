@@ -44,6 +44,7 @@ import { auditWorkspaceExport } from "./workspace-audit-events.ts";
 import { serviceAccountAPI } from "./service-accounts.ts";
 import { workspacePermission } from "./workspace-permissions.ts";
 import {
+  operationQuery,
   withWorkspaceRequest,
   currentWorkspaceRequest,
   requireWorkspaceGrant,
@@ -782,20 +783,10 @@ async function handleHostedAPI(
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
   if (path === "/api/operator/runs" && method === "GET")
-    return send(
-      await listOperatorRuns(
-        store,
-        Object.fromEntries(new URL(request.url).searchParams),
-        access,
-      ),
-    );
+    return send(await listOperatorRuns(store, operationQuery(request), access));
   if (path === "/api/operator/accounts" && method === "GET")
     return send(
-      await listOperatorAccounts(
-        store,
-        Object.fromEntries(new URL(request.url).searchParams),
-        access,
-      ),
+      await listOperatorAccounts(store, operationQuery(request), access),
     );
   if (path === "/api/operator/shared-runs" && method === "GET")
     return send(await listSharedRuns(store, access));
@@ -806,7 +797,7 @@ async function handleHostedAPI(
     return readSharedRun(
       store,
       sharedRun,
-      Object.fromEntries(new URL(request.url).searchParams),
+      operationQuery(request),
       access,
       (target, readPath) =>
         handleHostedAPI(
@@ -836,11 +827,7 @@ async function handleHostedAPI(
   }
   if (path === "/api/operator/overview" && method === "GET")
     return send(
-      await readOperatorOverview(
-        store,
-        Object.fromEntries(new URL(request.url).searchParams),
-        access,
-      ),
+      await readOperatorOverview(store, operationQuery(request), access),
     );
   const operatorAccount = path.match(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
@@ -1113,8 +1100,7 @@ async function handleHostedAPI(
       return send(
         await listPreviewChecks(
           store,
-          previewChecksQuerySchema.parse(Object.fromEntries(url.searchParams))
-            .limit,
+          previewChecksQuerySchema.parse(operationQuery(request)).limit,
         ),
       );
     const checkId = path.match(
@@ -1906,12 +1892,7 @@ async function handleHostedAPI(
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
   if (path === "/api/summary" && method === "GET")
-    return send(
-      await workspaceSummary(
-        store,
-        Object.fromEntries(new URL(request.url).searchParams),
-      ),
-    );
+    return send(await workspaceSummary(store, operationQuery(request)));
   if (path === "/api/history/search" && method === "POST") {
     const input = await jsonBody(request);
     const selectedOwner =
@@ -2953,9 +2934,7 @@ async function handleHostedAPI(
     // Parse before reading, so a bad cursor costs no record reads.
     const after =
       !runMatch[2] && method === "GET"
-        ? runDetailQuery.parse(
-            Object.fromEntries(new URL(request.url).searchParams),
-          ).after
+        ? runDetailQuery.parse(operationQuery(request)).after
         : undefined;
     const run = await store.get("run", id);
     if (runMatch[2] === "diagnostics" && method === "GET")
@@ -2966,13 +2945,7 @@ async function handleHostedAPI(
         store.forRun("evidence", id, false),
         store.forRun("finding", id),
       ]);
-      return send(
-        runLogPage(
-          evidence,
-          findings,
-          Object.fromEntries(new URL(request.url).searchParams),
-        ),
-      );
+      return send(runLogPage(evidence, findings, operationQuery(request)));
     }
     if (runMatch[2] === "trace" && method === "GET") {
       const { traceExport } = await import("./traces.ts");

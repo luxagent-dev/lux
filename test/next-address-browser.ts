@@ -163,6 +163,19 @@ try {
       await result.click();
       await shared.waitForURL(origin + titled);
     }
+    await shared.goto(origin + "/northwind/settings/audit");
+    const [download] = await Promise.all([
+      shared.waitForEvent("download"),
+      shared
+        .getByRole("button", { name: "Download latest 100 events" })
+        .click(),
+    ]);
+    assert.equal(
+      new URL(download.url()).searchParams.get("workspace"),
+      company,
+    );
+    assert.equal(download.suggestedFilename(), "lux-audit.ndjson");
+    assert.equal(await download.failure(), null);
     assert.ok(
       !(await tabs.cookies()).some((cookie) => cookie.name === "lux_workspace"),
     );
