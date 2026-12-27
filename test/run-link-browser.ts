@@ -87,6 +87,22 @@ try {
         assert.equal(signIn.pathname, "/sign-in");
         assert.equal(signIn.searchParams.get("redirect_url"), queue);
       }
+      // Queue settings copies a link that puts #findings inside the return path.
+      await page.goto(app.origin + "/finding-invite?token=" + queueToken);
+      await page.waitForURL((url) => url.pathname === "/sign-in");
+      const copied = new URL(page.url());
+      assert.equal(
+        copied.searchParams.get("redirect_url"),
+        queue + "#findings",
+      );
+      assert.equal(copied.hash, "");
+
+      // With a direct link, the browser carries the fragment across the redirect.
+      await page.goto(app.origin + queue + "#findings");
+      const direct = new URL(page.url());
+      assert.equal(direct.pathname, "/sign-in");
+      assert.equal(direct.searchParams.get("redirect_url"), queue);
+      assert.equal(direct.hash, "#findings");
     }
     for (const hash of ["", "#home", "#unknown"]) {
       await page.goto(app.origin + "/" + hash);
