@@ -172,7 +172,26 @@ try {
     viewport: { width: 1440, height: 960 },
     colorScheme: "dark",
   });
+  for (const path of [
+    "**/api/deployments/github",
+    "**/api/deployments/github/repositories?*",
+  ]) {
+    await page.route(
+      path,
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Temporarily unavailable." },
+        }),
+      { times: 1 },
+    );
+  }
   await page.goto(`${app.origin}/#checks`);
+  await page.getByText("Temporarily unavailable.").waitFor();
+  const retrySetup = page.getByRole("button", { name: "Try again" });
+  await retrySetup.click();
+  await page.getByRole("heading", { name: "Test pull requests" }).waitFor();
+  await retrySetup.click();
   const setup = page.getByRole("switch", { name: REPOSITORY.full_name });
   assert.equal(await setup.getAttribute("aria-checked"), "false");
   await page.screenshot({ path: `${output}/setup-off.png` });
