@@ -78,7 +78,7 @@ export function Reviews({
 }) {
   const [connection, setConnection] = useState<Connection>();
   const [chosenInstallation, setInstallation] = useState(0);
-  const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [repositories, setRepositories] = useState<Repository[]>();
   const [chosenRepository, setRepository] = useState("");
   const repository = location.repository || chosenRepository;
   const owner = location.repository?.split("/")[0];
@@ -111,7 +111,7 @@ export function Reviews({
   const connectionError = useRead(readConnection);
   const readRepositories = useCallback(
     async (signal: AbortSignal) => {
-      setRepositories([]);
+      setRepositories(undefined);
       setRepository("");
       setPage(1);
       setMore(false);
@@ -148,7 +148,7 @@ export function Reviews({
         page: page + 1,
       });
       setError("");
-      setRepositories((old) => [...old, ...value.repositories]);
+      setRepositories((old) => [...(old ?? []), ...value.repositories]);
       setPage(page + 1);
       setMore(value.hasMore);
     } catch (e) {
@@ -159,11 +159,12 @@ export function Reviews({
   }
   const shortName = repository.split("/").pop() || "Choose repository";
   const repositoryLabel =
-    repositories.filter((item) => item.full_name.split("/").pop() === shortName)
-      .length > 1
+    (repositories?.filter(
+      (item) => item.full_name.split("/").pop() === shortName,
+    ).length ?? 0) > 1
       ? repository
       : shortName;
-  const filtered = repositories.filter((item) =>
+  const filtered = (repositories ?? []).filter((item) =>
     item.full_name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const accounts = [
@@ -279,11 +280,11 @@ export function Reviews({
                         ))}
                     </section>
                   ))}
-                  {!filtered.length && (
+                  {!filtered.length && (busy || repositories) && (
                     <p role="status">
                       {busy
                         ? "Loading repositories…"
-                        : repositories.length
+                        : repositories?.length
                           ? "No repositories match your search."
                           : "No repositories selected."}
                     </p>

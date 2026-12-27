@@ -317,6 +317,13 @@ try {
     );
     await viewer.goto(app.origin + "/reviews/" + headingRepository + "/pull/1");
     await viewer.getByText("Temporarily unavailable.").waitFor();
+    await viewer.getByRole("button", { name: /^Choose repository/ }).click();
+    await viewer.getByLabel("Search repositories", { exact: true }).waitFor();
+    assert.equal(
+      await viewer.getByText("No repositories selected.").count(),
+      0,
+    );
+    await viewer.keyboard.press("Escape");
     await viewer.getByRole("button", { name: "Try again" }).click();
     await viewer.locator('[data-recording-ready="true"]').waitFor();
     assert.equal(
