@@ -55,7 +55,14 @@ export const slug = (text: string) =>
 
 export function pageMetadata(path: ContentPath) {
   const { title, description } = readPage(path);
-  return shareMetadata(path, title, description);
+  const shared = shareMetadata(path, title, description);
+  return {
+    ...shared,
+    alternates: {
+      ...shared.alternates,
+      types: { "text/markdown": `/${path}.md` },
+    },
+  };
 }
 
 export function section(page: ContentPage, title: string) {

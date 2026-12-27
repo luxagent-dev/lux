@@ -1,4 +1,6 @@
+import { replaceAddress, pushAddress } from "./address.ts";
 import type { Execution } from "../src/execution.ts";
+import { runFinished } from "../src/run-transitions.ts";
 import { repeatBugFinding } from "../src/bug-suggestions.ts";
 import type { RunDiagnostics } from "../src/run-diagnostics.ts";
 import { reviewLocation, type ReviewLocation } from "../src/review-route.ts";
@@ -236,6 +238,7 @@ export type FindingQueueItem = Finding & {
   observationCount?: number;
 };
 export type FindingQueue = {
+  matchingSelectedIds?: string[];
   items: FindingQueueItem[];
   page: number;
   pageSize: number;
@@ -369,6 +372,7 @@ export interface WebhookStatus {
   configurationUrl?: string;
   oauthManaged?: boolean;
   needsReconnect?: boolean;
+  commandsStopped?: "unknown" | "left" | "billing" | "sso";
   updatedAt?: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";
@@ -415,7 +419,7 @@ export const workspaceSections = [
 export type WorkspaceSection = (typeof workspaceSections)[number];
 
 export type Route =
-  | { name: "home" | "agents" | "runs" | "findings" | "usage" | "checks" }
+  | { name: "agents" | "runs" | "findings" | "usage" | "checks" | "search" }
   | { name: "new-workspace"; step: "name" | "invite" }
   | { name: "workspace"; section: WorkspaceSection }
   | ({ name: "reviews" } & ReviewLocation)
@@ -423,6 +427,32 @@ export type Route =
   | { name: "agent" | "run" | "finding" | "check"; id: string }
   // Every record saved from a run. A finding marks its own records.
   | { name: "logs"; id: string; finding?: string; record?: string };
+
+const pages = [
+  "agents",
+  "runs",
+  "findings",
+  "reviews",
+  "checks",
+  "usage",
+  "search",
+] as const;
+
+const workspaceAnchors = new Set<string>([
+  ...pages,
+  "feed",
+  "agent",
+  "run",
+  "finding",
+  "check",
+  "logs",
+  "new-workspace",
+  "workspace",
+]);
+
+/** Whether a hash opens a signed-in page, not an anchor of the public site. */
+export const isWorkspaceHash = (hash: string) =>
+  workspaceAnchors.has(hash.replace(/^#/, "").split(/[?/]/, 1)[0]!);
 
 export const routeFromHash = (hash: string): Route => {
   const [name, id] = hash.replace(/^#/, "").split("?", 1)[0]!.split("/");
@@ -451,23 +481,39 @@ export const routeFromHash = (hash: string): Route => {
         ? (id as WorkspaceSection)
         : "general",
     };
-  if (
-    name === "home" ||
-    name === "agents" ||
-    name === "runs" ||
-    name === "findings" ||
-    name === "reviews" ||
-    name === "checks" ||
-    name === "usage"
-  )
-    return { name };
-  // Old #feed links open the findings list. Unknown anchors open Home.
-  return { name: name === "feed" ? "findings" : "home" };
+  // #home, old #feed links and unknown anchors open the findings.
+  return { name: pages.find((page) => page === name) ?? "findings" };
 };
+
+/** The hashes that routeFromHash opens as a page other than Findings. */
+export const otherPageHash = new RegExp(
+  `^#(?:(?:${pages.filter((page) => page !== "findings").join("|")}|new-workspace|workspace)(?:[/?]|$)|(?:agent|run|finding|check|logs)/[^/?])`,
+);
+
+/** Runs that go no further until someone acts: a budget pause or a block. */
+export function waitingRuns(state: Pick<State, "runs" | "agents">) {
+  const agents = new Set(state.agents.map((agent) => agent.id));
+  const latest = new Set<string>();
+  return [...state.runs]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .filter((run) => {
+      const first = !latest.has(run.agentId);
+      latest.add(run.agentId);
+      return (
+        (!!run.budgetPauseCents && !runFinished(run)) ||
+        (run.state === "blocked" &&
+          first &&
+          agents.has(run.agentId) &&
+          !run.repairFindingId)
+      );
+    });
+}
 
 export const routeFromLocation = (
   location: Pick<Location, "pathname" | "hash">,
 ): Route => {
+  if (!location.hash && location.pathname === "/search")
+    return { name: "search" };
   const review = reviewLocation(location.pathname);
   return !location.hash && review
     ? { name: "reviews", ...review }
@@ -485,7 +531,7 @@ export const navigate = (route: string, replace = false) => {
     url
   )
     return;
-  window.history[replace ? "replaceState" : "pushState"](null, "", url);
+  (replace ? replaceAddress : pushAddress)(url);
   window.dispatchEvent(new PopStateEvent("popstate"));
 };
 

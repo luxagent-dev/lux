@@ -186,6 +186,9 @@ async function context(
   });
   // The browser SDK needs a real Clerk instance; the server verifier does not.
   await created.route(`${clerk.issuer}/**`, (route) => route.abort());
+  // Read before the session is signed. Clerk sends a browser to its own site
+  // when the session is older than this.
+  const signedInAt = String(Math.floor(Date.now() / 1000));
   await created.addCookies([
     {
       name: "__session",
@@ -196,7 +199,7 @@ async function context(
     },
     {
       name: "__client_uat",
-      value: String(Math.floor(Date.now() / 1000)),
+      value: signedInAt,
       url: origin,
     },
   ]);
@@ -468,6 +471,7 @@ try {
   await page.waitForTimeout(900);
   await shot(page, "desktop-dark-failing", true);
   passed("failure appears live", (await headline(page).textContent())!);
+  await desktop.unrouteAll({ behavior: "ignoreErrors" });
   await desktop.close();
 
   // Light scheme and a phone, both healthy.
@@ -494,6 +498,7 @@ try {
   await lightPage.waitForTimeout(800);
   await shot(lightPage, "desktop-light");
   passed("desktop light", "6 hour window");
+  await light.unrouteAll({ behavior: "ignoreErrors" });
   await light.close();
 
   const phone = await context(adminId, {
@@ -547,6 +552,7 @@ try {
   await phonePage.waitForTimeout(800);
   await shot(phonePage, "phone-dark-failed-runs");
   passed("failed runs headline", (await headline(phonePage).textContent())!);
+  await phone.unrouteAll({ behavior: "ignoreErrors" });
   await phone.close();
 
   assert.deepEqual(errors, [], errors.join("\n"));

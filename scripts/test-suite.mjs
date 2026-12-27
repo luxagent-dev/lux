@@ -14,6 +14,7 @@ import { compose } from "node:stream";
 import { finished } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 import durations from "./test-report.mjs";
+import { bunTestDurations, nodeTestFiles, runBunTests } from "./bun-tests.mjs";
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { availableParallelism } from "node:os";
 const sourceSha = checkedSourceSha();
@@ -81,6 +82,7 @@ if (
       tasks.map((task) => task.id).sort(),
       taskDurations,
       count,
+      kind,
     )[index - 1],
   );
   tasks = tasks.filter((task) => selected.has(task.id));
@@ -168,7 +170,66 @@ if (
       timeout: 240_000,
     });
 }
+// Few tests use Firefox. Only the machine that runs one downloads it, so the
+// other jobs and the shared browser cache stay as they are.
+// This finds `import { firefox } from "playwright"` in a browser or hosted test
+// itself, not in a unit test or in a file the test imports.
+if (
+  kind !== "unit" &&
+  files.some((file) =>
+    /import\s*\{[^}]*\bfirefox\b[^}]*\}\s*from "playwright"/.test(
+      readFileSync(file, "utf8"),
+    ),
+  )
+)
+  execFileSync(
+    "bash",
+    [join(import.meta.dirname, "ci-browser-tools.sh"), "firefox"],
+    {
+      stdio: "inherit",
+      timeout: 240_000,
+    },
+  );
+const release = process.env.LUX_RELEASE_TESTS === "true";
 const environment = { ...process.env };
+delete environment.LUX_RELEASE_TESTS;
+delete environment.LUX_SANDBOX_CLI;
+// Only the unit shard that owns the sandbox test needs the pinned CLI.
+if (
+  release &&
+  kind === "unit" &&
+  files.includes("test/codex-sandbox.test.ts")
+) {
+  const directory = join(import.meta.dirname, "release-sandbox");
+  const start = performance.now();
+  execFileSync(
+    "npm",
+    [
+      "ci",
+      "--include=optional",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--fetch-retries=0",
+    ],
+    {
+      cwd: directory,
+      stdio: "inherit",
+    },
+  );
+  const cli = join(directory, "node_modules/.bin/codex");
+  assert.equal(
+    execFileSync(cli, ["--version"], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH },
+    }).trim(),
+    "codex-cli 0.180.0",
+  );
+  console.log(
+    `Sandbox install took ${Math.round(performance.now() - start)} ms`,
+  );
+  environment.LUX_SANDBOX_CLI = cli;
+}
 if (checkedBrowserBuild) environment.LUX_CI_PRODUCTION_BUILD = "true";
 // Fixtures own their disposable connection strings. Never inherit the local
 // control server's dedicated runtime or migration credentials into test workers.
@@ -259,12 +320,62 @@ const diagnostic = () => ({
   failedTests,
   databasesRemoved,
 });
+const recordFailure = (failure) => {
+  if (failedTests.length < 100)
+    failedTests.push({
+      file: failure.file,
+      name: String(failure.name)
+        .replace(/\p{Cc}/gu, " ")
+        .slice(0, 200),
+    });
+  // Preserve failures even if a later timeout prevents the final receipt.
+  // Store test identities, never exception payloads or connection strings.
+  writeFileSync(
+    `test-results/failures-${kind}.json`,
+    JSON.stringify(diagnostic()) + "\n",
+  );
+};
+// Unit tests run with Bun, except the files that check Node itself. Those take
+// one of the workers. Browser and hosted checks are Node programs, not tests.
+const bunFiles =
+  kind === "unit"
+    ? orderedFiles.filter((file) => !nodeTestFiles.includes(file))
+    : [];
+const nodeFiles = orderedFiles.filter((file) => !bunFiles.includes(file));
+const bothRunners = bunFiles.length > 0 && nodeFiles.length > 0;
+const bunReport = "test-results/suite-unit-bun.xml";
+let bunDurations = [];
+const bunRun = async () => {
+  const status = await runBunTests({
+    files: bunFiles,
+    concurrency: bothRunners ? Math.max(1, concurrency - 1) : concurrency,
+    seed,
+    env: environment,
+    signal: cancellation.signal,
+    report: bunReport,
+    rejectSkips: release,
+    onFailure: recordFailure,
+  });
+  code ||= status && 1;
+  bunDurations = bunTestDurations(bunReport, bunFiles, release);
+};
+let bunFinished = Promise.resolve();
 try {
-  if (files.length) {
+  if (bunFiles.length) {
+    delete process.env.NODE_TEST_CONTEXT;
+    rmSync(bunReport, { force: true });
+    bunFinished = bunRun();
+    // It is awaited below, after the Node files. Until then a rejection must not
+    // stop this process, or the clean-up and the report would be lost.
+    bunFinished.catch(() => {});
+    // Files that share one database take turns, so the runners do as well.
+    if (concurrency === 1) await bunFinished;
+  }
+  if (nodeFiles.length) {
     delete process.env.NODE_TEST_CONTEXT;
     const stream = run({
-      files: orderedFiles,
-      concurrency,
+      files: nodeFiles,
+      concurrency: bothRunners ? 1 : concurrency,
       timeout: kind === "unit" ? 60000 : 600000,
       signal: cancellation.signal,
       env: environment,
@@ -285,33 +396,29 @@ try {
         `--test-random-seed=${seed}`,
       ],
     });
+    const taskFile = (data) =>
+      data.file &&
+      tasks.find((task, index) =>
+        [task.file, executableFiles[index]].some(
+          (file) => resolve(file) === resolve(data.file),
+        ),
+      )?.file;
+    stream.on("test:pass", (data) => {
+      if (!release || data.skip === undefined || data.skip === false) return;
+      code = 1;
+      const file = taskFile(data) || null;
+      console.error("Skipped release test", file, data.name);
+      recordFailure({ file, name: `skipped: ${data.name}` });
+    });
     stream.on("test:fail", (data) => {
       code ||= 1;
-      const file =
-        data.file &&
-        tasks.find((task, index) =>
-          [task.file, executableFiles[index]].some(
-            (file) => resolve(file) === resolve(data.file),
-          ),
-        )?.file;
+      const file = taskFile(data);
       if (
-        failedTests.length < 100 &&
         !["cancelledByParent", "testAborted"].includes(
           data.details.error?.failureType,
         )
       )
-        failedTests.push({
-          file: file || null,
-          name: String(data.name)
-            .replace(/\p{Cc}/gu, " ")
-            .slice(0, 200),
-        });
-      // Preserve failures even if a later timeout prevents the final receipt.
-      // Store test identities, never exception payloads or connection strings.
-      writeFileSync(
-        `test-results/failures-${kind}.json`,
-        JSON.stringify(diagnostic()) + "\n",
-      );
+        recordFailure({ file: file || null, name: data.name });
       // Keep the actual assertion when a later job timeout prevents reporters
       // from writing their final summary and XML.
       console.error(data.details.error);
@@ -330,11 +437,32 @@ try {
       return finished(report);
     });
     await Promise.all([...reports, finished(xml), finished(timing)]);
-    if (interrupted) code = 130;
   }
+  await bunFinished;
+  if (bunFiles.length) {
+    const path = "test-results/durations-unit.json";
+    const node = nodeFiles.length
+      ? JSON.parse(readFileSync(path, "utf8")).files
+      : [];
+    writeFileSync(
+      path,
+      JSON.stringify(
+        {
+          sourceSha,
+          workflowSha: process.env.GITHUB_SHA || null,
+          files: [...node, ...bunDurations],
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  }
+  if (interrupted) code = 130;
 } catch (error) {
-  console.error(error);
-  code = 1;
+  if (!interrupted) console.error(error);
+  code = interrupted ? 130 : 1;
+  cancellation.abort();
+  await bunFinished.catch(() => {});
 } finally {
   process.off("SIGINT", stop);
   process.off("SIGTERM", stop);
@@ -344,13 +472,24 @@ try {
       max: 1,
     });
     try {
+      // A stopped file may have left the server still creating its database,
+      // which would appear after the list below was read.
+      const { rows: creating } = await admin.query(
+        "SELECT pg_terminate_backend(pid, 10000) AS ended FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' AND query ILIKE 'CREATE DATABASE%' AND strpos(query, $1) > 0",
+        [namespace],
+      );
+      assert(
+        creating.every(({ ended }) => ended),
+        "A test database is still being created.",
+      );
       const { rows } = await admin.query(
         "SELECT datname FROM pg_database WHERE starts_with(datname, $1)",
         [namespace],
       );
       for (const { datname } of rows) {
         assert.match(datname, /^lux_test_ci_[a-f0-9]{16}_[a-f0-9]{16}$/);
-        await admin.query(`DROP DATABASE ${datname} WITH (FORCE)`);
+        // A stopping test file may have just removed its own.
+        await admin.query(`DROP DATABASE IF EXISTS ${datname} WITH (FORCE)`);
       }
       databasesRemoved = true;
     } catch (error) {

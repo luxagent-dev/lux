@@ -32,8 +32,6 @@ const receipt: Record<string, unknown>[] = [];
 
 type Frame = {
   width: number;
-  brandOpacity: number;
-  brandDisplay: string;
   labelOpacity: number;
   ellipsis: boolean;
   navTop: number;
@@ -50,7 +48,6 @@ const frame = (page: Page, time: number): Promise<Frame> =>
     for (const animation of document.getAnimations())
       animation.currentTime = time;
     const sidebar = document.querySelector(".lux-sidebar")!;
-    const brand = document.querySelector(".app-brand-label")!;
     const labels = [
       ...document.querySelectorAll(
         '.lux-sidebar [data-sidebar="menu-button"] > div > span',
@@ -68,7 +65,7 @@ const frame = (page: Page, time: number): Promise<Frame> =>
       ?.querySelector(".workspace-tile")
       ?.getBoundingClientRect();
     return {
-      navTop: labels[0]!.closest("button")!.getBoundingClientRect().y,
+      navTop: labels[0]!.closest("a")!.getBoundingClientRect().y,
       switcher:
         switcher && name && tile
           ? {
@@ -83,28 +80,244 @@ const frame = (page: Page, time: number): Promise<Frame> =>
             }
           : undefined,
       width: sidebar.getBoundingClientRect().width,
-      brandOpacity: Number(getComputedStyle(brand).opacity),
-      brandDisplay: getComputedStyle(brand).display,
       labelOpacity: Number(getComputedStyle(labels[0]!).opacity),
       ellipsis: labels.some(truncated),
     };
   }, time);
-const toggle = async (page: Page) => {
-  await page.evaluate(() => {
-    (
-      document.querySelector(
-        '.lux-sidebar [data-sidebar="trigger"]',
-      ) as HTMLElement
-    ).click();
-    for (const animation of document.getAnimations()) animation.pause();
+// The [ key folds and opens the sidebar.
+const toggle = (page: Page) =>
+  page.evaluate(() => {
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "[", bubbles: true }),
+    );
+    return new Promise<void>((done) =>
+      requestAnimationFrame(() => {
+        for (const animation of document.getAnimations()) animation.pause();
+        done();
+      }),
+    );
   });
-};
 const settle = (page: Page) =>
   page.evaluate(() => {
     for (const animation of document.getAnimations()) animation.finish();
   });
 
 try {
+  const longName = "Checkout and order confirmation on the mobile storefront";
+  const storefront = app.store.insert(
+    "project",
+    projectSchema.parse({
+      name: longName,
+      origin: "https://checkout.example.test",
+    }),
+  );
+  const clipped = longName + " for returning customers and guest orders";
+  // The drawer must receive the click above its backdrop, then close.
+  for (const width of [820, 390]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 900 },
+      hasTouch: true,
+    });
+    await page.goto(`${app.origin}/#agents`);
+    await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+    await page.keyboard.press("[");
+    const drawer = page.locator('.lux-sidebar[data-mobile="true"]');
+    const link = drawer.getByRole("link", { name: longName, exact: true });
+    await link.waitFor();
+    const box = await drawer.boundingBox();
+    assert(box && Math.abs(box.width - Math.min(280, width - 44)) <= 0.5);
+    await link.tap();
+    await page.waitForURL((url) => url.href.includes(storefront.id));
+    await page
+      .locator('.lux-sidebar[aria-hidden="true"]')
+      .waitFor({ state: "attached", timeout: 2000 });
+    await page.close();
+  }
+  {
+    const page = await browser.newPage({
+      viewport: { width: 820, height: 900 },
+    });
+    await page.goto(`${app.origin}/#runs`);
+    await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
+    await page.keyboard.press("[");
+    await page.locator(".lux-sidebar #agents-nav").click({ timeout: 3000 });
+    await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+    await page.close();
+  }
+  // A page opened from the drawer must not stay covered by it.
+  for (const width of [390, 820]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 900 },
+      hasTouch: true,
+    });
+    for (const action of ["button", "shortcut", "settings"]) {
+      await page.goto(`${app.origin}/#agents`);
+      await page
+        .getByRole("heading", { name: "Agents", exact: true })
+        .waitFor();
+      await page.locator(".mobile-topbar .workspace-switcher").focus();
+      await page.keyboard.press("[");
+      const drawer = page.locator('.lux-sidebar[data-mobile="true"]');
+      await drawer.locator(".workspace-switcher:focus").waitFor();
+      if (action === "settings") {
+        await drawer.locator(".workspace-switcher").tap();
+        await page.getByRole("menuitem", { name: "Workspace settings" }).tap();
+        await page.waitForURL("**/#workspace/general");
+      } else {
+        if (action === "button")
+          await drawer
+            .getByRole("button", { name: "Search", exact: true })
+            .tap();
+        else await page.keyboard.press("/");
+        await page.waitForURL("**/search");
+        await page
+          .getByRole("searchbox", { name: "Search this workspace" })
+          .and(page.locator(":focus"))
+          .waitFor();
+      }
+      await page
+        .locator('.lux-sidebar[aria-hidden="true"]')
+        .waitFor({ state: "attached", timeout: 2000 });
+    }
+    await page.close();
+  }
+  const extras: string[] = [];
+  for (const count of [1, 12]) {
+    for (let i = 1; i < count; i++) {
+      const added = app.store.insert(
+        "project",
+        projectSchema.parse({
+          name: i === 1 ? clipped : "Store " + i,
+          origin: `https://store-${i}.example.test`,
+        }),
+      );
+      extras.push(added.id);
+    }
+    for (const width of [1366, 1024, 820])
+      for (const colorScheme of ["light", "dark"] as const) {
+        const touch = await browser.newPage({
+          viewport: { width, height: 900 },
+          hasTouch: true,
+          colorScheme,
+          reducedMotion: "reduce",
+        });
+        await touch.goto(`${app.origin}/#agents`);
+        await touch
+          .getByRole("heading", { name: "Agents", exact: true })
+          .waitFor();
+        const sidebar = touch.locator(".lux-sidebar");
+        if (width === 820) await touch.keyboard.press("[");
+        const projects = sidebar.locator(".sidebar-projects");
+        const link = projects.getByRole("link", {
+          name: longName,
+          exact: true,
+        });
+        await link.waitFor();
+        assert.equal(await projects.getByRole("link").count(), count);
+        if (count === 12) {
+          const held = projects.getByRole("link", {
+            name: clipped,
+            exact: true,
+          });
+          await held.scrollIntoViewIfNeeded();
+          const help = touch.getByRole("tooltip", {
+            name: clipped,
+            exact: true,
+          });
+          await held.dispatchEvent("pointerdown", { pointerType: "touch" });
+          await help.waitFor();
+          await held.dispatchEvent("pointerup", { pointerType: "touch" });
+          await help.waitFor({ state: "hidden" });
+          await sidebar
+            .locator('[data-sidebar="viewport"]')
+            .evaluate((el) => el.scrollTo(0, 0));
+        }
+        for (const state of ["expanded", "collapsed"]) {
+          await touch
+            .locator(`.lux-sidebar[data-state="${state}"]`)
+            .waitFor({ state: "attached" });
+          if (width === 820 && state === "collapsed") {
+            assert.equal(await sidebar.getAttribute("aria-hidden"), "true");
+            break;
+          }
+          await settle(touch);
+          const problems = await touch.evaluate((longName) => {
+            const root = document.querySelector(".lux-sidebar")!;
+            const issues: string[] = [];
+            const name = root.querySelector(".workspace-switcher-name")!;
+            if (
+              root.getAttribute("data-state") === "expanded" &&
+              (name.textContent !== "Lux" ||
+                name.scrollWidth > name.clientWidth)
+            )
+              issues.push("The workspace name is clipped");
+            if (root.getAttribute("data-state") === "expanded") {
+              for (const label of root.querySelectorAll(".project-name")) {
+                const line = parseFloat(getComputedStyle(label).lineHeight);
+                const icon = label
+                  .closest("a")!
+                  .querySelector("svg")!
+                  .getBoundingClientRect();
+                if (
+                  label.clientHeight > Math.ceil(3 * line) ||
+                  Math.abs(
+                    icon.y +
+                      icon.height / 2 -
+                      label.getBoundingClientRect().y -
+                      line / 2,
+                  ) > 1
+                )
+                  issues.push("The project icon or line count is wrong");
+                if (
+                  label.textContent === longName &&
+                  (label.scrollWidth > label.clientWidth ||
+                    label.scrollHeight > label.clientHeight)
+                )
+                  issues.push("The name that fits three lines is clipped");
+              }
+            }
+            const controls = [
+              ...root.querySelectorAll<HTMLElement>("a,button,.sidebar-locked"),
+            ].filter((el) => el.checkVisibility({ visibilityProperty: true }));
+            for (const [i, control] of controls.entries()) {
+              const box = control.getBoundingClientRect();
+              if (box.width < 44 || box.height < 44)
+                issues.push("Small target " + control.outerHTML.slice(0, 100));
+              const row = control.closest("li");
+              if (
+                row &&
+                Math.abs(row.getBoundingClientRect().height - box.height) > 0.5
+              )
+                issues.push("Wrong row height for " + control.textContent);
+              for (const other of controls.slice(i + 1)) {
+                const next = other.getBoundingClientRect();
+                if (
+                  box.left < next.right &&
+                  box.right > next.left &&
+                  box.top < next.bottom &&
+                  box.bottom > next.top
+                )
+                  issues.push(
+                    control.textContent + " overlaps " + other.textContent,
+                  );
+              }
+            }
+            return issues;
+          }, longName);
+          assert.deepEqual(
+            problems,
+            [],
+            `${width} ${state} ${problems.join(", ")}`,
+          );
+          if (state === "expanded") {
+            await touch.locator("#agents-nav").click({ trial: true });
+            await touch.keyboard.press("[");
+          }
+        }
+        await touch.close();
+      }
+  }
+  for (const id of extras) app.store.remove("project", id);
   const project = app.store.insert(
     "project",
     projectSchema.parse({ name: "Shop", origin: "https://example.com" }),
@@ -117,7 +330,7 @@ try {
       projectId: project.id,
     }),
   );
-  // The workspace switcher appears only on hosted Lux. These variants serve
+  // The workspace switcher appears only on hosted Lux, in place of the logo. These variants serve
   // a company workspace to the real app by answering its two requests.
   const company = "Northwind Logistics International";
   for (const workspace of [undefined, company])
@@ -127,6 +340,26 @@ try {
         viewport: { width: 1440, height: 900 },
         colorScheme,
       });
+      // Deliver the initial position and the scroll together in one case.
+      // The other three use the browser's ordinary delivery timing.
+      if (label === "local-dark")
+        await page.addInitScript(() => {
+          window.IntersectionObserver = class extends IntersectionObserver {
+            constructor(
+              callback: IntersectionObserverCallback,
+              options?: IntersectionObserverInit,
+            ) {
+              const queued: IntersectionObserverEntry[] = [];
+              super((entries, observer) => {
+                if (!entries[0]?.target.closest(".sidebar-projects"))
+                  return callback(entries, observer);
+                queued.push(...entries);
+                if (!queued.at(-1)?.isIntersecting)
+                  callback(queued.splice(0), observer);
+              }, options);
+            }
+          };
+        });
       if (workspace) {
         await page.route("**/api/workspaces", (route) =>
           route.fulfill({
@@ -158,50 +391,96 @@ try {
           });
         });
       }
+      app.store.update("project", storefront.id, { name: longName });
       await page.goto(`${app.origin}/#agents`);
       await page
         .getByRole("heading", { name: "Agents", exact: true })
         .waitFor();
-      if (workspace)
-        await page.locator(".lux-sidebar .workspace-switcher").waitFor();
+      await page.locator(".lux-sidebar .workspace-switcher").waitFor();
 
-      // One column: the logo, nav icons and collapse icon share a center line,
-      // and the collapse control is labeled and sized like a nav item.
+      const projects = page.locator(".sidebar-projects");
+      const long = projects.getByRole("link", { name: longName, exact: true });
+      const short = projects.getByRole("link", { name: "Shop", exact: true });
+      const tooltip = page.getByRole("tooltip", {
+        name: longName,
+        exact: true,
+      });
+      await short.hover();
+      await page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+      assert.equal(
+        await page.getByRole("tooltip", { name: "Shop", exact: true }).count(),
+        0,
+      );
+      await long.hover();
+      await tooltip.waitFor();
+      await page.keyboard.press("Escape");
+      await tooltip.waitFor({ state: "hidden" });
+      await page.mouse.move(0, 0);
+      await long.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await tooltip.waitFor();
+      await page.keyboard.press("Escape");
+      await tooltip.waitFor({ state: "hidden" });
+      // Keep keyboard focus on the project while scrolling its row away.
+      await page.setViewportSize({ width: 1440, height: 180 });
+      await long.scrollIntoViewIfNeeded();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await tooltip.waitFor();
+      const viewport = page.locator('.lux-sidebar [data-sidebar="viewport"]');
+      if (label === "local-dark")
+        await page.evaluate(
+          () =>
+            new Promise<void>((done) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => done())),
+            ),
+        );
+      await viewport.evaluate((node) => node.scrollTo(0, 0));
+      assert((await long.boundingBox())!.y >= 180);
+      await tooltip.waitFor({ state: "hidden", timeout: 2000 });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      // Use names that fit for the motion audit, which checks for any clipping.
+      app.store.update("project", storefront.id, { name: "Storefront" });
+      await page.reload();
+      await projects.getByRole("link", { name: "Storefront" }).waitFor();
+      await page.locator(".lux-sidebar .workspace-switcher").waitFor();
+
+      // One column: the workspace mark, page icons and project icons share a
+      // center line, and every row is as tall as the next.
       const geometry = await page.evaluate(() => {
         const box = (selector: string) =>
           document.querySelector(selector)!.getBoundingClientRect();
         const icon = box('.lux-sidebar [data-sidebar="menu-button"] svg');
-        const item = box('.lux-sidebar [data-sidebar="menu-button"]');
-        const trigger = document.querySelector(
-          '.lux-sidebar [data-sidebar="trigger"]',
-        )!;
-        const triggerIcon = trigger
-          .querySelector("svg")!
-          .getBoundingClientRect();
-        const logo = box(".app-brand img");
+        const mark = box(".lux-sidebar .workspace-tile");
+        const folder = box(".sidebar-projects [data-sidebar=menu-button] svg");
         return {
           iconCenter: icon.x + icon.width / 2,
-          logoCenter: logo.x + logo.width / 2,
-          triggerIconCenter: triggerIcon.x + triggerIcon.width / 2,
-          itemHeight: item.height,
-          triggerHeight: trigger.getBoundingClientRect().height,
-          triggerLabel: getComputedStyle(trigger, "::after").content,
-          triggerColor: getComputedStyle(trigger).color,
-          itemColor: getComputedStyle(
-            document.querySelector(
-              '.lux-sidebar [data-sidebar="menu-button"]',
-            )!,
-          ).color,
+          markCenter: mark.x + mark.width / 2,
+          markWidth: mark.width,
+          projectCenter: folder.x + folder.width / 2,
+          itemHeight: box('.lux-sidebar [data-sidebar="menu-button"]').height,
+          projectHeight: box(".sidebar-projects [data-sidebar=menu-button]")
+            .height,
+          panelTop: box(".app-main").top,
         };
       });
       assert.ok(
-        Math.abs(geometry.logoCenter - geometry.iconCenter) <= 0.5,
-        `Logo is off the icon column: ${JSON.stringify(geometry)}`,
+        Math.abs(geometry.markCenter - geometry.iconCenter) <= 0.5,
+        `The mark is off the icon column: ${JSON.stringify(geometry)}`,
       );
-      assert.equal(geometry.triggerIconCenter, geometry.iconCenter);
-      assert.equal(geometry.triggerHeight, geometry.itemHeight);
-      assert.equal(geometry.triggerLabel, '"Collapse"');
-      assert.equal(geometry.triggerColor, geometry.itemColor);
+      assert.equal(geometry.projectCenter, geometry.iconCenter);
+      assert.equal(geometry.projectHeight, geometry.itemHeight);
+      assert.ok(geometry.panelTop > 0, "The page sits in a panel");
+      assert.equal(
+        await page.getByRole("button", { name: "Expand sidebar" }).count(),
+        0,
+      );
       receipt.push({
         colorScheme,
         workspace: workspace ?? null,
@@ -220,13 +499,14 @@ try {
           new RegExp(workspace),
         );
         await button.click();
+        await page.getByRole("menuitem", { name: "Switch workspace" }).click();
         const item = page.getByRole("menuitemradio", {
           name: new RegExp(workspace),
         });
         await item.waitFor();
         assert.ok(
           await item
-            .locator(".workspace-switcher-item")
+            .locator(".arc-item-text")
             .evaluate(
               (element) =>
                 element.scrollWidth <= element.clientWidth &&
@@ -236,7 +516,8 @@ try {
         );
         await page.screenshot({ path: `${output}/menu-${label}.png` });
         await page.keyboard.press("Escape");
-        await page.getByRole("menu").waitFor({ state: "hidden" });
+        await page.keyboard.press("Escape");
+        await page.getByRole("menu").first().waitFor({ state: "hidden" });
       }
 
       // The switcher is one nav-height row whose tile sits on the icon column
@@ -245,12 +526,15 @@ try {
       const steady = (step: Frame & { time: number }) => {
         const where = `${label} at ${step.time}ms, ${step.width}px: ${JSON.stringify(step)}`;
         assert.equal(step.navTop, navTop, `Nav moved, ${where}`);
-        if (!workspace) return;
         assert.ok(step.switcher, `Switcher missing, ${where}`);
         assert.equal(step.switcher.height, geometry.itemHeight, where);
         assert.equal(step.switcher.nameLines, 1, `Name wraps, ${where}`);
-        assert.equal(step.switcher.tileWidth, 20, `Tile hidden, ${where}`);
-        assert.equal(step.switcher.tileCenter, geometry.iconCenter, where);
+        assert.equal(
+          step.switcher.tileWidth,
+          geometry.markWidth,
+          `Tile hidden, ${where}`,
+        );
+        assert.equal(step.switcher.tileCenter, geometry.markCenter, where);
       };
 
       // Collapse: the wordmark fades with the labels, the labels are gone
@@ -259,12 +543,9 @@ try {
       const collapse: (Frame & { time: number })[] = [];
       for (const time of [0, 50, 100, 150, 200])
         collapse.push({ time, ...(await frame(page, time)) });
-      assert.notEqual(collapse[0]!.brandDisplay, "none");
-      assert.ok(collapse[0]!.brandOpacity > 0.9, JSON.stringify(collapse[0]));
       for (const step of collapse) {
         steady(step);
         assert.equal(step.ellipsis, false, `Ellipsis at ${step.time}ms`);
-        assert.equal(step.brandDisplay === "none", false);
         if (step.width < 130)
           assert.equal(
             Math.max(step.labelOpacity, step.switcher?.nameOpacity ?? 0),
@@ -293,11 +574,7 @@ try {
         assert.equal(step.ellipsis, false, `Ellipsis at ${step.time}ms`);
         if (step.width < 150)
           assert.equal(
-            Math.max(
-              step.labelOpacity,
-              step.brandOpacity,
-              step.switcher?.nameOpacity ?? 0,
-            ),
+            Math.max(step.labelOpacity, step.switcher?.nameOpacity ?? 0),
             0,
             `Labels showing before there is room: ${JSON.stringify(step)}`,
           );
@@ -305,9 +582,8 @@ try {
       await settle(page);
       const end = { time: 1000, ...(await frame(page, 1000)) };
       steady(end);
-      if (workspace) assert.equal(end.switcher?.nameOpacity, 1);
+      assert.equal(end.switcher?.nameOpacity, 1);
       assert.equal(end.labelOpacity, 1);
-      assert.equal(end.brandOpacity, 1);
       receipt.push({
         colorScheme,
         workspace: workspace ?? null,
@@ -324,13 +600,7 @@ try {
   });
   await reduced.goto(`${app.origin}/#agents`);
   await reduced.getByRole("heading", { name: "Agents", exact: true }).waitFor();
-  await reduced.evaluate(() =>
-    (
-      document.querySelector(
-        '.lux-sidebar [data-sidebar="trigger"]',
-      ) as HTMLElement
-    ).click(),
-  );
+  await reduced.keyboard.press("[");
   const motion = await reduced.evaluate(() =>
     document
       .getAnimations()
@@ -346,6 +616,12 @@ try {
     motion.every((time) => time <= 1),
     `Sidebar still animates with reduced motion: ${motion.join(", ")}ms`,
   );
+  // It stays folded on this device until the button at its foot opens it.
+  await reduced.reload();
+  const expand = reduced.getByRole("button", { name: "Expand sidebar" });
+  await expand.waitFor();
+  await expand.click();
+  await expand.waitFor({ state: "detached" });
   await reduced.close();
 
   // Known before this change: when collapsed, Kumo's icon-only nav buttons
@@ -365,7 +641,7 @@ try {
       {
         command: "node test/sidebar-motion-browser.ts",
         expected:
-          "Logo, nav and collapse icons share one center line; collapse control labeled and nav-sized; wordmark fades; no ellipsis; labels hidden below 130px on collapse and 150px on expand; no visible motion with reduced motion",
+          "Workspace mark, page and project icons share one center line; rows are equally tall; the name fades; the folded state is remembered; no ellipsis; labels hidden below 130px on collapse and 150px on expand; no visible motion with reduced motion",
         result: "passed",
         frames: receipt.map((entry) =>
           Object.fromEntries(

@@ -1,8 +1,9 @@
-import { ClerkFailed, ClerkLoading, SignIn } from "@clerk/nextjs";
+import { SignIn } from "@clerk/nextjs";
 import { identityKind } from "../../../src/identity.ts";
-import { AuthCardFailed, AuthCardPending } from "../../auth-card";
+import { AuthCard } from "../../auth-card";
 import AuthPage, { authAppearance } from "../../auth-page";
-import styles from "../../auth-page.module.css";
+import { Alert } from "../../homepage/arc/alert.tsx";
+import { look } from "../../homepage/account-look.ts";
 import {
   authUrl,
   safeAuthRedirect,
@@ -40,10 +41,12 @@ export default async function Page({
   const switchUrl = authUrl("/sign-up", redirectUrl);
   const ended =
     params.reason === SESSION_ENDED_REASON ? (
-      <div className={styles.notice} role="status">
-        <p className={styles.noticeTitle}>Your session ended</p>
-        <p>Sign in again to go back to where you were.</p>
-      </div>
+      <Alert
+        tone="info"
+        className={look.notice}
+        titleClassName={look.noticeTitle}
+        title="Your session ended"
+      />
     ) : null;
   if (identityKind() === "local") {
     const sso = await pageSso();
@@ -102,7 +105,7 @@ export default async function Page({
             sso?.required ? (
               <>
                 Not the server owner?{" "}
-                <a href={authUrl("/sign-in", redirectUrl)}>
+                <a href={authUrl("/sso/start", redirectUrl)}>
                   Continue with {sso.name}
                 </a>
               </>
@@ -121,18 +124,14 @@ export default async function Page({
   return (
     <AuthPage>
       {ended}
-      <ClerkLoading>
-        <AuthCardPending flow="sign-in" switchUrl={switchUrl} />
-      </ClerkLoading>
-      <ClerkFailed>
-        <AuthCardFailed flow="sign-in" switchUrl={switchUrl} />
-      </ClerkFailed>
-      <SignIn
-        appearance={authAppearance}
-        forceRedirectUrl={redirectUrl}
-        signUpForceRedirectUrl={redirectUrl}
-        signUpUrl={switchUrl}
-      />
+      <AuthCard flow="sign-in" switchUrl={switchUrl}>
+        <SignIn
+          appearance={authAppearance}
+          forceRedirectUrl={redirectUrl}
+          signUpForceRedirectUrl={redirectUrl}
+          signUpUrl={switchUrl}
+        />
+      </AuthCard>
     </AuthPage>
   );
 }

@@ -60,8 +60,13 @@ function command(args, input) {
     );
   return result.stdout.trim();
 }
+// The Mac mini keeps the package layer, so it only checks the tag, in seconds.
+// A new layer is about 2 GB: its first download took 80 seconds on an idle Mac
+// mini and more than 60 beside release tests. This still leaves the five-minute
+// image job time to build and publish.
+const pullLimitMs = 180000;
 async function pullImage(image, authfile) {
-  const deadline = Date.now() + 60000;
+  const deadline = Date.now() + pullLimitMs;
   for (let attempt = 0; attempt < 2; attempt++) {
     const remaining = deadline - Date.now();
     assert(remaining > 0, "The registry read deadline expired.");
@@ -88,9 +93,11 @@ async function pullImage(image, authfile) {
   }
   throw Error("The registry read did not finish.");
 }
+const workerPackage = "lux-ci-worker";
+
 export function imageRepository(kind) {
   assert.equal(kind, "worker");
-  return `ghcr.io/${owner}/lux-ci-worker`;
+  return `ghcr.io/${owner}/${workerPackage}`;
 }
 export function dependencyCacheHit(result) {
   if (result === null) return false;
@@ -233,37 +240,50 @@ export function pruneLocalWorkerImages(protectedImages) {
     );
   }
 }
-async function retainWorkerImages(protectedDigests) {
-  const base = `orgs/${owner}/packages/container/lux-ci-worker`;
-  const api = (path, method = "GET") => {
-    const result = execFileSync("gh", ["api", `/${path}`, "--method", method], {
-      encoding: "utf8",
-      timeout: 15000,
-    });
-    return result.trim() ? JSON.parse(result) : null;
-  };
-  const metadata = api(base);
+const workerPackagePath = `orgs/${owner}/packages/container/${workerPackage}`;
+
+function packageApi(path, method = "GET") {
+  const result = execFileSync("gh", ["api", `/${path}`, "--method", method], {
+    encoding: "utf8",
+    timeout: 15000,
+  });
+  return result.trim() ? JSON.parse(result) : null;
+}
+
+function assertPrivateWorkerPackage() {
+  const metadata = packageApi(workerPackagePath);
   assert.equal(
-    metadata.visibility,
+    metadata?.visibility,
     "private",
     "CI images must remain private.",
   );
-  assert.equal(metadata.name, "lux-ci-worker");
+  assert.equal(metadata.name, workerPackage);
   assert.equal(metadata.owner.login, owner);
   assert.equal(String(metadata.owner.id), ownerId);
-  // Scoped package responses may omit the linked private repository. Cleanup
-  // remains restricted to this exact owner's private CI package and managed tags.
+  // Scoped package responses may omit the linked private repository.
   if (metadata.repository)
     assert.equal(metadata.repository.full_name, repository);
+}
+
+function pushWorkerImage(tag, authfile, digestfile) {
+  // Check after the build and immediately before each upload.
+  assertPrivateWorkerPackage();
+  command(["push", "--authfile", authfile, "--digestfile", digestfile, tag]);
+}
+
+async function retainWorkerImages(protectedDigests) {
+  assertPrivateWorkerPackage();
   const versions = [];
   for (let page = 1; page <= 2; page++) {
-    const next = api(`${base}/versions?per_page=100&page=${page}`);
+    const next = packageApi(
+      `${workerPackagePath}/versions?per_page=100&page=${page}`,
+    );
     versions.push(...next);
     if (next.length < 100) break;
     assert(page < 2, "CI image history exceeded its cleanup bound.");
   }
   for (const version of obsoleteWorkerImages(versions, protectedDigests))
-    api(`${base}/versions/${version.id}`, "DELETE");
+    packageApi(`${workerPackagePath}/versions/${version.id}`, "DELETE");
 }
 export async function buildImage(kind) {
   const identity = productionBuildIdentity();
@@ -338,14 +358,11 @@ export async function buildImage(kind) {
           dependencyTag,
           ".",
         ]);
-        command([
-          "push",
-          "--authfile",
-          authfile,
-          "--digestfile",
-          join(directory, "dependency-digest"),
+        pushWorkerImage(
           dependencyTag,
-        ]);
+          authfile,
+          join(directory, "dependency-digest"),
+        );
         const pulled = await pullImage(dependencyTag, authfile);
         assert(
           pulled.status === 0 && !pulled.error,
@@ -366,14 +383,7 @@ export async function buildImage(kind) {
       args.push("--build-arg", `WORKER_BASE=${base}`);
     }
     command([...args, "."]);
-    command([
-      "push",
-      "--authfile",
-      authfile,
-      "--digestfile",
-      join(directory, "digest"),
-      tag,
-    ]);
+    pushWorkerImage(tag, authfile, join(directory, "digest"));
     const digest = (await readFile(join(directory, "digest"), "utf8")).trim();
     assert.match(digest, /^sha256:[a-f0-9]{64}$/);
     const receipt = {

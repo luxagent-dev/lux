@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { InputArea } from "@cloudflare/kumo/components/input";
+import { InputArea } from "./arc/field.tsx";
 import { DialogFrame } from "./ui.tsx";
 import type { RequestFn } from "./model.ts";
 
@@ -53,7 +53,7 @@ export function FindingNoteDialog({
               Cancel
             </Button>
             <Button
-              className="primary-action"
+              variant="primary"
               type="submit"
               form="finding-note-form"
               disabled={saving || draft.trim() === (note || "")}

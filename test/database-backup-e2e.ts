@@ -83,6 +83,7 @@ const backup = (source: string) =>
   run(process.execPath, ["scripts/backup-database.mjs"], {
     env: {
       ...process.env,
+      PATH: `${directory}:${process.env.PATH}`,
       LUX_BACKUP_DATABASE_URL: source,
       LUX_BACKUP_CHECK_SERVER_URL: admin.toString(),
       S3_BUCKET: "lux-evidence",
@@ -133,6 +134,14 @@ try {
 
   // Back up through the read-only role the provisioning command creates.
   const roleFile = join(directory, "backup.env");
+  const provisionUrl = new URL(url(names.source));
+  provisionUrl.searchParams.set("user", decodeURIComponent(admin.username));
+  provisionUrl.searchParams.set(
+    "password",
+    decodeURIComponent(admin.password) || "fixture",
+  );
+  provisionUrl.username = "";
+  provisionUrl.password = "";
   const provision = () =>
     run(
       process.execPath,
@@ -145,13 +154,19 @@ try {
         backupRole,
       ],
       {
-        env: { ...process.env, LUX_MIGRATION_DATABASE_URL: url(names.source) },
+        env: {
+          ...process.env,
+          LUX_MIGRATION_DATABASE_URL: "",
+          DATABASE_URL: provisionUrl.toString(),
+        },
       },
     );
   const provisioned = await provision();
   const saved = await readFile(roleFile, "utf8");
   const backupUrl = parseEnv(saved).LUX_BACKUP_DATABASE_URL!;
   assert.equal(new URL(backupUrl).username, backupRole);
+  assert(!new URL(backupUrl).searchParams.has("user"));
+  assert(!new URL(backupUrl).searchParams.has("password"));
   assert(
     !(provisioned.stdout + provisioned.stderr).includes(
       new URL(backupUrl).password,
@@ -185,7 +200,30 @@ try {
     await reader.end();
   }
 
+  // Check the actual arguments, then pass them on to the real tools.
+  const tools = ["pg_dump", "pg_restore"];
+  for (const tool of tools) {
+    await writeFile(
+      join(directory, tool),
+      `#!/bin/sh
+set -eu
+for arg do
+  case "$arg" in
+    --dbname=*)
+      case "$arg" in
+        *://*:*@*|*password=*) echo "Unexpected password in ${tool} address" >&2; exit 1 ;;
+      esac
+      touch "$0.checked" ;;
+  esac
+done
+PATH="\${PATH#*:}"
+exec ${tool} "$@"
+`,
+      { mode: 0o700 },
+    );
+  }
   const { stdout, stderr } = await backup(backupUrl);
+  for (const tool of tools) await stat(join(directory, tool + ".checked"));
   const receipt = JSON.parse(stdout);
   assert.equal(receipt.passed, true);
   assert.match(

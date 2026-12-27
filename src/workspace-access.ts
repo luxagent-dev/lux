@@ -44,6 +44,11 @@ export function workspaceAccess(
 // It acts for the exact deployment through production release GitHub OIDC;
 // no workspace or workspace policy applies.
 
+// Slack and Discord OAuth start/callback act in the selected workspace:
+// administrators only, subject to the credentials policy. Connected chat
+// operations use the corresponding workspace role and policy below, bounded
+// by chat and automation scopes.
+
 // The decision for each published operation. `bun run lint` fails when an
 // operation is missing here or the server enforces something else, so every
 // new operation gets an explicit answer for company workspaces. In a personal
@@ -142,6 +147,8 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "PUT /operator/accounts/{userId}/cost-reconciliation": { roles: [] },
   "DELETE /deployments/github/rules/{id}": { roles: ["admin", "operator"] },
   "POST /quickstart/plan": { roles: ["admin", "operator", "viewer"] },
+  // In the open workspace, saving credential values also requires admin and
+  // the credentials policy. Approval without values uses the roles below.
   "POST /quickstart/approve": { roles: ["admin", "operator"] },
   "GET /reviews/media": { roles: ["admin", "operator", "viewer"] },
   "GET /findings/{id}/linear/context": {

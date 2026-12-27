@@ -47,13 +47,9 @@ export function policyOperation(
 export async function requireWorkspacePolicy(
   store: Store,
   context: WorkspaceRequest,
+  capability = policyOperation(context.method, context.path, context.role),
 ) {
   if (!context.company) return;
-  const capability = policyOperation(
-    context.method,
-    context.path,
-    context.role,
-  );
   if (!capability) return;
   const value = await workspacePolicy(store);
   ensure(

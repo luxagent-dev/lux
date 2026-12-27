@@ -1,0 +1,3 @@
+# Bun reads .env by itself and Node does not. Scripts that need it ask for it, so
+# a build or check never picks up a real key or database address by accident.
+env = false

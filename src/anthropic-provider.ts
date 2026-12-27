@@ -782,7 +782,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
             type: "cloud",
             networking: { type: "unrestricted" },
             packages: {
-              npm: ["playwright@1.63.0"],
+              npm: ["playwright@1.66.1"],
               apt: ["passwd", "util-linux"],
             },
           },

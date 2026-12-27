@@ -37,13 +37,14 @@ if (watching) {
   const builder = await context(options);
   await builder.watch();
   // One watcher owns captures for the whole dev session, with coalesced work.
+  // Both run on Node, like the production server, whatever started this script.
   const thumbnails = spawn(
-    process.execPath,
+    "node",
     ["scripts/design-thumbnails.ts", "--watch"],
     { stdio: "inherit" },
   );
   const next = spawn(
-    process.execPath,
+    "node",
     [
       "node_modules/next/dist/bin/next",
       "dev",

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { batchSource } from "./batch-release.mjs";
+import { batchSource, isReadyMainPull } from "./batch-release.mjs";
 import {
   batchReleaseAdmission,
   acceptanceRunLimitMicros,
@@ -22,6 +22,8 @@ export const emptyState = () => ({
   deployed: null,
 });
 
+export class PullAdmissionError extends Error {}
+
 export class Queue {
   constructor(
     cloud,
@@ -42,8 +44,11 @@ export class Queue {
     await this.cloud.save(this.state);
   }
   async notify(entry, phase, message) {
+    const previous = entry.checkId;
     await this.cloud.status(entry, phase, message);
-    await this.save();
+    // Updating an existing check leaves the queue untouched. Reading its ref
+    // again here can return the parent of the commit we just wrote.
+    if (entry.checkId !== previous) await this.save();
   }
   hasCapacity() {
     return (
@@ -64,18 +69,13 @@ export class Queue {
       requestedAt = new Date(time).toISOString();
     }
     const pr = await this.cloud.pull(number);
-    assert(
-      pr.state === "open" &&
-        !pr.draft &&
-        pr.base === "main" &&
-        pr.repository === repository,
-      "Submit a ready Lux pull request to main.",
-    );
+    if (!isReadyMainPull(pr))
+      throw new PullAdmissionError("Submit a ready Lux pull request to main.");
     const devSha = batchSource(pr);
-    assert(
-      !this.batchOnly || devSha,
-      "Only scheduled dev batches may enter the production queue.",
-    );
+    if (this.batchOnly && !devSha)
+      throw new PullAdmissionError(
+        "Only scheduled dev batches may enter the production queue.",
+      );
     const existing = this.state.entries.find(
       (e) => e.number === number && e.head === pr.head,
     );

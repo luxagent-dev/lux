@@ -15,7 +15,13 @@
 //   unbounded; the provider key leaks into status.
 // Jira: a non-Atlassian or plain-HTTP site is accepted (request forgery); the
 //   API token leaks back to the browser; retries create duplicate issues;
-//   unconfirmed findings are sent; disconnecting keeps the token.
+//   rejected findings are sent; disconnecting keeps the token.
+import {
+  openFindingsMenu,
+  pickInFindingMenu,
+  pickInFindingsMenu,
+} from "./findings-page.ts";
+import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -345,11 +351,7 @@ try {
   // Mark the second finding as not a bug from its page.
   await queue(second.id, { state: "triage", reason: "Demo" });
   await page.goto(app.origin + `/#finding/${second.id}`);
-  await page
-    .getByRole("button", { name: "More finding actions", exact: true })
-    .click();
-  await pause(500);
-  await page.getByRole("button", { name: "Not a bug", exact: true }).click();
+  await pickInFindingMenu(page, "Not a bug");
   await page
     .getByLabel("Why is this expected?", { exact: true })
     .fill("Saved addresses are cleared on purpose after 90 days.");
@@ -371,7 +373,7 @@ try {
   await pause();
   await shot("5-inbox-note");
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export CSV", exact: true }).click();
+  await pickInFindingsMenu(page, "Export CSV");
   const download = await downloadPromise;
   assert.match(download.suggestedFilename(), /^lux-findings-.*\.csv$/);
   const downloaded = await readFile(await download.path(), "utf8");
@@ -379,14 +381,12 @@ try {
   await writeFile(`${output}/exported-findings.csv`, downloaded);
   await pause();
   // Connections: email and Jira.
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page
-    .getByRole("menuitem", { name: "Connections", exact: true })
-    .click();
+  await openSetting(page, "Connections");
   const connections = page.getByRole("dialog", {
     name: "Connections",
     exact: true,
   });
+  await connections.getByRole("button", { name: /^Email/ }).click();
   await connections.getByText("reader@fieldwork.example").waitFor();
   await pause();
   await connections
@@ -401,6 +401,7 @@ try {
   assert.deepEqual(emails[0]!.body.to, ["reader@fieldwork.example"]);
   assert.equal(emails[0]!.auth, "Bearer email-test-key");
   await pause();
+  await connections.getByRole("button", { name: /^Jira/ }).click();
   await connections
     .getByRole("button", { name: "Connect Jira", exact: true })
     .click();
@@ -419,25 +420,18 @@ try {
   await connections
     .getByRole("button", { name: "Save Jira", exact: true })
     .click();
-  await connections.getByText("Fieldwork (FW)").waitFor();
+  await connections
+    .locator(".connections-pane")
+    .getByText("Fieldwork (FW)")
+    .waitFor();
   await pause();
-  await connections
-    .getByRole("heading", { name: "Jira", exact: true })
-    .scrollIntoViewIfNeeded();
-  await connections
-    .getByRole("heading", { name: "Email", exact: true })
-    .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
   await shot("7-connections");
   const status = await (await request("GET", "/integrations/jira")).text();
   assert(!status.includes("jira-test-token"), "token never returns");
   await page.keyboard.press("Escape");
   // Create a Jira issue from the finding.
   await page.goto(app.origin + `/#finding/${finding.id}`);
-  await page
-    .getByRole("button", { name: "More finding actions", exact: true })
-    .click();
-  await pause(500);
-  await page.getByRole("button", { name: "Jira issue", exact: true }).click();
+  await pickInFindingMenu(page, "Jira issue");
   await page.getByRole("dialog").getByText("Fieldwork (FW)").waitFor();
   await pause(500);
   await shot("8-jira-dialog");
@@ -477,7 +471,7 @@ try {
     "Browser journey: edit note, not a bug, inbox note, CSV download, email on and test, Jira connect, Jira issue.",
   );
 
-  // Jira retries reuse the issue; unconfirmed findings stay out.
+  // Jira retries reuse the issue; rejected findings stay out.
   const again = await (
     await request("POST", `/findings/${finding.id}/jira`, {})
   ).json();
@@ -487,7 +481,7 @@ try {
     1,
   );
   await app.pool.query(
-    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"suspected\"') WHERE owner=$1 AND id=$2",
+    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"rejected\"') WHERE owner=$1 AND id=$2",
     [app.owner, second.id],
   );
   assert.equal(
@@ -495,10 +489,10 @@ try {
     409,
   );
   await app.pool.query(
-    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"confirmed\"') WHERE owner=$1 AND id=$2",
+    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"suspected\"') WHERE owner=$1 AND id=$2",
     [app.owner, second.id],
   );
-  // A workspace member files into the owner's project and sees no token.
+  // A workspace member files a suspected finding into the owner's project and sees no token.
   assert.equal(
     (await request("GET", `/findings/${finding.id}/jira`, undefined, "other"))
       .status,
@@ -512,7 +506,11 @@ try {
     await request("GET", `/findings/${finding.id}/jira`, undefined, "other")
   ).json();
   assert.deepEqual(memberView, {
-    issue: { key: "FW-42", url: `${providerOrigin}/browse/FW-42` },
+    issue: {
+      key: "FW-42",
+      url: `${providerOrigin}/browse/FW-42`,
+      status: null,
+    },
     project: { key: "FW", name: "Fieldwork" },
   });
   const memberIssue = await (
@@ -571,7 +569,7 @@ try {
     1,
   );
   checks.push(
-    "Jira retry reuse, unconfirmed rejection, member access through the owner's connection. Email: queued alert, subject and link, retry status, no key leak, daily cap.",
+    "Jira retry reuse, rejected finding excluded, member access through the owner's connection. Email: queued alert, subject and link, retry status, no key leak, daily cap.",
   );
 
   // Visual policy at both widths and themes for the changed states.
@@ -627,12 +625,23 @@ try {
       await view.getByText(/^Not a bug: /).waitFor();
       await audit("not-a-bug");
       await view.goto(app.origin + "/#findings");
-      await view
-        .getByRole("button", { name: "Export CSV", exact: true })
+      await view.locator(`[data-finding-id="${finding.id}"]`).waitFor();
+      const menu = await openFindingsMenu(view);
+      await menu
+        .getByRole("menuitem", { name: "Export CSV", exact: true })
         .waitFor();
+      await view.keyboard.press("Escape");
+      await menu.waitFor({ state: "hidden" });
       await audit("inbox");
-      await openConnections(view, width);
-      await view.getByText("Fieldwork (FW)").waitFor();
+      await openConnections(view);
+      await view
+        .getByRole("dialog", { name: "Connections" })
+        .getByRole("button", { name: /^Jira/ })
+        .click();
+      await view
+        .locator(".connections-pane")
+        .getByText("Fieldwork (FW)")
+        .waitFor();
       await audit("connections");
       await view.close();
       checks.push(
@@ -668,16 +677,8 @@ try {
   provider.close();
 }
 
-async function openConnections(view: Page, width: number) {
-  await view.getByRole("button", { name: "Settings", exact: true }).click();
-  if (width < 760)
-    await view
-      .getByRole("button", { name: "Connections", exact: true })
-      .click();
-  else
-    await view
-      .getByRole("menuitem", { name: "Connections", exact: true })
-      .click();
+async function openConnections(view: Page) {
+  await openSetting(view, "Connections");
   await view
     .getByRole("dialog", { name: "Connections", exact: true })
     .waitFor();

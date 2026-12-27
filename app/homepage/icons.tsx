@@ -38,6 +38,9 @@ import FilterHorizontalIcon from "@hugeicons/core-free-icons/FilterHorizontalIco
 import Bug01Icon from "@hugeicons/core-free-icons/Bug01Icon";
 import Layout01Icon from "@hugeicons/core-free-icons/Layout01Icon";
 import ConfusedIcon from "@hugeicons/core-free-icons/ConfusedIcon";
+import InformationCircleIcon from "@hugeicons/core-free-icons/InformationCircleIcon";
+import ViewIcon from "@hugeicons/core-free-icons/ViewIcon";
+import ViewOffSlashIcon from "@hugeicons/core-free-icons/ViewOffSlashIcon";
 import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
 import LayoutGridIcon from "@hugeicons/core-free-icons/LayoutGridIcon";
 import Key01Icon from "@hugeicons/core-free-icons/Key01Icon";
@@ -79,6 +82,9 @@ const ICONS = {
   ui: Layout01Icon,
   ux: ConfusedIcon,
   alert: Alert02Icon,
+  info: InformationCircleIcon,
+  show: ViewIcon,
+  hide: ViewOffSlashIcon,
   all: LayoutGridIcon,
   filter: FilterHorizontalIcon,
   more: MoreHorizontalIcon,

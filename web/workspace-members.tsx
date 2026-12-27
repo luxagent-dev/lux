@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { replaceAddress } from "./address.ts";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { flushSync } from "react-dom";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -19,7 +27,7 @@ import {
   TrashIcon,
   UserPlusIcon,
 } from "./icons.tsx";
-import { ControlTooltip, DialogFrame } from "./ui.tsx";
+import { ControlTooltip, DialogFrame, focusAfterKey } from "./ui.tsx";
 
 export const workspaceRoleDescriptions: Record<WorkspaceRole, string> = {
   admin: "Everything, including members, security and billing",
@@ -103,11 +111,17 @@ function CopyLink({ url, email }: { url: string; email: string }) {
   );
 }
 
+export const accountNeeded =
+  "Only people with an account on this server can join. The server owner can invite anyone else.";
+
 /** What happened to new invitations, with each link to copy if needed. */
 export function InvitationLinks({
   invitations,
+  needsAccount,
 }: {
   invitations: CreatedInvitation[];
+  /** Whether people without an account can't use these links. */
+  needsAccount: boolean;
 }) {
   const sent = invitations.filter((invitation) => invitation.emailed).length;
   return (
@@ -118,6 +132,7 @@ export function InvitationLinks({
           : sent
             ? "Lux couldn’t email everyone. Send those people their link."
             : "Send each person their link. They sign in with that email address to join."}
+        {needsAccount ? ` ${accountNeeded}` : null}
       </p>
       <ul className="invitation-links" aria-label="Invitation links">
         {invitations.map((invitation) => (
@@ -146,19 +161,26 @@ export function InviteForm({
   request,
   workspaceName,
   emails,
+  needsAccount,
   onCreated,
+  onPartial,
   secondary,
 }: {
   request: RequestFn;
   workspaceName: string;
   /** Whether Lux can email invitations. */
   emails: boolean;
+  /** Whether people without an account can't use these links. */
+  needsAccount: boolean;
   onCreated: (invitations: CreatedInvitation[]) => void;
+  onPartial?: () => void;
   secondary?: ReactNode;
 }) {
+  const [completed, setCompleted] = useState<CreatedInvitation[]>([]);
   const [rows, setRows] = useState<InviteRow[]>(() => [blankRow()]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const addButton = useRef<HTMLButtonElement>(null);
   const filled = rows.filter((row) => row.email.trim());
   const update = (id: string, change: Partial<InviteRow>) =>
     setRows((current) =>
@@ -172,7 +194,6 @@ export function InviteForm({
         event.preventDefault();
         if (busy || !filled.length) return;
         setBusy(true);
-        setError("");
         const created: CreatedInvitation[] = [];
         void (async () => {
           try {
@@ -189,24 +210,42 @@ export function InviteForm({
                 inviteUrl: result.inviteUrl,
                 emailed: result.emailed,
               });
-              setRows((current) => current.filter((r) => r.id !== row.id));
             }
-            onCreated(created);
+            onCreated([...completed, ...created]);
           } catch (cause) {
-            if (created.length) onCreated(created);
+            // Requests run in order. Leave the failed row and every row
+            // after it editable, and never submit the successful ones again.
+            if (created.length) {
+              setRows(filled.slice(created.length));
+              setCompleted([...completed, ...created]);
+              onPartial?.();
+            }
             setError(
               cause instanceof Error
                 ? cause.message
                 : "Could not create the invitation.",
             );
-            setRows((current) => (current.length ? current : [blankRow()]));
           } finally {
             setBusy(false);
           }
         })();
       }}
     >
-      {error ? <Banner variant="error">{error}</Banner> : null}
+      {completed.length ? (
+        <div>
+          <InvitationLinks
+            invitations={completed}
+            needsAccount={needsAccount}
+          />
+        </div>
+      ) : null}
+      {error ? (
+        <Banner
+          variant="error"
+          title={completed.length ? "Invitations still to send" : undefined}
+          description={error}
+        />
+      ) : null}
       <div className="invite-rows">
         {rows.map((row, index) => (
           <div className="invite-row" key={row.id}>
@@ -235,9 +274,15 @@ export function InviteForm({
                   icon={<TrashIcon />}
                   aria-label={`Remove email ${index + 1}`}
                   disabled={busy}
-                  onClick={() =>
-                    setRows((current) => current.filter((r) => r.id !== row.id))
-                  }
+                  onClick={() => {
+                    // With 20 rows, the button to add one comes back first.
+                    flushSync(() =>
+                      setRows((current) =>
+                        current.filter((r) => r.id !== row.id),
+                      ),
+                    );
+                    focusAfterKey(addButton.current);
+                  }}
                 />
               </ControlTooltip>
             ) : null}
@@ -246,6 +291,7 @@ export function InviteForm({
       </div>
       {rows.length < 20 ? (
         <Button
+          ref={addButton}
           variant="ghost"
           className="invite-add"
           icon={<PlusIcon />}
@@ -260,6 +306,7 @@ export function InviteForm({
           ? `Lux emails each person a link to join ${workspaceName}.`
           : `Lux gives you a link for each person to join ${workspaceName}.`}{" "}
         Links work for 7 days.
+        {needsAccount ? ` ${accountNeeded}` : null}
       </p>
       <div className="invite-actions">
         {secondary}
@@ -285,12 +332,14 @@ function InviteDialog({
   request,
   workspaceName,
   emails,
+  needsAccount,
   close,
   changed,
 }: {
   request: RequestFn;
   workspaceName: string;
   emails: boolean;
+  needsAccount: boolean;
   close: () => void;
   changed: () => void;
 }) {
@@ -315,12 +364,14 @@ function InviteDialog({
         }
       >
         {created.length ? (
-          <InvitationLinks invitations={created} />
+          <InvitationLinks invitations={created} needsAccount={needsAccount} />
         ) : (
           <InviteForm
             request={request}
             workspaceName={workspaceName}
             emails={emails}
+            onPartial={changed}
+            needsAccount={needsAccount}
             onCreated={(next) => {
               setCreated(next);
               changed();
@@ -361,15 +412,16 @@ export function WorkspaceMembers({
   const load = useCallback(async () => {
     setDetails(await request<WorkspaceDetails>("/api/workspace"));
   }, [request]);
-  useEffect(() => {
+  const start = useCallback(() => {
+    setError("");
     void load().catch((cause) =>
       setError(
         cause instanceof Error ? cause.message : "Could not load members.",
       ),
     );
-    if (location.hash.endsWith("?invite"))
-      history.replaceState(null, "", "#workspace/members");
+    if (location.hash.endsWith("?invite")) replaceAddress("#workspace/members");
   }, [load]);
+  useEffect(start, [start]);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -390,7 +442,12 @@ export function WorkspaceMembers({
       <div className="workspace-members">
         <h1 id="workspace-settings-title">Members</h1>
         {error ? (
-          <Banner variant="error">{error}</Banner>
+          <>
+            <Banner variant="error">{error}</Banner>
+            <Button variant="secondary" onClick={start}>
+              Try again
+            </Button>
+          </>
         ) : (
           <p role="status">Loading members…</p>
         )}
@@ -556,7 +613,10 @@ export function WorkspaceMembers({
                 New invitation for {renewed.email}. The old link no longer
                 works.
               </p>
-              <InvitationLinks invitations={[renewed]} />
+              <InvitationLinks
+                invitations={[renewed]}
+                needsAccount={details.inviteesNeedAccount}
+              />
             </div>
           ) : null}
           <ul className="member-list" aria-label="Pending invitations">
@@ -641,6 +701,7 @@ export function WorkspaceMembers({
           request={request}
           workspaceName={details.name}
           emails={details.emailsInvitations}
+          needsAccount={details.inviteesNeedAccount}
           close={() => setInviting(false)}
           changed={() => void load()}
         />

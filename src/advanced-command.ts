@@ -137,11 +137,8 @@ export function parseAdvancedCommand(text: string): AdvancedRequest | null {
     if (!match) throw Error("Use api METHOD /path [JSON].");
     const [, rawMethod, path, data] = match;
     // Reject normalization tricks before URL parsing or attaching credentials.
-    if (
-      !path ||
-      !/^\/(?:[A-Za-z0-9_-]+\/?)*$/.test(path) ||
-      path.startsWith("//")
-    )
+    // Require separators so a segment cannot be split across repetitions.
+    if (!path || !/^\/(?:[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?)?$/.test(path))
       throw Error("Use an API path such as /agents.");
     const method = rawMethod!.toUpperCase();
     if (method === "GET" && data) throw Error("GET does not accept a body.");

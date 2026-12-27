@@ -47,6 +47,12 @@ export function clerkAccount(user: ClerkUser): Account {
   };
 }
 
+// The verified addresses of an account.
+export const verifiedAddresses = (user: ClerkUser) =>
+  user.emailAddresses
+    .filter((email) => email.verification?.status === "verified")
+    .map((email) => email.emailAddress);
+
 async function activeUser(owner: string) {
   try {
     const user = await clerkClient().users.getUser(requirePersonId(owner));
@@ -62,6 +68,15 @@ async function activeUser(owner: string) {
 export const clerkDirectory: IdentityDirectory = {
   async requireActiveAccount(owner) {
     return clerkAccount(await activeUser(owner));
+  },
+  async addresses(owner) {
+    try {
+      const user = await clerkClient().users.getUser(requirePersonId(owner));
+      return verifiedAddresses(user);
+    } catch (error) {
+      if ((error as { status?: number }).status === 404) return [];
+      throw error;
+    }
   },
   async requireActiveSession(owner, sessionId) {
     const [session] = await Promise.all([

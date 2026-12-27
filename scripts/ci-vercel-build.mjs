@@ -52,6 +52,14 @@ const digestFile = async (file) => {
   return hash.digest("hex");
 };
 export function productionBuildEnvironment(environment, configuration) {
+  // It is for a server that people host themselves. The build would leave the
+  // homepage links out of every public page.
+  for (const { LUX_IDENTITY } of [environment, configuration])
+    assert.notEqual(
+      LUX_IDENTITY,
+      "local",
+      "luxagent.dev must not be built with LUX_IDENTITY=local.",
+    );
   const build = { ...environment };
   for (const key of Object.keys(build))
     if (key.startsWith("NEXT_PUBLIC_")) delete build[key];
@@ -390,13 +398,18 @@ async function createApplication() {
     },
   });
   run("git", ["diff", "--exit-code", "HEAD"]);
-  const { clerkPublishableKey } = await readPublicConfiguration();
+  const { environment, clerkPublishableKey } = await readPublicConfiguration();
   const browserAssets = process.env.LUX_CI_SHARED_BROWSER_BUILD === "true";
   if (browserAssets)
     run(process.execPath, ["scripts/build-web.mjs"], {
       env: { ...process.env, LUX_BUILD_SOURCE_SHA: identity.sha },
     });
-  await saveProductionBuild({ clerkPublishableKey, browserAssets });
+  // Tests get a copy without the private keys and settings of this build.
+  await saveProductionBuild({
+    clerkPublishableKey,
+    browserAssets,
+    settings: { ...environment, VERCEL_TOKEN },
+  });
 }
 async function createDeployable() {
   const identity = productionBuildIdentity();

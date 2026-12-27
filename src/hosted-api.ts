@@ -1,3 +1,4 @@
+import { findingCodePattern, findingIdForCode } from "./finding-code.ts";
 import {
   addAlertRecipient,
   listAlertRecipients,
@@ -8,6 +9,7 @@ import {
   memberId,
   personOwner,
   identityKind,
+  personIdPattern,
   requireClerkOrganizations,
 } from "./identity.ts";
 import { centsText } from "./pricing.ts";
@@ -33,6 +35,7 @@ import { allowedWorkspaceModels } from "./workspace-policy-inputs.ts";
 import {
   workspacePolicy,
   requireWorkspaceRunPolicy,
+  requireWorkspacePolicy,
 } from "./workspace-policy.ts";
 import { workspaceDirectoryAPI } from "./workspace-directory.ts";
 import { workspaceSsoAPI } from "./workspace-sso.ts";
@@ -43,6 +46,7 @@ import { workspacePermission } from "./workspace-permissions.ts";
 import {
   withWorkspaceRequest,
   currentWorkspaceRequest,
+  requireWorkspaceGrant,
 } from "./workspace-request.ts";
 import { workspaceAPI } from "./workspaces.ts";
 import {
@@ -164,7 +168,7 @@ import { repairStatus } from "./repair.ts";
 import { settleRepairForRetry } from "./repair-settle.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
-import { runStartSchema, evidenceWithoutScreenshot } from "./domain.ts";
+import { runStartSchema, evidenceDetail } from "./domain.ts";
 import { runDetailSince } from "./run-detail-updates.ts";
 import {
   saveRegression,
@@ -333,6 +337,8 @@ import {
   requireFindingWorkspace,
   saveFindingWorkflow,
   storeForFindingMember,
+  asQueueAdmin,
+  asQueueMember,
   updateFindingQueue,
 } from "./finding-queue.ts";
 import {
@@ -1313,7 +1319,12 @@ async function handleHostedAPI(
       access,
     );
     await requireFindingTeamAdmin(workspace, userId);
-    return send(await saveFindingWorkflow(workspace, await jsonBody(request)));
+    const states = await jsonBody(request);
+    return send(
+      await asQueueAdmin(workspace, userId, () =>
+        saveFindingWorkflow(workspace, states),
+      ),
+    );
   }
   if (path === "/api/findings/notifications" && method === "GET") {
     return send(await findingNotifications(store, userId));
@@ -1422,12 +1433,20 @@ async function handleHostedAPI(
       access,
     );
     await requireFindingTeamAdmin(workspace, userId);
-    return send(await cancelFindingTeamInvite(workspace, inviteDelete));
+    return send(
+      await asQueueAdmin(workspace, userId, () =>
+        cancelFindingTeamInvite(workspace, inviteDelete),
+      ),
+    );
   }
   const memberDelete = path.match(
-    /^\/api\/findings\/team\/members\/(user_[A-Za-z0-9_-]+)$/,
+    /^\/api\/findings\/team\/members\/([A-Za-z0-9_-]+)$/,
   )?.[1];
-  if (memberDelete && method === "DELETE") {
+  if (
+    memberDelete &&
+    personIdPattern().test(memberDelete) &&
+    method === "DELETE"
+  ) {
     const workspace = await requireFindingWorkspace(
       store,
       owner,
@@ -1438,7 +1457,19 @@ async function handleHostedAPI(
     await requireFindingTeamAdmin(workspace, userId);
     return send(await removeFindingTeamMember(workspace, memberDelete, userId));
   }
-  const queueItem = path.match(
+  // Only this read takes a code. Every other finding route takes the ID it
+  // returns, so approvals and spending checks see one form of address.
+  const findingCode = path.match(/^\/api\/findings\/([^/]+)\/queue$/)?.[1];
+  const queuePath =
+    method === "GET" && findingCode && findingCodePattern.test(findingCode)
+      ? `/api/findings/${await findingIdForCode(
+          store,
+          findingCode,
+          userId,
+          new URL(request.url).searchParams.get("workspaceOwner"),
+        )}/queue`
+      : path;
+  const queueItem = queuePath.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/(queue|activity)$/,
   );
   if (queueItem) {
@@ -1612,14 +1643,14 @@ async function handleHostedAPI(
     );
     if (method === "GET")
       return send(await findingJira(workspace, jiraFinding));
-    if (method === "POST")
+    if (method === "POST") {
+      const input = await jsonBody(request, 256);
       return send(
-        await createJiraIssue(
-          workspace,
-          jiraFinding,
-          await jsonBody(request, 256),
+        await asQueueMember(workspace, userId, () =>
+          createJiraIssue(workspace, jiraFinding, input),
         ),
       );
+    }
     ensure(false, "Method not allowed.", 405);
   }
   const linearProject = path.match(
@@ -1680,8 +1711,12 @@ async function handleHostedAPI(
       );
       return send(
         "issueId" in input
-          ? await linkLinearIssue(workspace, id, input, allowedTeamId)
-          : await createLinearIssue(workspace, id, input, allowedTeamId),
+          ? await asQueueMember(workspace, userId, () =>
+              linkLinearIssue(workspace, id, input, allowedTeamId),
+            )
+          : await createLinearIssue(workspace, id, input, allowedTeamId, () =>
+              asQueueMember(workspace, userId, async () => {}),
+            ),
         201,
       );
     }
@@ -2243,30 +2278,35 @@ async function handleHostedAPI(
     return send(await planQuickstart(store, await jsonBody(request)));
   if (path === "/api/quickstart/approve" && method === "POST") {
     const input = quickstartApprovalSchema.parse(await jsonBody(request));
-    ensure(
-      !access ||
-        !input.credentials.length ||
-        access.scopes.includes("credentials"),
-      "Saving credentials requires the credentials permission.",
-      403,
-    );
-    await requireAgentExecution(store, input.agent, input.project);
-    ensure(
-      !scheduleEnabled(input.agent),
-      "Approve a manual software agent first, then edit its schedule.",
-    );
-    const required =
-      input.agent.software?.credentials.map((item) =>
-        softwareSecretName(item.variable),
-      ) ?? [];
-    ensure(
-      input.credentials.length === required.length &&
-        input.credentials.every((item) => required.includes(item.name)) &&
-        new Set(input.credentials.map((item) => item.name)).size ===
-          required.length,
-      "Save exactly the credentials in the approved plan.",
-    );
     return store.transaction(async () => {
+      if (input.credentials.length) {
+        // Read the effective role and policy while holding the workspace lock.
+        await requireWorkspaceGrant(store);
+        const context = currentWorkspaceRequest();
+        ensure(
+          context?.scopes.includes("credentials"),
+          "Saving credentials requires the credentials permission.",
+          403,
+        );
+        if (context?.company)
+          await requireWorkspacePolicy(store, context, "credentialRoles");
+      }
+      await requireAgentExecution(store, input.agent, input.project);
+      ensure(
+        !scheduleEnabled(input.agent),
+        "Approve a manual software agent first, then edit its schedule.",
+      );
+      const required =
+        input.agent.software?.credentials.map((item) =>
+          softwareSecretName(item.variable),
+        ) ?? [];
+      ensure(
+        input.credentials.length === required.length &&
+          input.credentials.every((item) => required.includes(item.name)) &&
+          new Set(input.credentials.map((item) => item.name)).size ===
+            required.length,
+        "Save exactly the credentials in the approved plan.",
+      );
       const existing = (await store.list("project")).find(
         (item) => item.origin === input.project.origin,
       );
@@ -2852,14 +2892,20 @@ async function handleHostedAPI(
   const groupingId = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/group$/,
   )?.[1];
-  if (groupingId && method === "PUT")
+  if (groupingId && method === "PUT") {
+    const workspace = await storeForFindingMember(
+      store,
+      owner,
+      userId,
+      groupingId,
+    );
+    const input = groupingSchema.parse(await jsonBody(request));
     return send(
-      await groupFinding(
-        await storeForFindingMember(store, owner, userId, groupingId),
-        groupingId,
-        groupingSchema.parse(await jsonBody(request)),
+      await asQueueMember(workspace, userId, () =>
+        groupFinding(workspace, groupingId, input),
       ),
     );
+  }
   const findingMatch = path.match(
     /^\/api\/findings\/([a-f0-9-]+)\/(attachments|report)$/,
   );
@@ -2889,9 +2935,7 @@ async function handleHostedAPI(
     return send(await listGeneratedFiles(store, generatedFiles[1]!));
   const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
   if (evidenceMatch && method === "GET")
-    return send(
-      evidenceWithoutScreenshot(await store.get("evidence", evidenceMatch[1]!)),
-    );
+    return send(evidenceDetail(await store.get("evidence", evidenceMatch[1]!)));
   const runMatch = path.match(
     /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|budget|cost|revision|trace|logs|diagnostics))?$/,
   );

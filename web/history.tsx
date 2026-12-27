@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
 import type { RequestFn } from "./model.ts";
 import { RefreshIcon } from "./icons.tsx";
+import { Waiting } from "./loading.tsx";
 import { ControlTooltip } from "./ui.tsx";
 
 export type Page<T> = {
@@ -55,7 +56,7 @@ export function HistoryProvider({
 export function useHistoryRequest(request: RequestFn, revision?: string) {
   const { pending } = useContext(HistoryContext);
   return useCallback(
-    <T,>(query: Record<string, unknown>): Promise<Page<T>> => {
+    <T,>(query: Record<string, unknown>, retry = false): Promise<Page<T>> => {
       const key = JSON.stringify([
         revision,
         Object.fromEntries(
@@ -63,7 +64,7 @@ export function useHistoryRequest(request: RequestFn, revision?: string) {
         ),
       ]);
       const existing = pending.get(key);
-      if (existing?.request === request)
+      if (!retry && existing?.request === request)
         return existing.value as Promise<Page<T>>;
       const value: Promise<Page<T>> = request<Page<T>>(
         "/api/history/search",
@@ -85,6 +86,7 @@ export function PagedHistory<T>({
   query = {},
   children,
   empty,
+  placeholder,
   revision,
   compactControls = false,
   resetOnRevision = false,
@@ -101,6 +103,7 @@ export function PagedHistory<T>({
   query?: Record<string, unknown>;
   children: (items: T[], page: Page<T>) => ReactNode;
   empty?: ReactNode;
+  placeholder?: ReactNode;
 }) {
   const { pages: cache } = useContext(HistoryContext);
   const requestPage = useHistoryRequest(request, revision);
@@ -116,26 +119,30 @@ export function PagedHistory<T>({
     ...(typeof query.search === "string" ? { search: settledSearch } : {}),
   });
   const [saved, setSaved] = useState<Saved | undefined>(() => cache.get(key));
-  const [pending, setPending] = useState(false);
+  const [pendingRequest, setPendingRequest] = useState(0);
+  const pending = pendingRequest !== 0;
   const [error, setError] = useState("");
   const attempt = useRef({
     number: 1,
     cursor: undefined as string | undefined,
   });
   const sequence = useRef(0);
-  const load = async (number: number, cursor?: string) => {
+  const load = async (number: number, cursor?: string, retry = false) => {
     const current = ++sequence.current;
     if (number === 1) cursor = undefined;
     attempt.current = { number, cursor };
-    setPending(true);
+    setPendingRequest(current);
     setError("");
     try {
-      const result = await requestPage<T>({
-        kind,
-        ...JSON.parse(key),
-        pageSize: 25,
-        cursor,
-      });
+      const result = await requestPage<T>(
+        {
+          kind,
+          ...JSON.parse(key),
+          pageSize: 25,
+          cursor,
+        },
+        retry,
+      );
       if (current !== sequence.current) return;
       const next = { number, cursor, result, revision };
       cache.delete(key);
@@ -148,12 +155,13 @@ export function PagedHistory<T>({
           cause instanceof Error ? cause.message : "Cannot load history.",
         );
     } finally {
-      if (current === sequence.current) setPending(false);
+      if (current === sequence.current) setPendingRequest(0);
     }
   };
   useEffect(() => {
     const existing = cache.get(key);
     setSaved(existing);
+    setPendingRequest(0);
     setError("");
     if (!existing) void load(1);
     else if (existing.revision !== revision)
@@ -206,6 +214,14 @@ export function PagedHistory<T>({
             refreshTarget,
           )
         : null}
+      {pending && placeholder ? (
+        <Waiting
+          key={pendingRequest}
+          retry={() =>
+            void load(attempt.current.number, attempt.current.cursor, true)
+          }
+        />
+      ) : null}
       {error ? (
         <div role="alert" className="actions">
           <span>{error}</span>
@@ -220,15 +236,13 @@ export function PagedHistory<T>({
           </Button>
         </div>
       ) : null}
-      {result ? (
-        result.items.length ? (
-          children(result.items, result)
-        ) : (
-          empty
-        )
-      ) : (
-        <div role="status">Loading…</div>
-      )}
+      {result
+        ? result.items.length
+          ? children(result.items, result)
+          : empty
+        : error
+          ? null
+          : (placeholder ?? <div role="status">Loading…</div>)}
       {result && (paged || !refreshInToolbar) ? (
         <div
           className={`actions history-controls${compactControls ? " compact-history-controls" : ""}`}

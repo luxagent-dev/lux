@@ -172,7 +172,26 @@ try {
     viewport: { width: 1440, height: 960 },
     colorScheme: "dark",
   });
+  for (const path of [
+    "**/api/deployments/github",
+    "**/api/deployments/github/repositories?*",
+  ]) {
+    await page.route(
+      path,
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Temporarily unavailable." },
+        }),
+      { times: 1 },
+    );
+  }
   await page.goto(`${app.origin}/#checks`);
+  await page.getByText("Temporarily unavailable.").waitFor();
+  const retrySetup = page.getByRole("button", { name: "Try again" });
+  await retrySetup.click();
+  await page.getByRole("heading", { name: "Test pull requests" }).waitFor();
+  await retrySetup.click();
   const setup = page.getByRole("switch", { name: REPOSITORY.full_name });
   assert.equal(await setup.getAttribute("aria-checked"), "false");
   await page.screenshot({ path: `${output}/setup-off.png` });
@@ -784,6 +803,13 @@ try {
       // Fixed later: both pictures, compared with the keyboard and by dragging.
       await open(`#check/${first.id}`, "Gift wrap is missing");
       await view.getByText(/Fixed in/).waitFor();
+      const back = view.getByRole("link", {
+        name: "Back to pull request tests",
+      });
+      await back.press("Tab");
+      await view.keyboard.press("Shift+Tab");
+      await view.getByRole("tooltip", { name: "Back", exact: true }).waitFor();
+      await view.keyboard.press("Escape");
       const slider = view.getByRole("slider", {
         name: "Compare before and now",
       });

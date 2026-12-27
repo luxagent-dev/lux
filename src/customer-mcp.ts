@@ -1,3 +1,4 @@
+import { findingCodePattern } from "./finding-code.ts";
 import { workspacePermission } from "./workspace-permissions.ts";
 import { canAcknowledgeDeletedAccountCleanup } from "./deleted-account-recovery-access.ts";
 import {
@@ -20,6 +21,7 @@ import {
   recordRequestFailure,
 } from "./observability.ts";
 import { ensure, UserError } from "./domain.ts";
+import { personIdPattern } from "./identity.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -38,11 +40,32 @@ const pathValues = {
   },
   userId: {
     tool: "by_user_id",
-    schema: z.string().regex(/^user_[A-Za-z0-9_-]{1,200}$/),
-    json: { type: "string", pattern: "^user_[A-Za-z0-9_-]{1,200}$" },
+    get schema() {
+      return z.string().max(205).regex(personIdPattern());
+    },
+    get json() {
+      return {
+        type: "string",
+        maxLength: 205,
+        pattern: personIdPattern().source,
+      };
+    },
   },
 } as const;
 type PathValue = keyof typeof pathValues;
+// Reading one finding also takes the code people see, such as NOR-12.
+const findingIdOrCode = {
+  schema: z.union([z.string().uuid(), z.string().regex(findingCodePattern)]),
+  json: {
+    type: "string",
+    maxLength: 36,
+    description: "The finding's UUID or its code, such as NOR-12.",
+  },
+};
+const pathValue = (operation: string, value: PathValue) =>
+  operation === "GET /findings/{id}/queue"
+    ? findingIdOrCode
+    : pathValues[value];
 function routeValues(path: string) {
   return [...path.matchAll(/\{(\w+)\}/g)].map((match) => {
     ensure(match[1]! in pathValues, `Unknown path value ${match[1]}.`);
@@ -73,7 +96,7 @@ export const mcpOperations = customerGuide.operations.map(
     };
     const required: string[] = [];
     for (const value of values) {
-      properties[value] = pathValues[value].json;
+      properties[value] = pathValue(`${method} ${path}`, value).json;
       required.push(value);
     }
     const body = customerGuide.inputSchemas[`${method} ${path}`];
@@ -292,7 +315,12 @@ export async function callCustomerTool(
       for (const value of routeValues(operation.path))
         path = path.replace(
           `{${value}}`,
-          encodeURIComponent(pathValues[value].schema.parse(args[value])),
+          encodeURIComponent(
+            pathValue(
+              `${operation.method} ${operation.path}`,
+              value,
+            ).schema.parse(args[value]),
+          ),
         );
       const search = query.size ? `?${query}` : "";
       const request = new Request(`${appOrigin()}/api/v1${path}${search}`, {

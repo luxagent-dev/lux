@@ -88,13 +88,13 @@ Ask the user before you create an account, connect Lux, or start a run that spen
 
 ## Pages
 
-- [Home](${siteOrigin}/index.md): what Lux does
+- [Home](${siteOrigin}/): what Lux does, with its screens on sample data
 - [Demo](${siteOrigin}/demo): the Lux dashboard on sample data, no account needed
 ${evidence}
-- [Pricing](${siteOrigin}/pricing.md): how model and sandbox usage is billed
-- [Privacy](${siteOrigin}/privacy.md): what Lux stores and which providers process it
-- [Terms](${siteOrigin}/terms.md)
-- [Support](${siteOrigin}/support.md)
+- [Pricing](${siteOrigin}/pricing): how model and sandbox usage is billed
+- [Privacy](${siteOrigin}/privacy): what Lux stores and which providers process it
+- [Terms](${siteOrigin}/terms)
+- [Support](${siteOrigin}/support)
 `;
   return new Response(text, {
     headers: { "content-type": "text/plain; charset=utf-8" },

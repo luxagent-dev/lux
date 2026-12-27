@@ -1,4 +1,4 @@
-import { createArchive } from "./ci-archive.mjs";
+import { createSharedArchive } from "./ci-shared-app.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -61,6 +61,7 @@ export async function reuseProductionBuild() {
 export async function saveProductionBuild({
   clerkPublishableKey,
   browserAssets = false,
+  settings = {},
 } = {}) {
   const buildId = (await readFile(".next/BUILD_ID", "utf8")).trim();
   assert(buildId, "Production build is incomplete.");
@@ -73,12 +74,10 @@ export async function saveProductionBuild({
       await readFile("public/design-thumbnails/manifest.json", "utf8"),
     );
   }
-  await createArchive(
+  await createSharedArchive(
     "next-build.tgz",
     [".next", "dist", ...(browserAssets ? ["public/design-thumbnails"] : [])],
-    {
-      exclude: [".next/cache"],
-    },
+    { settings },
   );
   await writeFile(
     "next-build.json",

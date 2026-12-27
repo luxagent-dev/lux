@@ -1,3 +1,4 @@
+import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -106,17 +107,7 @@ try {
               .getByRole("button", { name: "Close Connections", exact: true })
               .click();
             release();
-            await page
-              .getByRole("button", { name: "Settings", exact: true })
-              .click();
-            if (width < 760)
-              await page
-                .getByRole("button", { name: "Connections", exact: true })
-                .click();
-            else
-              await page
-                .getByRole("menuitem", { name: "Connections", exact: true })
-                .click();
+            await openSetting(page, "Connections");
             const dialog = page.getByRole("dialog", {
               name: "Connections",
               exact: true,
@@ -126,13 +117,21 @@ try {
               !(await dialog.innerText()).includes("Your agent is ready."),
             );
             await audit("reopened");
-            const options = dialog.locator(".connection-controls").first();
-            await options.locator("[data-kumo-part=default-trigger]").click();
-            await options
-              .getByRole("combobox", { name: "Notification choice" })
+            await dialog
+              .getByRole("navigation", { name: "Connections" })
+              .getByRole("button", { name: /^Slack\b/ })
+              .click();
+            await dialog
+              .getByRole("heading", { name: "Slack", exact: true })
               .waitFor();
+            const choice = dialog.getByRole("combobox", {
+              name: "Notification choice",
+            });
+            await choice.click();
+            await page.getByRole("listbox").waitFor();
             await audit("options-open");
-            await options.locator("[data-kumo-part=default-trigger]").click();
+            await page.keyboard.press("Escape");
+            await page.getByRole("listbox").waitFor({ state: "hidden" });
             let connectionUrl = "";
             await page.route(
               "**/api/integrations/notifications/slack/start*",
@@ -167,8 +166,8 @@ try {
                     name: "Edit agent settings",
                     exact: true,
                   })
-                : page.getByRole("link", {
-                    name: "Download report",
+                : page.getByRole("button", {
+                    name: "More actions",
                     exact: true,
                   });
             await control.waitFor();

@@ -5,6 +5,7 @@ import { Popover } from "@cloudflare/kumo/components/popover";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Input } from "@cloudflare/kumo/components/input";
 import {
+  CloseButton,
   ControlTooltip,
   TruncatedText,
   DialogFrame,
@@ -34,7 +35,6 @@ import {
   InfoIcon as Info,
   CopyIcon as Copy,
   HistoryIcon as History,
-  CloseIcon as Close,
   DownloadIcon as Download,
   SettingsIcon as Gear,
 } from "./icons.tsx";
@@ -84,11 +84,13 @@ function connectionTransition(
 }
 type Repository = { id: number; full_name: string };
 export function Reviews({
+  canDecide,
   request,
   location,
 }: {
   request: RequestFn;
   location: ReviewLocation;
+  canDecide: boolean;
 }) {
   const [connectionState, connectionEvent] = useReducer(connectionTransition, {
     phase: "loading",
@@ -99,6 +101,7 @@ export function Reviews({
   const connectionAttempt = connectionState.attempt;
   const [chosenInstallation, setInstallation] = useState(0);
   const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [repositoryAttempt, setRepositoryAttempt] = useState(0);
   const [chosenRepository, setRepository] = useState("");
   const repository = location.repository || chosenRepository;
   const owner = location.repository?.split("/")[0];
@@ -174,7 +177,7 @@ export function Reviews({
     return () => {
       current = false;
     };
-  }, [installation, request]);
+  }, [installation, request, repositoryAttempt]);
   async function nextRepositories() {
     setBusy(true);
     setError("");
@@ -263,15 +266,9 @@ export function Reviews({
                   <ControlTooltip label="Close repository menu">
                     <Popover.Close
                       render={
-                        <Button
-                          variant="ghost"
-                          shape="square"
-                          aria-label="Close repository menu"
-                        />
+                        <CloseButton aria-label="Close repository menu" />
                       }
-                    >
-                      <Close aria-hidden="true" />
-                    </Popover.Close>
+                    />
                   </ControlTooltip>
                 </div>
                 {connection.installations.length > 1 && (
@@ -390,12 +387,26 @@ export function Reviews({
         </div>
       )}
       {(error || routeError) && (
-        <p role="alert" className="form-error">
-          {error || routeError}
-        </p>
+        <div className="review-connection-error">
+          <p role="alert" className="form-error">
+            {error || routeError}
+          </p>
+          {error && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                if (repositories.length) void nextRepositories();
+                else setRepositoryAttempt((value) => value + 1);
+              }}
+            >
+              Try again
+            </Button>
+          )}
+        </div>
       )}
       {repository && installation > 0 && (
         <ReviewSession
+          canDecide={canDecide}
           key={`${installation}:${repository}`}
           installationId={installation}
           repository={repository}
@@ -407,6 +418,7 @@ export function Reviews({
   );
 }
 function ReviewSession({
+  canDecide,
   installationId,
   repository,
   number,
@@ -415,6 +427,7 @@ function ReviewSession({
   installationId: number;
   repository: string;
   number?: string;
+  canDecide: boolean;
   request: RequestFn;
 }) {
   const [feed, setFeed] = useState<ReviewFeed>(),
@@ -602,6 +615,9 @@ function ReviewSession({
     requestedNumber = bug ? undefined : number,
   ) {
     const version = ++revision.current;
+    // The color scheme lives in the query string. Changing it leaves the
+    // selected review alone, even while a decision refreshes the queue.
+    const opened = window.location.pathname + window.location.hash;
     setLoading(true);
     setError("");
     try {
@@ -633,7 +649,8 @@ function ReviewSession({
       const preferred = requestedNumber || selectedId;
       const selected = next.find((item) => item.id === preferred) || next[0];
       setBugs(next);
-      navigate(reviewPath(repository, selected?.id), true);
+      if (window.location.pathname + window.location.hash === opened)
+        navigate(reviewPath(repository, selected?.id), true);
     } catch (e) {
       if (version === revision.current) setError((e as Error).message);
     } finally {
@@ -674,6 +691,7 @@ function ReviewSession({
       setSubmitError("Enter the change you need.");
       return;
     }
+    const submitted = revision.current;
     lock.current = true;
     setBusy(true);
     setSubmitError("");
@@ -694,7 +712,7 @@ function ReviewSession({
       setHistory((old) => [...old, result.message]);
       setNotice(result.message);
       setDialog("");
-      await load();
+      if (revision.current === submitted && root.current) await load();
     } catch (e) {
       setSubmitError((e as Error).message);
     } finally {
@@ -759,6 +777,8 @@ function ReviewSession({
       </ControlTooltip>
     );
   }
+  const showDialog =
+    dialog && (canDecide || dialog === "history" || dialog === "details");
   const unavailable = !bug || loading || !!error;
   const leading = null;
   const trailing = (
@@ -785,26 +805,28 @@ function ReviewSession({
           "ArrowRight",
         )}
       </div>
-      <div className="primary-actions">
-        <ControlTooltip label="Request changes">
-          <Button
-            variant="secondary"
-            disabled={unavailable}
-            onClick={() => open("changes")}
-          >
-            Request changes
-          </Button>
-        </ControlTooltip>
-        <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
-          <Button
-            className="primary-action"
-            disabled={unavailable || !bug?.evidence || bug.draft}
-            onClick={() => open("merge")}
-          >
-            Merge to {feed?.targetBranch || "branch"}
-          </Button>
-        </ControlTooltip>
-      </div>
+      {canDecide && (
+        <div className="primary-actions">
+          <ControlTooltip label="Request changes">
+            <Button
+              variant="secondary"
+              disabled={unavailable}
+              onClick={() => open("changes")}
+            >
+              Request changes
+            </Button>
+          </ControlTooltip>
+          <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
+            <Button
+              className="primary-action"
+              disabled={unavailable || !bug?.evidence || bug.draft}
+              onClick={() => open("merge")}
+            >
+              Merge to {feed?.targetBranch || "branch"}
+            </Button>
+          </ControlTooltip>
+        </div>
+      )}
     </>
   );
   const queue = (
@@ -939,13 +961,15 @@ function ReviewSession({
               >
                 Move to back
               </DropdownMenu.Item>
-              <DropdownMenu.Item
-                icon={<ClosePullRequestIcon />}
-                disabled={unavailable}
-                onClick={() => open("deny")}
-              >
-                Close PR
-              </DropdownMenu.Item>
+              {canDecide && (
+                <DropdownMenu.Item
+                  icon={<ClosePullRequestIcon />}
+                  disabled={unavailable}
+                  onClick={() => open("deny")}
+                >
+                  Close PR
+                </DropdownMenu.Item>
+              )}
               <DropdownMenu.Separator />
               <DropdownMenu.Item
                 icon={<Info />}
@@ -1004,10 +1028,15 @@ function ReviewSession({
             >
               <div className="sheet-heading">
                 <h3>Pull request details</h3>
-                {icon("Close Pull request details", <Close />, () => {
-                  setDetailsOpen(false);
-                  moreTrigger.current?.focus();
-                })}
+                <ControlTooltip label="Close Pull request details">
+                  <CloseButton
+                    aria-label="Close Pull request details"
+                    onClick={() => {
+                      setDetailsOpen(false);
+                      moreTrigger.current?.focus();
+                    }}
+                  />
+                </ControlTooltip>
               </div>
               <div className="review-details">
                 <ReviewMarkdown>
@@ -1087,10 +1116,15 @@ function ReviewSession({
                   {Math.max(0, index + 1)} of {bugs.length}
                 </p>
               </div>
-              {icon("Close queue", <Close />, () => {
-                setQueueOpen(false);
-                trigger.current?.focus();
-              })}
+              <ControlTooltip label="Close queue" portal>
+                <CloseButton
+                  aria-label="Close queue"
+                  onClick={() => {
+                    setQueueOpen(false);
+                    trigger.current?.focus();
+                  }}
+                />
+              </ControlTooltip>
             </div>
             {queue}
           </aside>
@@ -1119,7 +1153,7 @@ function ReviewSession({
           </DialogFrame>
         </Dialog.Root>
       )}
-      {dialog && (
+      {showDialog && (
         <Dialog.Root
           open
           disablePointerDismissal={busy}

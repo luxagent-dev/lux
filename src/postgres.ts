@@ -71,6 +71,8 @@ const runBookkeeping = new Set([
   "nativeReconciliationFailures",
   "repairFeedbackCheckedAt",
 ]);
+// Reading a finding leaves it, and its place in the queue, as it was.
+const findingBookkeeping = new Set(["readBy"]);
 const validId = (id: string) =>
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 export function database() {
@@ -525,10 +527,13 @@ export class PostgresStore implements Storage {
         };
       }
     }
-    await this.query(
-      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
+    const inserted = await this.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4) RETURNING data->>'code' AS code",
       [this.owner, kind, row.id, JSON.stringify(saved)],
     );
+    // The database numbers findings as it saves them.
+    if (kind === "finding")
+      row = { ...row, code: inserted.rows[0]?.code ?? undefined };
     if (
       kind === "event" &&
       (row as Records["event"]).details?.outcome === "recorded"
@@ -724,13 +729,20 @@ export class PostgresStore implements Storage {
     delete clean.id;
     delete clean.createdAt;
     delete clean.runId;
+    delete clean.code;
     for (const key of Object.keys(clean))
       if (clean[key] === undefined) clean[key] = null;
     const keys = Object.keys(clean);
+    const bookkeeping =
+      kind === "run"
+        ? runBookkeeping
+        : kind === "finding"
+          ? findingBookkeeping
+          : undefined;
     const bookkeepingOnly =
-      kind === "run" &&
+      !!bookkeeping &&
       keys.length > 0 &&
-      keys.every((key) => runBookkeeping.has(key));
+      keys.every((key) => bookkeeping.has(key));
     const result = await this.query(
       `UPDATE lux_records SET data=jsonb_strip_nulls(data || $4::jsonb || CASE WHEN $5::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('updatedAt', $5::text) END) WHERE owner=$1 AND kind=$2 AND id=$3 RETURNING data`,
       [

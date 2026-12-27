@@ -147,11 +147,17 @@ export function ciCommands(directory, baseSha) {
     .split(/\s+/)
     .filter((word) => word && !word.startsWith("-")))
     commands.push(["bun", ["run", name]]);
-  if (workflow.includes("run: node scripts/ci-feedback.mjs --base")) {
+  if (workflow.includes("scripts/ci-feedback.mjs")) {
+    // A check that skips the tests must never look like one that passed them.
+    const feedback = workflow.match(
+      /run: (bun|node) scripts\/ci-feedback\.mjs --base/,
+    );
+    if (!feedback)
+      throw new Error("check.yml runs the affected tests in an unknown way.");
     if (!/^[a-f0-9]{40}$/.test(baseSha || ""))
       throw new Error("Affected feedback needs the exact merge base.");
     commands.push([
-      process.execPath,
+      feedback[1],
       ["scripts/ci-feedback.mjs", "--base", baseSha],
     ]);
   }
@@ -198,7 +204,11 @@ export function statusDescription(receipt) {
   const failed = receipt.steps.find((step) => step.exitCode !== 0);
   return (
     receipt.passed
-      ? `Passed on ${receipt.host}: ${receipt.steps.map((step) => step.command).join(", ")}`
+      ? `Passed on ${receipt.host}: ${receipt.steps
+          .map((step) => step.command)
+          // The merge command alone would fill the text.
+          .filter((command) => !command.startsWith("git "))
+          .join(", ")}`
       : `Failed on ${receipt.host}: ${failed?.command ?? "no steps ran"}`
   ).slice(0, 140);
 }

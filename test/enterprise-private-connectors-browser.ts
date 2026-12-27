@@ -29,8 +29,26 @@ try {
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"] as const) {
       const { page, context } = await app.page(user, owner, width, theme);
+      // The buttons are off, and paler, until the list has been read again.
+      const settled = () =>
+        page.locator("button:enabled", { hasText: "Add connector" }).waitFor();
       const name = `Staging ${width} ${theme}`;
+      await page.route(
+        "**/api/workspace/connectors",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Temporarily unavailable." },
+          }),
+        { times: 1 },
+      );
       await app.openSettings(page, width, "Private connectors");
+      await page.getByText("Temporarily unavailable.").waitFor();
+      assert.equal(await page.getByText("No private connectors.").count(), 0);
+      await page.getByRole("button", { name: "Try again" }).click();
+      await page
+        .getByText("Temporarily unavailable.")
+        .waitFor({ state: "detached" });
       await page
         .getByRole("button", { name: "Add connector", exact: true })
         .click();
@@ -82,6 +100,7 @@ try {
         .getByLabel("Connector token (shown once)", { exact: true })
         .waitFor();
       await page.getByRole("button", { name: "Done", exact: true }).click();
+      await settled();
       assert.deepEqual(
         (await app.audit(page, `${width}-${theme}-list`)).findings,
         [],
@@ -131,6 +150,7 @@ try {
       page.once("dialog", (dialog) => dialog.accept());
       await row.getByRole("button", { name: "Revoke", exact: true }).click();
       await row.getByText("Revoked", { exact: true }).waitFor();
+      await settled();
       assert.deepEqual(
         (await app.audit(page, `${width}-${theme}-revoked`)).findings,
         [],

@@ -7,8 +7,12 @@ import {
   batchReleaseAdmission,
 } from "./release-allowance.mjs";
 import { reconcileRelease, closeAuditedRelease } from "./queue-reconcile.mjs";
-import { batchSource, scheduleBatch } from "./batch-release.mjs";
-import { Queue } from "./queue-core.mjs";
+import {
+  batchSource,
+  listedBatchSource,
+  scheduleBatch,
+} from "./batch-release.mjs";
+import { PullAdmissionError, Queue } from "./queue-core.mjs";
 import { GithubQueue, repository } from "./queue-github.mjs";
 import { readBranchSweep, sweepBranches } from "./queue-branches.mjs";
 
@@ -300,6 +304,18 @@ const admission = queue.batchOnly
 if (admission.state === "held") console.log(`::notice::${admission.reason}`);
 let reconciled;
 if (["controller", "schedule"].includes(mode)) {
+  async function submit(number, options = {}) {
+    try {
+      await queue.submit(number, options);
+    } catch (error) {
+      // A pull can change between the list and detail requests.
+      if (!queue.batchOnly || !(error instanceof PullAdmissionError))
+        throw error;
+      console.log(
+        `::notice::Skipping pull request #${number}: ${error.message}`,
+      );
+    }
+  }
   reconciled = await reconcileRelease(cloud, queue, state);
   if (mode === "schedule") {
     assert.equal(
@@ -340,7 +356,7 @@ if (["controller", "schedule"].includes(mode)) {
       selected.number &&
       ["submitted", "waiting"].includes(selected.state)
     )
-      await queue.submit(selected.number, {
+      await submit(selected.number, {
         requestedAt: process.env.RELEASE_REQUESTED_AT,
       });
   }
@@ -358,9 +374,7 @@ if (["controller", "schedule"].includes(mode)) {
     .filter(
       (p) =>
         p.labels.some((l) => l.name === "queue:ready") &&
-        (!queue.batchOnly ||
-          (p.base.ref === "main" &&
-            batchSource({ head: p.head.sha, headRef: p.head.ref }))),
+        (!queue.batchOnly || listedBatchSource(p)),
     )
     .slice(0, 50)) {
     const existing = state.entries.find(
@@ -368,7 +382,7 @@ if (["controller", "schedule"].includes(mode)) {
     );
     if (!existing && !pr.draft) {
       if (!queue.hasCapacity()) break;
-      await queue.submit(pr.number);
+      await submit(pr.number);
     }
   }
   for (let attempt = 0; attempt < 3; attempt++) {

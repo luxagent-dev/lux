@@ -30,7 +30,14 @@ test(
         });
         const exited = once(child, "exit");
         try {
-          const [ready] = (await once(child, "message")) as [{ pid: number }];
+          const [ready] = (await Promise.race([
+            once(child, "message"),
+            exited.then(([code, signal]) => {
+              throw new Error(
+                `${mode}: child exited before connecting (${signal ?? code}): ${stderr}`,
+              );
+            }),
+          ])) as [{ pid: number }];
           await db.pool.query("SELECT pg_terminate_backend($1)", [ready.pid]);
           child.send("disconnected");
           const [code] = await exited;

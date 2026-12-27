@@ -26,6 +26,9 @@ export type WorkspaceSummary = {
   name: string;
   role: string;
   personal: boolean;
+  // The workspace's name in addresses, and earlier ones that still work.
+  slug: string;
+  formerSlugs: string[];
 };
 export type WorkspaceDetails = {
   owner: string;
@@ -34,6 +37,8 @@ export type WorkspaceDetails = {
   ownerActive: boolean;
   directoryEnabled: boolean;
   emailsInvitations: boolean;
+  // Someone without an account needs an invitation from the server owner.
+  inviteesNeedAccount: boolean;
   role: string;
   permissions: string[];
   members: { id: string; actor: string; email: string | null; role: string }[];

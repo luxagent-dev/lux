@@ -2,6 +2,7 @@ import { executionSignal } from "./execution-scope.ts";
 import { localRuntime, localControlOrigin } from "./runtime.ts";
 import { randomUUID } from "node:crypto";
 import { ensure, UserError } from "./domain.ts";
+import type { Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import { AgentsAPI } from "./provider.ts";
 import type { AgentToolParam } from "openai/resources/beta/agents/agents";
@@ -60,7 +61,7 @@ export function remoteConnection(origin: string, runId: string, token: string) {
   };
 }
 export type RPC = ReturnType<typeof remoteConnection>;
-export function remoteStore(rpc: RPC): Storage {
+export function remoteStore(rpc: RPC, checkRun?: (run: Run) => void): Storage {
   // oxlint-disable-next-line typescript/consistent-type-assertions -- The proxy implements every Storage method over RPC.
   return new Proxy({} as Storage, {
     get(_target, property) {
@@ -70,7 +71,14 @@ export function remoteStore(rpc: RPC): Storage {
         };
       if (property === "close" || property === "release") return async () => {};
       if (property === "claim") return async () => true;
-      return (...args: unknown[]) => rpc("store", String(property), args);
+      return async (...args: unknown[]) => {
+        if (checkRun && property === "get" && args[0] === "run") {
+          const run = await rpc<Run>("store", "get", args);
+          checkRun(run);
+          return run;
+        }
+        return rpc("store", String(property), args);
+      };
     },
   });
 }
