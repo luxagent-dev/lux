@@ -177,7 +177,10 @@ test(
         try {
           const [code] = await once(child, "close");
           assert.equal(code, changed ? 1 : 0, output);
-          assert.match(output, /Update the luxagent package/);
+          assert.match(
+            output,
+            /Update the Lux repository on the connector host/,
+          );
           if (changed) assert.match(output, /has not approved this run target/);
           else assert.doesNotMatch(output, /has not approved/);
         } finally {
