@@ -395,6 +395,10 @@ test("every sign-in handoff leaves the private title behind", async () => {
     const link = "/northwind/" + item;
     const titled = link + "/private-words?mode=dark";
     const expected = link + "?mode=dark";
+    const nested =
+      titled + "&redirect_url=" + encodeURIComponent(titled) + "#" + titled;
+    assert.equal(safeAuthRedirect(nested), expected);
+    assert.equal(authUrl("/sign-in", nested), authUrl("/sign-in", expected));
     assert.equal(safeAuthRedirect(titled), expected);
     for (const url of [
       authUrl("/sign-up", titled),
@@ -568,6 +572,7 @@ test("the workspace route leaves public pages and sign-in alone", async () => {
     assert.equal(workspaceRewrite(path), undefined, path);
   for (const path of [
     "/northwind",
+    "/results/findings",
     "/northwind/project/3/shop",
     "/northwind/run/214/logs",
     "/personal/findings",

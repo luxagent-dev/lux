@@ -1,3 +1,4 @@
+import { contentPages } from "../app/content-pages.ts";
 import { reviewLocation, reviewPath } from "./review-route.ts";
 
 export type PageKind = "project" | "agent" | "finding" | "check" | "run";
@@ -137,11 +138,26 @@ export function pagePath(
 }
 
 // Sign-in services only need the stable portion of an address.
-export const withoutPageTitle = (path: string) =>
-  path.replace(
+export function withoutPageTitle(path: string) {
+  const stable = path.replace(
     /^(\/[a-z0-9-]+\/(?:finding|agent|project)\/[^/?#]+)\/[^/?#]+/,
     "$1",
   );
+  if (
+    !/^\/[a-z0-9-]+\/(?:agent|project|finding|run)\/[^/?#]+(?:[?#]|$)/.test(
+      stable,
+    )
+  )
+    return stable;
+  const url = new URL(stable, "https://lux.invalid");
+  const project = url.pathname.split("/")[2] === "project";
+  const mode = url.searchParams.get("mode");
+  const query = project ? url.searchParams : new URLSearchParams();
+  query.delete("redirect_url");
+  query.delete("mode");
+  if (mode === "dark" || mode === "light") query.set("mode", mode);
+  return url.pathname + (query.size ? "?" + query : "");
+}
 
 // Copy the stable key of the open record. While an old link is resolving,
 // keep its working ID without carrying a previous page's title into the link.
@@ -189,6 +205,7 @@ const publicRoots = new Set([
   "api",
   "approve",
   "bugs",
+  "dashboard",
   "demo",
   "design",
   "finding-invite",
@@ -212,6 +229,8 @@ const publicRoots = new Set([
 ]);
 
 export function workspaceRewrite(pathname: string) {
+  // A new public page takes the bare name only. Existing record links stay valid.
+  if (Object.hasOwn(contentPages, pathname.slice(1))) return;
   if (publicRoots.has(pathname.split("/")[1] ?? "")) return;
   if (pageAddress(pathname)) return "/dashboard" + pathname;
 }

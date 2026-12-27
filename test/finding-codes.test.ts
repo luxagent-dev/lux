@@ -259,13 +259,20 @@ test("no workspace can take a path Lux uses", options, async (t) => {
     (match) => match[1]!,
   );
   assert(builtFolders.includes("design-thumbnails"));
-  const paths = new Set([
+  const pages = [
     ...(await folders(app)),
     ...(await folders(new URL("(public)/", app))),
+    ...templatePages,
+    ...Object.keys(contentPages).map((path) => path.split("/")[0]!),
+  ].filter((name) => /^[a-z0-9-]+$/.test(name));
+  const { workspaceRewrite } = await import("../src/page-address.ts");
+  for (const name of pages)
+    assert.equal(workspaceRewrite("/" + name), undefined, name);
+  const paths = new Set([
+    ...pages,
     ...(await folders(new URL("../public/", import.meta.url))),
     ...builtFolders,
-    ...Object.keys(contentPages).map((path) => path.split("/")[0]!),
-    ...templatePages,
+
     // The words the app's own pages use.
     ..."home agents runs findings reviews checks usage feed".split(" "),
     ..."agent run finding check logs workspace new-workspace".split(" "),
