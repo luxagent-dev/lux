@@ -44,7 +44,18 @@ try {
             width,
             width === 390 ? "light" : "dark",
           );
+          let release!: () => void;
+          const held = new Promise<void>((resolve) => {
+            release = resolve;
+          });
           try {
+            const holdFixes =
+              user === viewer && controls.includes("Copy agent");
+            if (holdFixes)
+              await page.route("**/chunks/repairs-*.js", async (route) => {
+                await held;
+                await route.continue();
+              });
             await page.goto(new URL("/#" + path, page.url()).href);
             const main = page.getByRole("main");
             await main.locator(ready).waitFor({ timeout: 8000 });
@@ -97,6 +108,29 @@ try {
                   await main.getByText("No runs yet.", { exact: true }).count(),
                   1,
                 );
+              }
+              if (holdFixes) {
+                const row = main.locator(".agent-fix-summary");
+                await row
+                  .locator(".pending")
+                  .waitFor({ state: "attached", timeout: 5000 });
+                const before = await row.evaluate((el) => ({
+                  button: el.matches("button"),
+                  height: el.getBoundingClientRect().height,
+                }));
+                assert.equal(
+                  before.button,
+                  false,
+                  "The loading row is read-only",
+                );
+                release();
+                await row
+                  .getByText("Off", { exact: true })
+                  .waitFor({ timeout: 5000 });
+                const height = await row.evaluate(
+                  (el) => el.getBoundingClientRect().height,
+                );
+                assert(Math.abs(before.height - height) < 0.5);
               }
               for (const label of [
                 "Schedule",
@@ -163,6 +197,8 @@ try {
               );
             }
           } finally {
+            release();
+            await page.unrouteAll({ behavior: "ignoreErrors" });
             await context.unrouteAll({ behavior: "ignoreErrors" });
             await context.close();
           }
