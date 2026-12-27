@@ -7,13 +7,22 @@ export const keptPageScript = `(() => {
 // The server can show the loading frame before React handles shortcuts.
 // A hash survives the router starting and Search sets its path once loaded.
 // Hydration can stop the key at the document before it bubbles.
+let typed;
 window.addEventListener("keydown", (event) => {
-  if (event.key !== "/" || event.defaultPrevented || event.metaKey || event.ctrlKey ||
+  if (event.defaultPrevented || event.keyCode === 229 || event.metaKey || event.ctrlKey ||
       event.altKey || event.isComposing || !document.querySelector(".lux-workspace main.app-main[aria-busy=true]") ||
       event.target.closest?.("input, textarea, select, [contenteditable], [role=combobox]") ||
       document.querySelector("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
+  if (event.key !== "/") {
+    if (typed === undefined || event.target !== document.body || !/^[a-z0-9]$/i.test(event.key) ||
+        location.hash !== (typed ? "#search?q=" + typed : "#search")) return;
+    typed = (typed + event.key).slice(0, 200);
+    History.prototype.replaceState.call(history, null, "", "#search?q=" + typed);
+  } else if (!/^#search(?:[?]|$)/.test(location.hash)) {
+    typed = "";
+    location.hash = "search";
+  }
   event.preventDefault();
-  if (!/^#search(?:[?]|$)/.test(location.hash)) location.hash = "search";
 }, true);
 const dashboard = path => path === "/" || path === "/search" || path === "/reviews" || path.startsWith("/reviews/") || /^\\/[a-z0-9-]+\\/(?:finding|findings|agent|agents|project|run|runs|review|reviews|check|checks|usage|settings|search)(?:\\/|$)/.test(path);
 const stale = (state, from, to) => state?.__NA && from.href !== to.href &&

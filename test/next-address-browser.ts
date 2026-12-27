@@ -755,6 +755,7 @@ try {
           await page.waitForURL((url) => url.hash === hash, {
             waitUntil: "commit",
           });
+          if (hash === "#search") await page.keyboard.type("ord");
         } finally {
           await held.query("ROLLBACK");
           held.release();
@@ -765,13 +766,14 @@ try {
         name: "Search this workspace",
       });
       await search.waitFor();
-      await page.waitForURL(urlFor("search"));
-      assert.equal(page.url(), urlFor("search"), at);
+      await page.waitForURL(urlFor("search#search?q=ord"));
+      assert.equal(await search.inputValue(), "ord", at);
       assert(
         await search.evaluate((input) => document.activeElement === input),
         at,
       );
-      await page.keyboard.type("order");
+      await page.keyboard.type("er");
+      assert.equal(await search.inputValue(), "order", at);
       await page
         .locator(".search-page [data-search-row]", {
           hasText: "The order is lost",
