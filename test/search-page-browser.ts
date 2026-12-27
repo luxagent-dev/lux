@@ -405,6 +405,27 @@ try {
       "**/api/findings/team",
       (route) =>
         route.fulfill({
+          status: 403,
+          json: {
+            error: "Your workspace role does not permit this operation.",
+          },
+        }),
+      { times: 1 },
+    );
+    await page
+      .getByRole("button", { name: "Filter", exact: true })
+      .press("Enter");
+    await page.getByText("Ask your Lux administrator for access.").waitFor();
+    assert.equal(
+      await page.getByRole("menuitem", { name: "Try again" }).count(),
+      0,
+    );
+    await page.keyboard.press("Escape");
+    await page.getByRole("menu").first().waitFor({ state: "detached" });
+    await page.route(
+      "**/api/findings/team",
+      (route) =>
+        route.fulfill({
           status: 503,
           json: { error: "Temporarily unavailable." },
         }),

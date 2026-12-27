@@ -129,7 +129,7 @@ export function SearchPage({
   const filtered = Object.keys(filters).length > 0;
   const {
     names,
-    failed: unnamed,
+    failure: filterError,
     pending: loadingFilters,
     load,
   } = useFilterNames(request, filters);
@@ -449,7 +449,7 @@ export function SearchPage({
             search={search}
             change={change}
             names={names}
-            failed={unnamed}
+            failure={filterError}
             pending={loadingFilters}
             load={load}
             trigger={filterTrigger}

@@ -1,4 +1,4 @@
-import { ReadError } from "./read-error.tsx";
+import { ReadError, readFailure } from "./read-error.tsx";
 import {
   useCallback,
   useEffect,
@@ -38,7 +38,7 @@ type Names = {
 /** What this workspace has to filter by, read when it is first needed. */
 export function useFilterNames(request: RequestFn, filters: SearchFilters) {
   const [names, setNames] = useState<Names>();
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<ReturnType<typeof readFailure>>();
   const [pending, setPending] = useState(false);
   const asked = useRef(false);
   const load = useCallback(() => {
@@ -57,7 +57,7 @@ export function useFilterNames(request: RequestFn, filters: SearchFilters) {
     ]).then(
       ([queue, team]) => {
         setPending(false);
-        setFailed(false);
+        setFailure(undefined);
         setNames({
           project: Object.fromEntries(
             (queue.projects ?? []).map((item) => [item.id, item.name]),
@@ -79,11 +79,16 @@ export function useFilterNames(request: RequestFn, filters: SearchFilters) {
           tag: Object.fromEntries(queue.tags.map((tag) => [tag, tag])),
         });
       },
-      () => {
+      (cause: unknown) => {
         // Opening the menu again asks again.
         asked.current = false;
         setPending(false);
-        setFailed(true);
+        const error = readFailure(cause);
+        setFailure(
+          error.status === 403
+            ? error
+            : { ...error, message: "Some filters could not be loaded." },
+        );
       },
     );
   }, [request]);
@@ -92,7 +97,7 @@ export function useFilterNames(request: RequestFn, filters: SearchFilters) {
   useEffect(() => {
     if (unnamed) load();
   }, [unnamed, load]);
-  return { names, failed, pending, load };
+  return { names, failure, pending, load };
 }
 
 export function searchChips(
@@ -177,7 +182,7 @@ export function SearchFilterMenu({
   search,
   change,
   names,
-  failed,
+  failure,
   pending,
   load,
   trigger,
@@ -185,7 +190,7 @@ export function SearchFilterMenu({
   search: Search;
   change: (next: Search) => void;
   names?: Names;
-  failed: boolean;
+  failure?: ReturnType<typeof readFailure>;
   pending: boolean;
   load: () => void;
   trigger: RefObject<HTMLButtonElement | null>;
@@ -335,13 +340,8 @@ export function SearchFilterMenu({
               </Menu.Group>
             </>
           ) : null}
-          {failed ? (
-            <ReadError
-              menu
-              message="Some filters could not be loaded."
-              pending={pending}
-              retry={load}
-            />
+          {failure ? (
+            <ReadError menu {...failure} pending={pending} retry={load} />
           ) : null}
         </Menu.Content>
       </Menu>
