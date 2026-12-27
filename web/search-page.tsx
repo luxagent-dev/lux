@@ -1,3 +1,4 @@
+import { isSearchPath } from "../src/page-address.ts";
 import {
   useCallback,
   useEffect,
@@ -9,6 +10,7 @@ import {
 } from "react";
 import type { RunOutcome } from "../src/agent-status.ts";
 import type { Agent, Project } from "../src/domain.ts";
+import { searchPath } from "./workspace-api.ts";
 import { replaceAddress } from "./address.ts";
 import { Button } from "./arc/button.tsx";
 import { EmptyState } from "./arc/empty-state.tsx";
@@ -90,7 +92,7 @@ let lastResult:
 function onSearchPage() {
   return (
     /^#search(\?|$)/.test(location.hash) ||
-    (location.pathname === "/search" && !location.hash)
+    (isSearchPath(location.pathname) && !location.hash)
   );
 }
 
@@ -147,7 +149,7 @@ export function SearchPage({
     if (lastResult?.href !== href) lastResult = undefined;
     rememberSearch(href);
     // Keep the words in the fragment, including on a reload.
-    const address = href === "#search" ? "/search" : "/search" + href;
+    const address = searchPath() + (href === "#search" ? "" : href);
     if (
       onSearchPage() &&
       window.location.pathname + window.location.hash !== address
