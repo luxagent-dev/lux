@@ -145,6 +145,56 @@ test(
       await f.pool.query("DELETE FROM lux_workspace_sso WHERE owner=$1", [
         owner,
       ]);
+      const { integrationRequest, connectionDestination } =
+        await import("../src/integration-workspace.ts");
+      const { withWorkspaceRequest } =
+        await import("../src/workspace-request.ts");
+      const { seal } = await import("../src/secrets.ts");
+      for (const [provider, name, context] of [
+        ["github", "lux_github_install", "github-install-state"],
+        ["linear", "lux_linear_oauth", "linear-oauth-state"],
+        ["notifications/slack", "lux_chat_slack_oauth", "chat-oauth-state"],
+        ["notifications/discord", "lux_chat_discord_oauth", "chat-oauth-state"],
+      ] as const) {
+        const state = crypto.randomUUID();
+        const signed = seal(
+          JSON.stringify({ owner, state, expires: Date.now() + 60000 }),
+          context,
+        );
+        for (const step of provider === "github"
+          ? ["start", "setup", "callback"]
+          : ["start", "callback"]) {
+          const target = new URL(
+            "/api/integrations/" + provider + "/" + step,
+            "https://lux.example",
+          );
+          if (step === "start") target.searchParams.set("workspace", owner);
+          else target.searchParams.set("state", state);
+          const request = integrationRequest(
+            new Request(target, {
+              headers: { cookie: "lux_workspace=" + identity(actor).owner },
+            }),
+            (key) => (key === name ? signed : undefined),
+          );
+          const selected = (user: string) =>
+            withWorkspaceRequest(
+              request,
+              identity(user).owner,
+              undefined,
+              async (ctx) => ctx.owner,
+            );
+          assert.equal(await selected(actor), owner);
+          await assert.rejects(selected(member), { status: 403 });
+          await assert.rejects(selected("user_absent"), { status: 403 });
+        }
+      }
+      for (const name of ["reviews", "checks", "agents"]) {
+        const target = connectionDestination(
+          new URL("https://lux.example/#" + name),
+          "northwind",
+        );
+        assert.equal(target.href, "https://lux.example/northwind/" + name);
+      }
       const id = crypto.randomUUID();
       await f.pool.query(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'project',$2,$3)",
