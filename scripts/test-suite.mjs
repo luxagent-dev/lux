@@ -134,12 +134,7 @@ if (kind === "unit") {
 // seeded shuffle cannot leave one expensive check after the other slots empty.
 // Test order inside each file remains seeded, and unit file order stays shuffled.
 if (kind !== "unit")
-  orderedFiles = balancedTestShards(
-    orderedFiles,
-    executionDurations,
-    1,
-    kind,
-  )[0];
+  orderedFiles = balancedTestShards(orderedFiles, executionDurations, 1)[0];
 const started = performance.now();
 // Prepare the checked production application once before browser processes
 // start. Concurrent gallery/theme fixtures must not launch competing dev servers.
