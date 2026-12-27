@@ -43,19 +43,44 @@ export function useRead(
   };
 }
 
+export function RetryButton({
+  pending,
+  retry,
+  className,
+  checking,
+}: {
+  pending: boolean;
+  retry: () => void;
+  className?: string;
+  checking?: string;
+}) {
+  return (
+    <Button
+      type="button"
+      className={className}
+      variant="secondary"
+      aria-disabled={pending}
+      aria-busy={pending}
+      onClick={() => {
+        if (!pending) retry();
+      }}
+    >
+      {pending && checking ? checking : "Try again"}
+    </Button>
+  );
+}
+
 export function ReadError({
   message,
   pending,
   retry,
   text,
-  primary,
   menu,
 }: {
   message: string;
   pending: boolean;
   retry: () => void;
   text?: string;
-  primary?: boolean;
   menu?: boolean;
 }) {
   const onClick = () => {
@@ -84,15 +109,7 @@ export function ReadError({
       ) : (
         <Banner variant="error">{message}</Banner>
       )}
-      <Button
-        type="button"
-        variant={primary ? "primary" : "secondary"}
-        aria-disabled={pending}
-        aria-busy={pending}
-        onClick={onClick}
-      >
-        Try again
-      </Button>
+      <RetryButton pending={pending} retry={retry} />
     </>
   );
 }

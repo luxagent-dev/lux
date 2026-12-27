@@ -69,7 +69,7 @@ export function WorkspacePolicyDialog({
           <Banner variant="error">{error}</Banner>
         </div>
       ) : null}
-      {readError && <ReadError {...readError} primary />}
+      {readError && <ReadError {...readError} />}
       {error.includes("Workspace policies changed") ? (
         <Button
           disabled={busy}

@@ -1,4 +1,4 @@
-import { ReadError, useRead } from "./read-error.tsx";
+import { ReadError, RetryButton, useRead } from "./read-error.tsx";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -304,17 +304,15 @@ export function JoinWorkspace({
             <>
               <h1>Could not load the invitation</h1>
               <div className="onboarding-actions stack">
-                <Button
+                <RetryButton
                   className="primary-action"
-                  aria-disabled={failure === "checking"}
-                  onClick={() => {
-                    if (failure === "checking") return;
+                  checking="Checking…"
+                  pending={failure === "checking"}
+                  retry={() => {
                     setFailure("checking");
                     setAttempt((value) => value + 1);
                   }}
-                >
-                  {failure === "checking" ? "Checking…" : "Try again"}
-                </Button>
+                />
                 <Button variant="ghost" onClick={notNow}>
                   Go to Lux
                 </Button>
