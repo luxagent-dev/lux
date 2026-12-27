@@ -248,7 +248,8 @@ export function FindingViews({
                   </Button>
                   <Button
                     variant="danger"
-                    disabled={busy}
+                    loading={busy}
+                    spinner={null}
                     onClick={() => void remove()}
                   >
                     {busy ? "Deleting…" : "Delete view"}
