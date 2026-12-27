@@ -581,13 +581,22 @@ try {
         await shows("Forward to the company list", [], {
           queue: queues.company,
         });
+        await first.goBack();
+        await shows("Back leaves the saved workspace alone", []);
+        const home = await context.newPage();
+        await home.goto(origin);
+        await shows("the saved company in a new tab", [], {
+          page: home,
+          queue: queues.company,
+        });
+        await home.close();
         await switchTo(/^Personal/);
-        await shows("and back again", []);
+        await shows("choose the already open personal workspace", []);
 
         // History keeps the workspace that owned the project, even after
         // choosing a different default for new tabs.
         await fresh();
-        await shows("start, before a project", []);
+        await shows("the saved personal workspace at the root", []);
         await openProject(shop);
         await shows("a project, to switch workspace", [shop]);
         await go("runs");
