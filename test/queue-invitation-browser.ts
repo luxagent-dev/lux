@@ -13,7 +13,11 @@ try {
   const company = (
     await f.call(admin, "/workspaces", "POST", { name: "Northwind" })
   ).data.owner;
-  for (const width of [390, 1440]) {
+  for (const [width, openAgents] of [
+    [390, false],
+    [1440, false],
+    [1440, true],
+  ] as const) {
     const guest = "user_guest_" + randomUUID();
     const email = guest + "@example.test";
     const membership = await f.call(
@@ -41,28 +45,52 @@ try {
     assert.equal(invitation.status, 201);
     const token = new URL(invitation.data.inviteUrl).searchParams.get("token")!;
     const { page, context } = await app.page(guest, company, width, "light");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     try {
-      const joined = page.waitForResponse(
-        "**/api/findings/team/invites/accept",
-      );
-      const queue = page.waitForResponse(
-        (response) =>
-          response.url().endsWith("/api/findings/search") &&
-          response.request().postDataJSON()?.workspaceOwner ===
-            "clerk:" + admin,
-      );
+      const accept = "**/api/findings/team/invites/accept";
+      if (openAgents)
+        await page.route(accept, async (route) => {
+          await held;
+          await route.fallback();
+        });
+      const joined = page.waitForResponse(accept);
+      const queue =
+        !openAgents &&
+        page.waitForResponse(
+          (response) =>
+            response.url().endsWith("/api/findings/search") &&
+            response.request().postDataJSON()?.workspaceOwner ===
+              "clerk:" + admin,
+        );
       await page.goto(
         new URL("/?findingInvite=" + token + "#findings", page.url()).href,
       );
+      if (openAgents) {
+        await page
+          .getByRole("status")
+          .filter({ hasText: "Joining the findings queue" })
+          .waitFor();
+        await page.getByRole("link", { name: "Agents", exact: true }).click();
+        await page.waitForURL("**/#agents");
+        release();
+      }
       assert.equal((await joined).status(), 200);
-      assert.equal((await queue).status(), 200);
+      await page.getByText("You joined the finding queue.").waitFor();
+      if (queue) assert.equal((await queue).status(), 200);
+      else assert.equal(new URL(page.url()).hash, "#agents");
       assert(!new URL(page.url()).searchParams.has("findingInvite"));
-      assert(
-        !(await context.cookies()).some(
-          (cookie) => cookie.name === "lux_workspace" && cookie.value,
-        ),
+      assert.equal(
+        (await context.cookies()).find(
+          (cookie) => cookie.name === "lux_workspace",
+        )?.value || "",
+        openAgents ? company : "",
       );
     } finally {
+      release();
+      await page.unrouteAll({ behavior: "wait" });
       await context.close();
     }
   }

@@ -1069,7 +1069,14 @@ export function Dashboard({
           ? `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}`
           : window.location.hash;
         // A queue shared with the person opens in their personal workspace.
-        if (waiting && inCompany) return selectWorkspace("", true, hash);
+        if (waiting && inCompany) {
+          try {
+            sessionStorage.setItem("lux-joined-queue", hash);
+          } catch {
+            // The queue still opens if the confirmation cannot be saved.
+          }
+          return selectWorkspace("", true, hash);
+        }
         replaceAddress(window.location.pathname + hash);
         // Told here and not by the browser, so that only one address is written.
         if (waiting) window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -1095,6 +1102,18 @@ export function Dashboard({
       });
   }, [request, state?.csrf, inCompany, notify, setNotice]);
   useEffect(joinQueue, [joinQueue]);
+  useEffect(() => {
+    if (!state?.csrf) return;
+    try {
+      const joined = sessionStorage.getItem("lux-joined-queue");
+      if (!joined) return;
+      sessionStorage.removeItem("lux-joined-queue");
+      if (joined === window.location.hash && !inCompany)
+        notify("You joined the finding queue.");
+    } catch {
+      // Session storage is unavailable.
+    }
+  }, [state?.csrf, inCompany, notify]);
 
   useEffect(() => {
     const notification = new URLSearchParams(window.location.search).get(
