@@ -2,7 +2,7 @@
 // without moving the form or printing the invited address a second time.
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { chromium } from "playwright";
+import { chromium, type Locator } from "playwright";
 import { digest } from "../src/secrets.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 
@@ -89,60 +89,111 @@ try {
         return Math.abs(left + right - innerWidth) < 1;
       });
     assert(await centered());
-    // An unexpected reply must not put server data on the error screen.
-    await page.route(
-      preview,
-      (route) =>
-        route.fulfill({ json: { status: "unknown", workspaceName: email } }),
-      { times: 1 },
-    );
-    await Promise.all([page.waitForResponse(preview), retry.press("Enter")]);
-    await retry.waitFor();
-    assert(!(await page.locator("main").innerText()).includes(email));
-    await retry.press("Enter");
+    const accept = "**/api/workspace/invitations/accept";
+    const checkProgress = async (
+      button: Locator,
+      progress: string,
+      url: string,
+    ) => {
+      let release!: () => void;
+      let held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let requests = 0;
+      await page.route(url, async (route) => {
+        requests++;
+        await held;
+        if (url === preview) {
+          // An unexpected reply must not put server data on the error screen.
+          await route.fulfill({
+            json: { status: "unknown", workspaceName: email },
+          });
+        } else {
+          await route.fulfill({
+            status: 503,
+            json: { error: "Please try again." },
+          });
+        }
+      });
+      await button.focus();
+      const focused = () =>
+        button.evaluate((el) => el === document.activeElement);
+      for (const width of [320, 390, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          // Let the change between phone and desktop padding finish.
+          await Promise.all(
+            document
+              .querySelector("main")!
+              .getAnimations()
+              .map((a) => a.finished),
+          );
+        });
+        assert.equal(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+          width,
+        );
+        const before = await button.boundingBox();
+        assert(before && before.x >= 0 && before.x + before.width <= width);
+        assert(await focused());
+        const busy = page.getByRole("button", { name: progress, exact: true });
+        try {
+          await page.keyboard.press("Enter");
+          await busy.waitFor();
+          if (url === accept) {
+            await page
+              .getByRole("status")
+              .filter({ hasText: progress })
+              .waitFor({ state: "attached" });
+          }
+          assert(await busy.isDisabled());
+          assert.deepEqual(await busy.boundingBox(), before);
+          await page.keyboard.press("Enter");
+        } finally {
+          release();
+        }
+        await button.waitFor();
+        assert(await focused());
+        if (url === preview)
+          assert(!(await page.locator("main").innerText()).includes(email));
+        held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      assert.equal(requests, 3);
+      await page.unroute(url);
+    };
+    await checkProgress(retry, "Checking…", preview);
+    await page.keyboard.press("Enter");
     const join = page.getByRole("button", {
       name: "Join " + name,
       exact: true,
     });
     await join.waitFor();
     assert(await centered());
-    for (const width of [320, 390, 1440]) {
-      await page.setViewportSize({ width, height: 844 });
-      await page.evaluate(() => document.fonts.ready);
-      assert.equal(
-        await page.evaluate(() => document.documentElement.scrollWidth),
-        width,
-      );
-      const box = await join.boundingBox();
-      assert(box && box.x >= 0 && box.x + box.width <= width);
-      assert.match(await join.innerText(), /^Join/);
-    }
-    const before = await join.boundingBox();
-    const accept = "**/api/workspace/invitations/accept";
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
+    assert.match(await join.innerText(), /^Join/);
+    await checkProgress(join, "Joining…", accept);
+    await page.route(preview, (route) =>
+      route.fulfill({
+        json: {
+          status: "joined",
+          workspaceName: name,
+          email: "new@example.test",
+          emailMatches: true,
+          invitedBy: null,
+          role: "operator",
+        },
+      }),
+    );
+    await page.reload();
+    const open = page.getByRole("button", {
+      name: "Open " + name,
+      exact: true,
     });
-    await page.route(accept, async (route) => {
-      await held;
-      await route.fulfill({
-        status: 503,
-        json: { error: "Please try again." },
-      });
-    });
-    try {
-      await join.press("Enter");
-      await page
-        .getByRole("status")
-        .filter({ hasText: "Joining…" })
-        .waitFor({ state: "attached" });
-      const busy = page.getByRole("button", { name: "Joining…" });
-      assert(await busy.isDisabled());
-      assert.deepEqual(await busy.boundingBox(), before);
-    } finally {
-      release();
-    }
-    await join.waitFor();
+    await open.waitFor();
+    await checkProgress(open, "Opening…", accept);
+    await page.unroute(preview);
     for (const token of [
       invitation.slice(0, -1),
       randomBytes(32).toString("base64url"),

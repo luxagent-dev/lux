@@ -265,8 +265,8 @@ export function JoinWorkspace({
   const roleName = role ? workspaceRoleLabels[role].toLowerCase() : "";
   const progress = preview?.status === "joined" ? "Opening…" : "Joining…";
   const join = () => {
+    if (busy) return;
     setBusy(true);
-    setError("");
     void request<{ owner: string }>(
       "/api/workspace/invitations/accept",
       "POST",
@@ -303,8 +303,9 @@ export function JoinWorkspace({
               <div className="onboarding-actions stack">
                 <Button
                   className="primary-action"
-                  disabled={failure === "checking"}
+                  aria-disabled={failure === "checking"}
                   onClick={() => {
+                    if (failure === "checking") return;
                     setFailure("checking");
                     setAttempt((value) => value + 1);
                   }}
@@ -374,7 +375,7 @@ export function JoinWorkspace({
                 <Button
                   className="primary-action"
                   onClick={join}
-                  disabled={busy}
+                  aria-disabled={busy}
                   aria-busy={busy}
                 >
                   <span className="join-label">
