@@ -124,7 +124,7 @@ async function agentsAndSearch() {
         path === "home"
           ? [
               "#top .hero-copy",
-              "main > section:not(#pricing) > div > div:has(> h2)",
+              "main > section:not(#pricing, #replay) > div > div:has(> h2)",
               "#how-it-works article > div:first-child",
               "#features article",
               ...(includeHomePricing ? ["#pricing"] : []),

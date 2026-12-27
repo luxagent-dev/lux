@@ -5,7 +5,6 @@ import {
   how,
   pricing,
   product,
-  replay,
 } from "./homepage/content/site.ts";
 import type { Heading, LinkTo } from "./homepage/content/types.ts";
 import {
@@ -36,7 +35,6 @@ export function homeMarkdown() {
         you,
         action && link(action),
       ]),
-      ...heading(replay),
       ...heading(features),
       ...features.cells.flatMap((cell) => [
         `### ${cell.title}`,
