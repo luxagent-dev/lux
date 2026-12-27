@@ -35,6 +35,7 @@ export async function reservePorts(first: number) {
 
 let block: ReturnType<typeof reservePorts> | undefined;
 export async function testPort() {
-  block ??= reservePorts(process.pid);
+  console.log("PORT first block", 0);
+  block ??= reservePorts(0);
   return (await block).next();
 }
