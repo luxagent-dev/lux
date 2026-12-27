@@ -33,6 +33,13 @@ export type WorkspaceRequest = {
 const requests = new AsyncLocalStorage<WorkspaceRequest>();
 export const currentWorkspaceRequest = () => requests.getStore();
 
+// Once access is checked, only operation parameters belong in the query schema.
+export function operationQuery(request: Request) {
+  const { searchParams } = new URL(request.url);
+  searchParams.delete("workspace");
+  return Object.fromEntries(searchParams);
+}
+
 export async function withWorkspaceRequest<T>(
   request: Request,
   actor: string,
