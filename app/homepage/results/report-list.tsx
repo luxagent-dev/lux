@@ -41,6 +41,7 @@ export function ReportList({ reports }: { reports: Report[] }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [app, setApp] = useState(EVERY);
   const [whole, setWhole] = useState(false);
+  const [target, setTarget] = useState("");
 
   useEffect(() => {
     function followReport() {
@@ -49,6 +50,7 @@ export function ReportList({ reports }: { reports: Report[] }) {
       setFilter("all");
       setApp(EVERY);
       setWhole(true);
+      setTarget(anchor);
     }
     followReport();
     window.addEventListener("hashchange", followReport);
@@ -56,14 +58,14 @@ export function ReportList({ reports }: { reports: Report[] }) {
   }, [reports]);
 
   useEffect(() => {
-    if (
-      whole &&
-      filter === "all" &&
-      app === EVERY &&
-      /^#report-\d+$/.test(location.hash)
-    )
-      document.getElementById(location.hash.slice(1))?.scrollIntoView();
-  }, [whole, filter, app]);
+    if (!target) return;
+    const frame = requestAnimationFrame(() => {
+      if (location.hash === `#${target}`)
+        document.getElementById(target)?.scrollIntoView();
+      setTarget("");
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [target]);
 
   const passes = (report: Report) =>
     filter === "all" ||
