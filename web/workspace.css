@@ -3926,6 +3926,11 @@ ol.reproduction-steps li {
   color: var(--console-danger);
   overflow-wrap: anywhere;
 }
+@media (max-width: 1023px) {
+  .read-error > button {
+    min-height: calc(var(--u) * 2.5);
+  }
+}
 .review-source-trigger {
   min-width: 0;
   max-width: 50%;

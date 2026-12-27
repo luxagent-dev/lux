@@ -336,6 +336,7 @@ try {
     const left = (await icon.boundingBox())!.x;
     for (const item of [failure, retry])
       assert.ok(Math.abs((await item.boundingBox())!.x - left) < 1);
+    if (width === 390) assert.ok((await retry.boundingBox())!.height >= 40);
     const height = (await panel.boundingBox())!.height;
     if (email) {
       const emailRow = panel.getByRole("button", { name: /^Email/ });
