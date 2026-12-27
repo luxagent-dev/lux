@@ -6,6 +6,7 @@ import type { Locator } from "playwright";
 // on a static page. Capture the same area in document coordinates instead.
 export async function saveElementPicture(target: Locator, path: string) {
   try {
+    await target.page().bringToFront();
     const clip = await target.evaluate(async (element) => {
       await document.fonts.ready;
       element.scrollIntoView({
