@@ -2105,9 +2105,15 @@ test(
       const deliveredBody = JSON.parse(deliveredWebhook.body);
       assert.equal(deliveredBody.type, "finding.confirmed");
       assert.equal(deliveredBody.finding.id, finding.id);
+      const { slug } = (
+        await alice.query("SELECT lux_workspace_slug($1) AS slug", [
+          alice.owner,
+        ])
+      ).rows[0];
+      assert(slug && confirmedFinding.code);
       assert.equal(
         deliveredBody.finding.url,
-        `${origin}/${(await alice.query("SELECT lux_workspace_slug($1) AS slug", [alice.owner])).rows[0].slug}/finding/${confirmedFinding.code}`,
+        `${origin}/${slug}/finding/${confirmedFinding.code}`,
       );
       assert.equal(deliveredBody.finding.reproduction, confirmedFinding.steps);
       assert.equal(
@@ -2446,8 +2452,11 @@ test(
           assert.equal(providerBody.client_payload.finding.id, finding.id);
           assert.equal(
             providerBody.client_payload.finding.url,
-            deliveredBody.finding.url,
+            `${origin}/#finding/${finding.id}`,
           );
+          const payload = JSON.stringify(providerBody.client_payload);
+          assert(!payload.includes(slug));
+          assert(!payload.includes(confirmedFinding.code));
           assert.equal(
             sent.options.headers?.authorization,
             `Bearer ${provider.input.token}`,

@@ -1223,6 +1223,7 @@ export async function deliverPendingWebhooks(
           };
       let summary: string;
       let destination: string | undefined;
+      const linkDestination = row.kind === "github" ? "github" : "webhook";
       if (delivery.finding_id) {
         finding = await store.get("finding", delivery.finding_id);
         const snoozedUntil = await findingSnoozedUntil(store, finding);
@@ -1238,7 +1239,7 @@ export async function deliverPendingWebhooks(
         const run = await store.get("run", finding.runId);
         event = eventPayload(delivery, finding, run);
         event.finding.url = await messageLink(
-          "webhook",
+          linkDestination,
           store,
           process.env.APP_ORIGIN!,
           "finding",
@@ -1257,7 +1258,7 @@ export async function deliverPendingWebhooks(
           await store.get("run", checked.runId),
         );
         event.finding.url = await messageLink(
-          "webhook",
+          linkDestination,
           store,
           process.env.APP_ORIGIN!,
           "finding",
@@ -1289,10 +1290,16 @@ export async function deliverPendingWebhooks(
         const origin = process.env.APP_ORIGIN;
         ensure(origin, "APP_ORIGIN is required.", 503);
         const endpoint = event.run
-          ? await messageLink("webhook", store, origin, "run", event.run.id)
+          ? await messageLink(
+              linkDestination,
+              store,
+              origin,
+              "run",
+              event.run.id,
+            )
           : event.agent
             ? await messageLink(
-                "webhook",
+                linkDestination,
                 store,
                 origin,
                 "agent",

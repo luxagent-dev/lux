@@ -61,13 +61,17 @@ export async function messageLinks(
 }
 
 export async function messageLink(
-  destination: Destination,
+  destination: Destination | "github",
   store: PostgresStore,
   origin: string,
   kind: PageKind,
   id: string,
 ) {
-  return (await messageLinks(origin, destination, store, [id])).url(kind, id);
+  const links =
+    destination === "github"
+      ? await messageLinks(origin, "github")
+      : await messageLinks(origin, destination, store, [id]);
+  return links.url(kind, id);
 }
 
 export type MessageLinks = Awaited<ReturnType<typeof messageLinks>>;
