@@ -3833,8 +3833,9 @@ textarea,
 }
 
 /* Firefox can drop touch events on text inside a display:contents span.
-   Let the button receive taps on plain labels directly. */
-button[data-kumo-component="Button"] > .contents:not(:has(*)) {
+   Pass taps through the label to the button or link. */
+[data-kumo-component="Button"] .contents,
+[data-kumo-component="LinkButton"] .contents {
   pointer-events: none;
 }
 
