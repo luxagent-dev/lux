@@ -4760,9 +4760,11 @@ function AgentView({
                 projectId={agent.projectId}
                 request={request}
               />
-              <DeferredContent placeholder={<AutomaticFixesPlaceholder />}>
+              <DeferredContent
+                placeholder={<AutomaticFixesPlaceholder readOnly={!canEdit} />}
+              >
                 <Repairs
-                  key={fixesRevision}
+                  revision={fixesRevision}
                   projectId={agent.projectId}
                   request={request}
                   readOnly={!canEdit}
