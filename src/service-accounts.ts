@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { ensure } from "./domain.ts";
+import { tokenOrigin } from "./administrator-access.ts";
 import { cancelInvitationsFrom } from "./invitation-access.ts";
 import type { Agent } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -135,7 +136,7 @@ export async function serviceAccountAPI(
     return store.transaction(async () => {
       const prior = (
         await store.query(
-          "SELECT id,issuance_fingerprint FROM lux_customer_tokens WHERE owner=$1 AND issuance_key=$2",
+          "SELECT id,issuance_fingerprint FROM lux_customer_tokens WHERE owner=$1 AND (issuance_key=$2 OR starts_with(issuance_key,$2||':'))",
           [store.owner, issuanceKey],
         )
       ).rows[0];
@@ -187,6 +188,9 @@ export async function serviceAccountAPI(
         "Revoke a token before creating another.",
         409,
       );
+      const origin = context.serviceTokenId
+        ? await tokenOrigin(store, context.serviceTokenId)
+        : undefined;
       const token = `lux_${randomBytes(32).toString("base64url")}`,
         tokenId = randomUUID();
       const expiresAt = new Date(
@@ -202,7 +206,7 @@ export async function serviceAccountAPI(
           [...new Set(input.scopes)],
           expiresAt,
           id,
-          issuanceKey,
+          origin ? `${issuanceKey}:${origin}` : issuanceKey,
           fingerprint,
         ],
       );
