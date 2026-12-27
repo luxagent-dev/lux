@@ -136,6 +136,32 @@ try {
       await context.close();
     }
   }
+  // Choose a step after the replay mounts but before autoplay gets its frame.
+  for (const options of [desktop, phone]) {
+    const page = await browser.newPage(options);
+    try {
+      await page.clock.install();
+      await page.goto(app.origin, { waitUntil: "networkidle" });
+      await page.clock.pauseAt(Date.now() + 60000);
+      await page
+        .locator("#replay")
+        .evaluate((section) => section.scrollIntoView({ behavior: "instant" }));
+      await page
+        .locator('#replay [aria-label="Finding"][data-glide-on]')
+        .waitFor();
+      const step = page.locator("#replay li button").nth(1);
+      await step.press("Enter");
+      await step.and(page.locator('[aria-current="step"]')).waitFor();
+      await page.clock.runFor(32);
+      assert.equal(await step.getAttribute("aria-current"), "step");
+      assert.equal(
+        await page.getByRole("button", { name: "Pause replay" }).count(),
+        0,
+      );
+    } finally {
+      await page.close();
+    }
+  }
   for (const [name, options] of Object.entries({ desktop, phone })) {
     const { context, page, errors } = await homepage(options);
     await page.getByRole("heading", { level: 1, name: HEADLINE }).waitFor();
