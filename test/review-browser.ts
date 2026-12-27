@@ -279,43 +279,45 @@ try {
       let status;
       try {
         const child = spawn(
-        "bun",
-        [
-          "run",
-          "--silent",
-          "lint:ui",
-          "--config",
-          config,
-          "--ready",
-          "[data-review-ready]",
-          "--interactions",
-          "test/review-tooltip-interactions.json",
-          "--json",
-        ],
-        {
-          env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
-          timeout: Math.max(1, deadline - Date.now()),
-          stdio: ["ignore", outputFile.fd, "inherit"],
-        },
-      );
-      [status] = await once(child, "close");
+          "bun",
+          [
+            "run",
+            "--silent",
+            "lint:ui",
+            "--config",
+            config,
+            "--ready",
+            "[data-review-ready]",
+            "--interactions",
+            "test/review-tooltip-interactions.json",
+            "--json",
+          ],
+          {
+            env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
+            timeout: Math.max(1, deadline - Date.now()),
+            stdio: ["ignore", outputFile.fd, "inherit"],
+          },
+        );
+        [status] = await once(child, "close");
       } finally {
         await outputFile.close();
       }
       assert(status === 0 || status === 1, "The review CLI did not complete.");
       failed ||= status !== 0;
-      const part = JSON.parse(await readFile(join(directory, "review.json"), "utf8"));
-      assert(Array.isArray(part.findings), "Missing review findings.");
-    for (const { rule, selector, viewport, colorScheme } of part.findings) {
-      console.error(
-        JSON.stringify({
-          rule,
-          element: selector,
-          width: viewport.width,
-          theme: colorScheme,
-        }),
+      const part = JSON.parse(
+        await readFile(join(directory, "review.json"), "utf8"),
       );
-    }
+      assert(Array.isArray(part.findings), "Missing review findings.");
+      for (const { rule, selector, viewport, colorScheme } of part.findings) {
+        console.error(
+          JSON.stringify({
+            rule,
+            element: selector,
+            width: viewport.width,
+            theme: colorScheme,
+          }),
+        );
+      }
 
       assert(
         part.runs?.length > 0,
