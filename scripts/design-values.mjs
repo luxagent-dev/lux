@@ -8,9 +8,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-// A ceiling on the initial list, not a counter to edit on each cleanup.
-// The file below records the remaining allowance for each value.
-const INITIAL_LIMIT = 369;
+import { transformStyleAttribute } from "lightningcss";
 
 const LIST = "scripts/old-styles.json";
 const HOMEPAGE = /^app\/homepage\//;
@@ -103,6 +101,7 @@ const APPROVED = {
     "inherit",
   ],
   shadow: [
+    "none",
     "0_0.75rem_2rem_rgb(0_0_0/0.45)",
     "0_1.5rem_4rem_rgb(0_0_0/0.6)",
     "0_0_2.5rem_rgb(243_239_230/0.18)",
@@ -159,6 +158,46 @@ function* matches(source, pattern, kind) {
     yield { kind, value: spell(match[1] ?? match[0]), index: match.index };
 }
 
+// Ask the CSS parser whether a word is a color. A status like "success"
+// and a border keyword like "solid" are not colors.
+const words = new Map();
+function namedColor(word) {
+  if (!words.has(word)) {
+    let known = false;
+    transformStyleAttribute({
+      code: Buffer.from("color:" + word),
+      visitor: {
+        Color() {
+          known = true;
+        },
+      },
+    });
+    words.set(word, known);
+  }
+  return words.get(word);
+}
+
+function* colors(source, pattern) {
+  for (const use of matches(source, pattern, "color"))
+    if (namedColor(use.value)) yield use;
+}
+
+// Check each part of a shorthand against the same values as the long forms.
+function* font(value, index) {
+  const parts = value
+    .trim()
+    .match(
+      /^(?:(\d+|normal|bold)\s+)?([\d.]+[a-z%]+)(?:\s*\/\s*\S+)?\s+(.+)$/i,
+    );
+  if (!parts) {
+    yield { kind: "font", value: spell(value), index };
+    return;
+  }
+  if (parts[1]) yield { kind: "weight", value: spell(parts[1]), index };
+  yield { kind: "size", value: spell(parts[2]), index };
+  yield { kind: "font", value: spell(parts[3]), index };
+}
+
 /** Styles in a page, its components or a shared class string. */
 function* classes(source) {
   // A color in a class, a prop, or a style. "Pull request #131" is not one.
@@ -189,16 +228,16 @@ function* classes(source) {
     /(?<![\w-])text-(?:xs|sm|base|lg|[2-9]?xl)\b/g,
     "size",
   );
-  yield* matches(
+  yield* colors(
     source,
-    /(?<![\w-])(?:text|border|bg|fill|stroke|ring|outline|from|via|to)-\[([a-z]+)\]/gi,
-    "color",
+    /(?<![\w-])(?:text|decoration|border|bg|fill|stroke|ring|outline|from|via|to)-\[([a-z]+)\]/gi,
   );
-  yield* matches(
+  yield* colors(
     source,
     /\b(?:color|backgroundColor|background|borderColor|fill|stroke):\s*["'`]([a-z]+)["'`]/gi,
-    "color",
   );
+  for (const match of source.matchAll(/\bfont:\s*["'`]([^"'`]+)["'`]/g))
+    yield* font(match[1], match.index);
   yield* matches(source, /\bfontWeight:\s*["'`]?([\w.-]+)/g, "weight");
   yield* matches(source, /\bfontSize:\s*([^,}\n]+)/g, "size");
   yield* matches(
@@ -219,10 +258,30 @@ function* classes(source) {
   );
   yield* matches(
     source,
-    /(?<![\w-])(?:drop-|inset-)?shadow(?:-(?:2xs|xs|sm|md|lg|xl|2xl))?(?![\w-])/g,
+    /(?<![\w-])(?:(?:drop-|inset-)?shadow-(?:2xs|xs|sm|md|lg|xl|2xl)|(?:drop-|inset-)shadow)(?![\w-])/g,
     "shadow",
   );
-  yield* matches(source, /\bboxShadow:\s*([^}\n]+)/g, "shadow");
+  // Bare "shadow" is also an ordinary word. Look for it in class strings.
+  for (const literal of source.matchAll(/["'`]([^"'\n`]*)["'`]/g)) {
+    if (
+      !/(?:className\s*=\s*\{?\s*|:\s*)$/.test(
+        source.slice(Math.max(0, literal.index - 32), literal.index),
+      ) &&
+      literal[1] !== "shadow"
+    )
+      continue;
+    for (const use of matches(
+      literal[1],
+      /(?:^|[\s:])(shadow)(?=\s|$)/g,
+      "shadow",
+    ))
+      yield { ...use, index: literal.index + 1 + use.index };
+  }
+  yield* matches(
+    source,
+    /\bboxShadow:\s*("[^"]*"|'[^']*'|[^},\n]+)/g,
+    "shadow",
+  );
   yield* matches(source, /(?<![\w-])font-\[((?!\d)[^\]]+)\]/g, "font");
   yield* matches(source, /\bfontFamily:\s*([^,}\n]+)/g, "font");
   yield* matches(source, /next\/font\/google/g, "font");
@@ -243,13 +302,16 @@ function* declarations(source) {
       value: spell(found.replace(/\s+/g, " ")),
       index: match.index,
     });
-    if (property === "font-weight") yield at("weight", value);
-    else if (property === "font-family") yield at("font", value);
-    else if (
-      /^(?:color|background|.*-color|fill|stroke)$/.test(property) &&
-      /^[a-z]+$/i.test(value.trim())
+    if (
+      /^(?:color|background(?:-image)?|.*-color|border(?:-\w+)?|outline|fill|stroke|text-decoration)$/.test(
+        property,
+      )
     )
-      yield at("color", value);
+      for (const use of colors(value, /(?<![\w#-])[a-z]+(?![\w-])/gi))
+        yield at("color", use.value);
+    if (property === "font") yield* font(value, match.index);
+    else if (property === "font-weight") yield at("weight", value);
+    else if (property === "font-family") yield at("font", value);
     else if (property === "font-size") yield at("size", value);
     else if (/^border-.*radius$/.test(property)) yield at("radius", value);
     else if (property === "box-shadow") yield at("shadow", value);
@@ -311,10 +373,15 @@ function* usesIn(file, text) {
   }
 }
 
-const total = (list) =>
-  Object.values(list)
-    .flatMap((uses) => Object.values(uses))
-    .reduce((sum, count) => sum + count, 0);
+// A cleanup retires only that value. Independent removals no longer
+// update a shared counter, and a move between files spends no allowance.
+function remaining(list) {
+  const counts = new Map();
+  for (const uses of Object.values(list))
+    for (const [key, count] of Object.entries(uses))
+      counts.set(key, (counts.get(key) ?? 0) + count);
+  return Object.fromEntries([...counts].sort(([a], [b]) => (a < b ? -1 : 1)));
+}
 
 /** Every use of a value that DESIGN.md doesn't approve, by file and value. */
 function unapproved(root) {
@@ -347,7 +414,9 @@ function unapproved(root) {
 }
 
 export function checkValues(root, shrink = false) {
-  const old = JSON.parse(readFileSync(join(root, LIST), "utf8"));
+  const { $remaining, ...old } = JSON.parse(
+    readFileSync(join(root, LIST), "utf8"),
+  );
   const uses = unapproved(root);
   // Uses that left a file. The same value may move to another file, so
   // splitting a component is not a new style.
@@ -374,16 +443,24 @@ export function checkValues(root, shrink = false) {
       `${file}:${line} "${value}" is not an approved ${kind}. ${HELP[kind]}`,
     );
   }
-  const left = total(kept);
-  if (shrink)
-    writeFileSync(join(root, LIST), `${JSON.stringify(kept, null, 2)}\n`);
-  else if (JSON.stringify(old) !== JSON.stringify(kept))
+  const next = remaining(kept);
+  for (const [key, count] of Object.entries(next))
+    if (count > ($remaining[key] ?? 0))
+      problems.push(
+        `${LIST} adds "${key}". The list only gets shorter. Use an approved value.`,
+      );
+  if (shrink && !problems.length)
+    writeFileSync(
+      join(root, LIST),
+      `${JSON.stringify({ $remaining: next, ...kept }, null, 2)}\n`,
+    );
+  else if (
+    !shrink &&
+    (JSON.stringify(old) !== JSON.stringify(kept) ||
+      JSON.stringify($remaining) !== JSON.stringify(next))
+  )
     problems.push(
       `${LIST} is out of date, because an old style moved or is gone. Run: node scripts/check-design.mjs --shrink`,
-    );
-  if (left > INITIAL_LIMIT)
-    problems.push(
-      `${LIST} allows ${left} old styles, and the most is ${INITIAL_LIMIT}. The list only gets shorter. Use an approved value.`,
     );
   return problems;
 }

@@ -210,3 +210,54 @@ test("two independent cleanups can merge without editing a shared count", () => 
   const result = check();
   assert.ok(result.passed, result.text);
 });
+
+test("a cleanup leaves no allowance for a different style", () => {
+  const path = join(root, "scripts/old-styles.json");
+  const player = homepage("replay-player.tsx");
+  writeFileSync(
+    player,
+    readFileSync(player, "utf8").replace("#8c8c8a", "#858585"),
+  );
+  assert.ok(check("--shrink").passed);
+  writeFileSync(homepage("extra.tsx"), component("text-[#123456]"));
+  const list = JSON.parse(readFileSync(path, "utf8"));
+  list["app/homepage/extra.tsx"] = { "color #123456": 1 };
+  writeFileSync(path, JSON.stringify(list));
+  assert.match(check().text, /The list only gets shorter/);
+  assert.equal(check("--shrink").passed, false);
+});
+
+test("ordinary words and removing a shadow pass", () => {
+  writeFileSync(
+    homepage("sample.tsx"),
+    '<p style={{ boxShadow: "none" }}>The button lost its shadow on phones.</p>',
+  );
+  writeFileSync(
+    homepage("metadata.ts"),
+    'export const status = { color: "success" };',
+  );
+  appendFileSync(homepage("landing.css"), "\n.sample { box-shadow: none; }");
+  const result = check();
+  assert.ok(result.passed, result.text);
+});
+
+test("font shorthand, named colors in borders and gradients, and decorations fail", () => {
+  writeFileSync(
+    homepage("mix.css"),
+    ".one { border: 1px solid tomato; }\n.two { background: linear-gradient(red, blue); }\n.three { font: 700 14px Georgia; }",
+  );
+  writeFileSync(
+    homepage("mix.tsx"),
+    '<p style={{ font: "700 14px Georgia" }} />\n' +
+      component("decoration-[red]"),
+  );
+  const { text } = check();
+  for (const [file, line, rule] of [
+    ["css", 1, "C2"],
+    ["css", 2, "C2"],
+    ["css", 3, "T1"],
+    ["tsx", 1, "T1"],
+    ["tsx", 2, "C2"],
+  ])
+    assert.match(text, new RegExp(`mix\\.${file}:${line} .*${rule}`));
+});
