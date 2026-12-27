@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium, type Page } from "playwright";
+import { caseValues, signInJourneys } from "../scripts/test-cases.mjs";
 import { checkAccountForms } from "./account-form-layout.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
@@ -38,10 +39,12 @@ const database = process.env.LUX_TEST_DATABASE_URL
   : await performanceDatabase();
 if (database) process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
-let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
-try {
+type App = Awaited<ReturnType<typeof createHostedHTTPFixture>>;
+const clerk = clerkBuildFixture();
+
+async function ownerRedirects() {
   // The owner form should start single sign-on without a second sign-in page.
-  app = await createHostedHTTPFixture({
+  const app = await createHostedHTTPFixture({
     LUX_IDENTITY: "local",
     LUX_OWNER_EMAIL: "owner@forms.test",
     LUX_OWNER_PASSWORD: randomUUID(),
@@ -51,30 +54,32 @@ try {
     LUX_OIDC_CLIENT_SECRET: randomUUID(),
     LUX_OIDC_NAME: "Harbor",
   });
-  const ownerPage = await browser.newPage();
-  for (const [destination, expected] of [
-    ["/?from=email#findings", "/?from=email#findings"],
-    ["//outside.test", "/"],
-  ] as const) {
-    await ownerPage.goto(
-      `${app.origin}/sign-in?password=owner&redirect_url=${encodeURIComponent(destination)}`,
-    );
-    assert.equal(
-      await ownerPage
-        .getByRole("link", { name: "Continue with Harbor" })
-        .getAttribute("href"),
-      `/sso/start?redirect_url=${encodeURIComponent(expected)}`,
-    );
-    console.log(`ok   owner redirect ${destination}`);
+  try {
+    const ownerPage = await browser.newPage();
+    for (const [destination, expected] of [
+      ["/?from=email#findings", "/?from=email#findings"],
+      ["//outside.test", "/"],
+    ] as const) {
+      await ownerPage.goto(
+        `${app.origin}/sign-in?password=owner&redirect_url=${encodeURIComponent(destination)}`,
+      );
+      assert.equal(
+        await ownerPage
+          .getByRole("link", { name: "Continue with Harbor" })
+          .getAttribute("href"),
+        `/sso/start?redirect_url=${encodeURIComponent(expected)}`,
+      );
+      console.log(`ok   owner redirect ${destination}`);
+    }
+    await ownerPage.close();
+  } finally {
+    await app.close();
   }
-  await ownerPage.close();
-  await app.close();
-  app = undefined;
-  app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
-  const { origin, pool, token } = app;
+}
+
+async function forms({ origin, pool, token }: App) {
   await checkAccountForms(browser, origin);
   console.log(`ok   account forms`);
-  const clerk = clerkBuildFixture();
   const focusFailures: string[] = [];
   // Clerk can finish before React reaches the server's waiting card.
   // Supply a ready, signed-out client before any page scripts run.
@@ -346,7 +351,10 @@ try {
       await context.close();
       console.log(`ok   ${at}`);
     }
+}
 
+async function dashboard(app: App, journey: string) {
+  const { origin, pool, token } = app;
   // Every page shown from the click on, with a slow server.
   const user = `user_token_email_${randomUUID()}`;
   const owner = `clerk:${user}`;
@@ -672,7 +680,9 @@ try {
       );
     console.log(`${wrong.at(-1)?.startsWith(what) ? "FAIL" : "ok  "} ${what}`);
   };
-  for (const width of [1440, 390]) {
+  const recovery = journey === "recovery";
+  const widths = recovery ? [1440, 390] : [journey === "desktop" ? 1440 : 390];
+  for (const width of widths) {
     const errors: string[] = [];
     const enter = async () => {
       const context = await browser.newContext({
@@ -702,6 +712,50 @@ try {
         );
       return { context, page, signIn };
     };
+    // Code that never arrives leaves placeholders, a page or a message. Only
+    // the pages without it have errors, and those aren't collected.
+    if (recovery) {
+      const { context, page, signIn } = await enter();
+      await signIn();
+      const code = new Set<string>();
+      page.on("request", (request) => {
+        const { pathname } = new URL(request.url());
+        if (/^\/_next\/static\/.*\.js$/.test(pathname)) code.add(pathname);
+      });
+      await page.goto(`${origin}/#agents`);
+      await page
+        .getByRole("heading", { name: "Agents", level: 1, exact: true })
+        .waitFor();
+      await page.waitForLoadState("networkidle");
+      assert(code.size > 5, "The page's code was seen");
+      const files = [...code];
+      const next = async () => {
+        for (let file; (file = files.pop());) {
+          const blocked = await context.newPage();
+          await blocked.route(`**${file}*`, (route) => route.abort());
+          await blocked.goto(`${origin}/#agents`);
+          await blocked.waitForTimeout(2000);
+          const { frames, drawn } = await blocked.evaluate(() => {
+            const { frames, drawn } = window as unknown as Shown;
+            return { frames, drawn };
+          });
+          if (!drawn || frames.includes("empty")) {
+            const what = `${width}: ${drawn ? `${frames.length} empty frames` : "nothing drawn"} without ${file}`;
+            wrong.push(what);
+            console.log(`FAIL ${what}`);
+          }
+          await blocked.close();
+          console.log(`ok   blocked at ${width} ${file}`);
+        }
+      };
+      await Promise.all([next(), next(), next(), next()]);
+      await context.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+      console.log(`ok   ${width}: ${code.size} files of code, each blocked`);
+      assert.deepEqual(errors, [], `${width}: hydration`);
+      continue;
+    }
+
     /** The server has not answered yet, and something is there already. */
     const waitsWithPlaceholders = (page: Page, what: string) =>
       page
@@ -918,48 +972,6 @@ try {
 
     assert.deepEqual(errors, [], `${width}: page errors`);
 
-    // Code that never arrives leaves placeholders, a page or a message. Only
-    // the pages without it have errors, and those aren't collected.
-    {
-      const { context, page, signIn } = await enter();
-      await signIn();
-      const code = new Set<string>();
-      page.on("request", (request) => {
-        const { pathname } = new URL(request.url());
-        if (/^\/_next\/static\/.*\.js$/.test(pathname)) code.add(pathname);
-      });
-      await page.goto(`${origin}/#agents`);
-      await page
-        .getByRole("heading", { name: "Agents", level: 1, exact: true })
-        .waitFor();
-      await page.waitForLoadState("networkidle");
-      assert(code.size > 5, "The page's code was seen");
-      const files = [...code];
-      const next = async () => {
-        for (let file; (file = files.pop());) {
-          const blocked = await context.newPage();
-          await blocked.route(`**${file}*`, (route) => route.abort());
-          await blocked.goto(`${origin}/#agents`);
-          await blocked.waitForTimeout(2000);
-          const { frames, drawn } = await blocked.evaluate(() => {
-            const { frames, drawn } = window as unknown as Shown;
-            return { frames, drawn };
-          });
-          if (!drawn || frames.includes("empty")) {
-            const what = `${width}: ${drawn ? `${frames.length} empty frames` : "nothing drawn"} without ${file}`;
-            wrong.push(what);
-            console.log(`FAIL ${what}`);
-          }
-          await blocked.close();
-          console.log(`ok   blocked at ${width} ${file}`);
-        }
-      };
-      await Promise.all([next(), next(), next(), next()]);
-      await context.unrouteAll({ behavior: "ignoreErrors" });
-      await context.close();
-      console.log(`ok   ${width}: ${code.size} files of code, each blocked`);
-    }
-
     // Once the dashboard is there, a refresh keeps it.
     const { context, page, signIn } = await enter();
     await signIn();
@@ -993,6 +1005,11 @@ try {
     console.log(`ok   a refresh keeps the page at ${width}`);
   }
 
+  if (recovery) await checkMenu(app, user);
+  assert.deepEqual(wrong, [], wrong.join("\n"));
+}
+
+async function checkMenu({ origin, pool, token }: App, user: string) {
   // Before the page's code runs, every row of the menu is drawn as strongly.
   for (const colorScheme of ["light", "dark"] as const) {
     const context = await browser.newContext({
@@ -1129,7 +1146,10 @@ try {
       .waitFor();
     assert(await page.locator(".starting-page").isHidden());
     await context.clearCookies({ name: "lux_workspace" });
-    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    const retry = page.getByRole("button", {
+      name: "Try again",
+      exact: true,
+    });
     await Promise.all([page.waitForEvent("domcontentloaded"), activate(retry)]);
     await settled(page);
     assert.equal(new URL(page.url()).hash, "#agents");
@@ -1144,9 +1164,25 @@ try {
     await context.close();
     console.log(`ok   the menu while the page starts, ${colorScheme}`);
   }
-  assert.deepEqual(wrong, [], wrong.join("\n"));
+}
+
+// A direct run exercises the same isolated journeys as the release shards.
+try {
+  for (const journey of caseValues("journey", signInJourneys)) {
+    const start = performance.now();
+    if (journey === "forms") await ownerRedirects();
+    const app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
+    try {
+      if (journey === "forms") await forms(app);
+      else await dashboard(app, journey);
+    } finally {
+      await app.close();
+    }
+    console.log(
+      `Sign-in ${journey} took ${Math.round(performance.now() - start)} ms`,
+    );
+  }
 } finally {
   await browser.close();
-  await app?.close();
   await database?.close();
 }
