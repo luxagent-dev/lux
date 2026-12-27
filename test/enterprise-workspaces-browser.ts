@@ -226,8 +226,61 @@ try {
             }),
           { times: 1 },
         );
+        let finish: (() => void) | undefined;
+        const held = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        let attempts = 0;
+        if (section === "general") {
+          await page.route("**/api/tests", async (route) => {
+            attempts++;
+            if (attempts === 2) await held;
+            if (attempts <= 2)
+              await route.fulfill({
+                status: 503,
+                json: {
+                  error:
+                    attempts === 1
+                      ? "Tests unavailable."
+                      : "Still unavailable.",
+                },
+              });
+            else await route.continue();
+          });
+        }
         await page.goto(`${app.origin}/#workspace/${section}`);
         await page.getByText("Temporarily unavailable.").waitFor();
+        if (section === "general") {
+          const dialog = page.locator("#workspace-dialog");
+          await dialog.getByText("Tests unavailable.").waitFor();
+          assert.equal(
+            await dialog.getByText("No customer test records.").count(),
+            0,
+          );
+          assert.equal(
+            await dialog.getByText("Loading usage limits…").count(),
+            0,
+          );
+          const retry = dialog.getByRole("button", { name: "Try again" });
+          await retry.focus();
+          const sent = page.waitForRequest("**/api/tests");
+          await page.keyboard.press("Enter");
+          await sent;
+          assert.equal(await retry.getAttribute("aria-busy"), "true");
+          await page.keyboard.press("Enter");
+          assert(
+            await retry.evaluate((button) => button === document.activeElement),
+          );
+          finish!();
+          await dialog.getByText("Still unavailable.").waitFor();
+          assert(
+            await retry.evaluate((button) => button === document.activeElement),
+          );
+          await page.keyboard.press("Enter");
+          await dialog.getByText("No customer test records.").waitFor();
+          assert.equal(attempts, 3);
+          await page.unroute("**/api/tests");
+        }
         await page.getByRole("button", { name: "Try again" }).click();
         if (section === "general")
           await page.locator(".workspace-rename input:enabled").waitFor();
