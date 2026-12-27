@@ -1,5 +1,6 @@
 ---
 title: Test pull requests beyond code review
+summary: Use Lux to spot bugs in parts of the app the pull request didn’t change.
 description: Use Lux to check a pull request on its preview and see which steps worked, failed or went untested.
 ---
 

@@ -5,9 +5,12 @@ import { siteOrigin } from "./site-origin";
 
 // No lastModified: a made-up date is worse than none.
 export default function sitemap(): MetadataRoute.Sitemap {
-  return ["", ...Object.keys(contentPages), ...Object.keys(publicPages)].map(
-    (path) => ({
-      url: `${siteOrigin}/${path}`,
-    }),
-  );
+  return [
+    "",
+    "guides",
+    ...Object.keys(contentPages),
+    ...Object.keys(publicPages),
+  ].map((path) => ({
+    url: `${siteOrigin}/${path}`,
+  }));
 }
