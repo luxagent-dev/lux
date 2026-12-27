@@ -1,4 +1,8 @@
-import { homeMarkdown, informationMarkdown } from "../../public-markdown.ts";
+import {
+  guidesMarkdown,
+  homeMarkdown,
+  informationMarkdown,
+} from "../../public-markdown.ts";
 import {
   contentPages,
   markdownPages,
@@ -22,9 +26,11 @@ export async function GET(
   const text =
     path === "home"
       ? homeMarkdown()
-      : Object.hasOwn(contentPages, path)
-        ? readMarkdown(path as ContentPath)
-        : informationMarkdown(path);
+      : path === "guides"
+        ? guidesMarkdown()
+        : Object.hasOwn(contentPages, path)
+          ? readMarkdown(path as ContentPath)
+          : informationMarkdown(path);
   return new Response(text, {
     headers: { "content-type": "text/markdown; charset=utf-8" },
   });

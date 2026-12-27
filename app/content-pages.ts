@@ -19,6 +19,7 @@ export const guidePaths = (Object.keys(contentPages) as ContentPath[]).filter(
 export const markdownPages = [
   ...Object.keys(contentPages),
   "home",
+  "guides",
   "privacy",
   "terms",
   "support",

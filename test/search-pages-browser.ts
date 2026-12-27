@@ -109,7 +109,7 @@ async function agentsAndSearch() {
   ]);
   assert.match(
     llms,
-    /^- \[Guides\]\(https?:\/\/[^/]+\/guides\): how to test apps and MCP servers with Lux$/m,
+    /^- \[Guides\]\(https?:\/\/[^/]+\/guides\.md\): how to test apps and MCP servers with Lux$/m,
   );
   assert.equal(sitemap.match(/\/guides<\/loc>/g)?.length, 1);
 
@@ -122,7 +122,7 @@ async function agentsAndSearch() {
     assert.ok(source.includes(`](/results#${target})`), guide);
   }
   assert.ok(llms.includes("/pricing)"), "The index links to pricing");
-  for (const path of ["home", "privacy", "terms", "support"]) {
+  for (const path of ["home", "guides", "privacy", "terms", "support"]) {
     const address = `/${path}.md`;
     assert.ok(llms.includes(address), address);
     const response = await fetch(app.origin + address);

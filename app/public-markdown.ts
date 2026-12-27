@@ -1,3 +1,4 @@
+import { readGuides } from "./content.ts";
 import { includeHomePricing } from "./content-pages.ts";
 import {
   features,
@@ -61,6 +62,14 @@ export function homeMarkdown() {
       .filter(Boolean)
       .join("\n\n") + "\n"
   );
+}
+
+export function guidesMarkdown() {
+  const entries = readGuides().map(
+    ({ title, href, summary }) =>
+      `- ${link({ label: title, href: `${href}.md` })} — ${summary}`,
+  );
+  return `# Guides\n\n${entries.join("\n")}\n`;
 }
 
 export function informationMarkdown(path: string) {
