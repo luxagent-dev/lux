@@ -287,7 +287,7 @@ function RunBudgetDialog({
             value={value}
             required
             autoFocus
-            busy={busy}
+            readOnly={busy}
             onValueChange={(next) => {
               setValue(next);
               setRequestId(crypto.randomUUID());
