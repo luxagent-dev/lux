@@ -254,14 +254,14 @@ try {
       };
       await fixes.filter({ hasText: /Off|On/ }).waitFor();
       if (!mode.includes("late") && !mode.startsWith("fast"))
-        await page.getByRole("link", { name: "View result" }).waitFor();
+        await page.locator(".agent-open-bugs-checked").waitFor();
       await fixes.scrollIntoViewIfNeeded();
 
       await mark("before-open");
       await openSettings();
       await mark("opened");
       go();
-      await page.getByRole("link", { name: "View result" }).waitFor();
+      await page.locator(".agent-open-bugs-checked").waitFor();
       await mark("loaded");
       await page.waitForLoadState("networkidle");
       const audit = async (state: string) => {
