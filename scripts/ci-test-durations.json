@@ -43,7 +43,7 @@
     }
   ],
   "hostedRunIds": [
-    52021833106, 52024994715, 52026112806, 52028203369, 52029282056
+    52021833106, 52024994715, 52026112806, 52028203369, 52029282056, 52031923259
   ],
   "hosted": {
     "test/action-approvals-browser.ts": 32305,
@@ -106,6 +106,7 @@
     "test/next-address-browser.ts": 188290,
     "test/operational-health-http.ts": 4785,
     "test/page-crash-logs-http.ts": 4267,
+    "test/performance-render.ts": 94318,
     "test/preview-checks-browser.ts": 84874,
     "test/request-alerts-http.ts": 5044,
     "test/run-closing-http.ts": 62787,

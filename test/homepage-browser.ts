@@ -136,6 +136,32 @@ try {
       await context.close();
     }
   }
+  // Choose a step after the replay mounts but before autoplay gets its frame.
+  for (const options of [desktop, phone]) {
+    const page = await browser.newPage(options);
+    try {
+      await page.clock.install();
+      await page.goto(app.origin, { waitUntil: "networkidle" });
+      await page.clock.pauseAt(Date.now() + 60000);
+      await page
+        .locator("#replay")
+        .evaluate((section) => section.scrollIntoView({ behavior: "instant" }));
+      await page
+        .locator('#replay [aria-label="Finding"][data-glide-on]')
+        .waitFor();
+      const step = page.locator("#replay li button").nth(1);
+      await step.press("Enter");
+      await step.and(page.locator('[aria-current="step"]')).waitFor();
+      await page.clock.runFor(32);
+      assert.equal(await step.getAttribute("aria-current"), "step");
+      assert.equal(
+        await page.getByRole("button", { name: "Pause replay" }).count(),
+        0,
+      );
+    } finally {
+      await page.close();
+    }
+  }
   for (const [name, options] of Object.entries({ desktop, phone })) {
     const { context, page, errors } = await homepage(options);
     await page.getByRole("heading", { level: 1, name: HEADLINE }).waitFor();
@@ -211,11 +237,14 @@ try {
     const step = page.locator("#replay li button").first();
     await step.press("Enter");
     await step.and(page.locator('[aria-current="step"]')).waitFor();
-    await step.evaluate(async (button) =>
-      Promise.all(
-        button.getAnimations().map((animation) => animation.finished),
-      ),
+    // Moving focus can cancel the outline transition and start another.
+    // Wait for the current colors to settle before measuring contrast.
+    await page.waitForFunction(
+      (button) => button.getAnimations().length === 0,
+      await step.elementHandle(),
+      { timeout: 5000 },
     );
+    assert.equal(await step.getAttribute("aria-current"), "step");
     // The lighting behind the replay prevents an automatic contrast reading.
     await reviewUnmeasuredContrast(page, [
       {
