@@ -330,6 +330,8 @@ try {
     await preloadPage.clock.pauseAt(Date.now() + 5000);
     const box = (await row.boundingBox())!;
     await preloadPage.mouse.move(box.x + 5, box.y + box.height / 2);
+    // Leave just before the 100 ms rest that starts a preload.
+    await preloadPage.clock.runFor(95);
     await preloadPage.mouse.move(box.x + 5, box.y - 200);
     await preloadPage.clock.runFor(300);
     const passedOver = runReads.length;
