@@ -216,7 +216,22 @@ try {
       assert.equal(await switcher(page).innerText(), name);
 
       // Pending invitations show the role and who sent them.
-      await page.goto(`${app.origin}/#workspace/members`);
+      for (const section of ["general", "members"]) {
+        await page.route(
+          "**/api/workspace",
+          (route) =>
+            route.fulfill({
+              status: 503,
+              json: { error: "Temporarily unavailable." },
+            }),
+          { times: 1 },
+        );
+        await page.goto(`${app.origin}/#workspace/${section}`);
+        await page.getByText("Temporarily unavailable.").waitFor();
+        await page.getByRole("button", { name: "Try again" }).click();
+        if (section === "general")
+          await page.locator(".workspace-rename input:enabled").waitFor();
+      }
       await page
         .getByRole("heading", { name: "Members", exact: true })
         .waitFor();
@@ -229,6 +244,18 @@ try {
         new RegExp(`Invited by ${owner.email}`),
       );
       assert.match(await pending.innerText(), /Operator/);
+      if (width === 390) {
+        for (const control of [
+          page.getByLabel("Settings section", { exact: true }),
+          page.getByRole("button", { name: "Invite people", exact: true }),
+          pending.getByRole("button", {
+            name: `Actions for ${teammate.email}`,
+          }),
+        ]) {
+          const box = await control.boundingBox();
+          assert(box && box.width >= 44 && box.height >= 44);
+        }
+      }
       await audit(page, `${state}-members`);
 
       // If only some emails go out, name the people who still need a link.

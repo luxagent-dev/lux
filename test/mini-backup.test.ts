@@ -209,11 +209,29 @@ test("only a billing block allows the CI bypass", async () => {
     "The job was not started because recent account payments have failed or your spending limit needs to be increased.";
   const run = (conclusion: string, annotations: string[] = []) => ({
     name: "test",
+    job: { runner_id: 0, steps: [] },
     status: "COMPLETED",
     conclusion,
     annotations,
   });
-  assert.equal(billingBlock([run("FAILURE", [billing])]).allowed, true);
+  const blocked = run("FAILURE", [billing]);
+  assert.equal(billingBlock([blocked]).allowed, true);
+  for (const job of [
+    undefined,
+    { runner_id: 8, steps: [] },
+    { runner_id: 0, steps: [{ name: "Require all applicable checks" }] },
+  ])
+    assert.equal(
+      billingBlock([
+        { ...blocked, name: "pages" },
+        { ...blocked, job },
+      ]).allowed,
+      false,
+    );
+  assert.equal(
+    billingBlock([run("FAILURE", ["billing test failed"])]).allowed,
+    false,
+  );
   assert.equal(
     billingBlock([run("FAILURE", [billing]), run("SUCCESS")]).allowed,
     true,

@@ -75,7 +75,12 @@ import assert from 'node:assert/strict';
 import {createRequire,syncBuiltinESMExports} from 'node:module';
 const require=createRequire(import.meta.url), child=require('node:child_process'), fs=require('node:fs');
 const realExec=child.execFileSync;
-let promoted=false;
+let promoted=false,aliasConfirmed=false;
+const pages=[];
+if(process.env.PAGE_TIMEOUT){
+  const timeout=AbortSignal.timeout;
+  AbortSignal.timeout=ms=>timeout(ms===3000?1:ms);
+}
 child.execFileSync=(command,args)=>{
   if(command==='git') return ${JSON.stringify(sha)};
   if(command==='tar') return realExec(command,args);
@@ -124,6 +129,31 @@ globalThis.fetch=async(input,options={})=>{
   if(process.env.DENY_ACCESS)return new Response('',{status:403});
   if(url.origin==='https://luxagent.dev') {
     if(url.pathname==='/api/v1/account/openai-key')return Response.json({configured:true,validated:true,managed:false});
+    if(['/sign-in','/sign-up'].includes(url.pathname)){
+      pages.push(url.pathname);
+      assert(aliasConfirmed);
+      assert.equal(options.method ?? 'GET','GET');
+      assert.equal(options.credentials,'omit');
+      assert.equal(new Headers(options.headers).has('cookie'),false);
+      if(process.env.PAGE_FAILURES || process.env.PAGE_TIMEOUT){
+        if(process.env.PAGE_FAILURES && url.pathname==='/sign-in')throw Error('Connection failed');
+        return new Promise((_,reject)=>{
+          const timer=setTimeout(()=>reject(Error('Still waiting')),10000);
+          options.signal.addEventListener('abort',()=>{
+            clearTimeout(timer);
+            reject(options.signal.reason);
+          });
+        });
+      }
+      const attempt=pages.filter(path=>path===url.pathname).length;
+      const old=process.env.OLD_EDGE && (attempt===1 || process.env.OLD_EDGE==='always');
+      const id=old?'b'.repeat(32):'${sha.slice(0, 32)}';
+      if(process.env.OLD_EDGE)console.log(url.pathname+' served '+id);
+      return new Response('<!doctype html><html data-dpl-id="'+id+'"><body>ok</body></html>');
+    }
+    if(url.pathname==='/' && promoted)assert.deepEqual(pages.sort(),['/sign-in','/sign-up']);
+    if(url.pathname==='/' && process.env.PAGE_TIMEOUT)await new Promise(resolve=>setTimeout(resolve,25));
+    if(url.pathname==='/' && process.env.OLD_EDGE)await new Promise(resolve=>setTimeout(resolve,50));
     assert(promoted);if(url.pathname==='/api/integrations/discord/interactions')return Response.json({error:'Discord request is invalid.'},{status:401});return new Response('ok');
   }
   assert.equal(url.origin,'https://api.vercel.com');assert.equal(url.searchParams.get('teamId'),'team_test');
@@ -132,6 +162,7 @@ globalThis.fetch=async(input,options={})=>{
   if(url.pathname.startsWith('/v13/deployments/'))return Response.json({id:'dpl_test',readyState:'READY',projectId:'prj_test',meta:{luxSourceSha:${JSON.stringify(sha)},luxMainSha:${JSON.stringify(sha)},luxExecution:"openai_hosted",luxOutputSha:${JSON.stringify(build.outputSha256)}}});
   if(url.pathname==='/v10/projects/prj_test/promote/dpl_test'){assert.equal(options.method,'POST');promoted=true;return new Response(null,{status:201});}
   assert.equal(url.pathname,'/v4/aliases/luxagent.dev');
+  aliasConfirmed=promoted;
   return Response.json({alias:'luxagent.dev',projectId:'prj_test',deploymentId:promoted?'dpl_test':'dpl_old'});
 };`,
   );
@@ -182,7 +213,43 @@ globalThis.fetch=async(input,options={})=>{
     );
     await assert.rejects(run("release.mjs", "promote", { FAIL_STORAGE: "1" }));
     const promotionStartedAt = Date.now();
-    await run("release.mjs", "promote");
+    const success = await run("release.mjs", "promote");
+    for (const path of ["/sign-in", "/sign-up"])
+      assert.match(
+        success.stdout,
+        new RegExp(`^${path} status=200 ttfb=[0-9]+ms$`, "m"),
+      );
+    const switched = await run("release.mjs", "promote", { OLD_EDGE: "first" });
+    const stale = await run("release.mjs", "promote", { OLD_EDGE: "always" });
+    for (const path of ["/sign-in", "/sign-up"]) {
+      assert(switched.stdout.includes(`${path} served ${sha.slice(0, 32)}`));
+      assert.match(
+        switched.stdout,
+        new RegExp(`^${path} status=200 ttfb=[0-9]+ms$`, "m"),
+      );
+      assert.match(
+        stale.stdout,
+        new RegExp(`^${path} status=release-unconfirmed `, "m"),
+      );
+      assert.doesNotMatch(stale.stdout, new RegExp(`^${path} status=200`, "m"));
+    }
+    const timedOut = await run("release.mjs", "promote", { PAGE_TIMEOUT: "1" });
+    for (const path of ["/sign-in", "/sign-up"])
+      assert.match(
+        timedOut.stdout,
+        new RegExp(`^${path} status=timeout ttfb=unavailable$`, "m"),
+      );
+    const degraded = await run("release.mjs", "promote", {
+      PAGE_FAILURES: "1",
+    });
+    assert.match(
+      degraded.stdout,
+      /^\/sign-in status=failed ttfb=unavailable$/m,
+    );
+    assert.match(
+      degraded.stdout,
+      /^\/sign-up status=cancelled ttfb=unavailable$/m,
+    );
     const receipt = JSON.parse(
       await readFile(join(directory, "release-receipt.json"), "utf8"),
     );

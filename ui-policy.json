@@ -20,7 +20,7 @@
       "sizes": [14]
     },
     {
-      "selector": ".review-source h1, .check-layout[data-pictures] h1",
+      "selector": ".check-layout[data-pictures] h1",
       "sizes": [18]
     },
     {
@@ -89,6 +89,11 @@
     }
   ],
   "exceptions": [
+    {
+      "selector": ".checks-pulls .checks-title > strong",
+      "rules": ["content-clipping"],
+      "reason": "Pull request titles in the list use an ellipsis after two lines. Opening a row shows its full title in the check header. Browser tests measure both views."
+    },
     {
       "selector": ".lux-sidebar .workspace-switcher-name",
       "rules": ["content-clipping"],

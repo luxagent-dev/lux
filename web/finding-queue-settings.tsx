@@ -45,6 +45,7 @@ export function FindingQueueSettingsDialog({
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
   const [invitation, setInvitation] = useState<{
+    id: string;
     inviteUrl: string;
     needsAccount: boolean;
   }>();
@@ -200,13 +201,17 @@ export function FindingQueueSettingsDialog({
                   <Button
                     variant="danger"
                     disabled={busy}
+                    aria-label={`Cancel invitation for ${invite.email}`}
                     onClick={() =>
-                      void perform(() =>
-                        request(
+                      void perform(async () => {
+                        await request(
                           `/api/findings/team/invites/${invite.id}${query}`,
                           "DELETE",
-                        ),
-                      )
+                        );
+                        setInvitation((current) =>
+                          current?.id === invite.id ? undefined : current,
+                        );
+                      })
                     }
                   >
                     Cancel invitation
@@ -266,6 +271,7 @@ export function FindingQueueSettingsDialog({
                 />
                 <Button
                   variant="secondary"
+                  disabled={busy}
                   onClick={() =>
                     void navigator.clipboard.writeText(invitation.inviteUrl)
                   }

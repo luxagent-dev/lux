@@ -15,6 +15,7 @@ export function WorkspaceSsoSettings({
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     void request<Status>("/api/workspace/sso")
@@ -27,12 +28,22 @@ export function WorkspaceSsoSettings({
     return () => {
       live = false;
     };
-  }, [request]);
+  }, [request, attempt]);
   return (
     <section aria-label="Company sign-in">
       <h3>Company sign-in</h3>
       {error ? <Banner variant="error">{error}</Banner> : null}
-      {status?.configured ? (
+      {error && !status ? (
+        <Button
+          variant="secondary"
+          onClick={() => {
+            setError("");
+            setAttempt((value) => value + 1);
+          }}
+        >
+          Try again
+        </Button>
+      ) : status?.configured ? (
         <>
           <p>
             {status.required

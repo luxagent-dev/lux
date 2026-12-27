@@ -56,7 +56,9 @@ export function FindingNoteDialog({
               variant="primary"
               type="submit"
               form="finding-note-form"
-              disabled={saving || draft.trim() === (note || "")}
+              disabled={draft.trim() === (note || "")}
+              loading={saving}
+              spinner={null}
             >
               {saving ? "Saving…" : "Save note"}
             </Button>

@@ -17,29 +17,39 @@ import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 
 const f = await enterpriseFixture("search-page");
-const suffix = randomUUID().slice(0, 8);
-const owner = `user_owner_${suffix}`;
-const viewer = `user_viewer_${suffix}`;
-const company = (
-  await f.call(owner, "/workspaces", "POST", { name: "Northwind" })
-).data.owner as string;
-const invitation = await f.call(
-  owner,
-  "/workspace/invitations",
-  "POST",
-  { email: `${viewer}@example.test`, role: "viewer" },
-  company,
-);
-assert.equal(
-  (
-    await f.call(viewer, "/workspace/invitations/accept", "POST", {
-      token: invitation.data.token,
-    })
-  ).status,
-  200,
-);
+async function workspaces() {
+  const suffix = randomUUID().slice(0, 8);
+  const owner = `user_owner_${suffix}`;
+  const viewer = `user_viewer_${suffix}`;
+  const company = (
+    await f.call(owner, "/workspaces", "POST", { name: "Northwind" })
+  ).data.owner as string;
+  const invitation = await f.call(
+    owner,
+    "/workspace/invitations",
+    "POST",
+    { email: `${viewer}@example.test`, role: "viewer" },
+    company,
+  );
+  assert.equal(
+    (
+      await f.call(viewer, "/workspace/invitations/accept", "POST", {
+        token: invitation.data.token,
+      })
+    ).status,
+    200,
+  );
 
-async function seed(workspace: string | undefined, only: string) {
+  const personal = await seed(owner, undefined, "personal");
+  const shared = await seed(owner, company, "company");
+  return { owner, viewer, company, personal, shared };
+}
+
+async function seed(
+  owner: string,
+  workspace: string | undefined,
+  only: string,
+) {
   const call = async (path: string, body: unknown) => {
     const result = await f.call(owner, path, "POST", body, workspace);
     assert.equal(result.status, 201, JSON.stringify(result.data));
@@ -132,8 +142,7 @@ async function seed(workspace: string | undefined, only: string) {
   });
   return { first, run, agent, project, help };
 }
-const personal = await seed(undefined, "personal");
-const shared = await seed(company, "company");
+const { owner, viewer, company, personal, shared } = await workspaces();
 let signedInAs: string | undefined;
 const app = await enterpriseBrowser(
   { ...f, call: (user, ...args) => f.call(signedInAs ?? user, ...args) },
@@ -331,6 +340,49 @@ try {
     );
     await context.close();
   }
+  // A slow search has one retry until its results arrive. If two groups
+  // fail, each has its own retry and the slow notice is gone.
+  {
+    const { context, page } = await app.page(owner, "", 1440, "dark");
+    await page.clock.install();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/history/search", async (route) => {
+      const { kind } = route.request().postDataJSON();
+      if (kind === "agent") return route.fallback();
+      await held;
+      return route.fulfill({
+        status: 503,
+        json: { error: "Temporarily unavailable." },
+      });
+    });
+    const requested = page.waitForRequest("**/api/history/search");
+    await page.goto(new URL("/search#search?q=checkout", page.url()).href);
+    await requested;
+    await page.clock.fastForward(8000);
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    await page
+      .locator(".slow-notice")
+      .getByRole("button", { name: "Try again" })
+      .waitFor();
+    assert.equal(await retry.count(), 1);
+    release();
+    await group(page, "Agents").locator("mark").first().waitFor();
+    await group(page, "Projects").getByRole("alert").waitFor();
+    await group(page, "Runs").getByRole("alert").waitFor();
+    assert.equal(await page.locator(".slow-notice").count(), 0);
+    assert.equal(await retry.count(), 2);
+    await page.unroute("**/api/history/search");
+    await group(page, "Runs")
+      .getByRole("button", { name: "Try again" })
+      .click();
+    for (const title of ["Runs", "Projects"])
+      await group(page, title).locator("mark").first().waitFor();
+    assert.equal(await retry.count(), 0);
+    await context.close();
+  }
   // A second tab changes the shared workspace cookie or signs in as someone
   // else. Returning must replace both the rows and the filter choices.
   for (const change of ["workspace", "account"] as const) {
@@ -414,11 +466,20 @@ try {
     await context.close();
     console.log(`changed ${change} in another tab: passed`);
   }
-  for (const [label, user, workspace, data, other] of [
-    ["personal", owner, "", personal, "company"],
-    ["company-viewer", viewer, company, shared, "personal"],
-  ] as const)
-    for (const width of [1440, 390]) {
+  // Each walkthrough gets its own workspace. Searches count against the
+  // same per-minute budget as saves, even across separate browser contexts.
+  for (const width of [1440, 390]) {
+    const account = await workspaces();
+    for (const [label, user, workspace, data, other] of [
+      ["personal", account.owner, "", account.personal, "company"],
+      [
+        "company-viewer",
+        account.viewer,
+        account.company,
+        account.shared,
+        "personal",
+      ],
+    ] as const) {
       const name = `${label}-${width}`;
       const { context, page } = await app.page(
         user,
@@ -707,7 +768,7 @@ try {
       // The rest of the filters, from their addresses.
       const far = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
       for (const [filter, chip] of [
-        [`assignee=${owner}`, "Workspace owner"],
+        [`assignee=${account.owner}`, "Workspace owner"],
         ["tag=search+only", "search only"],
         ["state=fixed", ""],
         [
@@ -846,8 +907,9 @@ try {
         .getByText("Runs could not be searched. Temporarily unavailable.")
         .waitFor();
       assert.deepEqual((await app.audit(page, `${name}-failed`)).findings, []);
+      assert.equal(await page.locator(".search-failed").count(), 1);
       failing = "";
-      await page
+      await group(page, "Runs")
         .getByRole("button", { name: "Try again", exact: true })
         .click();
       await group(page, "Runs").locator("mark").first().waitFor();
@@ -879,6 +941,7 @@ try {
       await context.close();
       console.log(`${name}: passed`);
     }
+  }
 } finally {
   await app.close();
   await f.close();

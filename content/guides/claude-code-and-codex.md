@@ -77,6 +77,8 @@ Read the newest Lux findings for this project. Repeat each bug yourself, fix the
 Ask Lux to check that the last bug is fixed on the live site.
 ```
 
+You can also [turn the steps in a finding into a Playwright test](/guides/keep-bugs-fixed).
+
 ## Before you start a test
 
 - **Test only apps you own** or have written permission to test.

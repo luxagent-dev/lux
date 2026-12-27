@@ -206,6 +206,27 @@ export const pricing: Heading & {
   ],
 };
 
+const mcpGuide = {
+  label: "Test an MCP server",
+  href: "/guides/test-mcp-server",
+};
+const previewGuide = {
+  label: "Test pull requests",
+  href: "/guides/preview-deployments",
+};
+const codingGuide = {
+  label: "Claude Code and Codex",
+  href: "/guides/claude-code-and-codex",
+};
+
+export const guideLinks: LinkTo[] = [
+  mcpGuide,
+  previewGuide,
+  { label: "Beyond code review", href: "/guides/beyond-code-review" },
+  codingGuide,
+  { label: "Lux and Playwright", href: "/guides/keep-bugs-fixed" },
+];
+
 export const footer = {
   text: "Bugs, broken layouts, and dead ends, found before you merge.",
   columns: [
@@ -227,14 +248,7 @@ export const footer = {
     },
     {
       title: "Guides",
-      links: [
-        { label: "Test an MCP server", href: "/guides/test-mcp-server" },
-        { label: "Test pull requests", href: "/guides/preview-deployments" },
-        {
-          label: "Claude Code and Codex",
-          href: "/guides/claude-code-and-codex",
-        },
-      ],
+      links: [mcpGuide, previewGuide, codingGuide],
     },
     {
       title: "Account",

@@ -68,6 +68,16 @@ test("hosted recurring cases own customer, token and one named-key journey", () 
   );
 });
 
+test("hosted sign-in runs each of the four journeys exactly once", () => {
+  const tasks = caseTasks("hosted", ["test/sign-in-page-browser.ts"]);
+  assert.deepEqual(tasks.map((task) => task.values.journey).sort(), [
+    "desktop",
+    "forms",
+    "phone",
+    "recovery",
+  ]);
+});
+
 // A case's measured duration must replace its old fraction of the monolithic
 // file; both the workflow plan and executable runner use this same weighting.
 test("recorded case timings override file fractions and unknown cases stay balanced", async () => {

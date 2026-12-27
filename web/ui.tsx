@@ -710,8 +710,33 @@ function OpenDialogFrame({
     const contain = (event: globalThis.KeyboardEvent) => {
       if (event.target === dialog) containTabFocus(event);
     };
+    // Only hold focus while a button is busy. At a limit, the browser
+    // needs the disabled button's position for the next Tab.
+    const pending = new MutationObserver(() => {
+      if (!button || button.disabled) return;
+      pending.disconnect();
+      if (document.activeElement === dialog) button.focus();
+    });
+    let button: HTMLButtonElement | undefined;
+    const holdFocus = (event: FocusEvent) => {
+      if (
+        !(event.target instanceof HTMLButtonElement) ||
+        !event.target.disabled ||
+        event.target.getAttribute("aria-busy") !== "true"
+      )
+        return;
+      button = event.target;
+      pending.disconnect();
+      pending.observe(button, { attributeFilter: ["disabled"] });
+      dialog.focus({ preventScroll: true });
+    };
+    dialog.addEventListener("focusout", holdFocus);
     dialog.addEventListener("keydown", contain);
-    return () => dialog.removeEventListener("keydown", contain);
+    return () => {
+      pending.disconnect();
+      dialog.removeEventListener("focusout", holdFocus);
+      dialog.removeEventListener("keydown", contain);
+    };
   }, [frame]);
   return (
     <div
