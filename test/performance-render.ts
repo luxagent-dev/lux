@@ -83,10 +83,16 @@ try {
     const details = JSON.stringify(layout);
     assert(!layout.loadingFixes, details);
     assert.equal(layout.sidebars.length, width > 900 ? 1 : 0, details);
+    assert.equal(layout.mains.length, 1, details);
+    const [main] = layout.mains;
+    assert(main, details);
     if (width <= 900) {
-      assert.equal(layout.mains.length, 1, details);
-      const [main] = layout.mains;
-      assert(main?.x === 0 && main.width >= width - 1, details);
+      assert(main.x === 0 && main.width >= width - 1, details);
+    } else {
+      const [sidebar] = layout.sidebars;
+      assert(sidebar, details);
+      assert.equal(main.x, sidebar.x + sidebar.width, details);
+      assert(main.x + main.width <= layout.viewport, details);
     }
     assert(html.includes("Current account project"));
     assert(!html.includes("Other account private project"));
