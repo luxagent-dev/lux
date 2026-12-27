@@ -35733,11 +35733,19 @@
       "number": 1668,
       "head": "1c3d5f9e1744839d10b3a3f24024c71c76c8b589",
       "devSha": "1c3d5f9e1744839d10b3a3f24024c71c76c8b589",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-27T05:56:40.808Z",
       "requestedAt": "2026-12-27T05:56:26.000Z",
       "separateRelease": false,
-      "checkId": 160988626326
+      "checkId": 160988626326,
+      "base": "d1a6545e7409c154042e81a11e18754908952ec2",
+      "candidate": {
+        "sha": "46ff4d9de49f61304f7d84546ecf8a7c8143016a",
+        "tree": "1149892e100c75a7c5b70aac1336d20e6e3f7130",
+        "base": "d1a6545e7409c154042e81a11e18754908952ec2",
+        "head": "1c3d5f9e1744839d10b3a3f24024c71c76c8b589",
+        "branch": "lux-queue/candidate/1668-1c3d5f9e1744-d1a6545e7409"
+      }
     }
   ],
   "release": null,
