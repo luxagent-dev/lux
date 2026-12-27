@@ -181,6 +181,13 @@ export function FixSettingsDialog({
   );
   const repositoryError = useRead(readOnly ? undefined : readRepositories);
 
+  // All three reads supply the same form. Retry the failed ones together.
+  const failures = [settingsError, installationError, repositoryError].filter(
+    (failure) => failure !== null,
+  );
+  const firstFailure =
+    failures.find((failure) => failure.status !== 403) ?? failures[0];
+
   const update = (change: Partial<RepairSettings>) =>
     setSettings((current) => current && { ...current, ...change });
 
@@ -253,16 +260,18 @@ export function FixSettingsDialog({
             {error}
           </p>
         ) : null}
-        {installationError && (
-          <ReadError {...installationError} />
+        {firstFailure && (
+          <ReadError
+            {...firstFailure}
+            pending={failures.some((failure) => failure.pending)}
+            retry={() => {
+              for (const failure of failures)
+                if (failure.status !== 403) failure.retry();
+            }}
+          />
         )}
-        {repositoryError && (
-          <ReadError {...repositoryError} />
-        )}
-        {settingsError ? (
-          <ReadError {...settingsError} />
-        ) : !settings ? (
-          error ? null : (
+        {!settings ? (
+          settingsError || error ? null : (
             <p role="status">Loading fix settings…</p>
           )
         ) : readOnly ? (

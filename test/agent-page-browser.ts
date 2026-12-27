@@ -169,6 +169,48 @@ try {
         await rows.locator(".verification-settings:enabled").waitFor();
         assert.equal((await label.boundingBox())!.x, left);
         assert.equal(await message.count(), 0);
+        // Both the project settings and the GitHub connection can fail at once.
+        await page.route(
+          "**/api/deployments/github",
+          (route) =>
+            route.fulfill({
+              json: { configured: true, installations: [], rules: [] },
+            }),
+          { times: 1 },
+        );
+        for (const url of [
+          "**/api/projects/*/repairs",
+          "**/api/deployments/github",
+        ]) {
+          await page.route(
+            url,
+            (route) =>
+              route.fulfill({
+                status: 503,
+                json: { error: "Temporarily unavailable." },
+              }),
+            { times: 1 },
+          );
+        }
+        const failed = Promise.all(
+          ["/repairs", "/deployments/github"].map((path) =>
+            page.waitForResponse(
+              (response) =>
+                response.url().endsWith(path) && response.status() === 503,
+            ),
+          ),
+        );
+        await fixes.click();
+        await failed;
+        const dialog = page.getByRole("dialog", { name: "Automatic fixes" });
+        const unavailable = dialog.getByText("Temporarily unavailable.");
+        await unavailable.waitFor();
+        const tryAgain = dialog.getByRole("button", { name: "Try again" });
+        await tryAgain.press("Enter");
+        await unavailable.waitFor({ state: "detached" });
+        await dialog.getByRole("link", { name: "Connect GitHub" }).waitFor();
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
       }
       // Assignment details describe the request scope in words, not codes.
       if (width === 1440 && colorScheme === "light") {
