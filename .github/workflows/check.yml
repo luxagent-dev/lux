@@ -113,9 +113,8 @@ jobs:
           filter: blob:none
       - uses: ./.github/actions/dependencies
       - id: pages
-        run: node scripts/ci-pages.mjs --base "$CI_BASE_SHA" --plan
-        env:
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        # dev can advance between the event and GitHub creating the merge.
+        run: node scripts/ci-pages.mjs --base "$(git rev-parse HEAD^1)" --plan
       - uses: ./.github/actions/browser-tools
         if: steps.pages.outputs.checks != ''
         with:

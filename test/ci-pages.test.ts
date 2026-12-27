@@ -49,10 +49,12 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   assert.equal(jobs.pages.needs, undefined);
   assert.equal(jobs.test.needs, "route");
   const steps = jobs.pages.steps;
+  const plan = steps.find((step: { id: string }) => step.id === "pages").run;
   assert.equal(
-    steps.find((step: { id: string }) => step.id === "pages").run,
-    'node scripts/ci-pages.mjs --base "$CI_BASE_SHA" --plan',
+    jobs.pages.if,
+    "github.event_name == 'pull_request' && github.base_ref == 'dev'",
   );
+  assert.equal(steps[0].with["fetch-depth"], 2);
   const run = steps.find((step: { run?: string }) =>
     step.run?.includes("$CHECKS"),
   );
@@ -62,7 +64,9 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-  git("init", "-q");
+  git("init", "-q", "-b", "dev");
+  git("config", "user.name", "test");
+  git("config", "user.email", "test@example.org");
   for (const dir of ["test", "web", "scripts"]) mkdirSync(join(cwd, dir));
   for (const file of [
     "web/main.tsx",
@@ -80,21 +84,38 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
       scripts: { "ci:review": "exit 1", "ci:traces": "touch traces-ran" },
     }),
   );
-  const commit = () =>
-    git(
-      "-c",
-      "user.name=test",
-      "-c",
-      "user.email=test@example.org",
-      "commit",
-      "-qm",
-      "fixture",
-    );
+  const commit = () => git("commit", "-qm", "fixture");
   git("add", ".");
   commit();
   const base = git("rev-parse", "HEAD");
+  git("switch", "-qc", "docs");
+  writeFileSync(join(cwd, "README.md"), "docs");
+  git("add", "README.md");
+  commit();
+  git("switch", "-q", "dev");
   git("rm", "web/style.css");
   commit();
+  // Only dev removed the CSS. The event base is outside a depth-two checkout.
+  git("merge", "-q", "--no-edit", "docs");
+  const checkout = join(cwd, "checkout");
+  git("clone", "-q", "--no-local", "--depth=2", cwd, checkout);
+  const githubOutput = join(cwd, "github-output");
+  assert.equal(git("-C", checkout, "rev-list", "--count", "HEAD"), "3");
+  execFileSync(
+    "bash",
+    [
+      "-ec",
+      plan.replace(
+        "scripts/ci-pages.mjs",
+        JSON.stringify(resolve("scripts/ci-pages.mjs")),
+      ),
+    ],
+    {
+      cwd: checkout,
+      env: { ...process.env, CI_BASE_SHA: base, GITHUB_OUTPUT: githubOutput },
+    },
+  );
+  assert.equal(readFileSync(githubOutput, "utf8"), "checks=\n");
   const command = ciCommands(process.cwd(), base).at(-1);
   assert.deepEqual(command, ["node", ["scripts/ci-pages.mjs", "--base", base]]);
   const args = [resolve("scripts/ci-pages.mjs"), "--base", base];
