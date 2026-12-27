@@ -3926,20 +3926,6 @@ ol.reproduction-steps li {
   min-width: 0;
   max-width: 50%;
 }
-@media (pointer: coarse) {
-  .review-workspace .review-source-trigger,
-  .review-workspace .review-header button[aria-label="Toggle review queue"],
-  .review-workspace .review-header button[aria-label="More review actions"],
-  .review-workspace .review-navigation button,
-  .review-workspace .primary-actions button,
-  .review-more-menu [role="menuitem"] {
-    min-width: 44px;
-    min-height: 44px;
-  }
-  .review-workspace .primary-actions {
-    flex-wrap: wrap;
-  }
-}
 .review-source-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4118,6 +4104,28 @@ ol.reproduction-steps li {
   min-height: 36px;
   font-size: var(--text-base);
   gap: var(--space-2);
+}
+@media (pointer: coarse) {
+  .review-workspace .review-source-trigger,
+  .review-workspace .review-header button[aria-label="Toggle review queue"],
+  .review-workspace .review-header button[aria-label="More review actions"],
+  .review-workspace .review-navigation button,
+  .review-workspace .primary-actions button,
+  .review-workspace .comparison-heading button[aria-label="Description"],
+  .review-workspace .comparison-view [role="tab"],
+  .review-more-menu [role="menuitem"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .review-workspace .comparison-view [role="tablist"] {
+    height: 44px;
+  }
+  .review-workspace .comparison-view [role="tab"] {
+    margin-block: 0;
+  }
+  .review-workspace .primary-actions {
+    flex-wrap: wrap;
+  }
 }
 .review-workspace button svg,
 .review-playback-menu svg {

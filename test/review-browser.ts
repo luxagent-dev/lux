@@ -559,6 +559,7 @@ try {
     for (const label of [
       "Toggle review queue",
       "More review actions",
+      "Description",
       "Previous review",
       "Next review",
       "Request changes",
@@ -569,6 +570,23 @@ try {
       const box = await control.boundingBox();
       assert(box && box.width >= 44 && box.height >= 44, label);
     }
+    for (const name of ["Before", "After", "Both", "Wipe"]) {
+      const box = await tablet
+        .getByRole("tab", { name, exact: true })
+        .boundingBox();
+      assert(box && box.width >= 44 && box.height >= 44, name);
+    }
+    await tablet.getByRole("button", { name: "More review actions" }).click();
+    const details = tablet.getByRole("menuitem", {
+      name: "Pull request details",
+    });
+    await details.waitFor();
+    assert(
+      (await details.evaluate((row) => (row as HTMLElement).offsetHeight)) >=
+        44,
+    );
+    await tablet.keyboard.press("Escape");
+    await details.waitFor({ state: "hidden" });
     const lastEntry = tablet.locator(".review-queue-entry").last();
     await lastEntry.evaluate((element) =>
       element.scrollIntoView({ block: "end" }),
@@ -594,6 +612,24 @@ try {
     small.on("pageerror", (error) => errors.push(error.message));
     await small.goto(`${app.origin}/reviews/${headingRepository}/pull/1`);
     await small.locator('[data-recording-ready="true"]').waitFor();
+    await small.getByRole("button", { name: "Toggle review queue" }).click();
+    const phoneLast = small
+      .locator("#review-queue-dialog .review-queue-entry")
+      .last();
+    await phoneLast.evaluate((row) => row.scrollIntoView({ block: "end" }));
+    assert(
+      await phoneLast.evaluate((row) => {
+        const box = row.getBoundingClientRect();
+        return (
+          box.bottom <= innerHeight &&
+          row.contains(
+            document.elementFromPoint(box.x + box.width / 2, box.bottom - 2),
+          )
+        );
+      }),
+    );
+    await small.keyboard.press("Escape");
+    await phoneLast.waitFor({ state: "hidden" });
     for (const [name, open] of [
       [
         "Close description",
