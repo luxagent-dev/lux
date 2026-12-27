@@ -211,11 +211,14 @@ try {
     const step = page.locator("#replay li button").first();
     await step.press("Enter");
     await step.and(page.locator('[aria-current="step"]')).waitFor();
-    await step.evaluate(async (button) =>
-      Promise.all(
-        button.getAnimations().map((animation) => animation.finished),
-      ),
+    // Moving focus can cancel the outline transition and start another.
+    // Wait for the current colors to settle before measuring contrast.
+    await page.waitForFunction(
+      (button) => button.getAnimations().length === 0,
+      await step.elementHandle(),
+      { timeout: 5000 },
     );
+    assert.equal(await step.getAttribute("aria-current"), "step");
     // The lighting behind the replay prevents an automatic contrast reading.
     await reviewUnmeasuredContrast(page, [
       {
