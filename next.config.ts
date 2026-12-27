@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { contentPages } from "./app/content-pages.ts";
+import { markdownPages } from "./app/content-pages.ts";
 const config: NextConfig = {
   agentRules: false,
   experimental: { agentUpgrade: false, inlineCss: true },
@@ -48,8 +48,8 @@ const config: NextConfig = {
     return [
       // Crawlers and feed readers ask for this address without reading the page.
       { source: "/favicon.ico", destination: "/brand/lux-icon.png" },
-      // Agents can read each evidence page and guide as Markdown.
-      ...Object.keys(contentPages).map((path) => ({
+      // Agents can read the public pages as Markdown.
+      ...markdownPages.map((path) => ({
         source: `/${path}.md`,
         destination: `/markdown/${path}`,
       })),

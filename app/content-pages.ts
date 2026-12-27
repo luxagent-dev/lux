@@ -11,3 +11,13 @@ export const contentPages = {
   "guides/keep-bugs-fixed": "Lux and Playwright",
 } as const;
 export type ContentPath = keyof typeof contentPages;
+
+export const markdownPages = [
+  ...Object.keys(contentPages),
+  "home",
+  "privacy",
+  "terms",
+  "support",
+];
+
+export const includeHomePricing = false;
