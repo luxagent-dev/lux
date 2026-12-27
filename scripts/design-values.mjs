@@ -267,10 +267,15 @@ function* classes(source) {
   );
   // Bare "shadow" is also an ordinary word. Look for it in class strings.
   for (const literal of source.matchAll(/["'`]([^"'\n`]*)["'`]/g)) {
+    const before = source.slice(
+      Math.max(0, literal.index - 256),
+      literal.index,
+    );
     if (
-      !/(?:className\s*=\s*\{?\s*|(?<!\btitle):\s*)$/.test(
-        source.slice(Math.max(0, literal.index - 32), literal.index),
+      !/(?:className\s*=\s*\{?|(?<!\btitle):|\b(?:const|let|var)\s+\w+\s*=)\s*$/.test(
+        before,
       ) &&
+      !/\bclsx\s*\([^;)]*$/.test(before) &&
       literal[1] !== "shadow"
     )
       continue;
