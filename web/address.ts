@@ -29,6 +29,7 @@ function routeKey(path: string = location.pathname + location.search) {
   if (!path.includes("?")) return path;
   const url = new URL(path, location.origin);
   url.searchParams.delete("mode");
+  url.searchParams.delete("findingInvite");
   return url.pathname + url.search;
 }
 export function installPage(page: OpenPage & { requested: string }) {
@@ -40,10 +41,12 @@ export function installPage(page: OpenPage & { requested: string }) {
       queues.set(routeKey(page.path), page.queue ?? page.owner);
     if (!location.hash && here !== page.path) replaceAddress(page.path);
   }
-  return () => {
-    routes.clear();
-    queues.clear();
-  };
+  return clearPagePaths;
+}
+
+export function clearPagePaths() {
+  routes.clear();
+  queues.clear();
 }
 export function dashboardAddress() {
   const address = location.hash || routes.get(routeKey()) || "";

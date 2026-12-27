@@ -95,6 +95,19 @@ try {
       );
   }
 
+  const rule = randomUUID();
+  await pool.query(
+    "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,1,'fixture',1,'unused')",
+    [company],
+  );
+  await pool.query(
+    "INSERT INTO lux_deployment_rules(id,owner,installation_id,repository_id,repository_name,agent_id) SELECT $1,owner,1,1,'shop/site',id FROM lux_records WHERE owner=$2 AND kind='agent'",
+    [rule, company],
+  );
+  await pool.query(
+    "INSERT INTO lux_preview_checks(id,owner,rule_id,repository,deployment_id,sha,preview_origin) VALUES(gen_random_uuid(),$1,$2,'shop/site',1,'a','https://shop.example')",
+    [company, rule],
+  );
   const clerk = clerkBuildFixture();
   const member = "user_token_email_" + randomUUID();
   await pool.query(
@@ -373,6 +386,37 @@ try {
         assert.equal((await title.innerText()).trim(), "Search");
       } finally {
         await rename("The order is lost");
+      }
+
+      const personal = (
+        await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+          "clerk:" + member,
+        ])
+      ).rows[0].slug;
+      const switcher = page.locator(
+        width === 390
+          ? ".mobile-topbar .workspace-switcher"
+          : ".lux-sidebar .workspace-switcher",
+      );
+      for (const [from, to] of [
+        ["runs", "runs"],
+        ["run/1/logs", "runs"],
+        ["check/1", "checks"],
+        ["reviews", "reviews"],
+        ["review/shop/site/1", "reviews"],
+      ] as const) {
+        const source = origin + "/northwind/" + from;
+        await page.goto(source);
+        await switcher.getByText("Northwind", { exact: true }).waitFor();
+        assert.equal(page.url(), source);
+        await switcher.click();
+        await page
+          .getByRole("menuitem", { name: "Switch workspace", exact: true })
+          .click();
+        await page.getByRole("menuitemradio", { name: /^Personal/ }).click();
+        await page.waitForURL(origin + "/" + personal + "/" + to);
+        await switcher.getByText("Personal", { exact: true }).waitFor();
+        assert.equal(page.url(), origin + "/" + personal + "/" + to);
       }
     } finally {
       await context.close();

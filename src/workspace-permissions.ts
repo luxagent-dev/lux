@@ -4,7 +4,7 @@ import { requiredScope } from "./customer-access.ts";
 // signed-in person, whichever workspace they have open. Everything else acts
 // in the open workspace and is checked against the person's role there.
 export function actsForPerson(path: string) {
-  return /^\/api(?:\/v1)?\/(?:workspaces$|workspace\/invitations\/(?:accept|preview)$)/.test(
+  return /^\/api(?:\/v1)?\/(?:workspaces$|findings\/team\/invites\/accept$|workspace\/invitations\/(?:accept|preview)$)/.test(
     path,
   );
 }

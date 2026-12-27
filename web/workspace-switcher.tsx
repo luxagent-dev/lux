@@ -163,7 +163,9 @@ export function WorkspaceMenu({
                 onValueChange={(owner) => {
                   const next = list.workspaces.find((w) => w.owner === owner);
                   if (next && next.owner !== list.current)
-                    selectWorkspace(next.owner, next.personal);
+                    selectWorkspace(next.owner, next.personal, {
+                      slug: next.slug,
+                    });
                 }}
               >
                 {list.workspaces.map((workspace) => (
