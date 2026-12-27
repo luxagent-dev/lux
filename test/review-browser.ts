@@ -535,6 +535,18 @@ try {
       const box = await control.boundingBox();
       assert(box && box.width >= 44 && box.height >= 44, label);
     }
+    const lastEntry = tablet.locator(".review-queue-entry").last();
+    await lastEntry.evaluate((element) =>
+      element.scrollIntoView({ block: "end" }),
+    );
+    const bottomMenu = tablet.getByRole("navigation", {
+      name: "Mobile navigation",
+    });
+    const entryBox = await lastEntry.boundingBox();
+    const menuBox = await bottomMenu.boundingBox();
+    assert(
+      entryBox && menuBox && entryBox.y + entryBox.height <= menuBox.y + 1,
+    );
     const close = await closeArea(tablet, "Close queue");
     assert(close.width >= 44 && close.height >= 44);
     await tablet.close();

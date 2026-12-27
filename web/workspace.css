@@ -9203,6 +9203,11 @@ body:has(.agent-list-resizer[data-dragging]) {
   .lux-workspace:has(.mobile-topbar) .app-main {
     padding-top: var(--mobile-topbar-height);
   }
+  .review-page .page-shell {
+    padding-bottom: calc(
+      var(--mobile-menu-height) + var(--space-4) + env(safe-area-inset-bottom)
+    );
+  }
   .search-page .finding-list-row {
     scroll-margin-bottom: calc(
       var(--mobile-menu-height) + env(safe-area-inset-bottom)
