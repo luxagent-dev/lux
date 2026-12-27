@@ -223,32 +223,51 @@ try {
         name: "Save view",
         exact: true,
       });
-      await dialog
-        .getByLabel("View name", { exact: true })
-        .fill(`High priority ${width} ${colorScheme}`);
+      const nameField = dialog.getByLabel("View name", { exact: true });
+      await nameField.fill(`High priority ${width} ${colorScheme}`);
+      let failures = 0;
       await page.route("**/api/findings/views/*", async (route) => {
         if (route.request().method() === "PUT") {
           await route.fulfill({
             status: 503,
             contentType: "application/json",
-            body: JSON.stringify({ error: "Temporarily unavailable." }),
+            body: JSON.stringify({
+              error: failures
+                ? "Still unavailable."
+                : "Temporarily unavailable.",
+            }),
           });
-          await page.unroute("**/api/findings/views/*");
+          if (++failures === 2) await page.unroute("**/api/findings/views/*");
         } else await route.continue();
       });
       await audit("save");
-      await dialog
-        .getByRole("button", { name: "Save view", exact: true })
-        .click();
+      const saveButton = dialog.getByRole("button", {
+        name: "Save view",
+        exact: true,
+      });
+      await saveButton.focus();
+      await page.keyboard.press("Enter");
       await dialog.getByRole("alert").waitFor();
+      assert(
+        await saveButton.evaluate(
+          (button) => button === document.activeElement,
+        ),
+      );
       await audit("save-error");
       assert.equal(
         await dialog.getByLabel("View name", { exact: true }).inputValue(),
         `High priority ${width} ${colorScheme}`,
       );
+      await nameField.focus();
+      await page.keyboard.press("Enter");
       await dialog
-        .getByRole("button", { name: "Save view", exact: true })
-        .click();
+        .getByRole("alert")
+        .filter({ hasText: "Still unavailable." })
+        .waitFor();
+      assert(
+        await nameField.evaluate((field) => field === document.activeElement),
+      );
+      await page.keyboard.press("Enter");
       await dialog.waitFor({ state: "hidden" });
       await pickInFindingsMenu(page, "Saved views");
       await page

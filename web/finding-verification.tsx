@@ -1,5 +1,6 @@
+import { ReadError, useRead } from "./read-error.tsx";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "./arc/field.tsx";
@@ -182,25 +183,17 @@ export function VerificationSettings({
   const [editing, setEditing] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  useEffect(() => {
-    let current = true;
-    setValue(undefined);
-    void request<Settings>(`/api/projects/${projectId}/verification`)
-      .then((status) => {
-        if (current) setValue(status);
-      })
-      .catch((cause) => {
-        if (current)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Could not load verification settings.",
-          );
-      });
-    return () => {
-      current = false;
-    };
-  }, [projectId, request]);
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      setValue(undefined);
+      const status = await request<Settings>(
+        `/api/projects/${projectId}/verification`,
+      );
+      if (!signal.aborted) setValue(status);
+    },
+    [projectId, request],
+  );
+  const readError = useRead(load, "Could not load verification settings.");
   return (
     <>
       <SettingsRow
@@ -214,9 +207,7 @@ export function VerificationSettings({
             ) : (
               "On demand"
             )
-          ) : error && !editing ? (
-            <span role="alert">{error}</span>
-          ) : (
+          ) : readError ? null : (
             <span role="status">Loading…</span>
           )
         }
@@ -231,6 +222,11 @@ export function VerificationSettings({
               }
         }
       />
+      {readError && (
+        <div className="settings-row-error">
+          <ReadError {...readError} />
+        </div>
+      )}
       {value ? (
         <Dialog.Root
           open={editing}

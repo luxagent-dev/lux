@@ -1,5 +1,12 @@
+import { ReadError, readFailure, useRead } from "./read-error.tsx";
+import {
+  useEffect,
+  useCallback,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { workspaceApi } from "./workspace-api.ts";
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Popover } from "@cloudflare/kumo/components/popover";
@@ -61,29 +68,6 @@ type Connection = {
   configured: boolean;
   installations: { installation_id: number; account_login: string }[];
 };
-type ConnectionState = { attempt: number } & (
-  | { phase: "loading" }
-  | { phase: "ready"; value: Connection }
-  | { phase: "failed"; error: string }
-);
-type ConnectionEvent =
-  | { type: "retry" }
-  | { type: "loaded"; attempt: number; value: Connection }
-  | { type: "failed"; attempt: number; error: string };
-function connectionTransition(
-  state: ConnectionState,
-  event: ConnectionEvent,
-): ConnectionState {
-  if (event.type === "retry")
-    return state.phase === "failed"
-      ? { phase: "loading", attempt: state.attempt + 1 }
-      : state;
-  if (state.phase !== "loading" || state.attempt !== event.attempt)
-    return state;
-  return event.type === "loaded"
-    ? { phase: "ready", attempt: state.attempt, value: event.value }
-    : { phase: "failed", attempt: state.attempt, error: event.error };
-}
 type Repository = { id: number; full_name: string };
 export function Reviews({
   canDecide,
@@ -94,16 +78,9 @@ export function Reviews({
   location: ReviewLocation;
   canDecide: boolean;
 }) {
-  const [connectionState, connectionEvent] = useReducer(connectionTransition, {
-    phase: "loading",
-    attempt: 0,
-  });
-  const connection =
-    connectionState.phase === "ready" ? connectionState.value : undefined;
-  const connectionAttempt = connectionState.attempt;
+  const [connection, setConnection] = useState<Connection>();
   const [chosenInstallation, setInstallation] = useState(0);
-  const [repositories, setRepositories] = useState<Repository[]>([]);
-  const [repositoryAttempt, setRepositoryAttempt] = useState(0);
+  const [repositories, setRepositories] = useState<Repository[]>();
   const [chosenRepository, setRepository] = useState("");
   const repository = location.repository || chosenRepository;
   const owner = location.repository?.split("/")[0];
@@ -123,66 +100,47 @@ export function Reviews({
   const [page, setPage] = useState(1),
     [more, setMore] = useState(false),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
-  useEffect(() => {
-    let current = true;
-    void request<Connection>("/api/reviews")
-      .then((value) => {
-        if (current) {
-          connectionEvent({
-            type: "loaded",
-            attempt: connectionAttempt,
-            value,
-          });
-          setInstallation(value.installations[0]?.installation_id || 0);
-        }
-      })
-      .catch((e) => {
-        if (current)
-          connectionEvent({
-            type: "failed",
-            attempt: connectionAttempt,
-            error: e.message,
-          });
-      });
-    return () => {
-      current = false;
-    };
-  }, [request, connectionAttempt]);
-  useEffect(() => {
-    let current = true;
-    setRepositories([]);
-    setRepository("");
-    setPage(1);
-    setMore(false);
-    if (!installation) return;
-    setBusy(true);
-    setError("");
-    void request<{ repositories: Repository[]; hasMore: boolean }>(
-      "/api/reviews/repositories",
-      "POST",
-      { installationId: installation, page: 1 },
-    )
-      .then((value) => {
-        if (current) {
-          setRepositories(value.repositories);
-          setRepository(value.repositories[0]?.full_name || "");
-          setMore(value.hasMore);
-        }
-      })
-      .catch((e) => {
-        if (current) setError(e.message);
-      })
-      .finally(() => {
-        if (current) setBusy(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [installation, request, repositoryAttempt]);
+    [error, setError] = useState<ReturnType<typeof readFailure>>();
+  const readConnection = useCallback(
+    async (signal: AbortSignal) => {
+      const value = await request<Connection>("/api/reviews");
+      if (signal.aborted) return;
+      setConnection(value);
+      setInstallation(value.installations[0]?.installation_id || 0);
+    },
+    [request],
+  );
+  const connectionError = useRead(readConnection);
+  const readRepositories = useCallback(
+    async (signal: AbortSignal) => {
+      setRepositories(undefined);
+      setRepository("");
+      setPage(1);
+      setMore(false);
+      setError(undefined);
+      setBusy(!!installation);
+      if (!installation) return;
+      try {
+        const value = await request<{
+          repositories: Repository[];
+          hasMore: boolean;
+        }>("/api/reviews/repositories", "POST", {
+          installationId: installation,
+          page: 1,
+        });
+        if (signal.aborted) return;
+        setRepositories(value.repositories);
+        setRepository(value.repositories[0]?.full_name || "");
+        setMore(value.hasMore);
+      } finally {
+        if (!signal.aborted) setBusy(false);
+      }
+    },
+    [installation, request],
+  );
+  const repositoryError = useRead(readRepositories);
   async function nextRepositories() {
     setBusy(true);
-    setError("");
     try {
       const value = await request<{
         repositories: Repository[];
@@ -191,22 +149,24 @@ export function Reviews({
         installationId: installation,
         page: page + 1,
       });
-      setRepositories((old) => [...old, ...value.repositories]);
+      setError(undefined);
+      setRepositories((old) => [...(old ?? []), ...value.repositories]);
       setPage(page + 1);
       setMore(value.hasMore);
     } catch (e) {
-      setError((e as Error).message);
+      setError(readFailure(e));
     } finally {
       setBusy(false);
     }
   }
   const shortName = repository.split("/").pop() || "Choose repository";
   const repositoryLabel =
-    repositories.filter((item) => item.full_name.split("/").pop() === shortName)
-      .length > 1
+    (repositories?.filter(
+      (item) => item.full_name.split("/").pop() === shortName,
+    ).length ?? 0) > 1
       ? repository
       : shortName;
-  const filtered = repositories.filter((item) =>
+  const filtered = (repositories ?? []).filter((item) =>
     item.full_name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const accounts = [
@@ -216,7 +176,7 @@ export function Reviews({
     <section className="review-workspace" aria-label="Pull request reviews">
       <header className="review-source">
         <ReviewHeading current="fixes" />
-        {connectionState.phase === "loading" && (
+        {!connection && !connectionError && (
           <p role="status">Loading GitHub connections…</p>
         )}
         {connection?.installations.length ? (
@@ -322,16 +282,16 @@ export function Reviews({
                         ))}
                     </section>
                   ))}
-                  {!filtered.length && (
+                  {!filtered.length && (busy || repositories) && (
                     <p role="status">
                       {busy
                         ? "Loading repositories…"
-                        : repositories.length
+                        : repositories?.length
                           ? "No repositories match your search."
                           : "No repositories selected."}
                     </p>
                   )}
-                  {more && (
+                  {more && error?.status !== 403 && (
                     <Button
                       variant="secondary"
                       disabled={busy}
@@ -378,37 +338,19 @@ export function Reviews({
           </div>
         ) : null}
       </header>
-      {connectionState.phase === "failed" && (
-        <div className="review-connection-error">
-          <p role="alert" className="form-error">
-            {connectionState.error}
-          </p>
-          <Button
-            variant="secondary"
-            onClick={() => connectionEvent({ type: "retry" })}
-          >
-            Try again
-          </Button>
-        </div>
-      )}
-      {(error || routeError) && (
-        <div className="review-connection-error">
-          <p role="alert" className="form-error">
-            {error || routeError}
-          </p>
-          {error && (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                if (repositories.length) void nextRepositories();
-                else setRepositoryAttempt((value) => value + 1);
-              }}
-            >
-              Try again
-            </Button>
-          )}
-        </div>
-      )}
+      {connectionError && <ReadError {...connectionError} />}
+      {repositoryError && <ReadError {...repositoryError} />}
+      {error ? (
+        <ReadError
+          {...error}
+          pending={busy}
+          retry={() => void nextRepositories()}
+        />
+      ) : routeError ? (
+        <p role="alert" className="form-error">
+          {routeError}
+        </p>
+      ) : null}
       {repository && installation > 0 && (
         <ReviewSession
           canDecide={canDecide}

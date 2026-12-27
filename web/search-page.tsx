@@ -2,6 +2,7 @@ import { isSearchPath } from "../src/page-address.ts";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -127,12 +128,24 @@ export function SearchPage({
   const asked = useMemo(() => readSearch(href), [href]);
   const { query, type, filters } = asked;
   const filtered = Object.keys(filters).length > 0;
-  const { names, failed: unnamed, load } = useFilterNames(request, filters);
+  const {
+    names,
+    failure: filterError,
+    pending: loadingFilters,
+    load,
+  } = useFilterNames(request, filters);
   const delay = useTypingDelay(query, 200);
   const settled = results?.href === href;
   const slow = useSlow(!!query && !settled);
 
-  useEffect(() => field.current?.focus({ preventScroll: true }), []);
+  useLayoutEffect(() => {
+    // Keys can arrive between the first render and the field taking focus.
+    const current = readSearch(window.location.hash);
+    setSearch((initial) =>
+      initial.query === current.query ? initial : current,
+    );
+    field.current?.focus({ preventScroll: true });
+  }, []);
   useEffect(() => {
     const read = () => {
       if (!onSearchPage()) return;
@@ -444,7 +457,8 @@ export function SearchPage({
             search={search}
             change={change}
             names={names}
-            failed={unnamed}
+            failure={filterError}
+            pending={loadingFilters}
             load={load}
             trigger={filterTrigger}
           />

@@ -226,7 +226,9 @@ export function FindingViews({
                     variant="primary"
                     type="submit"
                     form="finding-view-form"
-                    disabled={busy || !panel.name.trim()}
+                    loading={busy}
+                    spinner={null}
+                    disabled={!panel.name.trim()}
                   >
                     {busy
                       ? "Saving…"
@@ -335,7 +337,7 @@ export function FindingViews({
                   maxLength={80}
                   required
                   autoFocus
-                  disabled={busy}
+                  busy={busy}
                 />
                 {panel.error ? (
                   <p role="alert" className="form-error">
