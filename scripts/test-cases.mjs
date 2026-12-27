@@ -6,6 +6,22 @@ import { pathToFileURL } from "node:url";
 
 export const signInJourneys = ["forms", "desktop", "phone", "recovery"];
 
+export const addressJourneys = [
+  "links",
+  "personal-desktop",
+  "personal-phone",
+  "company-desktop",
+  "company-phone",
+];
+
+export const filterJourneys = [
+  "desktop",
+  "phone",
+  "older",
+  "desktop-views",
+  "older-views",
+];
+
 const dimensions = {
   "test/design-explorer-browser.ts": [390, 1440],
   "test/review-description-browser.ts": [390, 1440],
@@ -39,6 +55,10 @@ export function caseTasks(kind, files) {
       cases = ["customer", "token", "named"].map((journey) => ({ journey }));
     if (kind === "hosted" && file === "test/sign-in-page-browser.ts")
       cases = signInJourneys.map((journey) => ({ journey }));
+    if (kind === "hosted" && file === "test/next-address-browser.ts")
+      cases = addressJourneys.map((journey) => ({ journey }));
+    if (kind === "hosted" && file === "test/finding-list-filters-browser.ts")
+      cases = filterJourneys.map((journey) => ({ journey }));
     return cases.map((values) => ({
       file,
       values,

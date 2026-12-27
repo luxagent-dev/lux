@@ -3,6 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  addressJourneys,
+  filterJourneys,
   caseTasks,
   caseValues,
   verifyCaseCoverage,
@@ -94,4 +96,34 @@ test("recorded case timings override file fractions and unknown cases stay balan
   assert.equal(durations[first.id], 2000);
   assert.equal(durations[tasks[1]!.id], 1000);
   assert(durations["test/new-browser.ts"] >= 1000);
+});
+
+test("next-address runs each journey once and rejects unknown names", () => {
+  const tasks = caseTasks("hosted", ["test/next-address-browser.ts"]);
+  assert.deepEqual(tasks.map((task) => task.values.journey).sort(), [
+    "company-desktop",
+    "company-phone",
+    "links",
+    "personal-desktop",
+    "personal-phone",
+  ]);
+  assert.throws(
+    () => caseValues("journey", addressJourneys, { journey: "missing" }),
+    /Unknown journey case/,
+  );
+});
+
+test("finding-list-filters runs each journey once and rejects unknown names", () => {
+  const tasks = caseTasks("hosted", ["test/finding-list-filters-browser.ts"]);
+  assert.deepEqual(tasks.map((task) => task.values.journey).sort(), [
+    "desktop",
+    "desktop-views",
+    "older",
+    "older-views",
+    "phone",
+  ]);
+  assert.throws(
+    () => caseValues("journey", filterJourneys, { journey: "missing" }),
+    /Unknown journey case/,
+  );
 });

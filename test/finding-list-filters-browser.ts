@@ -5,6 +5,7 @@
 // them someone believes they see every finding while some are hidden, so each
 // step compares the rows with what the chips on screen say.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
+import { caseValues, filterJourneys } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium, type Page } from "playwright";
@@ -31,9 +32,9 @@ const database = process.env.LUX_TEST_DATABASE_URL
   : await performanceDatabase();
 if (database) process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
-let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
-try {
-  app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
+type App = Awaited<ReturnType<typeof createHostedHTTPFixture>>;
+
+async function runJourney(app: App, journey: string) {
   const { origin, pool } = app;
   const { headers, token } = app;
   const user = `user_token_email_${randomUUID()}`;
@@ -117,7 +118,15 @@ try {
           project: name,
           severity: index % 2 ? "low" : "high",
           done: what === "cart was slow",
-          unread: index < 2,
+          // The desktop notification was already opened on later visits.
+          unread:
+            index < 2 &&
+            !(
+              workspace === owner &&
+              !queue.findings.length &&
+              journey !== "desktop" &&
+              journey !== "desktop-views"
+            ),
         };
         queue.findings.push(finding);
         await put("finding", {
@@ -283,305 +292,317 @@ try {
     };
     const found = ["All findings", "“cart”"];
 
-    if (entries) {
-      const { slug } = (
-        await pool.query("SELECT lux_workspace_slug($1) AS slug", [
-          workspace || owner,
-        ])
-      ).rows[0];
-      const filtered = `${origin}/${slug}/findings?severity=high&snooze=all`;
-      const expired = "q".repeat(43);
-      const refused = first.waitForResponse(
-        "**/api/findings/team/invites/accept",
-      );
-      await first.goto(filtered + "&findingInvite=" + expired);
-      const response = await refused;
-      assert.equal(response.request().postDataJSON().token, expired);
-      assert.equal(response.status(), 404);
-      await first.waitForURL(filtered);
-      await shows("keep filters after an expired invitation", [
-        "High",
-        "All findings",
-      ]);
-    }
+    if (!journey.endsWith("-views")) {
+      if (entries) {
+        const { slug } = (
+          await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+            workspace || owner,
+          ])
+        ).rows[0];
+        const filtered = `${origin}/${slug}/findings?severity=high&snooze=all`;
+        const expired = "q".repeat(43);
+        const refused = first.waitForResponse(
+          "**/api/findings/team/invites/accept",
+        );
+        await first.goto(filtered + "&findingInvite=" + expired);
+        const response = await refused;
+        assert.equal(response.request().postDataJSON().token, expired);
+        assert.equal(response.status(), 404);
+        await first.waitForURL(filtered);
+        await shows("keep filters after an expired invitation", [
+          "High",
+          "All findings",
+        ]);
+      }
 
-    // From list to list, and back through all of them.
-    await fresh();
-    await shows("open the app", []);
-    await openProject(shop);
-    await shows("open a project", [shop]);
-    await openProject(blog);
-    await shows("open another project", [blog]);
-    await search();
-    await shows("open a search", found);
-    await first.goBack();
-    await shows("Back to the second project", [blog]);
-    await first.reload();
-    await shows("reload there", [blog]);
-    await first.goBack();
-    await shows("Back to the first project", [shop]);
-    await first.goBack();
-    await shows("Back to the start", []);
-    await first.reload();
-    await shows("reload the start", []);
-    await first.goForward();
-    await shows("Forward to the first project", [shop]);
-    await first.goForward();
-    await shows("Forward to the second project", [blog]);
-    await first.goForward();
-    await shows("Forward to the search", found);
-
-    // Other pages in between.
-    await go("runs");
-    await list.waitFor({ state: "detached" });
-    await first.goBack();
-    await shows("Back from Runs", found);
-    await first
-      .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
-      .getByRole("link", { name: "Reviews" })
-      .click();
-    await list.waitFor({ state: "detached" });
-    await first.goBack();
-    await shows("Back from Reviews", found);
-
-    // By hand, without a finding open.
-    await fresh();
-    await shows("open the app again", []);
-    await change(first);
-    await shows("add a filter", [hand.chip]);
-    await first.reload();
-    await shows("reload with it", [hand.chip]);
-    await openProject(shop);
-    await shows("a project replaces it", [shop]);
-    await first.goBack();
-    await shows("Back to the filter", [hand.chip]);
-    await first.getByRole("button", { name: hand.off, exact: true }).click();
-    await shows("remove the filter", []);
-    await first.goForward();
-    await shows("Forward to the project", [shop]);
-    await change(first);
-    await shows("add one to the project", [shop, hand.chip]);
-    await first.goBack();
-    await shows("Back does not show it", []);
-    await first.goForward();
-    await shows("Forward shows it", [shop, hand.chip]);
-
-    // With a finding open, and back from it in each way.
-    const open = async (title: string) => {
-      await first.getByRole("link", { name: title, exact: true }).click();
-      await first.locator("[data-finding-title]").waitFor();
-    };
-    await fresh();
-    await openProject(shop);
-    await shows("a project, to open a finding", [shop]);
-    await open(`${shop} page is blank`);
-    if (width === 1440) await shows("a finding beside it", [shop]);
-    await first.keyboard.press("Escape");
-    await shows("Escape from the finding", [shop]);
-    await open(`${shop} page is blank`);
-    await first.reload();
-    await first.locator("[data-finding-title]").waitFor();
-    if (width === 1440) await shows("reload beside the finding", [shop]);
-    await first.goBack();
-    await shows("Back from the finding", [shop]);
-    if (width === 1440) {
-      await open(`${shop} page is blank`);
-      await first
-        .getByRole("button", { name: `Remove project filter: ${shop}` })
-        .click();
-      await shows("remove the filter beside a finding", []);
+      // From list to list, and back through all of them.
+      await fresh();
+      await shows("open the app", []);
+      await openProject(shop);
+      await shows("open a project", [shop]);
+      await openProject(blog);
+      await shows("open another project", [blog]);
+      await search();
+      await shows("open a search", found);
       await first.goBack();
-      await shows("Back keeps it removed", []);
+      await shows("Back to the second project", [blog]);
       await first.reload();
-      await shows("reload keeps it removed", []);
-      await open(`${blog} page is blank`);
-      await change(first);
-      await shows("add a filter beside a finding", [hand.chip]);
+      await shows("reload there", [blog]);
+      await first.goBack();
+      await shows("Back to the first project", [shop]);
+      await first.goBack();
+      await shows("Back to the start", []);
+      await first.reload();
+      await shows("reload the start", []);
+      await first.goForward();
+      await shows("Forward to the first project", [shop]);
+      await first.goForward();
+      await shows("Forward to the second project", [blog]);
+      await first.goForward();
+      await shows("Forward to the search", found);
+
+      // Other pages in between.
       await go("runs");
       await list.waitFor({ state: "detached" });
       await first.goBack();
-      await first.locator("[data-finding-title]").waitFor();
+      await shows("Back from Runs", found);
+      await first
+        .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
+        .getByRole("link", { name: "Reviews" })
+        .click();
+      await list.waitFor({ state: "detached" });
       await first.goBack();
-      await shows("Back past Runs and the finding keeps it", [hand.chip]);
-      await first.reload();
-      await shows("reload after both Back steps keeps it", [hand.chip]);
-    }
+      await shows("Back from Reviews", found);
 
-    // The address of a list left behind still names the project whose filter
-    // was removed beside a finding. Only the browser's entry tells them apart.
-    if (width === 1440 && entries) {
+      // By hand, without a finding open.
+      await fresh();
+      await shows("open the app again", []);
+      await change(first);
+      await shows("add a filter", [hand.chip]);
+      await first.reload();
+      await shows("reload with it", [hand.chip]);
+      await openProject(shop);
+      await shows("a project replaces it", [shop]);
+      await first.goBack();
+      await shows("Back to the filter", [hand.chip]);
+      await first.getByRole("button", { name: hand.off, exact: true }).click();
+      await shows("remove the filter", []);
+      await first.goForward();
+      await shows("Forward to the project", [shop]);
+      await change(first);
+      await shows("add one to the project", [shop, hand.chip]);
+      await first.goBack();
+      await shows("Back does not show it", []);
+      await first.goForward();
+      await shows("Forward shows it", [shop, hand.chip]);
+
+      // With a finding open, and back from it in each way.
+      const open = async (title: string) => {
+        await first.getByRole("link", { name: title, exact: true }).click();
+        await first.locator("[data-finding-title]").waitFor();
+      };
       await fresh();
       await openProject(shop);
-      await shows("a project, to change beside a finding", [shop]);
-      const firstProject = first.url();
-      assert.match(
-        new URL(firstProject).pathname,
-        /^\/[^/]+\/project\/1\//,
+      await shows("a project, to open a finding", [shop]);
+      await open(`${shop} page is blank`);
+      if (width === 1440) await shows("a finding beside it", [shop]);
+      await first.keyboard.press("Escape");
+      await shows("Escape from the finding", [shop]);
+      await open(`${shop} page is blank`);
+      await first.reload();
+      await first.locator("[data-finding-title]").waitFor();
+      if (width === 1440) await shows("reload beside the finding", [shop]);
+      await first.goBack();
+      await shows("Back from the finding", [shop]);
+      if (width === 1440) {
+        await open(`${shop} page is blank`);
+        await first
+          .getByRole("button", { name: `Remove project filter: ${shop}` })
+          .click();
+        await shows("remove the filter beside a finding", []);
+        await first.goBack();
+        await shows("Back keeps it removed", []);
+        await first.reload();
+        await shows("reload keeps it removed", []);
+        await open(`${blog} page is blank`);
+        await change(first);
+        await shows("add a filter beside a finding", [hand.chip]);
+        await go("runs");
+        await list.waitFor({ state: "detached" });
+        await first.goBack();
+        await first.locator("[data-finding-title]").waitFor();
+        await first.goBack();
+        await shows("Back past Runs and the finding keeps it", [hand.chip]);
+        await first.reload();
+        await shows("reload after both Back steps keeps it", [hand.chip]);
+      }
+
+      // The address of a list left behind still names the project whose filter
+      // was removed beside a finding. Only the browser's entry tells them apart.
+      if (width === 1440 && entries) {
+        await fresh();
+        await openProject(shop);
+        await shows("a project, to change beside a finding", [shop]);
+        const firstProject = first.url();
+        assert.match(
+          new URL(firstProject).pathname,
+          /^\/[^/]+\/project\/1\//,
+          at,
+        );
+        await open(`${shop} page is blank`);
+        await first
+          .getByRole("button", { name: `Remove project filter: ${shop}` })
+          .click();
+        await shows("remove its filter there", []);
+        await openProject(blog);
+        await shows("another project after it", [blog]);
+        await open(`${blog} page is blank`);
+        await first.keyboard.press("Escape");
+        await shows("Escape in the other project", [blog]);
+        await go("runs");
+        await list.waitFor({ state: "detached" });
+        for (let step = 0; step < 6; step++) {
+          await first.goBack();
+          if (first.url() === firstProject) break;
+        }
+        assert.equal(
+          first.url(),
+          firstProject,
+          `${at}: Back never reached the first project`,
+        );
+        await shows("Back to the list whose filter was removed", []);
+        await first.reload();
+        await shows("reload that list", []);
+      }
+
+      // Addresses: at the start, typed, without filters, and damaged.
+      const high = address(`severity=high&${usual}`);
+      await fresh(`#${high}`);
+      await shows("start at an address with filters", ["High"]);
+      await first.reload();
+      await shows("reload it", ["High"]);
+      await go(address(`severity=low&${usual}`));
+      await shows("type another address", ["Low"]);
+      await go("findings");
+      await shows("type an address without filters", []);
+      await first.goBack();
+      await shows("Back to the typed address", ["Low"]);
+      await go("findings?severity=nonsense");
+      await first
+        .getByText("This finding view link has invalid filters")
+        .waitFor();
+      await first.goBack();
+      await shows("Back from a damaged address", ["Low"]);
+      // A project that can't exist: typed, opened and reloaded.
+      for (const id of [
+        "",
+        "bad",
+        "9".repeat(5000),
+        "%00%22%3C%2F%F0%9F%90%9B",
+      ]) {
+        const says = async () => {
+          await first
+            .getByText("This finding view link has invalid filters")
+            .waitFor();
+          await first.getByRole("button", { name: "Reset view" }).waitFor();
+        };
+        await go(`findings?projectId=${id}`);
+        await says();
+        await fresh(`#findings?projectId=${id}`);
+        await says();
+        await first.reload();
+        await says();
+      }
+      const steps = await first.evaluate(() => window.history.length);
+      await first.getByRole("button", { name: "Reset view" }).click();
+      await shows("reset a damaged address", []);
+      // The address says so too, in the same step of the history.
+      assert.doesNotMatch(new URL(first.url()).hash, /projectId/, at);
+      assert.equal(
+        await first.evaluate(() => window.history.length),
+        steps,
         at,
       );
-      await open(`${shop} page is blank`);
-      await first
-        .getByRole("button", { name: `Remove project filter: ${shop}` })
-        .click();
-      await shows("remove its filter there", []);
-      await openProject(blog);
-      await shows("another project after it", [blog]);
-      await open(`${blog} page is blank`);
-      await first.keyboard.press("Escape");
-      await shows("Escape in the other project", [blog]);
-      await go("runs");
-      await list.waitFor({ state: "detached" });
-      for (let step = 0; step < 6; step++) {
-        await first.goBack();
-        if (first.url() === firstProject) break;
-      }
-      assert.equal(
-        first.url(),
-        firstProject,
-        `${at}: Back never reached the first project`,
-      );
-      await shows("Back to the list whose filter was removed", []);
       await first.reload();
-      await shows("reload that list", []);
-    }
+      await shows("reload after the reset", []);
+      await go(address(`severity=low&${usual}`));
+      await shows("an address after damaged ones", ["Low"]);
+      await change(first);
+      await shows("change it by hand", ["Low", hand.chip]);
+      await fresh(`#${high}`);
+      await shows("a new address wins over what the tab remembers", ["High"]);
+      await fresh();
+      await shows("no address after filters in this tab", []);
 
-    // Addresses: at the start, typed, without filters, and damaged.
-    const high = address(`severity=high&${usual}`);
-    await fresh(`#${high}`);
-    await shows("start at an address with filters", ["High"]);
-    await first.reload();
-    await shows("reload it", ["High"]);
-    await go(address(`severity=low&${usual}`));
-    await shows("type another address", ["Low"]);
-    await go("findings");
-    await shows("type an address without filters", []);
-    await first.goBack();
-    await shows("Back to the typed address", ["Low"]);
-    await go("findings?severity=nonsense");
-    await first
-      .getByText("This finding view link has invalid filters")
-      .waitFor();
-    await first.goBack();
-    await shows("Back from a damaged address", ["Low"]);
-    // A project that can't exist: typed, opened and reloaded.
-    for (const id of [
-      "",
-      "bad",
-      "9".repeat(5000),
-      "%00%22%3C%2F%F0%9F%90%9B",
-    ]) {
-      const says = async () => {
-        await first
-          .getByText("This finding view link has invalid filters")
-          .waitFor();
-        await first.getByRole("button", { name: "Reset view" }).waitFor();
-      };
-      await go(`findings?projectId=${id}`);
-      await says();
-      await fresh(`#findings?projectId=${id}`);
-      await says();
+      // A second tab starts with a copy of this tab's memory.
+      await openProject(shop);
+      await shows("a project, to open a second tab", [shop]);
+      const [second] = await Promise.all([
+        context.waitForEvent("page"),
+        first.evaluate(() => void window.open(window.location.href)),
+      ]);
+      await shows("second tab", [shop], { page: second });
+      await change(second);
+      await shows("filter in the second tab", [shop, hand.chip], {
+        page: second,
+      });
       await first.reload();
-      await says();
-    }
-    const steps = await first.evaluate(() => window.history.length);
-    await first.getByRole("button", { name: "Reset view" }).click();
-    await shows("reset a damaged address", []);
-    // The address says so too, in the same step of the history.
-    assert.doesNotMatch(new URL(first.url()).hash, /projectId/, at);
-    assert.equal(await first.evaluate(() => window.history.length), steps, at);
-    await first.reload();
-    await shows("reload after the reset", []);
-    await go(address(`severity=low&${usual}`));
-    await shows("an address after damaged ones", ["Low"]);
-    await change(first);
-    await shows("change it by hand", ["Low", hand.chip]);
-    await fresh(`#${high}`);
-    await shows("a new address wins over what the tab remembers", ["High"]);
-    await fresh();
-    await shows("no address after filters in this tab", []);
+      await shows("the first tab after it", [shop]);
+      await first.goBack();
+      await shows("Back in the first tab", []);
+      await second.reload();
+      await shows("the second tab keeps its own", [shop, hand.chip], {
+        page: second,
+      });
+      await go("findings", second);
+      await shows("second tab, no filters", [], { page: second });
+      await second.close();
 
-    // A second tab starts with a copy of this tab's memory.
-    await openProject(shop);
-    await shows("a project, to open a second tab", [shop]);
-    const [second] = await Promise.all([
-      context.waitForEvent("page"),
-      first.evaluate(() => void window.open(window.location.href)),
-    ]);
-    await shows("second tab", [shop], { page: second });
-    await change(second);
-    await shows("filter in the second tab", [shop, hand.chip], {
-      page: second,
-    });
-    await first.reload();
-    await shows("the first tab after it", [shop]);
-    await first.goBack();
-    await shows("Back in the first tab", []);
-    await second.reload();
-    await shows("the second tab keeps its own", [shop, hand.chip], {
-      page: second,
-    });
-    await go("findings", second);
-    await shows("second tab, no filters", [], { page: second });
-    await second.close();
-
-    if (workspace) {
-      // A company viewer cannot open another person's personal queue.
-      await fresh(
-        `#findings?workspaceOwner=${encodeURIComponent(owner)}&projectId=${queues.personal.projects["My Shop"]}&${usual}`,
-      );
-      await first.getByText("Can't load findings").first().waitFor();
-      if (entries) {
-        const invitation = await call(
-          "user_token_email_" + randomUUID(),
-          "POST",
-          "/findings/team/invites",
-          {
-            email: as.slice("user_token_email_".length) + "@example.test",
-            role: "member",
-          },
+      if (workspace) {
+        // A company viewer cannot open another person's personal queue.
+        await fresh(
+          `#findings?workspaceOwner=${encodeURIComponent(owner)}&projectId=${queues.personal.projects["My Shop"]}&${usual}`,
         );
-        const code = new URL(invitation.inviteUrl).searchParams.get("token")!;
-        const row = mine.findings[0]!;
-        const { slug, number } = (
-          await pool.query(
-            "SELECT lux_workspace_slug(owner) AS slug, data->>'code' AS number FROM lux_records WHERE owner=$1 AND kind='finding' AND id=$2",
-            [workspace, row.id],
-          )
-        ).rows[0];
-        const destination = `${origin}/${slug}/finding/${number}/our-shop-cart-is-empty`;
-        const accept = "**/api/findings/team/invites/accept";
-        let release!: () => void;
-        const held = new Promise<void>((resolve) => {
-          release = resolve;
-        });
-        await first.route(accept, async (route) => {
-          await held;
-          await route.continue();
-        });
-        try {
-          const joined = first.waitForResponse(accept);
-          await first.goto(`${origin}/${slug}/findings?findingInvite=${code}`);
-          await first.getByText("Joining the findings queue").first().waitFor();
-          await first
-            .locator(".finding-list-title a", { hasText: row.title })
-            .click();
-          await first.waitForURL(destination);
-          release();
-          assert.equal((await joined).status(), 200);
-          await first.getByText("You joined the finding queue.").waitFor();
-          assert.equal(first.url(), destination);
-          assert.equal(
-            (await context.cookies()).find(
-              (cookie) => cookie.name === "lux_workspace",
-            )?.value,
-            company,
+        await first.getByText("Can't load findings").first().waitFor();
+        if (entries) {
+          const invitation = await call(
+            "user_token_email_" + randomUUID(),
+            "POST",
+            "/findings/team/invites",
+            {
+              email: as.slice("user_token_email_".length) + "@example.test",
+              role: "member",
+            },
           );
-        } finally {
-          release();
-          await first.unroute(accept);
+          const code = new URL(invitation.inviteUrl).searchParams.get("token")!;
+          const row = mine.findings[0]!;
+          const { slug, number } = (
+            await pool.query(
+              "SELECT lux_workspace_slug(owner) AS slug, data->>'code' AS number FROM lux_records WHERE owner=$1 AND kind='finding' AND id=$2",
+              [workspace, row.id],
+            )
+          ).rows[0];
+          const destination = `${origin}/${slug}/finding/${number}/our-shop-cart-is-empty`;
+          const accept = "**/api/findings/team/invites/accept";
+          let release!: () => void;
+          const held = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          await first.route(accept, async (route) => {
+            await held;
+            await route.continue();
+          });
+          try {
+            const joined = first.waitForResponse(accept);
+            await first.goto(
+              `${origin}/${slug}/findings?findingInvite=${code}`,
+            );
+            await first
+              .getByText("Joining the findings queue")
+              .first()
+              .waitFor();
+            await first
+              .locator(".finding-list-title a", { hasText: row.title })
+              .click();
+            await first.waitForURL(destination);
+            release();
+            assert.equal((await joined).status(), 200);
+            await first.getByText("You joined the finding queue.").waitFor();
+            assert.equal(first.url(), destination);
+            assert.equal(
+              (await context.cookies()).find(
+                (cookie) => cookie.name === "lux_workspace",
+              )?.value,
+              company,
+            );
+          } finally {
+            release();
+            await first.unroute(accept);
+          }
         }
       }
-    } else {
+    }
+    if (!workspace && (width === 390 || journey.endsWith("-views"))) {
       await fresh();
       await shows("before a saved view", []);
       await pickInFindingsMenu(first, "Saved views");
@@ -728,27 +749,43 @@ try {
     await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   };
-  // One person after the other, since reading a finding changes their list.
-  const people: Visit[][] = [
-    [
-      ["personal", user, "", 1440, true],
-      ["personal", user, "", 390, true],
-      ["personal", user, "", 1440, false],
-    ],
-    [
-      ["company viewer", viewer, company, 1440, true],
-      ["company viewer", viewer, company, 390, true],
-      ["company viewer", viewer, company, 390, false],
-    ],
+  const entries = !journey.startsWith("older");
+  const personal: Visit = [
+    "personal",
+    user,
+    "",
+    journey === "phone" ? 390 : 1440,
+    entries,
   ];
-  await Promise.all(
-    people.map(async (visits) => {
-      for (const visit of visits) await walk(visit);
-    }),
-  );
+  if (journey.endsWith("-views")) await walk(personal);
+  else
+    await Promise.all([
+      walk(personal),
+      walk([
+        "company viewer",
+        viewer,
+        company,
+        journey === "desktop" ? 1440 : 390,
+        entries,
+      ]),
+    ]);
   assert.deepEqual(failures, [], failures.join("\n"));
+}
+
+try {
+  for (const journey of caseValues("journey", filterJourneys)) {
+    const start = performance.now();
+    const app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
+    try {
+      await runJourney(app, journey);
+    } finally {
+      await app.close();
+    }
+    console.log(
+      `finding-list-filters ${journey} took ${Math.round(performance.now() - start)} ms`,
+    );
+  }
 } finally {
   await browser.close();
-  await app?.close();
   await database?.close();
 }
