@@ -168,6 +168,27 @@ try {
       await page.getByRole("link", { name: "View result" }).waitFor();
       await page.waitForLoadState("networkidle");
       await fixes.scrollIntoViewIfNeeded();
+      const layout = () =>
+        page.evaluate(() => {
+          const rowTop = document
+            .querySelector(".agent-fix-summary")
+            ?.getBoundingClientRect().top;
+          const sections = [
+            ...document.querySelectorAll(
+              ".agent-detail-top, .agent-detail-banner, .agent-detail-view section, .verification-settings",
+            ),
+          ].flatMap((section) => {
+            const { top, height } = section.getBoundingClientRect();
+            if (!height || (rowTop !== undefined && top >= rowTop)) return [];
+            const name =
+              section.querySelector("h2")?.textContent ||
+              section.getAttribute("aria-label") ||
+              section.className;
+            return [{ name, top, height }];
+          });
+          return { scrollX, scrollY, rowTop, sections };
+        });
+      const before = await layout();
       const position = await fixes.boundingBox();
       await openSettings();
       const audit = async (state: string) => {
@@ -271,7 +292,15 @@ try {
         .filter({ hasText: "On · acme/shop" })
         .and(page.locator(":focus"))
         .waitFor();
-      assert.deepEqual(await fixes.boundingBox(), position);
+      try {
+        assert.deepEqual(await fixes.boundingBox(), position);
+      } catch (error) {
+        console.error(
+          "Automatic fixes moved after Save",
+          JSON.stringify({ before, after: await layout() }),
+        );
+        throw error;
+      }
       await openSettings();
       assert.equal(
         await dialog
