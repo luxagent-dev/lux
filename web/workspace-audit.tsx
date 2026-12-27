@@ -1,3 +1,4 @@
+import { workspaceApi } from "./workspace-api.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -112,7 +113,9 @@ export function WorkspaceAuditDialog({
         <Button
           onClick={() =>
             location.assign(
-              "/api/workspace/audit/export?direction=backward&limit=100",
+              workspaceApi(
+                "/api/workspace/audit/export?direction=backward&limit=100",
+              ),
             )
           }
         >

@@ -404,6 +404,16 @@ async function looks(name: string, options: BrowserContextOptions) {
       ...errors.map((error) => `${path}: ${error}`),
     );
     if ((await sideways(page)) > 0) problems.push(`${path} scrolls sideways`);
+    const wide = await page.locator("main img").evaluateAll((images) =>
+      images
+        .filter((image) => {
+          const box = image.getBoundingClientRect();
+          return box.left < 0 || box.right > innerWidth;
+        })
+        .map((image) => image.getAttribute("src")),
+    );
+    if (path !== "bugs" && wide.length)
+      problems.push(`${path} cuts off ${wide.join(", ")}`);
     await context.close();
   }
   assert.equal(problems.join("\n"), "", name);
@@ -446,18 +456,22 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   await page.waitForTimeout(1200);
   // At the end of the page the bar is joined. A busy machine takes longer.
   await page.locator(".nav[data-docked]").waitFor();
-  const joined = await page.evaluate(async () => {
-    const moves = document
-      .querySelector(".nav")!
-      .getAnimations({ subtree: true });
-    const ended = await Promise.race([
-      Promise.all(moves.map((move) => move.finished)).then(() => true),
-      new Promise((resolve) => setTimeout(resolve, 20_000, false)),
-    ]);
-    (window as any).look();
-    return ended;
-  });
-  assert.ok(joined, `${name}: the top bar still moves after 20 seconds.`);
+  await page.waitForFunction(
+    () => {
+      const nav = document.querySelector(".nav[data-docked]");
+      if (
+        !nav ||
+        nav
+          .getAnimations({ subtree: true })
+          .some((move) => move.playState !== "finished")
+      )
+        return false;
+      (window as any).look();
+      return true;
+    },
+    undefined,
+    { timeout: 20_000 },
+  );
   await footer.getByRole("link", { name: "Test an MCP server" }).click();
   await page
     .getByRole("heading", { level: 1, name: "How to test an MCP server" })

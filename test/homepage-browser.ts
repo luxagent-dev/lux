@@ -21,6 +21,7 @@ import { chromium, type BrowserContextOptions } from "playwright";
 import { contentPages } from "../app/content-pages.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { checkHomepageLayout } from "./homepage-layout.ts";
 import { checkAccountPage } from "./account-page-audit.ts";
 import { startProductionApp } from "./production-app.ts";
@@ -72,6 +73,95 @@ async function homepage(options: BrowserContextOptions, path = "/") {
 }
 
 try {
+  // A tiny transition on every element still shows the previous frame after
+  // a resize. Read the new geometry in the same task that changed it.
+  for (const path of ["/demo", "/sign-in", "/"]) {
+    const context = await browser.newContext({ reducedMotion: "reduce" });
+    try {
+      await context.route(/\/npm\/@clerk\//, (route) => route.abort());
+      const page = await context.newPage();
+      await page.goto(app.origin + path, { waitUntil: "domcontentloaded" });
+      const root = page
+        .locator(path === "/demo" ? ".lux-workspace" : ".landing")
+        .first();
+      const frame = await root.evaluate((container) => {
+        const probe = document.createElement("div");
+        container.append(probe);
+        probe.style.cssText = "position:fixed;top:0;padding:0;color:black";
+        const style = getComputedStyle(probe);
+        const before = style.top;
+        probe.style.cssText = "position:fixed;top:20px;padding:12px;color:red";
+        const result = [
+          before,
+          style.top,
+          style.paddingLeft,
+          style.color,
+          probe.getAnimations().length,
+        ];
+        probe.remove();
+        return result;
+      });
+      assert.deepEqual(
+        frame,
+        ["0px", "20px", "12px", "rgb(255, 0, 0)", 0],
+        path,
+      );
+      // Agent options and the homepage replay reposition content on transitionend.
+      if (path !== "/sign-in") {
+        const property = path === "/demo" ? "height" : "translate";
+        const ended = await root.evaluate(async (container, property) => {
+          const probe = document.createElement("div");
+          probe.className =
+            property === "height" ? "options-panel" : "transition-transform";
+          probe.style.cssText =
+            "height:1px;translate:0px;transition-duration:1s";
+          const panel = document.createElement("div");
+          panel.dataset.agentOptions = "";
+          panel.append(probe);
+          container.append(panel);
+          const end = new Promise<string>((resolve) => {
+            probe.ontransitionend = (event) => resolve(event.propertyName);
+            setTimeout(() => resolve("no event"), 1000);
+          });
+          probe.getBoundingClientRect();
+          probe.style.setProperty(property, "10px");
+          const result = await end;
+          panel.remove();
+          return result;
+        }, property);
+        assert.equal(ended, property);
+      }
+    } finally {
+      await context.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
+  }
+  // Choose a step after the replay mounts but before autoplay gets its frame.
+  for (const options of [desktop, phone]) {
+    const page = await browser.newPage(options);
+    try {
+      await page.clock.install();
+      await page.goto(app.origin, { waitUntil: "networkidle" });
+      await page.clock.pauseAt(Date.now() + 60000);
+      await page
+        .locator("#replay")
+        .evaluate((section) => section.scrollIntoView({ behavior: "instant" }));
+      await page
+        .locator('#replay [aria-label="Finding"][data-glide-on]')
+        .waitFor();
+      const step = page.locator("#replay li button").nth(1);
+      await step.press("Enter");
+      await step.and(page.locator('[aria-current="step"]')).waitFor();
+      await page.clock.runFor(32);
+      assert.equal(await step.getAttribute("aria-current"), "step");
+      assert.equal(
+        await page.getByRole("button", { name: "Pause replay" }).count(),
+        0,
+      );
+    } finally {
+      await page.close();
+    }
+  }
   for (const [name, options] of Object.entries({ desktop, phone })) {
     const { context, page, errors } = await homepage(options);
     await page.getByRole("heading", { level: 1, name: HEADLINE }).waitFor();
@@ -117,6 +207,65 @@ try {
       .getByText("Open the same link as someone else", { exact: true })
       .waitFor();
     assert.equal(new URL(page.url()).hash, "#console");
+    const back = product.getByRole("button", { name: "Back", exact: true });
+    if (name === "desktop") {
+      await back.hover();
+      const tip = await page.waitForFunction(
+        (button) => {
+          const style = getComputedStyle(button, "::after");
+          if (
+            button
+              .getAnimations({ subtree: true })
+              .some((move) => move.playState !== "finished")
+          )
+            return false;
+          return [
+            style.content,
+            style.visibility,
+            style.opacity,
+            style.transitionDelay,
+          ];
+        },
+        await back.elementHandle(),
+      );
+      assert.deepEqual(await tip.jsonValue(), [
+        '"Back"',
+        "visible",
+        "1",
+        "0.5s",
+      ]);
+    }
+
+    // The replay becomes interactive when it scrolls into view.
+    const choices = page.getByRole("radiogroup", {
+      name: "Finding",
+      exact: true,
+    });
+    await choices.scrollIntoViewIfNeeded();
+    await choices.and(page.locator("[data-glide-on]")).waitFor();
+    assert.equal(
+      await choices.getByRole("radio", { name: /Slow bank/i }).count(),
+      1,
+    );
+    const step = page.locator("#replay li button").first();
+    await step.press("Enter");
+    await step.and(page.locator('[aria-current="step"]')).waitFor();
+    // Moving focus can cancel the outline transition and start another.
+    // Wait for the current colors to settle before measuring contrast.
+    await page.waitForFunction(
+      (button) => button.getAnimations().length === 0,
+      await step.elementHandle(),
+      { timeout: 5000 },
+    );
+    assert.equal(await step.getAttribute("aria-current"), "step");
+    // The lighting behind the replay prevents an automatic contrast reading.
+    await reviewUnmeasuredContrast(page, [
+      {
+        rule: "text-contrast",
+        status: "unresolved",
+        selector: '#replay button[aria-current="step"] > span:last-child',
+      },
+    ]);
     checks.push(`${name}: the console, its menus, and links into it work`);
     assert.deepEqual(errors, []);
     await context.close();
@@ -145,6 +294,7 @@ try {
     const links = await page
       .locator("a")
       .evaluateAll((all) => all.map((link) => link.getAttribute("href")));
+    const reachable = new Set(links);
     for (const href of new Set(links)) {
       assert.ok(href && href !== "#", "Every link needs a destination.");
       if (href.startsWith("#"))
@@ -152,11 +302,24 @@ try {
       else {
         const response = await fetch(new URL(href, app.origin));
         assert.equal(response.status, 200, href);
+        // Follow only guides linked directly from the homepage.
+        if (href.startsWith("/guides/")) {
+          const destinations = await page.evaluate(
+            (html) => {
+              const guide = new DOMParser().parseFromString(html, "text/html");
+              return Array.from(guide.links, (link) =>
+                link.getAttribute("href"),
+              );
+            },
+            await response.text(),
+          );
+          for (const destination of destinations) reachable.add(destination);
+        }
       }
     }
     // Search engines find a page through the links to it.
     for (const path of Object.keys(contentPages))
-      assert.ok(links.includes(`/${path}`), `Nothing links to /${path}.`);
+      assert.ok(reachable.has(`/${path}`), `Nothing links to /${path}.`);
     checks.push(`links: all ${links.length} lead to a real page or part`);
 
     const meta = (selector: string, name: string) =>

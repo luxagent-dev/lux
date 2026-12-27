@@ -1,4 +1,4 @@
-import { replaceAddress } from "./address.ts";
+import { dashboardHash, replaceAddress } from "./address.ts";
 import {
   useCallback,
   useEffect,
@@ -163,6 +163,7 @@ export function InviteForm({
   emails,
   needsAccount,
   onCreated,
+  onPartial,
   secondary,
 }: {
   request: RequestFn;
@@ -172,8 +173,10 @@ export function InviteForm({
   /** Whether people without an account can't use these links. */
   needsAccount: boolean;
   onCreated: (invitations: CreatedInvitation[]) => void;
+  onPartial?: () => void;
   secondary?: ReactNode;
 }) {
+  const [completed, setCompleted] = useState<CreatedInvitation[]>([]);
   const [rows, setRows] = useState<InviteRow[]>(() => [blankRow()]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -191,7 +194,6 @@ export function InviteForm({
         event.preventDefault();
         if (busy || !filled.length) return;
         setBusy(true);
-        setError("");
         const created: CreatedInvitation[] = [];
         void (async () => {
           try {
@@ -208,24 +210,42 @@ export function InviteForm({
                 inviteUrl: result.inviteUrl,
                 emailed: result.emailed,
               });
-              setRows((current) => current.filter((r) => r.id !== row.id));
             }
-            onCreated(created);
+            onCreated([...completed, ...created]);
           } catch (cause) {
-            if (created.length) onCreated(created);
+            // Requests run in order. Leave the failed row and every row
+            // after it editable, and never submit the successful ones again.
+            if (created.length) {
+              setRows(filled.slice(created.length));
+              setCompleted([...completed, ...created]);
+              onPartial?.();
+            }
             setError(
               cause instanceof Error
                 ? cause.message
                 : "Could not create the invitation.",
             );
-            setRows((current) => (current.length ? current : [blankRow()]));
           } finally {
             setBusy(false);
           }
         })();
       }}
     >
-      {error ? <Banner variant="error">{error}</Banner> : null}
+      {completed.length ? (
+        <div>
+          <InvitationLinks
+            invitations={completed}
+            needsAccount={needsAccount}
+          />
+        </div>
+      ) : null}
+      {error ? (
+        <Banner
+          variant="error"
+          title={completed.length ? "Invitations still to send" : undefined}
+          description={error}
+        />
+      ) : null}
       <div className="invite-rows">
         {rows.map((row, index) => (
           <div className="invite-row" key={row.id}>
@@ -350,6 +370,7 @@ function InviteDialog({
             request={request}
             workspaceName={workspaceName}
             emails={emails}
+            onPartial={changed}
             needsAccount={needsAccount}
             onCreated={(next) => {
               setCreated(next);
@@ -385,20 +406,24 @@ export function WorkspaceMembers({
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [inviting, setInviting] = useState(
-    () => typeof location !== "undefined" && location.hash.endsWith("?invite"),
+    () =>
+      typeof location !== "undefined" && dashboardHash().endsWith("?invite"),
   );
   const [renewed, setRenewed] = useState<CreatedInvitation>();
   const load = useCallback(async () => {
     setDetails(await request<WorkspaceDetails>("/api/workspace"));
   }, [request]);
-  useEffect(() => {
+  const start = useCallback(() => {
+    setError("");
     void load().catch((cause) =>
       setError(
         cause instanceof Error ? cause.message : "Could not load members.",
       ),
     );
-    if (location.hash.endsWith("?invite")) replaceAddress("#workspace/members");
+    if (dashboardHash().endsWith("?invite"))
+      replaceAddress("#workspace/members");
   }, [load]);
+  useEffect(start, [start]);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -419,7 +444,12 @@ export function WorkspaceMembers({
       <div className="workspace-members">
         <h1 id="workspace-settings-title">Members</h1>
         {error ? (
-          <Banner variant="error">{error}</Banner>
+          <>
+            <Banner variant="error">{error}</Banner>
+            <Button variant="secondary" onClick={start}>
+              Try again
+            </Button>
+          </>
         ) : (
           <p role="status">Loading members…</p>
         )}

@@ -1,3 +1,4 @@
+import { workspaceApi } from "./workspace-api.ts";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -18,8 +19,9 @@ import {
   ComparisonViewer,
   defaultComparisonPreferences,
 } from "./review-comparison.tsx";
-import { ReviewTabs } from "./check-list.tsx";
+import { ReviewHeading } from "./check-list.tsx";
 import { navigate, type RequestFn } from "./model.ts";
+import { dashboardAddress } from "./address.ts";
 import { reviewPath, type ReviewLocation } from "../src/review-route.ts";
 import { oldestReviewFirst } from "../src/review-order.ts";
 import type { Review, ReviewFeed } from "../src/reviews.ts";
@@ -84,11 +86,13 @@ function connectionTransition(
 }
 type Repository = { id: number; full_name: string };
 export function Reviews({
+  canDecide,
   request,
   location,
 }: {
   request: RequestFn;
   location: ReviewLocation;
+  canDecide: boolean;
 }) {
   const [connectionState, connectionEvent] = useReducer(connectionTransition, {
     phase: "loading",
@@ -99,6 +103,7 @@ export function Reviews({
   const connectionAttempt = connectionState.attempt;
   const [chosenInstallation, setInstallation] = useState(0);
   const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [repositoryAttempt, setRepositoryAttempt] = useState(0);
   const [chosenRepository, setRepository] = useState("");
   const repository = location.repository || chosenRepository;
   const owner = location.repository?.split("/")[0];
@@ -174,7 +179,7 @@ export function Reviews({
     return () => {
       current = false;
     };
-  }, [installation, request]);
+  }, [installation, request, repositoryAttempt]);
   async function nextRepositories() {
     setBusy(true);
     setError("");
@@ -210,13 +215,10 @@ export function Reviews({
   return (
     <section className="review-workspace" aria-label="Pull request reviews">
       <header className="review-source">
-        <div className="review-source-heading">
-          <h1>Reviews</h1>
-          <ReviewTabs current="fixes" />
-          {connectionState.phase === "loading" && (
-            <p role="status">Loading GitHub connections…</p>
-          )}
-        </div>
+        <ReviewHeading current="fixes" />
+        {connectionState.phase === "loading" && (
+          <p role="status">Loading GitHub connections…</p>
+        )}
         {connection?.installations.length ? (
           <Popover
             modal
@@ -344,7 +346,9 @@ export function Reviews({
                     <LinkButton
                       variant="ghost"
                       shape="square"
-                      href="/api/integrations/github/start?returnTo=reviews"
+                      href={workspaceApi(
+                        "/api/integrations/github/start?returnTo=reviews",
+                      )}
                       aria-label="Manage GitHub access"
                     >
                       <Gear aria-hidden="true" />
@@ -359,7 +363,11 @@ export function Reviews({
             <h2>Connect a repository</h2>
             <p>Choose the repositories Lux can access on GitHub.</p>
             {connection.configured ? (
-              <a href="/api/integrations/github/start?returnTo=reviews">
+              <a
+                href={workspaceApi(
+                  "/api/integrations/github/start?returnTo=reviews",
+                )}
+              >
                 Connect GitHub
               </a>
             ) : (
@@ -384,12 +392,26 @@ export function Reviews({
         </div>
       )}
       {(error || routeError) && (
-        <p role="alert" className="form-error">
-          {error || routeError}
-        </p>
+        <div className="review-connection-error">
+          <p role="alert" className="form-error">
+            {error || routeError}
+          </p>
+          {error && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                if (repositories.length) void nextRepositories();
+                else setRepositoryAttempt((value) => value + 1);
+              }}
+            >
+              Try again
+            </Button>
+          )}
+        </div>
       )}
       {repository && installation > 0 && (
         <ReviewSession
+          canDecide={canDecide}
           key={`${installation}:${repository}`}
           installationId={installation}
           repository={repository}
@@ -401,6 +423,7 @@ export function Reviews({
   );
 }
 function ReviewSession({
+  canDecide,
   installationId,
   repository,
   number,
@@ -409,6 +432,7 @@ function ReviewSession({
   installationId: number;
   repository: string;
   number?: string;
+  canDecide: boolean;
   request: RequestFn;
 }) {
   const [feed, setFeed] = useState<ReviewFeed>(),
@@ -598,7 +622,8 @@ function ReviewSession({
     const version = ++revision.current;
     // The color scheme lives in the query string. Changing it leaves the
     // selected review alone, even while a decision refreshes the queue.
-    const opened = window.location.pathname + window.location.hash;
+    const currentReview = () => dashboardAddress() || window.location.pathname;
+    const opened = currentReview();
     setLoading(true);
     setError("");
     try {
@@ -630,7 +655,7 @@ function ReviewSession({
       const preferred = requestedNumber || selectedId;
       const selected = next.find((item) => item.id === preferred) || next[0];
       setBugs(next);
-      if (window.location.pathname + window.location.hash === opened)
+      if (currentReview() === opened)
         navigate(reviewPath(repository, selected?.id), true);
     } catch (e) {
       if (version === revision.current) setError((e as Error).message);
@@ -758,6 +783,8 @@ function ReviewSession({
       </ControlTooltip>
     );
   }
+  const showDialog =
+    dialog && (canDecide || dialog === "history" || dialog === "details");
   const unavailable = !bug || loading || !!error;
   const leading = null;
   const trailing = (
@@ -784,26 +811,28 @@ function ReviewSession({
           "ArrowRight",
         )}
       </div>
-      <div className="primary-actions">
-        <ControlTooltip label="Request changes">
-          <Button
-            variant="secondary"
-            disabled={unavailable}
-            onClick={() => open("changes")}
-          >
-            Request changes
-          </Button>
-        </ControlTooltip>
-        <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
-          <Button
-            className="primary-action"
-            disabled={unavailable || !bug?.evidence || bug.draft}
-            onClick={() => open("merge")}
-          >
-            Merge to {feed?.targetBranch || "branch"}
-          </Button>
-        </ControlTooltip>
-      </div>
+      {canDecide && (
+        <div className="primary-actions">
+          <ControlTooltip label="Request changes">
+            <Button
+              variant="secondary"
+              disabled={unavailable}
+              onClick={() => open("changes")}
+            >
+              Request changes
+            </Button>
+          </ControlTooltip>
+          <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
+            <Button
+              className="primary-action"
+              disabled={unavailable || !bug?.evidence || bug.draft}
+              onClick={() => open("merge")}
+            >
+              Merge to {feed?.targetBranch || "branch"}
+            </Button>
+          </ControlTooltip>
+        </div>
+      )}
     </>
   );
   const queue = (
@@ -938,13 +967,15 @@ function ReviewSession({
               >
                 Move to back
               </DropdownMenu.Item>
-              <DropdownMenu.Item
-                icon={<ClosePullRequestIcon />}
-                disabled={unavailable}
-                onClick={() => open("deny")}
-              >
-                Close PR
-              </DropdownMenu.Item>
+              {canDecide && (
+                <DropdownMenu.Item
+                  icon={<ClosePullRequestIcon />}
+                  disabled={unavailable}
+                  onClick={() => open("deny")}
+                >
+                  Close PR
+                </DropdownMenu.Item>
+              )}
               <DropdownMenu.Separator />
               <DropdownMenu.Item
                 icon={<Info />}
@@ -1128,7 +1159,7 @@ function ReviewSession({
           </DialogFrame>
         </Dialog.Root>
       )}
-      {dialog && (
+      {showDialog && (
         <Dialog.Root
           open
           disablePointerDismissal={busy}

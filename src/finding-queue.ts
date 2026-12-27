@@ -29,6 +29,7 @@ import {
 import {
   cancelInvitationsFrom,
   FINDING_INVITER_ACTIVE,
+  FINDING_QUEUE_ACTIVE,
   INVITATION_ENDED,
   inviterAccountActive,
 } from "./invitation-access.ts";
@@ -189,8 +190,11 @@ export async function listFindingQueue(
         AND data->>'origin'=ANY($${index}::text[])
     ))`;
   const [countResult, result, projects, tags] = await Promise.all([
+    // Check the selection against the entire filtered list before pagination.
     store.query(
-      `SELECT count(*)::int AS total FROM lux_records
+      `SELECT count(*)::int AS total
+         ${query.selectedIds?.length ? ", array_agg(id) FILTER (WHERE id = ANY($21::uuid[])) AS selected" : ""}
+       FROM lux_records
        WHERE owner=$1 AND kind='finding'
          AND coalesce(data->>'status','') <> 'duplicate'
          AND ($2='' OR data->>'projectId'=$2)
@@ -223,6 +227,7 @@ export async function listFindingQueue(
         query.timeZone,
         query.tag || null,
         query.assignedToMe,
+        ...(query.selectedIds?.length ? [query.selectedIds] : []),
       ],
     ),
     store.query(
@@ -366,6 +371,9 @@ export async function listFindingQueue(
     page: query.page,
     pageSize: query.pageSize,
     total: Number(countResult.rows[0]?.total || 0),
+    ...(query.selectedIds?.length
+      ? { matchingSelectedIds: countResult.rows[0]?.selected ?? [] }
+      : {}),
     workflow: states,
     projects: projects.map(({ id, name, origin }) => ({ id, name, origin })),
     tags,
@@ -687,7 +695,7 @@ export async function acceptFindingTeamInvite(
   const invite = (
     await store.query(
       `SELECT owner,email,role,created_by AS "createdBy",accepted_user_id AS "acceptedUserId",accepted_at AS "acceptedAt"
-     FROM lux_finding_team_invites WHERE token_hash=$1 AND cancelled_at IS NULL`,
+     FROM lux_finding_team_invites i WHERE token_hash=$1 AND cancelled_at IS NULL AND ${FINDING_QUEUE_ACTIVE}`,
       [digest(token)],
     )
   ).rows[0];
@@ -714,7 +722,7 @@ export async function acceptFindingTeamInvite(
         `SELECT i.email,i.role,i.accepted_user_id AS "acceptedUserId",i.accepted_at AS "acceptedAt",
            ${FINDING_INVITER_ACTIVE} AS "inviterActive"
          FROM lux_finding_team_invites i WHERE i.owner=$1 AND i.token_hash=$2
-         AND i.cancelled_at IS NULL AND i.expires_at>now() FOR UPDATE`,
+         AND i.cancelled_at IS NULL AND i.expires_at>now() AND ${FINDING_QUEUE_ACTIVE} FOR UPDATE`,
         [invite.owner, digest(token)],
       )
     ).rows[0];
@@ -767,7 +775,7 @@ export async function findingWorkspaces(
     );
   }
   const result = await store.query(
-    `SELECT w.owner,w.role,coalesce(n.name,'Shared finding queue') AS name,w.current
+    `SELECT w.owner,w.role,lux_workspace_slug(w.owner) AS slug,coalesce(n.name,'Shared finding queue') AS name,w.current
      FROM (
        SELECT $1::text AS owner,'admin'::text AS role,true AS current
        UNION SELECT owner,role,false AS current FROM lux_finding_team_members WHERE user_id=$2

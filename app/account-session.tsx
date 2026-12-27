@@ -1,13 +1,23 @@
 "use client";
 
-import { createContext, useContext, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  type ReactNode,
+} from "react";
+import {
+  invitationSignIn,
+  resumeInvitation,
+  workspaceInvitation,
+} from "./workspace-invitation-return";
 import { useClerk, useUser } from "@clerk/nextjs";
 
 // The signed-in person as the browser sees them. Client components read the
 // account through this context, never from a sign-in SDK directly.
 export interface AccountSession {
   email?: string;
-  signOut: () => void;
+  signOut: () => Promise<void>;
 }
 
 const AccountSessionContext = createContext<AccountSession | null>(null);
@@ -21,12 +31,37 @@ export function useAccountSession() {
 // Clerk hooks need ClerkProvider above them.
 export function ClerkAccountSession({ children }: { children: ReactNode }) {
   const { user } = useUser();
-  const { signOut } = useClerk();
+  const clerk = useClerk();
+  useLayoutEffect(resumeInvitation, []);
   return (
     <AccountSessionContext.Provider
       value={{
         email: user?.primaryEmailAddress?.emailAddress,
-        signOut: () => void signOut(),
+        signOut: async () => {
+          const invitation = workspaceInvitation();
+          // Clerk queues an early signOut but resolves it immediately.
+          // Wait for the client so we can observe the actual logout result.
+          if (!clerk.loaded)
+            await new Promise<void>((resolve, reject) => {
+              const ready = (status: string) => {
+                if (status === "loading") return;
+                clerk.off("status", ready);
+                if (status === "error")
+                  reject(new Error("Clerk is unavailable."));
+                else resolve();
+              };
+              clerk.on("status", ready, { notify: true });
+            });
+          const next = invitation ? invitationSignIn(invitation) : "/";
+          // Another tab may have signed out already. Clerk returns without
+          // navigating in that case. Otherwise it owns the redirect.
+          if (!clerk.client?.sessions.length) {
+            window.location.assign(next);
+            return;
+          }
+          if (next === "/") await clerk.signOut();
+          else await clerk.signOut({ redirectUrl: next });
+        },
       }}
     >
       {children}
@@ -42,13 +77,12 @@ export function LocalAccountSession({
   children,
 }: {
   email?: string;
-  signOut: () => Promise<void>;
+  signOut: (workspaceInvite?: string) => Promise<void>;
   children: ReactNode;
 }) {
+  const leave = () => signOut(workspaceInvitation() ?? undefined);
   return (
-    <AccountSessionContext.Provider
-      value={{ email, signOut: () => void signOut() }}
-    >
+    <AccountSessionContext.Provider value={{ email, signOut: leave }}>
       {children}
     </AccountSessionContext.Provider>
   );

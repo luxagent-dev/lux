@@ -4,6 +4,8 @@ import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
+export const signInJourneys = ["forms", "desktop", "phone", "recovery"];
+
 const dimensions = {
   "test/design-explorer-browser.ts": [390, 1440],
   "test/review-description-browser.ts": [390, 1440],
@@ -35,6 +37,8 @@ export function caseTasks(kind, files) {
       );
     if (kind === "hosted" && file === "test/hosted-browser.ts")
       cases = ["customer", "token", "named"].map((journey) => ({ journey }));
+    if (kind === "hosted" && file === "test/sign-in-page-browser.ts")
+      cases = signInJourneys.map((journey) => ({ journey }));
     return cases.map((values) => ({
       file,
       values,

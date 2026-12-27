@@ -7,7 +7,9 @@ export const contentPages = {
   accuracy: "How often Lux is right",
   "guides/test-mcp-server": "Test an MCP server",
   "guides/preview-deployments": "Test preview deployments",
+  "guides/beyond-code-review": "Test pull requests beyond code review",
   "guides/claude-code-and-codex": "Use Lux in Claude Code and Codex",
+  "guides/keep-bugs-fixed": "Lux and Playwright",
 } as const;
 export type ContentPath = keyof typeof contentPages;
 

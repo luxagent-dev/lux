@@ -6,6 +6,7 @@ import { Select } from "@cloudflare/kumo/components/select";
 import type { Agent, Project } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
 import { Disclosure } from "./ui.tsx";
+import { workspaceApi } from "./workspace-api.ts";
 import { leaveFor } from "./leave.ts";
 import type { ReportSummary } from "./connection-summary.ts";
 
@@ -173,7 +174,9 @@ export function GitHubDeployments({
   };
   const connect = () =>
     leaveFor(
-      `/api/integrations/github/start${agent ? `?agentId=${encodeURIComponent(agent)}` : ""}`,
+      workspaceApi(
+        `/api/integrations/github/start${agent ? `?agentId=${encodeURIComponent(agent)}` : ""}`,
+      ),
     );
   return (
     <section className="connection-panel-body deployment-settings">
