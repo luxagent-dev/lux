@@ -198,10 +198,11 @@ try {
 
   // Give the reset and scripted forms their own account so the earlier
   // password checks cannot affect them.
+  const resetId = randomUUID();
   const resetEmail = "bea@forms.test";
   await pool.query(
     "INSERT INTO lux_local_people(id,email,sign_in_revision) VALUES($1,$2,$3)",
-    [randomUUID(), resetEmail, randomUUID()],
+    [resetId, resetEmail, randomUUID()],
   );
   await pool.query(
     "INSERT INTO lux_local_password_resets(id,person_id,token_hash,expires_at) SELECT $1,id,$2,now()+interval '1 hour' FROM lux_local_people WHERE email=$3",
@@ -308,6 +309,38 @@ try {
   // And once the scripts have loaded.
   const context = await browser.newContext();
   const page = await context.newPage();
+  const slug = (
+    await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+      "local:" + resetId,
+    ])
+  ).rows[0].slug;
+  const filters = "?severity=high&snooze=all";
+  const destination = "/" + slug + "/findings" + filters;
+  for (const [link, documentPath] of [
+    [destination, destination],
+    ["/#findings" + filters, "/"],
+  ] as const) {
+    const filtered = await browser.newPage();
+    await filtered.goto(origin + link);
+    await filtered.getByLabel("Email", { exact: true }).fill(resetEmail);
+    await filtered.getByLabel("Password", { exact: true }).fill(third);
+    const documents: string[] = [];
+    filtered.on("request", (request) => {
+      if (
+        request.isNavigationRequest() &&
+        request.frame() === filtered.mainFrame()
+      )
+        documents.push(request.url());
+    });
+    await filtered.getByRole("button", { name: "Sign in" }).click();
+    await filtered.locator('[data-inbox-ready="true"]').waitFor();
+    await filtered.waitForURL(origin + destination);
+    assert.equal(filtered.url(), origin + destination);
+    assert.deepEqual(documents, [origin + documentPath]);
+    await filtered.close();
+  }
+  checks.push("Signing in returns to the filtered list in one load");
+
   const signInAgain = async () => {
     await page.getByLabel("Email", { exact: true }).fill(resetEmail);
     await page.getByLabel("Password", { exact: true }).fill(third);
