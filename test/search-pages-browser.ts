@@ -717,6 +717,11 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   const list = page.locator("main li");
   const guides = paths.filter((path) => path.startsWith("guides/"));
   assert.equal(await list.count(), guides.length);
+  assert.equal(
+    await list.first().locator("..").getAttribute("role"),
+    "list",
+    "Safari doesn't announce the guides as a list.",
+  );
   for (const [index, path] of guides.entries()) {
     const row = list.nth(index);
     const { title, summary, description } = facts(await file(path));

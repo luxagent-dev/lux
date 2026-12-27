@@ -7,7 +7,8 @@ export function GuideList({
   guides: { href: string; title: string; summary: string }[];
 }) {
   return (
-    <ul className={`${MEASURE} ${TEXT} mt-10 divide-y divide-line lg:mt-14`}>
+    // Safari only announces a list without markers when it has this role.
+    <ul role="list" className={`${MEASURE} ${TEXT} mt-10 lg:mt-14`}>
       {guides.map(({ href, title, summary }) => (
         <li key={href} className="py-6 first:pt-0 last:pb-0">
           <div className="relative flex min-h-11 w-fit items-center lg:min-h-0">
