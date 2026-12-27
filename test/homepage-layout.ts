@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import type { Page } from "playwright";
+
+export async function checkHomepageLayout(page: Page) {
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth,
+    ),
+    false,
+    "The page must not scroll sideways.",
+  );
+  // An unloaded font falls back in silence, so ask which files arrived.
+  const fonts = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const root = document.querySelector(".landing")!;
+    const family = (element: Element) =>
+      getComputedStyle(element).fontFamily.split(",")[0]!;
+    const loaded = [...document.fonts]
+      .filter((font) => font.status === "loaded")
+      .map((font) => font.family);
+    return [root, root.querySelector("h1")!, root.querySelector(".nav-link")!]
+      .map(family)
+      .map((used) => [used, loaded.includes(used)] as const);
+  });
+  assert.equal(new Set(fonts.map(([used]) => used)).size, 3);
+  assert.ok(
+    fonts.every(([, loaded]) => loaded),
+    JSON.stringify(fonts),
+  );
+}

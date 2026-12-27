@@ -1,8 +1,8 @@
-import { Choice } from "../../../choice";
+import { Choice } from "../../../homepage/reading/choice";
 import { pageMetadata, readPage, section, split } from "../../../content";
-import styles from "../../../evidence.module.css";
-import { GuidePage } from "../../../guide-page";
-import { Prose } from "../../../prose";
+import { GuidePage } from "../../../homepage/reading/guide-page";
+import { Prose } from "../../../homepage/reading/prose";
+import { SessionLog } from "../../../homepage/reading/session-log";
 
 export const metadata = pageMetadata("guides/claude-code-and-codex");
 
@@ -12,6 +12,7 @@ export default function AgentGuidePage() {
   const [intro, turns] = split(section(page, "A real session"), "### ");
   return (
     <GuidePage
+      path="guides/claude-code-and-codex"
       page={page}
       demos={{
         Connect: (
@@ -29,22 +30,7 @@ export default function AgentGuidePage() {
         "A real session": (
           <>
             <Prose>{`## A real session\n\n${intro}`}</Prose>
-            <ol className={styles.session}>
-              {turns.map(({ title, body }) => {
-                const tool = title.startsWith("lux_");
-                const you = title === "You";
-                return (
-                  <li
-                    key={title}
-                    aria-label={you ? title : undefined}
-                    data-turn={tool ? "tool" : you ? "you" : "result"}
-                  >
-                    {!you && <h3>{tool ? <code>{title}</code> : title}</h3>}
-                    <Prose>{body}</Prose>
-                  </li>
-                );
-              })}
-            </ol>
+            <SessionLog turns={turns} />
           </>
         ),
       }}
