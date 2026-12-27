@@ -804,17 +804,41 @@ try {
             { name: "__session", value: hosted.token(user) },
           ].map((cookie) => ({ ...cookie, url: hosted.origin })),
         );
-        // Clerk opens the app, and refreshes once it is there.
-        await page
-          .evaluate(async (path) => {
-            const { router } = (window as unknown as NextWindow).next;
-            router.push(path);
-            while (location.pathname !== "/")
-              await new Promise((resolve) => setTimeout(resolve, 1));
-            router.refresh();
-          }, destination ?? "/")
-          // The page may be replaced while this runs.
-          .catch(() => undefined);
+        page.on("framenavigated", (frame) =>
+          console.log("navigation", frame.url()),
+        );
+        await page.evaluate(
+          (path) => (window as unknown as NextWindow).next.router.push(path),
+          destination ?? "/",
+        );
+        const observed = await page
+          .waitForFunction(() => location.pathname === "/", undefined, {
+            timeout: 3000,
+            polling: 1,
+          })
+          .then(
+            () => true,
+            () => false,
+          );
+        console.log(
+          width,
+          destination,
+          "observed root",
+          observed,
+          page.url(),
+          await page.locator("body").innerText(),
+        );
+        if (!observed) {
+          await page.getByRole("button", { name: /^Filter and view/ }).click();
+          await page
+            .getByRole("menuitemcheckbox", { name: "Unread only" })
+            .waitFor();
+          console.log("menu opened");
+          await page.keyboard.press("Escape");
+        }
+        await page.evaluate(() =>
+          (window as unknown as NextWindow).next.router.refresh(),
+        );
         await onFindings(page);
         if (destination) {
           await page.getByRole("button", { name: /^Filter and view/ }).click();
