@@ -12,17 +12,17 @@ import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
-import { PostgresStore, database as appDatabase } from "../src/postgres.ts";
+import { PostgresStore } from "../src/postgres.ts";
 
-const database = await performanceDatabase();
-process.env.LUX_TEST_DATABASE_URL = database.url;
+// The HTTP fixture creates and migrates its own database on this server.
+const database = process.env.LUX_TEST_DATABASE_URL
+  ? undefined
+  : await performanceDatabase();
+if (database) process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
 let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
 try {
-  app = await createHostedHTTPFixture((url) => {
-    process.env.DATABASE_URL = url;
-    return { LUX_RUNTIME: "local" };
-  });
+  app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   const { origin, pool } = app;
   const user = `user_token_email_${randomUUID()}`;
   const owner = `clerk:${user}`;
@@ -43,7 +43,7 @@ try {
   const company = (await created.json()).owner as string;
   let companyAgent = "";
   for (const workspace of [owner, company]) {
-    const store = new PostgresStore(workspace);
+    const store = new PostgresStore(workspace, pool);
     const project = await store.insert(
       "project",
       projectSchema.parse({ name: "Shop", origin: "https://shop.example" }),
@@ -482,7 +482,7 @@ try {
         for (const [index, wait] of moments.entries()) {
           const to = settings[index % settings.length]!;
           const what = `${at}: ${to} after ${wait}ms${remembered ? ", filtered" : ""}`;
-          await page.goto("about:blank");
+          if (page.url() !== "about:blank") await page.goto("about:blank");
           await page.goto(from);
           await page.locator(".finding-inbox").first().waitFor();
           await page.waitForTimeout(wait);
@@ -583,7 +583,7 @@ try {
           });
         for (const from of ["", "/#findings?severity=high&snooze=all"]) {
           const source = new URL(from || "/", origin).href;
-          await other.goto("about:blank");
+          if (other.url() !== "about:blank") await other.goto("about:blank");
           await other.goto(source, { waitUntil: "commit" });
           await other.waitForFunction(
             (key) => sessionStorage.getItem(key),
@@ -960,7 +960,6 @@ try {
     }
 } finally {
   await browser.close();
-  await appDatabase().end();
   await app?.close();
-  await database.close();
+  await database?.close();
 }

@@ -13,7 +13,7 @@ import { pickInFindingsMenu } from "./findings-page.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
-import { PostgresStore, database as appDatabase } from "../src/postgres.ts";
+import { PostgresStore } from "../src/postgres.ts";
 
 type Seeded = {
   id: string;
@@ -25,15 +25,15 @@ type Seeded = {
 };
 type Queue = { projects: Record<string, string>; findings: Seeded[] };
 
-const database = await performanceDatabase();
-process.env.LUX_TEST_DATABASE_URL = database.url;
+// The HTTP fixture creates and migrates its own database on this server.
+const database = process.env.LUX_TEST_DATABASE_URL
+  ? undefined
+  : await performanceDatabase();
+if (database) process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
 let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
 try {
-  app = await createHostedHTTPFixture((url) => {
-    process.env.DATABASE_URL = url;
-    return { LUX_RUNTIME: "local" };
-  });
+  app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   const { origin, pool } = app;
   const { headers, token } = app;
   const user = `user_token_email_${randomUUID()}`;
@@ -78,7 +78,7 @@ try {
 
   // More findings with "cart" than the command box lists, in two projects.
   const seed = async (workspace: string, prefix: string): Promise<Queue> => {
-    const store = new PostgresStore(workspace);
+    const store = new PostgresStore(workspace, pool);
     const queue: Queue = { projects: {}, findings: [] };
     for (const name of [`${prefix} Shop`, `${prefix} Blog`]) {
       const project = await store.insert(
@@ -234,7 +234,7 @@ try {
       for (let kept = 0; Date.now() < until && kept < 3;) {
         shown = await read().catch(() => "");
         kept = shown === want ? kept + 1 : 0;
-        await page.waitForTimeout(100);
+        if (kept < 3) await page.waitForTimeout(100);
       }
       const ok = shown === want;
       console.log(
@@ -495,8 +495,7 @@ try {
     await shows("an address after damaged ones", ["Low"]);
     await change(first);
     await shows("change it by hand", ["Low", hand.chip]);
-    await first.goto("about:blank");
-    await first.goto(`${origin}/#${high}`);
+    await fresh(`#${high}`);
     await shows("a new address wins over what the tab remembers", ["High"]);
     await fresh();
     await shows("no address after filters in this tab", []);
@@ -750,7 +749,6 @@ try {
   assert.deepEqual(failures, [], failures.join("\n"));
 } finally {
   await browser.close();
-  await appDatabase().end();
   await app?.close();
-  await database.close();
+  await database?.close();
 }
