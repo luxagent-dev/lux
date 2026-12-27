@@ -3412,8 +3412,13 @@ textarea,
   *::before,
   *::after {
     scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
     animation: none !important;
+  }
+  /* Agent options waits for height to settle before centering an invalid field. */
+  [data-agent-options] .options-panel {
+    transition-property: height !important;
+    transition-duration: 0.01ms !important;
   }
   svg[role="status"] circle:has(animate) {
     visibility: hidden;

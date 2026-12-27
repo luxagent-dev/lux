@@ -1,6 +1,7 @@
 "use client";
 
 import { ReadError, useRead } from "./read-error.tsx";
+import { workspaceApi } from "./workspace-api.ts";
 import {
   useCallback,
   useEffect,
@@ -95,7 +96,7 @@ export function LinearConnection({
             icon={<LinearMark />}
             disabled={busy}
             onClick={() => {
-              leaveFor("/api/integrations/linear/start");
+              leaveFor(workspaceApi("/api/integrations/linear/start"));
             }}
           >
             Reconnect Linear
@@ -115,7 +116,7 @@ export function LinearConnection({
             icon={<LinearMark />}
             disabled={!status || busy}
             onClick={() => {
-              leaveFor("/api/integrations/linear/start");
+              leaveFor(workspaceApi("/api/integrations/linear/start"));
             }}
           >
             Connect Linear
@@ -552,7 +553,9 @@ export function LinearFindingDialog({
                 icon={<LinearMark />}
                 onClick={() =>
                   leaveFor(
-                    `/api/integrations/linear/start?findingId=${encodeURIComponent(finding.id)}`,
+                    workspaceApi(
+                      `/api/integrations/linear/start?findingId=${encodeURIComponent(finding.id)}`,
+                    ),
                   )
                 }
               >

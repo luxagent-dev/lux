@@ -1,5 +1,6 @@
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useState } from "react";
+import { workspaceApi } from "./workspace-api.ts";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
@@ -191,7 +192,9 @@ export function WorkspaceDataDialog({
           disabled={busy}
         />
         {runId ? (
-          <a href={`/api/runs/${encodeURIComponent(runId)}/export`}>
+          <a
+            href={workspaceApi(`/api/runs/${encodeURIComponent(runId)}/export`)}
+          >
             Download run data
           </a>
         ) : null}

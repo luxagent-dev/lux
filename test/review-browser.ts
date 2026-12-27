@@ -2,10 +2,17 @@ import { copyMediaFixture } from "./media-fixture.ts";
 import { auditViewports, checkPage, onPage } from "./ui-audit.ts";
 import { assertSteadyHover, launchWithScrollbars } from "./steady-hover.ts";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  open,
+  readFile,
+  writeFile,
+  rm,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright";
 import { createLux } from "./local-server.ts";
@@ -252,6 +259,7 @@ try {
     await rm(artifact, { force: true });
     // This independent contracts check must use the actual CLI and interaction
     // policy. It does not repeat the functional browser journey below.
+    let failed = false;
     let report: { runs: unknown[]; findings: unknown[] } | undefined;
     const config = join(directory, "review-policy.json");
     // Like the dashboard audits, resolve the console tokens at each window
@@ -267,27 +275,50 @@ try {
         config,
         JSON.stringify({ ...resolved, viewports: [viewport] }),
       );
-      const result = await promisify(execFile)(
-        "bun",
-        [
-          "run",
-          "--silent",
-          "lint:ui",
-          "--config",
-          config,
-          "--ready",
-          "[data-review-ready]",
-          "--interactions",
-          "test/review-tooltip-interactions.json",
-          "--json",
-        ],
-        {
-          env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
-          timeout: Math.max(1, deadline - Date.now()),
-          maxBuffer: 2e6,
-        },
+      const outputFile = await open(join(directory, "review.json"), "w");
+      let status;
+      try {
+        const child = spawn(
+          "bun",
+          [
+            "run",
+            "--silent",
+            "lint:ui",
+            "--config",
+            config,
+            "--ready",
+            "[data-review-ready]",
+            "--interactions",
+            "test/review-tooltip-interactions.json",
+            "--json",
+          ],
+          {
+            env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
+            timeout: Math.max(1, deadline - Date.now()),
+            stdio: ["ignore", outputFile.fd, "inherit"],
+          },
+        );
+        [status] = await once(child, "close");
+      } finally {
+        await outputFile.close();
+      }
+      assert(status === 0 || status === 1, "The review CLI did not complete.");
+      failed ||= status !== 0;
+      const part = JSON.parse(
+        await readFile(join(directory, "review.json"), "utf8"),
       );
-      const part = JSON.parse(result.stdout);
+      assert(Array.isArray(part.findings), "Missing review findings.");
+      for (const { rule, selector, viewport, colorScheme } of part.findings) {
+        console.error(
+          JSON.stringify({
+            rule,
+            element: selector,
+            width: viewport.width,
+            theme: colorScheme,
+          }),
+        );
+      }
+
       assert(
         part.runs?.length > 0,
         "The Lintapple CLI must inspect the review page.",
@@ -300,11 +331,12 @@ try {
     }
     assert(report);
     await writeFile(artifact, JSON.stringify(report, null, 2));
-    assert.deepEqual(
-      report.findings,
-      [],
+    assert.equal(
+      report.findings.length,
+      0,
       "The review CLI found UI policy violations.",
     );
+    assert(!failed, "The review CLI failed.");
     console.log("Review UI command check passed.");
   } else {
     const page = await browser.newPage({

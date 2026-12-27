@@ -1,5 +1,5 @@
 import { ReadError, useRead } from "./read-error.tsx";
-import { replaceAddress } from "./address.ts";
+import { dashboardHash, replaceAddress } from "./address.ts";
 import {
   useCallback,
   useEffect,
@@ -407,14 +407,16 @@ export function WorkspaceMembers({
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [inviting, setInviting] = useState(
-    () => typeof location !== "undefined" && location.hash.endsWith("?invite"),
+    () =>
+      typeof location !== "undefined" && dashboardHash().endsWith("?invite"),
   );
   const [renewed, setRenewed] = useState<CreatedInvitation>();
   const load = useCallback(async () => {
     setDetails(await request<WorkspaceDetails>("/api/workspace"));
   }, [request]);
   useEffect(() => {
-    if (location.hash.endsWith("?invite")) replaceAddress("#workspace/members");
+    if (dashboardHash().endsWith("?invite"))
+      replaceAddress("#workspace/members");
   }, []);
   const readError = useRead(load);
   const act = async (work: () => Promise<void>) => {

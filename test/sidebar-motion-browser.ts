@@ -622,6 +622,17 @@ try {
   await expand.waitFor();
   await expand.click();
   await expand.waitFor({ state: "detached" });
+  const delays = await reduced
+    .locator(
+      '.lux-sidebar :is(.workspace-switcher-name, .frame-action, [data-sidebar="menu-button"] > div > span)',
+    )
+    .evaluateAll((labels) =>
+      labels.map((label) => getComputedStyle(label).transitionDelay),
+    );
+  assert(
+    delays.length > 0 && delays.every((delay) => delay === "0s"),
+    `Sidebar labels waited ${delays.join(", ")}`,
+  );
   await reduced.close();
 
   // Known before this change: when collapsed, Kumo's icon-only nav buttons

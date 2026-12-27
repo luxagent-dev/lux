@@ -1,6 +1,7 @@
 "use client";
 
 import { ReadError, useRead } from "./read-error.tsx";
+import { workspaceApi } from "./workspace-api.ts";
 import {
   useCallback,
   useEffect,
@@ -141,7 +142,9 @@ function ChatDestination({
       choice: choice === "me" ? "me" : "channel",
     });
     if (agentId) params.set("agentId", agentId);
-    leaveFor(`/api/integrations/notifications/${kind}/start?${params}`);
+    leaveFor(
+      workspaceApi(`/api/integrations/notifications/${kind}/start?${params}`),
+    );
   };
   const notificationChoice = (
     <Select
