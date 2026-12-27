@@ -114,7 +114,7 @@
     "font var(--font-inter)": 1,
     "frame evidence.module.css": 4,
     "frame gallery.css": 1,
-    "heading <h1": 15,
+    "heading <h1": 16,
     "heading <h2": 5,
     "palette #00000099": 1,
     "palette #040404": 1,
@@ -159,6 +159,8 @@
     "size clamp(81.25%,40.625% + min(0.5556vw,0.78125svh),150%)": 1,
     "size max(0.6875rem,11px)": 1,
     "size max(0.875rem,13px)": 2,
+    "size max(1rem,16px)": 1,
+    "size min(2.25rem,17.75cqi)": 1,
     "weight font-semibold": 3
   },
   "app/(public)/accuracy/page.tsx": {
@@ -186,7 +188,8 @@
   },
   "app/auth-page.tsx": {
     "color #0f0f0f": 1,
-    "font var(--font-inter)": 1
+    "font var(--font-inter)": 1,
+    "heading <h1": 1
   },
   "app/demo/demo-pages.ts": {
     "color #0d1117": 1,
@@ -238,7 +241,8 @@
     "palette #ffffff24": 2
   },
   "app/homepage/account-look.ts": {
-    "size max(0.875rem,13px)": 1
+    "size max(0.875rem,13px)": 1,
+    "size max(1rem,16px)": 1
   },
   "app/homepage/account-page.tsx": {
     "size 1.5rem": 1,
@@ -421,7 +425,8 @@
     "size calc(18 * var(--u))": 1,
     "size calc(20 * var(--u))": 1,
     "size calc(74.6 * var(--u))": 1,
-    "size clamp(81.25%,40.625% + min(0.5556vw,0.78125svh),150%)": 1
+    "size clamp(81.25%,40.625% + min(0.5556vw,0.78125svh),150%)": 1,
+    "size min(2.25rem,17.75cqi)": 1
   },
   "app/homepage/nav.tsx": {
     "color #232323": 1
