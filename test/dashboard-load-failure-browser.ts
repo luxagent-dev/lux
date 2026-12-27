@@ -17,7 +17,7 @@ const lines: Record<string, unknown>[] = [];
 let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
 const browser = await chromium.launch();
 try {
-  const closed = testPort();
+  const closed = await testPort();
   app = await createHostedHTTPFixture(
     // Nothing listens here, so every read of the database fails.
     { DATABASE_URL: `postgresql://lux@127.0.0.1:${closed}/lux` },

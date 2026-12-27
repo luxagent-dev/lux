@@ -85,7 +85,7 @@ proxy.on("connect", (request, socket, head) => {
 await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
 const proxyPort = (proxy.address() as { port: number }).port;
 // This port has no server. Only the fixture proxy can route it to the TLS server.
-const unusedPort = testPort();
+const unusedPort = await testPort();
 const origin = "https://localhost:" + unusedPort;
 const proxyUrl = "http://fixture:proxy-password@127.0.0.1:" + proxyPort;
 Object.assign(process.env, {

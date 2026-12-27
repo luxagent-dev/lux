@@ -43,7 +43,7 @@ assert(
 const pool = new Pool({ connectionString: url });
 await migrate(pool);
 const secret = randomBytes(32).toString("hex"),
-  port = testPort(),
+  port = await testPort(),
   origin = `http://localhost:${port}`,
   userId = `user_${randomUUID()}`,
   owner = `clerk:${userId}`;
@@ -78,7 +78,7 @@ const encryptionKey = randomBytes(32).toString("base64");
 process.env.LUX_ENCRYPTION_KEY = encryptionKey;
 // The API token journey serves a synthetic provider on this port. The server's
 // own hosted run checks reach it through test/openai-fixture.ts.
-const providerPort = testPort();
+const providerPort = await testPort();
 const child = spawn(
   process.execPath,
   [

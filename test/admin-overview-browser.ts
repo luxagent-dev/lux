@@ -81,7 +81,7 @@ const reconciled = () =>
 await reconciled();
 
 const secret = randomBytes(32).toString("hex");
-const port = testPort();
+const port = await testPort();
 const origin = `http://localhost:${port}`;
 const { publicKey, privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,

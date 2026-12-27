@@ -11,7 +11,7 @@ export async function performanceNext(
   serverTimeZone?: string,
 ) {
   const clerk = clerkBuildFixture(directory);
-  const port = testPort();
+  const port = await testPort();
   const origin = `http://localhost:${port}`;
   const { publicKey, privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,

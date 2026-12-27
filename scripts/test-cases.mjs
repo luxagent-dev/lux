@@ -124,7 +124,7 @@ export async function caseWrappers(tasks, root = process.cwd()) {
     const file = join(directory, "case.mjs");
     await writeFile(
       file,
-      `process.env.LUX_TEST_CASE_ID=${JSON.stringify(task.id)};process.env.LUX_TEST_CASE=${JSON.stringify(JSON.stringify(task.values))};process.chdir(${JSON.stringify(directory)});await import(${JSON.stringify(pathToFileURL(resolve(root, task.file)).href)});\n`,
+      `process.env.LUX_TEST_CASE=${JSON.stringify(JSON.stringify(task.values))};process.chdir(${JSON.stringify(directory)});await import(${JSON.stringify(pathToFileURL(resolve(root, task.file)).href)});\n`,
     );
     files.push(file);
   }

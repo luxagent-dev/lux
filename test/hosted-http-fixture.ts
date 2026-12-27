@@ -58,7 +58,7 @@ export async function createHostedHTTPFixture(
   };
   try {
     await migrate(pool);
-    const port = testPort(),
+    const port = await testPort(),
       origin = `http://localhost:${port}`,
       encryption = randomBytes(32).toString("base64"),
       cronSecret = randomBytes(32).toString("hex"),

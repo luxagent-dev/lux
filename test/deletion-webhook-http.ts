@@ -16,7 +16,7 @@ assert(
 );
 const pool = new Pool({ connectionString: url });
 await migrate(pool);
-const port = testPort(),
+const port = await testPort(),
   origin = `http://localhost:${port}`;
 const encryption = randomBytes(32).toString("base64");
 Object.assign(process.env, {

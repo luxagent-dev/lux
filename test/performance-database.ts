@@ -51,7 +51,7 @@ export async function performanceDatabase({
     }
   }
   const directory = await mkdtemp(join(tmpdir(), "lux-performance-pg-"));
-  const port = testPort();
+  const port = await testPort();
   try {
     execFileSync("postgres", ["--version"], { stdio: "ignore" });
     execFileSync(

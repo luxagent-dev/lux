@@ -4,30 +4,31 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
 import { nextReady } from "./next-ready.ts";
-import { portFor, testPort } from "./test-port.ts";
-import { caseTasks } from "../scripts/test-cases.mjs";
+import { reservePorts, testPort } from "./test-port.ts";
 
-test("test files and split cases get separate ports below the dynamic range", () => {
-  const ports = new Set<number>();
-  const files = [
-    "test/performance-ui.mjs",
-    "test/sign-in-page-browser.ts",
-    "test/hosted-browser.ts",
-    "test/design-explorer-browser.ts",
-  ];
-  const cases = ["browser", "hosted"]
-    .flatMap((kind) => caseTasks(kind, files))
-    .map((task) => task.id);
-  for (const entry of new Set([...files, ...cases])) {
-    for (let index = 0; index < 32; index++) {
-      const port = portFor(entry, index);
-      assert(port >= 1024 && port < 32768);
-      assert(!ports.has(port));
-      ports.add(port);
+test("two launches with the same first choice hold separate blocks", async () => {
+  const first = await reservePorts(0);
+  try {
+    const second = await reservePorts(0);
+    try {
+      const ports = new Set<number>();
+      for (const block of [first, second]) {
+        for (let i = 0; i < 32; i++) {
+          const port = block.next();
+          assert(port >= 1024 && port < 32768);
+          assert(!ports.has(port));
+          ports.add(port);
+        }
+        assert.throws(() => block.next(), /No test ports/);
+      }
+    } finally {
+      second.close();
     }
-    assert.throws(() => portFor(entry, 32), /No test ports/);
+  } finally {
+    first.close();
   }
-  assert.notEqual(testPort(), testPort());
+  const ports = await Promise.all([testPort(), testPort()]);
+  assert.notEqual(ports[0], ports[1]);
 });
 
 test("a listening neighbour cannot hide a failed server", async () => {

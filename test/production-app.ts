@@ -8,7 +8,7 @@ export async function startProductionApp(
   directory = ".",
   settings: Record<string, string> = {},
 ) {
-  const port = testPort();
+  const port = await testPort();
   const origin = `http://localhost:${port}`;
   const child = spawn(
     process.execPath,

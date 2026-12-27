@@ -110,7 +110,7 @@ export async function selfHostedServer(
   );
   const providerPort = await listen(providerServer, "0.0.0.0");
 
-  const port = testPort();
+  const port = await testPort();
   const origin = `http://localhost:${port}`;
   const project = `lux-release-${randomBytes(4).toString("hex")}`;
   const envPath = resolve(output, ".env");

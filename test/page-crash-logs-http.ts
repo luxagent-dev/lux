@@ -13,7 +13,7 @@ process.env.LUX_TEST_DATABASE_URL = database.url;
 let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
 const lines: Record<string, unknown>[] = [];
 try {
-  const closed = testPort();
+  const closed = await testPort();
   app = await createHostedHTTPFixture(
     {
       // Nothing listens here, so every page that reads the database fails.
