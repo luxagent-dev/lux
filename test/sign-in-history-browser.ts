@@ -120,6 +120,15 @@ async function backDuringListUpdate(page: Page) {
       { capture: true },
     );
   });
+  // Back can beat the workspace switcher after a reload. The server already
+  // supplied the current workspace, so both list requests must still work.
+  const workspaces = "**/api/workspaces";
+  let resume = () => {};
+  const waiting = new Promise<void>((resolve) => (resume = resolve));
+  await page.route(workspaces, async (route) => {
+    await waiting;
+    await route.continue();
+  });
   await page.reload();
   await heading(page, "Runs").waitFor();
   const path = "**/api/findings/search";
@@ -151,11 +160,13 @@ async function backDuringListUpdate(page: Page) {
     await page.getByRole("menuitemcheckbox", { name: "Unread only" }).click();
     await page.waitForURL(/unreadOnly=true/);
     assert.ok(!page.url().includes("severity=high"));
-    await page.getByRole("button", { name: /^Filter and view/ }).click();
+    // Checkboxes keep the menu open while the list updates.
     await page.getByRole("menuitemcheckbox", { name: "Unread only" }).click();
     await page.waitForURL(/\/findings$/);
   } finally {
     release();
+    resume();
+    await page.unroute(workspaces);
     await page.unroute(path);
   }
 }

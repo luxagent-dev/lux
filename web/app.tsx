@@ -848,13 +848,18 @@ export function Dashboard({
     [selectedOwner, signingOut],
   );
   const workspaces = useWorkspaceList(request, !!state?.hosted, state?.csrf);
-  useEffect(
-    () =>
-      workspaces && resolveAddress
-        ? followPagePaths(workspaces, resolveAddress, request)
-        : undefined,
-    [workspaces, resolveAddress, request],
-  );
+  useEffect(() => {
+    if (!resolveAddress) return;
+    // Back can arrive before the switcher loads. The server already named
+    // the open workspace, so its list and filters can be restored at once.
+    if (workspaces) return followPagePaths(workspaces, resolveAddress, request);
+    if (selectedOwner && selectedSlug)
+      return followPagePaths(
+        { current: selectedOwner, slug: selectedSlug },
+        resolveAddress,
+        request,
+      );
+  }, [workspaces, resolveAddress, request, selectedOwner, selectedSlug]);
 
   // Resting the pointer on a run link, or moving keyboard focus to one, starts
   // reading that run so it opens without waiting. A read is used once, within
