@@ -7,13 +7,32 @@ export const keptPageScript = `(() => {
 // The server can show the loading frame before React handles shortcuts.
 // A hash survives the router starting and Search sets its path once loaded.
 // Hydration can stop the key at the document before it bubbles.
+let typed;
+const fragment = () => typed ? "#search?" + new URLSearchParams({q: typed}) : "#search";
+window.addEventListener("popstate", () => { typed = undefined; });
+window.addEventListener("focusin", event => {
+  if (event.target.matches?.(".search-page input")) typed = undefined;
+});
 window.addEventListener("keydown", (event) => {
-  if (event.key !== "/" || event.defaultPrevented || event.metaKey || event.ctrlKey ||
-      event.altKey || event.isComposing || !document.querySelector(".lux-workspace main.app-main[aria-busy=true]") ||
+  if (event.defaultPrevented || event.keyCode === 229 || event.metaKey || event.ctrlKey ||
+      event.altKey || event.isComposing ||
       event.target.closest?.("input, textarea, select, [contenteditable], [role=combobox]") ||
       document.querySelector("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
+  if (typed !== undefined && location.hash === fragment()) {
+    if (event.target !== document.body) return;
+    if (event.key === "Backspace") typed = Array.from(typed).slice(0, -1).join("");
+    else if (Array.from(event.key).length === 1) {
+      if (typed.length + event.key.length <= 200) typed += event.key;
+    } else return;
+    History.prototype.replaceState.call(history, null, "", fragment());
+  } else {
+    if (event.key !== "/" || !document.querySelector(".lux-workspace main.app-main[aria-busy=true]")) return;
+    if (!/^#search(?:[?]|$)/.test(location.hash)) {
+      location.hash = "search";
+      typed = "";
+    }
+  }
   event.preventDefault();
-  if (!/^#search(?:[?]|$)/.test(location.hash)) location.hash = "search";
 }, true);
 const dashboard = path => path === "/" || path === "/search" || path === "/reviews" || path.startsWith("/reviews/") || /^\\/[a-z0-9-]+\\/(?:finding|findings|agent|agents|project|run|runs|review|reviews|check|checks|usage|settings|search)(?:\\/|$)/.test(path);
 const stale = (state, from, to) => state?.__NA && from.href !== to.href &&

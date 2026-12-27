@@ -373,6 +373,28 @@ try {
     );
     await viewer.goto(app.origin + "/reviews/" + headingRepository + "/pull/1");
     await viewer.getByText("Temporarily unavailable.").waitFor();
+    await viewer.getByRole("button", { name: /^Choose repository/ }).click();
+    await viewer.getByLabel("Search repositories", { exact: true }).waitFor();
+    assert.equal(
+      await viewer.getByText("No repositories selected.").count(),
+      0,
+    );
+    await viewer.keyboard.press("Escape");
+    await viewer.route("**/api/reviews/repositories", (route) =>
+      route.request().postDataJSON().page === 1
+        ? route.fulfill({
+            json: {
+              repositories: [{ id: 1, full_name: headingRepository }],
+              hasMore: true,
+            },
+          })
+        : route.fulfill({
+            status: 403,
+            json: {
+              error: "Your workspace role does not permit this operation.",
+            },
+          }),
+    );
     await viewer.getByRole("button", { name: "Try again" }).click();
     await viewer.locator('[data-recording-ready="true"]').waitFor();
     assert.equal(
@@ -385,6 +407,15 @@ try {
     await viewer.getByRole("menuitem", { name: "Move to back" }).waitFor();
     assert.equal(
       await viewer.getByRole("menuitem", { name: "Close PR" }).count(),
+      0,
+    );
+    await viewer.keyboard.press("Escape");
+    await viewer.getByRole("button", { name: /^Choose repository/ }).click();
+    await viewer.getByRole("button", { name: "More repositories" }).click();
+    await viewer.getByText("Ask your Lux administrator for access.").waitFor();
+    await viewer.keyboard.press("Escape");
+    assert.equal(
+      await viewer.getByRole("button", { name: "Try again" }).count(),
       0,
     );
     await viewer.close();
@@ -628,6 +659,8 @@ try {
       "Toggle review queue",
       "More review actions",
       "Description",
+      "Show change outlines",
+      "Fullscreen",
       "Previous review",
       "Next review",
       "Request changes",

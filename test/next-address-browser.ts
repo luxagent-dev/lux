@@ -41,6 +41,7 @@ try {
   });
   assert.equal(created.status, 201);
   const company = (await created.json()).owner as string;
+  let companyAgent = "";
   for (const workspace of [owner, company]) {
     const store = new PostgresStore(workspace);
     const project = await store.insert(
@@ -51,6 +52,7 @@ try {
       "agent",
       agentSchema.parse({ projectId: project.id, name: "Checkout" }),
     );
+    if (workspace === company) companyAgent = agent.id;
     const now = new Date().toISOString();
     const runId = randomUUID();
     const findingId = randomUUID();
@@ -93,6 +95,19 @@ try {
       );
   }
 
+  const rule = randomUUID();
+  await pool.query(
+    "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,1,'fixture',1,'unused')",
+    [company],
+  );
+  await pool.query(
+    "INSERT INTO lux_deployment_rules(id,owner,installation_id,repository_id,repository_name,agent_id) SELECT $1,owner,1,1,'shop/site',id FROM lux_records WHERE owner=$2 AND kind='agent'",
+    [rule, company],
+  );
+  await pool.query(
+    "INSERT INTO lux_preview_checks(id,owner,rule_id,repository,deployment_id,sha,preview_origin) VALUES(gen_random_uuid(),$1,$2,'shop/site',1,'a','https://shop.example')",
+    [company, rule],
+  );
   const clerk = clerkBuildFixture();
   const member = "user_token_email_" + randomUUID();
   await pool.query(
@@ -325,6 +340,18 @@ try {
         await title.waitFor();
         assert.equal(page.url(), origin + titled);
       }
+      const agent = origin + "/northwind/agent/1/checkout";
+      const checkout = page.getByRole("heading", {
+        name: "Checkout",
+        level: 1,
+        exact: true,
+      });
+      await page.goto(origin + "/#agent/" + companyAgent);
+      await page.waitForURL(agent);
+      await checkout.waitFor();
+      await page.reload();
+      await checkout.waitFor();
+      assert.equal(page.url(), agent);
       const logs = origin + "/northwind/run/1/logs?finding=NOR-1";
       await page.goto(origin + "/#logs/" + run + "?finding=" + id);
       await page.waitForURL(logs);
@@ -359,6 +386,37 @@ try {
         assert.equal((await title.innerText()).trim(), "Search");
       } finally {
         await rename("The order is lost");
+      }
+
+      const personal = (
+        await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+          "clerk:" + member,
+        ])
+      ).rows[0].slug;
+      const switcher = page.locator(
+        width === 390
+          ? ".mobile-topbar .workspace-switcher"
+          : ".lux-sidebar .workspace-switcher",
+      );
+      for (const [from, to] of [
+        ["runs", "runs"],
+        ["run/1/logs", "runs"],
+        ["check/1", "checks"],
+        ["reviews", "reviews"],
+        ["review/shop/site/1", "reviews"],
+      ] as const) {
+        const source = origin + "/northwind/" + from;
+        await page.goto(source);
+        await switcher.getByText("Northwind", { exact: true }).waitFor();
+        assert.equal(page.url(), source);
+        await switcher.click();
+        await page
+          .getByRole("menuitem", { name: "Switch workspace", exact: true })
+          .click();
+        await page.getByRole("menuitemradio", { name: /^Personal/ }).click();
+        await page.waitForURL(origin + "/" + personal + "/" + to);
+        await switcher.getByText("Personal", { exact: true }).waitFor();
+        assert.equal(page.url(), origin + "/" + personal + "/" + to);
       }
     } finally {
       await context.close();
@@ -755,6 +813,28 @@ try {
           await page.waitForURL((url) => url.hash === hash, {
             waitUntil: "commit",
           });
+          if (hash === "#search") {
+            await page.keyboard.type("NOR-1 m");
+            // Playwright's US keyboard has no umlaut key.
+            await page.locator("body").dispatchEvent("keydown", { key: "ü" });
+            await page.keyboard.type("lx");
+            await page.keyboard.press("Backspace");
+            // Model the gap after the busy frame goes away and before
+            // the lazy search field mounts, without racing the network.
+            await page.evaluate(() => {
+              const main = document.querySelector("main.app-main[aria-busy]")!;
+              main.removeAttribute("aria-busy");
+              for (const key of "ler")
+                document.body.dispatchEvent(
+                  new KeyboardEvent("keydown", {
+                    key,
+                    bubbles: true,
+                    cancelable: true,
+                  }),
+                );
+              main.setAttribute("aria-busy", "true");
+            });
+          }
         } finally {
           await held.query("ROLLBACK");
           held.release();
@@ -765,13 +845,17 @@ try {
         name: "Search this workspace",
       });
       await search.waitFor();
-      await page.waitForURL(urlFor("search"));
-      assert.equal(page.url(), urlFor("search"), at);
+      assert.equal(await search.inputValue(), "NOR-1 müller", at);
+      await page.waitForURL(urlFor("search#search?q=NOR-1+m%C3%BCller"));
       assert(
         await search.evaluate((input) => document.activeElement === input),
         at,
       );
-      await page.keyboard.type("order");
+      await page.keyboard.type("s");
+      assert.equal(await search.inputValue(), "NOR-1 müllers", at);
+      await search.fill("ord");
+      await page.keyboard.type("er");
+      assert.equal(await search.inputValue(), "order", at);
       await page
         .locator(".search-page [data-search-row]", {
           hasText: "The order is lost",

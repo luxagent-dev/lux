@@ -16,7 +16,10 @@ export const homepageMetadata: Metadata = {
   title: site.title,
   description: site.description,
   applicationName: site.brand,
-  alternates: { canonical: "/", types: { "text/plain": "/llms.txt" } },
+  alternates: {
+    canonical: "/",
+    types: { "text/plain": "/llms.txt", "text/markdown": "/home.md" },
+  },
   openGraph: {
     type: "website",
     url: "/",

@@ -309,10 +309,18 @@ try {
       await page
         .getByLabel("Snooze until", { exact: true })
         .fill("2030-01-01T09:00");
-      await page
-        .getByRole("button", { name: "Save snooze", exact: true })
-        .click();
+      const saveButton = page.getByRole("button", {
+        name: "Save snooze",
+        exact: true,
+      });
+      await saveButton.focus();
+      await page.keyboard.press("Enter");
       await page.getByRole("dialog").getByRole("alert").waitFor();
+      assert(
+        await saveButton.evaluate(
+          (button) => button === document.activeElement,
+        ),
+      );
       await page.keyboard.press("Escape");
       assert.equal(
         await page

@@ -1,4 +1,4 @@
-// Failures: a page's Markdown and the page disagree; a count on the accuracy
+// Failures: a page's Markdown and the page disagree; a count on the results
 // page doesn't match its own table; agents can't read a page at its address
 // plus ".md" or find it in llms.txt; search engines can't find it in the
 // sitemap; a page lacks its own address, description, or link preview picture; a
@@ -17,10 +17,12 @@ import {
   chromium,
   firefox,
   type BrowserContextOptions,
+  type Locator,
   type Page,
 } from "playwright";
 import { parse } from "yaml";
-import { contentPages } from "../app/content-pages.ts";
+import { table } from "../app/content.ts";
+import { contentPages, includeHomePricing } from "../app/content-pages.ts";
 import { startProductionApp } from "./production-app.ts";
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
 import { PREVIEW_CHECKS_PER_PULL } from "../src/preview-checks.ts";
@@ -68,6 +70,11 @@ const policy = {
         "The choices of a segmented control touch, so the pointer never leaves it on the way from one to the next.",
     },
     {
+      selector: "details:not([open]) > dl *",
+      rules: ["content-clipping"],
+      reason: "A closed report hides its details.",
+    },
+    {
       selector: ".sr-only",
       rules: ["content-clipping"],
       reason: "Words for screen readers only.",
@@ -105,6 +112,66 @@ async function agentsAndSearch() {
     /^- \[Guides\]\(https?:\/\/[^/]+\/guides\): how to test apps and MCP servers with Lux$/m,
   );
   assert.equal(sitemap.match(/\/guides<\/loc>/g)?.length, 1);
+
+  for (const [guide, target] of [
+    ["beyond-code-review", "model-release-dates"],
+    ["keep-bugs-fixed", "model-release-dates"],
+    ["claude-code-and-codex", "dailyo"],
+  ]) {
+    const source = await file(`guides/${guide}`);
+    assert.ok(source.includes(`](/results#${target})`), guide);
+  }
+  assert.ok(llms.includes("/pricing)"), "The index links to pricing");
+  for (const path of ["home", "privacy", "terms", "support"]) {
+    const address = `/${path}.md`;
+    assert.ok(llms.includes(address), address);
+    const response = await fetch(app.origin + address);
+    assert.equal(response.status, 200, address);
+    assert.match(response.headers.get("content-type")!, /^text\/markdown/);
+    const plain = (text: string) =>
+      text
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/[^\p{L}\p{N}]+/gu, "")
+        .toLowerCase();
+    const markdown = plain(await response.text());
+    const { page, context } = await open(path === "home" ? "" : path);
+    try {
+      const href = await page
+        .locator('link[rel="alternate"][type="text/markdown"]')
+        .getAttribute("href");
+      assert.equal(new URL(href!, app.origin).pathname, address);
+      // Read the page's own copy in order, excluding the interactive demos.
+      const selector =
+        path === "home"
+          ? [
+              "#top .hero-copy",
+              "main > section:not(#pricing, #replay) > div > div:has(> h2)",
+              "#how-it-works article > div:first-child",
+              "#features article",
+              ...(includeHomePricing ? ["#pricing"] : []),
+            ].join(", ")
+          : "main header, main article";
+      const visible = await page.locator(selector).evaluateAll((blocks) =>
+        blocks
+          .map((block) => {
+            const copy = block.cloneNode(true) as Element;
+            // Step numbers and controls belong to the interactive demo.
+            if (block.closest("#how-it-works")) {
+              copy.querySelector("h3 > span")?.remove();
+              copy.querySelector('a[href="#console"]')?.remove();
+            }
+            return copy.textContent;
+          })
+          .join(" "),
+      );
+      assert.ok(
+        markdown === plain(visible),
+        `${address} differs from the page`,
+      );
+    } finally {
+      await context.close();
+    }
+  }
   for (const path of paths) {
     const source = await file(path);
     const { title, description } = facts(source);
@@ -168,44 +235,196 @@ async function limits() {
   checks.push("The preview guide's limits are the product's limits");
 }
 
-async function accuracy() {
-  const { context, page, errors } = await open("accuracy");
-  const options = page.getByRole("option");
-  const total = await options.count();
-  const real = await page
-    .locator('[role="option"][data-result="real"]')
-    .count();
-  const heading = `${real} of ${total}`;
-  await page.getByText(heading, { exact: true }).waitFor();
-  const source = await file("accuracy");
-  assert.ok(source.includes(`reported ${total} bugs`));
-  assert.ok(source.includes(`${total - real} of the ${total} were arguable`));
-  // Every report opens by keyboard, in every arrangement.
-  const list = page.getByRole("listbox", { name: "Bug reports" });
-  for (const view of ["By app", "By result", "All"]) {
-    await page.getByText(view, { exact: true }).click();
-    await page.waitForTimeout(700);
-    await page.screenshot({ path: `${output}/accuracy ${view}.png` });
-    await list.focus();
-    await page.keyboard.press("Home");
-    const seen = new Set<string | null>();
-    for (let index = 0; index < total; index++) {
-      seen.add(await list.getAttribute("aria-activedescendant"));
-      await page.keyboard.press("ArrowRight");
-    }
-    assert.equal(seen.size, total, `${view}: some reports can't be reached`);
+const plainText = (text: string) =>
+  text.replace(/\s+/g, " ").replaceAll("’", "'").toLowerCase();
+
+// The downloads and structured data say what the page's table says.
+async function downloads(source: string, rows: Record<string, string>[]) {
+  const { published, updated } = facts(source);
+  const json = JSON.parse(await read("/results.json"));
+  const response = await fetch(`${app.origin}/results.csv`);
+  assert.match(response.headers.get("content-type")!, /^text\/csv/);
+  const cells = [
+    ...(await response.text()).matchAll(/"((?:[^"]|"")*)"(?:,|\r\n)/g),
+  ].map(([, text]) => text!.replaceAll('""', '"'));
+  const names = cells.slice(0, 8);
+  assert.equal(cells.length, (rows.length + 1) * names.length);
+  const saved = rows.map((_, index) =>
+    Object.fromEntries(
+      names.map((name, at) => [name, cells[(index + 1) * 8 + at]!]),
+    ),
+  );
+  assert.deepEqual(saved, json.reports, "The CSV and the JSON disagree.");
+  for (const [index, row] of rows.entries()) {
+    const { replay_url, ...report } = saved[index]!;
+    assert.deepEqual(report, {
+      report: row.Report,
+      app: row.App,
+      severity: row.Severity!.toLowerCase(),
+      result: row.Result!.toLowerCase(),
+      replay_showed: row["What the replay showed"],
+      why: row.Why,
+      wrong_detail: row["Wrong detail"],
+    });
+    assert.equal(Boolean(replay_url), Boolean(row.Replay));
+    // A spreadsheet runs a cell that starts like this as a formula.
+    for (const value of Object.values(report))
+      assert.doesNotMatch(value!, /^[=+@\t-]/);
   }
+  assert.match(json.method, /did not measure the bugs it missed/);
+  const limit =
+    "They could see later fixes, but had to judge from the replay alone.";
+  assert.ok(json.method.includes(limit));
+  assert.ok(source.includes(limit));
+  const html = await read("/results");
+  assert.ok(html.includes(limit));
+  const data = JSON.parse(/ld\+json">(.*?)<\/script>/.exec(html)![1]!);
+  for (const type of ["Article", "Dataset"]) {
+    const entry = data["@graph"].find(
+      (item: Record<string, unknown>) => item["@type"] === type,
+    );
+    assert.equal(entry.datePublished, published);
+    assert.equal(entry.dateModified, updated);
+  }
+  checks.push("The downloads and structured data match the page's table");
+}
+
+async function everyReport() {
+  const { context, page, errors } = await open("results");
+  const source = await file("results");
+  // Every number that can be counted, counted again from the table.
+  const rows = table(source.split("## All 86 reports")[1]!.split("\n## ")[0]!);
+  const total = rows.length;
+  const tally = (name: string, value: string) =>
+    rows.filter((row) => row[name] === value).length;
+  const real = tally("Result", "Real");
+  const arguable = tally("Result", "Arguable");
+  const details = rows.filter((row) => row["Wrong detail"]).length;
+  assert.equal(new Set(rows.map(({ App }) => App)).size, 7);
+  for (const claim of [
+    `reported ${total} bugs in seven apps`,
+    `**${real} real.**`,
+    `**${arguable} arguable.**`,
+    `**${tally("Result", "Wrong")} wrong.**`,
+    `${details} of the ${total} also got a detail wrong`,
+    `${tally("Severity", "Medium")} reports medium and ${tally("Severity", "Low")} low`,
+    `${real} were real, ${arguable} were arguable, none were wrong, and ${details} got a detail wrong`,
+  ])
+    assert.ok(source.includes(claim), claim);
+  await downloads(source, rows);
+
+  // Every report opens by keyboard and says what its replay showed.
+  const list = page.locator("#reports > li:visible");
+  await page.getByRole("button", { name: `Show all ${total}` }).click();
+  assert.equal(await list.count(), total);
+  await page.locator("#reports summary").first().focus();
+  const seen = new Set<string>();
+  for (let index = 0; index < total; index++) {
+    await page.keyboard.press("Enter");
+    const open = page.locator("#reports details[open]");
+    seen.add((await open.last().innerText()).replace(/\s+/g, " "));
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+  }
+  assert.equal(seen.size, total, "Some reports can't be reached.");
+  const texts = plainText([...seen].join(" "));
+  for (const row of rows)
+    for (const name of ["Report", "What the replay showed", "Why"])
+      assert.ok(
+        texts.includes(plainText(row[name]!.replaceAll("`", ""))),
+        row[name],
+      );
+
+  // Each filter shows what the table counts.
+  const result = page.getByRole("group", { name: "Result" });
+  for (const [name, count] of [
+    ["Real", real],
+    ["Arguable", arguable],
+    ["Wrong detail", details],
+  ] as const) {
+    await result.getByRole("button", { name, exact: true }).click();
+    await page.getByText(`${count} reports`, { exact: true }).waitFor();
+    assert.equal(await list.count(), count);
+  }
+  await result.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByRole("button", { name: "All apps" }).click();
+  await page.getByRole("menuitemradio", { name: /^Hexmix/ }).click();
+  assert.equal(await list.count(), tally("App", "Hexmix"));
+  await page.screenshot({ path: `${output}/reports.png` });
+
+  // The two older pages lead here, and a link to one bug still finds it.
+  for (const path of ["/bugs", "/accuracy", "/bugs.md", "/accuracy.md"]) {
+    const moved = await fetch(app.origin + path, { redirect: "manual" });
+    assert.equal(moved.status, 308, path);
+    assert.equal(
+      new URL(moved.headers.get("location")!, app.origin).pathname,
+      path.endsWith(".md") ? "/results.md" : "/results",
+    );
+  }
+  await page.goto(`${app.origin}/accuracy#report-85`);
+  assert.ok(page.url().endsWith("/results#report-85"));
+  const last = page.locator("#report-85 summary");
+  await last.waitFor();
+  assert.ok(
+    (await last.innerText()).includes(rows[85]!.Report!.replaceAll("`", "")),
+  );
+  await page.goto(`${app.origin}/bugs#model-release-dates`);
+  assert.ok(page.url().endsWith("/results#model-release-dates"));
+  await page.waitForFunction(() => {
+    const { top } = document
+      .getElementById("model-release-dates")!
+      .getBoundingClientRect();
+    return top >= 0 && top < 200;
+  });
   assert.deepEqual(errors, []);
   await context.close();
-  checks.push(`All ${total} reports open by keyboard in every arrangement`);
+  checks.push(
+    `All ${total} reports open by keyboard, and old links still work`,
+  );
+}
+
+// A step of a recording leads to its place in the video, which plays on, and
+// the lit step follows.
+async function followsVideo(bug: Locator, step: Locator) {
+  const video = bug.locator("video:not(.invisible)");
+  await bug.getByRole("button", { name: /^Pause/ }).waitFor();
+  // Watched in the page: on a busy machine a short step can end between two calls.
+  const seen = await step.evaluate(
+    (button, element) =>
+      new Promise<{ sharp: boolean; played: number; time: number }>((done) => {
+        const video = element as HTMLVideoElement;
+        const until = performance.now() + 10_000;
+        let from: number | undefined;
+        let played = 0;
+        requestAnimationFrame(function watch() {
+          const { currentTime: time, paused, seeking, videoWidth } = video;
+          const lit = button.getAttribute("aria-current") === "step";
+          if (lit && !paused && !seeking && videoWidth) {
+            from ??= time;
+            played = Math.max(played, time - from);
+          }
+          if (played > 0.2 || performance.now() > until)
+            done({ sharp: videoWidth >= 2 * 1120, played, time });
+          else requestAnimationFrame(watch);
+        });
+      }),
+    await video.elementHandle(),
+  );
+  assert.ok(seen.sharp, "The video is not sharp.");
+  assert.ok(
+    seen.played > 0.2,
+    `${await step.textContent()}: not lit while it plays, at ${seen.time}`,
+  );
 }
 
 async function replays() {
-  const { context, page, errors } = await open("bugs", {
+  const { context, page, errors } = await open("results", {
     reducedMotion: "reduce",
   });
   const bugs = page.locator("section").filter({
-    has: page.getByRole("button", { name: /^(Play|Play the fix|Play again):/ }),
+    has: page.getByRole("button", {
+      name: /^(Pause|Play|Play the fix|Play again):/,
+    }),
   });
   const names = await page
     .getByRole("button", { name: /^Play:/ })
@@ -226,16 +445,52 @@ async function replays() {
           await shown.elementHandle(),
         );
         assert.ok(await shown.getAttribute("alt"));
+        await followsVideo(bug, steps.nth(step));
       }
     }
   }
-  // Reduced motion: nothing plays until it is asked to.
-  assert.equal(await page.getByRole("button", { name: /^Pause/ }).count(), 0);
   assert.deepEqual(errors, []);
   await context.close();
 
-  const moving = await open("bugs");
-  const first = moving.page.locator("ol").first().locator("button");
+  // Reduced motion: nothing plays until it is asked to, and no video loads
+  // before its bug is near the screen.
+  const still = await open("results", { reducedMotion: "reduce" });
+  await still.page.setViewportSize({ width: 320, height: 100 });
+  await still.page.reload();
+  await still.page.waitForTimeout(800);
+  const early = await still.page
+    .locator("video")
+    .evaluateAll((videos) =>
+      videos
+        .filter((video) => video.getBoundingClientRect().top > 100 + 600)
+        .map((video) => (video as HTMLVideoElement).readyState),
+    );
+  assert.ok(early.length > 0 && early.every((state) => state === 0));
+  await still.page
+    .locator("video")
+    .first()
+    .evaluate((video) => video.scrollIntoView({ block: "center" }));
+  await still.page.waitForTimeout(1200);
+  assert.equal(
+    await still.page.getByRole("button", { name: /^Pause/ }).count(),
+    0,
+  );
+  assert.ok(
+    await still.page
+      .locator("video")
+      .evaluateAll((all) =>
+        all.every((video) => (video as HTMLVideoElement).paused),
+      ),
+  );
+  assert.deepEqual(still.errors, []);
+  await still.context.close();
+
+  const moving = await open("results");
+  const first = moving.page.locator("main ol").first().locator("button");
+  await moving.page
+    .locator("main section img")
+    .first()
+    .evaluate((image) => image.scrollIntoView({ block: "center" }));
   await moving.page
     .getByRole("button", { name: /^Pause:/ })
     .first()
@@ -243,9 +498,9 @@ async function replays() {
   await moving.page.waitForFunction(
     (last) => last?.getAttribute("aria-current") === "step",
     await first.last().elementHandle(),
-    { timeout: 20_000 },
+    { timeout: 30_000 },
   );
-  await moving.page.screenshot({ path: `${output}/bugs replayed.png` });
+  await moving.page.screenshot({ path: `${output}/results replayed.png` });
   await moving.context.close();
   checks.push("Each bug replays every step, before and after its fix");
 }
@@ -275,10 +530,15 @@ async function pushes() {
   await push.scrollIntoViewIfNeeded();
   await page.getByText("Lux results for commit 3f9a1c2").waitFor();
   await page.getByText("Tested. Found a bug.").waitFor();
-  await push.click();
-  await push.click();
+  await push.evaluate(async (button: HTMLButtonElement) => {
+    button.click();
+    // Let React render the running test before the browser can fire its timer.
+    await Promise.resolve();
+    button.click();
+  });
   await page.getByText("Stopped. A newer commit replaced it.").waitFor();
   await page.getByText("Lux results for commit 60c4e9a").waitFor();
+  assert.equal(await page.getByText(/^Lux results for commit /).count(), 1);
   while (await push.count()) await push.click();
   await page
     .getByText(
@@ -366,8 +626,7 @@ async function looks(name: string, options: BrowserContextOptions) {
         })
         .map((image) => image.getAttribute("src")),
     );
-    if (path !== "bugs" && wide.length)
-      problems.push(`${path} cuts off ${wide.join(", ")}`);
+    if (wide.length) problems.push(`${path} cuts off ${wide.join(", ")}`);
     await context.close();
   }
   assert.equal(problems.join("\n"), "", name);
@@ -480,6 +739,48 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   checks.push(`${name}: the top bar stays in place from page to page`);
 }
 
+// Keep the two trips to Features together so a failure shows which one moved.
+function traceSectionLinks() {
+  const events: unknown[] = [];
+  const controller = new AbortController();
+  const record = (source: string) => {
+    const sections =
+      source === "scroll"
+        ? undefined
+        : [...document.querySelectorAll("main section[id]")].map((section) => [
+            section.id,
+            section.getBoundingClientRect().top + scrollY,
+            section.clientHeight,
+          ]);
+    events.push({
+      ms: Math.round(performance.now()),
+      source,
+      hash: location.hash,
+      y: scrollY,
+      saved: history.state?.top,
+      bottom: sections && document.documentElement.scrollHeight - innerHeight,
+      sections,
+    });
+  };
+  for (const type of ["click", "popstate", "scroll", "scrollend"])
+    window.addEventListener(type, () => record(type), {
+      signal: controller.signal,
+    });
+  const original = window.scrollTo;
+  window.scrollTo = new Proxy(original, {
+    apply(target, receiver, args) {
+      record(`scrollTo ${JSON.stringify(args)} ${new Error().stack}`);
+      return Reflect.apply(target, receiver, args);
+    },
+  });
+  return () => {
+    record("stop");
+    controller.abort();
+    window.scrollTo = original;
+    return events;
+  };
+}
+
 // Back returns to the place the visitor left, though the page they come from is
 // shorter. The mistake depends on timing, so this tries many times.
 async function goingBack(
@@ -510,21 +811,29 @@ async function goingBack(
       document.querySelector<HTMLElement>('.nav a[href="#features"]')!.click(),
     );
 
-  // A busy machine takes longer to scroll there.
+  // A busy browser can report the same position twice mid-scroll. Check that
+  // the Features section has reached its target before recording the position.
   const scrollEnd = async () => {
-    const ended = await page.evaluate(async () => {
+    const position = await page.evaluate(async () => {
       const until = performance.now() + 20_000;
-      for (let last = -1; last !== scrollY || last < 1000;) {
-        if (performance.now() > until) return false;
+      const features = document.getElementById("features")!;
+      const atFeatures = () =>
+        Math.abs(
+          features.getBoundingClientRect().top -
+            parseFloat(getComputedStyle(features).scrollMarginTop),
+        ) < 4;
+      for (let last = -1; last !== scrollY || last < 1000 || !atFeatures();) {
+        if (performance.now() > until) return null;
         last = scrollY;
         await new Promise((resolve) => setTimeout(resolve, 300));
       }
-      return true;
+      return scrollY;
     });
     assert.ok(
-      ended,
+      position !== null,
       `${name}: 20 seconds after a section link, the page is at ${await place()} and not at rest in the section.`,
     );
+    return position;
   };
 
   for (const link of ["See what a test costs", "Privacy", "Terms", "Guides"])
@@ -595,18 +904,28 @@ async function goingBack(
   await page.goto(`${app.origin}/`);
   await home.waitFor();
   await page.waitForTimeout(400);
-  await scrollTop(200);
-  await page.waitForTimeout(200);
-  await toSection();
-  await scrollEnd();
-  const section = await place();
-  // The same link works again after the visitor scrolls on.
-  await scrollTop(section + 700);
-  await page.waitForTimeout(200);
-  await toSection();
-  await page.waitForTimeout(100);
-  await scrollEnd();
-  near(await place(), section, `${name}, the same section again`);
+  const trace = await page.evaluateHandle(traceSectionLinks);
+  let section: number;
+  try {
+    await scrollTop(200);
+    await page.waitForTimeout(200);
+    await toSection();
+    section = await scrollEnd();
+    // The same link works again after the visitor scrolls on.
+    await scrollTop(section + 700);
+    await page.waitForTimeout(200);
+    await toSection();
+    await page.waitForTimeout(100);
+    await scrollEnd();
+    near(await place(), section, `${name}, the same section again`);
+  } catch (error) {
+    console.error(name, JSON.stringify(await trace.evaluate((stop) => stop())));
+    throw error;
+  }
+  await trace.evaluate((stop) => {
+    stop();
+  });
+  await trace.dispose();
   await page.evaluate(() => Object.assign(window, { sameDocument: true }));
   await leaveBy("Privacy");
   await page.goBack();
@@ -863,7 +1182,7 @@ try {
     agentsAndSearch(),
     previews(),
     limits(),
-    accuracy(),
+    everyReport(),
     replays(),
     logLine(),
     pushes(),

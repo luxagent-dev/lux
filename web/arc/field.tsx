@@ -17,10 +17,12 @@ type Text = { label?: string; onValueChange?: (value: string) => void };
 
 export const Input = forwardRef<
   HTMLInputElement,
-  Text & InputHTMLAttributes<HTMLInputElement>
->(function Input({ label, onValueChange, className, ...props }, ref) {
+  Text & InputHTMLAttributes<HTMLInputElement> & { busy?: boolean }
+>(function Input({ label, onValueChange, className, busy, ...props }, ref) {
   const control = {
     ...props,
+    // A pending save locks edits but keeps focus for an Enter retry.
+    ...(busy ? { readOnly: true, "aria-busy": true } : {}),
     className: className ? `arc-input ${className}` : "arc-input",
     onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
       props.onChange?.(event);

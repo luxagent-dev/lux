@@ -32,7 +32,7 @@ export const hrefFrom = (atHome: boolean, href: string) =>
 
 /** The public pages share one frame, so moving between them must not reload it. */
 const PUBLIC =
-  /^\/(?:docs|pricing|privacy|terms|support|results|bugs|accuracy|guides(?:\/[\w-]+)?)?(?:#.*)?$/;
+  /^\/(?:docs|pricing|privacy|terms|support|results|guides(?:\/[\w-]+)?)?(?:#.*)?$/;
 
 let smooth = 0;
 /** Only the way to a section is smooth. Firefox would also smooth its own return to a place. */

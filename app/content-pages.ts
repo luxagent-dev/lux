@@ -3,8 +3,7 @@
 // plus ".md". The pages are built from these files, so a file that a page can't
 // read stops the build.
 export const contentPages = {
-  bugs: "Bugs Lux found",
-  accuracy: "How often Lux is right",
+  results: "Bugs Lux found, and how often it was right",
   "guides/test-mcp-server": "Test an MCP server",
   "guides/preview-deployments": "Test preview deployments",
   "guides/beyond-code-review": "Test pull requests beyond code review",
@@ -16,3 +15,13 @@ export type ContentPath = keyof typeof contentPages;
 export const guidePaths = (Object.keys(contentPages) as ContentPath[]).filter(
   (path) => path.startsWith("guides/"),
 );
+
+export const markdownPages = [
+  ...Object.keys(contentPages),
+  "home",
+  "privacy",
+  "terms",
+  "support",
+];
+
+export const includeHomePricing = false;

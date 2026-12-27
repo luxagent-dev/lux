@@ -1,3 +1,5 @@
+import { ReadError, useRead } from "./read-error.tsx";
+import { ScheduleKey, type OpenProviderKeys } from "./schedule-key.tsx";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "../src/agent-brief.ts";
 import { ProviderKeySelect } from "./provider-key-select.tsx";
 import { CliSelection } from "./cli-selection.tsx";
@@ -11,7 +13,7 @@ import {
   TIME_LIMIT_FIELD,
 } from "../src/run-cost-copy.ts";
 import {
-  useEffect,
+  useCallback,
   useMemo,
   useState,
   type FormEvent,
@@ -278,6 +280,8 @@ const actionFor = (editor: EditorState) =>
             : "Create agent";
 
 export function EditorDialog({
+  openProviderKeys,
+  providerKeyDialog,
   editor,
   state,
   request,
@@ -289,6 +293,8 @@ export function EditorDialog({
   onCreated,
 }: {
   editor: EditorState;
+  openProviderKeys: OpenProviderKeys;
+  providerKeyDialog: ReactNode;
   state: State;
   request: RequestFn;
   close: () => void;
@@ -1013,6 +1019,7 @@ export function EditorDialog({
                   </div>
                   {state.hosted ? (
                     <ProviderKeySelect
+                      keys={state.billingKeys}
                       model={selectedModel}
                       value={draft.providerKeyId}
                       change={(value) => update("providerKeyId", value)}
@@ -1410,7 +1417,16 @@ export function EditorDialog({
                       setOpen={setProjectOptionsOpen}
                     />
                   ) : null}
-                  <ScheduleSettings draft={draft} update={update} />
+                  <ScheduleSettings draft={draft} update={update}>
+                    {draft.scheduled ? (
+                      <ScheduleKey
+                        state={state}
+                        model={selectedModel}
+                        selected={draft.providerKeyId}
+                        open={openProviderKeys}
+                      />
+                    ) : null}
+                  </ScheduleSettings>
                   <section className="setup-section">
                     <Checkbox.Group
                       legend="Send notifications for"
@@ -1460,6 +1476,7 @@ export function EditorDialog({
           ) : null}
         </form>
       </DialogFrame>
+      {providerKeyDialog}
     </Dialog.Root>
   );
 }
@@ -1487,33 +1504,21 @@ function CredentialFields({
   removeLogin: () => Promise<void>;
 }) {
   const [loginConfigured, setLoginConfigured] = useState(configured);
-  const [statusError, setStatusError] = useState("");
-  useEffect(() => {
-    if (!bounded || !draft.projectId) return;
-    let active = true;
-    setStatusError("");
-    setLoginConfigured(false);
-    void request<{ configured: boolean }>(
-      `/api/projects/${draft.projectId}/login-credentials`,
-    )
-      .then((status) => {
-        if (active) setLoginConfigured(status.configured);
-      })
-      .catch((cause) => {
-        if (active)
-          setStatusError(
-            cause instanceof Error
-              ? cause.message
-              : "Cannot load saved login status.",
-          );
-      });
-    return () => {
-      active = false;
-    };
-  }, [bounded, draft.projectId, request]);
+  const readLogin = useCallback(
+    async (signal: AbortSignal) => {
+      if (!bounded || !draft.projectId) return;
+      setLoginConfigured(false);
+      const status = await request<{ configured: boolean }>(
+        `/api/projects/${draft.projectId}/login-credentials`,
+      );
+      if (!signal.aborted) setLoginConfigured(status.configured);
+    },
+    [bounded, draft.projectId, request],
+  );
+  const statusError = useRead(readLogin, "Cannot load saved login status.");
   return (
     <>
-      {statusError ? <p role="alert">{statusError}</p> : null}
+      {statusError ? <ReadError {...statusError} /> : null}
       {bounded ? (
         <HistorySelect
           kind="project"
@@ -2040,7 +2045,9 @@ function SimpleScheduleFields({
 function ScheduleSettings({
   draft,
   update,
+  children,
 }: {
+  children: React.ReactNode;
   draft: Draft;
   update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
 }) {
@@ -2112,6 +2119,7 @@ function ScheduleSettings({
           ]}
         />
       </div>
+      {children}
       {simple ? (
         <SimpleScheduleFields
           draft={draft}

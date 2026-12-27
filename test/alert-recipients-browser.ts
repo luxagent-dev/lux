@@ -290,11 +290,120 @@ try {
   // Personal workspace, in the browser: add, confirm, deliver.
   const alice = person();
   const report = await seed(alice.owner);
+  for (const width of [390, 1440]) {
+    const view = await open(alice, width, "light");
+    const { page } = view;
+    const email = width === 390;
+    const target = email ? alice.email : "https://events.example.test/bugs";
+    await page.route("**/api/account/webhooks", (route) =>
+      route.fulfill({
+        json: [
+          { kind: email ? "email" : "automation", configured: true, target },
+        ],
+      }),
+    );
+    await page.route(
+      "**/api/account/webhooks",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Destinations unavailable." },
+        }),
+      { times: 1 },
+    );
+    await page.route("**/api/account/webhook", (route) =>
+      route.fulfill({ json: {} }),
+    );
+    if (email)
+      await page.route("**/api/account/webhook/recipients", (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Recipients unavailable." },
+        }),
+      );
+    const panel = await openConnections(page);
+    const failure = panel.getByText("Destinations unavailable.");
+    await failure.waitFor();
+    const alerts = panel
+      .locator(".connections-group")
+      .filter({ hasText: "Bug alerts" });
+    const retry = alerts.getByRole("button", { name: "Try again" });
+    await retry.waitFor();
+    const icon = alerts
+      .getByRole("button", { name: /^Webhook/ })
+      .locator("svg")
+      .first();
+    const left = (await icon.boundingBox())!.x;
+    for (const item of [failure, retry])
+      assert.ok(Math.abs((await item.boundingBox())!.x - left) < 1);
+    if (width === 390) assert.ok((await retry.boundingBox())!.height >= 40);
+    const height = (await panel.boundingBox())!.height;
+    const emailRow = panel.getByRole("button", { name: /^Email/ });
+    await emailRow.waitFor();
+    if (email) {
+      await emailRow.getByText("Status unavailable").waitFor();
+      await emailRow.click();
+      await panel.getByRole("button", { name: "Turn on email alerts" }).click();
+      await panel.getByText(`Sending new bugs to ${target}.`).waitFor();
+      await panel.getByText("Recipients unavailable.").waitFor();
+      await panel.getByRole("button", { name: "All connections" }).click();
+      await panel
+        .locator(".connections-item")
+        .filter({ hasText: target })
+        .waitFor();
+    } else {
+      await panel.getByRole("button", { name: /^Webhook/ }).click();
+      await panel.getByLabel("Webhook URL").fill(target);
+      await panel.getByLabel("Signing secret").fill("test-destination-secret");
+      await panel.getByRole("button", { name: "Save destination" }).click();
+      await panel.getByText(`Current destination: ${target}.`).waitFor();
+    }
+    assert.equal(await failure.count(), 0);
+    assert.equal((await panel.boundingBox())!.height, height);
+    await view.context.close();
+  }
   const carol = address("carol"),
     dan = address("dan");
   const { context, page } = await open(alice, 1440, "dark");
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.route(
+    "**/api/deployments/github",
+    (route) =>
+      route.fulfill({
+        json: {
+          configured: true,
+          installations: [{ installation_id: 1, account_login: "Shop" }],
+          rules: [],
+        },
+      }),
+    { times: 1 },
+  );
+  const repositories = "**/api/deployments/github/repositories?*";
+  await page.route(
+    repositories,
+    (route) => route.fulfill({ json: { repositories: [], hasMore: false } }),
+    { times: 1 },
+  );
+  await page.route(
+    repositories,
+    (route) =>
+      route.fulfill({
+        status: 503,
+        json: { error: "Repositories unavailable." },
+      }),
+    { times: 1 },
+  );
+  const connections = await openConnections(page);
+  await connections.getByRole("button", { name: /^GitHub\b/ }).click();
+  const github = connections.locator(".deployment-settings");
+  await github.getByText("Repositories unavailable.").waitFor();
+  const emptyRepositories = github.getByText(
+    "No repositories are available for this GitHub account.",
+  );
+  assert.equal(await emptyRepositories.count(), 0);
+  await github.getByRole("button", { name: "Try again" }).click();
+  await emptyRepositories.waitFor();
   const dialog = await openEmail(page);
   await audit(page, "empty-1440-dark");
   for (const email of [carol, dan]) {
@@ -828,6 +937,50 @@ try {
     await memberView.page.screenshot({
       path: `${output}/company-member-${width}.png`,
     });
+    await memberView.page.route("**/api/deployments/github", (route) =>
+      route.fulfill({
+        status: 403,
+        json: { error: "Deployment access denied." },
+      }),
+    );
+    await memberView.page.goto(
+      `${origin}/?github=connected&agentId=${randomUUID()}`,
+    );
+    const connections = memberView.page.getByRole("dialog", {
+      name: "Connections",
+    });
+    await connections.getByText("Deployment access denied.").waitFor();
+    assert.equal(
+      await connections.getByRole("button", { name: "Try again" }).count(),
+      0,
+    );
+    if (width === 390)
+      await connections
+        .getByRole("button", { name: "All connections" })
+        .click();
+    await connections.getByRole("button", { name: /^Webhook/ }).waitFor();
+    const notice = connections.getByText("An admin manages bug alerts.");
+    await notice.waitFor();
+    assert.equal(
+      await notice.evaluate((element) => getComputedStyle(element).color),
+      await connections
+        .getByText("Bug alerts", { exact: true })
+        .evaluate((element) => getComputedStyle(element).color),
+    );
+    assert.equal(
+      await connections.getByRole("button", { name: "Try again" }).count(),
+      0,
+    );
+    assert.equal(
+      await connections
+        .getByText("Your workspace role does not permit this operation.")
+        .count(),
+      0,
+    );
+    assert.equal(
+      await connections.getByRole("button", { name: /^Email/ }).count(),
+      0,
+    );
     await memberView.context.unrouteAll({ behavior: "ignoreErrors" });
     await memberView.context.close();
   }

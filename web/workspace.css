@@ -2526,6 +2526,9 @@ p.leading-snug,
   font-size: var(--text-xs);
   font-weight: var(--font-weight-normal);
 }
+.connections-error {
+  padding: var(--space-2) var(--space-2) 0;
+}
 .connections-group ul {
   display: grid;
   gap: var(--space-half);
@@ -3918,14 +3921,20 @@ ol.reproduction-steps li {
   margin: var(--space-2) 0 0;
   color: var(--color-kumo-default);
 }
-.review-connection-error {
+.read-error {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-2);
 }
-.review-connection-error > p {
-  margin: 0;
+.read-error-message {
+  color: var(--console-danger);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1023px) {
+  .read-error > button {
+    min-height: calc(var(--u) * 2.5);
+  }
 }
 .review-source-trigger {
   min-width: 0;
@@ -4117,6 +4126,7 @@ ol.reproduction-steps li {
   .review-workspace .review-navigation button,
   .review-workspace .primary-actions button,
   .review-workspace .comparison-heading button[aria-label="Description"],
+  .review-workspace .comparison-toolbar button,
   .review-workspace .comparison-view [role="tab"],
   .review-more-menu [role="menuitem"] {
     min-width: 44px;
@@ -7018,7 +7028,10 @@ g[data-partial][data-dim] > .overview-bar {
   font: inherit;
   text-align: left;
 }
-.settings-row + .settings-row::before {
+.settings-row-error {
+  padding: 0 var(--space-2) var(--space-2);
+}
+:is(.settings-row, .settings-row-error) + .settings-row::before {
   content: "";
   position: absolute;
   top: calc(var(--space-1) * -1);
@@ -7109,6 +7122,24 @@ g[data-partial][data-dim] > .overview-bar {
     transition: none;
   }
 }
+.schedule-key {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.schedule-key > p {
+  margin: 0;
+}
+.schedule-key > button {
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .schedule-key {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
 .settings-list-note {
   margin: 0;
   color: var(--color-subtle);
@@ -7126,7 +7157,9 @@ g[data-partial][data-dim] > .overview-bar {
   overflow-wrap: anywhere;
 }
 /* Project fix settings: grouped rows, with build details on their own page. */
-#project-fix-settings .dialog-body > .form-error {
+#project-fix-settings
+  .dialog-body
+  > :is(.form-error, .read-error):not(:last-child) {
   margin-bottom: var(--space-4);
 }
 .fix-settings {
