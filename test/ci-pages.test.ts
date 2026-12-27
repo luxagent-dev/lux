@@ -40,6 +40,7 @@ test("only affected page checks run", async () => {
     "web/workspace.css",
     "web/index.html",
     "bun.lock",
+    "bunfig.toml",
   ])
     assert.deepEqual(select([path]), ["ci:review", "ci:traces"], path);
 });
@@ -47,9 +48,14 @@ test("only affected page checks run", async () => {
 test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   const { jobs } = parse(readFileSync(".github/workflows/check.yml", "utf8"));
   assert.equal(jobs.pages.needs, undefined);
-  assert.equal(jobs.test.needs, "route");
+  assert.equal(jobs.validation.needs, "route");
   const steps = jobs.pages.steps;
-  const plan = steps.find((step: { id: string }) => step.id === "pages").run;
+  const selector = steps.find((step: { id: string }) => step.id === "pages");
+  const plan = selector.run;
+  assert.equal(selector.if, undefined);
+  assert.equal(jobs.pages["continue-on-error"], undefined);
+  for (const step of steps.slice(0, -1))
+    assert.equal(step["continue-on-error"], undefined);
   assert.equal(
     jobs.pages.if,
     "github.event_name == 'pull_request' && github.base_ref == 'dev'",
@@ -59,7 +65,21 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
     step.run?.includes("$CHECKS"),
   );
   assert.equal(run.run, "bun run --parallel --no-exit-on-error $CHECKS");
-  assert.equal(run["continue-on-error"], undefined);
+  assert.deepEqual(
+    steps
+      .slice(3, 7)
+      .map((step: { uses?: string; run?: string; if?: string }) => {
+        assert.equal(step.if, "steps.pages.outputs.checks != ''");
+        return step.uses ?? step.run;
+      }),
+    [
+      "./.github/actions/browser-tools",
+      "node node_modules/playwright/cli.js install-deps chromium",
+      "bun scripts/build-web.mjs",
+      run.run,
+    ],
+  );
+  assert.equal(run.env.CHECKS, "${{ steps.pages.outputs.checks }}");
   const cwd = mkdtempSync(join(tmpdir(), "lux-pages-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args: string[]) =>
@@ -129,4 +149,43 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /ci:review/);
   assert.equal(readFileSync(join(cwd, "traces-ran"), "utf8"), "");
+});
+
+test("the required check accepts only the expected results for each target", () => {
+  const { jobs } = parse(readFileSync(".github/workflows/check.yml", "utf8"));
+  const gate = jobs.test;
+  assert.deepEqual(gate.needs, ["validation", "pages"]);
+  assert.equal(gate.if, "always()");
+  assert.equal(gate.name, undefined);
+  assert.equal(gate["continue-on-error"], undefined);
+  assert.equal(gate.steps.length, 1);
+  const [step] = gate.steps;
+  assert.equal(step.if, undefined);
+  assert.equal(step["continue-on-error"], undefined);
+  assert.deepEqual(step.env, {
+    VALIDATION: "${{ needs.validation.result }}",
+    PAGES: "${{ needs.pages.result }}",
+    EVENT: "${{ github.event_name }}",
+    BASE: "${{ github.base_ref }}",
+    REF: "${{ github.ref }}",
+  });
+  const results = ["success", "failure", "skipped", "cancelled"];
+  for (const [EVENT, BASE, REF, expected] of [
+    ["pull_request", "dev", "refs/pull/1/merge", "success"],
+    ["pull_request", "main", "refs/pull/1/merge", "skipped"],
+    ["push", "", "refs/heads/main", "skipped"],
+    ["push", "", "refs/heads/dev", "none"],
+    ["workflow_dispatch", "", "refs/heads/main", "none"],
+  ] as const)
+    for (const VALIDATION of results)
+      for (const PAGES of results) {
+        const { status } = spawnSync("bash", ["-ec", step.run], {
+          env: { ...process.env, EVENT, BASE, REF, VALIDATION, PAGES },
+        });
+        assert.equal(
+          status,
+          VALIDATION === "success" && PAGES === expected ? 0 : 1,
+          [EVENT, BASE, REF, VALIDATION, PAGES].join(" "),
+        );
+      }
 });

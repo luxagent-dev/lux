@@ -33,7 +33,7 @@ jobs:
         env:
           FEEDBACK_RUNNER: ${{ vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04' }}
           GH_TOKEN: ${{ github.token }}
-  test:
+  validation:
     needs: route
     if: ${{ !cancelled() }}
     runs-on: ${{ github.server_url != 'https://github.com' && 'ubuntu-24.04' || github.event_name == 'push' && (vars.LUX_QUEUE_RUNNER || 'lux-mini-control') || needs.route.outputs.runner || vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04' }}
@@ -133,3 +133,24 @@ jobs:
           name: review-report
           path: artifacts/reviews/lintapple.json
           retention-days: 3
+  test:
+    if: always()
+    needs: [validation, pages]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 1
+    steps:
+      - name: Require all applicable checks
+        env:
+          VALIDATION: ${{ needs.validation.result }}
+          PAGES: ${{ needs.pages.result }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          REF: ${{ github.ref }}
+        run: |
+          test "$VALIDATION" = success || exit 1
+          case "$EVENT:$BASE:$REF" in
+            pull_request:dev:*) test "$PAGES" = success ;;
+            pull_request:main:*|push::refs/heads/main) test "$PAGES" = skipped ;;
+            *) exit 1 ;;
+          esac
