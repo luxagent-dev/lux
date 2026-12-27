@@ -1,3 +1,4 @@
+import { saveElementPicture } from "./element-picture.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -315,9 +316,10 @@ try {
         );
       }
       await inspect("list");
-      await page
-        .locator("[role=dialog]")
-        .screenshot({ path: `${output}/${width}-${theme}-list-dialog.png` });
+      await saveElementPicture(
+        page.locator("[role=dialog]"),
+        `${output}/${width}-${theme}-list-dialog.png`,
+      );
       await activate(ended);
       // An expired token cannot be used, so it must not look active.
       const expired = page

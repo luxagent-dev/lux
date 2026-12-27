@@ -1,4 +1,8 @@
-import { replaceAddress } from "./address.ts";
+import {
+  dashboardHash,
+  openedFindingQueue,
+  replaceAddress,
+} from "./address.ts";
 import { onPageReturn, pageAttended } from "./attention.ts";
 import { FindingDateFields } from "./finding-date-fields.tsx";
 import { useTypingDelay } from "./typing-delay.ts";
@@ -42,6 +46,7 @@ import { findingHref, isFindingAddress } from "./finding-address.ts";
 import { pageKey } from "./page-keys.ts";
 import {
   historyPage,
+  listEntry,
   listShownAt,
   listPageAt,
   rememberListAt,
@@ -357,7 +362,7 @@ export function FindingInbox({
       try {
         setLocationError("");
         const saved = savedFindingView();
-        let { hash } = window.location;
+        let hash = dashboardHash();
         if (!isFindingAddress(hash)) {
           listPage.current = historyPage();
           const left = savedListPage();
@@ -370,7 +375,7 @@ export function FindingInbox({
           // What another page left is of no use from here on.
           saveListPage({ page: listPage.current });
           listAddress.current = hash;
-          const entry = listPage.current + hash;
+          const entry = listEntry(listPage.current, hash);
           shownEntry.current = entry;
           // As this page last showed it: here before, or before a reload.
           hash =
@@ -378,13 +383,17 @@ export function FindingInbox({
           // Already on screen.
           if (event && hash && hash === shownHash.current) return;
         } else if (event) {
-          if (!isFindingAddress(event.oldURL))
+          // Back to a short finding path replays the route without an old
+          // fragment. It must not erase the edits left for the next Back.
+          if (event.oldURL && !isFindingAddress(event.oldURL))
             saveListPage({ page: listPage.current });
           return;
         }
         // Beside a finding opened by its own address, the list as it was left.
         if (isFindingAddress(hash)) {
-          hash = saved?.hash ?? "";
+          const queue = openedFindingQueue();
+          hash =
+            saved?.hash ?? (queue ? findingViewHash(usualView(), queue) : "");
           shownEntry.current = saved?.entry ?? "";
         }
         // An address without filters asks for the usual ones, not for those on
@@ -455,14 +464,14 @@ export function FindingInbox({
     shownHash.current = viewHash;
     // Opened beside a finding, the list still belongs to the page before it.
     if (listAddress.current)
-      shownEntry.current = listPage.current + listAddress.current;
+      shownEntry.current = listEntry(listPage.current, listAddress.current);
     if (!edited.current) {
       rememberListAt(shownEntry.current, viewHash, page);
       return;
     }
     edited.current = false;
     // An open finding keeps its own address.
-    if (isFindingAddress(window.location.hash)) {
+    if (isFindingAddress(dashboardHash())) {
       updateFindingView({ hash: viewHash, page: 1, top: 0 });
       const left = savedListPage();
       if (left) saveListPage({ page: left.page, hash: viewHash });
@@ -470,11 +479,11 @@ export function FindingInbox({
       return;
     }
     // Any other address belongs to a page someone just chose.
-    if (!onFindings() || window.location.hash !== listAddress.current) return;
+    if (!onFindings() || dashboardHash() !== listAddress.current) return;
     replaceAddress(viewHash);
     listAddress.current = viewHash;
     listPage.current = historyPage();
-    shownEntry.current = listPage.current + viewHash;
+    shownEntry.current = listEntry(listPage.current, viewHash);
     rememberListAt(shownEntry.current, viewHash, page);
   });
   // Remember the list for a reload, a return from a finding, and the steps
@@ -535,7 +544,7 @@ export function FindingInbox({
       // The open finding has moved on to another page, which is saved instead.
       if (split && openRow.current && !ids.includes(openRow.current)) return;
       // Leaving Findings has already forgotten the list; keep it that way.
-      if (/^#findings?([/?]|$)/.test(window.location.hash)) save();
+      if (/^#findings?([/?]|$)/.test(dashboardHash())) save();
     };
   }, [viewHash, page, queue, split, kept]);
   // The list follows the finding beside it, onto its next page too, and only
