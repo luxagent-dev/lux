@@ -739,6 +739,16 @@ async function oneSite(name: string, options: BrowserContextOptions) {
     };
     Object.assign(window, { look });
   });
+  // Long enough to see a part that moves after the page appears. A busy machine
+  // draws few frames, so the time alone is not enough.
+  const watchGuides = async (visit: number) => {
+    await page.waitForTimeout(800);
+    await page.waitForFunction(
+      (visit) => (window as any).visits[visit - 1]?.frames > 5,
+      visit,
+      { timeout: 20_000 },
+    );
+  };
   const footer = page.getByRole("contentinfo");
   await footer.scrollIntoViewIfNeeded();
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
@@ -782,8 +792,7 @@ async function oneSite(name: string, options: BrowserContextOptions) {
     );
     assert.equal(await row.locator("p").innerText(), summary ?? description);
   }
-  // Long enough to see a part that moves after the page appears.
-  await page.waitForTimeout(800);
+  await watchGuides(1);
   await page.getByRole("link", { name: "How to test an MCP server" }).click();
   await page
     .getByRole("heading", { level: 1, name: "How to test an MCP server" })
@@ -792,7 +801,7 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   assert.equal(await page.evaluate(() => scrollY), 0);
   await page.getByRole("link", { name: "All guides" }).click();
   await page.waitForURL(`${app.origin}/guides`);
-  await page.waitForTimeout(800);
+  await watchGuides(2);
   await page.getByRole("link", { name: "Lux home" }).click();
   await page.waitForURL(`${app.origin}/`);
   await page.getByRole("region", { name: "Product" }).waitFor();
@@ -814,8 +823,7 @@ async function oneSite(name: string, options: BrowserContextOptions) {
     };
   });
   assert.equal(visits.length, 2);
-  for (const { frames, parts, moved } of visits) {
-    assert.ok(frames > 5, `Guides was only seen on ${frames} frames.`);
+  for (const { parts, moved } of visits) {
     assert.equal(parts, guides.length + 2);
     assert.deepEqual(moved.slice(0, 3), [], "Guides moved after it appeared.");
   }
