@@ -10120,7 +10120,6 @@ code.run-log-address {
 }
 .review-source-heading h1 {
   margin: 0;
-  font-size: var(--text-page);
 }
 .checks h2 {
   margin: 0;
@@ -11201,6 +11200,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 /* The console's shapes on the controls the other pages use. */
+.lux-workspace .review-source-heading h1,
 .lux-workspace .page-top h1 {
   font-family: var(--font-title);
   font-size: var(--text-page);

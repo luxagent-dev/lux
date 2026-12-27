@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium, type Page } from "playwright";
+import { checkAccountForms } from "./account-form-layout.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
@@ -66,6 +67,7 @@ try {
   app = undefined;
   app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   const { origin, pool, token } = app;
+  await checkAccountForms(browser, origin);
   const clerk = clerkBuildFixture();
   const focusFailures: string[] = [];
   // Clerk can finish before React reaches the server's waiting card.
