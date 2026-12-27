@@ -1,3 +1,4 @@
+import { AccountHistory } from "./account-history";
 import type { ComponentProps, ReactNode } from "react";
 import type { SignIn } from "@clerk/nextjs";
 import AuthProvider from "./auth-provider";
@@ -63,8 +64,8 @@ const authCopy: ComponentProps<typeof AuthProvider>["localization"] = {
   },
 };
 
-// Someone making an account needs the policies and a way to get help. The
-// public pages keep the full list in public-links.tsx.
+// Someone making an account needs the policies and a way to get help, not the
+// whole footer of the public pages.
 const informationLinks = (["privacy", "terms", "support"] as const).map(
   (path) => ({ label: publicPages[path], href: `/${path}` }),
 );
@@ -72,6 +73,7 @@ const informationLinks = (["privacy", "terms", "support"] as const).map(
 export default function AuthPage({ children }: { children: ReactNode }) {
   return (
     <AuthProvider localization={authCopy}>
+      <AccountHistory />
       {/* The hosted service's pricing and policies do not apply to a self-hosted server. */}
       <AccountPage links={identityKind() === "local" ? [] : informationLinks}>
         {children}

@@ -58,6 +58,7 @@ export function Select({
       </Base.Trigger>
       <Base.Portal>
         <Base.Positioner
+          positionMethod="fixed"
           className="arc-positioner"
           sideOffset={6}
           collisionPadding={8}

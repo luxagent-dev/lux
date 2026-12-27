@@ -23,14 +23,23 @@ const companyInviter = (member: string) => `(
       AND NOT EXISTS(SELECT 1 FROM lux_workspace_members m
         WHERE m.owner=s.owner AND m.actor=s.created_by AND m.revoked_at>=i.created_at)))`;
 
+// An invitation ends when the person it was sent to is removed from a
+// self-hosted server. One made after that works.
+const SENT_BEFORE_REMOVAL = `EXISTS(SELECT 1 FROM lux_local_people r
+  WHERE lower(r.email)=lower(i.email) AND r.removed_at>=i.created_at)`;
+
 // SQL conditions on invitation i. Findings queue invitations store a person's
 // bare ID, and belong to a person's own queue or to a company.
-export const WORKSPACE_INVITER_ACTIVE = companyInviter("m.actor=i.created_by");
-export const FINDING_INVITER_ACTIVE = `(
+export const WORKSPACE_INVITER_ACTIVE = `(${companyInviter("m.actor=i.created_by")}
+  AND NOT ${SENT_BEFORE_REMOVAL})`;
+export const FINDING_QUEUE_ACTIVE = `(i.owner NOT LIKE 'workspace:%'
+  OR EXISTS(SELECT 1 FROM lux_workspaces w WHERE w.owner=i.owner AND w.deleted_at IS NULL))`;
+export const FINDING_INVITER_ACTIVE = `(${FINDING_QUEUE_ACTIVE} AND
   (i.owner IN ('clerk:'||i.created_by,'local:'||i.created_by)
     OR EXISTS(SELECT 1 FROM lux_finding_team_members t
       WHERE t.owner=i.owner AND t.user_id=i.created_by AND t.role='admin')
     OR ${companyInviter("m.actor IN ('clerk:'||i.created_by,'local:'||i.created_by)")})
+  AND NOT ${SENT_BEFORE_REMOVAL}
   AND NOT ${removedPerson("i.created_by")}
   AND NOT ${removedPerson("split_part(i.owner,':',2)")})`;
 

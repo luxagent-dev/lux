@@ -216,7 +216,22 @@ try {
       assert.equal(await switcher(page).innerText(), name);
 
       // Pending invitations show the role and who sent them.
-      await page.goto(`${app.origin}/#workspace/members`);
+      for (const section of ["general", "members"]) {
+        await page.route(
+          "**/api/workspace",
+          (route) =>
+            route.fulfill({
+              status: 503,
+              json: { error: "Temporarily unavailable." },
+            }),
+          { times: 1 },
+        );
+        await page.goto(`${app.origin}/#workspace/${section}`);
+        await page.getByText("Temporarily unavailable.").waitFor();
+        await page.getByRole("button", { name: "Try again" }).click();
+        if (section === "general")
+          await page.locator(".workspace-rename input:enabled").waitFor();
+      }
       await page
         .getByRole("heading", { name: "Members", exact: true })
         .waitFor();
@@ -238,6 +253,24 @@ try {
         await page
           .getByLabel("Email 1", { exact: true })
           .fill(`sent-${width}-${run}@example.test`);
+        // Removing a row by keyboard goes on to the button that adds one. A
+        // second Enter must not close the window or lose the addresses.
+        await page.getByRole("button", { name: "Add another" }).click();
+        await page.getByRole("button", { name: "Remove email 2" }).focus();
+        await page.keyboard.press("Enter");
+        const rows = page.locator("#invite-dialog .invite-row");
+        assert.equal(await rows.count(), 1);
+        assert.equal(
+          await page.evaluate(() => document.activeElement?.textContent),
+          "Add another",
+        );
+        await page.keyboard.press("Enter");
+        assert.equal(await rows.count(), 2);
+        assert.equal(
+          await page.getByLabel("Email 1", { exact: true }).inputValue(),
+          `sent-${width}-${run}@example.test`,
+        );
+        await page.getByRole("button", { name: "Remove email 2" }).click();
         await page.getByRole("button", { name: "Add another" }).click();
         await page.getByLabel("Email 2", { exact: true }).fill(refuse);
         await page.getByRole("button", { name: "Send 2 invitations" }).click();

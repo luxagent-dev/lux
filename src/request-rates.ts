@@ -23,8 +23,40 @@ export async function enforceRequestRate(
   owner: string,
   method: string,
   now = new Date(),
+  context?: { path: string; actor: string },
 ) {
   if (process.env.LUX_REQUEST_RATE_LIMITS === "off") return;
+  const path = context?.path
+    .replace(/^\/api\/v1(?=\/)/, "/api")
+    .replace(/\/$/, "");
+  if (
+    context &&
+    method === "POST" &&
+    (path === "/api/findings/search" || path === "/api/history/search")
+  ) {
+    // Stop here when this person is over their limit. A refused request
+    // must not use up the searches left for everyone else.
+    await enforceRate(
+      connection,
+      {
+        key: `search:${JSON.stringify([owner, context.actor])}`,
+        bucket: "write",
+        limit: Math.min(300, REQUEST_RATE_LIMITS.write),
+        storage: "allow",
+      },
+      now,
+    );
+    return enforceRate(
+      connection,
+      {
+        key: `search-workspace:${owner}`,
+        bucket: "write",
+        limit: 1200,
+        storage: "allow",
+      },
+      now,
+    );
+  }
   const bucket = method === "GET" || method === "HEAD" ? "read" : "write";
   // Rate limiting must not take the API down when its storage is unavailable.
   await enforceRate(
@@ -44,21 +76,28 @@ export interface RateRule {
   key: string;
   // Separate budgets for the same key, for example reads and writes.
   bucket: string;
-  // Requests allowed in each one-minute window.
+  // Requests allowed in each window.
   limit: number;
+  // How long a window is. One minute unless it is a day.
+  windowMs?: typeof DAY_MS;
   // What to do when the counter cannot be read: allow the request, or refuse
   // it when the limit is the only protection, as for password guessing.
   storage: "allow" | "refuse";
 }
 
-// Counts one request against a one-minute window and throws RateLimitError
+const MINUTE_MS = 60000;
+export const DAY_MS = 86400000;
+const windowStart = (now: Date, windowMs: number = MINUTE_MS) =>
+  new Date(Math.floor(now.getTime() / windowMs) * windowMs);
+
+// Counts one request against the current window and throws RateLimitError
 // once the window's limit is passed.
 export async function enforceRate(
   connection: Pool | (() => Pool),
   rule: RateRule,
   now = new Date(),
 ) {
-  const window = new Date(Math.floor(now.getTime() / 60000) * 60000);
+  const window = windowStart(now, rule.windowMs);
   let count: number;
   try {
     const pool = typeof connection === "function" ? connection() : connection;
@@ -71,11 +110,15 @@ export async function enforceRate(
         [rule.key, rule.bucket, window],
       );
       const count = Number(result.rows[0]?.count) || 0;
-      // The first request in a window removes this key's expired windows.
+      // The first request in a window removes this budget's expired windows.
       if (count === 1)
         await pool.query(
-          "DELETE FROM lux_request_rates WHERE owner=$1 AND window_start < $2",
-          [rule.key, new Date(window.getTime() - 3600000)],
+          "DELETE FROM lux_request_rates WHERE owner=$1 AND bucket=$2 AND window_start < $3",
+          [
+            rule.key,
+            rule.bucket,
+            new Date(window.getTime() - Math.max(3600000, rule.windowMs ?? 0)),
+          ],
         );
       return count;
     });
@@ -85,6 +128,50 @@ export async function enforceRate(
   }
   if (count > rule.limit)
     throw new RateLimitError(
-      Math.max(1, Math.ceil((window.getTime() + 60000 - now.getTime()) / 1000)),
+      Math.max(
+        1,
+        Math.ceil(
+          (window.getTime() + (rule.windowMs ?? MINUTE_MS) - now.getTime()) /
+            1000,
+        ),
+      ),
     );
+}
+
+// Every count is kept for two days.
+const KEEP_COUNTS_MS = 2 * DAY_MS;
+
+// Removes counts that nothing uses again. A budget that is used again removes
+// its own old counts above. Each step is small, and one call takes 20 at most.
+export async function removeOldRequestCounts(
+  pool: Pool,
+  now = new Date(),
+  limit = 5000,
+) {
+  for (let step = 0; step < 20; step++) {
+    const { rowCount } = await asBookkeeping(() =>
+      pool.query(
+        `DELETE FROM lux_request_rates WHERE ctid=ANY(ARRAY(
+           SELECT ctid FROM lux_request_rates WHERE window_start<$1 LIMIT $2))`,
+        [new Date(now.getTime() - KEEP_COUNTS_MS), limit],
+      ),
+    );
+    if ((rowCount ?? 0) < limit) return;
+  }
+}
+
+// Takes back one request that enforceRate counted, when what it paid for did
+// not happen. `now` must be the time given to enforceRate.
+export async function returnRate(
+  connection: Pool | (() => Pool),
+  rule: Pick<RateRule, "key" | "bucket" | "windowMs">,
+  now: Date,
+) {
+  const pool = typeof connection === "function" ? connection() : connection;
+  await asBookkeeping(() =>
+    pool.query(
+      "UPDATE lux_request_rates SET count=count-1 WHERE owner=$1 AND bucket=$2 AND window_start=$3 AND count>0",
+      [rule.key, rule.bucket, windowStart(now, rule.windowMs)],
+    ),
+  );
 }

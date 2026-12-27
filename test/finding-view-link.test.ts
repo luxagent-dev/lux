@@ -22,3 +22,34 @@ test("every on or off filter survives its own address", () => {
     });
   }
 });
+
+test("choosing the open project repairs a broken time zone", async (t) => {
+  const { openFindingsRoute, projectHref } =
+    await import("../web/finding-view-memory.ts");
+  const project = { id: crypto.randomUUID() };
+  const url = new URL(projectHref(project.id), "https://example.test");
+  Object.assign(globalThis, { location: url, window: { location: url } });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "location");
+  });
+  assert.equal(openFindingsRoute(project), url.hash.slice(1));
+  const initial = url.hash;
+  for (const zone of ["Asia/Tokyo", "America/Chicago"]) {
+    url.hash = initial + "&timeZone=" + encodeURIComponent(zone);
+    assert.equal(openFindingsRoute(project), url.hash.slice(1));
+  }
+  for (const suffix of [
+    "&timeZone=Invalid/City",
+    "&timeZone=UTC&timeZone=Invalid/City",
+  ]) {
+    url.hash = initial + suffix;
+    assert.throws(() => findingViewLocation(url.hash));
+    const repaired = findingViewLocation("#" + openFindingsRoute(project));
+    assert.equal(repaired?.query.projectId, project.id);
+    assert.equal(
+      repaired?.query.timeZone,
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+  }
+});

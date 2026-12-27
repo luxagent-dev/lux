@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, type Page, type Request } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 
@@ -70,6 +70,131 @@ const heading = (page: Page, name: string) =>
   page.getByRole("heading", { level: 1, name, exact: true });
 
 const cases: Case[] = [
+  ...["agents", "runs"].map((list): Case => ({
+    name: list,
+    path: "/#" + list,
+    hold: "**/api/history/search",
+    setup: async (page) => {
+      await page.route("**/api/state*", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), bounded: true },
+        });
+      });
+    },
+    check: async (page) => {
+      await status(page, "Loading " + list).waitFor();
+      assert(!(await page.locator(".slow-notice").isVisible()));
+    },
+    loaded: async (page) => {
+      await page
+        .locator(
+          list === "agents" ? ".agent-list-row .name" : ".run-row .run-agent",
+        )
+        .first()
+        .waitFor();
+      assert.equal(await page.locator(".slow-notice").count(), 0);
+    },
+  })),
+  {
+    name: "invalid-project",
+    hold: "**/api/findings/search",
+    path: "/#findings?projectId=broken",
+    check: async (page) => {
+      await page
+        .getByText("This finding view link has invalid filters.")
+        .waitFor();
+      assert.equal(await page.locator(".finding-list.pending").count(), 0);
+    },
+    loaded: async (page) => {
+      await page.getByRole("button", { name: "Reset view" }).click();
+      await page.locator('[data-inbox-ready="true"]').waitFor();
+    },
+  },
+  ...["create", "join"].map((flow): Case => ({
+    name: flow,
+    path: flow === "create" ? "/#new-workspace" : "/?workspaceInvite=missing",
+    hold: "**/chunks/workspace-onboarding-*.js",
+    setup: async (page) => {
+      await page.route("**/api/state*", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), hosted: true },
+        });
+      });
+    },
+    check: async (page) => {
+      await status(page, "Loading").waitFor();
+      const line = await page
+        .locator(".pending .placeholder-line")
+        .first()
+        .boundingBox();
+      assert(line && line.x > 0 && line.y > 0);
+    },
+    anchor: (page) => page.locator(".onboarding-body"),
+    loaded: async (page) => {
+      await page.locator(".onboarding-body h1").waitFor();
+    },
+  })),
+  {
+    name: "agent-history",
+    hold: "**/api/history/search",
+    path: `/#agent/${agent.id}`,
+    setup: async (page) => {
+      await page.route("**/api/state*", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), bounded: true },
+        });
+      });
+    },
+    check: async (page) => {
+      const edit = page.getByRole("button", { name: "Edit agent settings" });
+      await edit.waitFor();
+      await page.getByText("Loading latest result…").waitFor();
+      if (page.viewportSize()!.width <= 390) {
+        const box = await edit.boundingBox();
+        assert(box && box.width === box.height && box.width >= 44);
+        assert(box.x >= 0);
+        const pencil = await edit.locator("svg path").first().boundingBox();
+        const title = await page
+          .getByRole("heading", { name: "Open bugs", exact: true })
+          .boundingBox();
+        assert(pencil && title && Math.abs(pencil.x - title.x) <= 1);
+      }
+      await page.getByRole("button", { name: "Run now", exact: true }).focus();
+      await page.keyboard.press("Shift+Tab");
+      const focus = await page.evaluate(() => {
+        const button = document.activeElement!;
+        const editFocused = button.matches(
+          'button[aria-label="Edit agent settings"]',
+        );
+        const style = getComputedStyle(button);
+        const width = parseFloat(style.outlineWidth);
+        return {
+          editFocused,
+          fits:
+            width > 0 &&
+            button.getBoundingClientRect().left >=
+              width + parseFloat(style.outlineOffset),
+        };
+      });
+      assert(focus.editFocused);
+      if (page.viewportSize()!.width <= 390)
+        assert(focus.fits, "The keyboard outline fits inside the phone screen");
+    },
+    anchor: (page) => page.getByRole("button", { name: "Edit agent settings" }),
+    loaded: async (page) => {
+      await page
+        .getByText("Loading latest result…")
+        .waitFor({ state: "detached" });
+      await page.locator(".agent-run-history a").first().waitFor();
+    },
+  },
+
   {
     name: "workspace",
     hold: "**/api/state",
@@ -200,9 +325,11 @@ const cases: Case[] = [
 const results: unknown[] = [];
 const failures: unknown[] = [];
 try {
-  for (const width of [390, 1440])
+  for (const width of [320, 390, 1440])
     for (const colorScheme of ["light", "dark"] as const)
-      for (const item of cases) {
+      for (const item of width === 320
+        ? cases.filter((item) => item.name === "agent-history")
+        : cases) {
         const name = `${width}-${colorScheme}-${item.name}`;
         const context = await browser.newContext({
           viewport: { width, height: 900 },
@@ -220,8 +347,14 @@ try {
           route.fulfill({ json: [] }),
         );
         await item.setup?.(page);
+        const history = item.name === "agents" || item.name === "runs";
+        let requests = 0;
+        let firstRequest: Request | undefined;
         await page.route(item.hold, async (route) => {
+          if (history && ++requests > 1) return route.continue();
+          if (history) firstRequest = route.request();
           await held;
+          if (history) return route.fulfill({ json: { items: [] } });
           await route.continue();
         });
         try {
@@ -234,7 +367,17 @@ try {
           await page.screenshot({ path: `${output}/${name}-loading.png` });
           const before = await item.anchor?.(page).boundingBox();
           // Data waits offer a retry. Code chunks fail fast to an error view.
-          if (!["findings-code", "section", "dialog"].includes(item.name)) {
+          if (
+            ![
+              "create",
+              "join",
+              "invalid-project",
+              "agent-history",
+              "findings-code",
+              "section",
+              "dialog",
+            ].includes(item.name)
+          ) {
             await page.clock.runFor(8000);
             await page
               .getByText("This is taking longer than usual.")
@@ -249,6 +392,26 @@ try {
             await page.screenshot({ path: `${output}/${name}-slow.png` });
             // The notice appears over a finding instead of pushing it down.
             if (before && item.name.startsWith("finding")) {
+              const insets = await page.evaluate(() => {
+                const notice = document.querySelector(".slow-notice")!;
+                const box = notice.getBoundingClientRect();
+                if (!box.width || !box.height)
+                  throw new Error("Missing notice");
+                const icon = notice
+                  .querySelector("svg")!
+                  .getBoundingClientRect();
+                const text = document.createRange();
+                text.selectNodeContents(notice.querySelector("button")!);
+                return [
+                  icon.left - box.left,
+                  box.right - text.getBoundingClientRect().right,
+                ] as const;
+              });
+              assert.equal(
+                insets[0],
+                insets[1],
+                `${name}: uneven notice spacing`,
+              );
               const waiting = await item.anchor!(page).boundingBox();
               assert.equal(
                 waiting?.y,
@@ -257,10 +420,29 @@ try {
               );
             }
           }
+          if (history) {
+            // Retry must read again while the first request is still stuck.
+            await page
+              .getByRole("button", { name: "Try again", exact: true })
+              .click();
+            await item.loaded!(page);
+            assert.equal(requests, 2);
+          }
           release();
+          if (history) {
+            assert(firstRequest);
+            const response = await firstRequest.response();
+            assert(response);
+            assert.equal(await response.finished(), null);
+            await page.clock.runFor(32);
+          }
           await item.loaded?.(page);
           await page.clock.runFor(1000);
           await page.waitForTimeout(300);
+          if (history) {
+            await item.loaded!(page);
+            assert.equal(requests, 2, "The late response starts no extra read");
+          }
           if (before && item.anchor) {
             const after = await item.anchor(page).boundingBox();
             assert(after, `${name}: anchor is gone after loading`);

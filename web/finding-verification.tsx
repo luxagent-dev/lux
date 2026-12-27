@@ -169,9 +169,11 @@ export function VerifyFindingDialog({
 type Settings = Awaited<ReturnType<typeof verificationStatus>>;
 // The project's verification setting as one row of the agent's settings.
 export function VerificationSettings({
+  readOnly,
   projectId,
   request,
 }: {
+  readOnly?: boolean;
   projectId: string;
   request: RequestFn;
 }) {
@@ -218,12 +220,16 @@ export function VerificationSettings({
             <span role="status">Loading…</span>
           )
         }
-        onClick={() => {
-          if (!value) return;
-          setAutoEnabled(value.settings.enabled);
-          setError("");
-          setEditing(true);
-        }}
+        onClick={
+          readOnly
+            ? undefined
+            : () => {
+                if (!value) return;
+                setAutoEnabled(value.settings.enabled);
+                setError("");
+                setEditing(true);
+              }
+        }
       />
       {value ? (
         <Dialog.Root

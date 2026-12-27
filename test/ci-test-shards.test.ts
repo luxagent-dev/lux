@@ -27,3 +27,24 @@ test("equal duration estimates preserve the seeded input order", () => {
     [["second", "first"]],
   );
 });
+
+test("the worker machine gets less hosted work and keeps its receipt", () => {
+  const files = Array.from({ length: 12 }, (_, i) => String(i));
+  const times = Object.fromEntries(files.map((file) => [file, 120_000]));
+  const groups = balancedTestShards(files, times, 3, "hosted");
+  assert.deepEqual(
+    groups.map((group) => group.length),
+    [2, 5, 5],
+  );
+  assert.deepEqual(groups.flat().sort(), [...files].sort());
+  assert.deepEqual(
+    balancedTestShards(files.slice(0, 3), {}, 3, "hosted").map(
+      (group) => group.length,
+    ),
+    [1, 1, 1],
+  );
+  assert.deepEqual(
+    balancedTestShards(files, times, 3, "unit").map((group) => group.length),
+    [4, 4, 4],
+  );
+});

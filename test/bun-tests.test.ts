@@ -49,7 +49,7 @@ const passing = {
   "local-settings":
     'test("env",()=>{assert.equal(process.env.PLANTED_SETTING,undefined);assert.equal(execFileSync(process.execPath,["-p","process.env.PLANTED_SETTING"],{encoding:"utf8"}).trim(),"undefined")});',
   "node-children":
-    'test("child",()=>{assert.equal(execFileSync(process.execPath,["-p","typeof Bun"],{encoding:"utf8"}).trim(),"undefined")});',
+    'test("child",()=>{assert.equal(execFileSync(process.execPath,[...process.execArgv,"-p","typeof Bun"],{encoding:"utf8"}).trim(),"undefined")});',
 };
 
 test("every planted failure turns the unit suite red under Bun", async () => {
@@ -92,6 +92,9 @@ ${body}\n`,
       ).files as { file: string; passed: boolean }[];
       return { status, timings, output: stdout + stderr };
     };
+    // A single file inherits Bun's CLI flags, unlike parallel workers.
+    const single = await run(["node-children"]);
+    assert.equal(single.status, 0, single.output);
     const good = await run(Object.keys(passing));
     assert.equal(good.status, 0, good.output);
     assert.equal(good.timings.length, Object.keys(passing).length);
@@ -120,6 +123,55 @@ ${body}\n`,
         ]),
       /never-ran/,
     );
+    // A passing neighbour must not hide a skipped test on either runner.
+    for (const name of ["skip-bun", "verify-parallel"])
+      await writeFile(
+        join(root, `test/${name}.test.ts`),
+        'import test from "node:test";test("ok",()=>{});test.skip("missing",()=>{});',
+      );
+    const nested = {
+      "skip-caught": 'test("caught skip", t => { try { t.skip() } catch {} });',
+      "skip-group":
+        'describe("missing group", {skip:true}, () => test("inside",()=>{}));',
+      "skip-inner":
+        'test("outer", async t => await t.test("missing child", {skip:true}, ()=>{}));',
+      "skip-runtime":
+        'test("parent", async t => await t.test("runtime child", child=>child.skip()));',
+    };
+    for (const [name, body] of Object.entries(nested))
+      await writeFile(
+        join(root, `test/${name}.test.ts`),
+        `import test,{describe} from "node:test";test("ok",()=>{});${body}`,
+      );
+    const names = [
+      "skip-bun",
+      "verify-parallel",
+      ...Object.keys(nested),
+    ].sort();
+    delete env.LUX_RELEASE_TESTS;
+    const local = await run(names);
+    assert.equal(local.status, 0, local.output);
+    env.LUX_RELEASE_TESTS = "true";
+    const release = await run(names);
+    assert.equal(release.status, 1, release.output);
+    for (const message of [
+      "test/skip-caught.test.ts: caught skip",
+      "test/skip-group.test.ts: missing group",
+      "test/skip-inner.test.ts: missing child",
+      "test/skip-runtime.test.ts: parent > runtime child",
+    ])
+      assert.ok(release.output.includes(message), release.output);
+    const skipped = JSON.parse(
+      await readFile(join(root, "test-results/suite-unit.json"), "utf8"),
+    );
+    assert.equal(skipped.passed, false);
+    assert.deepEqual(
+      skipped.failedTests
+        .map((failure: { file: string }) => failure.file)
+        .sort(),
+      names.map((name) => `test/${name}.test.ts`),
+    );
+    delete env.LUX_RELEASE_TESTS;
     // Cancelling while both runners work still cleans up and leaves a report.
     for (const name of ["slow", "verify-parallel"])
       await writeFile(

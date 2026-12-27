@@ -11,6 +11,7 @@ export default function robots(): MetadataRoute.Robots {
         "/mcp",
         "/admin",
         "/reviews",
+        "/search",
         "/oauth/",
         "/finding-invite",
       ],

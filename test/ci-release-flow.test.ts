@@ -95,8 +95,24 @@ test("validation waits for its artifacts without starving builds or omitting rec
   // shared machine, which L9 CI also uses, and then start together.
   for (const name of ["prepare", "images", "unit", "checks"])
     assert.equal(jobs[name].needs, "admit");
-  // The image is ready long before the app, which the services also need.
-  assert.deepEqual(jobs.services.needs, ["admit", "images"]);
+  assert.equal(jobs.services.needs, "admit");
+  assert.deepEqual(jobs.services.strategy.matrix.shard, [2, 3]);
+  assert.deepEqual(jobs.worker_services.needs, ["admit", "images"]);
+  assert.deepEqual(jobs.worker_services.strategy.matrix.shard, [1]);
+  assert.deepEqual(jobs.worker_services.concurrency, jobs.services.concurrency);
+  for (const name of ["images", "services", "worker_services"])
+    assert(jobs.gate.needs.includes(name));
+  const receipt = jobs.worker_services.steps.find(
+    (step: any) => step.name === "Read the worker image receipt",
+  );
+  assert.equal(receipt.if, "matrix.shard == 1");
+  assert.match(receipt.run, /test -n "\$RECEIPT"/);
+  assert.equal(
+    jobs.services.steps.find(
+      (step: any) => step.with?.path === "worker-image.json",
+    ).if,
+    "matrix.shard == 1",
+  );
   assert.equal(jobs.admit.needs, undefined);
   assert(
     jobs.admit.steps.some(
@@ -112,7 +128,13 @@ test("validation waits for its artifacts without starving builds or omitting rec
   );
   assert.match(jobs.prepare["runs-on"], /LUX_APP_BUILD_RUNNER/);
   // Only the build that reads release credentials stays on our own machine.
-  for (const name of ["unit", "checks", "services", "images"])
+  for (const name of [
+    "unit",
+    "checks",
+    "services",
+    "worker_services",
+    "images",
+  ])
     assert.match(
       jobs[name]["runs-on"],
       /^\$\{\{ vars\.\w+ \|\| 'ubuntu-24\.04/,
@@ -133,7 +155,14 @@ test("validation waits for its artifacts without starving builds or omitting rec
     commands.indexOf("node scripts/ci-artifact.mjs app") < ready &&
       ready < commands.findIndex((run: string) => run.includes("ci:browser")),
   );
-  for (const name of ["prepare", "unit", "checks", "images", "services"]) {
+  for (const name of [
+    "prepare",
+    "unit",
+    "checks",
+    "images",
+    "services",
+    "worker_services",
+  ]) {
     const steps = jobs[name].steps;
     assert.equal(steps[0].name, "Validate the candidate identity");
     assert(
@@ -175,7 +204,7 @@ test("validation waits for its artifacts without starving builds or omitting rec
     );
   }
   // A GitHub machine has no artifact store, so it copies the app into its own.
-  for (const name of ["checks", "services"]) {
+  for (const name of ["checks", "services", "worker_services"]) {
     const names = jobs[name].steps.map(
       (step: any) => step.name || step.with?.name || step.run,
     );
@@ -202,6 +231,40 @@ test("validation waits for its artifacts without starving builds or omitting rec
       commands.some((run: string) => run.split(/[^\w:]+/).includes(check)),
     );
   assert(!commands.some((run: string) => run.includes("scripts/local.ts")));
+});
+
+test("the gate refuses a failed service or a missing worker image before publishing", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const steps = jobs.gate.steps;
+  const required = steps.findIndex(
+    (step: any) =>
+      step.name === "Require all service jobs and the worker image",
+  );
+  const publish = steps.findIndex(
+    (step: any) => step.with?.name === "queue-receipt-${{ inputs.candidate }}",
+  );
+  assert(required >= 0 && required < publish);
+  const step = steps[required];
+  assert.deepEqual(step.if.split(" || ").sort(), [
+    "!needs.images.outputs.worker",
+    "needs.images.result != 'success'",
+    "needs.services.result != 'success'",
+    "needs.worker_services.result != 'success'",
+  ]);
+  assert.equal(step.run, "exit 1");
+  assert.equal(step["continue-on-error"], undefined);
+});
+
+test("the runner uses the hosted reservation when it selects a shard", async () => {
+  const runner = await readFile("scripts/test-suite.mjs", "utf8");
+  // Without the suite name the runner gives each lane an equal share,
+  // while the gate expects fewer cases on the worker lane.
+  assert.match(
+    runner,
+    /balancedTestShards\([^;]*?taskDurations,\s*count,\s*kind,?\s*\)/,
+  );
 });
 
 // The image built in every release, yet its server could not start.

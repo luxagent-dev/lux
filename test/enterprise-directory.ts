@@ -152,10 +152,14 @@ try {
   assert.equal((await call("/projects")).status, 200);
   // From someone else, to the person who leaves.
   await invite("clerk:user_other", `${user}@example.test`);
+  // To a second address.
+  native.state.otherAddress = "somebody@example.test";
+  await invite("clerk:user_other", native.state.otherAddress);
   native.state.membershipRole = null;
   // A stale creation event cannot regrant a removed directory member.
   assert.equal((await publish("organizationMembership.created")).status, 200);
-  assert.equal(await openInvitations(), 0);
+  assert.equal(await openInvitations(), 1);
+  native.state.otherAddress = "";
   assert.equal((await call("/projects")).status, 403);
   assert.equal(
     (

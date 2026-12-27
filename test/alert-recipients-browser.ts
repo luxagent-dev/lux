@@ -452,6 +452,7 @@ try {
         .getByRole("button", { name: "Add person" })
         .scrollIntoViewIfNeeded();
       await audit(view.page, `all-states-end-${width}-${theme}`);
+      await view.context.unrouteAll({ behavior: "ignoreErrors" });
       await view.context.close();
     }
   for (const state of ["pending", "unsubscribed"] as const) {
@@ -464,15 +465,62 @@ try {
           ),
     );
     await auditEmailPage(phone.page, `link-${state}`);
+    await phone.context.unrouteAll({ behavior: "ignoreErrors" });
     await phone.context.close();
   }
   const again = await openEmail(page);
+  // By keyboard, the focus goes on to the empty address field. A second Enter
+  // there sends nothing and leaves the window open.
   await again
     .getByRole("button", { name: `Remove ${erin}`, exact: true })
-    .click();
+    .focus();
+  await page.keyboard.press("Enter");
+  assert.ok(
+    await again
+      .getByLabel("Email address", { exact: true })
+      .evaluate((field) => field === document.activeElement),
+  );
+  await page.keyboard.press("Enter");
   await again
     .getByRole("button", { name: `Remove ${erin}`, exact: true })
     .waitFor({ state: "detached" });
+  assert.ok(await again.isVisible());
+  // With an address typed, a second Enter must not invite that person.
+  const field = again.getByLabel("Email address", { exact: true });
+  const addPerson = again.getByRole("button", { name: "Add person" });
+  const removed = address("removed");
+  await field.fill(removed);
+  await addPerson.click();
+  const remove = again.getByRole("button", {
+    name: `Remove ${removed}`,
+    exact: true,
+  });
+  await remove.waitFor();
+  const typed = address("typed");
+  await field.fill(typed);
+  const invited: string[] = [];
+  const watch = (request: { method(): string; url(): string }) => {
+    if (request.method() === "POST" && request.url().endsWith("/recipients"))
+      invited.push(request.url());
+  };
+  page.on("request", watch);
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  await remove.waitFor({ state: "detached" });
+  // While the list is busy, the form sends nothing anyway.
+  await page.waitForFunction(
+    () =>
+      !document.querySelector<HTMLButtonElement>(
+        ".email-recipients button[type=submit]",
+      )!.disabled,
+  );
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  assert.deepEqual(invited, [], "A second Enter must not invite anyone.");
+  assert.equal(await field.inputValue(), typed);
+  assert.equal(sentTo(typed).length, 0);
+  page.off("request", watch);
+  await field.fill("");
   await visitor.page.goto(newLink);
   await visitor.page
     .getByRole("heading", { name: "This link no longer works" })
@@ -605,6 +653,7 @@ try {
           .getByText(`Confirmation sent to ${docsInbox}.`)
           .waitFor();
       }
+      await view.context.unrouteAll({ behavior: "ignoreErrors" });
       await view.context.close();
     }
   for (const email of [luxInbox, docsInbox, everyInbox])
@@ -676,6 +725,7 @@ try {
   await approver.page.getByText("Storefront").waitFor();
   await approver.page.getByRole("button", { name: "Approve" }).click();
   await approver.page.getByRole("status").waitFor();
+  await approver.context.unrouteAll({ behavior: "ignoreErrors" });
   await approver.context.close();
   assert.equal((await agentAdd()).status, 201);
   assert.equal(sentTo(agentTarget).length, 1);
@@ -761,6 +811,7 @@ try {
     const panel = await openEmail(adminView.page);
     await panel.getByText(ivan).waitFor();
     await audit(adminView.page, `company-admin-${width}`);
+    await adminView.context.unrouteAll({ behavior: "ignoreErrors" });
     await adminView.context.close();
     const memberView = await open(member, width, "light", workspace);
     await memberView.page.goto(origin);
@@ -777,6 +828,7 @@ try {
     await memberView.page.screenshot({
       path: `${output}/company-member-${width}.png`,
     });
+    await memberView.context.unrouteAll({ behavior: "ignoreErrors" });
     await memberView.context.close();
   }
   checks.push(
@@ -798,7 +850,9 @@ try {
     errors.filter((message) => !message.includes("failed_to_load_clerk_js")),
     [],
   );
+  await visitor.context.unrouteAll({ behavior: "ignoreErrors" });
   await visitor.context.close();
+  await context.unrouteAll({ behavior: "ignoreErrors" });
   await context.close();
   await writeFile(
     `${output}/receipt.json`,

@@ -35,9 +35,208 @@ process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
 let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
 try {
+  // The owner form should start single sign-on without a second sign-in page.
+  app = await createHostedHTTPFixture({
+    LUX_IDENTITY: "local",
+    LUX_OWNER_EMAIL: "owner@forms.test",
+    LUX_OWNER_PASSWORD: randomUUID(),
+    LUX_REQUIRE_SSO: "true",
+    LUX_OIDC_ISSUER: "https://id.forms.test",
+    LUX_OIDC_CLIENT_ID: "forms",
+    LUX_OIDC_CLIENT_SECRET: randomUUID(),
+    LUX_OIDC_NAME: "Harbor",
+  });
+  const ownerPage = await browser.newPage();
+  for (const [destination, expected] of [
+    ["/?from=email#findings", "/?from=email#findings"],
+    ["//outside.test", "/"],
+  ] as const) {
+    await ownerPage.goto(
+      `${app.origin}/sign-in?password=owner&redirect_url=${encodeURIComponent(destination)}`,
+    );
+    assert.equal(
+      await ownerPage
+        .getByRole("link", { name: "Continue with Harbor" })
+        .getAttribute("href"),
+      `/sso/start?redirect_url=${encodeURIComponent(expected)}`,
+    );
+  }
+  await ownerPage.close();
+  await app.close();
+  app = undefined;
   app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   const { origin, pool, token } = app;
   const clerk = clerkBuildFixture();
+  const focusFailures: string[] = [];
+  // Clerk can finish before React reaches the server's waiting card.
+  // Supply a ready, signed-out client before any page scripts run.
+  for (const width of [1440, 390]) {
+    for (const [path, form] of [
+      ["/sign-in", "Sign in form"],
+      ["/sign-up", "Sign up form"],
+    ] as const) {
+      const context = await browser.newContext({
+        viewport: { width, height: 844 },
+      });
+      await context.addInitScript(() => {
+        // A ready Clerk client may still be fetching the form. Let the test
+        // inspect the waiting card before the first element arrives.
+        function mount(node: HTMLElement, label: string) {
+          window.addEventListener(
+            "draw-form",
+            () => {
+              const form = document.createElement("form");
+              form.textContent = label;
+              const input = document.createElement("input");
+              input.type = "email";
+              form.append(input);
+              node.append(form);
+              // Clerk focuses the password field as soon as it mounts,
+              // including when a refresh resumes the password step.
+              function password() {
+                sessionStorage.setItem("passwordStep", "yes");
+                input.value = "";
+                input.type = "password";
+                input.focus();
+              }
+              if (sessionStorage.getItem("passwordStep")) password();
+              form.onsubmit = (event) => {
+                event.preventDefault();
+                password();
+              };
+            },
+            { once: true },
+          );
+          node.dataset.waitingForForm = "";
+        }
+        const client = {
+          signIn: {},
+          signUp: {},
+          sessions: [],
+          activeSessions: [],
+        };
+        const resources = {
+          client,
+          session: null,
+          user: null,
+          organization: null,
+        };
+        Object.assign(window, {
+          Clerk: {
+            ...resources,
+            version: "6.0.0",
+            loaded: true,
+            status: "ready",
+            isSignedIn: false,
+            addListener(listener: (value: typeof resources) => void) {
+              listener(resources);
+              return () => {};
+            },
+            on(
+              event: string,
+              listener: (status: string) => void,
+              options?: { notify: boolean },
+            ) {
+              if (event === "status" && options?.notify) listener("ready");
+            },
+            off() {},
+            mountSignIn(node: HTMLElement) {
+              mount(node, "Sign in form");
+            },
+            mountSignUp(node: HTMLElement) {
+              mount(node, "Sign up form");
+            },
+            unmountSignIn() {},
+            unmountSignUp() {},
+          },
+        });
+      });
+      await context.route(`${clerk.issuer}/**`, (route) =>
+        route.fulfill({
+          contentType: "text/javascript",
+          headers: { "access-control-allow-origin": "*" },
+          body: "",
+        }),
+      );
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (message) => {
+        if (message.type() === "error") errors.push(message.text());
+      });
+      const session = await context.newCDPSession(page);
+      await session.send("Emulation.setCPUThrottlingRate", { rate: 12 });
+      // Hold the page scripts until the server's link has focus.
+      let release!: () => void;
+      const scripts = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route("**/_next/static/**/*.js*", async (route) => {
+        await scripts;
+        await route.continue();
+      });
+      const link = page.getByRole("link", {
+        name: path === "/sign-in" ? "Sign up" : "Sign in",
+        exact: true,
+      });
+      try {
+        await page.goto(origin + path, { waitUntil: "commit" });
+        await link.focus();
+      } finally {
+        release();
+      }
+      const host = page.locator("[data-waiting-for-form]");
+      await host.waitFor({ state: "attached" });
+      if (!(await link.evaluate((el) => el === document.activeElement)))
+        focusFailures.push(`${path} at ${width}: link lost focus on hydration`);
+      const waiting = page.getByRole("status", {
+        name: "Loading " + path.slice(1),
+      });
+      assert.equal(await waiting.count(), 1, path);
+      assert(await waiting.isVisible(), path);
+      if (path === "/sign-up" && width === 390) {
+        // Switch both ways while waiting. Even after the timeout, a late
+        // form must replace the error without a reload.
+        await link.click();
+        await page.waitForURL((url) => url.pathname === "/sign-in");
+        await page.getByRole("status", { name: "Loading sign-in" }).waitFor();
+        await page.getByRole("link", { name: "Sign up", exact: true }).click();
+        await page.waitForURL((url) => url.pathname === "/sign-up");
+        await host.waitFor({ state: "attached" });
+        await page
+          .getByRole("alert")
+          .getByText(/didn’t load/)
+          .waitFor();
+      }
+      const draw = async () => {
+        await page.evaluate(() => window.dispatchEvent(new Event("draw-form")));
+        await page.getByText(form, { exact: true }).waitFor();
+        await page.locator(".pending").waitFor({ state: "detached" });
+      };
+      await draw();
+      assert.equal(await page.getByText(/didn’t load/).count(), 0);
+      const email = host.locator('input[type="email"]');
+      assert(!(await email.evaluate((el) => el === document.activeElement)));
+      if (path === "/sign-in") {
+        await email.fill("ivy@lux.test");
+        await email.press("Enter");
+        const password = host.locator('input[type="password"]');
+        await password.waitFor();
+        assert(await password.evaluate((el) => el === document.activeElement));
+        await page.reload();
+        await host.waitFor({ state: "attached" });
+        await draw();
+        await page.keyboard.type("abc");
+        if ((await password.inputValue()) !== "abc")
+          focusFailures.push(`Password at ${width}: typing lost on refresh`);
+      }
+      assert.deepEqual(errors, [], `${path} at ${width}: ${errors.join("\n")}`);
+      await context.close();
+    }
+  }
+
+  assert.deepEqual(focusFailures, []);
+
   for (const width of [1440, 390])
     for (const loading of [true, false]) {
       const at = `${width}, ${loading ? "while the dashboard loads" : "once it is ready"}`;
@@ -134,6 +333,7 @@ try {
         await page.evaluate(() => (window as unknown as NextWindow).kept),
         `${at}: the page loaded again`,
       );
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
       console.log(`ok   ${at}`);
     }
@@ -235,12 +435,13 @@ try {
       if (last?.address !== address || last.page !== page || last.mark !== mark)
         shown.push({ address, page, mark });
     };
-    // Once the browser has drawn a page or placeholders, each frame has one of
-    // them in it. The frames before are the HTML arriving, whose placeholders
-    // come last; the test holds the server to see that they are there.
+    // Count every painted frame, including one where the whole shell disappears.
     const frames: string[] = [];
     Object.assign(window, { frames, drawn: false });
     let waiting = false;
+    let firstFrame: number | undefined;
+    let signingIn = false;
+    let list = "";
     const opaque = (element: Element | null): boolean =>
       !element ||
       (getComputedStyle(element).opacity !== "0" &&
@@ -249,23 +450,41 @@ try {
       requestAnimationFrame(frame);
       // A colour can still change after the last change to the page.
       look();
-      if (!document.querySelector(".lux-workspace")) return;
+      if (!document.body || location.protocol === "about:") return;
+      if (location.pathname === "/sign-in") {
+        signingIn = true;
+        return;
+      }
+      firstFrame ??= performance.now();
       const drawn = [
         ...document.querySelectorAll(
-          'body :is(h1, h2, p, a, button, input, .placeholder-dot, [class*="placeholder"] > span)',
+          'button, .app-main :is(h1, h2, p, a, input, .placeholder-dot, [class*="placeholder"] > span)',
         ),
       ].some((element) => {
-        // Everything but the navigation around the page.
+        // A route error replaces the entire dashboard with a Reload button.
         if (
-          element.closest(
-            ".lux-sidebar, .mobile-topbar, .mobile-menu-shell, .mobile-menu-bar",
-          )
+          !element.closest(".app-main") &&
+          element.textContent?.trim() !== "Reload"
         )
           return false;
-        const { width, height } = element.getBoundingClientRect();
+        if (element.closest(".lux-sidebar, .mobile-topbar, .mobile-menu-bar"))
+          return false;
+        if (
+          !element.matches(
+            "input, [class*=placeholder], [class*=placeholder] > span",
+          ) &&
+          !element.textContent?.trim()
+        )
+          return false;
+        const { width, height, top, bottom, left, right } =
+          element.getBoundingClientRect();
         return (
           width &&
           height &&
+          bottom > 0 &&
+          top < innerHeight &&
+          right > 0 &&
+          left < innerWidth &&
           element.checkVisibility({ visibilityProperty: true }) &&
           opaque(element)
         );
@@ -292,9 +511,27 @@ try {
       )
         waiting = false;
       else if (waiting) frames.push("list blinked");
+      const route = location.hash.match(/^#(agents|runs)$/)?.[1] ?? "";
+      if (route !== list) list = "";
+      if (route && visible(".placeholder-rows .placeholder-line > span"))
+        list = route;
+      if (
+        list &&
+        !visible(".placeholder-rows .placeholder-line > span") &&
+        !visible(
+          list === "agents" ? ".agent-list-row .name" : ".run-row .run-agent",
+        )
+      )
+        frames.push(list + " rows blinked");
       const page = window as unknown as Shown;
       page.drawn ||= drawn;
-      if (!drawn && page.drawn) frames.push("empty");
+      // A fresh document may still be waiting for its first 150ms fade.
+      // Once sign-in gives way to the dashboard its title is there immediately.
+      if (
+        !drawn &&
+        (page.drawn || signingIn || performance.now() - firstFrame > 500)
+      )
+        frames.push("empty");
       const announced = document.querySelector<HTMLElement>(
         '.starting :is(.lux-sidebar, .mobile-menu-bar) [aria-current="page"]',
       );
@@ -458,7 +695,7 @@ try {
     const waitsWithPlaceholders = (page: Page, what: string) =>
       page
         .waitForFunction(() => (window as unknown as Shown).drawn, undefined, {
-          timeout: 10_000,
+          timeout: 1000,
         })
         .catch(() => {
           wrong.push(`${what} at ${width}: empty while the server is slow`);
@@ -476,6 +713,104 @@ try {
         held.release();
       }
     };
+    // Hold the first document open. The message must work before hydration,
+    // even when the page named in the address differs from the server view.
+    {
+      const { context, page, signIn } = await enter();
+      await signIn();
+      await slowly(async () => {
+        await page.goto(origin + "/#agents", { waitUntil: "commit" });
+        await page.locator(".lux-workspace").waitFor();
+        assert(await page.locator(".slow-notice").first().isHidden());
+        const sample = await page.waitForFunction(
+          () => {
+            const notice = document.querySelector(".startup-notice");
+            if (!notice?.checkVisibility({ visibilityProperty: true })) return;
+            const message = notice.querySelector("span")!;
+            if (!message.checkVisibility({ visibilityProperty: true })) return;
+            const box = notice.getBoundingClientRect();
+            const reload = notice.querySelector("a")!.getBoundingClientRect();
+            return {
+              text: message.textContent,
+              left: message.getBoundingClientRect().left - box.left,
+              right: box.right - reload.right,
+            };
+          },
+          undefined,
+          { timeout: 10000 },
+        );
+        const insets = (await sample.jsonValue())!;
+        assert.equal(insets.text, "This is taking longer than usual.");
+        assert.equal(insets.left, insets.right, `Notice spacing at ${width}`);
+        // React can intercept clicks while it waits for this document.
+        await Promise.all([
+          page.waitForRequest((request) => request.isNavigationRequest()),
+          page
+            .getByRole("link", { name: "Reload", exact: true })
+            .click({ noWaitAfter: true }),
+        ]);
+      });
+      await started(page);
+      await page
+        .getByRole("heading", { name: "Agents", exact: true })
+        .waitFor();
+      assert.equal(new URL(page.url()).hash, "#agents");
+      await page.locator(".slow-notice").waitFor({ state: "hidden" });
+      await context.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
+
+    // A fast sign-in can replace the frame before its first animation starts.
+    // Freeze only that frame at its initial opacity, then hold the real queue.
+    {
+      const { context, page, signIn } = await enter();
+      await page.goto(origin + "/sign-in");
+      await page.waitForFunction(() => "next" in window);
+      await signIn();
+      await page.addStyleTag({
+        content: `
+        :root { --waited: 0 !important }
+        main[aria-busy] .pending { opacity: 0 !important }
+      `,
+      });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await context.route("**/api/findings/search", async (route) => {
+        await held;
+        await route.continue();
+      });
+      try {
+        await slowly(async () => {
+          await page.evaluate(() =>
+            (window as unknown as NextWindow).next.router.push("/"),
+          );
+          await page
+            .locator("main[aria-busy] .pending")
+            .first()
+            .waitFor({ state: "attached" });
+        }, 0);
+        await page.locator(".lux-workspace:not(.starting)").waitFor();
+        // React can replace the list between resolving a locator and reading
+        // its style. Take the first sample while the list is still attached.
+        const sample = await page.waitForFunction(() => {
+          const rows = document.querySelector(
+            "main:not([aria-busy]) .finding-list.pending",
+          );
+          if (rows) return { delay: getComputedStyle(rows).animationDelay };
+        });
+        assert.equal(
+          (await sample.jsonValue())!.delay,
+          "0.15s",
+          "The first rows should still wait before appearing",
+        );
+      } finally {
+        release();
+        await context.unrouteAll({ behavior: "ignoreErrors" });
+        await context.close();
+      }
+    }
     for (const place of places) {
       const { context, page, signIn } = await enter();
       await page.goto(`${origin}/sign-in`);
@@ -490,6 +825,7 @@ try {
           width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar",
         );
         await bar.waitFor();
+        await waitsWithPlaceholders(page, "after sign-in");
         // Its panel would be empty.
         if (width === 390)
           assert(
@@ -563,6 +899,7 @@ try {
             `Placeholder titles at ${width}: ${JSON.stringify({ bar, title })}`,
           );
       }
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
 
@@ -604,6 +941,7 @@ try {
         }
       };
       await Promise.all([next(), next(), next(), next()]);
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
       console.log(`ok   ${width}: ${code.size} files of code, each blocked`);
     }
@@ -635,6 +973,7 @@ try {
     assert.equal(await field.inputValue(), "typed text");
     assert.equal(await scroll(), top, "The list kept its place");
     assert.equal(await page.locator(".app-main[data-same]").count(), 1);
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
     assert.deepEqual(errors, [], `${width}: hydration`);
     console.log(`ok   a refresh keeps the page at ${width}`);
@@ -657,9 +996,67 @@ try {
     );
     const page = await context.newPage();
     const blank = await context.newPage();
-    // The address names another page, so no row is marked yet.
-    await page.goto(`${origin}/#agents`);
+    // The server replaces the loading frame. Its notice must not restart.
+    const held = await pool.connect();
+    await held.query("BEGIN");
+    try {
+      await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
+      await page.goto(`${origin}/#agents`, { waitUntil: "commit" });
+      await page.waitForFunction(
+        () => {
+          const notice = document.querySelector(".startup-notice");
+          if (
+            !notice
+              ?.querySelector("span")
+              ?.checkVisibility({ visibilityProperty: true })
+          )
+            return false;
+          notice.setAttribute("data-first", "");
+          return true;
+        },
+        undefined,
+        { timeout: 10000 },
+      );
+    } finally {
+      await held.query("ROLLBACK");
+      held.release();
+    }
+    const replacement = await page.waitForFunction(() => {
+      if (document.querySelector(".startup-notice[data-first]")) return;
+      return {
+        visible: document
+          .querySelector(".startup-notice span")
+          ?.checkVisibility({ visibilityProperty: true }),
+      };
+    });
+    assert(
+      (await replacement.jsonValue())!.visible,
+      "The replacement frame shows the notice immediately",
+    );
+    await page.waitForLoadState("domcontentloaded");
     await settled(page);
+    assert.equal(await page.locator(".startup-notice[data-first]").count(), 0);
+    assert(
+      await page.locator(".startup-notice").isVisible(),
+      "The notice stays visible after the server answers",
+    );
+    // The address names another page, so no row is marked yet.
+    // Simulate an error in the server frame before any client script runs.
+    const fallback = page.locator(".starting-page");
+    assert(await fallback.isVisible());
+    const main = page.locator("main.app-main");
+    assert(!(await main.isVisible()));
+    await main.evaluate((element) => {
+      const error = document.createElement("div");
+      error.className = "load-failure";
+      error.textContent = "Request failed";
+      element.append(error);
+    });
+    assert(await main.locator(".load-failure").isVisible());
+    assert(!(await fallback.isVisible()));
+    await main.locator(".load-failure").evaluate((error) => error.remove());
+    assert(await fallback.isVisible());
+    assert(!(await main.isVisible()));
     const strengths: Record<string, number> = {};
     for (const name of ["Findings", "Agents", "Reviews", "Runs"]) {
       const picture = await page
@@ -692,11 +1089,44 @@ try {
         `data:image/png;base64,${picture.toString("base64")}`,
       );
     }
+    // The external scripts are all blocked. Recovery must still be possible.
+    const reload = page.getByRole("link", { name: "Reload", exact: true });
+    await reload.waitFor({ timeout: 10000 });
+    await context.unroute("**/_next/static/**/*.js*");
+    const activate = (control: typeof reload) =>
+      colorScheme === "light" ? control.click() : control.press("Enter");
+    await Promise.all([
+      page.waitForEvent("domcontentloaded"),
+      activate(reload),
+    ]);
+    await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).hash, "#agents");
+
+    // A server error must also be recoverable without any page scripts.
+    await context.route("**/_next/static/**/*.js*", (route) => route.abort());
+    await context.addCookies([
+      { name: "lux_workspace", value: "missing", url: origin },
+    ]);
+    await page.reload();
+    await settled(page);
+    await page
+      .locator(".load-failure")
+      .getByText("Workspace not found.", { exact: true })
+      .waitFor();
+    assert(await page.locator(".starting-page").isHidden());
+    await context.clearCookies({ name: "lux_workspace" });
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    await Promise.all([page.waitForEvent("domcontentloaded"), activate(retry)]);
+    await settled(page);
+    assert.equal(new URL(page.url()).hash, "#agents");
+    assert.equal(await page.locator(".load-failure").count(), 0);
+    assert(await page.locator(".starting-page").isVisible());
     const all = Object.values(strengths);
     assert(
       Math.min(...all) > 50 && Math.max(...all) - Math.min(...all) <= 8,
       `Rows while the page starts, ${colorScheme}: ${JSON.stringify(strengths)}`,
     );
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
     console.log(`ok   the menu while the page starts, ${colorScheme}`);
   }

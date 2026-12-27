@@ -1,0 +1,289 @@
+import "./clerk-accounts.ts";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { enterpriseBrowser } from "./enterprise-browser.ts";
+import { enterpriseFixture } from "./enterprise-fixture.ts";
+
+const f = await enterpriseFixture("viewer-details");
+const app = await enterpriseBrowser(f, "viewer-details");
+try {
+  const owner = "user_owner_" + randomUUID();
+  const company = (
+    await f.call(owner, "/workspaces", "POST", { name: "Northwind" })
+  ).data.owner as string;
+  async function invite(role: "viewer" | "operator") {
+    const user = "user_" + role + "_" + randomUUID();
+    const invitation = await f.call(
+      owner,
+      "/workspace/invitations",
+      "POST",
+      { email: user + "@example.test", role },
+      company,
+    );
+    const joined = await f.call(user, "/workspace/invitations/accept", "POST", {
+      token: invitation.data.token,
+    });
+    assert.equal(joined.status, 200);
+    return user;
+  }
+  const viewer = await invite("viewer"),
+    operator = await invite("operator");
+  for (const workspace of [company, ""]) {
+    const users = workspace ? [viewer, operator] : [owner];
+    async function check(
+      path: string,
+      ready: string,
+      controls: string[],
+      menu = false,
+    ) {
+      for (const user of users)
+        for (const width of [390, 1440]) {
+          const { page, context } = await app.page(
+            user,
+            workspace,
+            width,
+            width === 390 ? "light" : "dark",
+          );
+          try {
+            await page.goto(new URL("/#" + path, page.url()).href);
+            const main = page.getByRole("main");
+            await main.locator(ready).waitFor({ timeout: 8000 });
+            const visible = user !== viewer;
+            if (path === "findings") {
+              await main
+                .locator("[data-bug-feed-empty]")
+                .waitFor({ timeout: 5000 });
+              if (!visible)
+                await main
+                  .getByText("No bugs found yet.", { exact: true })
+                  .waitFor({ timeout: 5000 });
+            }
+            for (const name of controls)
+              assert.equal(
+                await main.getByRole("button", { name, exact: true }).count(),
+                visible ? 1 : 0,
+                name,
+              );
+            if (path === "findings" && !controls.length)
+              assert.equal(
+                await main.getByLabel("App address").count(),
+                visible ? 1 : 0,
+              );
+            if (path.startsWith("agent/")) {
+              const bugs = main.locator(".agent-open-bugs");
+              if (controls.includes("Restore")) {
+                await bugs
+                  .getByRole("link", { name: "View result" })
+                  .waitFor({ timeout: 5000 });
+              } else if (controls.includes("Edit test settings")) {
+                if (!visible)
+                  await main
+                    .locator(".agent-configuration")
+                    .getByText("17 minutes", { exact: true })
+                    .waitFor({ timeout: 5000 });
+              } else if (visible) {
+                await bugs
+                  .getByText("Run this agent to check for bugs.", {
+                    exact: true,
+                  })
+                  .waitFor({ timeout: 5000 });
+              } else {
+                await main
+                  .locator(".agent-run-history")
+                  .getByText("No runs yet.", { exact: true })
+                  .waitFor({ timeout: 5000 });
+                await bugs.waitFor({ state: "detached", timeout: 5000 });
+                assert.equal(
+                  await main.getByText("No runs yet.", { exact: true }).count(),
+                  1,
+                );
+              }
+              for (const label of [
+                "Schedule",
+                "After deployment",
+                "Verification",
+                "Automatic fixes",
+              ]) {
+                await main
+                  .getByText(label, { exact: true })
+                  .waitFor({ timeout: 5000 });
+                assert.equal(
+                  await main
+                    .getByRole("button", { name: new RegExp("^" + label) })
+                    .count(),
+                  visible ? 1 : 0,
+                  label,
+                );
+              }
+            }
+            if (controls.includes("Copy agent") && visible) {
+              await main
+                .getByRole("button", { name: /^Automatic fixes/ })
+                .click();
+              const dialog = page.getByRole("dialog", {
+                name: "Automatic fixes",
+              });
+              if (user === operator) {
+                for (const label of ["Repository", "Time limit", "Cost limit"])
+                  await dialog
+                    .getByText(label, { exact: true })
+                    .waitFor({ timeout: 5000 });
+                assert.equal(
+                  await dialog.getByRole("button", { name: "Save" }).count(),
+                  0,
+                );
+              } else
+                await dialog
+                  .getByRole("button", { name: "Save", exact: true })
+                  .waitFor({ timeout: 5000 });
+            }
+            if (controls.includes("Send"))
+              assert.equal(
+                await main.getByLabel("Instructions for agent").count(),
+                visible ? 1 : 0,
+              );
+            if (ready === ".budget-recovery") {
+              await main
+                .getByText("Budget reached", { exact: true })
+                .waitFor({ timeout: 5000 });
+              await main
+                .getByText(/Session saved until/)
+                .waitFor({ timeout: 5000 });
+            }
+            if (menu) {
+              await main
+                .getByRole("button", { name: "More", exact: true })
+                .click();
+              await page.getByRole("menuitem", { name: "Export" }).waitFor();
+              assert.equal(
+                await page
+                  .getByRole("menuitem", { name: "Edit and rerun" })
+                  .count(),
+                visible ? 1 : 0,
+              );
+            }
+          } finally {
+            await context.unrouteAll({ behavior: "ignoreErrors" });
+            await context.close();
+          }
+        }
+    }
+    await check("findings", ".finding-inbox[data-inbox-ready]", []);
+    const create = async (path: string, body: unknown) => {
+      const result = await f.call(
+        owner,
+        path,
+        "POST",
+        body,
+        workspace || undefined,
+      );
+      assert(result.status < 300, path);
+      return result.data;
+    };
+    const project = await create("/projects", {
+      name: "Shop",
+      origin: "https://shop.example.test",
+    });
+    const agent = await create("/agents", {
+      name: "Checkout",
+      projectId: project.id,
+    });
+    await check("findings", ".finding-inbox[data-inbox-ready]", [
+      "Run Checkout",
+    ]);
+    const agentPath = "agent/" + agent.id;
+    await check(agentPath, ".agent-detail-view", [
+      "Edit agent settings",
+      "Run now",
+      "Copy agent",
+      "Delete agent",
+    ]);
+    const id = randomUUID(),
+      at = new Date().toISOString();
+    const run = {
+      id,
+      agentId: agent.id,
+      projectId: project.id,
+      snapshot: { agent, project },
+      createdAt: at,
+      updatedAt: at,
+      completedAt: at,
+      state: "failed",
+      phase: "done",
+      error: "The page did not load.",
+    };
+    await f.pool.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+      [workspace || "clerk:" + owner, id, JSON.stringify(run)],
+    );
+    await check(
+      "run/" + id,
+      ".run-recovery",
+      ["Run again", "Review agent settings"],
+      true,
+    );
+    await create("/agents/" + agent.id + "/organization", {
+      action: "archive",
+    });
+    await check(agentPath, ".agent-detail-banner", ["Restore"]);
+    const saved = {
+      ...agent,
+      id: randomUUID(),
+      name: "Saved checkout",
+      verificationMaxMinutes: 17,
+      nativeRegression: {
+        findingId: randomUUID(),
+        origin: project.origin,
+        expected: "The cart opens.",
+        steps: "Open the cart.",
+      },
+    };
+    await f.pool.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'agent',$2,$3)",
+      [workspace || "clerk:" + owner, saved.id, JSON.stringify(saved)],
+    );
+    await check("agent/" + saved.id, ".agent-detail-view", [
+      "Edit test settings",
+    ]);
+    for (const state of ["running", "verifying", "paused"]) {
+      const current = {
+        ...run,
+        id: randomUUID(),
+        state,
+        completedAt: undefined,
+        error: undefined,
+        agentId: saved.id,
+        snapshot: { agent: saved, project },
+        sessionId: randomUUID(),
+        remainingMs: 60000,
+        budgetPause:
+          state === "paused"
+            ? {
+                at,
+                expiresAt: new Date(Date.now() + 3600000).toISOString(),
+                maxCostCents: agent.maxCostCents,
+              }
+            : undefined,
+      };
+      await f.pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+        [workspace || "clerk:" + owner, current.id, JSON.stringify(current)],
+      );
+      if (state === "paused")
+        await check("run/" + current.id, ".budget-recovery", [
+          "Increase budget and continue",
+          "Change",
+          "Stop and clean up",
+        ]);
+      else
+        await check("run/" + current.id, ".run-outcome-heading h2", [
+          "Pause",
+          "Stop and clean up",
+          "Send",
+        ]);
+    }
+  }
+} finally {
+  await app.close();
+  await f.close();
+}

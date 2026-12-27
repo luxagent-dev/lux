@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-export function balancedTestShards(files, durations, count) {
+export function balancedTestShards(files, durations, count, suite = "") {
   assert(Number.isInteger(count) && count >= 1 && count <= 8);
   assert.equal(new Set(files).size, files.length, "Duplicate test file.");
   const position = new Map(files.map((file, index) => [file, index]));
@@ -12,18 +12,27 @@ export function balancedTestShards(files, durations, count) {
     Number.isFinite(durations[file]) && durations[file] > 0
       ? durations[file]
       : fallback;
-  const groups = Array.from({ length: count }, () => ({
+  // The first hosted machine waits for the image and runs the worker tests.
+  // Reserve 90 seconds on each of its four slots. On the dashboard release
+  // the image alone took 123 seconds, while the app was ready in 59.
+  const reserve = suite === "hosted" && count === 3 ? 4 * 90_000 : 0;
+  const groups = Array.from({ length: count }, (_, index) => ({
     files: [],
-    elapsed: 0,
+    elapsed: index === 0 ? reserve : 0,
   }));
+  let remaining = files.length;
   for (const file of [...files].sort(
     (a, b) => duration(b) - duration(a) || position.get(a) - position.get(b),
   )) {
-    const next = groups.reduce((smallest, group) =>
+    // A small inventory still needs a receipt from each machine.
+    const empty = groups.filter((group) => !group.files.length);
+    const eligible = remaining === empty.length ? empty : groups;
+    const next = eligible.reduce((smallest, group) =>
       group.elapsed < smallest.elapsed ? group : smallest,
     );
     next.files.push(file);
     next.elapsed += duration(file);
+    remaining--;
   }
   return groups.map((group) => group.files);
 }

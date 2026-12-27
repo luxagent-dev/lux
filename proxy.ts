@@ -1,6 +1,6 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
-import { authUrl } from "./app/auth-redirect.ts";
+import { authUrl, homeReturnPath } from "./app/auth-redirect.ts";
 import { identityKind } from "./src/identity.ts";
 
 // Accept only session tokens issued to this site. Clerk skips the check when
@@ -29,7 +29,7 @@ const clerkProxy = clerkMiddleware(
       if (request.nextUrl.searchParams.has("workspaceInvite"))
         return NextResponse.redirect(
           new URL(
-            authUrl("/sign-in", `/${request.nextUrl.search}`),
+            authUrl("/sign-in", homeReturnPath(request.nextUrl.search)),
             request.url,
           ),
         );
@@ -56,6 +56,7 @@ export const config = {
     "/api",
     "/admin(.*)",
     "/reviews(.*)",
+    "/search",
     "/oauth/authorize",
     "/oauth/consent",
     "/approve/(.*)",

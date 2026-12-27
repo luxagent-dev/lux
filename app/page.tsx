@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { homeReturnPath } from "./auth-redirect";
 import { currentIdentity, signInUrl } from "./identity";
 import WorkspacePage from "./workspace-page";
 
@@ -16,7 +17,7 @@ export default async function Page({
     const query = new URLSearchParams();
     for (const [name, value] of Object.entries(await searchParams))
       if (typeof value === "string") query.set(name, value);
-    redirect(await signInUrl(query.size ? `/?${query}` : "/"));
+    redirect(await signInUrl(homeReturnPath(query.size ? `?${query}` : "")));
   }
   return <WorkspacePage />;
 }

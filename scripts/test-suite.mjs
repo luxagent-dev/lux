@@ -82,6 +82,7 @@ if (
       tasks.map((task) => task.id).sort(),
       taskDurations,
       count,
+      kind,
     )[index - 1],
   );
   tasks = tasks.filter((task) => selected.has(task.id));
@@ -169,7 +170,66 @@ if (
       timeout: 240_000,
     });
 }
+// Few tests use Firefox. Only the machine that runs one downloads it, so the
+// other jobs and the shared browser cache stay as they are.
+// This finds `import { firefox } from "playwright"` in a browser or hosted test
+// itself, not in a unit test or in a file the test imports.
+if (
+  kind !== "unit" &&
+  files.some((file) =>
+    /import\s*\{[^}]*\bfirefox\b[^}]*\}\s*from "playwright"/.test(
+      readFileSync(file, "utf8"),
+    ),
+  )
+)
+  execFileSync(
+    "bash",
+    [join(import.meta.dirname, "ci-browser-tools.sh"), "firefox"],
+    {
+      stdio: "inherit",
+      timeout: 240_000,
+    },
+  );
+const release = process.env.LUX_RELEASE_TESTS === "true";
 const environment = { ...process.env };
+delete environment.LUX_RELEASE_TESTS;
+delete environment.LUX_SANDBOX_CLI;
+// Only the unit shard that owns the sandbox test needs the pinned CLI.
+if (
+  release &&
+  kind === "unit" &&
+  files.includes("test/codex-sandbox.test.ts")
+) {
+  const directory = join(import.meta.dirname, "release-sandbox");
+  const start = performance.now();
+  execFileSync(
+    "npm",
+    [
+      "ci",
+      "--include=optional",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--fetch-retries=0",
+    ],
+    {
+      cwd: directory,
+      stdio: "inherit",
+    },
+  );
+  const cli = join(directory, "node_modules/.bin/codex");
+  assert.equal(
+    execFileSync(cli, ["--version"], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH },
+    }).trim(),
+    "codex-cli 0.180.0",
+  );
+  console.log(
+    `Sandbox install took ${Math.round(performance.now() - start)} ms`,
+  );
+  environment.LUX_SANDBOX_CLI = cli;
+}
 if (checkedBrowserBuild) environment.LUX_CI_PRODUCTION_BUILD = "true";
 // Fixtures own their disposable connection strings. Never inherit the local
 // control server's dedicated runtime or migration credentials into test workers.
@@ -293,10 +353,11 @@ const bunRun = async () => {
     env: environment,
     signal: cancellation.signal,
     report: bunReport,
+    rejectSkips: release,
     onFailure: recordFailure,
   });
   code ||= status && 1;
-  bunDurations = bunTestDurations(bunReport, bunFiles);
+  bunDurations = bunTestDurations(bunReport, bunFiles, release);
 };
 let bunFinished = Promise.resolve();
 try {
@@ -335,15 +396,23 @@ try {
         `--test-random-seed=${seed}`,
       ],
     });
+    const taskFile = (data) =>
+      data.file &&
+      tasks.find((task, index) =>
+        [task.file, executableFiles[index]].some(
+          (file) => resolve(file) === resolve(data.file),
+        ),
+      )?.file;
+    stream.on("test:pass", (data) => {
+      if (!release || data.skip === undefined || data.skip === false) return;
+      code = 1;
+      const file = taskFile(data) || null;
+      console.error("Skipped release test", file, data.name);
+      recordFailure({ file, name: `skipped: ${data.name}` });
+    });
     stream.on("test:fail", (data) => {
       code ||= 1;
-      const file =
-        data.file &&
-        tasks.find((task, index) =>
-          [task.file, executableFiles[index]].some(
-            (file) => resolve(file) === resolve(data.file),
-          ),
-        )?.file;
+      const file = taskFile(data);
       if (
         !["cancelledByParent", "testAborted"].includes(
           data.details.error?.failureType,

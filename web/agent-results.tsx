@@ -22,6 +22,7 @@ type Result =
   | { phase: "ready"; detail: Detail };
 
 export function AgentLatestResult({
+  canRun,
   agentId,
   revision,
   request,
@@ -29,6 +30,7 @@ export function AgentLatestResult({
   findings,
   runs,
 }: {
+  canRun: boolean;
   agentId: string;
   revision?: string;
   request: RequestFn;
@@ -77,6 +79,7 @@ export function AgentLatestResult({
       current = false;
     };
   }, [agentId, latestRunId, requestPage, request, attempt]);
+  if (!canRun && result.phase === "empty") return null;
   const detail = result.phase === "ready" ? result.detail : undefined;
   const regression =
     detail &&
