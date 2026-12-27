@@ -41,10 +41,12 @@ export function installPage(page: OpenPage & { requested: string }) {
       queues.set(routeKey(page.path), page.queue ?? page.owner);
     if (!location.hash && here !== page.path) replaceAddress(page.path);
   }
-  return () => {
-    routes.clear();
-    queues.clear();
-  };
+  return clearPagePaths;
+}
+
+export function clearPagePaths() {
+  routes.clear();
+  queues.clear();
 }
 export function dashboardAddress() {
   const address = location.hash || routes.get(routeKey()) || "";

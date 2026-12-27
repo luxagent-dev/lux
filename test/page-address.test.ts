@@ -440,6 +440,7 @@ test("every sign-in handoff leaves the private title behind", async () => {
 });
 
 test("theme links open the readable page while callback addresses stay intact", async (t) => {
+  const { clearPagePaths } = await import("../web/address.ts");
   const { followPagePaths } = await import("../web/page-paths.ts");
   const here = new URL("https://lux.example/?mode=dark#runs");
   const events = new EventTarget();
@@ -458,6 +459,7 @@ test("theme links open the readable page while callback addresses stay intact", 
   Object.assign(globalThis, mocks);
   t.after(() => {
     stop?.();
+    clearPagePaths();
     for (const key of Object.keys(mocks))
       Reflect.deleteProperty(globalThis, key);
   });
