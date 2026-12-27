@@ -67,18 +67,26 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   assert.equal(run.run, "bun run --parallel --no-exit-on-error $CHECKS");
   assert.deepEqual(
     steps
-      .slice(3, 7)
+      .slice(3, -1)
       .map((step: { uses?: string; run?: string; if?: string }) => {
         assert.equal(step.if, "steps.pages.outputs.checks != ''");
         return step.uses ?? step.run;
       }),
-    [
-      "./.github/actions/browser-tools",
-      "node node_modules/playwright/cli.js install-deps chromium",
-      "bun scripts/build-web.mjs",
-      run.run,
-    ],
+    ["./.github/actions/browser-tools", "bun scripts/build-web.mjs", run.run],
   );
+  assert.equal(steps[3].with.mode, "pages");
+  const queue = parse(
+    readFileSync(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const checks = queue.jobs.checks.steps;
+  assert.equal(
+    checks.find(
+      (step: { uses?: string }) =>
+        step.uses === "./.github/actions/browser-tools",
+    ).with.mode,
+    "pages",
+  );
+  assert.doesNotMatch(JSON.stringify(checks), /install-deps/);
   assert.equal(run.env.CHECKS, "${{ steps.pages.outputs.checks }}");
   const cwd = mkdtempSync(join(tmpdir(), "lux-pages-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
