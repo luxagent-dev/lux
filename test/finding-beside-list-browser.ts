@@ -778,6 +778,43 @@ try {
       await heading(page, "Finding 9").waitFor();
     }
 
+    // A refused note keeps its draft and its submit button. Retry and Escape
+    // return to the control that opened the dialog.
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const id = ids[width === 390 ? 8 : 9]!;
+      await page.goto(`${origin}/#finding/${id}`);
+      await heading(page, width === 390 ? "Finding 9" : "Finding 10").waitFor();
+      await pickInFindingMenu(page, "Add note");
+      const dialog = page.getByRole("dialog");
+      const note = dialog.getByLabel("Note", { exact: true });
+      await note.fill("Check the address");
+      const save = dialog.getByRole("button", { name: "Save note" });
+      const url = `**/api/findings/${id}/queue`;
+      await page.route(url, (route) =>
+        route.request().method() === "PUT"
+          ? route.fulfill({ status: 409, json: { error: "Try again." } })
+          : route.fallback(),
+      );
+      await save.press("Enter");
+      await dialog.getByRole("alert").waitFor();
+      await save.and(page.locator(":enabled:focus")).waitFor();
+      assert.equal(await note.inputValue(), "Check the address");
+      await page.unroute(url);
+      await page.keyboard.press("Enter");
+      await dialog.waitFor({ state: "hidden" });
+      await page
+        .getByRole("button", { name: "More actions", exact: true })
+        .and(page.locator(":focus"))
+        .waitFor();
+      const edit = page.getByRole("button", { name: "Edit note" });
+      await edit.press("Enter");
+      await note.waitFor();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      await edit.and(page.locator(":focus")).waitFor();
+    }
+
     // A page chosen while the list loads opens, also when the browser is slow
     // to announce the new address and the list becomes ready in between.
     await page.addInitScript(() => {

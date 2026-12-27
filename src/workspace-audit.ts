@@ -1,7 +1,10 @@
 import { log, withLogContext } from "./operational-logs.ts";
 import { createHmac, randomUUID } from "node:crypto";
 import { PostgresStore, database } from "./postgres.ts";
-import { currentWorkspaceRequest } from "./workspace-request.ts";
+import {
+  currentWorkspaceRequest,
+  operationQuery,
+} from "./workspace-request.ts";
 import { safeRequest } from "./network.ts";
 import { seal, unseal } from "./secrets.ts";
 import { jsonBody } from "./hosted-api.ts";
@@ -32,9 +35,7 @@ export async function workspaceAuditAPI(
       path === "/api/workspace/audit/export") &&
     request.method === "GET"
   ) {
-    const query = auditQuery.parse(
-      Object.fromEntries(new URL(request.url).searchParams),
-    );
+    const query = auditQuery.parse(operationQuery(request));
     const backward = query.direction === "backward";
     const values: unknown[] = [store.owner];
     const conditions = ["owner=$1"];

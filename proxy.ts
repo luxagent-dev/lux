@@ -1,6 +1,11 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
-import { NextResponse, type NextRequest } from "next/server";
+import {
+  NextResponse,
+  type NextFetchEvent,
+  type NextRequest,
+} from "next/server";
 import { authUrl, homeReturnPath } from "./app/auth-redirect.ts";
+import { withoutPageTitle, workspaceRewrite } from "./src/page-address.ts";
 import { identityKind } from "./src/identity.ts";
 
 // Accept only session tokens issued to this site. Clerk skips the check when
@@ -10,11 +15,21 @@ const authorizedParty = process.env.APP_ORIGIN || "https://app-origin.invalid";
 
 const SIGNED_OUT_HOMEPAGE = "/signed-out";
 
+// The internal route avoids competing with the public information pages.
+function workspacePage(request: NextRequest) {
+  const destination = workspaceRewrite(request.nextUrl.pathname);
+  if (!destination) return;
+  const target = request.nextUrl.clone();
+  target.pathname = destination;
+  return NextResponse.rewrite(target);
+}
+
 // A server with its own accounts reads its session cookie in pages and
 // routes, so the proxy only keeps the signed-out homepage address closed.
 function localProxy(request: NextRequest) {
   if (request.nextUrl.pathname === SIGNED_OUT_HOMEPAGE)
     return NextResponse.redirect(new URL("/", request.url));
+  return workspacePage(request);
 }
 
 const clerkProxy = clerkMiddleware(
@@ -40,6 +55,7 @@ const clerkProxy = clerkMiddleware(
         );
       return NextResponse.rewrite(new URL(SIGNED_OUT_HOMEPAGE, request.url));
     }
+    return workspacePage(request);
   },
   {
     signInUrl: "/sign-in",
@@ -49,7 +65,33 @@ const clerkProxy = clerkMiddleware(
   },
 );
 
-export default identityKind() === "local" ? localProxy : clerkProxy;
+const handle = identityKind() === "local" ? localProxy : clerkProxy;
+
+export default function proxy(request: NextRequest, event: NextFetchEvent) {
+  const path = request.nextUrl.pathname;
+  if (path.startsWith("/dashboard/"))
+    return new NextResponse(null, { status: 404 });
+  // Keep the original authenticated routes. A public page caught only by
+  // the workspace matcher must retain its normal cache and sign-in behavior.
+  if (
+    path !== "/" &&
+    !/^\/(?:api|admin|reviews|search|signed-out|sign-in|sign-up|finding-invite|approve|__clerk|oauth)(?:\/|$)/.test(
+      path,
+    )
+  ) {
+    if (!workspaceRewrite(path)) return NextResponse.next();
+    // A session refresh can redirect before the authentication callback runs.
+    const address = path + request.nextUrl.search;
+    const stable = withoutPageTitle(address);
+    if (stable !== address) {
+      const target = new URL(stable, request.url);
+      const response = NextResponse.redirect(target);
+      response.headers.set("Referrer-Policy", "no-referrer");
+      return response;
+    }
+  }
+  return handle(request, event);
+}
 
 // Workers and cron use their own scoped credentials, not browser sessions.
 // Name each such route exactly: any other address reaches the catch-all route,
@@ -58,10 +100,13 @@ export const config = {
   matcher: [
     "/",
     "/signed-out",
+    "/dashboard/:path*",
     "/api",
     "/admin(.*)",
     "/reviews(.*)",
     "/search",
+    "/:workspace([a-z0-9][a-z0-9-]{1,39})",
+    "/:workspace([a-z0-9][a-z0-9-]{1,39})/:section(agents|agent|findings|finding|project|run|runs|usage|reviews|review|settings|checks|check|invite|home|feed|search)/:path*",
     "/oauth/authorize",
     "/oauth/consent",
     "/approve/(.*)",
