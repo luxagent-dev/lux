@@ -138,3 +138,17 @@ export const informationPages: Record<string, PublicPage> = {
     ],
   },
 };
+
+export function sectionMarkdown([
+  title,
+  ...blocks
+]: PublicPage["sections"][number]) {
+  return [
+    `## ${title}`,
+    ...blocks.map((block) =>
+      typeof block === "string"
+        ? block
+        : block.map((text) => `- ${text}`).join("\n"),
+    ),
+  ].join("\n\n");
+}
