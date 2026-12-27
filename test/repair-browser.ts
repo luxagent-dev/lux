@@ -197,6 +197,28 @@ try {
         });
       const before = await layout();
       const position = await fixes.boundingBox();
+      const movements = await page.evaluateHandle(() => {
+        const trace: {
+          scrollY: number;
+          height: number;
+          focus: string;
+          dialog?: number;
+        }[] = [];
+        window.addEventListener("scroll", () => {
+          trace.push({
+            scrollY,
+            height: document.documentElement.scrollHeight,
+            focus:
+              document.activeElement?.getAttribute("aria-label") ||
+              document.activeElement?.tagName ||
+              "",
+            dialog: document
+              .querySelector('[role="dialog"]')
+              ?.getBoundingClientRect().height,
+          });
+        });
+        return trace;
+      });
       const holdRead = async (path: string) => {
         let release!: () => void;
         const held = new Promise<void>((resolve) => {
@@ -337,7 +359,13 @@ try {
       } catch (error) {
         console.error(
           "Automatic fixes moved after Save",
-          JSON.stringify({ before, saving, refreshing, after: await layout() }),
+          JSON.stringify({
+            before,
+            saving,
+            refreshing,
+            after: await layout(),
+            movements: await movements.jsonValue(),
+          }),
         );
         throw error;
       }
