@@ -481,6 +481,9 @@ export async function requestAccountDeletion(store: PostgresStore) {
     await store.query("DELETE FROM lux_linear_connections WHERE owner=$1", [
       store.owner,
     ]);
+    await store.query("DELETE FROM lux_jira_creations WHERE owner=$1", [
+      store.owner,
+    ]);
     await store.query("DELETE FROM lux_jira_links WHERE owner=$1", [
       store.owner,
     ]);
