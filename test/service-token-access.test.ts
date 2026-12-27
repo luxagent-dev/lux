@@ -13,7 +13,7 @@ import {
 } from "../src/customer-access.ts";
 import { digest } from "../src/secrets.ts";
 import { PostgresStore } from "../src/postgres.ts";
-import { endAdministratorAccess } from "../src/administrator-access.ts";
+import { endAdministratorAccessEverywhere } from "../src/administrator-access.ts";
 import { revokeActorWorkspaces } from "../src/workspaces.ts";
 import {
   createFindingTeamInvite,
@@ -142,6 +142,12 @@ test(
         [workspace],
       );
 
+    // Tokens without a recorded creator.
+    const forgetOrigins = (workspace: string) =>
+      f.pool.query(
+        "UPDATE lux_customer_tokens SET issuance_key=split_part(issuance_key,':',1)||':'||split_part(issuance_key,':',2) WHERE owner=$1",
+        [workspace],
+      );
     for (const [name, end] of [
       [
         "removed",
@@ -153,57 +159,65 @@ test(
           c.change("PATCH", "operator"),
       ],
     ] as const)
-      await t.test(`the creator is ${name}`, async () => {
-        const c = await company();
-        const [a, b] = [alice, c.bob].map((user) => ({
-          user,
-          workspace: c.workspace,
-        })) as [Caller, Caller];
-        const shared = await account(a);
-        const bobs = await account(b);
-        // On Bob's account and on Alice's, then two steps further.
-        const direct = await token(b, bobs);
-        const onShared = await token(b, shared);
-        const next = await account(onShared.caller);
-        const second = await token(onShared.caller, next);
-        const third = await token(second.caller, await account(second.caller));
-        const plain = await token(b, bobs, ["read", "run"]);
-        const plainNext = await token(second.caller, next, ["read"]);
-        const alices = await token(a, await account(a));
-        const alicesOnBobs = await token(a, bobs);
-        const sent = [
-          await invite(direct.caller, email(person())),
-          await invite(onShared.caller, email(person())),
-          await invite(third.caller, email(person())),
-        ];
-        const kept = await invite(alices.caller, email(person()));
+      for (const older of [false, true])
+        await t.test(
+          `the creator is ${name}${older ? ", older tokens" : ""}`,
+          async () => {
+            const c = await company();
+            const [a, b] = [alice, c.bob].map((user) => ({
+              user,
+              workspace: c.workspace,
+            })) as [Caller, Caller];
+            const shared = await account(a);
+            const bobs = await account(b);
+            // On Bob's account and on Alice's, then two steps further.
+            const direct = await token(b, bobs);
+            const onShared = await token(b, shared);
+            const next = await account(onShared.caller);
+            const second = await token(onShared.caller, next);
+            const third = await token(
+              second.caller,
+              await account(second.caller),
+            );
+            const plain = await token(b, bobs, ["read", "run"]);
+            const plainNext = await token(second.caller, next, ["read"]);
+            const alices = await token(a, await account(a));
+            const alicesOnBobs = await token(a, bobs);
+            const sent = [
+              await invite(direct.caller, email(person())),
+              await invite(onShared.caller, email(person())),
+              await invite(third.caller, email(person())),
+            ];
+            const kept = await invite(alices.caller, email(person()));
 
-        await end(c);
-        const states = async () =>
-          Promise.all(
-            [direct, onShared, second, third, plain, plainNext, alices].map(
-              (item) => item.works(),
-            ),
-          );
-        const expected = [false, false, false, false, true, true, true];
-        assert.deepEqual(await states(), expected);
-        assert(await alicesOnBobs.works());
-        assert.deepEqual(await open(...sent, kept), [kept]);
-        const { rows } = await f.pool.query(
-          "SELECT resources FROM lux_workspace_audit WHERE owner=$1 ORDER BY id DESC LIMIT 1",
-          [c.workspace],
+            if (older) await forgetOrigins(c.workspace);
+            await end(c);
+            const states = async () =>
+              Promise.all(
+                [direct, onShared, second, third, plain, plainNext, alices].map(
+                  (item) => item.works(),
+                ),
+              );
+            const expected = [false, false, false, false, true, true, true];
+            assert.deepEqual(await states(), expected);
+            assert(await alicesOnBobs.works());
+            assert.deepEqual(await open(...sent, kept), [kept]);
+            const { rows } = await f.pool.query(
+              "SELECT resources FROM lux_workspace_audit WHERE owner=$1 ORDER BY id DESC LIMIT 1",
+              [c.workspace],
+            );
+            assert.equal(
+              rows[0].resources.filter(
+                (r: { kind: string }) => r.kind === "service-token",
+              ).length,
+              4,
+            );
+            // The check at use gives the same answer on its own.
+            await restore(c.workspace);
+            assert.deepEqual(await states(), expected);
+            assert(await alicesOnBobs.works());
+          },
         );
-        assert.equal(
-          rows[0].resources.filter(
-            (r: { kind: string }) => r.kind === "service-token",
-          ).length,
-          4,
-        );
-        // The check at use gives the same answer on its own.
-        await restore(c.workspace);
-        assert.deepEqual(await states(), expected);
-        assert(await alicesOnBobs.works());
-      });
 
     await t.test("a replaced token's successors", async () => {
       const c = await company();
@@ -265,8 +279,7 @@ test(
       const c = await company();
       const b = { user: c.bob, workspace: c.workspace };
       const stopped = await token(b, await account(b));
-      const actor = `clerk:${c.bob}`;
-      await endAdministratorAccess(new PostgresStore(actor), actor);
+      await endAdministratorAccessEverywhere(`clerk:${c.bob}`);
       assert.equal(await stopped.works(), false);
     });
 
@@ -394,6 +407,127 @@ test(
       await c.change("DELETE");
       assert.equal(await next.works(), true);
       assert.deepEqual(await open(sent), [sent]);
+    });
+
+    await t.test("one service account with several creators", async () => {
+      const c = await company();
+      const a = { user: alice, workspace: c.workspace };
+      const b = { user: c.bob, workspace: c.workspace };
+      const id = await account(a);
+      const [alices, bobs] = [await token(a, id), await token(b, id)];
+      const next = await token(alices.caller, id);
+      const renewed = await token(next.caller, id, undefined, next.id);
+      const theirs = await token(bobs.caller, id);
+      await c.change("DELETE");
+      assert.deepEqual(
+        await Promise.all(
+          [alices, renewed, bobs, theirs].map((t) => t.works()),
+        ),
+        [true, true, false, false],
+      );
+
+      // Tokens without a recorded creator.
+      const d = await company();
+      const mine = { user: alice, workspace: d.workspace };
+      const shared = await account(mine);
+      const parent = await token(mine, shared);
+      await token({ user: d.bob, workspace: d.workspace }, shared);
+      const older = await token(parent.caller, shared);
+      await forgetOrigins(d.workspace);
+      const after = await token(older.caller, shared, undefined, older.id);
+      const { rows } = await f.pool.query(
+        "SELECT split_part(issuance_key,':',3) AS origin FROM lux_customer_tokens WHERE id=$1",
+        [after.id],
+      );
+      assert.equal(rows[0].origin, "");
+      await d.change("DELETE");
+      assert.equal(await after.works(), false);
+      assert.equal(await parent.works(), true);
+    });
+
+    await t.test("a token that renews itself many times", async () => {
+      const c = await company();
+      const a = { user: alice, workspace: c.workspace };
+      const id = await account(a);
+      let current = await token(a, id);
+      await forgetOrigins(c.workspace);
+      for (let step = 0; step < 4; step++)
+        current = await token(current.caller, id, undefined, current.id);
+      const { rows } = await f.pool.query(
+        "SELECT split_part(issuance_key,':',3) AS origin FROM lux_customer_tokens WHERE owner=$1 ORDER BY created_at",
+        [c.workspace],
+      );
+      assert.deepEqual(
+        rows.map((row) => row.origin),
+        ["", ...Array(4).fill(digest(`clerk:${alice}`))],
+      );
+      assert.equal(await current.works(), true);
+    });
+
+    await t.test("the same request twice", async () => {
+      const c = await company();
+      const a = { user: alice, workspace: c.workspace };
+      const id = await account(a);
+      const { caller } = await token(a, id);
+      const key = randomUUID();
+      const request = () =>
+        f.call(
+          alice,
+          `/workspace/service-accounts/${id}/tokens`,
+          "POST",
+          { name: "Again", scopes: ["read"], expiresInDays: 1 },
+          undefined,
+          caller.access,
+          { "idempotency-key": key },
+        );
+      const first = await request();
+      assert.equal(first.status, 201);
+      assert.deepEqual(
+        [(await request()).status, (await request()).data.id],
+        [409, first.data.id],
+      );
+      await forgetOrigins(c.workspace);
+      assert.equal((await request()).status, 409);
+    });
+
+    await t.test("a token made while a block arrives", async () => {
+      const c = await company();
+      const b = { user: c.bob, workspace: c.workspace };
+      const made = await token(b, await account(b));
+      const client = await f.pool.connect();
+      try {
+        // The token is saved but not visible yet.
+        await client.query("BEGIN");
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+          [c.workspace],
+        );
+        const { rows } = await client.query(
+          "INSERT INTO lux_customer_tokens(id,owner,name,token_hash,scopes,expires_at,service_account_id,issuance_key) SELECT gen_random_uuid(),owner,name,gen_random_uuid(),scopes,expires_at,service_account_id,issuance_key||'x' FROM lux_customer_tokens WHERE id=$1 RETURNING id",
+          [made.id],
+        );
+        const ending = endAdministratorAccessEverywhere(`clerk:${c.bob}`);
+        const deadline = Date.now() + 8000;
+        while (
+          !(
+            await f.pool.query(
+              "SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())",
+            )
+          ).rowCount
+        ) {
+          assert(Date.now() < deadline, "The block did not wait.");
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        await client.query("COMMIT");
+        await ending;
+        const active = await f.pool.query(
+          "SELECT 1 FROM lux_customer_tokens WHERE id=ANY($1::uuid[]) AND revoked_at IS NULL",
+          [[made.id, rows[0].id]],
+        );
+        assert.equal(active.rowCount, 0);
+      } finally {
+        client.release();
+      }
     });
 
     await t.test("a personal token", async () => {

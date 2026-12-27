@@ -1,8 +1,27 @@
 import { identityDirectory, memberId } from "./identity.ts";
-import { creator, fingerprint } from "./administrator-conditions.ts";
+import { creator, fingerprint, usableAt } from "./administrator-conditions.ts";
 import { cancelInvitationsFrom } from "./invitation-access.ts";
 import { log } from "./operational-logs.ts";
-import type { PostgresStore } from "./postgres.ts";
+import { PostgresStore } from "./postgres.ts";
+
+// A fingerprint of the person a service token leads back to, or nothing when it
+// could lead to several. Tokens from before Lux recorded this can do that.
+export async function tokenOrigin(store: PostgresStore, id: string) {
+  const { rows } = await store.query(
+    `WITH RECURSIVE services AS MATERIALIZED (
+       SELECT s.id,${fingerprint("'service:'||s.id")} AS creator
+       FROM lux_workspace_service_accounts s WHERE s.owner=$1
+     ), origins(created_at,creator) AS (
+       SELECT t.created_at,${creator("t")} FROM lux_customer_tokens t WHERE t.owner=$1 AND t.id=$2
+       UNION
+       SELECT p.created_at,${creator("p")} FROM origins o
+       JOIN services s ON s.creator=o.creator
+       JOIN lux_customer_tokens p ON p.owner=$1 AND p.service_account_id=s.id AND ${usableAt("o.created_at")})
+     SELECT DISTINCT creator FROM origins WHERE creator NOT IN (SELECT creator FROM services) LIMIT 2`,
+    [store.owner, id],
+  );
+  return rows.length === 1 ? (rows[0].creator as string) : undefined;
+}
 
 // Stops the admin tokens an actor created, the ones created with those, and
 // the open invitations sent through them.
@@ -110,4 +129,19 @@ export async function endAdministratorAccess(
 ) {
   await stopAdministratorTokens(store, actor, owner);
   await cancelInvitationsFrom(store, actor, owner);
+}
+
+// Ends it in every company a person belongs to, or once belonged to, under
+// that company's lock, and then in findings queues.
+export async function endAdministratorAccessEverywhere(actor: string) {
+  const personal = new PostgresStore(actor);
+  const { rows } = await personal.query(
+    "SELECT owner FROM lux_workspace_members WHERE actor=$1 ORDER BY owner",
+    [actor],
+  );
+  for (const { owner } of rows) {
+    const store = new PostgresStore(owner, personal.pool);
+    await store.transaction(() => endAdministratorAccess(store, actor, owner));
+  }
+  await endAdministratorAccess(personal, actor);
 }
