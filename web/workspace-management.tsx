@@ -81,14 +81,21 @@ export function WorkspaceSecurity({ request }: { request: RequestFn }) {
   const load = useCallback(async () => {
     setDetails(await request<WorkspaceDetails>("/api/workspace"));
   }, [request]);
-  useEffect(() => {
+  const start = useCallback(() => {
+    setError("");
     void load().catch((cause) => setError(cause.message));
   }, [load]);
+  useEffect(start, [start]);
   if (revoked)
     return <p role="status">Sign out and sign in again to continue.</p>;
   if (!details)
     return error ? (
-      <Banner variant="error">{error}</Banner>
+      <>
+        <Banner variant="error">{error}</Banner>
+        <Button variant="secondary" onClick={start}>
+          Try again
+        </Button>
+      </>
     ) : (
       <p role="status">Loading…</p>
     );

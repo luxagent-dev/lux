@@ -34,7 +34,18 @@ try {
           }),
         { times: 1 },
       );
+      await page.route(
+        "**/api/workspace",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Workspace unavailable." },
+          }),
+        { times: 1 },
+      );
       await app.openSettings(page, width, "Sign-in and security");
+      await page.getByText("Workspace unavailable.").waitFor();
+      await page.getByRole("button", { name: "Try again" }).click();
       const signIn = page.getByRole("region", { name: "Company sign-in" });
       await signIn.getByText("Temporarily unavailable.").waitFor();
       assert.equal(
