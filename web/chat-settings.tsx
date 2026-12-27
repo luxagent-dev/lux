@@ -951,14 +951,13 @@ export function ConnectionsDialog({
                   </ul>
                   {group.ids.includes("webhook") && webhookError && (
                     <div className="connections-error">
-                      <ReadError
-                        {...webhookError}
-                        message={
-                          webhookError.status === 403 && !canManageEmail
-                            ? "An admin manages bug alerts."
-                            : webhookError.message
-                        }
-                      />
+                      {webhookError.status === 403 && !canManageEmail ? (
+                        <span className="muted">
+                          An admin manages bug alerts.
+                        </span>
+                      ) : (
+                        <ReadError {...webhookError} />
+                      )}
                     </div>
                   )}
                 </div>

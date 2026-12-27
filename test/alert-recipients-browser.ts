@@ -338,8 +338,9 @@ try {
       assert.ok(Math.abs((await item.boundingBox())!.x - left) < 1);
     if (width === 390) assert.ok((await retry.boundingBox())!.height >= 40);
     const height = (await panel.boundingBox())!.height;
+    const emailRow = panel.getByRole("button", { name: /^Email/ });
+    await emailRow.waitFor();
     if (email) {
-      const emailRow = panel.getByRole("button", { name: /^Email/ });
       await emailRow.getByText("Status unavailable").waitFor();
       await emailRow.click();
       await panel.getByRole("button", { name: "Turn on email alerts" }).click();
@@ -958,7 +959,14 @@ try {
         .getByRole("button", { name: "All connections" })
         .click();
     await connections.getByRole("button", { name: /^Webhook/ }).waitFor();
-    await connections.getByText("An admin manages bug alerts.").waitFor();
+    const notice = connections.getByText("An admin manages bug alerts.");
+    await notice.waitFor();
+    assert.equal(
+      await notice.evaluate((element) => getComputedStyle(element).color),
+      await connections
+        .getByText("Bug alerts", { exact: true })
+        .evaluate((element) => getComputedStyle(element).color),
+    );
     assert.equal(
       await connections.getByRole("button", { name: "Try again" }).count(),
       0,
