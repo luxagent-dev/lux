@@ -841,7 +841,7 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   checks.push(`${name}: the top bar stays in place from page to page`);
 }
 
-// Keep the two trips to Features together so a failure shows which one moved.
+// What moved the page, so a failure shows it. The two trips to Features stay together.
 function traceSectionLinks() {
   const events: unknown[] = [];
   const controller = new AbortController();
@@ -857,6 +857,7 @@ function traceSectionLinks() {
     events.push({
       ms: Math.round(performance.now()),
       source,
+      path: location.pathname,
       hash: location.hash,
       y: scrollY,
       saved: history.state?.top,
@@ -983,6 +984,10 @@ async function goingBack(
           return { before, clicked, left: top };
         };
       });
+      const moves =
+        start === "still scrolling"
+          ? await page.evaluateHandle(traceSectionLinks)
+          : undefined;
       await leaveBy(link);
       const { before, clicked, left } = await lastPosition.evaluate((read) =>
         read(),
@@ -995,7 +1000,11 @@ async function goingBack(
         near(clicked, before, `${what}, at the click`);
         near(left, clicked, `${what}, before leaving`);
       }
-      near(await place(), 0, `${what}, the top of the page`);
+      const top = await place();
+      const trace =
+        moves && JSON.stringify(await moves.evaluate((stop) => stop()));
+      await moves?.dispose();
+      near(top, 0, `${what}, the top of the page ${trace ?? ""}`);
       await page.goBack();
       await home.waitFor();
       await page.waitForTimeout(500);
