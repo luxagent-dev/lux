@@ -28,7 +28,10 @@ plugin({
   setup(build) {
     const own = root.replaceAll(/[.\\/]/g, String.raw`\$&`);
     for (const filter of [
-      new RegExp(`^${own}\\/(src|test|scripts|app)\\/.*\\.[cm]?[jt]s$`),
+      // The second folder is the copy that test/published-playwright.ts makes.
+      new RegExp(
+        `^${own}\\/(\\.cache\\/published-playwright\\/[^/]+\\/)?(src|test|scripts|app)\\/.*\\.[cm]?[jt]s$`,
+      ),
       /node_modules\/(@vercel\/(drives|sandbox)\/dist|discord\.js\/src|@discordjs\/[^/]+\/dist)\/.*\.[cm]?js$/,
     ])
       build.onLoad({ filter }, ({ path }) => ({

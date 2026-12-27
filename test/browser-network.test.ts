@@ -14,7 +14,10 @@ import { build } from "esbuild";
 import { WebSocketServer } from "ws";
 import type { Request } from "playwright";
 import { Store } from "./sqlite-store.ts";
-import { startBrowserProxy } from "../src/browser-network.ts";
+import {
+  browserRoutesRedirects,
+  startBrowserProxy,
+} from "../src/browser-network.ts";
 import { Runner } from "../src/runner.ts";
 import { canAssert, agentSchema, projectSchema } from "../src/domain.ts";
 
@@ -320,6 +323,7 @@ test("a stream or long poll that Lux stops names the address to approve", async 
   const app = createServer((req, res) => {
     if (req.url !== "/") return;
     res.setHeader("content-type", "text/html");
+    res.setHeader("set-cookie", "session=fixture; Path=/");
     res.end(`<!doctype html><p id="stream"></p><p id="reader"></p><p id="poll"></p>
       <script>
         const live = new EventSource("http://203.0.113.5:8080/events");
@@ -332,7 +336,12 @@ test("a stream or long poll that Lux stops names the address to approve", async 
       </script>`);
   });
   // The same host on another port. It accepts requests and never answers.
-  const silent = createServer(() => {});
+  const waiting: { url?: string; cookie?: string; open: boolean }[] = [];
+  const silent = createServer((req, res) => {
+    const request = { url: req.url, cookie: req.headers.cookie, open: true };
+    waiting.push(request);
+    res.on("close", () => (request.open = false));
+  });
   const proxy = createServer();
   const tunnels = new Set<Socket>();
   proxy.on("connect", (req, client: Socket, head: Buffer) => {
@@ -385,8 +394,35 @@ test("a stream or long poll that Lux stops names the address to approve", async 
       });
       return observation;
     };
+    const opened = await browser("navigate", { url: "http://203.0.113.5/" });
+    if (!browserRoutesRedirects()) {
+      // With Playwright as published, Chromium sends reads to the other port
+      // itself and the proxy leaves the cookies out. Lux has no reason to stop
+      // them, so they stay open. It still stops the project's own unlisted path.
+      const { page } = await runner.executor.page(run, "browser");
+      await page.waitForTimeout(3000);
+      assert.deepEqual(
+        waiting.toSorted((a, b) => a.url!.localeCompare(b.url!)),
+        ["/events", "/poll", "/reader"].map((url) => ({
+          url,
+          cookie: undefined,
+          open: true,
+        })),
+      );
+      assert.equal(
+        await page.locator("p").allTextContents().then(String),
+        ",,",
+      );
+      const { stopped } = await browser("inspect", {});
+      assert.equal(stopped!.length, 1);
+      assert.match(
+        stopped![0]!,
+        /add \/private-events to the agent's allowed paths/,
+      );
+      return;
+    }
     const seen = [
-      await browser("navigate", { url: "http://203.0.113.5/" }),
+      opened,
       await browser("wait", { selector: "#stream:text('Stream stopped')" }),
       // The page sees a lost connection, not an answer it could act on.
       await browser("wait", { selector: "#reader:text('Connection failed')" }),
