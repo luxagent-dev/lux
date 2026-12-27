@@ -768,7 +768,7 @@ export function AgentConnectionDialog({
               text="form-error"
             />
           ) : null}
-          {connections?.length === 0 ? (
+          {!loadError && !reading && connections?.length === 0 ? (
             <p className="connection-help">
               No agent applications are connected.
             </p>
