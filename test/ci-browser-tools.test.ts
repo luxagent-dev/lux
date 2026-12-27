@@ -109,6 +109,9 @@ async function run(
     browserOnly?: boolean;
     containerOnly?: boolean;
     firefoxOnly?: boolean;
+    hosted?: boolean;
+    pages?: boolean;
+    missingFont?: string;
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "lux-ci-tools-"));
@@ -128,6 +131,11 @@ async function run(
       mode: 0o755,
     });
   await stub("uname", "echo Linux");
+  await stub(
+    "dpkg-query",
+    'if [[ "$3" == "$FONT" ]]; then exit 1; fi; echo "install ok installed"',
+  );
+  await stub("bash", 'echo "bash $*" >> "$LOG"');
   for (const name of [
     "certutil",
     "podman",
@@ -153,19 +161,23 @@ async function run(
       "/bin/bash",
       [
         resolve("scripts/ci-browser-tools.sh"),
-        ...(options.browserOnly
-          ? ["browser"]
-          : options.containerOnly
-            ? ["container"]
-            : options.firefoxOnly
-              ? ["firefox"]
-              : []),
+        ...(options.pages
+          ? ["pages"]
+          : options.browserOnly
+            ? ["browser"]
+            : options.containerOnly
+              ? ["container"]
+              : options.firefoxOnly
+                ? ["firefox"]
+                : []),
       ],
       {
         env: {
           ...process.env,
           PATH: bin,
           STATE: root,
+          RUNNER_ENVIRONMENT: options.hosted ? "github-hosted" : "self-hosted",
+          FONT: options.missingFont ?? "",
           LOG: log,
           STALE: options.stale ? "1" : "",
           BROWSER: options.browser || "",
@@ -240,4 +252,31 @@ test("only a request for Firefox installs it, and installs nothing else", async 
   });
   assert.equal(repaired.status, 0, repaired.stderr);
   assert.match(repaired.calls, /install-deps firefox/);
+});
+
+test("hosted page checks install only missing fonts and never repair a failed launch", async () => {
+  const options = { hosted: true, pages: true, missing: true };
+  const warm = await run(options);
+  assert.equal(warm.status, 0, warm.stderr);
+  assert.doesNotMatch(warm.calls, /packages.sh|apt-get|install-deps/);
+  const cold = await run({ ...options, missingFont: "fonts-liberation" });
+  assert.equal(cold.status, 0, cold.stderr);
+  assert.match(
+    cold.calls,
+    /^bash .github\/actions\/browser-tools\/packages.sh fonts-liberation$/m,
+  );
+  const full = await run({ hosted: true, missing: true });
+  assert.equal(full.status, 0, full.stderr);
+  assert.match(full.calls, /packages.sh passt$/m);
+  for (const firefoxOnly of [true, false]) {
+    const failed = await run({
+      hosted: true,
+      firefoxOnly,
+      browser: "Missing libraries: libx11.so",
+    });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /libx11.so/);
+    assert.doesNotMatch(failed.calls, /install-deps|packages.sh|apt-get/);
+    assert.equal(failed.calls.match(/^browser$/gm)?.length, 1);
+  }
 });
