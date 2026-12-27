@@ -46,7 +46,8 @@ export function installPage(page: OpenPage & { requested: string }) {
   };
 }
 export function dashboardAddress() {
-  return location.hash || routes.get(routeKey()) || "";
+  const address = location.hash || routes.get(routeKey()) || "";
+  return address.replace(/^#feed(?=\?|$)/, "#findings");
 }
 export const dashboardHash = () =>
   dashboardAddress().startsWith("#") ? dashboardAddress() : "";

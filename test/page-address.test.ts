@@ -696,3 +696,18 @@ test("a reloaded list recognizes the page saved before Runs", async () => {
     );
   }
 });
+
+test("a saved feed applies its filters before the list rewrites the address", async (t) => {
+  const { dashboardHash } = await import("../web/address.ts");
+  const { findingViewLocation } = await import("../src/finding-view-inputs.ts");
+  const original = Object.getOwnPropertyDescriptor(globalThis, "location");
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: new URL("https://example.test/#feed?severity=high"),
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "location", original);
+    else Reflect.deleteProperty(globalThis, "location");
+  });
+  assert.equal(findingViewLocation(dashboardHash())?.query.severity, "high");
+});
