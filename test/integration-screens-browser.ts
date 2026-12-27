@@ -152,6 +152,113 @@ try {
         page.locator("[data-brand]"),
         join(output, name, "brand.png"),
       );
+      if (name === "desktop-dark") {
+        let baseline = "";
+        for (const limit of [60, 2, 1, 3, 4]) {
+          const pair: boolean[] = [];
+          for (const method of ["old", "new"]) {
+            const sample = await browser.newPage({
+              viewport: { width: size.width, height: size.height },
+              colorScheme,
+              reducedMotion: "reduce",
+            });
+            await sample.goto(`file://${first.page}`);
+            const target = sample.locator('[data-flow="discord-start-a-run"]');
+            await target.waitFor();
+            await sample.evaluate(async () => {
+              await document.fonts.ready;
+            });
+            await saveElementPicture(
+              sample.locator('[data-flow="discord-home"]'),
+              join(output, name, `home-${method}-${limit}.png`),
+            );
+            const cdp = await sample.context().newCDPSession(sample);
+            await cdp.send("Runtime.enable");
+            await cdp.send("Runtime.addBinding", { name: "freeze" });
+            const frozen = new Promise<void>((resolve, reject) => {
+              cdp.once("Runtime.bindingCalled", () => {
+                cdp
+                  .send("Emulation.setVirtualTimePolicy", { policy: "pause" })
+                  .then(() => resolve(), reject);
+              });
+            });
+            const path = join(output, name, `discord-${method}-${limit}.png`);
+            const start = performance.now();
+            const picture = (
+              method === "old"
+                ? target.screenshot({ path })
+                : saveElementPicture(target, path)
+            ).then(
+              () => true,
+              (e: Error) => {
+                console.log("ERROR", method, limit, String(e), String(e.cause));
+                return false;
+              },
+            );
+            await sample.evaluate((limit) => {
+              const w = window as Window & {
+                count?: number;
+                freeze?: () => void;
+              };
+              let n = 0;
+              const tick = () => {
+                w.count = ++n;
+                if (n === limit) w.freeze!();
+                requestAnimationFrame(tick);
+              };
+              requestAnimationFrame(tick);
+            }, limit);
+            const ok = await picture;
+            const elapsed = performance.now() - start;
+            await frozen;
+            const bounds = await target.evaluate((el) => ({
+              box: el.getBoundingClientRect().toJSON(),
+              frames: (window as Window & { count?: number }).count,
+              scrollY,
+            }));
+            console.log(
+              "BUDGET",
+              method,
+              limit,
+              ok,
+              elapsed,
+              JSON.stringify(bounds),
+            );
+            pair.push(ok);
+            if (ok) {
+              const png = await readFile(path);
+              const digest = createHash("sha256").update(png).digest("hex");
+              console.log(
+                "SAVED",
+                method,
+                limit,
+                png.readUInt32BE(16),
+                png.readUInt32BE(20),
+                digest,
+              );
+              if (method === "new") {
+                if (limit === 60) baseline = digest;
+                if (!pair[0]) {
+                  console.log(
+                    "PROOF",
+                    JSON.stringify(bounds),
+                    png.readUInt32BE(16),
+                    png.readUInt32BE(20),
+                  );
+                  console.log("DIGEST", digest);
+                  const data = png.toString("base64");
+                  for (let i = 0; i < data.length; i += 3000)
+                    console.log("PICDATA", data.slice(i, i + 3000));
+                  assert.equal(digest, baseline);
+                }
+              }
+            }
+            await sample.close();
+          }
+          if (limit === 60) assert.deepEqual(pair, [true, true]);
+          if (!pair[0] && pair[1]) break;
+        }
+      }
       for (const flow of flows) {
         console.log(`Saving ${name} flow ${flow}`);
         await saveElementPicture(
