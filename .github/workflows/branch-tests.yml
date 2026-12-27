@@ -1,0 +1,45 @@
+name: Branch browser tests
+on:
+  push:
+    branches: [ci/tests-steady-packages-base]
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/dependencies
+      - run: |
+          cat /etc/apt/sources.list.d/ubuntu.sources
+          cat /etc/apt/apt-mirrors.txt || true
+          for tool in certutil ffmpeg podman pasta slirp4netns; do command -v "$tool" || echo "absent $tool"; done
+          apt-cache policy ffmpeg libnss3-tools
+          node node_modules/playwright/cli.js install-deps --dry-run chromium || true
+          node node_modules/playwright/cli.js install-deps --dry-run firefox || true
+          node node_modules/playwright/cli.js install --only-shell chromium firefox
+          node --input-type=module -e 'import { chromium, firefox } from "playwright"; for(const b of [chromium,firefox]) {try {await (await b.launch()).close(); console.log(b.name(),"ok")}catch(e){console.error(e)}}'
+      - run: timeout 85 node node_modules/playwright/cli.js install-deps chromium
+      - name: Capture text
+        run: |
+          node --input-type=module <<'JS'
+          import { chromium } from "playwright";
+          import { readFileSync } from "node:fs";
+          import { createHash } from "node:crypto";
+          const browser=await chromium.launch();
+          const p=await browser.newPage({viewport:{width:800,height:125}});
+          for(const font of ["InstrumentSans","LuxDisplay","Inter"]){
+            const data=readFileSync("app/homepage/fonts/"+font+".woff2").toString("base64");
+            await p.setContent('<style>@font-face{font-family:lux;src:url(data:font/woff2;base64,'+data+')}body{font:24px lux,sans-serif}</style>Fix everything wrong with your app before you ship<br>Sign in · Get started · $12.99 · ✅<br>ไทย 中文 日本語 Кириллица');
+            await p.evaluate(()=>document.fonts.ready);
+            console.log("picture",font,createHash("sha256").update(await p.screenshot()).digest("hex"));
+          }
+          await browser.close();
+          JS
