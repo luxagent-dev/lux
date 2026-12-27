@@ -317,7 +317,11 @@ test(
       const { messageLinks } = await import("../src/message-links.ts");
       const { PostgresStore } = await import("../src/postgres.ts");
       const store = new PostgresStore(owner);
-      const sent = await messageLinks(store, "", [agent, run, finding]);
+      const sent = await messageLinks("", "slack", store, [
+        agent,
+        run,
+        finding,
+      ]);
       await f.pool.query(
         "UPDATE lux_workspaces SET name='Meadow' WHERE owner=$1",
         [owner],
@@ -326,7 +330,11 @@ test(
         (await openPage(identity(member), path))?.path,
         "/meadow/project/1/my-shop",
       );
-      const current = await messageLinks(store, "", [agent, run, finding]);
+      const current = await messageLinks("", "slack", store, [
+        agent,
+        run,
+        finding,
+      ]);
       for (const [kind, record, key] of [
         ["agent", agent, "1"],
         ["run", run, "1"],
@@ -345,7 +353,7 @@ test(
         "DELETE FROM lux_page_numbers WHERE owner=$1 AND kind='run' AND id=$2",
         [owner, run],
       );
-      const fallback = await messageLinks(store, "", [run, finding]);
+      const fallback = await messageLinks("", "slack", store, [run, finding]);
       assert.equal(fallback.url("run", run), "/#run/" + run);
       assert.equal(fallback.url("finding", finding), "/meadow/finding/NOR-1");
       assert.equal(
@@ -400,16 +408,33 @@ test("messages leave titles out and recognize an earlier workspace name and run 
         : [{ slug: "meadow", former: ["northwind"] }],
     }),
   };
-  const links = await messageLinks(
-    store as unknown as import("../src/postgres.ts").PostgresStore,
-    "https://lux.example/",
-    [run, finding],
-  );
-  assert.equal(
-    links.url("finding", finding),
-    "https://lux.example/meadow/finding/NOR-4",
-  );
-  assert.equal(links.url("run", run), "https://lux.example/meadow/run/12");
+  const origin = "https://lux.example/";
+  const records =
+    store as unknown as import("../src/postgres.ts").PostgresStore;
+  const github = await messageLinks(origin, "github");
+  assert.equal(github.url("finding", finding), origin + "#finding/" + finding);
+  assert.equal(github.url("check", run), origin + "#check/" + run);
+  for (const destination of [
+    "email",
+    "slack",
+    "discord",
+    "linear",
+    "jira",
+    "webhook",
+    "cli",
+    "export",
+  ] as const) {
+    const links = await messageLinks(origin, destination, records, [
+      run,
+      finding,
+    ]);
+    assert.equal(
+      links.url("finding", finding),
+      origin + "meadow/finding/NOR-4",
+    );
+    assert.equal(links.url("run", run), origin + "meadow/run/12");
+  }
+  const links = await messageLinks(origin, "slack", records, [run, finding]);
   const paths = links.paths("run", run);
   for (const link of ["/meadow/run/12", "/northwind/run/12", "/#run/" + run])
     assert.ok(mentionsRun("<https://lux.example" + link + "|Running>", paths));

@@ -620,13 +620,8 @@ async function advanceRunning(store: PostgresStore, check: Check) {
     const picture = finding && findingPictures(finding, pictures).at(-1);
     return picture && checkPictureUrl(finding.runId, picture.evidenceId);
   };
-  const links = await messageLinks(store, appOrigin(), [
-    check.id,
-    ...findings.map((item) => item.id),
-    ...earlier.map((item) => item.id),
-  ]);
   const body = previewComment({
-    findingLink: (id) => links.url("finding", id),
+    checkId: check.id,
     ruleId: check.rule_id,
     run,
     pull: run.pullRequest!,
@@ -643,8 +638,7 @@ async function advanceRunning(store: PostgresStore, check: Check) {
         after: after?.evidenceId && checkPictureUrl(run.id, after.evidenceId),
       };
     }),
-    page: links.url("check", check.id),
-    appOrigin: appOrigin(),
+    links: await messageLinks(appOrigin(), "github"),
   });
   const moved = await store.transaction(async () => {
     if (!(await move(store, check, "reporting", { reason: body, result })))

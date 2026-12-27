@@ -237,7 +237,7 @@ async function sendOnce(
   const column = `${stage}_attempted`;
   if (row[column as keyof ThreadRow]) {
     const previous = await existingMessage(
-      (await messageLinks(store, "", [run.id])).paths("run", run.id),
+      (await messageLinks("", "slack", store, [run.id])).paths("run", run.id),
       channel,
       token,
       run,
@@ -281,7 +281,7 @@ async function processThread(
   const run = await store.get("run", row.run_id);
   const origin = process.env.APP_ORIGIN;
   ensure(origin, "APP_ORIGIN is required.", 503);
-  const links = await messageLinks(store, origin, [run.id]);
+  const links = await messageLinks(origin, "slack", store, [run.id]);
   const hook = (
     await store.query(
       "SELECT slack_channel_id,slack_token_box,mention_id FROM lux_webhooks WHERE id=$1 AND owner=$2",
@@ -397,7 +397,7 @@ async function processThread(
           findings: findings.map(({ data }) => data),
           cost,
         },
-        await messageLinks(store, origin, [
+        await messageLinks(origin, "slack", store, [
           run.id,
           ...findings.map(({ data }) => data.duplicateOf || data.id),
         ]),

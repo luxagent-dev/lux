@@ -77,8 +77,9 @@ export async function exportFindingQueue(
   );
   const origin = appOrigin();
   const links = await messageLinks(
-    store,
     origin,
+    "export",
+    store,
     items.map((item) => item.duplicateOf || item.id),
   );
   const rows = items.map((item) => {

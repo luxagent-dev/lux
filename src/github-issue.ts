@@ -1,5 +1,4 @@
-import { messageLink } from "./message-links.ts";
-import { PostgresStore } from "./postgres.ts";
+import { messageLinks } from "./message-links.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { ensure, UserError, type Project } from "./domain.ts";
 import { findingReportFields } from "./finding-report.ts";
@@ -26,10 +25,8 @@ export async function githubIssueReport(
     if (!(error instanceof UserError && error.status === 404)) throw error;
   }
   const safe = findingReportFields(finding);
-  const sourceUrl =
-    store instanceof PostgresStore
-      ? await messageLink(store, appOrigin(), "finding", finding.id)
-      : `${appOrigin()}/#finding/${finding.id}`;
+  const links = await messageLinks(appOrigin(), "github");
+  const sourceUrl = links.url("finding", finding.id);
   const repository = [
     project?.repairSettings?.repository,
     project?.sourceRepository,

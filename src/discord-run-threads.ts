@@ -291,7 +291,7 @@ async function updateActivity(
   origin: string,
   send: typeof safeRequest,
 ) {
-  const links = await messageLinks(store, origin, [run.id]);
+  const links = await messageLinks(origin, "discord", store, [run.id]);
   const previous = await existingMessage(
     links,
     thread,
@@ -383,7 +383,10 @@ async function processThread(
   const run = await store.get("run", row.run_id);
   const origin = process.env.APP_ORIGIN;
   ensure(origin, "APP_ORIGIN is required.", 503);
-  const links = await messageLinks(store, origin, [run.id, run.agentId]);
+  const links = await messageLinks(origin, "discord", store, [
+    run.id,
+    run.agentId,
+  ]);
   const hook = (
     await store.query(
       "SELECT discord_channel_id,mention_id,target_box FROM lux_webhooks WHERE id=$1 AND owner=$2",
@@ -540,7 +543,7 @@ async function processThread(
     );
     const mention = hook.mention_id || undefined;
     await sendNativeOnce(
-      await messageLinks(store, origin, [
+      await messageLinks(origin, "discord", store, [
         run.id,
         run.agentId,
         ...report.findings.map((item) => item.duplicateOf || item.id),
@@ -588,7 +591,7 @@ async function processThread(
       send,
     );
     await sendNativeOnce(
-      await messageLinks(store, origin, [
+      await messageLinks(origin, "discord", store, [
         run.id,
         run.agentId,
         ...report.findings.map((item) => item.duplicateOf || item.id),

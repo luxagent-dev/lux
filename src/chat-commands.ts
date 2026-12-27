@@ -32,7 +32,7 @@ export async function chatAPI(input: ChatRunInput) {
         withChatRequest(
           input,
           new Request(appOrigin() + "/api/v1/agents"),
-          (store) => messageLinks(store, appOrigin(), ids),
+          (store) => messageLinks(appOrigin(), input.kind, store, ids),
           { expectedConnectionId: connectionId },
         ),
       async request<T>(

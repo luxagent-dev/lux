@@ -322,7 +322,13 @@ export async function startChatRun(
           );
           return {
             waiting: waiting.data.message,
-            link: await messageLink(store, appOrigin(), "agent", agentId),
+            link: await messageLink(
+              input.kind,
+              store,
+              appOrigin(),
+              "agent",
+              agentId,
+            ),
             replayed: true,
             connected,
           };
@@ -336,7 +342,13 @@ export async function startChatRun(
         );
         return {
           runId: run.id,
-          link: await messageLink(store, appOrigin(), "run", run.id),
+          link: await messageLink(
+            input.kind,
+            store,
+            appOrigin(),
+            "run",
+            run.id,
+          ),
           replayed: true,
           connected,
         };
@@ -389,7 +401,13 @@ export async function startChatRun(
         const waiting = queuedResponse.parse(await response.json());
         return {
           waiting: waiting.message,
-          link: await messageLink(store, appOrigin(), "agent", agentId),
+          link: await messageLink(
+            input.kind,
+            store,
+            appOrigin(),
+            "agent",
+            agentId,
+          ),
           replayed: response.headers.has("Idempotency-Replayed"),
           connected,
         };
@@ -397,7 +415,7 @@ export async function startChatRun(
       const run = z.object({ id: uuid }).parse(await response.json());
       return {
         runId: run.id,
-        link: await messageLink(store, appOrigin(), "run", run.id),
+        link: await messageLink(input.kind, store, appOrigin(), "run", run.id),
         replayed: response.headers.has("Idempotency-Replayed"),
         connected,
       };

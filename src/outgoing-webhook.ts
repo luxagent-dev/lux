@@ -1238,6 +1238,7 @@ export async function deliverPendingWebhooks(
         const run = await store.get("run", finding.runId);
         event = eventPayload(delivery, finding, run);
         event.finding.url = await messageLink(
+          "webhook",
           store,
           process.env.APP_ORIGIN!,
           "finding",
@@ -1256,6 +1257,7 @@ export async function deliverPendingWebhooks(
           await store.get("run", checked.runId),
         );
         event.finding.url = await messageLink(
+          "webhook",
           store,
           process.env.APP_ORIGIN!,
           "finding",
@@ -1287,9 +1289,15 @@ export async function deliverPendingWebhooks(
         const origin = process.env.APP_ORIGIN;
         ensure(origin, "APP_ORIGIN is required.", 503);
         const endpoint = event.run
-          ? await messageLink(store, origin, "run", event.run.id)
+          ? await messageLink("webhook", store, origin, "run", event.run.id)
           : event.agent
-            ? await messageLink(store, origin, "agent", event.agent.id)
+            ? await messageLink(
+                "webhook",
+                store,
+                origin,
+                "agent",
+                event.agent.id,
+              )
             : origin;
         if (event.run || event.agent) destination = endpoint;
         summary = `${text}\n${endpoint}`;

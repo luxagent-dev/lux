@@ -1,20 +1,33 @@
 import type { PostgresStore } from "./postgres.ts";
 import { pagePath, type PageKind } from "./page-address.ts";
 
+type Destination =
+  | "slack"
+  | "discord"
+  | "linear"
+  | "jira"
+  | "webhook"
+  | "export"
+  | "email"
+  | "cli";
+
 // Look up only the records being sent. A queue export can have thousands of
 // rows, so fetch their codes together. No titles go into sent addresses.
 export async function messageLinks(
-  store: PostgresStore,
   origin: string,
-  ids: string[],
+  ...target:
+    | [destination: "github"]
+    | [destination: Destination, store: PostgresStore, ids: string[]]
 ) {
   const base = origin.replace(/\/$/, "");
   const keys = new Map<string, string>();
   let names: string[] = [];
-  const valid = ids.filter((id) =>
+  // GitHub posts always use IDs. They need no workspace lookup.
+  const [destination, store, ids] = target;
+  const valid = ids?.filter((id) =>
     /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id),
   );
-  if (valid.length) {
+  if (destination !== "github" && valid?.length) {
     const result = await store.query(
       `SELECT id,kind,number::text AS key FROM lux_page_numbers WHERE owner=$1 AND id=ANY($2::uuid[])
  UNION ALL SELECT id,kind,data->>'code' AS key FROM lux_records WHERE owner=$1 AND kind='finding' AND id=ANY($2::uuid[])`,
@@ -48,12 +61,13 @@ export async function messageLinks(
 }
 
 export async function messageLink(
+  destination: Destination,
   store: PostgresStore,
   origin: string,
   kind: PageKind,
   id: string,
 ) {
-  return (await messageLinks(store, origin, [id])).url(kind, id);
+  return (await messageLinks(origin, destination, store, [id])).url(kind, id);
 }
 
 export type MessageLinks = Awaited<ReturnType<typeof messageLinks>>;

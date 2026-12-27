@@ -1,3 +1,4 @@
+import type { MessageLinks } from "./message-links.ts";
 import { redact } from "./domain.ts";
 import { checkAnswers } from "./native-execution.ts";
 import { publicReason, STOPPED_EARLY } from "./public-reason.ts";
@@ -232,9 +233,8 @@ export function previewComment({
   result,
   findings,
   earlier,
-  page,
-  appOrigin,
-  findingLink,
+  checkId,
+  links,
 }: {
   ruleId: string;
   run: Run;
@@ -244,9 +244,8 @@ export function previewComment({
   // Findings from earlier commits, with the pictures from before and now.
   earlier: (EarlierFinding & { before?: string; after?: string })[];
   // This check in Lux.
-  page: string;
-  appOrigin: string;
-  findingLink?: (id: string) => string;
+  checkId: string;
+  links: MessageLinks;
 }) {
   const { finished } = result;
   const withStatus = (wanted: PreviewResult["earlier"][number]["status"]) =>
@@ -272,8 +271,8 @@ export function previewComment({
             : fixed.length
               ? `${fixed.length} bugs fixed`
               : "Lux found no bugs in what it tested";
-  const link = (id: string) =>
-    findingLink?.(id) ?? `${appOrigin}/#finding/${id}`;
+  const page = links.url("check", checkId);
+  const link = (id: string) => links.url("finding", id);
   const named = (items: EarlierFinding[]) =>
     items.map((item) => `${title(item.title)} ([details](${link(item.id)}))`);
   let pictures = 0;

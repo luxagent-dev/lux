@@ -511,7 +511,7 @@ export async function createLinearIssue(
     "This Linear team is no longer available. Choose another team.",
     409,
   );
-  const links = await messageLinks(store, appOrigin(), [findingId]);
+  const links = await messageLinks(appOrigin(), "linear", store, [findingId]);
   const marker = links.url("finding", findingId);
   const recover = async () => {
     for (const path of links.paths("finding", findingId)) {
