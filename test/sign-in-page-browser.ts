@@ -61,6 +61,7 @@ try {
         .getAttribute("href"),
       `/sso/start?redirect_url=${encodeURIComponent(expected)}`,
     );
+    console.log(`ok   owner redirect ${destination}`);
   }
   await ownerPage.close();
   await app.close();
@@ -68,6 +69,7 @@ try {
   app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   const { origin, pool, token } = app;
   await checkAccountForms(browser, origin);
+  console.log(`ok   account forms`);
   const clerk = clerkBuildFixture();
   const focusFailures: string[] = [];
   // Clerk can finish before React reaches the server's waiting card.
@@ -234,6 +236,7 @@ try {
       }
       assert.deepEqual(errors, [], `${path} at ${width}: ${errors.join("\n")}`);
       await context.close();
+      console.log(`ok   ${path} focus at ${width}`);
     }
   }
 
@@ -760,6 +763,7 @@ try {
       await page.locator(".slow-notice").waitFor({ state: "hidden" });
       await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
+      console.log(`ok   slow notice at ${width}`);
     }
 
     // A fast sign-in can replace the frame before its first animation starts.
@@ -812,6 +816,7 @@ try {
         await context.unrouteAll({ behavior: "ignoreErrors" });
         await context.close();
       }
+      console.log(`ok   first rows at ${width}`);
     }
     for (const place of places) {
       const { context, page, signIn } = await enter();
@@ -940,6 +945,7 @@ try {
             console.log(`FAIL ${what}`);
           }
           await blocked.close();
+          console.log(`ok   blocked at ${width} ${file}`);
         }
       };
       await Promise.all([next(), next(), next(), next()]);
