@@ -1,3 +1,4 @@
+import { saveElementPicture } from "./element-picture.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -225,9 +226,10 @@ try {
     .getByText("Every weekday at 9:30 AM", { exact: false })
     .waitFor();
 
-  await page.locator("#editor").screenshot({
-    path: `${output}/schedule-desktop-dark.png`,
-  });
+  await saveElementPicture(
+    page.locator("#editor"),
+    `${output}/schedule-desktop-dark.png`,
+  );
   const desktopAudit = await checkPage(page, policy);
 
   await page.locator("#save-editor").click();

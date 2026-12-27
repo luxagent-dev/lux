@@ -76,7 +76,7 @@ export function WorkspacePolicyDialog({
           <Banner variant="error">{error}</Banner>
         </div>
       ) : null}
-      {error.includes("Workspace policies changed") ? (
+      {(!policy && error) || error.includes("Workspace policies changed") ? (
         <Button
           disabled={busy}
           onClick={() => {
@@ -93,7 +93,7 @@ export function WorkspacePolicyDialog({
               .finally(() => setPhase("ready"));
           }}
         >
-          Load latest policies
+          {policy ? "Load latest policies" : "Try again"}
         </Button>
       ) : null}
 
@@ -272,13 +272,9 @@ export function WorkspacePolicyDialog({
             {saved ? <p role="status">Security policies saved.</p> : null}
           </div>
         </form>
-      ) : (
-        <p role="status">
-          {phase === "loading"
-            ? "Loading security policies…"
-            : "Security policies are unavailable."}
-        </p>
-      )}
+      ) : phase === "loading" ? (
+        <p role="status">Loading security policies…</p>
+      ) : null}
     </SettingsSurface>
   );
 }

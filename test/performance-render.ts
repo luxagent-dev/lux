@@ -58,16 +58,45 @@ try {
       assert.equal(await page.locator("[data-inbox-ready]").count(), 0);
     };
     await frame();
-    assert(!(await page.locator("body").innerText()).includes("Loading fixes"));
-    // The streamed workspace can still be hidden beside the loading frame.
-    // Count visible sidebars so a duplicate on screen still fails.
-    assert.equal(
-      await page.locator(".lux-sidebar:visible").count(),
-      width > 900 ? 1 : 0,
-    );
+    // Streaming can replace the loading frame between finding a visible
+    // element and reading its box. Measure the whole layout in one turn.
+    const layout = await page.evaluate(() => {
+      const boxes = (selector: string) =>
+        [...document.querySelectorAll(selector)].flatMap((element) => {
+          const { x, width, height } = element.getBoundingClientRect();
+          return width > 0 &&
+            height > 0 &&
+            getComputedStyle(element).visibility === "visible"
+            ? [{ x, width }]
+            : [];
+        });
+      return {
+        loadingFixes: document.body.innerText.includes("Loading fixes"),
+        sidebars: boxes(".lux-sidebar"),
+        mains: boxes("main"),
+        viewport: innerWidth,
+        clientWidth: document.documentElement.clientWidth,
+        pageWidth: document.documentElement.scrollWidth,
+        scrollX,
+        scrollY,
+      };
+    });
+    const details = JSON.stringify(layout);
+    assert(!layout.loadingFixes, details);
+    assert(layout.pageWidth <= layout.viewport, details);
+    assert.equal(layout.sidebars.length, width > 900 ? 1 : 0, details);
+    assert.equal(layout.mains.length, 1, details);
+    const [main] = layout.mains;
+    assert(main, details);
     if (width <= 900) {
-      const main = await page.locator("main:visible").boundingBox();
-      assert(main?.x === 0 && main.width >= width - 1);
+      assert(main.x === 0 && main.width >= width - 1, details);
+    } else {
+      const [sidebar] = layout.sidebars;
+      assert(sidebar, details);
+      assert.equal(main.x, sidebar.x + sidebar.width, details);
+      const right = main.x + main.width;
+      assert(right <= layout.viewport, details);
+      assert(Math.abs(layout.clientWidth - right) <= 12, details);
     }
     assert(html.includes("Current account project"));
     assert(!html.includes("Other account private project"));

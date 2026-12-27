@@ -1,3 +1,4 @@
+import { workspaceApi } from "./workspace-api.ts";
 import { useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Banner } from "@cloudflare/kumo/components/banner";
@@ -48,6 +49,7 @@ export function WorkspaceDataDialog({
       jobs: cursor ? [...previous.jobs, ...page.jobs] : page.jobs,
     }));
   };
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     void Promise.all([
@@ -66,7 +68,7 @@ export function WorkspaceDataDialog({
     return () => {
       live = false;
     };
-  }, [request]);
+  }, [request, attempt]);
   const perform = async (work: () => Promise<void>) => {
     setBusy(true);
     setError("");
@@ -78,6 +80,31 @@ export function WorkspaceDataDialog({
       setBusy(false);
     }
   };
+  if (!data)
+    return (
+      <SettingsSurface
+        id="workspace-data-dialog"
+        title="Data controls"
+        close={close}
+      >
+        {error ? (
+          <>
+            <Banner variant="error">{error}</Banner>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setError("");
+                setAttempt((value) => value + 1);
+              }}
+            >
+              Try again
+            </Button>
+          </>
+        ) : (
+          <p role="status">Loading data controls…</p>
+        )}
+      </SettingsSurface>
+    );
   return (
     <SettingsSurface
       id="workspace-data-dialog"
@@ -98,64 +125,60 @@ export function WorkspaceDataDialog({
           Load latest settings
         </Button>
       ) : null}
-      {data ? (
-        <form
-          className="workspace-data-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (busy) return;
-            void perform(async () => {
-              const { revision, ...settings } = data;
-              setData(
-                await request<WorkspaceDataView>("/api/workspace/data", "PUT", {
-                  ...settings,
-                  expectedRevision: revision,
-                }),
-              );
-              await refresh();
-              setSaved(true);
-            });
+      <form
+        className="workspace-data-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (busy) return;
+          void perform(async () => {
+            const { revision, ...settings } = data;
+            setData(
+              await request<WorkspaceDataView>("/api/workspace/data", "PUT", {
+                ...settings,
+                expectedRevision: revision,
+              }),
+            );
+            await refresh();
+            setSaved(true);
+          });
+        }}
+      >
+        <h3>Saved evidence</h3>
+        <Input
+          label="Evidence retention (days)"
+          type="number"
+          min={1}
+          max={365}
+          value={String(data.evidenceDays)}
+          disabled={busy}
+          onValueChange={(value) => {
+            setData({ ...data, evidenceDays: Number(value) });
+            setSaved(false);
           }}
-        >
-          <h3>Saved evidence</h3>
-          <Input
-            label="Evidence retention (days)"
-            type="number"
-            min={1}
-            max={365}
-            value={String(data.evidenceDays)}
+        />
+        {Object.entries(fields).map(([key, label]) => (
+          <Checkbox
+            key={key}
+            label={label}
+            checked={data[key as keyof typeof fields]}
             disabled={busy}
-            onValueChange={(value) => {
-              setData({ ...data, evidenceDays: Number(value) });
+            onCheckedChange={(checked) => {
+              setData({ ...data, [key]: checked });
               setSaved(false);
             }}
           />
-          {Object.entries(fields).map(([key, label]) => (
-            <Checkbox
-              key={key}
-              label={label}
-              checked={data[key as keyof typeof fields]}
-              disabled={busy}
-              onCheckedChange={(checked) => {
-                setData({ ...data, [key]: checked });
-                setSaved(false);
-              }}
-            />
-          ))}
-          <p>
-            Privacy settings apply to new evidence. Live test data still goes to
-            your model provider.
-          </p>
-          <div className="actions">
-            <Button type="submit" disabled={busy}>
-              Save data controls
-            </Button>
-            {saved ? <p role="status">Data controls saved.</p> : null}
-          </div>
-        </form>
-      ) : (
-        <p role="status">Loading data controls…</p>
-      )}
+        ))}
+        <p>
+          Privacy settings apply to new evidence. Live test data still goes to
+          your model provider.
+        </p>
+        <div className="actions">
+          <Button type="submit" disabled={busy}>
+            Save data controls
+          </Button>
+          {saved ? <p role="status">Data controls saved.</p> : null}
+        </div>
+      </form>
       <form
         className="workspace-data-form"
         onSubmit={(event) => {
@@ -185,7 +208,9 @@ export function WorkspaceDataDialog({
           disabled={busy}
         />
         {runId ? (
-          <a href={`/api/runs/${encodeURIComponent(runId)}/export`}>
+          <a
+            href={workspaceApi(`/api/runs/${encodeURIComponent(runId)}/export`)}
+          >
             Download run data
           </a>
         ) : null}

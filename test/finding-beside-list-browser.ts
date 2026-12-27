@@ -778,6 +778,43 @@ try {
       await heading(page, "Finding 9").waitFor();
     }
 
+    // A refused note keeps its draft and its submit button. Retry and Escape
+    // return to the control that opened the dialog.
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const id = ids[width === 390 ? 8 : 9]!;
+      await page.goto(`${origin}/#finding/${id}`);
+      await heading(page, width === 390 ? "Finding 9" : "Finding 10").waitFor();
+      await pickInFindingMenu(page, "Add note");
+      const dialog = page.getByRole("dialog");
+      const note = dialog.getByLabel("Note", { exact: true });
+      await note.fill("Check the address");
+      const save = dialog.getByRole("button", { name: "Save note" });
+      const url = `**/api/findings/${id}/queue`;
+      await page.route(url, (route) =>
+        route.request().method() === "PUT"
+          ? route.fulfill({ status: 409, json: { error: "Try again." } })
+          : route.fallback(),
+      );
+      await save.press("Enter");
+      await dialog.getByRole("alert").waitFor();
+      await save.and(page.locator(":enabled:focus")).waitFor();
+      assert.equal(await note.inputValue(), "Check the address");
+      await page.unroute(url);
+      await page.keyboard.press("Enter");
+      await dialog.waitFor({ state: "hidden" });
+      await page
+        .getByRole("button", { name: "More actions", exact: true })
+        .and(page.locator(":focus"))
+        .waitFor();
+      const edit = page.getByRole("button", { name: "Edit note" });
+      await edit.press("Enter");
+      await note.waitFor();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      await edit.and(page.locator(":focus")).waitFor();
+    }
+
     // A page chosen while the list loads opens, also when the browser is slow
     // to announce the new address and the list becomes ready in between.
     await page.addInitScript(() => {
@@ -991,6 +1028,154 @@ try {
   await sidebarCount(page, 0);
   assert.equal(await page.locator("[data-unread]").count(), 0);
   await context.close();
+  // Moving onto page two does not mean leaving the filtered list.
+  for (const [user, workspace, { add }, width, arriving, leaving] of [
+    [owner, "", personal, 1440, 1, false],
+    [operator, company, shared, 390, 0, true],
+    [operator, company, shared, 1440, 2, true],
+    [owner, "", personal, 390, 1, true],
+  ] as const) {
+    const term = "Basket" + width + arriving;
+    const ids = [];
+    for (let i = 0; i <= FINDINGS_PAGE; i++)
+      ids.push(await add(term + " " + i, i + 2, false));
+    const { page, context } = await app.page(user, workspace, width, "light");
+    try {
+      // When a different finding leaves 51 unread results, the chosen
+      // finding moves to page one and stays selected.
+      const url = new URL(
+        "/#findings?search=" + term + "&unreadOnly=true",
+        page.url(),
+      ).href;
+      await page.goto(url);
+      await row(page, ids[0]!).waitFor();
+      await page.getByRole("button", { name: "Next page" }).click();
+      await row(page, ids[FINDINGS_PAGE]!).waitFor();
+      await pickInFindingsMenu(page, "Select findings");
+      const chosen = page.getByLabel("Select " + term + " " + FINDINGS_PAGE, {
+        exact: true,
+      });
+      await chosen.check();
+      const selected = page
+        .getByRole("region", { name: "Selected findings" })
+        .getByText("1 selected", { exact: true });
+      await selected.waitFor();
+      const read = await f.call(
+        user,
+        "/findings/" + ids[0] + "/read",
+        "PUT",
+        {},
+        workspace || undefined,
+      );
+      assert.equal(read.status, 200);
+      const searches: number[] = [];
+      const recordPage = (request: Request) => {
+        if (
+          request.url().endsWith("/api/findings/search") &&
+          request.postDataJSON().pageSize === FINDINGS_PAGE
+        )
+          searches.push(request.postDataJSON().page);
+      };
+      page.on("request", recordPage);
+      await comeBack(page);
+      await row(page, ids[1]!).waitFor();
+      assert(await chosen.isChecked());
+      await selected.waitFor();
+      page.off("request", recordPage);
+      assert.deepEqual(searches, [2, 1]);
+
+      await page.goto("about:blank");
+      await f.pool.query(
+        "UPDATE lux_records SET data=data-'readBy' WHERE id=$1",
+        [ids[0]],
+      );
+      for (let i = ids.length; i < count; i++)
+        ids.push(await add(term + " " + i, i + 2, false));
+      await page.goto(url);
+      const last = ids[FINDINGS_PAGE - 1]!;
+      await row(page, last).waitFor();
+      await pickInFindingsMenu(page, "Select findings");
+      await page
+        .getByRole("button", { name: "Select page", exact: true })
+        .click();
+      const bulk = page.getByRole("region", { name: "Selected findings" });
+      await bulk.getByRole("button", { name: "Priority" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel("Priority", { exact: true }).click();
+      await page.getByRole("option", { name: "Urgent", exact: true }).click();
+      for (let i = 0; i < arriving; i++)
+        await add(term + " added " + i, i, false);
+      if (leaving) {
+        const read = await f.call(
+          user,
+          "/findings/" + ids[0] + "/read",
+          "PUT",
+          {},
+          workspace || undefined,
+        );
+        assert.equal(read.status, 200);
+      }
+      await comeBack(page);
+      await row(page, leaving ? ids[0]! : last).waitFor({ state: "detached" });
+      const expected = ids.slice(leaving ? 1 : 0, FINDINGS_PAGE);
+      assert.equal(
+        await page.locator(".finding-inbox-bulk span").first().innerText(),
+        expected.length + " selected",
+      );
+      await dialog
+        .getByText(expected.length + " selected", { exact: true })
+        .waitFor();
+      const writes: string[] = [];
+      await page.route("**/api/findings/*/queue", async (route) => {
+        const id = new URL(route.request().url()).pathname.split("/").at(-2)!;
+        assert.equal(route.request().postDataJSON().priority, "urgent");
+        const fail =
+          arriving === 1 && !leaving && id === last && !writes.includes(id);
+        writes.push(id);
+        if (fail)
+          await route.fulfill({ status: 409, json: { error: "Try again." } });
+        else await route.fallback();
+      });
+      const refreshed = page.waitForResponse(
+        (r) => r.url().endsWith("/findings/search") && r.ok(),
+      );
+      await dialog.getByRole("button", { name: "Save changes" }).click();
+      await (await refreshed).finished();
+      if (arriving === 1 && !leaving) {
+        const retry = dialog.getByRole("button", { name: "Retry failed" });
+        await retry.waitFor();
+        assert.deepEqual(writes, expected);
+        await dialog.getByText("1 selected", { exact: true }).waitFor();
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve()),
+              ),
+            ),
+        );
+        assert.equal(
+          await dialog.getByText(/no longer in this list/).count(),
+          0,
+        );
+        await retry.click();
+        expected.push(last);
+      }
+      await dialog.waitFor({ state: "detached" });
+      assert.deepEqual(writes, expected);
+      const saved = await f.pool.query(
+        "SELECT id FROM lux_records WHERE owner=$1 AND kind='finding' AND id=ANY($2::uuid[]) AND data->>'priority'='urgent'",
+        [workspace || "clerk:" + owner, ids],
+      );
+      assert.deepEqual(
+        new Set(saved.rows.map((record) => record.id)),
+        new Set(expected),
+      );
+    } finally {
+      await context.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
+  }
 } finally {
   await app.close();
 }

@@ -6,6 +6,7 @@
 // accounts signs in for real. Clerk's own form needs Clerk, so the test takes
 // the same steps through Next's router that Clerk's library takes.
 import assert from "node:assert/strict";
+import { FINDINGS_PAGE } from "../web/finding-list-page.ts";
 import { dashboardDocument } from "./dashboard-document.ts";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -27,7 +28,7 @@ const form = (page: Page) => page.getByLabel("Email", { exact: true });
 
 /** The dashboard, on Findings, with the address the list has written. */
 const onFindings = async (page: Page) => {
-  await page.waitForURL(/#findings$/);
+  await page.waitForURL(/\/personal-[a-f0-9]+\/findings$/);
   await page.locator(".lux-sidebar, .mobile-topbar").first().waitFor();
 };
 /** A filter, then Runs; and that a reload keeps the page. */
@@ -37,13 +38,13 @@ const lookAround = async (page: Page) => {
   });
   await page.waitForURL(/severity=high/);
   await page.waitForTimeout(1500);
-  assert.match(new URL(page.url()).hash, /^#findings\?.*severity=high/);
+  assert.match(page.url(), /\/personal-[a-f0-9]+\/findings\?.*severity=high/);
   await page.evaluate(() => {
     window.location.hash = "runs";
   });
   await heading(page, "Runs").waitFor();
   await page.waitForTimeout(500);
-  assert.equal(new URL(page.url()).hash, "#runs");
+  assert.match(page.url(), /\/personal-[a-f0-9]+\/runs$/);
 };
 // Playwright can return from a same-document Back before Next has handled
 // the traversal. Wait for the new entry and a paint before pressing again.
@@ -91,14 +92,16 @@ const backTo = async (page: Page, path: string) => {
 async function backDuringListUpdate(page: Page) {
   await page.addInitScript(() => {
     window.addEventListener(
-      "hashchange",
+      "popstate",
       function holdBack(event) {
         if (
-          location.hash !== "#findings" ||
-          !event.oldURL.includes("severity=high")
+          !document.querySelector(".finding-inbox") ||
+          !location.pathname.endsWith("/findings") ||
+          location.search ||
+          location.hash
         )
           return;
-        window.removeEventListener("hashchange", holdBack, true);
+        window.removeEventListener("popstate", holdBack, true);
         event.stopImmediatePropagation();
         const inbox = document.querySelector(".finding-inbox")!;
         const set = inbox.setAttribute;
@@ -106,11 +109,26 @@ async function backDuringListUpdate(page: Page) {
           set.call(inbox, name, value);
           if (name !== "data-inbox-ready") return;
           inbox.setAttribute = set;
-          window.dispatchEvent(new HashChangeEvent("hashchange", event));
+          document.documentElement.setAttribute(
+            "data-restored-during-update",
+            "true",
+          );
+          window.dispatchEvent(
+            new PopStateEvent("popstate", { state: event.state }),
+          );
         };
       },
       { capture: true },
     );
+  });
+  // Back can beat the workspace switcher after a reload. The server already
+  // supplied the current workspace, so both list requests must still work.
+  const workspaces = "**/api/workspaces";
+  let resume = () => {};
+  const waiting = new Promise<void>((resolve) => (resume = resolve));
+  await page.route(workspaces, async (route) => {
+    await waiting;
+    await route.continue();
   });
   await page.reload();
   await heading(page, "Runs").waitFor();
@@ -118,13 +136,15 @@ async function backDuringListUpdate(page: Page) {
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route(path, async (route) => {
-    if (route.request().postDataJSON().severity === "high") await held;
+    const { severity, pageSize } = route.request().postDataJSON();
+    if (pageSize === FINDINGS_PAGE && severity === "high") await held;
     await route.continue();
   });
   try {
     const filtered = page.waitForRequest(
       (request) =>
         request.url().endsWith("/api/findings/search") &&
+        request.postDataJSON().pageSize === FINDINGS_PAGE &&
         request.postDataJSON().severity === "high",
     );
     await stepBack(page);
@@ -132,14 +152,25 @@ async function backDuringListUpdate(page: Page) {
     const restored = page.waitForResponse(
       (response) =>
         response.url().endsWith("/api/findings/search") &&
+        response.request().postDataJSON().pageSize === FINDINGS_PAGE &&
         !response.request().postDataJSON().severity,
     );
     await stepBack(page);
     release();
     await restored;
-    assert.equal(new URL(page.url()).hash, "#findings");
+    assert.match(page.url(), /\/personal-[a-f0-9]+\/findings$/);
+    await page.locator('html[data-restored-during-update="true"]').waitFor();
+    await page.getByRole("button", { name: /^Filter and view/ }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Unread only" }).click();
+    await page.waitForURL(/unreadOnly=true/);
+    assert.ok(!page.url().includes("severity=high"));
+    // Checkboxes keep the menu open while the list updates.
+    await page.getByRole("menuitemcheckbox", { name: "Unread only" }).click();
+    await page.waitForURL(/\/findings$/);
   } finally {
     release();
+    resume();
+    await page.unroute(workspaces);
     await page.unroute(path);
   }
 }
@@ -187,6 +218,7 @@ try {
       await page.goForward();
       await form(page).waitFor({ state: "detached" });
       await onFindings(page);
+      await heading(page, "Findings").waitFor();
       await lookAround(page);
 
       // Signed out, Back asks to sign in again instead of showing the old form
@@ -392,6 +424,36 @@ try {
     await reset.goto(url);
     await reset.getByText(expired).waitFor();
     await reset.close();
+
+    // Switching accounts from a workspace invitation should take the invited
+    // person straight back to Join, even if the link had other parameters.
+    const invitation = randomBytes(32).toString("base64url");
+    await local.pool.query(
+      "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES(gen_random_uuid(),$1,'member@example.test',$2,'local:owner',now()+interval '1 day','operator')",
+      [workspace, digest(invitation)],
+    );
+    const destination = "/?workspaceInvite=" + invitation;
+    const join = await browser.newPage();
+    const signInto = async (address: string) => {
+      await form(join).fill(address);
+      await join.getByLabel("Password", { exact: true }).fill(password);
+      await join.getByRole("button", { name: "Sign in", exact: true }).click();
+    };
+    await join.goto(signIn);
+    await signInto(email);
+    await onFindings(join);
+    await join.goto(local.origin + destination + "&tracking=sample");
+    await join.getByRole("button", { name: "Use another account" }).click();
+    await form(join).waitFor();
+    assert.equal(
+      new URL(join.url()).searchParams.get("redirect_url"),
+      destination,
+    );
+    await signInto("member@example.test");
+    await join
+      .getByRole("button", { name: "Join Harbor", exact: true })
+      .waitFor();
+    await join.close();
   } finally {
     await local.close();
   }
@@ -403,7 +465,14 @@ try {
     // workspace read. A deliberate logout must win in either order.
     const redirected: string[] = [];
     for (const width of [1440, 390]) {
-      for (const timing of ["before", "during", "expired", "gone"]) {
+      for (const timing of [
+        "before",
+        "during",
+        "expired",
+        "gone",
+        "switch",
+        "switch-gone",
+      ]) {
         const context = await browser.newContext({
           viewport: { width, height: 844 },
           reducedMotion: "reduce",
@@ -424,7 +493,8 @@ try {
               url: origin,
             },
           ]);
-          await context.addInitScript(() => {
+          const switching = timing.startsWith("switch");
+          await context.addInitScript((switching) => {
             if (location.pathname !== "/") return;
             const resources = {
               client: {
@@ -438,12 +508,19 @@ try {
                 activeSessions: [],
               },
               session: null,
-              user: null,
+              user: switching
+                ? {
+                    primaryEmailAddress: {
+                      emailAddress: "sample@example.test",
+                    },
+                  }
+                : null,
               organization: null,
             };
             Object.assign(window, {
               Clerk: {
                 ...resources,
+                __internal_lastEmittedResources: resources,
                 version: "6.0.0",
                 get loaded() {
                   return !document.body?.hasAttribute("data-clerk-loading");
@@ -470,7 +547,7 @@ try {
                     );
                 },
                 off() {},
-                async signOut() {
+                async signOut(options?: { redirectUrl?: string }) {
                   const failure = document.body.dataset.failure;
                   delete document.body.dataset.failure;
                   if (failure === "reject") throw new Error("Logout failed.");
@@ -482,11 +559,11 @@ try {
                       once: true,
                     }),
                   );
-                  location.assign("/");
+                  location.assign(options?.redirectUrl ?? "/");
                 },
               },
             });
-          });
+          }, switching);
           await context.route(`${clerk.issuer}/**`, (route) =>
             route.fulfill({
               contentType: "text/javascript",
@@ -496,6 +573,90 @@ try {
           );
           const page = await context.newPage();
           page.setDefaultTimeout(10_000);
+          if (switching) {
+            const invitation = randomBytes(32).toString("base64url");
+            const destination = "/?workspaceInvite=" + invitation;
+            await page.route(
+              "**/api/workspace/invitations/preview",
+              async (route) => {
+                assert.equal(route.request().postDataJSON().token, invitation);
+                await route.fulfill({
+                  json: {
+                    workspaceName: "Harbor",
+                    email: "member@example.test",
+                    invitedBy: null,
+                    status: "pending",
+                    role: "operator",
+                    emailMatches: !new URL(page.url()).searchParams.has(
+                      "tracking",
+                    ),
+                  },
+                });
+              },
+            );
+            await page.goto(origin + destination + "&tracking=sample");
+            const change = page.getByRole("button", {
+              name: "Use another account",
+            });
+            await change.waitFor();
+            await context.clearCookies();
+            if (timing === "switch-gone")
+              await page.evaluate(() => {
+                document.body.dataset.signedOut = "";
+              });
+            await change.click();
+            if (timing === "switch") {
+              await page.locator("body[data-logout]").waitFor();
+              await page.evaluate(() =>
+                window.dispatchEvent(new Event("finish-logout")),
+              );
+            }
+            await page.waitForURL(
+              (u) => !u.searchParams.has("workspaceInvite"),
+            );
+            const login = new URL(page.url());
+            assert.equal(login.pathname, "/sign-in");
+            assert(!login.href.includes(invitation));
+            const back = login.searchParams.get("redirect_url");
+            assert(back && !back.includes("tracking"));
+            if (width === 390) {
+              const signup = page
+                .getByRole("link", { name: "Sign up", exact: true })
+                .first();
+              assert.equal(
+                new URL(
+                  (await signup.getAttribute("href"))!,
+                  origin,
+                ).searchParams.get("redirect_url"),
+                back,
+              );
+            }
+            await context.addCookies([
+              {
+                name: "__client_uat",
+                value: String(Math.floor(Date.now() / 1000)),
+                url: origin,
+              },
+              {
+                name: "__session",
+                value: hosted.token(`user_token_email_${randomUUID()}`),
+                url: origin,
+              },
+            ]);
+            await page.goto(origin + back, { waitUntil: "commit" });
+            await page
+              .getByRole("button", { name: "Join Harbor", exact: true })
+              .waitFor();
+            assert.equal(
+              new URL(page.url()).search,
+              new URL(destination, origin).search,
+            );
+            // The same return address cannot reopen the invitation.
+            await page.goto(origin + back);
+            await heading(page, "Findings").waitFor();
+            assert(!new URL(page.url()).searchParams.has("workspaceInvite"));
+            continue;
+          }
           await page.goto(origin + "/#findings");
           await onFindings(page);
           const menu = page.locator(
@@ -524,7 +685,8 @@ try {
               .waitFor();
             continue;
           }
-          const returnTo = new URL(page.url()).hash;
+          const returnTo = new URL(page.url());
+          assert.match(returnTo.pathname, /^\/personal-[a-f0-9]+\/findings$/);
           // Hold the data response in this document. Navigating away discards
           // the wait without leaving a network route for Playwright to finish.
           const refresh = async () => {
@@ -592,7 +754,7 @@ try {
               .waitFor();
             assert.equal(
               new URL(page.url()).searchParams.get("redirect_url"),
-              "/" + returnTo,
+              returnTo.pathname + returnTo.search + returnTo.hash,
             );
             continue;
           }
@@ -642,17 +804,15 @@ try {
             { name: "__session", value: hosted.token(user) },
           ].map((cookie) => ({ ...cookie, url: hosted.origin })),
         );
-        // Clerk opens the app, and refreshes once it is there.
-        await page
-          .evaluate(async (path) => {
-            const { router } = (window as unknown as NextWindow).next;
-            router.push(path);
-            while (location.pathname !== "/")
-              await new Promise((resolve) => setTimeout(resolve, 1));
-            router.refresh();
-          }, destination ?? "/")
-          // The page may be replaced while this runs.
-          .catch(() => undefined);
+        // The dashboard can replace / with the list path in the same turn.
+        await page.evaluate(
+          (path) => (window as unknown as NextWindow).next.router.push(path),
+          destination ?? "/",
+        );
+        await onFindings(page);
+        await page.evaluate(() =>
+          (window as unknown as NextWindow).next.router.refresh(),
+        );
         await onFindings(page);
         if (destination) {
           await page.getByRole("button", { name: /^Filter and view/ }).click();

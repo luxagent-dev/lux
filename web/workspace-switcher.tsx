@@ -7,7 +7,7 @@ import { workspaceRoleLabels } from "../src/workspace-roles.ts";
 import type { WorkspaceSummary } from "../src/workspace-inputs.ts";
 import { navigate, type RequestFn } from "./model.ts";
 import { DownIcon, PlusIcon } from "./icons.tsx";
-import { selectWorkspace } from "./workspace-selection.ts";
+import { rememberWorkspace, selectWorkspace } from "./workspace-selection.ts";
 import { useClientReady } from "./ui.tsx";
 
 export type WorkspaceList = {
@@ -163,13 +163,21 @@ export function WorkspaceMenu({
                 onValueChange={(owner) => {
                   const next = list.workspaces.find((w) => w.owner === owner);
                   if (next && next.owner !== list.current)
-                    selectWorkspace(next.owner, next.personal);
+                    selectWorkspace(next.owner, next.personal, {
+                      slug: next.slug,
+                    });
                 }}
               >
                 {list.workspaces.map((workspace) => (
                   <Menu.RadioItem
                     key={workspace.owner}
                     value={workspace.owner}
+                    // Back can show a different workspace from the saved one.
+                    // Choosing the checked item does not fire onValueChange.
+                    onClick={() => {
+                      if (workspace.owner === list.current)
+                        rememberWorkspace(workspace.owner, workspace.personal);
+                    }}
                     icon={<WorkspaceTile name={workspaceName(workspace)} />}
                   >
                     <span className="arc-item-text">

@@ -1,3 +1,4 @@
+import { saveElementPicture } from "./element-picture.ts";
 import { openSetting } from "./settings-page.ts";
 import { prepareVerification } from "../src/verification.ts";
 import { saveNativeCheck } from "../src/native-execution.ts";
@@ -133,9 +134,10 @@ try {
                 ? page.locator(".agent-configuration .verification-advanced")
                 : null;
         if (subject)
-          await subject.screenshot({
-            path: `${output}/${width}-${colorScheme}-${state}-detail.png`,
-          });
+          await saveElementPicture(
+            subject,
+            `${output}/${width}-${colorScheme}-${state}-detail.png`,
+          );
       };
       await page.goto(`${app.origin}/#agent/${agent.id}`);
       await openSetting(page, "Workspace settings");
