@@ -661,11 +661,12 @@ try {
     [ruleId],
   );
   const daily = commitId("daily");
+  const longTitle =
+    "Update footer links to the delivery and returns information on the order confirmation page and in the receipt";
   app.push({
     ...gift,
     number: 46,
-    title:
-      "Update footer links to the delivery and returns information on the order confirmation page and in the receipt",
+    title: longTitle,
     sha: daily,
   });
   await app.deploy({ sha: daily, url: preview("daily") });
@@ -819,15 +820,22 @@ try {
           ];
         });
       const before = await heading();
-      const lines = await view
+      const titleBox = await view
         .getByRole("link", { name: /#46/ })
         .locator("strong")
-        .evaluate(
-          (element) =>
-            element.getBoundingClientRect().height /
-            Number.parseFloat(getComputedStyle(element).lineHeight),
-        );
-      assert(Math.abs(lines - 2) < 0.1);
+        .evaluate((element) => {
+          const style = getComputedStyle(element);
+          return {
+            lines:
+              element.getBoundingClientRect().height /
+              Number.parseFloat(style.lineHeight),
+            clamp: style.webkitLineClamp,
+            overflow: element.scrollWidth - element.clientWidth,
+          };
+        });
+      assert(Math.abs(titleBox.lines - 2) < 0.1);
+      assert.equal(titleBox.clamp, "2");
+      assert(titleBox.overflow <= 1);
 
       await view.getByRole("button", { name: "Fixes" }).click();
       await view.waitForURL(/\/reviews/);
@@ -901,6 +909,16 @@ try {
       await view.getByRole("img", { name: "Read the delivery date" }).waitFor();
       await audit("passed-on-phone");
       await open(`#check/${(await check(daily)).id}`, "Not tested");
+      const fullTitle = view.locator(".check-header strong");
+      assert.equal(await fullTitle.innerText(), longTitle);
+      assert(
+        await fullTitle.evaluate(
+          (element) =>
+            element.scrollWidth <= element.clientWidth + 1 &&
+            element.scrollHeight <= element.clientHeight + 1 &&
+            element.getBoundingClientRect().right <= innerWidth,
+        ),
+      );
       await audit("not-tested");
       await open(`#run/${first.id}`, gift.title);
       await view.getByRole("link", { name: "pull request #42" }).waitFor();

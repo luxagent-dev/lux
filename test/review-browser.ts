@@ -580,6 +580,7 @@ try {
     const menuBox = await bottomMenu.boundingBox();
     assert(
       entryBox && menuBox && entryBox.y + entryBox.height <= menuBox.y + 1,
+      JSON.stringify({ entryBox, menuBox }),
     );
     const close = await closeArea(tablet, "Close queue");
     assert(close.width >= 44 && close.height >= 44);

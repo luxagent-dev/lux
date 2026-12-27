@@ -9208,6 +9208,7 @@ body:has(.agent-list-resizer[data-dragging]) {
       var(--mobile-menu-height) + var(--space-4) + env(safe-area-inset-bottom)
     );
   }
+  .review-page .review-queue-entry,
   .search-page .finding-list-row {
     scroll-margin-bottom: calc(
       var(--mobile-menu-height) + env(safe-area-inset-bottom)
@@ -10254,6 +10255,8 @@ code.run-log-address {
   white-space: nowrap;
 }
 .check-header p > strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--color-strong);
   font-size: var(--text-md);
 }

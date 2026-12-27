@@ -90,6 +90,11 @@
   ],
   "exceptions": [
     {
+      "selector": ".checks-pulls .checks-title > strong",
+      "rules": ["content-clipping"],
+      "reason": "Pull request titles in the list use an ellipsis after two lines. Opening a row shows its full title in the check header. Browser tests measure both views."
+    },
+    {
       "selector": ".lux-sidebar .workspace-switcher-name",
       "rules": ["content-clipping"],
       "reason": "Long workspace names use an ellipsis so the switcher stays one nav-height row and keeps its layout while the sidebar opens and closes. The collapsed sidebar clips the faded name. The button's accessible name and the workspace menu keep the full name. The sidebar motion browser test checks both with a long name."
