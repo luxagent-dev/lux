@@ -238,6 +238,7 @@ export type FindingQueueItem = Finding & {
   observationCount?: number;
 };
 export type FindingQueue = {
+  matchingSelectedIds?: string[];
   items: FindingQueueItem[];
   page: number;
   pageSize: number;

@@ -63,11 +63,19 @@ export function LocalAccountSession({
   children,
 }: {
   email?: string;
-  signOut: () => Promise<void>;
+  signOut: (workspaceInvite?: string) => Promise<void>;
   children: ReactNode;
 }) {
+  const leave = () => {
+    // On the join page, signing out means switching to the invited account.
+    const invitation =
+      window.location.pathname === "/"
+        ? new URLSearchParams(window.location.search).get("workspaceInvite")
+        : null;
+    return signOut(invitation ?? undefined);
+  };
   return (
-    <AccountSessionContext.Provider value={{ email, signOut }}>
+    <AccountSessionContext.Provider value={{ email, signOut: leave }}>
       {children}
     </AccountSessionContext.Provider>
   );
