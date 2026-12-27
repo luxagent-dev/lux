@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { ReadError, useRead } from "./read-error.tsx";
+import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
@@ -48,26 +49,20 @@ export function WorkspaceDataDialog({
       jobs: cursor ? [...previous.jobs, ...page.jobs] : page.jobs,
     }));
   };
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let live = true;
-    void Promise.all([
-      request<WorkspaceDataView>("/api/workspace/data"),
-      request<Jobs>("/api/workspace/data/deletions"),
-    ])
-      .then(([data, jobs]) => {
-        if (live) {
+  const load = useCallback(
+    (signal: AbortSignal) =>
+      Promise.all([
+        request<WorkspaceDataView>("/api/workspace/data"),
+        request<Jobs>("/api/workspace/data/deletions"),
+      ]).then(([data, jobs]) => {
+        if (!signal.aborted) {
           setData(data);
           setJobs(jobs);
         }
-      })
-      .catch((cause) => {
-        if (live) setError(cause.message);
-      });
-    return () => {
-      live = false;
-    };
-  }, [request, attempt]);
+      }),
+    [request],
+  );
+  const readError = useRead(load);
   const perform = async (work: () => Promise<void>) => {
     setBusy(true);
     setError("");
@@ -86,19 +81,8 @@ export function WorkspaceDataDialog({
         title="Data controls"
         close={close}
       >
-        {error ? (
-          <>
-            <Banner variant="error">{error}</Banner>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setError("");
-                setAttempt((value) => value + 1);
-              }}
-            >
-              Try again
-            </Button>
-          </>
+        {readError ? (
+          <ReadError {...readError} />
         ) : (
           <p role="status">Loading data controls…</p>
         )}

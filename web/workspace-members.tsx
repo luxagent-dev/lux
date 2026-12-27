@@ -1,3 +1,4 @@
+import { ReadError, useRead } from "./read-error.tsx";
 import { replaceAddress } from "./address.ts";
 import {
   useCallback,
@@ -412,16 +413,10 @@ export function WorkspaceMembers({
   const load = useCallback(async () => {
     setDetails(await request<WorkspaceDetails>("/api/workspace"));
   }, [request]);
-  const start = useCallback(() => {
-    setError("");
-    void load().catch((cause) =>
-      setError(
-        cause instanceof Error ? cause.message : "Could not load members.",
-      ),
-    );
+  useEffect(() => {
     if (location.hash.endsWith("?invite")) replaceAddress("#workspace/members");
-  }, [load]);
-  useEffect(start, [start]);
+  }, []);
+  const readError = useRead(load);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -441,13 +436,8 @@ export function WorkspaceMembers({
     return (
       <div className="workspace-members">
         <h1 id="workspace-settings-title">Members</h1>
-        {error ? (
-          <>
-            <Banner variant="error">{error}</Banner>
-            <Button variant="secondary" onClick={start}>
-              Try again
-            </Button>
-          </>
+        {readError ? (
+          <ReadError {...readError} />
         ) : (
           <p role="status">Loading members…</p>
         )}
