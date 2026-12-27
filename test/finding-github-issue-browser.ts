@@ -89,7 +89,12 @@ try {
       [app.owner, finding.id],
     )
   ).rows[0];
-  assert.equal(report.sourceUrl, `${app.origin}/${slug}/finding/${code}`);
+  assert.equal(report.sourceUrl, `${app.origin}/#finding/${finding.id}`);
+  assert(slug && code);
+  for (const body of [report.body, draft.body]) {
+    assert(!body.includes(`/${slug}/`));
+    assert(!body.includes(code));
+  }
   assert(draft.body.includes(report.sourceUrl));
   await app.store.update("finding", finding.id, {
     surface:
