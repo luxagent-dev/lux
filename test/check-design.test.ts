@@ -149,8 +149,64 @@ test("old code can move, and the list of old styles can't grow", () => {
   writeFileSync(path, JSON.stringify(list));
   assert.match(check().text, /The list only gets shorter/);
 
-  // Once it's gone, the limit must come down with the list.
+  // Removing a use retires its allowance without editing a shared count.
   writeFileSync(homepage("marker.tsx"), component("bg-[#858585]"));
   check("--shrink");
-  assert.match(check().text, /Set OLD_USES .* so the list can't grow back/);
+  assert.ok(check().passed);
+  appendFileSync(homepage("marker.tsx"), component("bg-[#8c8c8a]"));
+  assert.match(check().text, /marker\.tsx:2 "#8c8c8a"/);
+});
+
+test("public routes use shared headings, classes and stylesheets", () => {
+  const folder = join(root, "app/(public)/scores");
+  mkdirSync(folder);
+  writeFileSync(
+    join(folder, "page.tsx"),
+    "import './scores.css';\n" + component("text-[3.3rem] font-bold", "h1"),
+  );
+  const { text } = check();
+  assert.match(text, /owner’s approval.*DESIGN\.md/);
+  for (const rule of ["P1", "T2", "T3", "L1"])
+    assert.match(text, new RegExp("page\\.tsx:\\d+ .*" + rule + ":"));
+});
+
+test("styles in helpers, components and stylesheets follow the same rules", () => {
+  const samples = [
+    ["T3", "tsx", "<p style={{ fontWeight: 700 }} />"],
+    ["T3", "css", ".x { font-weight: 900; }"],
+    ["T1", "css", ".x { font-family: Georgia }"],
+    ["C2", "tsx", component("text-[red]")],
+    ["C2", "tsx", '<p style={{ color: "tomato" }} />'],
+    ["C2", "css", ".x { color: tomato; }"],
+    ["S2", "tsx", component("shadow")],
+    ["S2", "tsx", component("drop-shadow-xl")],
+    ["S2", "tsx", component("inset-shadow-sm")],
+    ["T2", "tsx", component("text-[14pt]")],
+    ["T3", "ts", 'export const title = "font-bold";'],
+  ] as const;
+  samples.forEach(([, ext, source], i) =>
+    writeFileSync(homepage(`case-${i}.${ext}`), source),
+  );
+  const { text } = check();
+  for (const [i, [rule, ext, source]] of samples.entries())
+    assert.match(
+      text,
+      new RegExp(`case-${i}\\.${ext}:1 .*${rule}[:,]`),
+      source,
+    );
+});
+
+test("two independent cleanups can merge without editing a shared count", () => {
+  for (const [file, color] of [
+    ["replay-player.tsx", "#8c8c8a"],
+    ["how-it-works.tsx", "#7b7b7b"],
+  ] as const) {
+    const path = homepage(file);
+    const text = readFileSync(path, "utf8");
+    assert(text.includes(color));
+    writeFileSync(path, text.replace(color, "#858585"));
+  }
+  check("--shrink");
+  const result = check();
+  assert.ok(result.passed, result.text);
 });

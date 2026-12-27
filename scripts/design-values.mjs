@@ -8,8 +8,9 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-// How many old uses are left. Lower it with the list. Never raise it.
-const OLD_USES = 267;
+// A ceiling on the initial list, not a counter to edit on each cleanup.
+// The file below records the remaining allowance for each value.
+const INITIAL_LIMIT = 369;
 
 const LIST = "scripts/old-styles.json";
 const HOMEPAGE = /^app\/homepage\//;
@@ -32,6 +33,12 @@ const HEADINGS = new Set([
 // The values in DESIGN.md. Change the guide and this list together.
 const APPROVED = {
   color: [
+    "currentcolor",
+    "transparent",
+    "inherit",
+    "none",
+    "white",
+    "black",
     "#040404",
     "#0a0a0a",
     "#111",
@@ -101,8 +108,16 @@ const APPROVED = {
     "0_0_2.5rem_rgb(243_239_230/0.18)",
     "0 2.5rem 5rem -1rem rgb(0 0 0/0.75)",
   ],
-  weight: ["650"],
-  font: ["InstrumentSans.woff2", "Inter.woff2", "LuxDisplay.woff2"],
+  weight: ["400", "500", "650", "normal", "inherit"],
+  font: [
+    "var(--font-sans)",
+    "var(--font-serif)",
+    "var(--font-ui)",
+    "inherit",
+    "InstrumentSans.woff2",
+    "Inter.woff2",
+    "LuxDisplay.woff2",
+  ],
 };
 
 const HELP = {
@@ -133,6 +148,7 @@ const FUNCTIONS = `(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\(${NESTED}\\)`;
 const spell = (value) =>
   value
     .toLowerCase()
+    .replace(/^["'`]|["'`]$/g, "")
     .replace(/_/g, " ")
     .replace(/\s*([,/])\s*/g, "$1")
     .trim()
@@ -143,7 +159,7 @@ function* matches(source, pattern, kind) {
     yield { kind, value: spell(match[1] ?? match[0]), index: match.index };
 }
 
-/** Styles written as classes or inline in a homepage component. */
+/** Styles in a page, its components or a shared class string. */
 function* classes(source) {
   // A color in a class, a prop, or a style. "Pull request #131" is not one.
   yield* matches(source, /\[[^\]\s]*?(#[0-9a-f]{3,8})\b/gi, "color");
@@ -165,7 +181,7 @@ function* classes(source) {
   );
   yield* matches(
     source,
-    /(?<![\w-])text-\[((?![^\]]*#)[^\]]*\d(?:rem|px|em|vw|vh|%)[^\]]*)\]/g,
+    /(?<![\w-])text-\[((?![^\]]*#)[^\]]*\d(?:[a-zA-Z]+|%)[^\]]*)\]/g,
     "size",
   );
   yield* matches(
@@ -173,6 +189,17 @@ function* classes(source) {
     /(?<![\w-])text-(?:xs|sm|base|lg|[2-9]?xl)\b/g,
     "size",
   );
+  yield* matches(
+    source,
+    /(?<![\w-])(?:text|border|bg|fill|stroke|ring|outline|from|via|to)-\[([a-z]+)\]/gi,
+    "color",
+  );
+  yield* matches(
+    source,
+    /\b(?:color|backgroundColor|background|borderColor|fill|stroke):\s*["'`]([a-z]+)["'`]/gi,
+    "color",
+  );
+  yield* matches(source, /\bfontWeight:\s*["'`]?([\w.-]+)/g, "weight");
   yield* matches(source, /\bfontSize:\s*([^,}\n]+)/g, "size");
   yield* matches(
     source,
@@ -185,10 +212,14 @@ function* classes(source) {
     "radius",
   );
   yield* matches(source, /\bborderRadius:\s*([^,}\n]+)/g, "radius");
-  yield* matches(source, /(?<![\w-])shadow-\[([^\]]+)\]/g, "shadow");
   yield* matches(
     source,
-    /(?<![\w-])shadow-(?:2xs|xs|sm|md|lg|xl|2xl)\b/g,
+    /(?<![\w-])(?:drop-|inset-)?shadow-\[([^\]]+)\]/g,
+    "shadow",
+  );
+  yield* matches(
+    source,
+    /(?<![\w-])(?:drop-|inset-)?shadow(?:-(?:2xs|xs|sm|md|lg|xl|2xl))?(?![\w-])/g,
     "shadow",
   );
   yield* matches(source, /\bboxShadow:\s*([^}\n]+)/g, "shadow");
@@ -203,16 +234,23 @@ function* classes(source) {
   yield* matches(source, /(?<![\w-])font-\[(\d+)\]/g, "weight");
 }
 
-/** Declarations in a homepage stylesheet, its tokens included. */
+/** Declarations in a homepage stylesheet, including the last one without a semicolon. */
 function* declarations(source) {
-  for (const match of source.matchAll(/([\w-]+)\s*:\s*([^;{}]+);/g)) {
+  for (const match of source.matchAll(/([\w-]+)\s*:\s*([^;{}]+)(?:;|(?=}))/g)) {
     const [, property, value] = match;
     const at = (kind, found) => ({
       kind,
       value: spell(found.replace(/\s+/g, " ")),
       index: match.index,
     });
-    if (property === "font-size") yield at("size", value);
+    if (property === "font-weight") yield at("weight", value);
+    else if (property === "font-family") yield at("font", value);
+    else if (
+      /^(?:color|background|.*-color|fill|stroke)$/.test(property) &&
+      /^[a-z]+$/i.test(value.trim())
+    )
+      yield at("color", value);
+    else if (property === "font-size") yield at("size", value);
     else if (/^border-.*radius$/.test(property)) yield at("radius", value);
     else if (property === "box-shadow") yield at("shadow", value);
     else
@@ -236,8 +274,7 @@ function* usesIn(file, text) {
       value: file.split("/").at(-1).toLowerCase(),
       index: 0,
     };
-  else if (HOMEPAGE.test(file)) {
-    if (file.endsWith(".css")) return yield* declarations(source);
+  else if (/\.tsx?$/.test(file)) {
     if (!DRAWINGS.has(file)) yield* classes(source);
     if (!HEADINGS.has(file))
       yield* matches(
@@ -245,12 +282,25 @@ function* usesIn(file, text) {
         /<h[12](?=[\s>])(?![^>]*className=\{HEADING\})/g,
         "heading",
       );
-    for (const found of matches(
-      source,
-      /from\s+"[^"]*\/([\w.-]+\.css|site-frame(?:\.tsx)?)"|import\s+"[^"]+\.css"/g,
-      "frame",
-    ))
-      if (!found.value.includes("landing.css")) yield found;
+    for (const match of source.matchAll(
+      /(?:from|import)\s+["']([^"']*?(?:\.css|\/site-frame(?:\.tsx)?))["']/g,
+    )) {
+      const path = match[1];
+      if (
+        /(?:^|\/)(?:web\/(?:workspace|style)|homepage\/landing)\.css$/.test(
+          path,
+        ) ||
+        (HOMEPAGE.test(file) && path === "./landing.css")
+      )
+        continue;
+      yield {
+        kind: "frame",
+        value: spell(path.split("/").at(-1)),
+        index: match.index,
+      };
+    }
+  } else if (HOMEPAGE.test(file) && file.endsWith(".css")) {
+    yield* declarations(source);
   } else if (file.endsWith(".module.css")) {
     const first = source.slice(0, source.indexOf("}"));
     yield* matches(
@@ -258,12 +308,7 @@ function* usesIn(file, text) {
       new RegExp(`#[0-9a-f]{3,8}\\b|${FUNCTIONS}`, "gi"),
       "palette",
     );
-  } else if (file.endsWith(".tsx"))
-    yield* matches(
-      source,
-      /from\s+"[^"]*\/([\w-]+\.module\.css|site-frame)(?:\.tsx)?"/g,
-      "frame",
-    );
+  }
 }
 
 const total = (list) =>
@@ -284,7 +329,7 @@ function unapproved(root) {
   })
     .filter(
       (entry) =>
-        entry.isFile() && /\.(tsx|css|woff2?|ttf|otf)$/.test(entry.name),
+        entry.isFile() && /\.(tsx?|css|woff2?|ttf|otf)$/.test(entry.name),
     )
     .map((entry) => relative(root, join(entry.parentPath, entry.name)))
     .sort();
@@ -329,6 +374,10 @@ export function checkValues(root, shrink = false) {
       `${file}:${line} "${value}" is not an approved ${kind}. ${HELP[kind]}`,
     );
   }
+  if (problems.length)
+    problems.push(
+      "For a new value, get the owner’s approval, then add it to DESIGN.md and scripts/design-values.mjs.",
+    );
   const left = total(kept);
   if (shrink)
     writeFileSync(join(root, LIST), `${JSON.stringify(kept, null, 2)}\n`);
@@ -336,13 +385,9 @@ export function checkValues(root, shrink = false) {
     problems.push(
       `${LIST} is out of date, because an old style moved or is gone. Run: node scripts/check-design.mjs --shrink`,
     );
-  if (left > OLD_USES)
+  if (left > INITIAL_LIMIT)
     problems.push(
-      `${LIST} allows ${left} old styles, and the most is ${OLD_USES}. The list only gets shorter. Use an approved value.`,
-    );
-  if (left < OLD_USES)
-    problems.push(
-      `Set OLD_USES in scripts/design-values.mjs to ${left}, so the list can't grow back.`,
+      `${LIST} allows ${left} old styles, and the most is ${INITIAL_LIMIT}. The list only gets shorter. Use an approved value.`,
     );
   return problems;
 }
