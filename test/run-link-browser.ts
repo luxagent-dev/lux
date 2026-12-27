@@ -73,7 +73,8 @@ try {
       await page.setViewportSize({ width: size, height: 900 });
       for (const path of [
         "/?findingInvite=short",
-        queue + "!",
+        queue.slice(0, -1) + "!",
+        queue + "a",
         queue + "&findingInvite=" + queueToken,
       ]) {
         await page.goto(app.origin + path);

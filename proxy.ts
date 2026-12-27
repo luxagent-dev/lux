@@ -26,7 +26,12 @@ const clerkProxy = clerkMiddleware(
     // Signed-out visitors get the prerendered homepage, not a server render.
     // An invitation link goes to sign-in first, then back to the invitation.
     if (pathname === "/" && !(await auth()).userId) {
-      if (request.nextUrl.searchParams.has("workspaceInvite"))
+      const { searchParams } = request.nextUrl;
+      const queue = searchParams.getAll("findingInvite");
+      if (
+        searchParams.has("workspaceInvite") ||
+        (queue.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(queue[0] ?? ""))
+      )
         return NextResponse.redirect(
           new URL(
             authUrl("/sign-in", homeReturnPath(request.nextUrl.search)),
