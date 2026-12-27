@@ -77,6 +77,10 @@ const require=createRequire(import.meta.url), child=require('node:child_process'
 const realExec=child.execFileSync;
 let promoted=false,aliasConfirmed=false;
 const pages=[];
+if(process.env.PAGE_TIMEOUT){
+  const timeout=AbortSignal.timeout;
+  AbortSignal.timeout=ms=>timeout(ms===3000?1:ms);
+}
 child.execFileSync=(command,args)=>{
   if(command==='git') return ${JSON.stringify(sha)};
   if(command==='tar') return realExec(command,args);
@@ -131,8 +135,8 @@ globalThis.fetch=async(input,options={})=>{
       assert.equal(options.method ?? 'GET','GET');
       assert.equal(options.credentials,'omit');
       assert.equal(new Headers(options.headers).has('cookie'),false);
-      if(process.env.PAGE_FAILURES){
-        if(url.pathname==='/sign-in')throw Error('Connection failed');
+      if(process.env.PAGE_FAILURES || process.env.PAGE_TIMEOUT){
+        if(process.env.PAGE_FAILURES && url.pathname==='/sign-in')throw Error('Connection failed');
         return new Promise((_,reject)=>{
           const timer=setTimeout(()=>reject(Error('Still waiting')),10000);
           options.signal.addEventListener('abort',()=>{
@@ -144,6 +148,7 @@ globalThis.fetch=async(input,options={})=>{
       return new Response('ok');
     }
     if(url.pathname==='/' && promoted)assert.deepEqual(pages.sort(),['/sign-in','/sign-up']);
+    if(url.pathname==='/' && process.env.PAGE_TIMEOUT)await new Promise(resolve=>setTimeout(resolve,25));
     assert(promoted);if(url.pathname==='/api/integrations/discord/interactions')return Response.json({error:'Discord request is invalid.'},{status:401});return new Response('ok');
   }
   assert.equal(url.origin,'https://api.vercel.com');assert.equal(url.searchParams.get('teamId'),'team_test');
@@ -208,6 +213,12 @@ globalThis.fetch=async(input,options={})=>{
       assert.match(
         success.stdout,
         new RegExp(`^${path} status=200 ttfb=[0-9]+ms$`, "m"),
+      );
+    const timedOut = await run("release.mjs", "promote", { PAGE_TIMEOUT: "1" });
+    for (const path of ["/sign-in", "/sign-up"])
+      assert.match(
+        timedOut.stdout,
+        new RegExp(`^${path} status=timeout ttfb=unavailable$`, "m"),
       );
     const degraded = await run("release.mjs", "promote", {
       PAGE_FAILURES: "1",
