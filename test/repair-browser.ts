@@ -301,7 +301,7 @@ try {
         .waitFor();
       await dialog
         .getByRole("button", { name: "Save", exact: true })
-        .and(page.locator(":enabled"))
+        .and(page.locator(":enabled:focus"))
         .waitFor();
       await audit("access-error");
       fail = false;
@@ -324,13 +324,16 @@ try {
       await create.waitFor();
       assert.equal(await create.locator('svg[aria-hidden="true"]').count(), 1);
       await audit("finding-ready");
-      await panel
-        .getByRole("button", { name: "Project settings", exact: true })
-        .click();
+      const projectSettings = panel.getByRole("button", {
+        name: "Project settings",
+        exact: true,
+      });
+      await projectSettings.press("Enter");
       await dialog.getByRole("button", { name: "Increase cost limit" }).click();
       assert.equal((await save()).status(), 200);
       await dialog.waitFor({ state: "hidden" });
       await panel.getByText("$0.75", { exact: true }).waitFor();
+      await projectSettings.and(page.locator(":focus")).waitFor();
       assert.equal(await panel.locator("form").count(), 0);
       await page.clock.install();
       await create.click();
