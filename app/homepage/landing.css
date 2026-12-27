@@ -923,6 +923,13 @@ html .landing .nav:not(:has(.nav-links)) {
     }
   }
 
+  /* Two lines and the two borders must fit the waiting button’s 3rem. */
+  @media (width < 20rem) {
+    .cl-socialButtonsBlockButtonText {
+      line-height: calc(1.5rem - 1px);
+    }
+  }
+
   /* The widest word in Clerk’s headings, “compromised”, takes 5.62em
      in Lux Display. Let it fit even when the browser enlarges text. */
   @media (width < 64rem) {
@@ -930,7 +937,8 @@ html .landing .nav:not(:has(.nav-links)) {
       container-type: inline-size;
     }
 
-    .cl-headerTitle {
+    /* Both first screens use look.title, just like the waiting card. */
+    .cl-headerTitle:not(.cl-signIn-start *, .cl-signUp-start *) {
       font-size: min(2.25rem, 17.75cqi);
     }
   }

@@ -8,6 +8,7 @@ export async function checkAccountForms(browser: Browser, origin: string) {
     javaScriptEnabled: false,
   });
   try {
+    const session = await page.context().newCDPSession(page);
     for (const flow of ["sign-in", "sign-up"]) {
       await page.goto(`${origin}/${flow}`);
       const message = page.locator("noscript p");
@@ -24,11 +25,58 @@ export async function checkAccountForms(browser: Browser, origin: string) {
         "/support",
       );
       assert.equal(await page.locator(".pending:visible").count(), 0);
+
+      // Reveal the server card without running scripts. Substitute Clerk's
+      // first heading and provider button, leaving the field slots in place.
+      for (const standard of [16, 32]) {
+        await session.send("Page.setFontSizes", { fontSizes: { standard } });
+        for (const width of [320, 390, 1440]) {
+          await page.setViewportSize({ width, height: 844 });
+          const boxes = await page.locator("[data-scene-after]").evaluate(
+            async (host, { flow, look }) => {
+              const pending = host.querySelector<HTMLElement>(".pending")!;
+              const card = pending.parentElement!;
+              card.parentElement!.style.display = "block";
+              const heading = card.querySelector("h1")!;
+              await document.fonts.ready;
+              const measure = (title: Element) =>
+                [title, ...pending.children].map((element) => {
+                  const { x, y, width, height } =
+                    element.getBoundingClientRect();
+                  return [x, y, width, height];
+                });
+              const before = measure(heading);
+              const header = document.createElement("div");
+              header.className =
+                flow === "sign-in" ? "cl-signIn-start" : "cl-signUp-start";
+              header.innerHTML = `<div class="cl-header"><h1 class="cl-headerTitle ${look.headerTitle}">${heading.textContent}</h1></div>`;
+              const button = document.createElement("button");
+              button.className = look.socialButtonsBlockButton;
+              button.innerHTML = `<span class="cl-socialButtonsBlockButtonText ${look.socialButtonsBlockButtonText}">Continue with GitHub</span>`;
+              const placeholder = pending.firstElementChild!;
+              heading.replaceWith(header);
+              placeholder.replaceWith(button);
+              await document.fonts.ready;
+              const after = measure(header.querySelector("h1")!);
+              header.replaceWith(heading);
+              button.replaceWith(placeholder);
+              return { before, after };
+            },
+            { flow, look: clerkLook },
+          );
+          assert(boxes.before[0]![3]! > 0);
+          assert.deepEqual(
+            boxes.after,
+            boxes.before,
+            `${flow} at ${width}px, ${standard}px text`,
+          );
+        }
+      }
     }
 
+    await page.setViewportSize({ width: 320, height: 844 });
     // Use Clerk's long labels and its fixed-height feedback slot with the
     // actual account stylesheet.
-    const session = await page.context().newCDPSession(page);
     await session.send("Page.setFontSizes", { fontSizes: { standard: 32 } });
     // Long words in Clerk's sign-in, recovery and sign-up headings.
     const titles = [
