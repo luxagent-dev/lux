@@ -151,9 +151,7 @@ const child = spawn(
   },
 );
 // Browser launch and server startup run together. Check both inside cleanup.
-const startup = nextReady(child, origin, "/api/state", 15000).catch(
-  (error: Error) => error,
-);
+const startup = nextReady(child, origin).catch((error: Error) => error);
 const loopback = (await lookup("localhost")).address;
 const browser = await chromium.launch({
   headless: true,

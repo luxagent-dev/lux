@@ -106,7 +106,7 @@ export async function performanceDatabase({
       let log = "";
       const timer = setTimeout(
         () => reject(new Error(`Postgres did not start: ${log}`)),
-        5000,
+        30000,
       );
       server.once("error", reject);
       server.once("close", () => {

@@ -126,9 +126,7 @@ const child = spawn(
   },
 );
 // Browser launch and server startup run together. Check both inside cleanup.
-const startup = nextReady(child, origin, "/api/state", 10000).catch(
-  (error: Error) => error,
-);
+const startup = nextReady(child, origin).catch((error: Error) => error);
 // Next binds the first Node-resolved localhost address. Pin Chromium to that
 // same address so DNS cache failures cannot interrupt a local navigation.
 const loopback = (await lookup("localhost")).address;

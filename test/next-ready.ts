@@ -8,7 +8,7 @@ export async function nextReady(
   child: ChildProcess,
   expected: string | undefined,
   path = "/api/state",
-  timeout = 10000,
+  timeout = 30000,
   forwardErrors = true,
 ) {
   const lines = createInterface({ input: child.stdout! });

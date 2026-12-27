@@ -145,7 +145,7 @@ export async function createHostedHTTPFixture(
     );
     if (onLogLine && child.stderr)
       createInterface({ input: child.stderr }).on("line", onLogLine);
-    await nextReady(child, origin, "/api/state", 10000, !onLogLine);
+    await nextReady(child, origin, "/api/state", undefined, !onLogLine);
     return {
       pool,
       origin,

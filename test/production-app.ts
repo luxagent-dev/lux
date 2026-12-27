@@ -36,6 +36,6 @@ export async function startProductionApp(
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  await nextReady(child, origin, "/demo", 20000);
+  await nextReady(child, origin, "/demo");
   return { origin, close: () => child.kill() };
 }
