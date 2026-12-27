@@ -35382,7 +35382,7 @@
       "number": 1658,
       "head": "a326939db75125280e5a1ccfb89240e7df9162ef",
       "devSha": "a326939db75125280e5a1ccfb89240e7df9162ef",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-27T05:03:43.973Z",
       "requestedAt": "2026-12-27T05:03:30.000Z",
       "separateRelease": false,
@@ -35394,7 +35394,148 @@
         "base": "091e44136342a998b1b418a56f9f795c86963c87",
         "head": "a326939db75125280e5a1ccfb89240e7df9162ef",
         "branch": "lux-queue/candidate/1658-a326939db751-091e44136342"
-      }
+      },
+      "integrationRunId": 52060360084,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "0da3bb50c390ad024c804b1d721aad9f17801ae1",
+        "runId": "52060360084",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 520752532,
+              "files": [
+                "test/activity-log-browser.ts",
+                "test/design-explorer-browser.ts",
+                "test/design-system-browser.ts",
+                "test/device-connection-browser.ts",
+                "test/first-test-browser.ts",
+                "test/history-requests-browser.ts",
+                "test/phone-navigation-browser.ts",
+                "test/portrait-browser.ts",
+                "test/review-browser.ts",
+                "test/review-description-browser.ts",
+                "test/run-review-browser.ts",
+                "test/runs-empty-browser.ts",
+                "test/search-pages-browser.ts",
+                "test/section-prefetch-browser.ts",
+                "test/session-expiry-browser.ts",
+                "test/settings-hydration-browser.ts",
+                "test/sidebar-motion-browser.ts",
+                "test/token-dialog-browser.ts",
+                "test/ui-audit-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/device-connection-browser.ts",
+                  "name": "test/device-connection-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "browser",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 520752532,
+              "files": [
+                "test/agent-page-browser.ts",
+                "test/browser-check.ts",
+                "test/connections-browser.ts",
+                "test/credit-start-browser.ts",
+                "test/dashboard-requests-browser.ts",
+                "test/demo-page-browser.ts",
+                "test/design-explorer-browser.ts",
+                "test/finding-verification-browser.ts",
+                "test/homepage-browser.ts",
+                "test/idle-polling-browser.ts",
+                "test/integration-screens-browser.ts",
+                "test/loading-browser.ts",
+                "test/portrait-browser.ts",
+                "test/repair-browser.ts",
+                "test/review-description-browser.ts",
+                "test/run-page-updates-browser.ts",
+                "test/saved-message-browser.ts",
+                "test/schedule-browser.ts",
+                "test/session-renewal-browser.ts",
+                "test/theme-switch-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/repair-browser.ts",
+                  "name": "test/repair-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "hosted",
+            "shard": 3,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 520752532,
+              "files": [
+                "test/hosted-browser.ts",
+                "test/run-link-browser.ts",
+                "test/dispatch-idle-http.ts",
+                "test/run-closing-http.ts",
+                "test/deleted-account-recovery-http.ts",
+                "test/findings-workspace-browser.ts",
+                "test/finding-list-filters-browser.ts",
+                "test/agent-organization-http.ts",
+                "test/mcp-query-values-http.ts",
+                "test/finding-linear-browser.ts",
+                "test/finding-tags-browser.ts",
+                "test/preview-checks-browser.ts",
+                "test/enterprise-data-controls.ts",
+                "test/enterprise-directory.ts",
+                "test/enterprise-roles.ts",
+                "test/enterprise-rollback.ts",
+                "test/enterprise-run-admission-browser.ts",
+                "test/enterprise-run-admission.ts",
+                "test/enterprise-security-policies-browser.ts",
+                "test/enterprise-service-accounts-browser.ts",
+                "test/invitation-dialogs-browser.ts",
+                "test/enterprise-workspaces-http.ts",
+                "test/invitation-error-browser.ts",
+                "test/alert-recipients-browser.ts",
+                "test/next-address-browser.ts",
+                "test/synthetics-report-http.ts",
+                "test/cli-package-http.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/preview-checks-browser.ts",
+                  "name": "test/preview-checks-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "contracts",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "security",
+            "shard": 1,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52060360084 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
