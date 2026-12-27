@@ -187,10 +187,32 @@ try {
               section.className;
             return [{ name, top, height }];
           });
-          return { scrollX, scrollY, rowTop, sections };
+          return {
+            scrollX,
+            scrollY,
+            height: document.documentElement.scrollHeight,
+            rowTop,
+            sections,
+          };
         });
       const before = await layout();
       const position = await fixes.boundingBox();
+      const holdRead = async (path: string) => {
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const started = page.waitForRequest(
+          (request) =>
+            request.method() === "GET" &&
+            new URL(request.url()).pathname === path,
+        );
+        await page.route(`**${path}`, async (route) => {
+          if (route.request().method() === "GET") await held;
+          await route.continue();
+        });
+        return { started, release };
+      };
       await openSettings();
       const audit = async (state: string) => {
         // Tall enough for the whole report, so its action bar covers none of it.
@@ -290,7 +312,12 @@ try {
           .click();
       await dialog.getByText("5 min", { exact: true }).waitFor();
       await dialog.getByText("$0.50", { exact: true }).waitFor();
+      const saving = await layout();
+      const repairs = await holdRead(`/api/projects/${project.id}/repairs`);
       assert.equal((await save()).status(), 200);
+      await repairs.started;
+      const refreshing = await layout();
+      repairs.release();
       await dialog.waitFor({ state: "hidden" });
       assert.equal(settings.enabled, true);
       assert.equal(settings.repository, "acme/shop");
@@ -305,13 +332,25 @@ try {
         .waitFor();
       try {
         assert.deepEqual(await fixes.boundingBox(), position);
+        assert.equal(refreshing.scrollY, before.scrollY);
+        assert.equal(refreshing.height, before.height);
       } catch (error) {
         console.error(
           "Automatic fixes moved after Save",
-          JSON.stringify({ before, after: await layout() }),
+          JSON.stringify({ before, saving, refreshing, after: await layout() }),
         );
         throw error;
       }
+      // A workspace refresh can overlap the save when the tab becomes visible.
+      const result = await holdRead(`/api/runs/${source.id}`);
+      app.store.update("run", source.id, { state: "completed" });
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await result.started;
+      const reading = await layout();
+      result.release();
+      assert.deepEqual(reading, before);
       await openSettings();
       assert.equal(
         await dialog
