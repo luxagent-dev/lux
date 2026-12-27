@@ -145,6 +145,27 @@ try {
       await page
         .getByRole("button", { name: "Close Agent access", exact: true })
         .click();
+      // The owner changed the administrator to an operator with Settings open.
+      await page.route(
+        "**/api/connections",
+        (route) =>
+          route.fulfill({
+            status: 403,
+            json: {
+              error: "Your workspace role does not permit this operation.",
+            },
+          }),
+        { times: 1 },
+      );
+      await openSetting(page, "Agent access");
+      await page.getByText("Ask your Lux administrator for access.").waitFor();
+      assert.equal(
+        await page.getByRole("button", { name: "Try again" }).count(),
+        0,
+      );
+      await page
+        .getByRole("button", { name: "Close Agent access", exact: true })
+        .click();
       await page.route(
         "**/api/connections",
         (route) => route.fulfill({ json: [] }),

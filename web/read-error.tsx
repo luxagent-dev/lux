@@ -2,6 +2,13 @@ import { useEffect, useState } from "react";
 import { Menu } from "./arc/menu.tsx";
 import { Button } from "@cloudflare/kumo/components/button";
 
+export function readFailure(cause: unknown, fallback = "The request failed.") {
+  return {
+    message: cause instanceof Error ? cause.message : fallback,
+    status: (cause as { status?: number } | null)?.status,
+  };
+}
+
 export function useRead(
   load: ((signal: AbortSignal) => Promise<unknown>) | undefined,
   fallback = "The request failed.",
@@ -29,8 +36,7 @@ export function useRead(
           setFailure({
             load,
             attempt,
-            message: cause instanceof Error ? cause.message : fallback,
-            status: (cause as { status?: number } | null)?.status,
+            ...readFailure(cause, fallback),
           });
       },
     );
