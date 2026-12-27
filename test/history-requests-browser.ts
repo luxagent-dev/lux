@@ -140,8 +140,12 @@ try {
       calls.length = 0;
       await page.evaluate(() => {
         const timer = window.setTimeout.bind(window);
-        window.setTimeout = (fn, ms, ...args) =>
-          timer(fn, ms === 150 ? 1800 : ms, ...args);
+        window.setTimeout = new Proxy(timer, {
+          apply(target, self, args) {
+            if (args[1] === 150) args[1] = 1800;
+            return Reflect.apply(target, self, args);
+          },
+        });
       });
       await page
         .getByRole("searchbox", { name: "Search", exact: true })
