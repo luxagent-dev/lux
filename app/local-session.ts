@@ -165,9 +165,15 @@ export async function changeOwnPassword(
   }, "Password change failed.");
 }
 
-export async function signOutOfLocalSession() {
+export async function signOutOfLocalSession(workspaceInvite?: string) {
   const { SESSION_COOKIE } = await accounts();
   (await cookies()).delete({ name: SESSION_COOKIE, path: "/" });
+  if (typeof workspaceInvite === "string" && workspaceInvite) {
+    const path = safeAuthRedirect(
+      `/?${new URLSearchParams({ workspaceInvite })}`,
+    );
+    if (path !== "/") redirect(authUrl("/sign-in", path));
+  }
   redirect("/sign-in");
 }
 
