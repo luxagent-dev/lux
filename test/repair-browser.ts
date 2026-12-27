@@ -241,12 +241,27 @@ try {
         if (state.startsWith("finding-"))
           await page.setViewportSize({ width, height: 2400 });
         await page.mouse.move(0, 0);
+        const checkPosition = async (stage: string) => {
+          if (state.startsWith("finding-")) return;
+          assert.equal(
+            await page.evaluate(() => scrollY),
+            before.scrollY,
+            JSON.stringify({
+              state,
+              stage,
+              movements: await movements.jsonValue(),
+            }),
+          );
+        };
+        await checkPosition("before audit");
         const report = await checkPage(page, policy);
+        await checkPosition("page audit");
         // Text over a row divider cannot be measured automatically; measure it.
         const contrastProof = await reviewUnmeasuredContrast(
           page,
           report.findings,
         );
+        await checkPosition("contrast");
         const measured = new Set(contrastProof.map((proof) => proof.selector));
         reports.push({ width, theme, state, ...report, contrastProof });
         await writeFile(
@@ -257,11 +272,13 @@ try {
           path: `${output}/${width}-${theme}-${state}.png`,
           fullPage: true,
         });
+        await checkPosition("page picture");
         if (await page.getByRole("dialog").isVisible())
           await saveElementPicture(
             page.getByRole("dialog"),
             `${output}/${width}-${theme}-${state}-dialog.png`,
           );
+        await checkPosition("dialog picture");
         assert.deepEqual(
           report.findings.filter((finding) => !measured.has(finding.selector)),
           [],
@@ -439,7 +456,11 @@ try {
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
       await fixes.and(page.locator(":focus")).waitFor();
-      assert.deepEqual(await fixes.boundingBox(), position);
+      assert.deepEqual(
+        await fixes.boundingBox(),
+        position,
+        JSON.stringify(await movements.jsonValue()),
+      );
       assert.equal(settings.maxMinutes, 5);
       await page.goto(app.origin + `/#finding/${finding.id}`);
       const panel = page.locator(".finding-fix-panel");
