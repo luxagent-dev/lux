@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { freePort } from "../scripts/local.ts";
 
@@ -46,6 +48,28 @@ export async function startProductionApp(
       throw new Error("The production app did not start. Run `bun run build`.");
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const demo = process.argv[1]?.endsWith("demo-page-browser.ts");
+  console.log("PORT READY", process.argv[1], origin);
+  try {
+    await writeFile("test-results/port-" + (demo ? "demo" : "search"), origin);
+    const deadline = Date.now() + 5000;
+    let other;
+    while (!other) {
+      try {
+        other = await readFile(
+          "test-results/port-" + (demo ? "search" : "demo"),
+          "utf8",
+        );
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+    assert.notEqual(origin, other);
+  } catch (error) {
+    child.kill();
+    throw error;
   }
   return { origin, close: () => child.kill() };
 }
