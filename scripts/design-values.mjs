@@ -236,8 +236,12 @@ function* classes(source) {
     source,
     /\b(?:color|backgroundColor|background|borderColor|fill|stroke):\s*["'`]([a-z]+)["'`]/gi,
   );
+  for (const match of source.matchAll(/\bborder:\s*["'`]([^"'`]+)["'`]/g))
+    for (const use of colors(match[1], /(?<![\w#-])[a-z]+(?![\w-])/gi))
+      yield { ...use, index: match.index };
   for (const match of source.matchAll(/\bfont:\s*["'`]([^"'`]+)["'`]/g))
-    yield* font(match[1], match.index);
+    if (!/^(?:(?:xx?-)?(?:small|large)|medium)$/.test(match[1]))
+      yield* font(match[1], match.index);
   yield* matches(source, /\bfontWeight:\s*["'`]?([\w.-]+)/g, "weight");
   yield* matches(source, /\bfontSize:\s*([^,}\n]+)/g, "size");
   yield* matches(
@@ -264,7 +268,7 @@ function* classes(source) {
   // Bare "shadow" is also an ordinary word. Look for it in class strings.
   for (const literal of source.matchAll(/["'`]([^"'\n`]*)["'`]/g)) {
     if (
-      !/(?:className\s*=\s*\{?\s*|:\s*)$/.test(
+      !/(?:className\s*=\s*\{?\s*|(?<!\btitle):\s*)$/.test(
         source.slice(Math.max(0, literal.index - 32), literal.index),
       ) &&
       literal[1] !== "shadow"
@@ -303,7 +307,7 @@ function* declarations(source) {
       index: match.index,
     });
     if (
-      /^(?:color|background(?:-image)?|.*-color|border(?:-\w+)?|outline|fill|stroke|text-decoration)$/.test(
+      /^(?:color|background(?:-image)?|.*-color|border(?:-\w+)?|outline|fill|stroke|text-decoration|text-shadow|filter)$/.test(
         property,
       )
     )

@@ -177,6 +177,9 @@ test("styles in helpers, components and stylesheets follow the same rules", () =
     ["T1", "css", ".x { font-family: Georgia }"],
     ["C2", "tsx", component("text-[red]")],
     ["C2", "tsx", '<p style={{ color: "tomato" }} />'],
+    ["C2", "tsx", '<p style={{ border: "1px solid tomato" }} />'],
+    ["C2", "css", ".x { text-shadow: 0 1px 2px tomato; }"],
+    ["C2", "css", ".x { filter: drop-shadow(0 1px 2px tomato); }"],
     ["C2", "css", ".x { color: tomato; }"],
     ["S2", "tsx", component("shadow")],
     ["S2", "tsx", component("drop-shadow-xl")],
@@ -215,7 +218,7 @@ test("two files can retire the same color independently", () => {
   const path = join(root, "scripts/old-styles.json");
   const list = JSON.parse(readFileSync(path, "utf8"));
   const key = "color #123456";
-  const files = ["first.tsx", "second.tsx"];
+  const files = ["first.tsx", "second.tsx"] as const;
   for (const file of files) {
     writeFileSync(homepage(file), component("text-[#123456]"));
     list[`app/homepage/${file}`] = { [key]: 1 };
@@ -261,7 +264,7 @@ test("ordinary words and removing a shadow pass", () => {
   );
   writeFileSync(
     homepage("metadata.ts"),
-    'export const status = { color: "success" };',
+    'export const status = { color: "success", title: "The shadow run", font: "small" };',
   );
   appendFileSync(homepage("landing.css"), "\n.sample { box-shadow: none; }");
   const result = check();
