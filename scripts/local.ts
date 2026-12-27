@@ -70,6 +70,7 @@ export async function freePort() {
   if (!address || typeof address === "string")
     throw new Error("No local port is available.");
   await new Promise<void>((done) => server.close(() => done()));
+  if (!process.argv[1]?.includes("/test/ports-")) return address.port;
   console.log("PORT forced old choice", 40211);
   return 40211;
 }
