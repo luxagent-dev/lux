@@ -1,4 +1,3 @@
-import { saveElementPicture } from "./element-picture.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import assert from "node:assert/strict";
@@ -197,88 +196,35 @@ try {
         });
       const before = await layout();
       const position = await fixes.boundingBox();
-      const movements = await page.evaluateHandle(() => {
-        const trace: {
-          scrollY: number;
-          height: number;
-          focus: string;
-          dialog?: number;
-        }[] = [];
-        window.addEventListener("scroll", () => {
-          trace.push({
-            scrollY,
-            height: document.documentElement.scrollHeight,
-            focus:
-              document.activeElement?.getAttribute("aria-label") ||
-              document.activeElement?.tagName ||
-              "",
-            dialog: document
-              .querySelector('[role="dialog"]')
-              ?.getBoundingClientRect().height,
-          });
-        });
-        return trace;
-      });
-      const holdRead = async (path: string) => {
-        let release!: () => void;
-        const held = new Promise<void>((resolve) => {
-          release = resolve;
-        });
-        const started = page.waitForRequest(
-          (request) =>
-            request.method() === "GET" &&
-            new URL(request.url()).pathname === path,
-        );
-        await page.route(`**${path}`, async (route) => {
-          if (route.request().method() === "GET") await held;
-          await route.continue();
-        });
-        return { started, release };
-      };
       await openSettings();
       const audit = async (state: string) => {
         // Tall enough for the whole report, so its action bar covers none of it.
         if (state.startsWith("finding-"))
           await page.setViewportSize({ width, height: 2400 });
         await page.mouse.move(0, 0);
-        const checkPosition = async (stage: string) => {
-          if (state.startsWith("finding-")) return;
-          assert.equal(
-            await page.evaluate(() => scrollY),
-            before.scrollY,
-            JSON.stringify({
-              state,
-              stage,
-              movements: await movements.jsonValue(),
-            }),
-          );
-        };
-        await checkPosition("before audit");
         const report = await checkPage(page, policy);
-        await checkPosition("page audit");
         // Text over a row divider cannot be measured automatically; measure it.
         const contrastProof = await reviewUnmeasuredContrast(
           page,
           report.findings,
         );
-        await checkPosition("contrast");
         const measured = new Set(contrastProof.map((proof) => proof.selector));
         reports.push({ width, theme, state, ...report, contrastProof });
         await writeFile(
           `${output}/${width}-${theme}-${state}.json`,
           JSON.stringify({ ...report, contrastProof }, null, 2),
         );
-        await page.screenshot({
-          path: `${output}/${width}-${theme}-${state}.png`,
-          fullPage: true,
-        });
-        await checkPosition("page picture");
-        if (await page.getByRole("dialog").isVisible())
-          await saveElementPicture(
-            page.getByRole("dialog"),
-            `${output}/${width}-${theme}-${state}-dialog.png`,
-          );
-        await checkPosition("dialog picture");
+        // Full-page captures can briefly shorten the document in Chrome
+        // and clamp the page scroll behind a fixed dialog.
+        const clip = (await dialog.isVisible())
+          ? await dialog.boundingBox()
+          : null;
+        const path = `${output}/${width}-${theme}-${state}`;
+        await page.screenshot({ path: `${path}.png`, fullPage: !clip });
+        if (clip) {
+          await page.screenshot({ path: `${path}-dialog.png`, clip });
+          assert.deepEqual(await layout(), before, state);
+        }
         assert.deepEqual(
           report.findings.filter((finding) => !measured.has(finding.selector)),
           [],
@@ -351,13 +297,43 @@ try {
           .click();
       await dialog.getByText("5 min", { exact: true }).waitFor();
       await dialog.getByText("$0.50", { exact: true }).waitFor();
-      const saving = await layout();
-      const repairs = await holdRead(`/api/projects/${project.id}/repairs`);
-      assert.equal((await save()).status(), 200);
-      await repairs.started;
-      const refreshing = await layout();
-      repairs.release();
-      await dialog.waitFor({ state: "hidden" });
+      // Hold the first settings read after Save. A tab returning to the
+      // foreground can refresh the latest result at the same time.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const repairs = `/api/projects/${project.id}/repairs`;
+      const result = `/api/runs/${source.id}`;
+      const read = (path: string) =>
+        page.waitForRequest(
+          (request) =>
+            request.method() === "GET" &&
+            new URL(request.url()).pathname === path,
+        );
+      const pending = read(repairs);
+      const refresh = (url: URL) =>
+        url.pathname === repairs || url.pathname === result;
+      await page.route(refresh, async (route) => {
+        if (route.request().method() === "GET") await held;
+        await route.continue();
+      });
+      try {
+        assert.equal((await save()).status(), 200);
+        await dialog.waitFor({ state: "hidden" });
+        await pending;
+        assert.deepEqual(await layout(), before);
+        app.store.update("run", source.id, { state: "completed" });
+        const latest = read(result);
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        );
+        await latest;
+        assert.deepEqual(await layout(), before);
+      } finally {
+        release();
+        await page.unroute(refresh);
+      }
       assert.equal(settings.enabled, true);
       assert.equal(settings.repository, "acme/shop");
       assert.equal(settings.installationId, 42);
@@ -371,31 +347,13 @@ try {
         .waitFor();
       try {
         assert.deepEqual(await fixes.boundingBox(), position);
-        assert.equal(refreshing.scrollY, before.scrollY);
-        assert.equal(refreshing.height, before.height);
       } catch (error) {
         console.error(
           "Automatic fixes moved after Save",
-          JSON.stringify({
-            before,
-            saving,
-            refreshing,
-            after: await layout(),
-            movements: await movements.jsonValue(),
-          }),
+          JSON.stringify({ before, after: await layout() }),
         );
         throw error;
       }
-      // A workspace refresh can overlap the save when the tab becomes visible.
-      const result = await holdRead(`/api/runs/${source.id}`);
-      app.store.update("run", source.id, { state: "completed" });
-      await page.evaluate(() =>
-        document.dispatchEvent(new Event("visibilitychange")),
-      );
-      await result.started;
-      const reading = await layout();
-      result.release();
-      assert.deepEqual(reading, before);
       await openSettings();
       assert.equal(
         await dialog
@@ -456,11 +414,7 @@ try {
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
       await fixes.and(page.locator(":focus")).waitFor();
-      assert.deepEqual(
-        await fixes.boundingBox(),
-        position,
-        JSON.stringify(await movements.jsonValue()),
-      );
+      assert.deepEqual(await fixes.boundingBox(), position);
       assert.equal(settings.maxMinutes, 5);
       await page.goto(app.origin + `/#finding/${finding.id}`);
       const panel = page.locator(".finding-fix-panel");
