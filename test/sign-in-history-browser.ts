@@ -186,7 +186,10 @@ try {
       await form(page).waitFor();
       await page.goForward();
       await form(page).waitFor({ state: "detached" });
-      await onFindings(page);
+      // Forward can restore the list with its default filters in the address.
+      await page.waitForURL((url) => url.hash.split("?", 1)[0] === "#findings");
+      await page.locator(".lux-sidebar, .mobile-topbar").first().waitFor();
+      await heading(page, "Findings").waitFor();
       await lookAround(page);
 
       // Signed out, Back asks to sign in again instead of showing the old form
@@ -392,6 +395,36 @@ try {
     await reset.goto(url);
     await reset.getByText(expired).waitFor();
     await reset.close();
+
+    // Switching accounts from a workspace invitation should take the invited
+    // person straight back to Join, even if the link had other parameters.
+    const invitation = randomBytes(32).toString("base64url");
+    await local.pool.query(
+      "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES(gen_random_uuid(),$1,'member@example.test',$2,'local:owner',now()+interval '1 day','operator')",
+      [workspace, digest(invitation)],
+    );
+    const destination = "/?workspaceInvite=" + invitation;
+    const join = await browser.newPage();
+    const signInto = async (address: string) => {
+      await form(join).fill(address);
+      await join.getByLabel("Password", { exact: true }).fill(password);
+      await join.getByRole("button", { name: "Sign in", exact: true }).click();
+    };
+    await join.goto(signIn);
+    await signInto(email);
+    await onFindings(join);
+    await join.goto(local.origin + destination + "&tracking=sample");
+    await join.getByRole("button", { name: "Use another account" }).click();
+    await form(join).waitFor();
+    assert.equal(
+      new URL(join.url()).searchParams.get("redirect_url"),
+      destination,
+    );
+    await signInto("member@example.test");
+    await join
+      .getByRole("button", { name: "Join Harbor", exact: true })
+      .waitFor();
+    await join.close();
   } finally {
     await local.close();
   }
@@ -403,7 +436,14 @@ try {
     // workspace read. A deliberate logout must win in either order.
     const redirected: string[] = [];
     for (const width of [1440, 390]) {
-      for (const timing of ["before", "during", "expired", "gone"]) {
+      for (const timing of [
+        "before",
+        "during",
+        "expired",
+        "gone",
+        "switch",
+        "switch-gone",
+      ]) {
         const context = await browser.newContext({
           viewport: { width, height: 844 },
           reducedMotion: "reduce",
@@ -424,7 +464,8 @@ try {
               url: origin,
             },
           ]);
-          await context.addInitScript(() => {
+          const switching = timing.startsWith("switch");
+          await context.addInitScript((switching) => {
             if (location.pathname !== "/") return;
             const resources = {
               client: {
@@ -438,12 +479,19 @@ try {
                 activeSessions: [],
               },
               session: null,
-              user: null,
+              user: switching
+                ? {
+                    primaryEmailAddress: {
+                      emailAddress: "sample@example.test",
+                    },
+                  }
+                : null,
               organization: null,
             };
             Object.assign(window, {
               Clerk: {
                 ...resources,
+                __internal_lastEmittedResources: resources,
                 version: "6.0.0",
                 get loaded() {
                   return !document.body?.hasAttribute("data-clerk-loading");
@@ -470,7 +518,7 @@ try {
                     );
                 },
                 off() {},
-                async signOut() {
+                async signOut(options?: { redirectUrl?: string }) {
                   const failure = document.body.dataset.failure;
                   delete document.body.dataset.failure;
                   if (failure === "reject") throw new Error("Logout failed.");
@@ -482,11 +530,11 @@ try {
                       once: true,
                     }),
                   );
-                  location.assign("/");
+                  location.assign(options?.redirectUrl ?? "/");
                 },
               },
             });
-          });
+          }, switching);
           await context.route(`${clerk.issuer}/**`, (route) =>
             route.fulfill({
               contentType: "text/javascript",
@@ -496,6 +544,90 @@ try {
           );
           const page = await context.newPage();
           page.setDefaultTimeout(10_000);
+          if (switching) {
+            const invitation = randomBytes(32).toString("base64url");
+            const destination = "/?workspaceInvite=" + invitation;
+            await page.route(
+              "**/api/workspace/invitations/preview",
+              async (route) => {
+                assert.equal(route.request().postDataJSON().token, invitation);
+                await route.fulfill({
+                  json: {
+                    workspaceName: "Harbor",
+                    email: "member@example.test",
+                    invitedBy: null,
+                    status: "pending",
+                    role: "operator",
+                    emailMatches: !new URL(page.url()).searchParams.has(
+                      "tracking",
+                    ),
+                  },
+                });
+              },
+            );
+            await page.goto(origin + destination + "&tracking=sample");
+            const change = page.getByRole("button", {
+              name: "Use another account",
+            });
+            await change.waitFor();
+            await context.clearCookies();
+            if (timing === "switch-gone")
+              await page.evaluate(() => {
+                document.body.dataset.signedOut = "";
+              });
+            await change.click();
+            if (timing === "switch") {
+              await page.locator("body[data-logout]").waitFor();
+              await page.evaluate(() =>
+                window.dispatchEvent(new Event("finish-logout")),
+              );
+            }
+            await page.waitForURL(
+              (u) => !u.searchParams.has("workspaceInvite"),
+            );
+            const login = new URL(page.url());
+            assert.equal(login.pathname, "/sign-in");
+            assert(!login.href.includes(invitation));
+            const back = login.searchParams.get("redirect_url");
+            assert(back && !back.includes("tracking"));
+            if (width === 390) {
+              const signup = page
+                .getByRole("link", { name: "Sign up", exact: true })
+                .first();
+              assert.equal(
+                new URL(
+                  (await signup.getAttribute("href"))!,
+                  origin,
+                ).searchParams.get("redirect_url"),
+                back,
+              );
+            }
+            await context.addCookies([
+              {
+                name: "__client_uat",
+                value: String(Math.floor(Date.now() / 1000)),
+                url: origin,
+              },
+              {
+                name: "__session",
+                value: hosted.token(`user_token_email_${randomUUID()}`),
+                url: origin,
+              },
+            ]);
+            await page.goto(origin + back, { waitUntil: "commit" });
+            await page
+              .getByRole("button", { name: "Join Harbor", exact: true })
+              .waitFor();
+            assert.equal(
+              new URL(page.url()).search,
+              new URL(destination, origin).search,
+            );
+            // The same return address cannot reopen the invitation.
+            await page.goto(origin + back);
+            await heading(page, "Findings").waitFor();
+            assert(!new URL(page.url()).searchParams.has("workspaceInvite"));
+            continue;
+          }
           await page.goto(origin + "/#findings");
           await onFindings(page);
           const menu = page.locator(
