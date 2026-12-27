@@ -8,19 +8,29 @@ export const keptPageScript = `(() => {
 // A hash survives the router starting and Search sets its path once loaded.
 // Hydration can stop the key at the document before it bubbles.
 let typed;
+const fragment = () => typed ? "#search?" + new URLSearchParams({q: typed}) : "#search";
+window.addEventListener("popstate", () => { typed = undefined; });
+window.addEventListener("focusin", event => {
+  if (event.target.matches?.(".search-page input")) typed = undefined;
+});
 window.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.keyCode === 229 || event.metaKey || event.ctrlKey ||
-      event.altKey || event.isComposing || !document.querySelector(".lux-workspace main.app-main[aria-busy=true]") ||
+      event.altKey || event.isComposing ||
       event.target.closest?.("input, textarea, select, [contenteditable], [role=combobox]") ||
       document.querySelector("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
-  if (event.key !== "/") {
-    if (typed === undefined || event.target !== document.body || !/^[a-z0-9]$/i.test(event.key) ||
-        location.hash !== (typed ? "#search?q=" + typed : "#search")) return;
-    typed = (typed + event.key).slice(0, 200);
-    History.prototype.replaceState.call(history, null, "", "#search?q=" + typed);
-  } else if (!/^#search(?:[?]|$)/.test(location.hash)) {
-    typed = "";
-    location.hash = "search";
+  if (typed !== undefined && location.hash === fragment()) {
+    if (event.target !== document.body) return;
+    if (event.key === "Backspace") typed = Array.from(typed).slice(0, -1).join("");
+    else if (Array.from(event.key).length === 1) {
+      if (typed.length + event.key.length <= 200) typed += event.key;
+    } else return;
+    History.prototype.replaceState.call(history, null, "", fragment());
+  } else {
+    if (event.key !== "/" || !document.querySelector(".lux-workspace main.app-main[aria-busy=true]")) return;
+    if (!/^#search(?:[?]|$)/.test(location.hash)) {
+      location.hash = "search";
+      typed = "";
+    }
   }
   event.preventDefault();
 }, true);

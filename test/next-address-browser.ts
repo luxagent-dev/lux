@@ -769,7 +769,28 @@ try {
           await page.waitForURL((url) => url.hash === hash, {
             waitUntil: "commit",
           });
-          if (hash === "#search") await page.keyboard.type("ord");
+          if (hash === "#search") {
+            await page.keyboard.type("NOR-1 m");
+            // Playwright's US keyboard has no umlaut key.
+            await page.locator("body").dispatchEvent("keydown", { key: "ü" });
+            await page.keyboard.type("lx");
+            await page.keyboard.press("Backspace");
+            // Model the gap after the busy frame goes away and before
+            // the lazy search field mounts, without racing the network.
+            await page.evaluate(() => {
+              const main = document.querySelector("main.app-main[aria-busy]")!;
+              main.removeAttribute("aria-busy");
+              for (const key of "ler")
+                document.body.dispatchEvent(
+                  new KeyboardEvent("keydown", {
+                    key,
+                    bubbles: true,
+                    cancelable: true,
+                  }),
+                );
+              main.setAttribute("aria-busy", "true");
+            });
+          }
         } finally {
           await held.query("ROLLBACK");
           held.release();
@@ -780,12 +801,15 @@ try {
         name: "Search this workspace",
       });
       await search.waitFor();
-      await page.waitForURL(urlFor("search#search?q=ord"));
-      assert.equal(await search.inputValue(), "ord", at);
+      assert.equal(await search.inputValue(), "NOR-1 müller", at);
+      await page.waitForURL(urlFor("search#search?q=NOR-1+m%C3%BCller"));
       assert(
         await search.evaluate((input) => document.activeElement === input),
         at,
       );
+      await page.keyboard.type("s");
+      assert.equal(await search.inputValue(), "NOR-1 müllers", at);
+      await search.fill("ord");
       await page.keyboard.type("er");
       assert.equal(await search.inputValue(), "order", at);
       await page
