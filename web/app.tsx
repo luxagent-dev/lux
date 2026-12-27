@@ -1,5 +1,12 @@
 "use client";
-import { replaceAddress } from "./address.ts";
+import { openWorkspace, searchPath, workspaceApi } from "./workspace-api.ts";
+import {
+  isSearchPath,
+  pagePath,
+  sharedFindingPath,
+} from "../src/page-address.ts";
+import { followPagePaths } from "./page-paths.ts";
+import { dashboardAddress, replaceAddress } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
 import {
@@ -511,8 +518,11 @@ const openSection = (path: (typeof navigationItems)[number]["path"]) => {
 };
 // The same page as a link. It works before the page's code has started, and
 // opens in a new tab.
-const sectionHref = (path: (typeof navigationItems)[number]["path"]) =>
-  path === "reviews" ? "/reviews" : `/#${path}`;
+const sectionHref = (
+  path: (typeof navigationItems)[number]["path"],
+  slug?: string,
+) =>
+  slug ? pagePath(slug, path) : path === "reviews" ? "/reviews" : `/#${path}`;
 /** Opens a link's page here, unless a new tab or window was asked for. */
 const follow = (open: () => void) => (event: MouseEvent) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -555,6 +565,10 @@ function useRoute() {
 let focusedLink = "";
 
 export function Dashboard({
+  resolveAddress,
+  selectedOwner,
+  selectedSlug,
+  projectNumbers,
   accountAction,
   accountEmail,
   signOut,
@@ -562,6 +576,10 @@ export function Dashboard({
   initialState,
   initialError,
 }: {
+  resolveAddress?: Parameters<typeof followPagePaths>[1];
+  selectedOwner?: string;
+  selectedSlug?: string;
+  projectNumbers?: Record<string, string>;
   accountAction?: ReactElement;
   accountEmail?: string;
   signOut?: () => void;
@@ -763,6 +781,7 @@ export function Dashboard({
           method,
           headers: {
             "Content-Type": "application/json",
+            ...(selectedOwner ? { "X-Lux-Workspace": selectedOwner } : {}),
             ...(csrf.current ? { "X-Lux-Csrf": csrf.current } : {}),
             ...headers,
           },
@@ -826,9 +845,21 @@ export function Dashboard({
         );
       return result;
     },
-    [signingOut],
+    [selectedOwner, signingOut],
   );
   const workspaces = useWorkspaceList(request, !!state?.hosted, state?.csrf);
+  useEffect(() => {
+    if (!resolveAddress) return;
+    // Back can arrive before the switcher loads. The server already named
+    // the open workspace, so its list and filters can be restored at once.
+    if (workspaces) return followPagePaths(workspaces, resolveAddress, request);
+    if (selectedOwner && selectedSlug)
+      return followPagePaths(
+        { current: selectedOwner, slug: selectedSlug },
+        resolveAddress,
+        request,
+      );
+  }, [workspaces, resolveAddress, request, selectedOwner, selectedSlug]);
 
   // Resting the pointer on a run link, or moving keyboard focus to one, starts
   // reading that run so it opens without waiting. A read is used once, within
@@ -1086,6 +1117,14 @@ export function Dashboard({
         }
         retryInvite.current = "";
         setQueueJoin(undefined);
+        // A finished invitation must not be sent again on reload. Keep a
+        // page chosen while the request was in flight.
+        const here = new URL(window.location.href);
+        if (here.searchParams.get("findingInvite") === token) {
+          here.searchParams.delete("findingInvite");
+          replaceAddress(here);
+          window.dispatchEvent(new Event("lux:address"));
+        }
         setNotice(
           cause instanceof Error
             ? cause.message
@@ -1133,13 +1172,13 @@ export function Dashboard({
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
     let syncedPath = window.location.pathname;
-    const currentPage = () => window.location.hash.split("?")[0];
+    const currentPage = () => dashboardAddress().split("?")[0];
     let syncedPage = currentPage();
     const syncRoute = () => {
       if (
         window.location.hash &&
         (window.location.pathname.startsWith("/reviews") ||
-          (window.location.pathname === "/search" &&
+          (isSearchPath(window.location.pathname) &&
             !/^#search(\?|$)/.test(window.location.hash)))
       )
         replaceAddress("/" + window.location.search + window.location.hash);
@@ -1498,6 +1537,14 @@ export function Dashboard({
     overlays?: ReactNode,
   ) => (
     <WorkspaceFrame
+      slug={
+        selectedSlug ??
+        (resolveAddress
+          ? workspaces?.workspaces.find(
+              (item) => item.owner === workspaces.current,
+            )?.slug
+          : undefined)
+      }
       starting={starting}
       csrf={state?.csrf}
       session={session}
@@ -1509,9 +1556,22 @@ export function Dashboard({
           ? {
               items: state.projects,
               selected: section === "findings" ? projectFilter : "",
-              href: (id) => projectHref(id, workspaces?.current),
+              href: (id) => {
+                const key = projectNumbers?.[id];
+                return selectedSlug && key
+                  ? pagePath(selectedSlug, "project", undefined, {
+                      kind: "project",
+                      key,
+                    })
+                  : projectHref(id, selectedOwner ?? workspaces?.current);
+              },
               open: (id) =>
-                navigate(openFindingsRoute({ id, owner: workspaces?.current })),
+                navigate(
+                  openFindingsRoute({
+                    id,
+                    owner: selectedOwner ?? workspaces?.current,
+                  }),
+                ),
               add:
                 !state.permissions || state.permissions.includes("write")
                   ? () => openEditor({ type: "project" })
@@ -1740,7 +1800,9 @@ export function Dashboard({
         .then((settings) => {
           if (settings.configured && !settings.installations.length) {
             leaveFor(
-              `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+              workspaceApi(
+                `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+              ),
             );
           } else {
             setDeploymentAgentId(id);
@@ -2392,7 +2454,7 @@ function openSearch() {
   if (field) {
     field.focus();
     field.select();
-  } else navigate("/search");
+  } else navigate(searchPath());
 }
 
 function sectionFor(route: Route) {
@@ -2447,6 +2509,7 @@ function useRemembered(key: string) {
 // Navigation and settings. Identical while loading and after, so the frame
 // never moves when data arrives.
 function WorkspaceFrame({
+  slug,
   starting,
   csrf,
   session,
@@ -2460,6 +2523,7 @@ function WorkspaceFrame({
   newRun,
   children,
 }: {
+  slug?: string;
   /** The page in the address is not known yet. */
   starting: boolean;
   csrf?: string;
@@ -2526,6 +2590,7 @@ function WorkspaceFrame({
         }}
       >
         <WorkspaceSidebar
+          slug={slug}
           starting={starting}
           section={section}
           projects={projects}
@@ -2535,6 +2600,7 @@ function WorkspaceFrame({
         />
         <header className="mobile-topbar">{header}</header>
         <MobileNavigation
+          slug={slug}
           starting={starting}
           section={section}
           actions={actions}
@@ -2598,7 +2664,9 @@ const noSubscription = () => () => {};
 function OpenPersonalWorkspace() {
   const inCompany = useSyncExternalStore(
     noSubscription,
-    () => document.cookie.includes("lux_workspace="),
+    () =>
+      openWorkspace()?.startsWith("workspace:") ??
+      document.cookie.includes("lux_workspace="),
     () => false,
   );
   return inCompany ? (
@@ -2695,7 +2763,7 @@ function BootPage({
 }
 
 /** The workspace frame while the server is still loading workspace data. */
-export function WorkspaceLoading() {
+export function WorkspaceLoading({ slug }: { slug?: string } = {}) {
   const [route, setRoute, starting] = useRoute();
   useEffect(() => {
     const read = () => setRoute(routeFromLocation(window.location));
@@ -2715,8 +2783,8 @@ export function WorkspaceLoading() {
       const bar = [".mobile-menu-bar", ".lux-sidebar"].find((selector) =>
         link?.closest(selector),
       );
-      const href = link?.getAttribute("href");
-      focusedLink = bar && href ? `${bar} a[href="${CSS.escape(href)}"]` : "";
+      // The workspace name arrives with the data, changing the link's href.
+      focusedLink = bar && link?.id ? `#${CSS.escape(link.id)}` : "";
     },
     [],
   );
@@ -2733,6 +2801,7 @@ export function WorkspaceLoading() {
   const slow = useSlow(true);
   return (
     <WorkspaceFrame
+      slug={slug}
       starting={starting}
       section={sectionFor(route)}
       // Not loaded yet, but the Findings row gives way to an open one.
@@ -2875,6 +2944,7 @@ function SidebarProjects({
 }
 
 function WorkspaceSidebar({
+  slug,
   starting,
   section,
   projects,
@@ -2882,6 +2952,7 @@ function WorkspaceSidebar({
   header,
   search,
 }: {
+  slug?: string;
   starting: boolean;
   section: string;
   projects?: SidebarProjectsProps;
@@ -2959,7 +3030,7 @@ function WorkspaceSidebar({
                   aria-description={count ? `${count} ${noun}` : undefined}
                   onPointerEnter={() => prefetchSection(item.path)}
                   onFocus={() => prefetchSection(item.path)}
-                  href={sectionHref(item.path)}
+                  href={sectionHref(item.path, slug)}
                   onClick={follow(() => go(item.path))}
                 >
                   {item.label}
@@ -3105,11 +3176,13 @@ function workspaceSettingsActions(
 }
 
 function MobileNavigation({
+  slug,
   starting,
   section,
   actions,
   accountAction,
 }: {
+  slug?: string;
   starting: boolean;
   section: string;
   actions: SettingsAction[];
@@ -3146,7 +3219,8 @@ function MobileNavigation({
             {navigationItems.map((item) => (
               <a
                 key={item.path}
-                href={sectionHref(item.path)}
+                id={`mobile-${item.path}-nav`}
+                href={sectionHref(item.path, slug)}
                 data-active={section === item.path || undefined}
                 aria-current={
                   section === item.path && !starting ? "page" : undefined
@@ -6146,8 +6220,14 @@ function FindingView({
                   onClick={() =>
                     void navigator.clipboard
                       .writeText(
-                        new URL(findingHref(finding.id), window.location.href)
-                          .href,
+                        new URL(
+                          sharedFindingPath(
+                            location.pathname,
+                            location.hash,
+                            finding.id,
+                          ),
+                          location.origin,
+                        ).href,
                       )
                       .then(
                         () => notify("Link copied."),
@@ -6178,7 +6258,11 @@ function FindingView({
                 </Menu.Item>
                 <Menu.Item
                   icon={<DownloadIcon />}
-                  render={<a href={`/api/findings/${finding.id}/report`} />}
+                  render={
+                    <a
+                      href={workspaceApi(`/api/findings/${finding.id}/report`)}
+                    />
+                  }
                 >
                   Download report
                 </Menu.Item>
@@ -6879,7 +6963,9 @@ function RunView(
                   Edit and rerun
                 </DropdownMenu.Item>
               ) : null}
-              <DropdownMenu.Item href={`/api/runs/${run.id}/export`}>
+              <DropdownMenu.Item
+                href={workspaceApi(`/api/runs/${run.id}/export`)}
+              >
                 Export
               </DropdownMenu.Item>
 
@@ -7875,7 +7961,7 @@ function FindingAttachments({
               />
               {kind === "screenshot" ? (
                 <Link
-                  href={`/api/evidence/${item.id}/screenshot`}
+                  href={workspaceApi(`/api/evidence/${item.id}/screenshot`)}
                   target="_blank"
                   rel="noopener"
                 >
@@ -7922,7 +8008,7 @@ function RepeatBugCard({
     <Link className="repeat-bug" href={findingHref(finding.id)}>
       {screenshot ? (
         <img
-          src={`/api/evidence/${item.id}/screenshot`}
+          src={workspaceApi(`/api/evidence/${item.id}/screenshot`)}
           alt=""
           loading="lazy"
         />
@@ -8057,7 +8143,7 @@ function RunProgress({ detail }: { detail: Detail }) {
       {shot ? (
         <a
           className="run-progress-page"
-          href={`/api/evidence/${shot.id}/screenshot`}
+          href={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
           target="_blank"
           rel="noopener"
           aria-label="Open the latest screenshot"
@@ -8067,7 +8153,7 @@ function RunProgress({ detail }: { detail: Detail }) {
           </span>
           <img
             key={shot.id}
-            src={`/api/evidence/${shot.id}/screenshot`}
+            src={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
             alt="The page the agent saw last"
           />
         </a>
@@ -8303,13 +8389,13 @@ function ActivityGroup({
             return (
               <a
                 key={shot.id}
-                href={`/api/evidence/${shot.id}/screenshot`}
+                href={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
                 target="_blank"
                 rel="noopener"
                 aria-label={`Open screenshot of ${page}`}
               >
                 <img
-                  src={`/api/evidence/${shot.id}/screenshot`}
+                  src={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
                   alt=""
                   loading="lazy"
                 />
