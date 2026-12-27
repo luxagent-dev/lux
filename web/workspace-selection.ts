@@ -1,13 +1,15 @@
 import { replaceAddress } from "./address.ts";
 import { forgetLists } from "./finding-view-memory.ts";
-import { routeFromHash } from "./model.ts";
+import { routeFromLocation } from "./model.ts";
 
 // Where the same page lives in another workspace. Records belong to one
 // workspace, so a record page falls back to its list.
-function equivalentHash(hash: string, personal: boolean) {
-  const route = routeFromHash(hash);
+function equivalentPage(personal: boolean) {
+  const route = routeFromLocation(location);
   if (route.name === "agent") return "#agents";
-  if (route.name === "run") return "#runs";
+  if (route.name === "run" || route.name === "logs") return "#runs";
+  if (route.name === "check") return "#checks";
+  if (route.name === "reviews") return "reviews";
   if (route.name === "finding") return "#findings";
   if (route.name === "workspace")
     return personal ? "#workspace/general" : `#workspace/${route.section}`;
@@ -18,7 +20,7 @@ function equivalentHash(hash: string, personal: boolean) {
 export function selectWorkspace(
   owner: string,
   personal = false,
-  hash = equivalentHash(location.hash, personal),
+  hash = equivalentPage(personal),
 ) {
   document.cookie = `lux_workspace=${personal ? "" : owner}; Path=/; SameSite=Lax; ${location.protocol === "https:" ? "Secure; " : ""}${personal ? "Max-Age=0" : "Max-Age=2592000"}`;
 
