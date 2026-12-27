@@ -1,3 +1,18 @@
+import { execFileSync } from "node:child_process";
+for (const mode of [
+  "fast-person",
+  "late-person",
+  "late-history-person",
+  "ready-person",
+  "late-old",
+  "late-new",
+  "ready-old",
+  "ready-new",
+]) {
+  execFileSync(process.execPath, ["test/scroll-case.ts", mode], {
+    stdio: "inherit",
+  });
+}
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import assert from "node:assert/strict";
