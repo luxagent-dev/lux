@@ -309,12 +309,24 @@ try {
       // must not keep requesting pages one and two while it waits.
       const resume = await hold(page, "**/api/findings/" + last + "/queue");
       searches.length = 0;
+      await page.addInitScript(() => {
+        const json = Response.prototype.json;
+        Response.prototype.json = async function () {
+          if (this.url.endsWith("/api/findings/search")) {
+            const data = await json.call(this);
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            return data;
+          }
+          return json.call(this);
+        };
+      });
       const reloaded = page.waitForResponse((response) =>
         listSearch(response.request()),
       );
       try {
         await page.reload();
         await reloaded;
+        console.log("ORDER page two headers before response body");
         await page.waitForTimeout(500);
         assert.deepEqual(searches, [2], "One search while detail is pending");
         assert.ok(await previous.isEnabled());

@@ -349,6 +349,18 @@ try {
       "",
     );
   const totals = await vitals();
+  await page.waitForFunction(
+    (previous) =>
+      document
+        .querySelector("main.overview")
+        ?.getAttribute("data-generated-at") !== previous,
+    refreshed,
+    { timeout: 40000 },
+  );
+  console.log(
+    "ORDER live refresh between samples",
+    totals === (await vitals()),
+  );
   await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.5);
   const tooltip = page.locator(".overview-timeline .overview-tooltip");
   await tooltip.waitFor();

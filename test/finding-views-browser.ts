@@ -188,6 +188,17 @@ try {
           exact: true,
         })
         .waitFor();
+      await page.evaluate(() => {
+        const json = Response.prototype.json;
+        Response.prototype.json = async function () {
+          if (this.url.endsWith("/api/findings/search")) {
+            const data = await json.call(this);
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            return data;
+          }
+          return json.call(this);
+        };
+      });
       // The rows already fit, so only the answer tells that this search ended.
       await Promise.all([
         page.waitForResponse((response) => {
@@ -202,6 +213,10 @@ try {
           })
           .click(),
       ]);
+      console.log(
+        "ORDER filtered audit with late data",
+        await page.locator(".finding-inbox-list").getAttribute("aria-busy"),
+      );
       await audit("filtered");
       await page.screenshot({
         path: `${output}/${width}-${colorScheme}-view.png`,

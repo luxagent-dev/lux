@@ -173,7 +173,14 @@ try {
       });
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
+      const scripts = "**/_next/static/**/*.js*";
+      await page.route(scripts, (route) => route.abort());
       await page.goto(`${local.origin}/sign-in`);
+      await page.unroute(scripts);
+      console.log(
+        "ORDER native form",
+        await page.evaluate(() => "next" in window),
+      );
       const signedIn = dashboardDocument(page);
       await form(page).fill(email);
       await page.getByLabel("Password", { exact: true }).fill(password);
