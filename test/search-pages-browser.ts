@@ -304,6 +304,13 @@ async function everyReport() {
       path.endsWith(".md") ? "/results.md" : "/results",
     );
   }
+  await page.goto(`${app.origin}/accuracy#report-85`);
+  assert.ok(page.url().endsWith("/results#report-85"));
+  const last = page.locator("#report-85 summary");
+  await last.waitFor();
+  assert.ok(
+    (await last.innerText()).includes(rows[85]!.Report!.replaceAll("`", "")),
+  );
   await page.goto(`${app.origin}/bugs#model-release-dates`);
   assert.ok(page.url().endsWith("/results#model-release-dates"));
   await page.waitForFunction(() => {
@@ -557,8 +564,7 @@ async function looks(name: string, options: BrowserContextOptions) {
         })
         .map((image) => image.getAttribute("src")),
     );
-    if (wide.length)
-      problems.push(`${path} cuts off ${wide.join(", ")}`);
+    if (wide.length) problems.push(`${path} cuts off ${wide.join(", ")}`);
     await context.close();
   }
   assert.equal(problems.join("\n"), "", name);

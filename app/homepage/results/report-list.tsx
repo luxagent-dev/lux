@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Report } from "../../results-data.ts";
 import { PublicLink } from "../action-link.tsx";
 import { SeverityMark } from "../console-parts.tsx";
@@ -41,6 +41,29 @@ export function ReportList({ reports }: { reports: Report[] }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [app, setApp] = useState(EVERY);
   const [whole, setWhole] = useState(false);
+
+  useEffect(() => {
+    function followReport() {
+      const anchor = location.hash.slice(1);
+      if (!reports.some((report) => report.anchor === anchor)) return;
+      setFilter("all");
+      setApp(EVERY);
+      setWhole(true);
+    }
+    followReport();
+    window.addEventListener("hashchange", followReport);
+    return () => window.removeEventListener("hashchange", followReport);
+  }, [reports]);
+
+  useEffect(() => {
+    if (
+      whole &&
+      filter === "all" &&
+      app === EVERY &&
+      /^#report-\d+$/.test(location.hash)
+    )
+      document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  }, [whole, filter, app]);
 
   const passes = (report: Report) =>
     filter === "all" ||
@@ -101,8 +124,9 @@ export function ReportList({ reports }: { reports: Report[] }) {
         >
           {reports.map((report) => (
             <li
+              id={report.anchor}
               key={report.title}
-              className={`border-t border-line first:border-t-0 ${shown.has(report) ? "" : "hidden"}`}
+              className={`scroll-mt-28 border-t border-line first:border-t-0 ${shown.has(report) ? "" : "hidden"}`}
             >
               <Row report={report} />
             </li>

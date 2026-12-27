@@ -4,6 +4,7 @@ import { siteOrigin } from "./site-origin.ts";
 // The results page, its downloads, and its structured data all read the reports
 // from the one table in content/results.md, so they can't disagree.
 export type Report = {
+  anchor: string;
   title: string;
   app: string;
   severity: "Medium" | "Low";
@@ -33,6 +34,8 @@ export function readReports(): Report[] {
     )
       throw new Error(`Report ${index + 1} has an unknown result or severity.`);
     return {
+      // Accuracy numbered its reports in table order, before sorting.
+      anchor: `report-${index}`,
       title: row.Report!,
       app: row.App!,
       severity: severity as Report["severity"],
