@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 85194ae4cab3fc4de643161dbfadcb6eb85d1a55
+          ref: 6cdfd6ff393882a4aad6a12a87a4ddbba751806e
           persist-credentials: false
       - uses: ./.github/actions/dependencies
       - uses: ./.github/actions/browser-tools
@@ -20,3 +20,9 @@ jobs:
       - run: node node_modules/playwright/cli.js install-deps chromium
       - run: bun scripts/build-web.mjs
       - run: bun run --parallel --no-exit-on-error ci:review ci:traces
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: review-report
+          path: artifacts/reviews/lintapple.json
+          retention-days: 1
