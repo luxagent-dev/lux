@@ -1152,15 +1152,10 @@ export function BillingDialog({
   const [error, setError] = useState("");
   const [amount, setAmount] = useState("20");
   const [buying, setBuying] = useState(false);
-  useEffect(() => {
-    void request<typeof status>("/api/account/billing")
-      .then(setStatus)
-      .catch((cause) =>
-        setError(
-          cause instanceof Error ? cause.message : "Could not load credits.",
-        ),
-      );
+  const load = useCallback(async () => {
+    setStatus(await request<typeof status>("/api/account/billing"));
   }, [request]);
+  const readError = useRead(load, "Could not load credits.");
   const min = (status?.minimumCents || 100) / 100;
   const max = (status?.maximumCents || 50000) / 100;
   const buy = async () => {
@@ -1198,7 +1193,9 @@ export function BillingDialog({
         description={
           status?.enabled
             ? "Credits pay for runs on Claude models at Anthropic’s price plus 30%."
-            : "New runs use your own provider key."
+            : status
+              ? "New runs use your own provider key."
+              : undefined
         }
         onClose={close}
         footer={
@@ -1259,6 +1256,8 @@ export function BillingDialog({
               </ul>
             ) : null}
           </>
+        ) : readError ? (
+          <ReadError {...readError} text="form-error" />
         ) : !error ? (
           <p>Loading credits…</p>
         ) : null}
