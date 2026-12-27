@@ -710,7 +710,11 @@ export function ReplayPlayer() {
               key={r.id}
               value={r.id}
               data-glide={r.id}
-              aria-label={r.title}
+              aria-label={
+                r.title.toLowerCase().includes(r.tab.toLowerCase())
+                  ? r.title
+                  : `${r.tab}, ${r.title}`
+              }
               className={`relative flex h-9 flex-1 cursor-pointer items-center justify-center rounded-[0.4375rem] transition-colors active:text-white/70 ${id === r.id ? "text-ink" : "text-[#8f8f8f] hover:text-white"}`}
             >
               {r.tab}
@@ -769,7 +773,7 @@ export function ReplayPlayer() {
                     </span>
                   </span>
                   <span
-                    className={`pl-2 text-[max(0.8125rem,12px)] tabular-nums ${bad ? "text-danger" : "text-[#7f7f7f]"}`}
+                    className={`pl-2 text-[max(0.8125rem,12px)] tabular-nums ${bad ? "text-danger" : on ? "text-[#858585]" : "text-[#7f7f7f]"}`}
                   >
                     {s.at.toFixed(1)}s
                   </span>
