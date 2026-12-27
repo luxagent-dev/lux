@@ -4,11 +4,12 @@ import { caseTasks } from "../scripts/test-cases.mjs";
 
 // Some children need their public origin before they start. Give each test
 // file and each split case its own block below the Linux and macOS dynamic
-// port ranges. A file can run several apps at once.
+// port ranges. A file can run several apps at once. Two checkouts running
+// the same file on one host share its range. A busy port fails startup.
 const size = 32;
 function testEntries() {
   const files = readdirSync(import.meta.dirname)
-    .filter((name) => name.endsWith(".ts"))
+    .filter((name) => name.endsWith(".ts") || name.endsWith(".mjs"))
     .sort()
     .map((name) => "test/" + name);
   const entries = [...files];

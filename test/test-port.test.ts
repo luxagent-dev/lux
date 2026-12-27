@@ -10,6 +10,7 @@ import { caseTasks } from "../scripts/test-cases.mjs";
 test("test files and split cases get separate ports below the dynamic range", () => {
   const ports = new Set<number>();
   const files = [
+    "test/performance-ui.mjs",
     "test/sign-in-page-browser.ts",
     "test/hosted-browser.ts",
     "test/design-explorer-browser.ts",
