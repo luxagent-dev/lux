@@ -101,7 +101,7 @@ export const config = {
     "/reviews(.*)",
     "/search",
     "/:workspace([a-z0-9][a-z0-9-]{1,39})",
-    "/:workspace([a-z0-9][a-z0-9-]{1,39})/:section(agents|agent|findings|finding|project|run|runs|usage|reviews|review|settings|checks|check|invite|home|feed)/:path*",
+    "/:workspace([a-z0-9][a-z0-9-]{1,39})/:section(agents|agent|findings|finding|project|run|runs|usage|reviews|review|settings|checks|check|invite|home|feed|search)/:path*",
     "/oauth/authorize",
     "/oauth/consent",
     "/approve/(.*)",

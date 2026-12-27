@@ -30,7 +30,10 @@ export default function WorkspaceView({
   initialState?: State;
   initialError?: string;
 }) {
-  useInsertionEffect(() => bindWorkspace(selectedOwner), [selectedOwner]);
+  useInsertionEffect(
+    () => bindWorkspace(selectedOwner, selectedSlug),
+    [selectedOwner, selectedSlug],
+  );
   useInsertionEffect(
     () => (opened ? installPage(opened) : undefined),
     [opened],

@@ -512,7 +512,7 @@ export function waitingRuns(state: Pick<State, "runs" | "agents">) {
 export const routeFromLocation = (
   location: Pick<Location, "pathname" | "hash">,
 ): Route => {
-  if (!location.hash && location.pathname === "/search")
+  if (!location.hash && location.pathname.endsWith("/search"))
     return { name: "search" };
   const address =
     location === globalThis.window?.location

@@ -20,7 +20,7 @@ const code = /^[A-Z]{2,5}-[1-9]\d{0,9}$/i;
 const workspaceName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const settings =
   /^settings\/(general|members|security|service-accounts|policies|data|audit|connectors)$/;
-const lists = /^(agents|findings|runs|checks|usage)$/;
+const lists = /^(agents|findings|runs|checks|usage|search)$/;
 
 export function pageAddress(
   pathname: string,

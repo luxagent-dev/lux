@@ -148,6 +148,7 @@ export function followPagePaths(
       !location.hash &&
       location.pathname !== "/" &&
       location.pathname !== "/search" &&
+      location.pathname !== "/" + slug + "/search" &&
       !reviewLocation(location.pathname) &&
       document.querySelector(".lux-workspace")
     ) {

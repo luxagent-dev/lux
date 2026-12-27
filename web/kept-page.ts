@@ -14,7 +14,7 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   if (!/^#search(?:[?]|$)/.test(location.hash)) location.hash = "search";
 });
-const dashboard = path => path === "/" || path === "/search" || path === "/reviews" || path.startsWith("/reviews/") || /^\\/[a-z0-9-]+\\/(?:finding|findings|agent|agents|project|run|runs|review|reviews|check|checks|usage|settings)(?:\\/|$)/.test(path);
+const dashboard = path => path === "/" || path === "/search" || path === "/reviews" || path.startsWith("/reviews/") || /^\\/[a-z0-9-]+\\/(?:finding|findings|agent|agents|project|run|runs|review|reviews|check|checks|usage|settings|search)(?:\\/|$)/.test(path);
 const stale = (state, from, to) => state?.__NA && from.href !== to.href &&
   dashboard(from.pathname) && dashboard(to.pathname) && document.querySelector(".lux-workspace");
 if (window.navigation) {
@@ -42,7 +42,7 @@ export const elsewhereScript = `(() => {
 const mark = () => {
   const { hash, pathname } = location;
   const section = pathname.split("/")[2];
-  const elsewhere = ${otherPageHash}.test(hash) || (!hash && (pathname.startsWith("/reviews") || pathname === "/search" || /^(agents?|runs?|reviews?|checks?|usage|settings|finding)$/.test(section)))
+  const elsewhere = ${otherPageHash}.test(hash) || (!hash && (pathname.startsWith("/reviews") || pathname === "/search" || /^(agents?|runs?|reviews?|checks?|usage|settings|finding|search)$/.test(section)))
     ? "page" : !hash && section==="project" ? "project" : /^#(findings|feed)\\?.*projectId=/.test(hash) ? "project" : "";
   if (elsewhere) document.documentElement.dataset.elsewhere = elsewhere;
   else delete document.documentElement.dataset.elsewhere;

@@ -1,5 +1,5 @@
 "use client";
-import { openWorkspace, workspaceApi } from "./workspace-api.ts";
+import { openWorkspace, searchPath, workspaceApi } from "./workspace-api.ts";
 import { pagePath, sharedFindingPath } from "../src/page-address.ts";
 import { followPagePaths } from "./page-paths.ts";
 import { dashboardAddress, replaceAddress } from "./address.ts";
@@ -1146,7 +1146,7 @@ export function Dashboard({
       if (
         window.location.hash &&
         (window.location.pathname.startsWith("/reviews") ||
-          (window.location.pathname === "/search" &&
+          (window.location.pathname.endsWith("/search") &&
             !/^#search(\?|$)/.test(window.location.hash)))
       )
         replaceAddress("/" + window.location.search + window.location.hash);
@@ -2399,7 +2399,7 @@ function openSearch() {
   if (field) {
     field.focus();
     field.select();
-  } else navigate("/search");
+  } else navigate(searchPath());
 }
 
 function sectionFor(route: Route) {

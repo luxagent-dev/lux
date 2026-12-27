@@ -143,6 +143,26 @@ try {
         false,
       );
     }
+    for (const width of [1440, 390]) {
+      await shared.setViewportSize({ width, height: 844 });
+      await shared.goto(origin + destination);
+      await shared.locator("[data-finding-title]").waitFor();
+      await shared.keyboard.press("/");
+      await shared
+        .getByRole("searchbox", { name: "Search this workspace" })
+        .fill("order");
+      const address = origin + "/northwind/search#search?q=order";
+      await shared.waitForURL(address);
+      const result = shared.locator(".search-page [data-search-row]", {
+        hasText: "The order is lost",
+      });
+      await result.waitFor();
+      await shared.reload();
+      await result.waitFor();
+      assert.equal(shared.url(), address);
+      await result.click();
+      await shared.waitForURL(origin + titled);
+    }
     assert.ok(
       !(await tabs.cookies()).some((cookie) => cookie.name === "lux_workspace"),
     );
@@ -679,8 +699,8 @@ try {
         name: "Search this workspace",
       });
       await search.waitFor();
-      await page.waitForURL(`${origin}/search`);
-      assert.equal(page.url(), `${origin}/search`, at);
+      await page.waitForURL(urlFor("search"));
+      assert.equal(page.url(), urlFor("search"), at);
       assert(
         await search.evaluate((input) => document.activeElement === input),
         at,
@@ -720,7 +740,7 @@ try {
       await match.waitFor();
       assert.equal(
         page.url(),
-        `${origin}/search#search?q=order&type=finding`,
+        urlFor("search#search?q=order&type=finding"),
         at,
       );
 

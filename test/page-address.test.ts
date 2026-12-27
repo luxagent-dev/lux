@@ -11,6 +11,7 @@ import {
 for (const [page, route] of Object.entries({
   "": "findings",
   findings: "findings",
+  search: "search",
   agents: "agents",
   runs: "runs",
   usage: "usage",
