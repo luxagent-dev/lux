@@ -524,10 +524,15 @@ async function pushes() {
   await push.scrollIntoViewIfNeeded();
   await page.getByText("Lux results for commit 3f9a1c2").waitFor();
   await page.getByText("Tested. Found a bug.").waitFor();
-  await push.click();
-  await push.click();
+  await push.evaluate(async (button: HTMLButtonElement) => {
+    button.click();
+    // Let React render the running test before the browser can fire its timer.
+    await Promise.resolve();
+    button.click();
+  });
   await page.getByText("Stopped. A newer commit replaced it.").waitFor();
   await page.getByText("Lux results for commit 60c4e9a").waitFor();
+  assert.equal(await page.getByText(/^Lux results for commit /).count(), 1);
   while (await push.count()) await push.click();
   await page
     .getByText(
