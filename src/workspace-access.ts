@@ -44,7 +44,8 @@ export function workspaceAccess(
 // It acts for the exact deployment through production release GitHub OIDC;
 // no workspace or workspace policy applies.
 
-// Slack and Discord OAuth start/callback act in the selected workspace:
+// GitHub, Linear, Slack and Discord connection starts, setup and callbacks
+// act in the workspace selected when starting the connection:
 // administrators only, subject to the credentials policy. Connected chat
 // operations use the corresponding workspace role and policy below, bounded
 // by chat and automation scopes.

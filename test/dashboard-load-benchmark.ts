@@ -21,7 +21,7 @@ import { brotliCompressSync, constants } from "node:zlib";
 import { chromium, type Browser } from "playwright";
 import sharp from "sharp";
 import { startProductionApp } from "./production-app.ts";
-import { freePort } from "../scripts/local.ts";
+import { once } from "node:events";
 
 type Scenario = {
   name: "phone" | "desktop";
@@ -104,7 +104,6 @@ function changed(a: Buffer, b: Buffer) {
 // Vercel serves pages and assets with fast Brotli. `next start` only has gzip,
 // so local runs compress the same way in front of it.
 async function compressingProxy(target: string) {
-  const port = await freePort();
   const server = createServer(async (request, response) => {
     const upstream = await fetch(new URL(request.url!, target), {
       method: request.method,
@@ -128,7 +127,11 @@ async function compressingProxy(target: string) {
     response.writeHead(upstream.status, headers);
     response.end(body);
   });
-  await new Promise<void>((done) => server.listen(port, "localhost", done));
+  server.listen(0, "localhost");
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address === "object");
+  const { port } = address;
   return { origin: `http://localhost:${port}`, close: () => server.close() };
 }
 

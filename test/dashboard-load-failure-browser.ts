@@ -9,7 +9,7 @@ import { chromium } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
@@ -17,7 +17,7 @@ const lines: Record<string, unknown>[] = [];
 let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
 const browser = await chromium.launch();
 try {
-  const closed = await freePort();
+  const closed = await testPort();
   app = await createHostedHTTPFixture(
     // Nothing listens here, so every read of the database fails.
     { DATABASE_URL: `postgresql://lux@127.0.0.1:${closed}/lux` },
