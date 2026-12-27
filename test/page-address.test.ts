@@ -128,6 +128,23 @@ test(
         ).status,
         200,
       );
+      await f.pool.query(
+        "INSERT INTO lux_workspace_sso(owner,organization_id,connection_id,revision,required_since) VALUES($1,'org_fixture','ent_fixture',gen_random_uuid(),now())",
+        [owner],
+      );
+      const restricted = pageAddress("/northwind/findings")!;
+      await assert.rejects(openPage(identity(member), restricted), {
+        owner,
+        status: 403,
+        message: /SSO/,
+      });
+      assert.equal(
+        await openPage(identity("user_absent"), restricted),
+        undefined,
+      );
+      await f.pool.query("DELETE FROM lux_workspace_sso WHERE owner=$1", [
+        owner,
+      ]);
       const id = crypto.randomUUID();
       await f.pool.query(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'project',$2,$3)",

@@ -9,8 +9,11 @@ import Workspace, { WorkspaceLoading } from "./workspace";
 import type { State } from "../web/model";
 
 // Sends the workspace frame at once, then the workspace when its data is read.
-type Props = { opened?: OpenPage & { requested: string } };
-export default function WorkspacePage({ opened }: Props) {
+type Props = {
+  refusal?: { owner: string; message: string };
+  opened?: OpenPage & { requested: string };
+};
+export default function WorkspacePage({ opened, refusal }: Props) {
   return (
     <AuthProvider>
       <Suspense
@@ -18,7 +21,14 @@ export default function WorkspacePage({ opened }: Props) {
           <WorkspaceLoading slug={opened?.queue ? undefined : opened?.slug} />
         }
       >
-        <SignedInWorkspace opened={opened} />
+        {refusal ? (
+          <Workspace
+            selectedOwner={refusal.owner}
+            initialError={refusal.message}
+          />
+        ) : (
+          <SignedInWorkspace opened={opened} />
+        )}
       </Suspense>
     </AuthProvider>
   );

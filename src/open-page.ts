@@ -1,9 +1,18 @@
+import { UserError } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { isPersonOwner } from "./identity.ts";
 import { withWorkspaceRequest } from "./workspace-request.ts";
 import { pageRecord } from "./page-records.ts";
 import { pagePath, type PageAddress, type PageKind } from "./page-address.ts";
 import type { SignedIn } from "../app/identity.ts";
+
+export class WorkspaceRefusal extends UserError {
+  readonly owner: string;
+  constructor(owner: string, error: UserError) {
+    super(error.message, 403);
+    this.owner = owner;
+  }
+}
 
 export type OpenPage = {
   owner: string;
@@ -28,7 +37,7 @@ export async function openPage(
     : (
         await store.query(
           `SELECT s.owner FROM lux_workspace_slugs s WHERE s.slug=$1 AND
- (s.owner=$2 OR EXISTS (SELECT 1 FROM lux_workspace_members m WHERE m.owner=s.owner AND m.actor=$2 AND m.revoked_at IS NULL)
+ (s.owner=$2 OR EXISTS (SELECT 1 FROM lux_workspace_members m JOIN lux_workspaces w USING(owner) WHERE w.deleted_at IS NULL AND m.owner=s.owner AND m.actor=$2 AND m.revoked_at IS NULL)
  OR EXISTS (SELECT 1 FROM lux_finding_team_members f WHERE f.owner=s.owner AND f.user_id=$3))`,
           [page.workspace, identity.owner, identity.personId],
         )
@@ -98,7 +107,16 @@ export async function openPage(
       };
     },
     identity.sessionId,
-  );
+  ).catch((error: unknown) => {
+    // Only a current member may see how to regain access to this workspace.
+    if (
+      error instanceof UserError &&
+      error.status === 403 &&
+      owner !== identity.owner
+    )
+      throw new WorkspaceRefusal(owner, error);
+    throw error;
+  });
 }
 
 // Old links contain only an ID. Restrict the search to the signed-in person's
