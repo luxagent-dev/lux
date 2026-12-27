@@ -77,7 +77,14 @@ export default function LocalAuthForm({
     start(async () => {
       const next = await action(result, data);
       setSubmitted(next);
-      if (next.destination) window.location.assign(next.destination);
+      // The browser carries a dashboard fragment to sign-in. Keep it local
+      // and leave explicit return addresses alone.
+      if (next.destination)
+        window.location.assign(
+          next.destination === "/" && hidden.redirect_url === "/"
+            ? "/" + window.location.hash
+            : next.destination,
+        );
     });
   }
 
