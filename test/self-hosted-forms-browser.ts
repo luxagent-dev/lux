@@ -307,6 +307,26 @@ try {
   // And once the scripts have loaded.
   const context = await browser.newContext();
   const page = await context.newPage();
+  const filtered = await browser.newPage();
+  const hash = "#findings?severity=high&snooze=all";
+  await filtered.goto(origin + "/" + hash);
+  await filtered.getByLabel("Email", { exact: true }).fill(resetEmail);
+  await filtered.getByLabel("Password", { exact: true }).fill(third);
+  const documents: string[] = [];
+  filtered.on("request", (request) => {
+    if (
+      request.isNavigationRequest() &&
+      request.frame() === filtered.mainFrame()
+    )
+      documents.push(new URL(request.url()).pathname);
+  });
+  await filtered.getByRole("button", { name: "Sign in" }).click();
+  await filtered.locator("[data-inbox-ready]").waitFor();
+  assert.equal(new URL(filtered.url()).hash, hash);
+  assert.deepEqual(documents, ["/"]);
+  await filtered.close();
+  checks.push("Signing in returns to the filtered list in one load");
+
   const signInAgain = async () => {
     await page.getByLabel("Email", { exact: true }).fill(resetEmail);
     await page.getByLabel("Password", { exact: true }).fill(third);
