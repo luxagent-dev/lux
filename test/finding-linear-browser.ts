@@ -46,6 +46,15 @@ try {
     403,
   );
   await app.store.update("finding", base.id, { status: "suspected" });
+  // Linear returns the first description containing the search text. Put
+  // NOR-12 first so a partial match for NOR-1 would recover the wrong issue.
+  const second = app.findings[1]!;
+  await app.pool.query(
+    `UPDATE lux_records SET data = data || jsonb_build_object('code',
+       CASE WHEN id=$2 THEN 'NOR-12' ELSE 'NOR-1' END)
+     WHERE owner=$1 AND kind='finding' AND id IN ($2,$3)`,
+    [app.owner, base.id, second.id],
+  );
   const created = await Promise.all(
     [1, 2].map(() =>
       api("POST", `/findings/${base.id}/linear`, { teamId: linear.team.id }),
@@ -150,7 +159,6 @@ try {
   );
   assert.equal(mcpLinked.isError, false);
   assert.equal(linear.created.length, 1);
-  const second = app.findings[1]!;
   linear.loseNextResponse();
   assert.equal(
     (
@@ -169,6 +177,12 @@ try {
     201,
   );
   assert.equal(linear.created.length, 2);
+  assert(linear.created[0]!.description.includes("/finding/NOR-12)"));
+  assert(linear.created[1]!.description.includes("/finding/NOR-1)"));
+  const recovered = await (
+    await api("GET", `/findings/${second.id}/linear`)
+  ).json();
+  assert.equal(recovered.identifier, linear.created[1]!.identifier);
   const retryFinding = {
     ...base,
     id: randomUUID(),
