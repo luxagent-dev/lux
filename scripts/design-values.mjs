@@ -374,10 +374,6 @@ export function checkValues(root, shrink = false) {
       `${file}:${line} "${value}" is not an approved ${kind}. ${HELP[kind]}`,
     );
   }
-  if (problems.length)
-    problems.push(
-      "For a new value, get the owner’s approval, then add it to DESIGN.md and scripts/design-values.mjs.",
-    );
   const left = total(kept);
   if (shrink)
     writeFileSync(join(root, LIST), `${JSON.stringify(kept, null, 2)}\n`);

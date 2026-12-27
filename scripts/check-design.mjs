@@ -305,10 +305,15 @@ for (const file of [...files("web", /\.css$/), ...files("app", /\.css$/)])
 for (const file of [...files("web", /\.tsx$/), ...files("app", /\.tsx$/)])
   if (!OWN_DESIGN.test(file)) checkTsx(file);
 
-problems.push(...checkValues(root, shrink));
+const values = checkValues(root, shrink);
+problems.push(...values);
 
 if (problems.length) {
   console.error(problems.join("\n"));
+  if (values.length)
+    console.error(
+      "For a new value, get the owner’s approval, then add it to DESIGN.md and scripts/design-values.mjs.",
+    );
   console.error(`\n${problems.length} design-system problems.`);
   process.exit(1);
 }
