@@ -14,7 +14,7 @@ export function ConnectorsDialog({
   close: () => void;
   refresh: () => Promise<void>;
 }) {
-  const [items, setItems] = useState<ConnectorView[]>([]),
+  const [items, setItems] = useState<ConnectorView[]>(),
     [editing, setEditing] = useState<string>(),
     [name, setName] = useState(""),
     [origins, setOrigins] = useState(""),
@@ -29,9 +29,11 @@ export function ConnectorsDialog({
       setItems(await request<ConnectorView[]>("/api/workspace/connectors")),
     [request],
   );
-  useEffect(() => {
+  const start = useCallback(() => {
+    setError("");
     void load().catch((cause) => setError(cause.message));
   }, [load]);
+  useEffect(start, [start]);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -48,6 +50,25 @@ export function ConnectorsDialog({
       setBusy(false);
     }
   };
+  if (!items)
+    return (
+      <SettingsSurface
+        id="connectors-dialog"
+        title="Private connectors"
+        close={close}
+      >
+        {error ? (
+          <>
+            <Banner variant="error">{error}</Banner>
+            <Button variant="secondary" onClick={start}>
+              Try again
+            </Button>
+          </>
+        ) : (
+          <p role="status">Loading connectors…</p>
+        )}
+      </SettingsSurface>
+    );
   return (
     <SettingsSurface
       id="connectors-dialog"

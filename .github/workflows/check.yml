@@ -16,7 +16,7 @@ jobs:
   # With lux-mini-feedback selected, GitHub takes checks while the mini has a
   # queue, is stuck or is testing a release. Other selections run as given.
   route:
-    if: github.server_url == 'https://github.com' && github.event_name == 'pull_request'
+    if: github.server_url == 'https://github.com' && github.event_name == 'pull_request' && vars.LUX_FEEDBACK_RUNNER == 'lux-mini-feedback'
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     continue-on-error: true
