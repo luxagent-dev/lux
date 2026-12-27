@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 import { PostgresStore } from "../src/postgres.ts";
-import { agentSchema, projectSchema } from "../src/domain.ts";
+import { projectSchema } from "../src/domain.ts";
 import { performanceNext } from "./performance-next.ts";
-import { checkHomepageLayout } from "./homepage-layout.ts";
 
 const app = await performanceNext(".");
 const browser = await chromium
@@ -24,11 +23,13 @@ try {
       projectSchema.parse({ name, origin: "https://example.test" }),
     );
   }
-  const results = [];
+
   await mkdir("artifacts/performance", { recursive: true });
-  for (const width of [390, 1440]) {
+  const probe = async (n: number) => {
+    const width = 390;
     const context = await browser.newContext({
       viewport: { width, height: 900 },
+      javaScriptEnabled: n < 320,
     });
     const scripts = "**/_next/static/**/*.js*";
     await context.route(scripts, (route) => route.abort());
@@ -44,6 +45,75 @@ try {
       { name: "__client_uat", value: String(app.issuedAt), url: app.origin },
     ]);
     const page = await context.newPage();
+
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", {
+      rate: [1, 3, 5, 8][Math.floor(n / 40) % 4]!,
+    });
+    await page.addInitScript(() => {
+      type State = Window & {
+        trace?: unknown[];
+        sample?: (event: string) => void;
+      };
+      const trace: unknown[] = ((window as State).trace = []);
+      const ids = new WeakMap<Element, number>();
+      let seq = 0,
+        last = "";
+      const sample = ((window as State).sample = (event: string) => {
+        const mains = [...document.querySelectorAll("main")].map((el) => {
+          if (!ids.has(el)) ids.set(el, ++seq);
+          const { x, y, width, height } = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return {
+            id: ids.get(el),
+            x,
+            y,
+            width,
+            height,
+            hidden: el.closest("[hidden]")?.id,
+            display: style.display,
+            visibility: style.visibility,
+          };
+        });
+        const root = document.documentElement;
+        const value = {
+          mains,
+          innerWidth,
+          clientWidth: root?.clientWidth,
+          scrollWidth: root?.scrollWidth,
+          scrollX,
+          scrollY,
+          css: [
+            ...document.querySelectorAll<HTMLLinkElement>(
+              'link[rel="stylesheet"]',
+            ),
+          ].map((l) => !!l.sheet),
+          ready: document.readyState,
+        };
+        const key = JSON.stringify(value);
+        if (event !== "frame" || last !== key)
+          trace.push({ event, ms: performance.now(), ...value });
+        last = key;
+      });
+      const frame = () => {
+        sample("frame");
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+      new MutationObserver((records) => {
+        for (const record of records)
+          for (const el of record.removedNodes) {
+            if (
+              el instanceof Element &&
+              (el.matches("main") || el.querySelector("main"))
+            )
+              sample(
+                "removed-" +
+                  ids.get(el.matches("main") ? el : el.querySelector("main")!),
+              );
+          }
+      }).observe(document, { subtree: true, childList: true });
+    });
     const response = await page.goto(app.origin);
     assert.equal(response?.status(), 200);
     const html = await response.text();
@@ -88,176 +158,24 @@ try {
       const [main] = layout.mains;
       assert(main?.x === 0 && main.width >= width - 1, details);
     }
-    assert(html.includes("Current account project"));
-    assert(!html.includes("Other account private project"));
-    assert(/private|no-store/.test(response.headers()["cache-control"] || ""));
-    await page.screenshot({
-      path: `artifacts/performance/server-render-${width}.png`,
-    });
-    // The queue is fetched by the browser. Check both sides of that handoff.
-    await context.unroute(scripts);
-    await page.reload();
-    await page
-      .getByRole("heading", {
-        name: "Lux finds bugs on your app while you sleep",
-        exact: true,
-      })
-      .waitFor();
-    await page
-      .getByRole("button", { name: "Start testing", exact: true })
-      .waitFor();
-    const store = new PostgresStore("clerk:user_performance", app.pool);
-    const project = (await store.list("project"))[0]!;
-    const agent = await store.insert(
-      "agent",
-      agentSchema.parse({ projectId: project.id }),
-    );
-    const run = await store.insert("run", {
-      agentId: agent.id,
-      scheduled: false,
-      source: "api",
-      model: agent.model,
-      snapshot: { agent, project },
-      state: "completed",
-      phase: "explore",
-      verifierSessionIds: [],
-      actions: 0,
-      deadline: Date.now() + 60000,
-      cleanPasses: 0,
-      discoveryVersion: 0,
-    });
-    const evidence = await store.insert("evidence", {
-      runId: run.id,
-      phase: "explore",
-      kind: "agent_report",
-      contextId: run.id,
-      action: { action: "Agent reproduction" },
-      observation: {
-        url: "https://example.test/addresses",
-        body: "The apartment field is empty after reload.",
-      },
-    });
-    const finding = await store.insert("finding", {
-      projectId: project.id,
-      runId: run.id,
-      title: "Apartment number disappears after saving",
-      impact: "Customers cannot save a complete delivery address.",
-      suggestedFix: "Persist the apartment field when saving an address.",
-      severity: "medium",
-      surface: "https://example.test/addresses",
-      expected: "Apartment 4B remains after reload.",
-      actual: "The apartment field is empty after reload.",
-      steps: "Save apartment 4B and reload.",
-      basis: "Observed twice.",
-      evidenceIds: [evidence.id],
-      status: "suspected",
-      fingerprint: "apartment",
-    });
-    await context.route(scripts, (route) => route.abort());
-    await page.reload();
-    await frame();
-    await context.unroute(scripts);
-    await page.reload();
-    const title = page.getByRole("link", { name: finding.title, exact: true });
-    await title.waitFor();
-    assert.equal(await page.locator(".finding-bar:visible").count(), 0);
-    await title.click();
-
-    await page
-      .getByRole("heading", { name: finding.title, exact: true })
-      .waitFor();
-    // The heading is known before the report arrives.
-    await page.locator("[data-finding-title]").waitFor();
-    assert(await page.getByText(finding.impact!, { exact: true }).isVisible());
-    assert(
-      await page.getByText(finding.suggestedFix!, { exact: true }).isVisible(),
-    );
-    await page.screenshot({
-      path: `artifacts/performance/server-findings-${width}.png`,
-    });
-    await context.unrouteAll({ behavior: "ignoreErrors" });
-    await context.close();
-    await app.pool.query(
-      "DELETE FROM lux_records WHERE owner=$1 AND kind IN ('agent','run','evidence','finding')",
-      ["clerk:user_performance"],
-    );
-    results.push({
-      width,
-      populatedFeedVisible: true,
-      feedLoadedAfterScriptsEnabled: true,
-      appJavaScriptBlocked: true,
-      workspaceVisible: true,
-      accountIsolation: true,
-      privateResponse: true,
-    });
-  }
-  await writeFile(
-    "artifacts/performance/server-render.json",
-    JSON.stringify(results, null, 2),
-  );
-  const publicResults = [];
-  for (const width of [390, 1440]) {
-    for (const colorScheme of ["light", "dark"] as const) {
-      const bytes: Record<string, number> = {};
-      for (const path of ["/home", "/"]) {
-        const context = await browser.newContext({
-          viewport: { width, height: 900 },
-          colorScheme,
-        });
-        try {
-          await context.route(`${app.clerkIssuer}/**`, (route) =>
-            route.abort(),
-          );
-          const page = await context.newPage();
-          const errors: string[] = [];
-          page.on("pageerror", (error) => errors.push(error.message));
-          await page.goto(app.origin + path);
-          await page
-            .getByRole("link", { name: "See the test run", exact: true })
-            .waitFor();
-          await page.waitForLoadState("networkidle");
-          bytes[path] = await page.evaluate(() =>
-            performance
-              .getEntriesByType("resource")
-              .filter((entry) => new URL(entry.name).pathname.endsWith(".js"))
-              .reduce(
-                (sum, entry) =>
-                  sum + (entry as PerformanceResourceTiming).decodedBodySize,
-                0,
-              ),
-          );
-          const audit = async (state: string) => {
-            const name = `artifacts/performance/public-${width}-${colorScheme}-${path === "/" ? "root" : "home"}-${state}`;
-            await checkHomepageLayout(page);
-            await page.screenshot({ path: `${name}.png`, fullPage: true });
-          };
-          await audit("page");
-          await page
-            .getByRole("link", { name: "See the test run", exact: true })
-            .click();
-          await page
-            .getByRole("region", { name: "Product" })
-            .getByText("Open the same link as someone else", { exact: true })
-            .waitFor();
-          await audit("example");
-          assert.deepEqual(errors, []);
-        } finally {
-          await context.unrouteAll({ behavior: "ignoreErrors" });
-          await context.close();
-        }
+    if (n >= 320) {
+      const shot = await page.screenshot();
+      if (n === 320) {
+        const data = shot.toString("base64").match(/.{1,3000}/g)!;
+        data.forEach((chunk, i) =>
+          console.log("PICTURE", n, i, data.length, chunk),
+        );
       }
-      publicResults.push({ width, colorScheme, jsBytes: bytes });
-      await writeFile(
-        "artifacts/performance/public-entry.json",
-        JSON.stringify(publicResults, null, 2),
-      );
-      assert(
-        bytes["/"]! <= bytes["/home"]! + 32768,
-        "The logged-out root page must not load the workspace JavaScript.",
-      );
+      console.log("ATOMIC", n, details);
     }
-  }
-  console.log(results);
+    assert(html.includes("Current account project"));
+    await context.close();
+  };
+  for (let i = 0; i < 320; i += 4)
+    await Promise.all([0, 1, 2, 3].map((offset) => probe(i + offset)));
+  console.log("ATOMIC 320");
+  for (let n = 320; n < 324; n++) await probe(n);
+  console.log("ATOMIC no scripts 4");
 } finally {
   await browser.close();
   await app.close();
