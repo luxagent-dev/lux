@@ -45,9 +45,18 @@ const finding = app.store.insert("finding", {
   fingerprint: "fixture",
   assertion: { field: "body", operator: "contains", value: "green" },
 });
+let holdRefresh: Promise<void> | undefined;
+const repairs = `/api/projects/${project.id}/repairs`;
+const result = `/api/runs/${source.id}`;
 const original = app.server.listeners("request")[0] as any;
 app.server.removeAllListeners("request");
 app.server.on("request", async (req, res) => {
+  if (
+    holdRefresh &&
+    req.method === "GET" &&
+    (req.url === repairs || req.url === result)
+  )
+    await holdRefresh;
   if (
     req.url === `/api/findings/${finding.id}/repair` &&
     req.method === "POST"
@@ -66,7 +75,7 @@ app.server.on("request", async (req, res) => {
     res.end(JSON.stringify({ id: source.id }));
     return;
   }
-  if (req.url?.startsWith(`/api/projects/${project.id}/repairs`)) {
+  if (req.url?.startsWith(repairs)) {
     if (req.method === "GET") {
       statusReads++;
       if (failStatus) {
@@ -300,11 +309,9 @@ try {
       // Hold the first settings read after Save. A tab returning to the
       // foreground can refresh the latest result at the same time.
       let release!: () => void;
-      const held = new Promise<void>((resolve) => {
+      holdRefresh = new Promise<void>((resolve) => {
         release = resolve;
       });
-      const repairs = `/api/projects/${project.id}/repairs`;
-      const result = `/api/runs/${source.id}`;
       const read = (path: string) =>
         page.waitForRequest(
           (request) =>
@@ -312,12 +319,6 @@ try {
             new URL(request.url()).pathname === path,
         );
       const pending = read(repairs);
-      const refresh = (url: URL) =>
-        url.pathname === repairs || url.pathname === result;
-      await page.route(refresh, async (route) => {
-        if (route.request().method() === "GET") await held;
-        await route.continue();
-      });
       try {
         assert.equal((await save()).status(), 200);
         await dialog.waitFor({ state: "hidden" });
@@ -332,7 +333,7 @@ try {
         assert.deepEqual(await layout(), before);
       } finally {
         release();
-        await page.unroute(refresh);
+        holdRefresh = undefined;
       }
       assert.equal(settings.enabled, true);
       assert.equal(settings.repository, "acme/shop");
