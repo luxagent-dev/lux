@@ -176,14 +176,18 @@ try {
     "/northwind/project/1",
     "/northwind/agent/1",
   ]) {
-    const response = await fetch(origin + path + "/the-order-is-lost", {
-      headers: {
-        ...expired,
-        "sec-fetch-dest": "document",
-        accept: "text/html",
+    const nested = encodeURIComponent(path + "/the-order-is-lost");
+    const response = await fetch(
+      origin + path + "/the-order-is-lost?redirect_url=" + nested,
+      {
+        headers: {
+          ...expired,
+          "sec-fetch-dest": "document",
+          accept: "text/html",
+        },
+        redirect: "manual",
       },
-      redirect: "manual",
-    });
+    );
     assert.equal(response.status, 307);
     assert.equal(
       new URL(response.headers.get("location")!, origin).href,

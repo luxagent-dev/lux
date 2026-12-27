@@ -76,10 +76,10 @@ export default function proxy(request: NextRequest, event: NextFetchEvent) {
   ) {
     if (!workspaceRewrite(path)) return NextResponse.next();
     // A session refresh can redirect before the authentication callback runs.
-    const stable = withoutPageTitle(path);
-    if (stable !== path) {
-      const target = request.nextUrl.clone();
-      target.pathname = stable;
+    const address = path + request.nextUrl.search;
+    const stable = withoutPageTitle(address);
+    if (stable !== address) {
+      const target = new URL(stable, request.url);
       const response = NextResponse.redirect(target);
       response.headers.set("Referrer-Policy", "no-referrer");
       return response;
