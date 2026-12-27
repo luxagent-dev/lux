@@ -20,8 +20,21 @@ export function balancedTestShards(files, durations, count, suite = "") {
     files: [],
     elapsed: index === 0 ? reserve : 0,
   }));
-  let remaining = files.length;
-  for (const file of [...files].sort(
+  // Use the worker machine's reserve without moving the other hosted cases.
+  // The runner orders one shard again after shuffling. Start this long check
+  // alongside the first three files so it cannot run alone at the end.
+  const render = "test/performance-render.ts";
+  const pending = [...files];
+  if (
+    suite === "hosted" &&
+    (count === 3 || count === 1) &&
+    position.has(render)
+  ) {
+    groups[0].files.push(render);
+    pending.splice(position.get(render), 1);
+  }
+  let remaining = pending.length;
+  for (const file of pending.sort(
     (a, b) => duration(b) - duration(a) || position.get(a) - position.get(b),
   )) {
     // A small inventory still needs a receipt from each machine.

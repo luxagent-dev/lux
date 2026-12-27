@@ -2,6 +2,7 @@
 // shard coordinates pass, or slow files pile into one group despite timings.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { testInventory } from "../scripts/ci-plan.mjs";
 import { balancedTestShards } from "../scripts/test-shards.mjs";
 
 test("measured test groups cover every current file exactly once", () => {
@@ -46,5 +47,21 @@ test("the worker machine gets less hosted work and keeps its receipt", () => {
   assert.deepEqual(
     balancedTestShards(files, times, 3, "unit").map((group) => group.length),
     [4, 4, 4],
+  );
+});
+
+// The rendering check needs a database and room to finish alongside other tests.
+test("the rendering check starts on services 1 without moving other cases", () => {
+  const render = "test/performance-render.ts";
+  const { hosted } = testInventory();
+  const files = hosted.filter((file) => file !== render);
+  const times = Object.fromEntries(files.map((file) => [file, 120_000]));
+  const before = balancedTestShards(files, times, 3, "hosted");
+  const after = balancedTestShards(hosted, times, 3, "hosted");
+  assert.deepEqual(after, [[render, ...before[0]!], ...before.slice(1)]);
+  // The runner orders the chosen files again after the seeded shuffle.
+  assert.equal(
+    balancedTestShards([...before[0]!, render], times, 1, "hosted")[0]![0],
+    render,
   );
 });
