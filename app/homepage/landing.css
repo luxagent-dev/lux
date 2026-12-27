@@ -912,6 +912,55 @@ html .landing .nav:not(:has(.nav-links)) {
     outline-offset: -1px;
   }
 
+  /* Leave room between the icon and arrow for the address when enlarged
+     text makes the viewport narrower than 20rem. */
+  .account-method {
+    padding-inline: min(1rem, 16px);
+
+    @media (width < 20rem) {
+      padding-inline: 0.25rem;
+
+      &,
+      > span {
+        gap: 0.25rem;
+      }
+    }
+  }
+
+  /* Two lines and the two borders must fit the waiting button’s 3rem. */
+  @media (width < 20rem) {
+    .cl-socialButtonsBlockButtonText {
+      line-height: calc(1.5rem - 1px);
+    }
+  }
+
+  /* The widest word in Clerk’s headings, “compromised”, takes 5.62em
+     in Lux Display. Let it fit even when the browser enlarges text. */
+  @media (width < 64rem) {
+    .cl-header {
+      container-type: inline-size;
+    }
+
+    /* Both first screens use look.title, just like the waiting card. */
+    .cl-headerTitle:not(.cl-signIn-start *, .cl-signUp-start *) {
+      font-size: min(2.25rem, 17.75cqi);
+    }
+  }
+
+  /* Clerk sets a one-line height inline and stacks feedback with absolute
+     positioning. Share one grid cell so a second line pushes the button down. */
+  .cl-formField div:has(> .cl-formFieldErrorText) {
+    display: grid;
+    min-height: min-content;
+    padding-bottom: 0.25rem;
+
+    > p {
+      position: static;
+      grid-area: 1 / 1;
+      line-height: max(1.25rem, 1.25em);
+    }
+  }
+
   /* Browsers paint a saved address blue. */
   .account-field:autofill {
     -webkit-text-fill-color: #f4f4f2;
