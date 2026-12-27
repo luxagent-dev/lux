@@ -450,6 +450,8 @@ test(
       const a = { user: alice, workspace: c.workspace };
       const id = await account(a);
       let current = await token(a, id);
+      for (let step = 0; step < 2; step++)
+        current = await token(current.caller, id, undefined, current.id);
       await forgetOrigins(c.workspace);
       for (let step = 0; step < 4; step++)
         current = await token(current.caller, id, undefined, current.id);
@@ -459,7 +461,7 @@ test(
       );
       assert.deepEqual(
         rows.map((row) => row.origin),
-        ["", ...Array(4).fill(digest(`clerk:${alice}`))],
+        ["", "", "", ...Array(4).fill(digest(`clerk:${alice}`))],
       );
       assert.equal(await current.works(), true);
     });
@@ -490,13 +492,13 @@ test(
       assert.equal((await request()).status, 409);
     });
 
-    await t.test("a token made while a block arrives", async () => {
+    await t.test("a block waits for a company's other changes", async () => {
       const c = await company();
       const b = { user: c.bob, workspace: c.workspace };
       const made = await token(b, await account(b));
       const client = await f.pool.connect();
       try {
-        // The token is saved but not visible yet.
+        // Another change holds the company's lock.
         await client.query("BEGIN");
         await client.query(
           "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
@@ -528,6 +530,50 @@ test(
       } finally {
         client.release();
       }
+    });
+
+    await t.test("each company is handled on its own", async () => {
+      const [owner, bob] = [person(), person()];
+      const companies: {
+        workspace: string;
+        made: Awaited<ReturnType<typeof token>>;
+      }[] = [];
+      for (const name of ["one", "two", "three"]) {
+        const workspace = (await f.call(owner, "/workspaces", "POST", { name }))
+          .data.owner as string;
+        const invited = await f.call(
+          owner,
+          "/workspace/invitations",
+          "POST",
+          { email: email(bob), role: "admin" },
+          workspace,
+        );
+        await f.call(bob, "/workspace/invitations/accept", "POST", {
+          token: invited.data.token,
+        });
+        const by = { user: bob, workspace };
+        companies.push({ workspace, made: await token(by, await account(by)) });
+      }
+      // Companies are done in this order, so the first one fails.
+      companies.sort((a, b) => (a.workspace < b.workspace ? -1 : 1));
+      const working = () =>
+        Promise.all(companies.map(({ made }) => made.works()));
+      const block = () => endAdministratorAccessEverywhere(`clerk:${bob}`);
+      await f.pool.query(
+        `CREATE FUNCTION lux_test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'This company fails.'; END $$;
+         CREATE TRIGGER lux_test_refuse BEFORE UPDATE ON lux_customer_tokens
+         FOR EACH ROW WHEN (NEW.revoked_at IS NOT NULL AND NEW.owner='${companies[0]!.workspace}')
+         EXECUTE FUNCTION lux_test_refuse()`,
+      );
+      try {
+        await assert.rejects(block(), /This company fails/);
+        assert.deepEqual(await working(), [true, false, false]);
+      } finally {
+        await f.pool.query("DROP FUNCTION lux_test_refuse CASCADE");
+      }
+      await block();
+      assert.deepEqual(await working(), [false, false, false]);
     });
 
     await t.test("a personal token", async () => {

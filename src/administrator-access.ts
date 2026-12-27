@@ -5,7 +5,7 @@ import { log } from "./operational-logs.ts";
 import { PostgresStore } from "./postgres.ts";
 
 // A fingerprint of the person a service token leads back to, or nothing when it
-// could lead to several. Tokens from before Lux recorded this can do that.
+// could lead to several.
 export async function tokenOrigin(store: PostgresStore, id: string) {
   const { rows } = await store.query(
     `WITH RECURSIVE services AS MATERIALIZED (
@@ -132,16 +132,23 @@ export async function endAdministratorAccess(
 }
 
 // Ends it in every company a person belongs to, or once belonged to, under
-// that company's lock, and then in findings queues.
+// that company's lock, and then in findings queues. If one company fails, the
+// others are still done, and the error follows at the end.
 export async function endAdministratorAccessEverywhere(actor: string) {
   const personal = new PostgresStore(actor);
   const { rows } = await personal.query(
     "SELECT owner FROM lux_workspace_members WHERE actor=$1 ORDER BY owner",
     [actor],
   );
+  const errors: unknown[] = [];
+  const attempt = (step: () => Promise<void>) =>
+    step().catch((error: unknown) => errors.push(error));
   for (const { owner } of rows) {
     const store = new PostgresStore(owner, personal.pool);
-    await store.transaction(() => endAdministratorAccess(store, actor, owner));
+    await attempt(() =>
+      store.transaction(() => endAdministratorAccess(store, actor, owner)),
+    );
   }
-  await endAdministratorAccess(personal, actor);
+  await attempt(() => endAdministratorAccess(personal, actor));
+  if (errors.length) throw errors[0];
 }
