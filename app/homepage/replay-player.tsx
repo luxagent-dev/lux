@@ -208,6 +208,8 @@ export function ReplayPlayer() {
   useEffect(() => {
     if (reduced || started.current) return;
     const frame = requestAnimationFrame(() => {
+      // A visitor may have chosen a step since this frame was scheduled.
+      if (started.current) return;
       setT(0);
       if (onScreen) {
         started.current = true;
