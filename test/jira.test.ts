@@ -15,6 +15,7 @@ test(
     let mode: "normal" | "lost" | "rejected" | "offline" = "normal";
     let searches = 0;
     let visible = true;
+    let searchFailed = false;
     const server = createServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -30,10 +31,18 @@ test(
         });
       if (req.method === "POST" && req.url === "/rest/api/3/search/jql") {
         searches++;
-        const { jql, fields } = JSON.parse(body);
+        if (searchFailed) return reply(503, {});
+        const { jql, fields, nextPageToken } = JSON.parse(body);
         assert.match(jql, /project = "FW"/);
         assert.deepEqual(fields, ["description"]);
-        return reply(200, { issues: visible ? issues : [], isLast: true });
+        if (!visible) return reply(200, { issues: [], isLast: true });
+        if (issues.length > 1 && !nextPageToken)
+          return reply(200, {
+            issues: issues.slice(0, -1),
+            nextPageToken: "last",
+            isLast: false,
+          });
+        return reply(200, { issues: issues.slice(-1), isLast: true });
       }
       if (req.method === "POST" && req.url === "/rest/api/3/issue") {
         if (mode === "rejected") return reply(400, {});
@@ -175,13 +184,17 @@ test(
           visible = false;
           assert.equal((await create(id)).status, 502);
           assert.equal(issues.length, before);
-          visible = true;
           await f.pool.query(
             "UPDATE lux_jira_creations SET created_at=now()-interval '2 minutes' WHERE owner=$1 AND finding_id=$2",
             [owner, id],
           );
+          searchFailed = true;
+          assert.equal((await create(id)).status, 502);
+          assert.equal(issues.length, before);
+          searchFailed = false;
           assert.equal((await create(id)).status, 200);
-          assert.equal(searches, count + 2);
+          visible = true;
+          assert.equal(searches, count + 3);
           assert.equal(issues.length, before + 1);
         },
       );
