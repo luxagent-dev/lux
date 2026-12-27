@@ -52,6 +52,14 @@ const digestFile = async (file) => {
   return hash.digest("hex");
 };
 export function productionBuildEnvironment(environment, configuration) {
+  // It is for a server that people host themselves. The build would leave the
+  // homepage links out of every public page.
+  for (const { LUX_IDENTITY } of [environment, configuration])
+    assert.notEqual(
+      LUX_IDENTITY,
+      "local",
+      "luxagent.dev must not be built with LUX_IDENTITY=local.",
+    );
   const build = { ...environment };
   for (const key of Object.keys(build))
     if (key.startsWith("NEXT_PUBLIC_")) delete build[key];
