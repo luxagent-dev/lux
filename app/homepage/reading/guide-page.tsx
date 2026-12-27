@@ -8,10 +8,15 @@ import type { ContentPage } from "../../content.ts";
 import { Prose } from "./prose.tsx";
 import { ReadingPage } from "./reading-page.tsx";
 
+const shortLabels: Partial<Record<ContentPath, string>> = {
+  "guides/preview-deployments": "Test pull requests",
+  "guides/claude-code-and-codex": "Claude Code and Codex",
+};
+
 const guides = [
   { label: "All guides", href: "/guides" },
   ...guidePaths.map((path) => ({
-    label: contentPages[path],
+    label: shortLabels[path] ?? contentPages[path],
     href: `/${path}`,
   })),
 ];

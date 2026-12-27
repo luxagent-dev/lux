@@ -306,10 +306,16 @@ try {
       await page.locator('footer a[href^="/guides"]').allTextContents(),
       ["Guides"],
     );
-    for (const path of Object.keys(contentPages).filter(
-      (path) => !path.startsWith("guides/"),
-    ))
-      assert.ok(links.includes(`/${path}`), `Nothing links to /${path}.`);
+    const index = await context.newPage();
+    await index.goto(`${app.origin}/guides`);
+    const guideLinks = await index
+      .locator("main a")
+      .evaluateAll((all) => all.map((link) => link.getAttribute("href")));
+    await index.close();
+    for (const path of Object.keys(contentPages)) {
+      const source = path.startsWith("guides/") ? guideLinks : links;
+      assert.ok(source.includes(`/${path}`), `Nothing links to /${path}.`);
+    }
     checks.push(`links: all ${links.length} lead to a real page or part`);
 
     const meta = (selector: string, name: string) =>
