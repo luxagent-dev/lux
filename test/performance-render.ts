@@ -82,6 +82,7 @@ try {
     });
     const details = JSON.stringify(layout);
     assert(!layout.loadingFixes, details);
+    assert(layout.pageWidth <= layout.viewport, details);
     assert.equal(layout.sidebars.length, width > 900 ? 1 : 0, details);
     assert.equal(layout.mains.length, 1, details);
     const [main] = layout.mains;
