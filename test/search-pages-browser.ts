@@ -487,11 +487,18 @@ async function goingBack(
       document.querySelector<HTMLElement>('.nav a[href="#features"]')!.click(),
     );
 
-  // A busy machine takes longer to scroll there.
+  // A busy browser can report the same position twice mid-scroll. Check that
+  // the Features section has reached its target before recording the position.
   const scrollEnd = async () => {
     const ended = await page.evaluate(async () => {
       const until = performance.now() + 20_000;
-      for (let last = -1; last !== scrollY || last < 1000;) {
+      const features = document.getElementById("features")!;
+      const atFeatures = () =>
+        Math.abs(
+          features.getBoundingClientRect().top -
+            parseFloat(getComputedStyle(features).scrollMarginTop),
+        ) < 4;
+      for (let last = -1; last !== scrollY || last < 1000 || !atFeatures();) {
         if (performance.now() > until) return false;
         last = scrollY;
         await new Promise((resolve) => setTimeout(resolve, 300));
