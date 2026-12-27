@@ -1,5 +1,5 @@
 import { copyMediaFixture } from "./media-fixture.ts";
-import { checkPage } from "./ui-audit.ts";
+import { auditViewports, checkPage, onPage } from "./ui-audit.ts";
 import { assertSteadyHover, launchWithScrollbars } from "./steady-hover.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
@@ -198,7 +198,7 @@ app.server.on("request", async (req, res) => {
   return original(req, res);
 });
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
-const browser = cliOnly ? null : await chromium.launch();
+const browser = await chromium.launch();
 const receipts: unknown[] = [];
 
 // The X of a panel gives the focus back to the button that opened the panel.
@@ -252,30 +252,54 @@ try {
     await rm(artifact, { force: true });
     // This independent contracts check must use the actual CLI and interaction
     // policy. It does not repeat the functional browser journey below.
-    const result = await promisify(execFile)(
-      "bun",
-      [
-        "run",
-        "--silent",
-        "lint:ui",
-        "--ready",
-        "[data-review-ready]",
-        "--interactions",
-        "test/review-tooltip-interactions.json",
-        "--json",
-      ],
-      {
-        env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
-        timeout: 180000,
-        maxBuffer: 2e6,
-      },
-    );
-    const report = JSON.parse(result.stdout);
-    assert(
-      report.runs?.length > 0,
-      "The Lintapple CLI must inspect the review page.",
-    );
-    await writeFile(artifact, result.stdout);
+    let report: { runs: unknown[]; findings: unknown[] } | undefined;
+    const config = join(directory, "review-policy.json");
+    // Like the dashboard audits, resolve the console tokens at each window
+    // size. A single combined policy would allow desktop sizes on phones.
+    const deadline = Date.now() + 180000;
+    for (const viewport of policy.viewports ?? auditViewports) {
+      const probe = await browser.newPage({ viewport });
+      await probe.goto(app.origin + "/#reviews");
+      await probe.locator("[data-review-ready]").waitFor();
+      const resolved = await onPage(probe, policy);
+      await probe.close();
+      await writeFile(
+        config,
+        JSON.stringify({ ...resolved, viewports: [viewport] }),
+      );
+      const result = await promisify(execFile)(
+        "bun",
+        [
+          "run",
+          "--silent",
+          "lint:ui",
+          "--config",
+          config,
+          "--ready",
+          "[data-review-ready]",
+          "--interactions",
+          "test/review-tooltip-interactions.json",
+          "--json",
+        ],
+        {
+          env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
+          timeout: Math.max(1, deadline - Date.now()),
+          maxBuffer: 2e6,
+        },
+      );
+      const part = JSON.parse(result.stdout);
+      assert(
+        part.runs?.length > 0,
+        "The Lintapple CLI must inspect the review page.",
+      );
+      if (!report) report = part;
+      else {
+        report.runs.push(...part.runs);
+        report.findings.push(...part.findings);
+      }
+    }
+    assert(report);
+    await writeFile(artifact, JSON.stringify(report, null, 2));
     assert.deepEqual(
       report.findings,
       [],
@@ -283,7 +307,7 @@ try {
     );
     console.log("Review UI command check passed.");
   } else {
-    const page = await browser!.newPage({
+    const page = await browser.newPage({
       viewport: { width: 1440, height: 1000 },
       reducedMotion: "reduce",
     });
@@ -299,7 +323,7 @@ try {
       await page.screenshot({ path: `${output}/${state}.png`, fullPage: true });
       receipts.push({ state, report });
     };
-    const viewer = await browser!.newPage();
+    const viewer = await browser.newPage();
     await viewer.route("**/api/state*", async (route) => {
       const response = await route.fetch();
       await route.fulfill({
@@ -362,9 +386,21 @@ try {
     // Back from Reviews returns to the workspace page that opened it.
     await page.goto(`${app.origin}/#runs`);
     await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
+    const titleStyle = () =>
+      page.getByRole("heading", { level: 1 }).evaluate((element) => {
+        const style = getComputedStyle(element);
+        return [
+          style.fontFamily,
+          style.fontWeight,
+          style.fontSize,
+          style.letterSpacing,
+        ];
+      });
+    const runsTitle = await titleStyle();
     await page.locator("#reviews-nav").click();
     await page.waitForURL(/\/reviews\//);
     await page.getByRole("heading", { level: 1, name: "Reviews" }).waitFor();
+    assert.deepEqual(await titleStyle(), runsTitle);
     await page.goBack();
     await page.waitForURL(/\/#runs$/);
     await page
@@ -468,7 +504,7 @@ try {
       "Arrow keys move the divider, not the review queue",
     );
     await capture("image-wipe");
-    const phone = await browser!.newPage({
+    const phone = await browser.newPage({
       viewport: { width: 430, height: 740 },
       hasTouch: true,
       isMobile: true,
@@ -549,7 +585,7 @@ try {
     await focusIsOn(page, "Toggle review queue");
     if (queueWasOpen) await action("Toggle review queue");
     // On a phone the X looks small and answers to a finger's width.
-    const tablet = await browser!.newPage({
+    const tablet = await browser.newPage({
       viewport: { width: 820, height: 980 },
       hasTouch: true,
       reducedMotion: "reduce",
@@ -603,7 +639,7 @@ try {
     const close = await closeArea(tablet, "Close queue");
     assert(close.width >= 44 && close.height >= 44);
     await tablet.close();
-    const small = await browser!.newPage({
+    const small = await browser.newPage({
       viewport: { width: 390, height: 844 },
       hasTouch: true,
       isMobile: true,
@@ -825,7 +861,7 @@ try {
     );
   }
 } finally {
-  await browser?.close();
+  await browser.close();
   await app.close();
   await rm(directory, { recursive: true, force: true });
 }
