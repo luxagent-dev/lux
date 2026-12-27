@@ -1,4 +1,5 @@
 "use client";
+import { ReadError, readFailure } from "./read-error.tsx";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -352,7 +353,7 @@ export function AgentConnectionDialog({
   const [application, setApplication] = useState<"codex" | "other">("codex");
   const [setup, setSetup] = useState<SetupState>({ phase: "idle" });
   const [error, setError] = useState("");
-  const [loadError, setLoadError] = useState("");
+  const [loadError, setLoadError] = useState<ReturnType<typeof readFailure>>();
   const [disconnectError, setDisconnectError] = useState<{
     id: string;
     message: string;
@@ -380,19 +381,21 @@ export function AgentConnectionDialog({
         : state,
     );
   }
+  const [reading, setReading] = useState(false);
   async function loadConnections() {
+    setReading(true);
     const generation = connectionGeneration.current;
     try {
       const rows = await request<Connection[]>("/api/connections");
-      if (mounted.current && generation === connectionGeneration.current)
+      if (mounted.current && generation === connectionGeneration.current) {
         setConnections(rows);
+        setLoadError(undefined);
+      }
     } catch (cause) {
       if (mounted.current && generation === connectionGeneration.current)
-        setLoadError(
-          cause instanceof Error
-            ? cause.message
-            : "Could not load connections. Close this dialog and try again.",
-        );
+        setLoadError(readFailure(cause, "Could not load connections."));
+    } finally {
+      if (mounted.current) setReading(false);
     }
   }
   useEffect(() => {
@@ -754,11 +757,13 @@ export function AgentConnectionDialog({
             <p className="connection-help">Loading connections…</p>
           ) : null}
           {loadError ? (
-            <p role="alert" className="form-error">
-              {loadError}
-            </p>
+            <ReadError
+              {...loadError}
+              pending={reading}
+              retry={() => void loadConnections()}
+            />
           ) : null}
-          {connections?.length === 0 ? (
+          {!loadError && !reading && connections?.length === 0 ? (
             <p className="connection-help">
               No agent applications are connected.
             </p>
