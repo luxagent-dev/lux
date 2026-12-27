@@ -151,9 +151,26 @@ try {
       // The owner creates a company workspace from the switcher.
       const owned = await open(owner, width, colorScheme);
       const page = owned.page;
+      await page.route(
+        "**/api/workspaces",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Workspaces unavailable." },
+          }),
+        { times: 1 },
+      );
       await page.goto(`${app.origin}/#runs`);
       await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
       await switcher(page).waitFor();
+      await switcher(page).click();
+      await page.getByText("Workspaces unavailable.").waitFor();
+      await page.getByRole("menuitem", { name: "Try again" }).click();
+      await page
+        .getByRole("menuitem", { name: "Switch workspace", exact: true })
+        .waitFor();
+      await page.keyboard.press("Escape");
+      await page.getByRole("menu").first().waitFor({ state: "detached" });
       await audit(page, `${state}-personal`);
       await openWorkspaces(page);
       await page
@@ -217,14 +234,20 @@ try {
 
       // Pending invitations show the role and who sent them.
       for (const section of ["general", "members"]) {
+        let reads = 0;
         await page.route(
           "**/api/workspace",
           (route) =>
             route.fulfill({
               status: 503,
-              json: { error: "Temporarily unavailable." },
+              json: {
+                error:
+                  ++reads === 1
+                    ? "Temporarily unavailable."
+                    : "Name unavailable.",
+              },
             }),
-          { times: 1 },
+          { times: section === "general" ? 2 : 1 },
         );
         let finish: (() => void) | undefined;
         const held = new Promise<void>((resolve) => {
@@ -245,7 +268,7 @@ try {
                       : "Still unavailable.",
                 },
               });
-            else await route.continue();
+            else await route.fallback();
           });
         }
         await page.goto(`${app.origin}/#workspace/${section}`);
@@ -281,9 +304,19 @@ try {
           assert.equal(attempts, 3);
           await page.unroute("**/api/tests");
         }
-        await page.getByRole("button", { name: "Try again" }).click();
-        if (section === "general")
+        const retryName = page.getByRole("button", { name: "Try again" });
+        await retryName.focus();
+        await page.keyboard.press("Enter");
+        if (section === "general") {
+          await page.getByText("Name unavailable.").waitFor();
+          assert(
+            await retryName.evaluate(
+              (button) => button === document.activeElement,
+            ),
+          );
+          await page.keyboard.press("Enter");
           await page.locator(".workspace-rename input:enabled").waitFor();
+        }
       }
       await page
         .getByRole("heading", { name: "Members", exact: true })
