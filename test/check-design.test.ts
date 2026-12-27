@@ -211,6 +211,33 @@ test("two independent cleanups can merge without editing a shared count", () => 
   assert.ok(result.passed, result.text);
 });
 
+test("two files can retire the same color independently", () => {
+  const path = join(root, "scripts/old-styles.json");
+  const list = JSON.parse(readFileSync(path, "utf8"));
+  const key = "color #123456";
+  const files = ["first.tsx", "second.tsx"];
+  for (const file of files) {
+    writeFileSync(homepage(file), component("text-[#123456]"));
+    list[`app/homepage/${file}`] = { [key]: 1 };
+  }
+  list.$remaining[key] = 2;
+  writeFileSync(path, JSON.stringify(list));
+  assert.ok(check("--shrink").passed);
+
+  // Each branch removes one file entry and writes the same total of one.
+  writeFileSync(homepage(files[0]), component("text-[#858585]"));
+  assert.ok(check("--shrink").passed);
+  const merged = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(merged.$remaining[key], 1);
+  writeFileSync(homepage(files[1]), component("text-[#858585]"));
+  delete merged[`app/homepage/${files[1]}`];
+  writeFileSync(path, JSON.stringify(merged));
+  assert.ok(check().passed);
+  writeFileSync(homepage(files[0]), component("text-[#123456]"));
+  assert.match(check().text, /first\.tsx:1 "#123456"/);
+  assert.equal(check("--shrink").passed, false);
+});
+
 test("a cleanup leaves no allowance for a different style", () => {
   const path = join(root, "scripts/old-styles.json");
   const player = homepage("replay-player.tsx");

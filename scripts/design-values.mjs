@@ -454,11 +454,9 @@ export function checkValues(root, shrink = false) {
       join(root, LIST),
       `${JSON.stringify({ $remaining: next, ...kept }, null, 2)}\n`,
     );
-  else if (
-    !shrink &&
-    (JSON.stringify(old) !== JSON.stringify(kept) ||
-      JSON.stringify($remaining) !== JSON.stringify(next))
-  )
+  // Separate removals can leave a high total after a merge. Only file
+  // entries grant uses, and the next shrink recomputes the totals.
+  else if (!shrink && JSON.stringify(old) !== JSON.stringify(kept))
     problems.push(
       `${LIST} is out of date, because an old style moved or is gone. Run: node scripts/check-design.mjs --shrink`,
     );
