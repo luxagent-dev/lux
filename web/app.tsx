@@ -1117,6 +1117,14 @@ export function Dashboard({
         }
         retryInvite.current = "";
         setQueueJoin(undefined);
+        // A finished invitation must not be sent again on reload. Keep a
+        // page chosen while the request was in flight.
+        const here = new URL(window.location.href);
+        if (here.searchParams.get("findingInvite") === token) {
+          here.searchParams.delete("findingInvite");
+          replaceAddress(here);
+          window.dispatchEvent(new Event("lux:address"));
+        }
         setNotice(
           cause instanceof Error
             ? cause.message

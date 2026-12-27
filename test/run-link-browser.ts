@@ -181,7 +181,9 @@ try {
       const request = page.waitForRequest(accept);
       await page.goto(app.origin + queue);
       assert.equal((await request).postDataJSON().token, queueToken);
-      assert.equal(new URL(page.url()).pathname, "/");
+      await page.getByText("Invitation unavailable.").first().waitFor();
+      await page.waitForURL(`${app.origin}/${slug}/findings`);
+      assert.equal(page.url(), `${app.origin}/${slug}/findings`);
     }
     results.push({
       width,
