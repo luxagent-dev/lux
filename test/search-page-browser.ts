@@ -418,6 +418,7 @@ try {
       .press("Enter");
     await failure.waitFor({ state: "detached" });
     assert(await page.getByRole("menu").first().isVisible());
+    await page.locator(".finding-filter-menu:focus-within").waitFor();
     await page.getByRole("menuitem", { name: /^Project/ }).click();
     const oldName = page.getByRole("menuitemradio", {
       name: personal.project.name,

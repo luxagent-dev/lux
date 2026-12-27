@@ -165,10 +165,11 @@ try {
       await switcher(page).waitFor();
       await switcher(page).click();
       await page.getByText("Workspaces unavailable.").waitFor();
-      await page.getByRole("menuitem", { name: "Try again" }).click();
+      await page.getByRole("menuitem", { name: "Try again" }).press("Enter");
       await page
         .getByRole("menuitem", { name: "Switch workspace", exact: true })
         .waitFor();
+      await page.locator('[role="menu"]:focus-within').waitFor();
       await page.keyboard.press("Escape");
       await page.getByRole("menu").first().waitFor({ state: "detached" });
       await audit(page, `${state}-personal`);
@@ -301,6 +302,10 @@ try {
           );
           await page.keyboard.press("Enter");
           await dialog.getByText("No customer test records.").waitFor();
+          await page.keyboard.press("Tab");
+          await dialog
+            .locator("input:enabled:focus, button:enabled:focus")
+            .waitFor();
           assert.equal(attempts, 3);
           await page.unroute("**/api/tests");
         }
