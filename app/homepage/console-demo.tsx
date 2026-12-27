@@ -604,8 +604,9 @@ export function ConsoleDemo() {
     <button
       type="button"
       aria-label="Back"
+      data-tip="Back"
       onClick={back}
-      className={`-ml-2 ${tool}`}
+      className={`relative -ml-2 ${tool}`}
     >
       <Icon name="back" className="size-[1.0625rem]" />
     </button>
