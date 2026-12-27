@@ -224,7 +224,7 @@ export function VerificationSettings({
       />
       {readError && (
         <div className="settings-row-error">
-          <ReadError {...readError} text="form-error" />
+          <ReadError {...readError} />
         </div>
       )}
       {value ? (

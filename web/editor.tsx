@@ -1502,7 +1502,7 @@ function CredentialFields({
   const statusError = useRead(readLogin, "Cannot load saved login status.");
   return (
     <>
-      {statusError ? <ReadError {...statusError} text="" /> : null}
+      {statusError ? <ReadError {...statusError} /> : null}
       {bounded ? (
         <HistorySelect
           kind="project"

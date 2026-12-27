@@ -254,13 +254,13 @@ export function FixSettingsDialog({
           </p>
         ) : null}
         {installationError && (
-          <ReadError {...installationError} text="form-error" />
+          <ReadError {...installationError} />
         )}
         {repositoryError && (
-          <ReadError {...repositoryError} text="form-error" />
+          <ReadError {...repositoryError} />
         )}
         {settingsError ? (
-          <ReadError {...settingsError} text="form-error" />
+          <ReadError {...settingsError} />
         ) : !settings ? (
           error ? null : (
             <p role="status">Loading fix settings…</p>

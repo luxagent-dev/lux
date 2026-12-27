@@ -232,11 +232,7 @@ function CheckSetup({
     );
   }, [read, readRepositories]);
   const loadError = useRead(start);
-  const retry = loadError && (
-    <div key="retry" className="review-connection-error">
-      <ReadError {...loadError} text="error-text" />
-    </div>
-  );
+  const retry = loadError && <ReadError key="retry" {...loadError} />;
   if (!settings)
     return retry ? (
       <section className="checks-setup">{retry}</section>

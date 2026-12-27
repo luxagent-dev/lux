@@ -128,7 +128,7 @@ export function LinearConnection({
           linked issues when a fix check settles, and comment with the result.
         </p>
       ) : null}
-      {readError && <ReadError {...readError} text="form-error" />}
+      {readError && <ReadError {...readError} />}
       {error ? (
         <p className="form-error" role="alert">
           {error}

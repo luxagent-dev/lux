@@ -161,7 +161,7 @@ export function FindingQueueSettingsDialog({
           </p>
         ) : null}
         {readError ? (
-          <ReadError {...readError} text="error-text" />
+          <ReadError {...readError} />
         ) : tab === "team" ? (
           <section className="queue-settings-section">
             <h3>People with queue access</h3>

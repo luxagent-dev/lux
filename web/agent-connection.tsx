@@ -765,7 +765,6 @@ export function AgentConnectionDialog({
               message={loadError}
               pending={reading}
               retry={() => void loadConnections()}
-              text="form-error"
             />
           ) : null}
           {!loadError && !reading && connections?.length === 0 ? (

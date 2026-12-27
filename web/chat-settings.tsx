@@ -509,7 +509,7 @@ function EmailDestination({
       detail: own ? (others.length ? `${own} and ${people}` : own) : people,
     });
   }, [email, recipients, status, onSummary, unavailable]);
-  if (emailError) return <ReadError {...emailError} text="form-error" />;
+  if (emailError) return <ReadError {...emailError} />;
   if (!email?.available) return null;
   const act = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -592,7 +592,7 @@ function EmailDestination({
           {error}
         </p>
       ) : null}
-      {recipientsError && <ReadError {...recipientsError} text="form-error" />}
+      {recipientsError && <ReadError {...recipientsError} />}
       {recipients ? (
         <EmailRecipients
           recipients={recipients}
@@ -955,7 +955,6 @@ export function ConnectionsDialog({
                             ? "An admin manages bug alerts."
                             : webhookError.message
                         }
-                        text="form-error"
                       />
                     </div>
                   )}

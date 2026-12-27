@@ -776,7 +776,7 @@ export function WorkspaceDialog({
   return (
     <SettingsSurface id="workspace-dialog" title="Workspace" close={close}>
       {readError ? (
-        <ReadError {...readError} text="form-error" />
+        <ReadError {...readError} />
       ) : state.hosted && canAdmin && !account ? (
         <p role="status">Loading usage limits…</p>
       ) : null}
@@ -1257,7 +1257,7 @@ export function BillingDialog({
             ) : null}
           </>
         ) : readError ? (
-          <ReadError {...readError} text="form-error" />
+          <ReadError {...readError} />
         ) : !error ? (
           <p>Loading credits…</p>
         ) : null}

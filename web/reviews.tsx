@@ -330,32 +330,19 @@ export function Reviews({
           </div>
         ) : null}
       </header>
-      {connectionError && (
-        <div className="review-connection-error">
-          <ReadError {...connectionError} text="form-error" />
-        </div>
-      )}
-      {repositoryError && (
-        <div className="review-connection-error">
-          <ReadError {...repositoryError} text="form-error" />
-        </div>
-      )}
-      {(error || routeError) && (
-        <div className="review-connection-error">
-          {error ? (
-            <ReadError
-              message={error}
-              pending={busy}
-              retry={() => void nextRepositories()}
-              text="form-error"
-            />
-          ) : (
-            <p role="alert" className="form-error">
-              {routeError}
-            </p>
-          )}
-        </div>
-      )}
+      {connectionError && <ReadError {...connectionError} />}
+      {repositoryError && <ReadError {...repositoryError} />}
+      {error ? (
+        <ReadError
+          message={error}
+          pending={busy}
+          retry={() => void nextRepositories()}
+        />
+      ) : routeError ? (
+        <p role="alert" className="form-error">
+          {routeError}
+        </p>
+      ) : null}
       {repository && installation > 0 && (
         <ReviewSession
           canDecide={canDecide}

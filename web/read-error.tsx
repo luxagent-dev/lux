@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Menu } from "./arc/menu.tsx";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Banner } from "@cloudflare/kumo/components/banner";
 
 export function useRead(
   load: ((signal: AbortSignal) => Promise<unknown>) | undefined,
@@ -78,23 +77,28 @@ export function ReadError({
   status,
   pending,
   retry,
-  text,
   menu,
 }: {
   message: string;
   status?: number;
   pending: boolean;
   retry: () => void;
-  text?: string;
   menu?: boolean;
 }) {
+  const detail =
+    status === 403 &&
+    message === "Your workspace role does not permit this operation."
+      ? "Ask your Lux administrator for access."
+      : message;
   const onClick = () => {
     if (!pending) retry();
   };
   if (menu)
     return (
       <>
-        <Menu.Item disabled>{message}</Menu.Item>
+        <Menu.Item disabled>
+          <span className="read-error-message">{detail}</span>
+        </Menu.Item>
         {status !== 403 && (
           <Menu.Item
             closeOnClick={false}
@@ -108,15 +112,11 @@ export function ReadError({
       </>
     );
   return (
-    <>
-      {text !== undefined ? (
-        <p role="alert" className={text}>
-          {message}
-        </p>
-      ) : (
-        <Banner variant="error">{message}</Banner>
-      )}
+    <div className="read-error">
+      <p role="alert" className="form-error read-error-message">
+        {detail}
+      </p>
       {status !== 403 && <RetryButton pending={pending} retry={retry} />}
-    </>
+    </div>
   );
 }

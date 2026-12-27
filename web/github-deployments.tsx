@@ -384,8 +384,8 @@ export function GitHubDeployments({
           ) : null}
         </>
       ) : null}
-      {readError && <ReadError {...readError} text="form-error" />}
-      {repositoryError && <ReadError {...repositoryError} text="form-error" />}
+      {readError && <ReadError {...readError} />}
+      {repositoryError && <ReadError {...repositoryError} />}
       {error ? (
         <p className="form-error" role="alert">
           {error}

@@ -189,7 +189,7 @@ export function JiraConnection({
           </Button>
         </div>
       )}
-      {readError && <ReadError {...readError} text="form-error" />}
+      {readError && <ReadError {...readError} />}
       {error ? (
         <p className="form-error" role="alert">
           {error}
