@@ -163,6 +163,7 @@ function CheckSetup({
   const [pages, setPages] = useState<Record<number, number>>({});
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const read = useCallback(async () => {
     const next = await request<Settings>("/api/deployments/github");
@@ -205,7 +206,7 @@ function CheckSetup({
     [request],
   );
   const start = useCallback(() => {
-    setError("");
+    setLoadError("");
     void read()
       .then(({ installations }) =>
         readRepositories(
@@ -214,24 +215,32 @@ function CheckSetup({
           ),
         ),
       )
-      .catch((cause: unknown) => setError(failure(cause)));
+      .catch((cause: unknown) => setLoadError(failure(cause)));
   }, [read, readRepositories]);
   useEffect(start, [start]);
 
-  if (!settings)
-    return error ? (
+  const retry = loadError && (
+    <div className="review-connection-error">
       <p className="error-text" role="alert">
-        {error}
+        {loadError}
       </p>
-    ) : (
-      <PlaceholderRows
-        label="Loading repositories"
-        widths={[
-          ["32%", "0"],
-          ["40%", "0"],
-          ["28%", "0"],
-        ]}
-      />
+      <Button variant="secondary" onClick={start}>
+        Try again
+      </Button>
+    </div>
+  );
+  if (!settings)
+    return (
+      retry || (
+        <PlaceholderRows
+          label="Loading repositories"
+          widths={[
+            ["32%", "0"],
+            ["40%", "0"],
+            ["28%", "0"],
+          ]}
+        />
+      )
     );
   if (!settings.configured) return null;
   if (!settings.installations.length)
@@ -296,6 +305,7 @@ function CheckSetup({
   return (
     <section className="checks-setup">
       <h2>Test pull requests</h2>
+      {retry}
       {error ? (
         <p className="error-text" role="alert">
           {error}
