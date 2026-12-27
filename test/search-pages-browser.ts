@@ -107,6 +107,14 @@ async function agentsAndSearch() {
     read("/llms.txt"),
     read("/sitemap.xml"),
   ]);
+  for (const [guide, target] of [
+    ["beyond-code-review", "model-release-dates"],
+    ["keep-bugs-fixed", "model-release-dates"],
+    ["claude-code-and-codex", "dailyo"],
+  ]) {
+    const source = await file(`guides/${guide}`);
+    assert.ok(source.includes(`](/results#${target})`), guide);
+  }
   for (const path of paths) {
     const source = await file(path);
     const { title, description } = facts(source);
@@ -549,7 +557,7 @@ async function looks(name: string, options: BrowserContextOptions) {
         })
         .map((image) => image.getAttribute("src")),
     );
-    if (path !== "bugs" && wide.length)
+    if (wide.length)
       problems.push(`${path} cuts off ${wide.join(", ")}`);
     await context.close();
   }

@@ -55,7 +55,7 @@ Five steps to repeat it, what Lux expected, what it saw, and this suggested fix:
 
 ### The result
 
-Claude Code wrote the fix, and it was merged in [pull request 248](https://github.com/gholtzap/Dailyo/pull/248). Eight city names had the same problem. [Watch the bug and the fix](/bugs#dailyo).
+Claude Code wrote the fix, and it was merged in [pull request 248](https://github.com/gholtzap/Dailyo/pull/248). Eight city names had the same problem. [Watch the bug and the fix](/results#dailyo).
 
 ## What to ask for
 
