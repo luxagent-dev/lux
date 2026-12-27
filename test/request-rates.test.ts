@@ -69,10 +69,8 @@ test("searches share a separate allowance for each person in each workspace", as
   const searches = [
     ["POST", "/api/findings/search"],
     ["POST", "/api/v1/history/search"],
-    ["GET", "/api/findings/team"],
     ["POST", "/api/history/search/"],
     ["POST", "/api/v1/findings/search"],
-    ["GET", "/api/v1/findings/team"],
   ] as const;
   const limit = Math.min(300, REQUEST_RATE_LIMITS.write);
   for (let i = 0; i < limit; i++) {
@@ -81,6 +79,8 @@ test("searches share a separate allowance for each person in each workspace", as
   }
   for (const [method, path] of searches)
     await assert.rejects(hit(method, path), RateLimitError);
+  await hit("GET", "/api/findings/team");
+  await hit("GET", "/api/v1/findings/team");
   await hit("POST", "/api/projects");
   await hit("POST", "/api/history/search", "two");
   await hit("POST", "/api/history/search", "one", "other");
@@ -101,4 +101,54 @@ test("a full write allowance still permits a search", async () => {
   await hit("POST", "/api/history/search");
   await hit("POST", "/api/v1/findings/search");
   await hit("GET", "/api/findings/team");
+});
+
+test("only searches within a member's allowance count toward the workspace limit", async () => {
+  const pool = fakePool();
+  const now = new Date("2026-11-29T04:00:30Z");
+  const search = (actor: string, owner = "team") =>
+    enforceRequestRate(pool, owner, "POST", now, {
+      actor,
+      path: "/api/history/search",
+    });
+  const limit = Math.min(300, REQUEST_RATE_LIMITS.write);
+  for (let i = 0; i < 1200; i++) {
+    const actor = String(Math.floor(i / limit));
+    await search(actor);
+    if (i === limit - 1) {
+      await assert.rejects(search(actor), RateLimitError);
+      await enforceRequestRate(pool, "team", "PUT", now, {
+        actor,
+        path: "/api/projects/one",
+      });
+    }
+  }
+  await assert.rejects(search("another"), RateLimitError);
+  await search("another", "other");
+  await enforceRequestRate(pool, "team", "POST", now, {
+    actor: "another",
+    path: "/api/projects",
+  });
+  await enforceRequestRate(pool, "team", "GET", now, {
+    actor: "another",
+    path: "/api/findings/team",
+  });
+});
+
+test("the team list still counts as a read", async () => {
+  const pool = fakePool();
+  const now = new Date("2026-11-29T04:00:30Z");
+  for (let i = 0; i < REQUEST_RATE_LIMITS.read; i++)
+    await enforceRequestRate(pool, "team", "GET", now);
+  await assert.rejects(
+    enforceRequestRate(pool, "team", "GET", now, {
+      actor: "one",
+      path: "/api/findings/team",
+    }),
+    RateLimitError,
+  );
+  await enforceRequestRate(pool, "team", "POST", now, {
+    actor: "one",
+    path: "/api/findings/search",
+  });
 });

@@ -29,24 +29,42 @@ export async function enforceRequestRate(
   const path = context?.path
     .replace(/^\/api\/v1(?=\/)/, "/api")
     .replace(/\/$/, "");
-  const search =
+  if (
     context &&
-    ((method === "POST" &&
-      (path === "/api/findings/search" || path === "/api/history/search")) ||
-      (method === "GET" && path === "/api/findings/team"));
-  // Filter names and results share one counter per person in this workspace.
-  // The existing table uses the owner key to separate independent counters.
-  const bucket =
-    !search && (method === "GET" || method === "HEAD") ? "read" : "write";
+    method === "POST" &&
+    (path === "/api/findings/search" || path === "/api/history/search")
+  ) {
+    // Stop here when this person is over their limit. A refused request
+    // must not use up the searches left for everyone else.
+    await enforceRate(
+      connection,
+      {
+        key: `search:${JSON.stringify([owner, context.actor])}`,
+        bucket: "write",
+        limit: Math.min(300, REQUEST_RATE_LIMITS.write),
+        storage: "allow",
+      },
+      now,
+    );
+    return enforceRate(
+      connection,
+      {
+        key: `search-workspace:${owner}`,
+        bucket: "write",
+        limit: 1200,
+        storage: "allow",
+      },
+      now,
+    );
+  }
+  const bucket = method === "GET" || method === "HEAD" ? "read" : "write";
   // Rate limiting must not take the API down when its storage is unavailable.
   await enforceRate(
     connection,
     {
-      key: search ? `search:${JSON.stringify([owner, context.actor])}` : owner,
+      key: owner,
       bucket,
-      limit: search
-        ? Math.min(300, REQUEST_RATE_LIMITS.write)
-        : REQUEST_RATE_LIMITS[bucket],
+      limit: REQUEST_RATE_LIMITS[bucket],
       storage: "allow",
     },
     now,
