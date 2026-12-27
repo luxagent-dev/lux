@@ -78,6 +78,7 @@ try {
         await first.tap();
         await page.getByRole("menuitem", { name: "Workspace settings" }).tap();
         await page.waitForURL("**/#workspace/general");
+        await page.locator('[role="menu"]').waitFor({ state: "detached" });
       } else if (target === "agents") {
         await drawer.locator("#agents-nav").tap();
         await page.waitForURL("**/#agents");

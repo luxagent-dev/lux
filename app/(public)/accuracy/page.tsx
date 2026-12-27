@@ -1,9 +1,9 @@
 import { pageMetadata, readPage, section, table } from "../../content";
 import styles from "../../evidence.module.css";
-import { Prose } from "../../prose";
+import { Prose } from "../../homepage/reading/prose";
+import { ReadingPage } from "../../homepage/reading/reading-page";
 import { ReportEye } from "../../report-eye";
 import { RESULTS, type Report } from "../../reports";
-import { SitePage } from "../../site-frame";
 
 export const metadata = pageMetadata("accuracy");
 
@@ -38,12 +38,12 @@ export default function AccuracyPage() {
   const all = reports(section(page, "Every report"));
   const apps = [...new Set(all.map(({ app }) => app))].sort();
   return (
-    <SitePage>
-      <main className={styles.page}>
-        <header className={`${styles.head} ${styles.centered}`}>
-          <h1>{page.title}</h1>
-          <Prose className={styles.lead}>{page.intro}</Prose>
-        </header>
+    <ReadingPage
+      path="accuracy"
+      title={page.title}
+      lead={<Prose className="[&>p]:mt-0">{page.intro}</Prose>}
+    >
+      <div className={styles.page}>
         <ReportEye reports={all} />
         <div className={styles.narrow}>
           <Prose>
@@ -70,7 +70,7 @@ export default function AccuracyPage() {
             ))}
           </section>
         </div>
-      </main>
-    </SitePage>
+      </div>
+    </ReadingPage>
   );
 }

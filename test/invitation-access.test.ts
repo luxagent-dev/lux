@@ -311,6 +311,58 @@ test(
       await refused(dave, deletedToken);
     });
 
+    await t.test(
+      "company and queue invitations follow the workspace",
+      async () => {
+        const { workspace, bob } = await company();
+        const queue = new PostgresStore(workspace, f.pool);
+        const make = async (user: string) => {
+          const made = await createFindingTeamInvite(
+            queue,
+            bob,
+            { email: email(user) },
+            "https://lux.example.test",
+          );
+          return new URL(made.inviteUrl).searchParams.get("token")!;
+        };
+        const join = (user: string, token: string) =>
+          acceptFindingTeamInvite(
+            new PostgresStore(`clerk:${user}`, f.pool),
+            user,
+            email(user),
+            { token },
+          );
+        const member = person();
+        const guest = person();
+        const used = await make(member);
+        await join(member, used);
+        const open = await make(guest);
+        const companyLink = await invite(bob, workspace, guest, "viewer");
+        await f.pool.query(
+          "UPDATE lux_workspaces SET deleted_at=now() WHERE owner=$1",
+          [workspace],
+        );
+        await refused(guest, companyLink);
+        await assert.rejects(join(guest, open), {
+          message: ended,
+          status: 404,
+        });
+        await assert.rejects(join(member, used), {
+          message: ended,
+          status: 404,
+        });
+        assert.equal(
+          (
+            await f.pool.query(
+              "SELECT 1 FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+              [workspace, guest],
+            )
+          ).rowCount,
+          0,
+        );
+      },
+    );
+
     await t.test("findings queue invitations", async () => {
       const queue = new PostgresStore(`clerk:${alice}`, f.pool);
       const make = async (by: string, invited: string, role = "member") =>
@@ -464,6 +516,22 @@ test(
           createAccountFromInvitation(
             "workspaceInvite",
             company,
+            "another long password",
+          ),
+          { message: ended },
+        );
+        const shared = await queueLink(workspace, "owner");
+        assert.ok(await pendingInvitation("findingInvite", shared));
+        await f.pool.query(
+          "UPDATE lux_workspaces SET deleted_at=now() WHERE owner=$1",
+          [workspace],
+        );
+        assert.ok(!(await pendingInvitation("workspaceInvite", kept)));
+        assert.ok(!(await pendingInvitation("findingInvite", shared)));
+        await assert.rejects(
+          createAccountFromInvitation(
+            "findingInvite",
+            shared,
             "another long password",
           ),
           { message: ended },

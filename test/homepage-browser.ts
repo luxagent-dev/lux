@@ -21,6 +21,7 @@ import { chromium, type BrowserContextOptions } from "playwright";
 import { contentPages } from "../app/content-pages.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import { checkHomepageLayout } from "./homepage-layout.ts";
 import { checkAccountPage } from "./account-page-audit.ts";
 import { startProductionApp } from "./production-app.ts";
 
@@ -79,31 +80,7 @@ try {
       .getByRole("navigation", { name: "Primary" })
       .getByRole("link", { name: "Sign in", exact: true })
       .click({ trial: true });
-    assert.equal(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth > innerWidth,
-      ),
-      false,
-      "The page must not scroll sideways.",
-    );
-    // An unloaded font falls back in silence, so ask which files arrived.
-    const fonts = await page.evaluate(async () => {
-      await document.fonts.ready;
-      const root = document.querySelector(".landing")!;
-      const family = (element: Element) =>
-        getComputedStyle(element).fontFamily.split(",")[0]!;
-      const loaded = [...document.fonts]
-        .filter((font) => font.status === "loaded")
-        .map((font) => font.family);
-      return [root, root.querySelector("h1")!, root.querySelector(".nav-link")!]
-        .map(family)
-        .map((used) => [used, loaded.includes(used)] as const);
-    });
-    assert.equal(new Set(fonts.map(([used]) => used)).size, 3);
-    assert.ok(
-      fonts.every(([, loaded]) => loaded),
-      JSON.stringify(fonts),
-    );
+    await checkHomepageLayout(page);
     checks.push(`${name}: fits the screen and loads its three fonts`);
 
     if (name === "phone") {
@@ -158,12 +135,12 @@ try {
         [path],
         label,
       );
-    // The navigation moves to the pricing section; the footer opens the page.
+    // The navigation and the footer both move to the pricing section.
     assert.deepEqual(
       await page
         .getByRole("link", { name: "Pricing", exact: true })
         .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
-      ["#pricing", "/pricing"],
+      ["#pricing", "#pricing"],
     );
     const links = await page
       .locator("a")
@@ -267,10 +244,10 @@ try {
   }
 
   {
-    // Other pages must look the same whether or not the homepage exists.
+    // The public and account pages share the homepage's look. Nothing else may.
     const context = await browser.newContext(desktop);
     const page = await context.newPage();
-    for (const path of ["/pricing", "/terms", "/demo"]) {
+    for (const path of ["/demo"]) {
       const response = await page.goto(app.origin + path);
       assert.doesNotMatch(
         (await response!.text()).replace(/<body[\s\S]*/, ""),
