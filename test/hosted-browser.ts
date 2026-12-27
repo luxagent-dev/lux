@@ -1006,13 +1006,10 @@ async function verify() {
       response.url().endsWith(`/api/runs/${admitted.id}`) &&
       response.request().method() === "GET",
   );
-  await page.goto(stoppingRunUrl, { waitUntil: "domcontentloaded" });
-  // A completed Usage refresh may already have removed the cached run. Let
-  // that navigation load; otherwise retain the menu across the delayed read.
-  if (!(await page.getByText("Stopping", { exact: true }).isVisible())) {
-    releaseUsage();
-    await (await refreshedRun).finished();
-  }
+  // Keep the pending Usage read alive until the run menu is open.
+  await page.evaluate((id) => {
+    location.hash = "#run/" + id;
+  }, admitted.id);
   await page.getByText("Stopping", { exact: true }).waitFor();
   await page.getByRole("button", { name: "More", exact: true }).click();
   assert(

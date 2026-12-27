@@ -1,3 +1,4 @@
+import { ReadError, useRead } from "./read-error.tsx";
 import { VerificationTimeDefault } from "./verification-time-default.tsx";
 import { availableProviderKeyAlias } from "../src/provider-key-inputs.ts";
 import type { SavedProviderKey } from "../src/provider-key-storage.ts";
@@ -689,13 +690,7 @@ export function WorkspaceDialog({
     setRetentionDays(String(nextAccount.evidenceRetention.days));
     setTests(nextTests);
   }, [request, state.hosted, canAdmin]);
-  useEffect(() => {
-    void load().catch((cause) =>
-      setError(
-        cause instanceof Error ? cause.message : "Could not load workspace.",
-      ),
-    );
-  }, [load]);
+  const readError = useRead(load, "Could not load workspace.");
   const saveLimits = async (event: FormEvent) => {
     event.preventDefault();
     if (limitsPhase === "saving") return;
@@ -780,7 +775,12 @@ export function WorkspaceDialog({
   };
   return (
     <SettingsSurface id="workspace-dialog" title="Workspace" close={close}>
-      {state.hosted && canAdmin ? (
+      {readError ? (
+        <ReadError {...readError} />
+      ) : state.hosted && canAdmin && !account ? (
+        <p role="status">Loading usage limits…</p>
+      ) : null}
+      {state.hosted && canAdmin && account ? (
         <form
           id="workspace-form"
           aria-busy={limitsPhase === "saving"}
@@ -788,9 +788,7 @@ export function WorkspaceDialog({
         >
           <h3>Usage limits</h3>
           <p>
-            {account
-              ? `${centsText(account.usedCents)} spent and ${centsText(account.reservedCents)} held for active runs of your ${centsText(account.limits.monthly_cents)} monthly limit.`
-              : "Loading usage limits…"}
+            {`${centsText(account.usedCents)} spent and ${centsText(account.reservedCents)} held for active runs of your ${centsText(account.limits.monthly_cents)} monthly limit.`}
           </p>
           <div className="field-row">
             <Input
@@ -879,7 +877,7 @@ export function WorkspaceDialog({
         </form>
       ) : null}
       {canAdmin ? <VerificationTimeDefault request={request} /> : null}
-      {state.hosted && canAdmin ? (
+      {state.hosted && canAdmin && account ? (
         <form
           className="workspace-retention-form"
           onSubmit={(event) => void saveRetention(event)}
@@ -953,7 +951,7 @@ export function WorkspaceDialog({
           </div>
         </section>
       ) : null}
-      {state.hosted && canAdmin ? (
+      {state.hosted && canAdmin && account ? (
         <section className="workspace-projects">
           <h3>Customer tests</h3>
           <div className="record-list">
@@ -1154,15 +1152,10 @@ export function BillingDialog({
   const [error, setError] = useState("");
   const [amount, setAmount] = useState("20");
   const [buying, setBuying] = useState(false);
-  useEffect(() => {
-    void request<typeof status>("/api/account/billing")
-      .then(setStatus)
-      .catch((cause) =>
-        setError(
-          cause instanceof Error ? cause.message : "Could not load credits.",
-        ),
-      );
+  const load = useCallback(async () => {
+    setStatus(await request<typeof status>("/api/account/billing"));
   }, [request]);
+  const readError = useRead(load, "Could not load credits.");
   const min = (status?.minimumCents || 100) / 100;
   const max = (status?.maximumCents || 50000) / 100;
   const buy = async () => {
@@ -1200,7 +1193,9 @@ export function BillingDialog({
         description={
           status?.enabled
             ? "Credits pay for runs on Claude models at Anthropic’s price plus 30%."
-            : "New runs use your own provider key."
+            : status
+              ? "New runs use your own provider key."
+              : undefined
         }
         onClose={close}
         footer={
@@ -1261,6 +1256,8 @@ export function BillingDialog({
               </ul>
             ) : null}
           </>
+        ) : readError ? (
+          <ReadError {...readError} />
         ) : !error ? (
           <p>Loading credits…</p>
         ) : null}

@@ -145,6 +145,38 @@ try {
       );
       assert(await page.getByText(/Last used/).isVisible());
       await capture("initial");
+      await page
+        .getByRole("button", { name: "Close Agent access", exact: true })
+        .click();
+      // The owner changed the administrator to an operator with Settings open.
+      await page.route(
+        "**/api/connections",
+        (route) =>
+          route.fulfill({
+            status: 403,
+            json: {
+              error: "Your workspace role does not permit this operation.",
+            },
+          }),
+        { times: 1 },
+      );
+      await openSetting(page, "Agent access");
+      await page.getByText("Ask your Lux administrator for access.").waitFor();
+      assert.equal(
+        await page.getByRole("button", { name: "Try again" }).count(),
+        0,
+      );
+      await page
+        .getByRole("button", { name: "Close Agent access", exact: true })
+        .click();
+      await page.route(
+        "**/api/connections",
+        (route) => route.fulfill({ json: [] }),
+        { times: 1 },
+      );
+      await openSetting(page, "Agent access");
+      const empty = page.getByText("No agent applications are connected.");
+      await empty.waitFor();
       await page.getByLabel("Device name", { exact: true }).fill("Mac mini");
       const connectButton = page.getByRole("button", {
         name: "Connect this device",
@@ -188,11 +220,29 @@ try {
         await page.getByText("Ready on this device", { exact: true }).count(),
         0,
       );
+      await page.route(
+        "**/api/connections",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Applications unavailable." },
+          }),
+        { times: 1 },
+      );
       proofStatus = "ready";
       await page
         .getByRole("button", { name: "Check connection", exact: true })
         .click();
       await page.getByText("Ready on this device", { exact: true }).waitFor();
+      await page.getByText("Applications unavailable.").waitFor();
+      assert.equal(await empty.count(), 0);
+      await page
+        .locator(".connection-applications")
+        .getByRole("button", { name: "Try again" })
+        .click();
+      await page
+        .getByRole("heading", { name: "Codex · Laptop", exact: true })
+        .waitFor();
       await capture("ready");
       await page
         .getByRole("button", { name: "Disconnect", exact: true })

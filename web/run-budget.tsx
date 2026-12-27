@@ -243,6 +243,7 @@ function RunBudgetDialog({
               className="primary-action"
               type="submit"
               form="run-budget-form"
+              aria-busy={busy}
               disabled={busy || !valid}
             >
               {busy
@@ -286,7 +287,7 @@ function RunBudgetDialog({
             value={value}
             required
             autoFocus
-            disabled={busy}
+            readOnly={busy}
             onValueChange={(next) => {
               setValue(next);
               setRequestId(crypto.randomUUID());
