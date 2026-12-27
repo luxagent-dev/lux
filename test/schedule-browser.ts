@@ -60,15 +60,14 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
   });
   try {
     let saved: boolean | undefined;
+    app.store.update("agent", id, {
+      lastScheduleSkipReason: "Scheduled tests need your own AI key.",
+      skippedScheduledRuns: 1,
+    });
     await page.route("**/api/state*", async (route) => {
       const response = await route.fetch();
       const state = await response.json();
       const agent = state.agents.find((item: { id: string }) => item.id === id);
-      if (agent)
-        agent.lastScheduleSkipReason =
-          saved === undefined
-            ? "Scheduled tests need your own AI key."
-            : "Your AI key was refused.";
       const billingKeys =
         saved === undefined
           ? []
@@ -146,6 +145,9 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     await warning.waitFor({ state: "hidden" });
     assert.equal(await open.count(), 0);
 
+    app.store.update("agent", id, {
+      lastScheduleSkipReason: "Your AI key was refused.",
+    });
     saved = false;
     await page.goto(`${app.origin}/#agent/${id}`);
     await page.reload();
