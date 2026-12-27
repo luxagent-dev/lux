@@ -90,6 +90,7 @@ Ask the user before you create an account, connect Lux, or start a run that spen
 
 - [Home](${siteOrigin}/): what Lux does, with its screens on sample data
 - [Demo](${siteOrigin}/demo): the Lux dashboard on sample data, no account needed
+- [Guides](${siteOrigin}/guides): how to test apps and MCP servers with Lux
 ${evidence}
 - [Pricing](${siteOrigin}/pricing): how model and sandbox usage is billed
 - [Privacy](${siteOrigin}/privacy): what Lux stores and which providers process it

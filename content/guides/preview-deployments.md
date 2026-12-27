@@ -1,5 +1,6 @@
 ---
 title: Test every pull request on its preview
+summary: Set up Lux to test each preview and post the results on GitHub.
 description: Lux can test each GitHub pull request on its preview deployment and keep one comment with the results. What starts a check, what stops one, and what it can cost.
 perPull: 5
 defaultPerDay: 1
