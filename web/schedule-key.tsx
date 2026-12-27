@@ -1,6 +1,9 @@
 import { Button } from "@cloudflare/kumo/components/button";
 import { modelProvider, type ProviderId } from "../src/models.ts";
-import { scheduleKeyRequired } from "../src/schedule-limits.ts";
+import {
+  scheduleKeyRequired,
+  scheduleKeyRefused,
+} from "../src/schedule-limits.ts";
 import type { State } from "./model.ts";
 
 export type OpenProviderKeys = (provider: ProviderId) => void;
@@ -10,13 +13,13 @@ export function ScheduleKey({
   model,
   selected,
   open,
-  skipped = false,
+  skipped,
 }: {
   state: State;
   model?: string;
   selected?: string | null;
   open: OpenProviderKeys;
-  skipped?: boolean;
+  skipped?: string;
 }) {
   const provider = modelProvider(model);
   const key = state.billingKeys?.find(
@@ -30,28 +33,33 @@ export function ScheduleKey({
       !state.billingKeys &&
       (state.providerKeys?.[provider]?.validated ??
         (provider === "openai" && state.keyPresent));
-  if (!state.hosted || (!skipped && ready)) return null;
+  if (!state.hosted || ready) return null;
+  const refused = key
+    ? key.configured && !key.validated
+    : skipped === scheduleKeyRefused;
   const canEdit =
     !state.permissions || state.permissions.includes("credentials");
+  const message = refused
+    ? scheduleKeyRefused
+    : !canEdit && !skipped
+      ? "Ask an admin to add an AI key for scheduled tests."
+      : scheduleKeyRequired;
   return (
-    <p className={skipped ? "settings-list-note" : "hint"}>
-      {skipped ? "Last skipped: " : ""}
-      {!canEdit && !skipped
-        ? "Ask an admin to add a provider key for scheduled tests."
-        : scheduleKeyRequired}
+    <div className="schedule-key">
+      <p className={skipped ? "settings-list-note" : "hint"}>
+        {skipped ? "The last test was skipped. " : ""}
+        {message}
+      </p>
       {canEdit ? (
-        <>
-          {" "}
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => open(provider)}
-          >
-            Provider keys
-          </Button>
-        </>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => open(provider)}
+        >
+          {refused ? "Check your key" : "Add a key"}
+        </Button>
       ) : null}
-    </p>
+    </div>
   );
 }

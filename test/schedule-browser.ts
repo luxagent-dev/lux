@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, type Locator, type Page } from "playwright";
+import { modelProvider } from "../src/models.ts";
 import { createLux } from "./local-server.ts";
 import { openManualAgentEditor } from "./agent-actions.ts";
 import { checkPage } from "./ui-audit.ts";
@@ -41,6 +42,16 @@ async function openSettings(page: Page, id: string) {
   if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
 }
 
+async function checkKeySpacing(action: Locator, width: number) {
+  const gap = await action.evaluate((button) => {
+    const text = button.previousElementSibling!.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    return { rows: rect.top - text.bottom, columns: rect.left - text.right };
+  });
+  if (width === 390) assert.equal(Math.round(gap.rows), 12);
+  else assert(gap.rows < 0 && gap.columns >= 12);
+}
+
 // A member can edit a schedule without permission to manage the workspace's keys.
 async function scheduleHelp(id: string, width: number, member: boolean) {
   const page = await browser.newPage({
@@ -48,20 +59,37 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     reducedMotion: "reduce",
   });
   try {
+    let saved: boolean | undefined;
     await page.route("**/api/state*", async (route) => {
       const response = await route.fetch();
       const state = await response.json();
       const agent = state.agents.find((item: { id: string }) => item.id === id);
       if (agent)
         agent.lastScheduleSkipReason =
-          "Scheduled tests need a valid provider key.";
+          saved === undefined
+            ? "Scheduled tests need your own AI key."
+            : "Your AI key was refused.";
+      const billingKeys =
+        saved === undefined
+          ? []
+          : [
+              {
+                id: "default",
+                provider: modelProvider(agent?.model),
+                configured: true,
+                validated: saved,
+                isDefault: true,
+                name: "Default",
+                updatedAt: null,
+              },
+            ];
       await route.fulfill({
         response,
         json: {
           ...state,
           hosted: true,
           keyPresent: false,
-          billingKeys: [],
+          billingKeys,
           ...(member
             ? { role: "member", permissions: ["read", "write", "run"] }
             : {}),
@@ -73,14 +101,17 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     );
     await page.goto(`${app.origin}/#agent/${id}`);
     await page
-      .getByText(/Last skipped: Scheduled tests need a valid provider key/)
+      .getByText(
+        /The last test was skipped. Scheduled tests need your own AI key/,
+      )
       .waitFor();
     const keys = page.getByRole("button", {
-      name: "Provider keys",
+      name: "Add a key",
       exact: true,
     });
     assert.equal(await keys.count(), member ? 0 : 1);
     if (!member) {
+      await checkKeySpacing(keys, width);
       await keys.click();
       await page.locator("#openai-form").waitFor();
       await page.keyboard.press("Escape");
@@ -89,17 +120,18 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     await openSettings(page, id);
     const editor = page.locator("#editor");
     const open = editor.getByRole("button", {
-      name: "Provider keys",
+      name: "Add a key",
       exact: true,
     });
     const warning = editor.getByText(
       member
-        ? /Ask an admin to add a provider key/
-        : /Scheduled tests need a valid provider key/,
+        ? /Ask an admin to add an AI key/
+        : /Scheduled tests need your own AI key/,
     );
     await warning.waitFor();
     assert.equal(await open.count(), member ? 0 : 1);
     if (!member) {
+      await checkKeySpacing(open, width);
       const name = editor.locator("#f-name");
       await name.fill("Keep this edit");
       await open.click();
@@ -113,6 +145,29 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     await frequency(page).getByRole("button", { name: "Off" }).click();
     await warning.waitFor({ state: "hidden" });
     assert.equal(await open.count(), 0);
+
+    saved = false;
+    await page.goto(`${app.origin}/#agent/${id}`);
+    await page.reload();
+    await page
+      .getByText("The last test was skipped. Your AI key was refused.")
+      .waitFor();
+    await openSettings(page, id);
+    await editor
+      .getByText("Your AI key was refused.", { exact: true })
+      .waitFor();
+    assert.equal(
+      await editor.getByRole("button", { name: "Check your key" }).count(),
+      member ? 0 : 1,
+    );
+
+    saved = true;
+    await page.reload();
+    await page.getByRole("heading", { name: "When it runs" }).waitFor();
+    assert.equal(await page.locator(".schedule-key").count(), 0);
+    await openSettings(page, id);
+    await frequency(page).waitFor();
+    assert.equal(await editor.locator(".schedule-key").count(), 0);
   } finally {
     await page.close();
   }

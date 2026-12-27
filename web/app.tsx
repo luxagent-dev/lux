@@ -26,6 +26,7 @@ import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import {
   scheduleEnabled,
   scheduleKeyRequired,
+  scheduleKeyRefused,
 } from "../src/schedule-limits.ts";
 import {
   agentListGroup,
@@ -4693,13 +4694,14 @@ function AgentView({
                 />
               ) : null}
             </SettingsList>
-            {agent.lastScheduleSkipReason === scheduleKeyRequired ? (
+            {agent.lastScheduleSkipReason === scheduleKeyRequired ||
+            agent.lastScheduleSkipReason === scheduleKeyRefused ? (
               <ScheduleKey
                 state={state}
                 model={agent.model}
                 selected={agent.providerKeyId}
                 open={openProviderKeys}
-                skipped
+                skipped={agent.lastScheduleSkipReason}
               />
             ) : null}
           </section>
@@ -4853,7 +4855,8 @@ function scheduleText(agent: Agent) {
       ? `$${((agent.scheduledCostCapacityCents ?? 0) / 100).toFixed(2)} of $${(agent.maxScheduledCostCents / 100).toFixed(2)} cost capacity`
       : "",
     agent.lastScheduleSkipReason &&
-    agent.lastScheduleSkipReason !== scheduleKeyRequired
+    agent.lastScheduleSkipReason !== scheduleKeyRequired &&
+    agent.lastScheduleSkipReason !== scheduleKeyRefused
       ? `last skipped: ${agent.lastScheduleSkipReason}`
       : "",
   ]
