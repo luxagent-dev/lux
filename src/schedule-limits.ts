@@ -1,3 +1,6 @@
+export const scheduleKeyRequired = "Scheduled tests need a valid provider key.";
+export const scheduleStartFailed = "Lux couldn’t start this test.";
+
 export function cronParts(agent: { cronExpression?: string }) {
   const value = agent.cronExpression?.trim();
   if (!value) return;

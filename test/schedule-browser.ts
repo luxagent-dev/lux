@@ -16,7 +16,9 @@ const output = "test-results/schedule-browser";
 await mkdir(output, { recursive: true });
 process.env.OPENAI_API_KEY = "offline-test-not-real";
 const app = await createLux({ directory, port: 0, worker: false });
-const browser = await chromium.launch();
+const browser = await chromium.launch(
+  process.platform === "darwin" ? { channel: "chrome" } : {},
+);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const receipt: Record<string, unknown> = { origin: "local createLux" };
 const frequency = (page: Page) =>
@@ -37,6 +39,83 @@ async function openSettings(page: Page, id: string) {
   await page.locator("#editor").waitFor();
   const more = page.getByRole("button", { name: "More options", exact: true });
   if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
+}
+
+// A member can edit a schedule without permission to manage the workspace's keys.
+async function scheduleHelp(id: string, width: number, member: boolean) {
+  const page = await browser.newPage({
+    viewport: { width, height: width === 390 ? 844 : 960 },
+    reducedMotion: "reduce",
+  });
+  try {
+    await page.route("**/api/state*", async (route) => {
+      const response = await route.fetch();
+      const state = await response.json();
+      const agent = state.agents.find((item: { id: string }) => item.id === id);
+      if (agent)
+        agent.lastScheduleSkipReason =
+          "Scheduled tests need a valid provider key.";
+      await route.fulfill({
+        response,
+        json: {
+          ...state,
+          hosted: true,
+          keyPresent: false,
+          billingKeys: [],
+          ...(member
+            ? { role: "member", permissions: ["read", "write", "run"] }
+            : {}),
+        },
+      });
+    });
+    await page.route("**/api/account/provider-keys", (route) =>
+      route.fulfill({ json: { keys: [] } }),
+    );
+    await page.goto(`${app.origin}/#agent/${id}`);
+    await page
+      .getByText(/Last skipped: Scheduled tests need a valid provider key/)
+      .waitFor();
+    const keys = page.getByRole("button", {
+      name: "Provider keys",
+      exact: true,
+    });
+    assert.equal(await keys.count(), member ? 0 : 1);
+    if (!member) {
+      await keys.click();
+      await page.locator("#openai-form").waitFor();
+      await page.keyboard.press("Escape");
+      await page.locator("#openai-form").waitFor({ state: "hidden" });
+    }
+    await openSettings(page, id);
+    const editor = page.locator("#editor");
+    const open = editor.getByRole("button", {
+      name: "Provider keys",
+      exact: true,
+    });
+    const warning = editor.getByText(
+      member
+        ? /Ask an admin to add a provider key/
+        : /Scheduled tests need a valid provider key/,
+    );
+    await warning.waitFor();
+    assert.equal(await open.count(), member ? 0 : 1);
+    if (!member) {
+      const name = editor.locator("#f-name");
+      await name.fill("Keep this edit");
+      await open.click();
+      const dialog = page.getByRole("dialog", { name: "AI provider keys" });
+      await dialog.locator("#openai-form").waitFor();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      await warning.waitFor();
+      assert.equal(await name.inputValue(), "Keep this edit");
+    }
+    await frequency(page).getByRole("button", { name: "Off" }).click();
+    await warning.waitFor({ state: "hidden" });
+    assert.equal(await open.count(), 0);
+  } finally {
+    await page.close();
+  }
 }
 
 try {
@@ -228,6 +307,10 @@ try {
   } finally {
     await pacific.close();
   }
+
+  for (const width of [390, 1440])
+    for (const member of [false, true])
+      await scheduleHelp(saved.id, width, member);
 
   // Turning the schedule off saves a manual agent.
   await openSettings(page, saved.id);
