@@ -316,6 +316,7 @@ try {
     reducedMotion: "reduce",
   });
   try {
+    await preloadPage.clock.install();
     await preloadPage.goto(`${app.origin}/#runs`);
     const row = preloadPage.locator(`a[href="#run/${run.id}"]`).first();
     await row.waitFor();
@@ -325,13 +326,21 @@ try {
       if (new URL(request.url()).pathname === `/api/runs/${run.id}`)
         runReads.push(Date.now());
     });
+    // A pause between driver calls must not turn a pass into a rest.
+    await preloadPage.clock.pauseAt(Date.now() + 5000);
     const box = (await row.boundingBox())!;
     await preloadPage.mouse.move(box.x + 5, box.y + box.height / 2);
+    // Leave just before the 100 ms rest that starts a preload.
+    await preloadPage.clock.runFor(95);
     await preloadPage.mouse.move(box.x + 5, box.y - 200);
-    await preloadPage.waitForTimeout(300);
+    await preloadPage.clock.runFor(300);
     const passedOver = runReads.length;
+    await preloadPage.clock.resume();
+    const preloaded = preloadPage.waitForRequest(
+      (request) => new URL(request.url()).pathname === `/api/runs/${run.id}`,
+    );
     await row.hover();
-    await preloadPage.waitForTimeout(300);
+    await preloaded;
     const rested = runReads.length;
     await row.click();
     await preloadPage.locator(".run-layout").waitFor();

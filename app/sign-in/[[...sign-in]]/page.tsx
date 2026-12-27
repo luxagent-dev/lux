@@ -122,7 +122,7 @@ export default async function Page({
     );
   }
   return (
-    <AuthPage>
+    <AuthPage hostedFlow="sign-in">
       {ended}
       <AuthCard flow="sign-in" switchUrl={switchUrl}>
         <SignIn

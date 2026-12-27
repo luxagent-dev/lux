@@ -18,7 +18,7 @@ import {
   ComparisonViewer,
   defaultComparisonPreferences,
 } from "./review-comparison.tsx";
-import { ReviewTabs } from "./check-list.tsx";
+import { ReviewHeading } from "./check-list.tsx";
 import { navigate, type RequestFn } from "./model.ts";
 import { reviewPath, type ReviewLocation } from "../src/review-route.ts";
 import { oldestReviewFirst } from "../src/review-order.ts";
@@ -213,13 +213,10 @@ export function Reviews({
   return (
     <section className="review-workspace" aria-label="Pull request reviews">
       <header className="review-source">
-        <div className="review-source-heading">
-          <h1>Reviews</h1>
-          <ReviewTabs current="fixes" />
-          {connectionState.phase === "loading" && (
-            <p role="status">Loading GitHub connections…</p>
-          )}
-        </div>
+        <ReviewHeading current="fixes" />
+        {connectionState.phase === "loading" && (
+          <p role="status">Loading GitHub connections…</p>
+        )}
         {connection?.installations.length ? (
           <Popover
             modal
