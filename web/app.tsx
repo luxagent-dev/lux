@@ -2728,8 +2728,8 @@ export function WorkspaceLoading({ slug }: { slug?: string } = {}) {
       const bar = [".mobile-menu-bar", ".lux-sidebar"].find((selector) =>
         link?.closest(selector),
       );
-      const href = link?.getAttribute("href");
-      focusedLink = bar && href ? `${bar} a[href="${CSS.escape(href)}"]` : "";
+      // The workspace name arrives with the data, changing the link's href.
+      focusedLink = bar && link?.id ? `#${CSS.escape(link.id)}` : "";
     },
     [],
   );
@@ -3164,6 +3164,7 @@ function MobileNavigation({
             {navigationItems.map((item) => (
               <a
                 key={item.path}
+                id={`mobile-${item.path}-nav`}
                 href={sectionHref(item.path, slug)}
                 data-active={section === item.path || undefined}
                 aria-current={

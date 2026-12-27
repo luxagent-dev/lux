@@ -540,7 +540,8 @@ try {
               .waitFor();
             continue;
           }
-          const returnTo = new URL(page.url()).hash;
+          const returnTo = new URL(page.url());
+          assert.match(returnTo.pathname, /^\/personal-[a-f0-9]+\/findings$/);
           // Hold the data response in this document. Navigating away discards
           // the wait without leaving a network route for Playwright to finish.
           const refresh = async () => {
@@ -608,7 +609,7 @@ try {
               .waitFor();
             assert.equal(
               new URL(page.url()).searchParams.get("redirect_url"),
-              "/" + returnTo,
+              returnTo.pathname + returnTo.search + returnTo.hash,
             );
             continue;
           }
