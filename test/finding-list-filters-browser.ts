@@ -531,6 +531,57 @@ try {
         `#findings?workspaceOwner=${encodeURIComponent(owner)}&projectId=${queues.personal.projects["My Shop"]}&${usual}`,
       );
       await first.getByText("Can't load findings").first().waitFor();
+      if (entries) {
+        const invitation = await call(
+          "user_token_email_" + randomUUID(),
+          "POST",
+          "/findings/team/invites",
+          {
+            email: as.slice("user_token_email_".length) + "@example.test",
+            role: "member",
+          },
+        );
+        const code = new URL(invitation.inviteUrl).searchParams.get("token")!;
+        const row = mine.findings[0]!;
+        const { slug, number } = (
+          await pool.query(
+            "SELECT lux_workspace_slug(owner) AS slug, data->>'code' AS number FROM lux_records WHERE owner=$1 AND kind='finding' AND id=$2",
+            [workspace, row.id],
+          )
+        ).rows[0];
+        const destination = `${origin}/${slug}/finding/${number}/our-shop-cart-is-empty`;
+        const accept = "**/api/findings/team/invites/accept";
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await first.route(accept, async (route) => {
+          await held;
+          await route.continue();
+        });
+        try {
+          const joined = first.waitForResponse(accept);
+          await first.goto(`${origin}/${slug}/findings?findingInvite=${code}`);
+          await first.getByText("Joining the findings queue").first().waitFor();
+          await first
+            .locator(".finding-list-title a", { hasText: row.title })
+            .click();
+          await first.waitForURL(destination);
+          release();
+          assert.equal((await joined).status(), 200);
+          await first.getByText("You joined the finding queue.").waitFor();
+          assert.equal(first.url(), destination);
+          assert.equal(
+            (await context.cookies()).find(
+              (cookie) => cookie.name === "lux_workspace",
+            )?.value,
+            company,
+          );
+        } finally {
+          release();
+          await first.unroute(accept);
+        }
+      }
     } else {
       await fresh();
       await shows("before a saved view", []);
