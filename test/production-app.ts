@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 
 // Starts the app built in a checkout without a database. The homepage and demo
 // need none.
@@ -7,7 +7,7 @@ export async function startProductionApp(
   directory = ".",
   settings: Record<string, string> = {},
 ) {
-  const port = await freePort();
+  const port = testPort();
   const origin = `http://localhost:${port}`;
   const child = spawn(
     process.execPath,

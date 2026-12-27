@@ -16,7 +16,7 @@ import { resolve } from "node:path";
 import { Pool } from "pg";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 
 const clerk = clerkBuildFixture();
 const url = process.env.LUX_TEST_DATABASE_URL;
@@ -80,7 +80,7 @@ const reconciled = () =>
 await reconciled();
 
 const secret = randomBytes(32).toString("hex");
-const port = await freePort();
+const port = testPort();
 const origin = `http://localhost:${port}`;
 const { publicKey, privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,

@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 
 // Real production Next and Clerk JWT verification with an isolated disposable
 // database. Vendor transports are preloaded fixtures; no paid credentials enter it.
@@ -57,7 +57,7 @@ export async function createHostedHTTPFixture(
   };
   try {
     await migrate(pool);
-    const port = await freePort(),
+    const port = testPort(),
       origin = `http://localhost:${port}`,
       encryption = randomBytes(32).toString("base64"),
       cronSecret = randomBytes(32).toString("hex"),

@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Pool } from "pg";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 import { migrate } from "../scripts/migrate.ts";
 
 export async function performanceDatabase({
@@ -51,7 +51,7 @@ export async function performanceDatabase({
     }
   }
   const directory = await mkdtemp(join(tmpdir(), "lux-performance-pg-"));
-  const port = await freePort();
+  const port = testPort();
   try {
     execFileSync("postgres", ["--version"], { stdio: "ignore" });
     execFileSync(

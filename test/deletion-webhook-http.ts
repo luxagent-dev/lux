@@ -4,7 +4,7 @@ import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { spawn } from "node:child_process";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 import { verifyDeletionWebhook } from "./deletion-webhook.ts";
 
 const clerk = clerkBuildFixture();
@@ -15,7 +15,7 @@ assert(
 );
 const pool = new Pool({ connectionString: url });
 await migrate(pool);
-const port = await freePort(),
+const port = testPort(),
   origin = `http://localhost:${port}`;
 const encryption = randomBytes(32).toString("base64");
 Object.assign(process.env, {

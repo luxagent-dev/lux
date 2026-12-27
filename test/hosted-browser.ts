@@ -21,7 +21,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { chromium, type Locator } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { defaultScope } from "../src/scope.ts";
 import { DEFAULT_MODEL, MODELS, modelRates } from "../src/models.ts";
@@ -42,7 +42,7 @@ assert(
 const pool = new Pool({ connectionString: url });
 await migrate(pool);
 const secret = randomBytes(32).toString("hex"),
-  port = await freePort(),
+  port = testPort(),
   origin = `http://localhost:${port}`,
   userId = `user_${randomUUID()}`,
   owner = `clerk:${userId}`;
@@ -77,7 +77,7 @@ const encryptionKey = randomBytes(32).toString("base64");
 process.env.LUX_ENCRYPTION_KEY = encryptionKey;
 // The API token journey serves a synthetic provider on this port. The server's
 // own hosted run checks reach it through test/openai-fixture.ts.
-const providerPort = await freePort();
+const providerPort = testPort();
 const child = spawn(
   process.execPath,
   [

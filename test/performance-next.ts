@@ -2,7 +2,7 @@ import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { spawn } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { resolve } from "node:path";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 import { performanceDatabase } from "./performance-database.ts";
 
 export async function performanceNext(
@@ -10,7 +10,7 @@ export async function performanceNext(
   serverTimeZone?: string,
 ) {
   const clerk = clerkBuildFixture(directory);
-  const port = await freePort();
+  const port = testPort();
   const origin = `http://localhost:${port}`;
   const { publicKey, privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
