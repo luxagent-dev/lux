@@ -253,6 +253,7 @@ export function FixSettingsDialog({
                 form="fix-settings-form"
                 variant="secondary"
                 className="primary-action"
+                aria-busy={saving}
                 disabled={!settings || saving}
               >
                 {saving ? "Saving…" : "Save"}

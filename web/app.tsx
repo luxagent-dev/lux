@@ -5676,7 +5676,8 @@ function FindingView({
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [githubIssueOpen, setGithubIssueOpen] = useState(false);
   const [jiraOpen, setJiraOpen] = useState(false);
-  const [noteOpen, setNoteOpen] = useState(false);
+  const editNote = useRef<HTMLButtonElement>(null);
+  const [noteOpen, setNoteOpen] = useState<"add" | "edit">();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
@@ -5892,7 +5893,8 @@ function FindingView({
                 <ArcButton
                   variant="ghost"
                   size="sm"
-                  onClick={() => setNoteOpen(true)}
+                  ref={editNote}
+                  onClick={() => setNoteOpen("edit")}
                 >
                   Edit note
                 </ArcButton>
@@ -5962,7 +5964,8 @@ function FindingView({
             ["confirmed", "suspected"].includes(finding.status) ? (
               <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
-                  key={`${finding.id}-${fixesRevision}`}
+                  key={finding.id}
+                  revision={fixesRevision}
                   configure={
                     !state.permissions || state.permissions.includes("admin")
                       ? () => openProjectFixSettings(finding.projectId)
@@ -6006,7 +6009,7 @@ function FindingView({
         {noteOpen ? (
           <DeferredContent
             title={finding.note ? "Edit note" : "Add note"}
-            close={() => setNoteOpen(false)}
+            close={() => setNoteOpen(undefined)}
           >
             <FindingNoteDialog
               id={finding.id}
@@ -6014,8 +6017,11 @@ function FindingView({
               request={request}
               saved={changed}
               close={() => {
-                setNoteOpen(false);
-                focusActions();
+                setNoteOpen(undefined);
+                requestAnimationFrame(() => {
+                  const opener = noteOpen === "edit" && editNote.current;
+                  (opener || actionsTrigger.current)?.focus();
+                });
               }}
             />
           </DeferredContent>
@@ -6180,7 +6186,7 @@ function FindingView({
                 {canEdit && !finding.note ? (
                   <Menu.Item
                     icon={<EditIcon />}
-                    onClick={() => setNoteOpen(true)}
+                    onClick={() => setNoteOpen("add")}
                   >
                     Add note
                   </Menu.Item>

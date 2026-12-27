@@ -1,3 +1,4 @@
+import { saveElementPicture } from "./element-picture.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import assert from "node:assert/strict";
@@ -190,9 +191,10 @@ try {
           fullPage: true,
         });
         if (await page.getByRole("dialog").isVisible())
-          await page.getByRole("dialog").screenshot({
-            path: `${output}/${width}-${theme}-${state}-dialog.png`,
-          });
+          await saveElementPicture(
+            page.getByRole("dialog"),
+            `${output}/${width}-${theme}-${state}-dialog.png`,
+          );
         assert.deepEqual(
           report.findings.filter((finding) => !measured.has(finding.selector)),
           [],
@@ -225,6 +227,15 @@ try {
       await dialog.getByRole("button", { name: "Add check" }).click();
       await dialog.getByRole("textbox", { name: "Check 2" }).fill("typecheck");
       await audit("build-and-checks");
+      // The first Remove button stays mounted but becomes disabled.
+      const addFolder = dialog.getByRole("button", { name: "Add folder" });
+      await addFolder.press("Enter");
+      await dialog.getByRole("textbox", { name: "Folder 2" }).fill("lib");
+      await dialog.getByRole("button", { name: "Remove src" }).press("Enter");
+      await addFolder.and(page.locator(":focus")).waitFor();
+      const folder = dialog.getByRole("textbox", { name: "Folder 1" });
+      assert.equal(await folder.inputValue(), "lib");
+      await folder.fill("src");
       // Removing a row by keyboard goes on to the row that adds one. A second
       // Enter must not remove another row or close the window.
       await dialog.getByRole("button", { name: "Add check" }).click();
@@ -301,12 +312,32 @@ try {
         .waitFor();
       await dialog
         .getByRole("button", { name: "Save", exact: true })
-        .and(page.locator(":enabled"))
+        .and(page.locator(":enabled:focus"))
         .waitFor();
       await audit("access-error");
       fail = false;
+      // At the maximum, Tab in either direction continues from the stepper.
+      const increase = dialog.getByRole("button", {
+        name: "Increase time limit",
+      });
+      const decrease = dialog.getByRole("button", {
+        name: "Decrease time limit",
+      });
+      await increase.focus();
+      for (let minute = 5; minute < 20; minute++)
+        await page.keyboard.press("Enter");
+      await dialog.getByText("20 min", { exact: true }).waitFor();
+      assert.ok(await increase.isDisabled());
+      await page.keyboard.press("Tab");
+      await dialog
+        .getByRole("button", { name: "Decrease cost limit" })
+        .and(page.locator(":focus"))
+        .waitFor();
+      await decrease.press("Enter");
+      await increase.press("Enter");
+      await page.keyboard.press("Shift+Tab");
+      await decrease.and(page.locator(":focus")).waitFor();
       // Cancel discards the unsaved change.
-      await dialog.getByRole("button", { name: "Increase time limit" }).click();
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
       await fixes.and(page.locator(":focus")).waitFor();
@@ -324,13 +355,24 @@ try {
       await create.waitFor();
       assert.equal(await create.locator('svg[aria-hidden="true"]').count(), 1);
       await audit("finding-ready");
-      await panel
-        .getByRole("button", { name: "Project settings", exact: true })
-        .click();
+      const projectSettings = panel.getByRole("button", {
+        name: "Project settings",
+        exact: true,
+      });
+      await projectSettings.press("Enter");
       await dialog.getByRole("button", { name: "Increase cost limit" }).click();
       assert.equal((await save()).status(), 200);
       await dialog.waitFor({ state: "hidden" });
       await panel.getByText("$0.75", { exact: true }).waitFor();
+      await projectSettings.and(page.locator(":focus")).waitFor();
+      const setup = panel.getByRole("button", { name: "Set up draft fixes" });
+      for (const next of [setup, projectSettings]) {
+        await page.keyboard.press("Enter");
+        await dialog.getByRole("switch", { name: "Draft fixes" }).click();
+        assert.equal((await save()).status(), 200);
+        await dialog.waitFor({ state: "hidden" });
+        await next.and(page.locator(":focus")).waitFor();
+      }
       assert.equal(await panel.locator("form").count(), 0);
       await page.clock.install();
       await create.click();
