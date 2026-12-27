@@ -5888,7 +5888,8 @@ function FindingView({
             ["confirmed", "suspected"].includes(finding.status) ? (
               <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
-                  key={`${finding.id}-${fixesRevision}`}
+                  key={finding.id}
+                  revision={fixesRevision}
                   configure={
                     !state.permissions || state.permissions.includes("admin")
                       ? () => openProjectFixSettings(finding.projectId)

@@ -334,6 +334,14 @@ try {
       await dialog.waitFor({ state: "hidden" });
       await panel.getByText("$0.75", { exact: true }).waitFor();
       await projectSettings.and(page.locator(":focus")).waitFor();
+      const setup = panel.getByRole("button", { name: "Set up draft fixes" });
+      for (const next of [setup, projectSettings]) {
+        await page.keyboard.press("Enter");
+        await dialog.getByRole("switch", { name: "Draft fixes" }).click();
+        assert.equal((await save()).status(), 200);
+        await dialog.waitFor({ state: "hidden" });
+        await next.and(page.locator(":focus")).waitFor();
+      }
       assert.equal(await panel.locator("form").count(), 0);
       await page.clock.install();
       await create.click();
