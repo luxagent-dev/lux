@@ -2318,6 +2318,7 @@ export function Dashboard({
         <DeferredContent title="Connections" close={closeConnections}>
           <ConnectionsDialog
             request={request}
+            canManageEmail={allowed(state, "admin")}
             agents={state?.agents || []}
             projects={state?.projects || []}
             hosted={!!state?.hosted}

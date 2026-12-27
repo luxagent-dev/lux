@@ -11,6 +11,7 @@ export function useRead(
   const [failure, setFailure] = useState<{
     load: typeof load;
     message: string;
+    status?: number;
     attempt: number;
   }>();
   useEffect(() => {
@@ -30,6 +31,7 @@ export function useRead(
             load,
             attempt,
             message: cause instanceof Error ? cause.message : fallback,
+            status: (cause as { status?: number } | null)?.status,
           });
       },
     );
@@ -38,6 +40,7 @@ export function useRead(
   if (!failure || failure.load !== load) return null;
   return {
     message: failure.message,
+    status: failure.status,
     pending: attempt !== failure.attempt,
     retry: () => setAttempt(failure.attempt + 1),
   };
@@ -72,12 +75,14 @@ export function RetryButton({
 
 export function ReadError({
   message,
+  status,
   pending,
   retry,
   text,
   menu,
 }: {
   message: string;
+  status?: number;
   pending: boolean;
   retry: () => void;
   text?: string;
@@ -90,14 +95,16 @@ export function ReadError({
     return (
       <>
         <Menu.Item disabled>{message}</Menu.Item>
-        <Menu.Item
-          closeOnClick={false}
-          aria-disabled={pending}
-          aria-busy={pending}
-          onClick={onClick}
-        >
-          Try again
-        </Menu.Item>
+        {status !== 403 && (
+          <Menu.Item
+            closeOnClick={false}
+            aria-disabled={pending}
+            aria-busy={pending}
+            onClick={onClick}
+          >
+            Try again
+          </Menu.Item>
+        )}
       </>
     );
   return (
@@ -109,7 +116,7 @@ export function ReadError({
       ) : (
         <Banner variant="error">{message}</Banner>
       )}
-      <RetryButton pending={pending} retry={retry} />
+      {status !== 403 && <RetryButton pending={pending} retry={retry} />}
     </>
   );
 }

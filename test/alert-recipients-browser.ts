@@ -906,6 +906,35 @@ try {
     await memberView.page.screenshot({
       path: `${output}/company-member-${width}.png`,
     });
+    await memberView.page.route("**/api/deployments/github", (route) =>
+      route.fulfill({
+        status: 403,
+        json: { error: "Deployment access denied." },
+      }),
+    );
+    await memberView.page.goto(
+      `${origin}/?github=connected&agentId=${randomUUID()}`,
+    );
+    const connections = memberView.page.getByRole("dialog", {
+      name: "Connections",
+    });
+    await connections.getByText("Deployment access denied.").waitFor();
+    await connections
+      .getByText("Your workspace role does not permit this operation.")
+      .waitFor();
+    assert.equal(
+      await connections.getByRole("button", { name: "Try again" }).count(),
+      0,
+    );
+    if (width === 390)
+      await connections
+        .getByRole("button", { name: "All connections" })
+        .click();
+    await connections.getByRole("button", { name: /^Webhook/ }).waitFor();
+    assert.equal(
+      await connections.getByRole("button", { name: /^Email/ }).count(),
+      0,
+    );
     await memberView.context.unrouteAll({ behavior: "ignoreErrors" });
     await memberView.context.close();
   }

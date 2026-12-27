@@ -607,6 +607,7 @@ function EmailDestination({
 
 export function ConnectionsDialog({
   request,
+  canManageEmail,
   close,
   notify,
   agentId,
@@ -620,6 +621,7 @@ export function ConnectionsDialog({
   notify: (message: string) => void;
   agentId?: string;
   deploymentAgentId?: string;
+  canManageEmail: boolean;
   agents: Agent[];
   projects: Project[];
   hosted: boolean;
@@ -711,7 +713,9 @@ export function ConnectionsDialog({
       loaded,
       loadError,
     ),
-    email: reported.email ?? { state: "loading" },
+    email: canManageEmail
+      ? (reported.email ?? { state: "loading" })
+      : { state: "hidden" },
     webhook: loadError
       ? { state: "unavailable" }
       : !loaded
