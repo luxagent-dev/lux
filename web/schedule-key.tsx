@@ -33,10 +33,9 @@ export function ScheduleKey({
       !state.billingKeys &&
       (state.providerKeys?.[provider]?.validated ??
         (provider === "openai" && state.keyPresent));
-  if (!state.hosted || ready) return null;
-  const refused = key
-    ? key.configured && !key.validated
-    : skipped === scheduleKeyRefused;
+  const refused =
+    skipped === scheduleKeyRefused || (key?.configured && !key.validated);
+  if (!state.hosted || (ready && !refused)) return null;
   const canEdit =
     !state.permissions || state.permissions.includes("credentials");
   const message = refused

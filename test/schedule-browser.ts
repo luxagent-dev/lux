@@ -166,6 +166,16 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
 
     saved = true;
     await page.reload();
+    await page
+      .getByText("The last test was skipped. Your AI key was refused.")
+      .waitFor();
+    assert.equal(
+      await page.getByRole("button", { name: "Check your key" }).count(),
+      member ? 0 : 1,
+    );
+
+    app.store.update("agent", id, { lastScheduleSkipReason: undefined });
+    await page.reload();
     await page.getByRole("heading", { name: "When it runs" }).waitFor();
     assert.equal(await page.locator(".schedule-key").count(), 0);
     await openSettings(page, id);
