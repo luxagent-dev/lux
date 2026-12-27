@@ -139,17 +139,21 @@ export function pagePath(
 
 // Sign-in services only need the stable portion of an address.
 export function withoutPageTitle(path: string) {
-  const stable = path.replace(
+  let stable = path.replace(
     /^(\/[a-z0-9-]+\/(?:finding|agent|project)\/[^/?#]+)\/[^/?#]+/,
     "$1",
   );
+  const url = new URL(stable, "https://lux.invalid");
+  if (url.searchParams.has("redirect_url") && workspaceRewrite(url.pathname)) {
+    url.searchParams.delete("redirect_url");
+    stable = url.pathname + url.search + url.hash;
+  }
   if (
     !/^\/[a-z0-9-]+\/(?:agent|project|finding|run)\/[^/?#]+(?:[?#]|$)/.test(
       stable,
     )
   )
     return stable;
-  const url = new URL(stable, "https://lux.invalid");
   const project = url.pathname.split("/")[2] === "project";
   const mode = url.searchParams.get("mode");
   const query = project ? url.searchParams : new URLSearchParams();
