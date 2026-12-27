@@ -190,6 +190,10 @@ test(
         },
       );
       await waiting;
+      await store.query(
+        "INSERT INTO lux_jira_creations(owner,finding_id,site_url,project_key,state) VALUES($1,$2,'https://example.atlassian.net','FW','uncertain')",
+        [store.owner, randomUUID()],
+      );
       await requestAccountDeletion(store);
       release();
       await assert.rejects(lateMutation, /Account is deleted/);
@@ -309,6 +313,7 @@ test(
         "lux_github_installations",
         "lux_webhooks",
         "lux_linear_connections",
+        "lux_jira_creations",
       ])
         assert.equal(
           (

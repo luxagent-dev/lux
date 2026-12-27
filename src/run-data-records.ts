@@ -25,7 +25,6 @@ export const runDataTables = [
     "lux_linear_links",
     "lux_linear_creations",
     "lux_jira_links",
-    "lux_jira_creations",
   ].map((table) => [table, "owner=$1 AND finding_id=ANY($3::uuid[])"]),
   ...[
     "lux_discord_finding_threads",
