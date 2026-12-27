@@ -283,6 +283,28 @@ try {
     };
     const found = ["All findings", "“cart”"];
 
+    if (entries) {
+      const { slug } = (
+        await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+          workspace || owner,
+        ])
+      ).rows[0];
+      const filtered = `${origin}/${slug}/findings?severity=high&snooze=all`;
+      const expired = "q".repeat(43);
+      const refused = first.waitForResponse(
+        "**/api/findings/team/invites/accept",
+      );
+      await first.goto(filtered + "&findingInvite=" + expired);
+      const response = await refused;
+      assert.equal(response.request().postDataJSON().token, expired);
+      assert.equal(response.status(), 404);
+      await first.waitForURL(filtered);
+      await shows("keep filters after an expired invitation", [
+        "High",
+        "All findings",
+      ]);
+    }
+
     // From list to list, and back through all of them.
     await fresh();
     await shows("open the app", []);

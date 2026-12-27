@@ -29,6 +29,7 @@ function routeKey(path: string = location.pathname + location.search) {
   if (!path.includes("?")) return path;
   const url = new URL(path, location.origin);
   url.searchParams.delete("mode");
+  url.searchParams.delete("findingInvite");
   return url.pathname + url.search;
 }
 export function installPage(page: OpenPage & { requested: string }) {
