@@ -186,7 +186,10 @@ try {
       await form(page).waitFor();
       await page.goForward();
       await form(page).waitFor({ state: "detached" });
-      await onFindings(page);
+      // Forward can restore the list with its default filters in the address.
+      await page.waitForURL((url) => url.hash.split("?", 1)[0] === "#findings");
+      await page.locator(".lux-sidebar, .mobile-topbar").first().waitFor();
+      await heading(page, "Findings").waitFor();
       await lookAround(page);
 
       // Signed out, Back asks to sign in again instead of showing the old form
@@ -392,6 +395,36 @@ try {
     await reset.goto(url);
     await reset.getByText(expired).waitFor();
     await reset.close();
+
+    // Switching accounts from a workspace invitation should take the invited
+    // person straight back to Join, even if the link had other parameters.
+    const invitation = randomBytes(32).toString("base64url");
+    await local.pool.query(
+      "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES(gen_random_uuid(),$1,'member@example.test',$2,'local:owner',now()+interval '1 day','operator')",
+      [workspace, digest(invitation)],
+    );
+    const destination = "/?workspaceInvite=" + invitation;
+    const join = await browser.newPage();
+    const signInto = async (address: string) => {
+      await form(join).fill(address);
+      await join.getByLabel("Password", { exact: true }).fill(password);
+      await join.getByRole("button", { name: "Sign in", exact: true }).click();
+    };
+    await join.goto(signIn);
+    await signInto(email);
+    await onFindings(join);
+    await join.goto(local.origin + destination + "&tracking=sample");
+    await join.getByRole("button", { name: "Use another account" }).click();
+    await form(join).waitFor();
+    assert.equal(
+      new URL(join.url()).searchParams.get("redirect_url"),
+      destination,
+    );
+    await signInto("member@example.test");
+    await join
+      .getByRole("button", { name: "Join Harbor", exact: true })
+      .waitFor();
+    await join.close();
   } finally {
     await local.close();
   }

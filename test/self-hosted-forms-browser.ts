@@ -19,7 +19,11 @@ const referers: (string | undefined)[] = [];
 // Another site, on another host name, that records who sent people to it.
 const elsewhere = createServer((request, response) => {
   referers.push(request.headers.referer);
-  response.setHeader("Content-Type", "text/html").end("<h1>Elsewhere</h1>");
+  // An inline icon keeps the browser from sending this page's own address
+  // back to it when fetching /favicon.ico.
+  response
+    .setHeader("Content-Type", "text/html")
+    .end('<link rel="icon" href="data:,"><h1>Elsewhere</h1>');
 });
 await new Promise<void>((done) => elsewhere.listen(0, "127.0.0.1", done));
 const other = `http://127.0.0.1:${(elsewhere.address() as AddressInfo).port}`;

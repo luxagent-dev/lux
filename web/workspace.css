@@ -9298,9 +9298,17 @@ body:has(.agent-list-resizer[data-dragging]) {
 }
 .join {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: var(--space-2);
   text-align: center;
+  overflow-wrap: anywhere;
+}
+.join-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .join > h1 {
   margin-top: var(--space-4);
