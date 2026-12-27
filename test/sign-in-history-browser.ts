@@ -128,7 +128,10 @@ try {
       await form(page).waitFor();
       await page.goForward();
       await form(page).waitFor({ state: "detached" });
-      await onFindings(page);
+      // Forward can restore the list with its default filters in the address.
+      await page.waitForURL((url) => url.hash.split("?", 1)[0] === "#findings");
+      await page.locator(".lux-sidebar, .mobile-topbar").first().waitFor();
+      await heading(page, "Findings").waitFor();
       await lookAround(page);
 
       // Signed out, Back asks to sign in again instead of showing the old form
