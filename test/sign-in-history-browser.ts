@@ -807,8 +807,8 @@ try {
     }
     assert.deepEqual(redirected, []);
 
-    for (const width of [390, 1440])
-      for (const destination of ["/", "/#findings", undefined]) {
+    for (const width of [1440, 390])
+      for (const destination of [undefined, "/", "/#findings"]) {
         const user = `user_token_email_${randomUUID()}`;
         const context = await browser.newContext({
           viewport: { width, height: 844 },
