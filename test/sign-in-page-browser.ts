@@ -354,6 +354,10 @@ async function forms({ origin, pool, token }: App) {
 }
 
 async function dashboard(app: App, journey: string) {
+  assert(
+    journey === "desktop" || journey === "phone" || journey === "recovery",
+    `Unknown sign-in journey: ${journey}`,
+  );
   const { origin, pool, token } = app;
   // Every page shown from the click on, with a slow server.
   const user = `user_token_email_${randomUUID()}`;
