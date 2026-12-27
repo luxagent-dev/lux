@@ -77,6 +77,15 @@ try {
 
   {
     const { context, page, reads, advance } = await open();
+    await page.route(
+      "**/api/state*",
+      async (route) => {
+        console.log("ORDER workspace response held");
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        await route.continue();
+      },
+      { times: 4 },
+    );
     await advance(2 * minute);
     const attended = reads.length;
     assert.ok(attended >= 3, `An attended page read ${attended} times.`);
