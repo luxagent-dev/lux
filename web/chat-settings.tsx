@@ -490,7 +490,7 @@ function EmailDestination({
     );
   }, [request]);
   const emailError = useRead(loadEmail);
-  const unavailable = !!(emailError || recipientsError);
+  const unavailable = !!emailError;
   useEffect(() => {
     if (unavailable) return onSummary({ state: "unavailable" });
     if (!email) return onSummary({ state: "loading" });

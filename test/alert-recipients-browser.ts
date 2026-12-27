@@ -314,6 +314,13 @@ try {
     await page.route("**/api/account/webhook", (route) =>
       route.fulfill({ json: {} }),
     );
+    if (email)
+      await page.route("**/api/account/webhook/recipients", (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Recipients unavailable." },
+        }),
+      );
     const panel = await openConnections(page);
     const failure = panel.getByText("Destinations unavailable.");
     await failure.waitFor();
@@ -321,6 +328,12 @@ try {
       await panel.getByRole("button", { name: /^Email/ }).click();
       await panel.getByRole("button", { name: "Turn on email alerts" }).click();
       await panel.getByText(`Sending new bugs to ${target}.`).waitFor();
+      await panel.getByText("Recipients unavailable.").waitFor();
+      await panel.getByRole("button", { name: "All connections" }).click();
+      await panel
+        .locator(".connections-item")
+        .filter({ hasText: target })
+        .waitFor();
     } else {
       await panel.getByRole("button", { name: /^Webhook/ }).click();
       await panel.getByLabel("Webhook URL").fill(target);
