@@ -168,6 +168,11 @@ export async function verifyNamedKeys({
     .getByLabel("Billing account", { exact: true })
     .selectOption("acme");
   await audit("create-agent");
+  const setup = page.waitForResponse(
+    (response) =>
+      response.url() === origin + "/api/setup" &&
+      response.request().method() === "POST",
+  );
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   // The loading dialog has the same close button and is replaced mid-click.
@@ -179,8 +184,14 @@ export async function verifyNamedKeys({
   await page
     .getByRole("heading", { name: "Connections", exact: true })
     .waitFor({ state: "hidden" });
-  const agentId = new URL(page.url()).hash.slice("#agent/".length);
-  const agent = await api("GET", `/agents/${agentId}`);
+  const { agent: created } = await (await setup).json();
+  const { slug } = (
+    await pool.query("SELECT lux_workspace_slug($1) AS slug", [owner])
+  ).rows[0];
+  await page.waitForURL(`${origin}/${slug}/agent/1/checkout-tests`, {
+    waitUntil: "domcontentloaded",
+  });
+  const agent = await api("GET", `/agents/${created.id}`);
   assert.equal(agent.providerKeyId, "acme");
   assert.equal(agent.model, model);
   await page
