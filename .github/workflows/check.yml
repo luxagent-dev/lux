@@ -118,9 +118,7 @@ jobs:
       - uses: ./.github/actions/browser-tools
         if: steps.pages.outputs.checks != ''
         with:
-          mode: browser
-      - if: steps.pages.outputs.checks != ''
-        run: node node_modules/playwright/cli.js install-deps chromium
+          mode: pages
       - if: steps.pages.outputs.checks != ''
         run: bun scripts/build-web.mjs
       - if: steps.pages.outputs.checks != ''
