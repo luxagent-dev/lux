@@ -90,7 +90,27 @@ const backTo = async (page: Page, path: string) => {
 // Deliver Back as the filtered list arrives, before its effects have run.
 // That earlier render must not count the restored filters as a human edit.
 async function backDuringListUpdate(page: Page) {
+  page.on("console", (m) => console.log(m.text().slice(0, 900)));
+  page.on("framenavigated", (f) => console.log("nav", f.url()));
+  page.on("request", (r) => {
+    if (r.url().includes("findings/search"))
+      console.log("search", r.postData());
+  });
   await page.addInitScript(() => {
+    const replace = History.prototype.replaceState;
+    History.prototype.replaceState = function (state, title, url) {
+      console.log("write", location.href, url, state?.__NA, new Error().stack);
+      replace.call(this, state, title, url);
+    };
+    window.addEventListener("hashchange", () =>
+      console.log("hashchange", location.href),
+    );
+    window.addEventListener(
+      "popstate",
+      (e) => console.log("back", location.href, e.isTrusted, e.state?.__NA),
+      true,
+    );
+
     window.addEventListener(
       "popstate",
       function holdBack(event) {
@@ -106,6 +126,7 @@ async function backDuringListUpdate(page: Page) {
         const inbox = document.querySelector(".finding-inbox")!;
         const set = inbox.setAttribute;
         inbox.setAttribute = (name, value) => {
+          console.log("attr", name, value, location.href);
           set.call(inbox, name, value);
           if (name !== "data-inbox-ready") return;
           inbox.setAttribute = set;
@@ -786,7 +807,7 @@ try {
     }
     assert.deepEqual(redirected, []);
 
-    for (const width of [1440, 390])
+    for (const width of [390, 1440])
       for (const destination of ["/", "/#findings", undefined]) {
         const user = `user_token_email_${randomUUID()}`;
         const context = await browser.newContext({
@@ -804,38 +825,12 @@ try {
             { name: "__session", value: hosted.token(user) },
           ].map((cookie) => ({ ...cookie, url: hosted.origin })),
         );
-        page.on("framenavigated", (frame) =>
-          console.log("navigation", frame.url()),
-        );
+        // The dashboard can replace / with the list path in the same turn.
         await page.evaluate(
           (path) => (window as unknown as NextWindow).next.router.push(path),
           destination ?? "/",
         );
-        const observed = await page
-          .waitForFunction(() => location.pathname === "/", undefined, {
-            timeout: 3000,
-            polling: 1,
-          })
-          .then(
-            () => true,
-            () => false,
-          );
-        console.log(
-          width,
-          destination,
-          "observed root",
-          observed,
-          page.url(),
-          await page.locator("body").innerText(),
-        );
-        if (!observed) {
-          await page.getByRole("button", { name: /^Filter and view/ }).click();
-          await page
-            .getByRole("menuitemcheckbox", { name: "Unread only" })
-            .waitFor();
-          console.log("menu opened");
-          await page.keyboard.press("Escape");
-        }
+        await onFindings(page);
         await page.evaluate(() =>
           (window as unknown as NextWindow).next.router.refresh(),
         );
