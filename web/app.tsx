@@ -4863,8 +4863,9 @@ function AgentView({
                 />
               ) : null}
             </SettingsList>
-            {agent.lastScheduleSkipReason === scheduleKeyRequired ||
-            agent.lastScheduleSkipReason === scheduleKeyRefused ? (
+            {scheduleEnabled(agent) &&
+            (agent.lastScheduleSkipReason === scheduleKeyRequired ||
+              agent.lastScheduleSkipReason === scheduleKeyRefused) ? (
               <ScheduleKey
                 state={state}
                 model={agent.model}

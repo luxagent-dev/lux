@@ -164,6 +164,16 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
       member ? 0 : 1,
     );
 
+    const { cronExpression, intervalMinutes } = app.store.get("agent", id);
+    app.store.update("agent", id, {
+      cronExpression: undefined,
+      intervalMinutes: 0,
+    });
+    await page.reload();
+    await page.getByRole("heading", { name: "When it runs" }).waitFor();
+    assert.equal(await page.locator(".schedule-key").count(), 0);
+    app.store.update("agent", id, { cronExpression, intervalMinutes });
+
     saved = true;
     await page.reload();
     await page
