@@ -222,7 +222,11 @@ export function VerificationSettings({
               }
         }
       />
-      {readError && <ReadError {...readError} text="" />}
+      {readError && (
+        <div className="settings-row-error">
+          <ReadError {...readError} text="form-error" />
+        </div>
+      )}
       {value ? (
         <Dialog.Root
           open={editing}

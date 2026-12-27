@@ -138,6 +138,38 @@ try {
           },
         }),
       );
+      if (colorScheme === "light") {
+        await page.route(
+          "**/api/projects/*/verification",
+          (route) =>
+            route.fulfill({
+              status: 503,
+              json: { error: "Verification unavailable." },
+            }),
+          { times: 1 },
+        );
+        await page.goto(`${app.origin}/#agent/${agent.id}`);
+        const rows = page.getByRole("group", { name: "After it finds a bug" });
+        const message = rows.getByText("Verification unavailable.");
+        await message.waitFor();
+        const label = rows.getByText("Verification", { exact: true });
+        const retry = rows.getByRole("button", { name: "Try again" });
+        const fixes = rows.getByRole("button", { name: /^Automatic fixes/ });
+        await fixes.waitFor();
+        const left = (await label.boundingBox())!.x;
+        assert.equal((await message.boundingBox())!.x, left);
+        assert.equal((await retry.boundingBox())!.x, left);
+        assert.equal(
+          await fixes.evaluate(
+            (row) => getComputedStyle(row, "::before").height,
+          ),
+          "1px",
+        );
+        await retry.click();
+        await rows.locator(".verification-settings:enabled").waitFor();
+        assert.equal((await label.boundingBox())!.x, left);
+        assert.equal(await message.count(), 0);
+      }
       // Assignment details describe the request scope in words, not codes.
       if (width === 1440 && colorScheme === "light") {
         const details = page.locator(".agent-scope-details");
