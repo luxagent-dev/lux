@@ -142,10 +142,10 @@ test("the workflow keeps the selected machine when routing gives no answer", asy
   );
   assert.equal(step.env.FEEDBACK_RUNNER, "${{ " + selection + " }}");
   assert(
-    jobs.test["runs-on"].endsWith(
+    jobs.validation["runs-on"].endsWith(
       "needs.route.outputs.runner || " + selection + " }}",
     ),
   );
-  assert.equal(jobs.test.needs, "route");
-  assert.equal(jobs.test.if, "${{ !cancelled() }}");
+  assert.equal(jobs.validation.needs, "route");
+  assert.equal(jobs.validation.if, "${{ !cancelled() }}");
 });

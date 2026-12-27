@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { openSetting } from "./settings-page.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -175,9 +176,8 @@ export async function verifyApiTokenJourney({
     response.statusCode = 404;
     reply({ error: { message: "Unknown synthetic provider request" } });
   });
-  await new Promise<void>((resolve) =>
-    provider.listen(providerPort, "127.0.0.1", resolve),
-  );
+  provider.listen(providerPort, "127.0.0.1");
+  await once(provider, "listening");
   const api = new AgentsAPI("sk-test-browser-openai");
   api.client.baseURL = `http://127.0.0.1:${providerPort}/v1`;
   // The server also checks a run right after start and control requests. Check

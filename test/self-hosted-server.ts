@@ -17,7 +17,7 @@ import {
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import type { BrowserContext, Page } from "playwright";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 import { settingsFile } from "../scripts/serve.ts";
 
 export const run = promisify(execFile);
@@ -110,7 +110,7 @@ export async function selfHostedServer(
   );
   const providerPort = await listen(providerServer, "0.0.0.0");
 
-  const port = await freePort();
+  const port = await testPort();
   const origin = `http://localhost:${port}`;
   const project = `lux-release-${randomBytes(4).toString("hex")}`;
   const envPath = resolve(output, ".env");
