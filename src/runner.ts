@@ -285,6 +285,7 @@ export class Runner {
         ...(scheduled
           ? {
               lastScheduledRunAt: now,
+              lastScheduleSkipReason: undefined,
               scheduleWaitingSince: undefined,
               scheduledRunsTotal,
               scheduledReservedMinutes,

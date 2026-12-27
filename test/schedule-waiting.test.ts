@@ -11,6 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
+import { invalidateProviderKey } from "../src/provider-key-storage.ts";
 import { saveOpenAIKey } from "../src/account-openai.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import type { Agent } from "../src/domain.ts";
@@ -114,11 +115,27 @@ test(
       assert.equal(skipped.skippedScheduledRuns, 1);
       assert.equal(
         skipped.lastScheduleSkipReason,
-        "Scheduled tests need a valid provider key.",
+        "Scheduled tests need your own AI key.",
       );
       assert.ok(skipped.nextRunAt && skipped.nextRunAt > Date.now());
-      await store.update("agent", pending.id, { cronExpression: undefined });
       await saveOpenAIKey(store, { apiKey: "sk-offline-test-key" });
+      await invalidateProviderKey(store, "openai");
+      await store.update("agent", pending.id, { nextRunAt: Date.now() - 1 });
+      await dispatch();
+      assert.equal(
+        (await reload(pending)).lastScheduleSkipReason,
+        "Your AI key was refused.",
+      );
+      assert.equal((await runs(pending)).length, 0);
+      await saveOpenAIKey(store, { apiKey: "sk-offline-test-key" });
+      await store.update("agent", pending.id, { nextRunAt: Date.now() - 1 });
+      await dispatch();
+      const recovered = await reload(pending);
+      assert.equal((await runs(pending)).length, 1);
+      assert.equal(recovered.lastScheduleSkipReason, undefined);
+      assert.equal(recovered.skippedScheduledRuns, 2);
+      await release();
+      await store.update("agent", pending.id, { cronExpression: undefined });
 
       // Two daily agents share a time and the workspace has one slot.
       const first = await create("first", daily);

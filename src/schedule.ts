@@ -7,7 +7,11 @@ import {
 export { scheduleEnabled, scheduledRunLimit } from "./schedule-limits.ts";
 import type { Agent, AgentInput } from "./domain.ts";
 
-export { scheduleKeyRequired, scheduleStartFailed } from "./schedule-limits.ts";
+export {
+  scheduleKeyRequired,
+  scheduleKeyRefused,
+  scheduleStartFailed,
+} from "./schedule-limits.ts";
 
 function ensure(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);

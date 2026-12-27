@@ -82,6 +82,7 @@ import {
   nextScheduleTime,
   scheduleDue,
   scheduleKeyRequired,
+  scheduleKeyRefused,
   scheduleStartFailed,
   scheduleEnabled,
   scheduleStopReason,
@@ -157,11 +158,10 @@ function scheduleRetry(agent: Agent, now: number) {
 function scheduleFailure(error: unknown) {
   if (error instanceof AdmissionCapacityError)
     return "No run slot opened in time.";
-  if (
-    error instanceof ProviderKeyRequiredError ||
-    (error instanceof OpenAIKeyError && error.code.endsWith("_key_invalid"))
-  )
-    return scheduleKeyRequired;
+  if (error instanceof ProviderKeyRequiredError)
+    return error.refused ? scheduleKeyRefused : scheduleKeyRequired;
+  if (error instanceof OpenAIKeyError && error.code.endsWith("_key_invalid"))
+    return scheduleKeyRefused;
   return error instanceof UserError
     ? redact(error.message)
     : scheduleStartFailed;
