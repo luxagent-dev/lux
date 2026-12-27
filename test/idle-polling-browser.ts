@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, type Request } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { seedRunState } from "./run-fixture.ts";
@@ -48,35 +48,42 @@ try {
     page.setDefaultTimeout(10000);
     await page.clock.install();
     const reads: number[] = [];
+    const pending = new Set<Request>();
     page.on("request", (request) => {
-      if (new URL(request.url()).pathname === "/api/state")
+      if (new URL(request.url()).pathname === "/api/state") {
         reads.push(Date.now());
+        pending.add(request);
+      }
     });
+    page.on("requestfinished", (request) => pending.delete(request));
+    const settled = async () => {
+      if (pending.size)
+        await page.waitForEvent("requestfinished", () => pending.size === 0);
+    };
+    // The dashboard skips a poll while the previous read is in flight.
+    // An idle page starts no read, so there is nothing to wait for.
+    const advance = async (ms: number) => {
+      for (let left = ms; left > 0; left -= 30000) {
+        await page.clock.runFor(Math.min(30000, left));
+        await settled();
+      }
+    };
     await page.goto(`${app.origin}/#agents`);
     await page.getByRole("link", { name: "Checkout", exact: true }).waitFor();
-    // Let the first load settle before counting.
-    await page.waitForTimeout(500);
+    await settled();
     reads.length = 0;
-    return { context, page, reads };
-  }
-  // Advances the page's clock and lets the reads it starts reach the server.
-  async function advance(page: Page, ms: number) {
-    // One poll interval at a time, so each read can finish before the next.
-    for (let left = ms; left > 0; left -= 30000) {
-      await page.clock.runFor(Math.min(30000, left));
-      await page.waitForTimeout(150);
-    }
+    return { context, page, reads, advance };
   }
 
   {
-    const { context, page, reads } = await open();
-    await advance(page, 2 * minute);
+    const { context, page, reads, advance } = await open();
+    await advance(2 * minute);
     const attended = reads.length;
     assert.ok(attended >= 3, `An attended page read ${attended} times.`);
 
-    await advance(page, 9 * minute);
+    await advance(9 * minute);
     reads.length = 0;
-    await advance(page, 20 * minute);
+    await advance(20 * minute);
     const idle = reads.length;
     assert.equal(idle, 0, "An unattended page kept reading the workspace.");
 
@@ -102,14 +109,14 @@ try {
     // Reading keeps it attended: scrolling every few minutes keeps reads going.
     reads.length = 0;
     for (let step = 0; step < 4; step++) {
-      await advance(page, 4 * minute);
+      await advance(4 * minute);
       await page.mouse.wheel(0, 200);
     }
     const reading = reads.length;
     assert.ok(reading >= 20, `A page in use read only ${reading} times.`);
 
     // Showing a hidden tab still refreshes at once.
-    await advance(page, 15 * minute);
+    await advance(15 * minute);
     reads.length = 0;
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", {
@@ -133,10 +140,10 @@ try {
   }
 
   {
-    const { context, page, reads } = await open(true);
-    await advance(page, 11 * minute);
+    const { context, page, reads, advance } = await open(true);
+    await advance(11 * minute);
     reads.length = 0;
-    await advance(page, 5 * minute);
+    await advance(5 * minute);
     const idle = reads.length;
     assert.equal(idle, 0, "An unattended phone page kept reading.");
     await page.touchscreen.tap(200, 400);
@@ -154,10 +161,10 @@ try {
   {
     // A test still running keeps the page current for someone watching it.
     await app.runner.startRun(agent.id);
-    const { context, page, reads } = await open();
-    await advance(page, 11 * minute);
+    const { context, reads, advance } = await open();
+    await advance(11 * minute);
     reads.length = 0;
-    await advance(page, 5 * minute);
+    await advance(5 * minute);
     const running = reads.length;
     assert.ok(
       running >= 8,
