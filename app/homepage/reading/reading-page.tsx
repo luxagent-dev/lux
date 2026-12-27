@@ -16,7 +16,6 @@ export type PageGroup = {
 /**
  * The one layout for pages people read. The title, the text and the footer share the
  * homepage's left edge. The other pages of the group sit beside the text, or after it on a phone.
- * A short page still fills the window, so the footer starts below it on every page.
  */
 export function ReadingPage({
   path,
@@ -33,7 +32,7 @@ export function ReadingPage({
 }) {
   const docs = pageLinks.find(({ href }) => href === "/docs");
   return (
-    <main className="min-h-svh">
+    <main>
       <Container className="pb-20 pt-32 lg:pb-[7.5rem] lg:pt-44">
         <header className="max-w-[44rem]">
           <h1
