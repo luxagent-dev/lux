@@ -70,7 +70,8 @@ export async function freePort() {
   if (!address || typeof address === "string")
     throw new Error("No local port is available.");
   await new Promise<void>((done) => server.close(() => done()));
-  return address.port;
+  console.log("PORT forced old choice", 40211);
+  return 40211;
 }
 export async function config(): Promise<Config> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
