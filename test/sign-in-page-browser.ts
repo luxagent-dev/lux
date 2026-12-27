@@ -31,8 +31,12 @@ const started = (page: Page) =>
 const settled = (page: Page) =>
   page.waitForFunction(() => !document.querySelector('[hidden][id^="S:"]'));
 
-const database = await performanceDatabase();
-process.env.LUX_TEST_DATABASE_URL = database.url;
+// Each HTTP fixture creates and migrates its own database. Only start
+// PostgreSQL when the runner hasn't already supplied a disposable server.
+const database = process.env.LUX_TEST_DATABASE_URL
+  ? undefined
+  : await performanceDatabase();
+if (database) process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
 let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
 try {
@@ -390,16 +394,18 @@ try {
   await fetch(`${origin}/api/state`, {
     headers: { origin, cookie: app.headers(user).cookie },
   });
-  for (const [kind, record] of [
+  const records = [
     ["project", project],
     ["agent", agent],
     ["run", run],
     ...findings.map((item) => ["finding", item] as const),
-  ] as const)
-    await pool.query(
-      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
-      [owner, kind, record.id, JSON.stringify(record)],
-    );
+  ] as const;
+  await pool.query(
+    `INSERT INTO lux_records(owner,kind,id,data)
+     SELECT $1, kind, (data->>'id')::uuid, data
+     FROM jsonb_to_recordset($2) AS records(kind text, data jsonb)`,
+    [owner, JSON.stringify(records.map(([kind, data]) => ({ kind, data })))],
+  );
   type Look = { address: string; page: string; mark: string };
   type Shown = Window & {
     shown: Look[];
@@ -712,7 +718,7 @@ try {
       try {
         await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
         await act();
-        await new Promise((resolve) => setTimeout(resolve, time));
+        if (time) await new Promise((resolve) => setTimeout(resolve, time));
       } finally {
         await held.query("ROLLBACK");
         held.release();
@@ -754,7 +760,7 @@ try {
             .getByRole("link", { name: "Reload", exact: true })
             .click({ noWaitAfter: true }),
         ]);
-      });
+      }, 0);
       await started(page);
       await page
         .getByRole("heading", { name: "Agents", exact: true })
@@ -1142,5 +1148,5 @@ try {
 } finally {
   await browser.close();
   await app?.close();
-  await database.close();
+  await database?.close();
 }
