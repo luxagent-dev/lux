@@ -138,10 +138,17 @@ try {
       await page.getByText("Checkout", { exact: true }).first().waitFor();
       await page.waitForLoadState("networkidle");
       calls.length = 0;
+      // Checkout is already visible before the search starts.
+      const searched = page.waitForResponse((response) => {
+        if (new URL(response.url()).pathname !== "/api/history/search")
+          return false;
+        const query = response.request().postDataJSON();
+        return query.kind === "agent" && query.search === "Checkout";
+      });
       await page
         .getByRole("searchbox", { name: "Search", exact: true })
         .pressSequentially("Checkout", { delay: 20 });
-      await page.waitForTimeout(250);
+      await searched;
       await page.waitForLoadState("networkidle");
       receipts.push({
         case: "typing",

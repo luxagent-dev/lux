@@ -6,7 +6,6 @@ import { FormFieldError, UserError } from "../src/user-error.ts";
 import { identityKind } from "../src/identity.ts";
 import type { LocalSession } from "../src/local-accounts.ts";
 import { log } from "../src/operational-logs.ts";
-import { adminOwner } from "./admin/access.ts";
 import { authUrl, safeAuthRedirect } from "./auth-redirect.ts";
 import { sessionCookie } from "./local-cookies.ts";
 import { requireIdentity } from "./identity.ts";
@@ -181,6 +180,7 @@ export async function signOutOfLocalSession(workspaceInvite?: string) {
 
 async function requireServerOwner() {
   const local = await accounts();
+  const { adminOwner } = await import("./admin/access.ts");
   const owner = await adminOwner();
   if (!owner || !local.isServerOwner(owner))
     throw new UserError("Only the server owner can manage people.", 403);

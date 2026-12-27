@@ -430,6 +430,7 @@ jobs:
         with:
           name: queue-acceptance-checks-${{ matrix.shard }}-${{ inputs.candidate }}
           path: |-
+            artifacts/reviews/lintapple.json
             test-results/suite-browser.json
             test-results/failures-browser.json
             test-results/durations-browser.json

@@ -197,14 +197,16 @@ try {
   await page.screenshot({ path: `${output}/setup-off.png` });
   await setup.click();
   await page.getByText("Up to about $6.00 a day").waitFor();
+  const finalSave = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/github/rules") &&
+      response.request().method() === "POST" &&
+      response.request().postDataJSON().maxRunsPerDay === 20,
+  );
   for (let i = 0; i < 17; i++)
     await page.getByRole("button", { name: "Increase tests a day" }).click();
   await page.getByText("Up to about $40.00 a day").waitFor();
-  await page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/github/rules") &&
-      response.request().method() === "POST",
-  );
+  assert.ok((await finalSave).ok());
   const saved = await (await request("GET", "/deployments/github")).json();
   assert.equal(saved.rules.length, 1);
   assert.equal(saved.rules[0].environment, "preview");
@@ -661,7 +663,14 @@ try {
     [ruleId],
   );
   const daily = commitId("daily");
-  app.push({ ...gift, number: 46, title: "Update footer links", sha: daily });
+  const longTitle =
+    "Update footer links to the delivery and returns information on the order confirmation page and in the receipt";
+  app.push({
+    ...gift,
+    number: 46,
+    title: longTitle,
+    sha: daily,
+  });
   await app.deploy({ sha: daily, url: preview("daily") });
   await app.tick();
   assert.match((await check(daily)).reason!, /Daily deployment run limit/);
@@ -796,10 +805,55 @@ try {
       assert.match(row("#50"), /from forks/);
       assert.match(row("#46"), /Daily deployment run limit/);
       await audit("list");
+      const heading = () =>
+        view.evaluate(async () => {
+          await document.fonts.ready;
+          const title = document.querySelector("main h1")!;
+          const box = title.getBoundingClientRect();
+          const tests = [...document.querySelectorAll("main button")]
+            .find((button) => button.textContent?.trim() === "Tests")!
+            .getBoundingClientRect();
+          return [
+            box.x,
+            box.y + scrollY,
+            getComputedStyle(title).fontSize,
+            tests.x,
+            tests.y + scrollY,
+          ];
+        });
+      const before = await heading();
+      const titleBox = await view
+        .getByRole("link", { name: /#46/ })
+        .locator("strong")
+        .evaluate((element) => {
+          const style = getComputedStyle(element);
+          return {
+            lines:
+              element.getBoundingClientRect().height /
+              Number.parseFloat(style.lineHeight),
+            clamp: style.webkitLineClamp,
+            overflow: element.scrollWidth - element.clientWidth,
+          };
+        });
+      assert(Math.abs(titleBox.lines - 2) < 0.1);
+      assert.equal(titleBox.clamp, "2");
+      assert(titleBox.overflow <= 1);
+
       await view.getByRole("button", { name: "Fixes" }).click();
       await view.waitForURL(/\/reviews/);
       await view.getByRole("button", { name: "Tests" }).waitFor();
+      assert.deepEqual(await heading(), before);
       await view.screenshot({ path: `${output}/${width}-${theme}-fixes.png` });
+      for (const name of ["Tests", "Fixes"]) {
+        await view.getByRole("button", { name, exact: true }).press("Enter");
+        await view
+          .getByRole("button", { name, exact: true, pressed: true })
+          .waitFor();
+        await view.waitForFunction(
+          (label) => document.activeElement?.textContent?.trim() === label,
+          name,
+        );
+      }
       // Fixed later: both pictures, compared with the keyboard and by dragging.
       await open(`#check/${first.id}`, "Gift wrap is missing");
       await view.getByText(/Fixed in/).waitFor();
@@ -864,6 +918,16 @@ try {
       await view.getByRole("img", { name: "Read the delivery date" }).waitFor();
       await audit("passed-on-phone");
       await open(`#check/${(await check(daily)).id}`, "Not tested");
+      const fullTitle = view.locator(".check-header strong");
+      assert.equal(await fullTitle.innerText(), longTitle);
+      assert(
+        await fullTitle.evaluate(
+          (element) =>
+            element.scrollWidth <= element.clientWidth + 1 &&
+            element.scrollHeight <= element.clientHeight + 1 &&
+            element.getBoundingClientRect().right <= innerWidth,
+        ),
+      );
       await audit("not-tested");
       await open(`#run/${first.id}`, gift.title);
       await view.getByRole("link", { name: "pull request #42" }).waitFor();

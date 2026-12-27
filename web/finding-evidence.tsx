@@ -1,3 +1,4 @@
+import { workspaceApi } from "./workspace-api.ts";
 import { useEffect, useState } from "react";
 import { Link } from "@cloudflare/kumo/components/link";
 import type { Evidence, Finding } from "../src/domain.ts";
@@ -55,7 +56,7 @@ function EvidencePreview({ item, title }: { item: Evidence; title: string }) {
           <figcaption className="finding-evidence-caption">
             <span>Saved screenshot</span>
             <Link
-              href={`/api/evidence/${item.id}/screenshot`}
+              href={workspaceApi(`/api/evidence/${item.id}/screenshot`)}
               target="_blank"
               rel="noopener"
             >
@@ -67,7 +68,7 @@ function EvidencePreview({ item, title }: { item: Evidence; title: string }) {
               <p role="status">Screenshot unavailable.</p>
             ) : (
               <img
-                src={`/api/evidence/${item.id}/screenshot`}
+                src={workspaceApi(`/api/evidence/${item.id}/screenshot`)}
                 alt={`Saved evidence for ${title}`}
                 loading="lazy"
                 onError={() => setUnavailable(true)}
@@ -119,7 +120,8 @@ export function EvidenceGallery({
       />
     );
   const current = shots[Math.min(index, shots.length - 1)]!;
-  const src = (item: Evidence) => `/api/evidence/${item.id}/screenshot`;
+  const src = (item: Evidence) =>
+    workspaceApi(`/api/evidence/${item.id}/screenshot`);
   const url =
     typeof current.observation.url === "string" ? current.observation.url : "";
   return (

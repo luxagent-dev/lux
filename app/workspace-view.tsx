@@ -1,6 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { recordAddress } from "./record-address";
+import { bindWorkspace } from "../web/workspace-api.ts";
+import { installPage } from "../web/address.ts";
+import type { OpenPage } from "../src/open-page.ts";
+import { useInsertionEffect, useRef, useState } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Button } from "../web/arc/button.tsx";
@@ -12,14 +16,34 @@ import "../web/workspace.css";
 import type { State } from "../web/model";
 
 export default function WorkspaceView({
+  opened,
+  selectedOwner,
+  selectedSlug,
+  projectNumbers,
   initialState,
   initialError,
 }: {
+  selectedOwner?: string;
+  selectedSlug?: string;
+  projectNumbers?: Record<string, string>;
+  opened?: OpenPage & { requested: string };
   initialState?: State;
   initialError?: string;
 }) {
+  useInsertionEffect(
+    () => bindWorkspace(selectedOwner, selectedSlug),
+    [selectedOwner, selectedSlug],
+  );
+  useInsertionEffect(
+    () => (opened ? installPage(opened) : undefined),
+    [opened],
+  );
   return (
     <SignedInDashboard
+      resolveAddress={recordAddress}
+      selectedOwner={selectedOwner}
+      selectedSlug={selectedSlug}
+      projectNumbers={projectNumbers}
       initialState={initialState}
       initialError={initialError}
     />
