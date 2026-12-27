@@ -41,7 +41,7 @@ if ! sudo timeout -k 2s 20s "${apt[@]}" --download-only "${install[@]}"; then
   done
   apt+=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=false)
   sudo timeout -k 2s 30s "${apt[@]}" update --error-on=any
-  sudo timeout -k 2s 25s "${apt[@]}" --download-only "${install[@]}"
+  sudo timeout -k 2s 120s "${apt[@]}" --download-only "${install[@]}"
 fi
 # Only download steps can switch mirrors. Never interrupt or repeat dpkg.
 sudo "${apt[@]}" --no-download "${install[@]}"
