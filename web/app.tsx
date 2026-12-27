@@ -860,7 +860,7 @@ export function Dashboard({
           read: request<Detail>(`/api/runs/${id}`).catch(() => undefined),
         });
         if (saved.size > 10) saved.delete(saved.keys().next().value!);
-      }, 100);
+      }, 90);
     };
     document.addEventListener("pointerover", rest);
     document.addEventListener("focusin", rest);
