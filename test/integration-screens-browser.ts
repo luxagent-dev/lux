@@ -6,6 +6,7 @@
 // Repeat: node test/integration-screens-browser.ts
 // Evidence: test-results/integration-screens/ (screenshots, Lintapple reports,
 // receipt.json with the page hash and per-size results).
+import { saveElementPicture } from "./element-picture.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -146,13 +147,15 @@ try {
 
       await page.evaluate(() => scrollTo(0, 0));
       await page.screenshot({ path: join(output, name, "overview.png") });
-      await page
-        .locator("[data-brand]")
-        .screenshot({ path: join(output, name, "brand.png") });
+      await saveElementPicture(
+        page.locator("[data-brand]"),
+        join(output, name, "brand.png"),
+      );
       for (const flow of flows)
-        await page
-          .locator(`[data-flow="${flow}"]`)
-          .screenshot({ path: join(output, name, `${flow}.png`) });
+        await saveElementPicture(
+          page.locator(`[data-flow="${flow}"]`),
+          join(output, name, `${flow}.png`),
+        );
       assert.deepEqual(errors, [], `${name}: page errors`);
       results.push({
         ...size,
