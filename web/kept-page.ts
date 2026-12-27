@@ -19,15 +19,21 @@ const dashboard = path => path === "/" || path === "/search" || path === "/revie
 const stale = (state, from, to) => state?.__NA && from.href !== to.href &&
   dashboard(from.pathname) && dashboard(to.pathname) && document.querySelector(".lux-workspace");
 if (window.navigation) {
+  // Keep the entry’s state too. Giving a dashboard link the router tree of
+  // a late refresh makes Next reopen that tree on Back, over the live list.
   let page = new URL(location.href);
+  let state = history.state;
   navigation.addEventListener("currententrychange", event => {
     if (event.navigationType === "replace" && stale(history.state, page, location))
-      History.prototype.replaceState.call(history, history.state, "", page);
-    else page = new URL(location.href);
+      History.prototype.replaceState.call(history, state, "", page);
+    else {
+      page = new URL(location.href);
+      state = history.state;
+    }
   });
 } else {
   history.replaceState = (state, title, url) => {
-    if (url && stale(state, location, new URL(url, location.href))) url = location.href;
+    if (url && stale(state, location, new URL(url, location.href))) return;
     History.prototype.replaceState.call(history, state, title, url);
   };
 }
