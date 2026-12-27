@@ -144,7 +144,9 @@ try {
       await page.goto(app.origin + `/#agent/${agent.id}`);
       const dialog = page.getByRole("dialog");
       const openSettings = async () => {
-        await page.getByRole("button", { name: /^Automatic fixes/ }).click();
+        await page
+          .getByRole("button", { name: /^Automatic fixes/ })
+          .press("Enter");
         await dialog
           .getByRole("heading", { name: "Automatic fixes", exact: true })
           .waitFor();
@@ -262,6 +264,7 @@ try {
       await page
         .getByRole("button", { name: /^Automatic fixes/ })
         .filter({ hasText: "On · acme/shop" })
+        .and(page.locator(":focus"))
         .waitFor();
       await openSettings();
       assert.equal(
