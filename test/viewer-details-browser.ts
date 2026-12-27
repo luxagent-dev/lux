@@ -183,6 +183,39 @@ try {
               await main
                 .getByText(/Session saved until/)
                 .waitFor({ timeout: 5000 });
+              if (visible) {
+                await main
+                  .getByRole("button", {
+                    name: "Increase budget and continue",
+                    exact: true,
+                  })
+                  .click();
+                const dialog = page.getByRole("dialog");
+                const confirm = dialog.getByRole("button", {
+                  name: "Set budget and continue",
+                  exact: true,
+                });
+                await page.route(
+                  "**/api/runs/*/budget",
+                  (route) =>
+                    route.fulfill({
+                      status: 503,
+                      json: { error: "Temporarily unavailable." },
+                    }),
+                  { times: 1 },
+                );
+                await confirm.focus();
+                await page.keyboard.press("Enter");
+                await dialog
+                  .getByRole("alert")
+                  .filter({ hasText: "Temporarily unavailable." })
+                  .waitFor();
+                assert(
+                  await confirm.evaluate(
+                    (button) => button === document.activeElement,
+                  ),
+                );
+              }
             }
             if (menu) {
               await main

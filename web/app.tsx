@@ -4878,6 +4878,7 @@ function AgentView({
                 selected={agent.providerKeyId}
                 open={openProviderKeys}
                 skipped={agent.lastScheduleSkipReason}
+                agentUpdatedAt={agent.updatedAt}
               />
             ) : null}
           </section>

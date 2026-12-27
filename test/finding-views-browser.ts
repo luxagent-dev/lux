@@ -291,10 +291,29 @@ try {
         })
         .click();
       await audit("delete");
-      await page
+      const deleteButton = page
         .getByRole("dialog")
-        .getByRole("button", { name: "Delete view", exact: true })
-        .click();
+        .getByRole("button", { name: "Delete view", exact: true });
+      await page.route(
+        "**/api/findings/views/*",
+        (route) => {
+          assert.equal(route.request().method(), "DELETE");
+          return route.fulfill({
+            status: 503,
+            json: { error: "Temporarily unavailable." },
+          });
+        },
+        { times: 1 },
+      );
+      await deleteButton.focus();
+      await page.keyboard.press("Enter");
+      await page.getByRole("dialog").getByRole("alert").waitFor();
+      assert(
+        await deleteButton.evaluate(
+          (button) => button === document.activeElement,
+        ),
+      );
+      await page.keyboard.press("Enter");
       await page
         .getByRole("button", {
           name: `Saved ${width} ${colorScheme}`,

@@ -362,6 +362,33 @@ async function everyReport() {
   assert.ok(
     (await last.innerText()).includes(rows[85]!.Report!.replaceAll("`", "")),
   );
+  const atReport = (number: number) =>
+    page.waitForFunction((id) => {
+      const { top } = document
+        .querySelector(`#report-${id} summary`)!
+        .getBoundingClientRect();
+      return top > 0 && top < innerHeight;
+    }, number);
+  await atReport(85);
+  await result.getByRole("button", { name: "Arguable", exact: true }).click();
+  await result.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByText(`${total} reports`, { exact: true }).waitFor();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  assert.ok(
+    await result.evaluate((group) => {
+      const { top, bottom } = group.getBoundingClientRect();
+      return bottom > 0 && top < innerHeight;
+    }),
+  );
+  await page.goto(`${app.origin}/results#report-1`);
+  await atReport(1);
+  await page.goBack();
+  await atReport(85);
   await page.goto(`${app.origin}/bugs#model-release-dates`);
   assert.ok(page.url().endsWith("/results#model-release-dates"));
   await page.waitForFunction(() => {
@@ -524,10 +551,15 @@ async function pushes() {
   await push.scrollIntoViewIfNeeded();
   await page.getByText("Lux results for commit 3f9a1c2").waitFor();
   await page.getByText("Tested. Found a bug.").waitFor();
-  await push.click();
-  await push.click();
+  await push.evaluate(async (button: HTMLButtonElement) => {
+    button.click();
+    // Let React render the running test before the browser can fire its timer.
+    await Promise.resolve();
+    button.click();
+  });
   await page.getByText("Stopped. A newer commit replaced it.").waitFor();
   await page.getByText("Lux results for commit 60c4e9a").waitFor();
+  assert.equal(await page.getByText(/^Lux results for commit /).count(), 1);
   while (await push.count()) await push.click();
   await page
     .getByText(
