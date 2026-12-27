@@ -1,3 +1,4 @@
+import { saveElementPicture } from "./element-picture.ts";
 import { centsText } from "../src/pricing.ts";
 import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
@@ -300,14 +301,11 @@ try {
           path: `${output}/${name}-page.png`,
           animations: "disabled",
         });
-        await form.screenshot({
-          path: `${output}/${name}.png`,
-          animations: "disabled",
-        });
-        await form.locator(".field-row").screenshot({
-          path: `${output}/${name}-control.png`,
-          animations: "disabled",
-        });
+        await saveElementPicture(form, `${output}/${name}.png`);
+        await saveElementPicture(
+          form.locator(".field-row"),
+          `${output}/${name}-control.png`,
+        );
         assert.deepEqual(report.findings, [], name);
         // Saving and reopening must keep the model name and provider mark together.
         await navigation
