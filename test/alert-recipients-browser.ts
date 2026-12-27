@@ -290,6 +290,47 @@ try {
   // Personal workspace, in the browser: add, confirm, deliver.
   const alice = person();
   const report = await seed(alice.owner);
+  for (const width of [390, 1440]) {
+    const view = await open(alice, width, "light");
+    const { page } = view;
+    const email = width === 390;
+    const target = email ? alice.email : "https://events.example.test/bugs";
+    await page.route("**/api/account/webhooks", (route) =>
+      route.fulfill({
+        json: [
+          { kind: email ? "email" : "automation", configured: true, target },
+        ],
+      }),
+    );
+    await page.route(
+      "**/api/account/webhooks",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Destinations unavailable." },
+        }),
+      { times: 1 },
+    );
+    await page.route("**/api/account/webhook", (route) =>
+      route.fulfill({ json: {} }),
+    );
+    const panel = await openConnections(page);
+    const failure = panel.getByText("Destinations unavailable.");
+    await failure.waitFor();
+    if (email) {
+      await panel.getByRole("button", { name: /^Email/ }).click();
+      await panel.getByRole("button", { name: "Turn on email alerts" }).click();
+      await panel.getByText(`Sending new bugs to ${target}.`).waitFor();
+    } else {
+      await panel.getByRole("button", { name: /^Webhook/ }).click();
+      await panel.getByLabel("Webhook URL").fill(target);
+      await panel.getByLabel("Signing secret").fill("test-destination-secret");
+      await panel.getByRole("button", { name: "Save destination" }).click();
+      await panel.getByText(`Current destination: ${target}.`).waitFor();
+    }
+    assert.equal(await failure.count(), 0);
+    await view.context.close();
+  }
   const carol = address("carol"),
     dan = address("dan");
   const { context, page } = await open(alice, 1440, "dark");

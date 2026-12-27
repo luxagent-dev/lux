@@ -646,18 +646,26 @@ export function ConnectionsDialog({
       deployments: reporter("deployments"),
     };
   }, []);
-  const [statuses, setStatuses] = useState<WebhookStatus[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [destinations, setDestinations] = useState<WebhookStatus[]>();
+  const loaded = destinations !== undefined;
+  const statuses = destinations ?? [];
   const [kind, setKind] = useState<Kind>("automation");
   const [target, setTarget] = useState("");
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const refresh = useCallback(async () => {
-    setStatuses(await request<WebhookStatus[]>("/api/account/webhooks"));
-    setLoaded(true);
-  }, [request]);
-  const webhookError = useRead(refresh, "Could not load connection settings.");
+  const refresh = useCallback(
+    async (signal?: AbortSignal) => {
+      const next = await request<WebhookStatus[]>("/api/account/webhooks");
+      if (!signal?.aborted) setDestinations(next);
+    },
+    [request],
+  );
+  // Saving a destination can finish the initial load without a retry.
+  const webhookError = useRead(
+    loaded ? undefined : refresh,
+    "Could not load connection settings.",
+  );
   const loadError = !!webhookError;
   const save = async (event: FormEvent) => {
     event.preventDefault();
