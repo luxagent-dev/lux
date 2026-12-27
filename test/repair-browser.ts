@@ -143,10 +143,9 @@ try {
       const page = await context.newPage();
       await page.goto(app.origin + `/#agent/${agent.id}`);
       const dialog = page.getByRole("dialog");
+      const fixes = page.getByRole("button", { name: /^Automatic fixes/ });
       const openSettings = async () => {
-        await page
-          .getByRole("button", { name: /^Automatic fixes/ })
-          .press("Enter");
+        await fixes.press("Enter");
         await dialog
           .getByRole("heading", { name: "Automatic fixes", exact: true })
           .waitFor();
@@ -159,9 +158,14 @@ try {
             new URL(response.url()).pathname ===
               `/api/projects/${project.id}/repairs`,
         );
-        await dialog.getByRole("button", { name: "Save", exact: true }).click();
+        await dialog
+          .getByRole("button", { name: "Save", exact: true })
+          .press("Enter");
         return saved;
       };
+      await fixes.filter({ hasText: /Off|On/ }).waitFor();
+      await fixes.scrollIntoViewIfNeeded();
+      const position = await fixes.boundingBox();
       await openSettings();
       await page.waitForLoadState("networkidle");
       const audit = async (state: string) => {
@@ -261,11 +265,11 @@ try {
       assert.deepEqual(settings.sourcePaths, ["src"]);
       assert.equal(settings.maxMinutes, 5);
       assert.equal(settings.maxCostCents, 50);
-      await page
-        .getByRole("button", { name: /^Automatic fixes/ })
+      await fixes
         .filter({ hasText: "On · acme/shop" })
         .and(page.locator(":focus"))
         .waitFor();
+      assert.deepEqual(await fixes.boundingBox(), position);
       await openSettings();
       assert.equal(
         await dialog
@@ -305,6 +309,8 @@ try {
       await dialog.getByRole("button", { name: "Increase time limit" }).click();
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
+      await fixes.and(page.locator(":focus")).waitFor();
+      assert.deepEqual(await fixes.boundingBox(), position);
       assert.equal(settings.maxMinutes, 5);
       await page.goto(app.origin + `/#finding/${finding.id}`);
       const panel = page.locator(".finding-fix-panel");
