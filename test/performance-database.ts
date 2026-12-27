@@ -79,7 +79,10 @@ export async function performanceDatabase({
       "-c",
       "max_connections=15",
     ],
-    { stdio: "ignore" },
+    {
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, LC_ALL: "C" },
+    },
   );
   let url = `postgres://lux_test@127.0.0.1:${port}/postgres`;
   let pool = new Pool({
@@ -91,22 +94,34 @@ export async function performanceDatabase({
     await pool.end();
     // Let pool clients finish closing before PostgreSQL exits.
     server.kill("SIGTERM");
-    if (server.exitCode === null)
+    if (server.pid && server.exitCode === null && server.signalCode === null)
       await new Promise<void>((resolve) =>
         server.once("exit", () => resolve()),
       );
     await rm(directory, { recursive: true, force: true });
   };
   try {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await pool.query("SELECT 1");
-        break;
-      } catch (error) {
-        if (attempt >= 50) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-    }
+    // Wait for this database, never a different process answering its port.
+    await new Promise<void>((resolve, reject) => {
+      let log = "";
+      const timer = setTimeout(
+        () => reject(new Error(`Postgres did not start: ${log}`)),
+        5000,
+      );
+      server.once("error", reject);
+      server.once("close", () => {
+        clearTimeout(timer);
+        reject(new Error(`Postgres stopped during startup: ${log}`));
+      });
+      server.stderr.on("data", (chunk: Buffer) => {
+        log = (log + chunk.toString()).slice(-4096);
+        if (log.includes("database system is ready to accept connections")) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    });
+    await pool.query("SELECT 1");
     await pool.query("CREATE DATABASE lux_test_performance");
     await pool.end();
     url = `postgres://lux_test@127.0.0.1:${port}/lux_test_performance`;
