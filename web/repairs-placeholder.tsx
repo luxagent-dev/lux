@@ -3,12 +3,12 @@ import { Pending, Placeholder, PlaceholderButton } from "./loading.tsx";
 import { SettingsRow } from "./ui.tsx";
 
 // Fix settings load separately. These hold their exact place meanwhile.
-export function AutomaticFixesPlaceholder() {
+export function AutomaticFixesPlaceholder({ readOnly }: { readOnly: boolean }) {
   return (
     <SettingsRow
       className="agent-fix-summary"
       label="Automatic fixes"
-      onClick={() => {}}
+      onClick={readOnly ? undefined : () => {}}
       disabled
       value={
         <Pending inline label="Loading automatic fixes">
