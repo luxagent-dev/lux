@@ -26,6 +26,7 @@ export function WorkspaceDirectorySettings({
     [error, setError] = useState("");
   const [offset, setOffset] = useState<number | null>(0);
   const [synced, setSynced] = useState<number>();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     void request<Status>("/api/workspace/directory")
@@ -47,7 +48,7 @@ export function WorkspaceDirectorySettings({
     return () => {
       live = false;
     };
-  }, [request]);
+  }, [request, attempt]);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -69,7 +70,17 @@ export function WorkspaceDirectorySettings({
       <summary>Directory provisioning</summary>
       <div className="directory-content">
         {error ? <Banner variant="error">{error}</Banner> : null}
-        {status?.configured ? (
+        {error && !status ? (
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setError("");
+              setAttempt((value) => value + 1);
+            }}
+          >
+            Try again
+          </Button>
+        ) : status?.configured ? (
           <>
             <p>
               {status.enabled

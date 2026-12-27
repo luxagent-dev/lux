@@ -299,6 +299,40 @@ try {
       await page.screenshot({ path: `${output}/${state}.png`, fullPage: true });
       receipts.push({ state, report });
     };
+    const viewer = await browser!.newPage();
+    await viewer.route("**/api/state*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        json: { ...(await response.json()), permissions: ["read"] },
+      });
+    });
+    await viewer.route(
+      "**/api/reviews/repositories",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Temporarily unavailable." },
+        }),
+      { times: 1 },
+    );
+    await viewer.goto(app.origin + "/reviews/" + headingRepository + "/pull/1");
+    await viewer.getByText("Temporarily unavailable.").waitFor();
+    await viewer.getByRole("button", { name: "Try again" }).click();
+    await viewer.locator('[data-recording-ready="true"]').waitFor();
+    assert.equal(
+      await viewer
+        .getByRole("button", { name: /^(Request changes|Merge to )/ })
+        .count(),
+      0,
+    );
+    await viewer.getByRole("button", { name: "More review actions" }).click();
+    await viewer.getByRole("menuitem", { name: "Move to back" }).waitFor();
+    assert.equal(
+      await viewer.getByRole("menuitem", { name: "Close PR" }).count(),
+      0,
+    );
+    await viewer.close();
+
     // An answer arriving after the reviewer left must not reopen the review.
     await page.goto(app.origin + "/reviews/" + headingRepository + "/pull/1");
     await action("Request changes");

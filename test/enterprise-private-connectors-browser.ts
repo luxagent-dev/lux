@@ -33,7 +33,22 @@ try {
       const settled = () =>
         page.locator("button:enabled", { hasText: "Add connector" }).waitFor();
       const name = `Staging ${width} ${theme}`;
+      await page.route(
+        "**/api/workspace/connectors",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Temporarily unavailable." },
+          }),
+        { times: 1 },
+      );
       await app.openSettings(page, width, "Private connectors");
+      await page.getByText("Temporarily unavailable.").waitFor();
+      assert.equal(await page.getByText("No private connectors.").count(), 0);
+      await page.getByRole("button", { name: "Try again" }).click();
+      await page
+        .getByText("Temporarily unavailable.")
+        .waitFor({ state: "detached" });
       await page
         .getByRole("button", { name: "Add connector", exact: true })
         .click();
