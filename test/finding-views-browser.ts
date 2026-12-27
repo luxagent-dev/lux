@@ -237,10 +237,18 @@ try {
         } else await route.continue();
       });
       await audit("save");
-      await dialog
-        .getByRole("button", { name: "Save view", exact: true })
-        .click();
+      const saveButton = dialog.getByRole("button", {
+        name: "Save view",
+        exact: true,
+      });
+      await saveButton.focus();
+      await page.keyboard.press("Enter");
       await dialog.getByRole("alert").waitFor();
+      assert(
+        await saveButton.evaluate(
+          (button) => button === document.activeElement,
+        ),
+      );
       await audit("save-error");
       assert.equal(
         await dialog.getByLabel("View name", { exact: true }).inputValue(),

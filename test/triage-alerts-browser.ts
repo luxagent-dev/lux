@@ -435,9 +435,26 @@ try {
   await page.getByRole("dialog").getByText("Fieldwork (FW)").waitFor();
   await pause(500);
   await shot("8-jira-dialog");
-  await page
-    .getByRole("button", { name: "Create Jira issue", exact: true })
-    .click();
+  const createIssue = page.getByRole("button", {
+    name: "Create Jira issue",
+    exact: true,
+  });
+  await page.route(
+    "**/api/findings/*/jira",
+    (route) =>
+      route.fulfill({
+        status: 503,
+        json: { error: "Temporarily unavailable." },
+      }),
+    { times: 1 },
+  );
+  await createIssue.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("dialog").getByRole("alert").waitFor();
+  assert(
+    await createIssue.evaluate((button) => button === document.activeElement),
+  );
+  await createIssue.click();
   await page.getByRole("link", { name: "Open FW-42", exact: true }).waitFor();
   await pause(1200);
   await shot("9-jira-created");

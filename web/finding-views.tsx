@@ -226,7 +226,9 @@ export function FindingViews({
                     variant="primary"
                     type="submit"
                     form="finding-view-form"
-                    disabled={busy || !panel.name.trim()}
+                    loading={busy}
+                    spinner={null}
+                    disabled={!panel.name.trim()}
                   >
                     {busy
                       ? "Saving…"

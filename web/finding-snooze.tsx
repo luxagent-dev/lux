@@ -120,7 +120,9 @@ export function FindingSnoozeDialog({
               variant="primary"
               type="submit"
               form="finding-snooze-form"
-              disabled={busy || draft === ""}
+              loading={busy}
+              spinner={null}
+              disabled={draft === ""}
             >
               {busy ? "Saving…" : "Save snooze"}
             </Button>

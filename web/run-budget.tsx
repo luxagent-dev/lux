@@ -243,6 +243,7 @@ function RunBudgetDialog({
               className="primary-action"
               type="submit"
               form="run-budget-form"
+              aria-busy={busy}
               disabled={busy || !valid}
             >
               {busy
