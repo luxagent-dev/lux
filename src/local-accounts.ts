@@ -10,6 +10,7 @@ import {
 import { promisify } from "node:util";
 import * as z from "zod";
 import { isPersonRemoved } from "./account-status.ts";
+import { FormFieldError } from "./user-error.ts";
 import { ensure, UserError } from "./domain.ts";
 import { emailAvailable, sendEmail } from "./email.ts";
 import {
@@ -100,7 +101,8 @@ const linkToken = /^[A-Za-z0-9_-]{20,100}$/;
 function chosenPassword(password: string) {
   const result = newPasswordInput.safeParse(password);
   if (!result.success)
-    throw new UserError(
+    throw new FormFieldError(
+      "password",
       result.error.issues[0]?.message || "Choose a password.",
     );
   return result.data;
@@ -537,7 +539,8 @@ export async function sendActivationCode(link: InvitationLink, token: string) {
     });
     throw new UserError(INVITATION_ENDED, 404);
   }
-  ensure(!(await findPersonByEmail(invitation.email)), ALREADY_JOINED, 409);
+  if (await findPersonByEmail(invitation.email))
+    throw new FormFieldError("email", ALREADY_JOINED, 409);
   const returnCode = await limitCodes(invitation);
   const code = randomBytes(24).toString("hex");
   const db = database();
@@ -587,7 +590,8 @@ export async function createAccountFromInvitation(
   ensure(invitation, INVITATION_ENDED, 404);
   const { email, proof } = invitation;
   const chosen = chosenPassword(password);
-  ensure(!(await findPersonByEmail(email)), ALREADY_JOINED, 409);
+  if (await findPersonByEmail(email))
+    throw new FormFieldError("email", ALREADY_JOINED, 409);
   ensure(proof, ownerMustInvite, 403);
   const person: LocalPerson = {
     id: randomUUID(),
@@ -604,10 +608,11 @@ export async function createAccountFromInvitation(
            WHERE token_hash=$1 AND invitation_hash=$2 AND email=$3 AND expires_at>statement_timestamp()`,
           [tokenDigest(code.trim().toLowerCase()), tokenDigest(token), email],
         );
-        ensure(
-          used.rowCount,
-          "That code doesn't work. Check it, or send a new one.",
-        );
+        if (!used.rowCount)
+          throw new FormFieldError(
+            "code",
+            "That code doesn't work. Check it, or send a new one.",
+          );
       }
       // The invitation may have ended since it was read.
       const created = await store.query(
@@ -629,7 +634,7 @@ export async function createAccountFromInvitation(
   } catch (error) {
     // Two tabs creating the same account: the unique email index decides.
     if ((error as { code?: string }).code === "23505")
-      throw new UserError(ALREADY_JOINED, 409);
+      throw new FormFieldError("email", ALREADY_JOINED, 409);
     throw error;
   }
   return startSession(person);
@@ -738,11 +743,12 @@ export async function changePassword(
   const person = await findPerson(id);
   ensure(person, "Account not found.", 404);
   await limitAddress(person.email, person);
-  ensure(
-    await passwordMatches(current, person.passwordHash),
-    "Your current password is incorrect.",
-    401,
-  );
+  if (!(await passwordMatches(current, person.passwordHash)))
+    throw new FormFieldError(
+      "current_password",
+      "Your current password is incorrect.",
+      401,
+    );
   const hash = await hashPassword(chosenPassword(next));
   const { rows } = await database().query<{ revision: string }>(
     `UPDATE lux_local_people SET password_hash=$2,sign_in_revision=$3
