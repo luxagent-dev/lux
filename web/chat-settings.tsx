@@ -1,5 +1,6 @@
 "use client";
 
+import { ReadError, useRead } from "./read-error.tsx";
 import {
   useCallback,
   useEffect,
@@ -477,24 +478,21 @@ function EmailDestination({
     setRecipients(saved.recipients);
   }, [request]);
   const available = email?.available;
-  useEffect(() => {
-    if (available)
-      void loadRecipients().catch((cause) =>
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "Could not load other people.",
-        ),
-      );
-  }, [available, loadRecipients]);
-  useEffect(() => {
-    void request<{ available: boolean; address?: string }>(
-      "/api/account/webhook/email",
-    )
-      .then(setEmail)
-      .catch(() => setEmail({ available: false }));
+  const recipientsError = useRead(
+    available ? loadRecipients : undefined,
+    "Could not load other people.",
+  );
+  const loadEmail = useCallback(async () => {
+    setEmail(
+      await request<{ available: boolean; address?: string }>(
+        "/api/account/webhook/email",
+      ),
+    );
   }, [request]);
+  const emailError = useRead(loadEmail);
+  const unavailable = !!(emailError || recipientsError);
   useEffect(() => {
+    if (unavailable) return onSummary({ state: "unavailable" });
     if (!email) return onSummary({ state: "loading" });
     if (!email.available) return onSummary({ state: "hidden" });
     const others =
@@ -510,7 +508,8 @@ function EmailDestination({
           : "connected",
       detail: own ? (others.length ? `${own} and ${people}` : own) : people,
     });
-  }, [email, recipients, status, onSummary]);
+  }, [email, recipients, status, onSummary, unavailable]);
+  if (emailError) return <ReadError {...emailError} text="form-error" />;
   if (!email?.available) return null;
   const act = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -593,6 +592,7 @@ function EmailDestination({
           {error}
         </p>
       ) : null}
+      {recipientsError && <ReadError {...recipientsError} text="form-error" />}
       {recipients ? (
         <EmailRecipients
           recipients={recipients}
@@ -648,7 +648,6 @@ export function ConnectionsDialog({
   }, []);
   const [statuses, setStatuses] = useState<WebhookStatus[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [loadError, setLoadError] = useState(false);
   const [kind, setKind] = useState<Kind>("automation");
   const [target, setTarget] = useState("");
   const [secret, setSecret] = useState("");
@@ -657,18 +656,9 @@ export function ConnectionsDialog({
   const refresh = useCallback(async () => {
     setStatuses(await request<WebhookStatus[]>("/api/account/webhooks"));
     setLoaded(true);
-    setLoadError(false);
   }, [request]);
-  useEffect(() => {
-    void refresh().catch((cause) => {
-      setLoadError(true);
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not load connection settings.",
-      );
-    });
-  }, [refresh]);
+  const webhookError = useRead(refresh, "Could not load connection settings.");
+  const loadError = !!webhookError;
   const save = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -966,6 +956,7 @@ export function ConnectionsDialog({
             ))}
           </div>
         </div>
+        {webhookError && <ReadError {...webhookError} text="form-error" />}
         {error ? (
           <p className="form-error" role="alert">
             {error}
