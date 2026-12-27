@@ -154,7 +154,7 @@ try {
       );
       if (name === "desktop-dark") {
         let baseline = "";
-        for (const limit of [60, 2, 1, 3, 4]) {
+        for (const limit of [60, 5, 4, 6, 3, 7, 2, 8, 9, 1, 10]) {
           const pair: boolean[] = [];
           for (const method of ["old", "new"]) {
             const sample = await browser.newPage({
@@ -173,15 +173,11 @@ try {
               join(output, name, `home-${method}-${limit}.png`),
             );
             const cdp = await sample.context().newCDPSession(sample);
-            await cdp.send("Runtime.enable");
-            await cdp.send("Runtime.addBinding", { name: "freeze" });
-            const frozen = new Promise<void>((resolve, reject) => {
-              cdp.once("Runtime.bindingCalled", () => {
-                cdp
-                  .send("Emulation.setVirtualTimePolicy", { policy: "pause" })
-                  .then(() => resolve(), reject);
-              });
-            });
+            console.log("START", method, limit);
+            const guard = setTimeout(() => {
+              console.error("Probe stalled", method, limit);
+              process.exit(1);
+            }, 35000);
             const path = join(output, name, `discord-${method}-${limit}.png`);
             const start = performance.now();
             const picture = (
@@ -195,22 +191,26 @@ try {
                 return false;
               },
             );
-            await sample.evaluate((limit) => {
-              const w = window as Window & {
-                count?: number;
-                freeze?: () => void;
-              };
-              let n = 0;
-              const tick = () => {
-                w.count = ++n;
-                if (n === limit) w.freeze!();
-                requestAnimationFrame(tick);
-              };
-              requestAnimationFrame(tick);
-            }, limit);
+            await sample.evaluate(
+              (limit) =>
+                new Promise<void>((resolve) => {
+                  const w = window as Window & { count?: number };
+                  let n = 0;
+                  const tick = () => {
+                    w.count = ++n;
+                    if (n === limit) resolve();
+                    requestAnimationFrame(tick);
+                  };
+                  requestAnimationFrame(tick);
+                }),
+              limit,
+            );
+            await cdp.send("Emulation.setVirtualTimePolicy", {
+              policy: "pause",
+            });
+            console.log("PAUSED", method, limit);
             const ok = await picture;
             const elapsed = performance.now() - start;
-            await frozen;
             const bounds = await target.evaluate((el) => ({
               box: el.getBoundingClientRect().toJSON(),
               frames: (window as Window & { count?: number }).count,
@@ -253,7 +253,12 @@ try {
                 }
               }
             }
+            await cdp.send("Emulation.setVirtualTimePolicy", {
+              policy: "advance",
+            });
+            await cdp.detach();
             await sample.close();
+            clearTimeout(guard);
           }
           if (limit === 60) assert.deepEqual(pair, [true, true]);
           if (!pair[0] && pair[1]) break;
