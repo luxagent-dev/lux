@@ -30,18 +30,41 @@ export async function checkAccountForms(browser: Browser, origin: string) {
     // actual account stylesheet.
     const session = await page.context().newCDPSession(page);
     await session.send("Page.setFontSizes", { fontSizes: { standard: 32 } });
-    const layout = await page
-      .locator("[data-scene-after]")
-      .evaluate(async (host, look) => {
+    // Long words in Clerk's sign-in, recovery and sign-up headings.
+    const titles = [
+      "Set new password",
+      "Verification code",
+      "Forgot password?",
+      "Password compromised",
+      "Check your WhatsApp",
+      "Verification link",
+      "Reset password",
+      "Reset password code",
+      "Enter your password",
+      "Two-step verification",
+      "Sign in to Lux with WhatsApp",
+      "Continue to Lux",
+      "Access restricted",
+      "Sign up to Lux with WhatsApp",
+      "Successfully verified email",
+      "Verify your WhatsApp",
+      "Successfully signed in",
+      "This verification link is invalid",
+      "This verification link has expired",
+      "Verification link is invalid for this device",
+      "Successfully signed up",
+      "Password untrusted",
+      "Verifying your request",
+    ];
+    const layout = await page.locator("[data-scene-after]").evaluate(
+      async (host, { look, titles }) => {
         host.innerHTML = `
         <style>
           .method { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
           .feedback { position: absolute }
         </style>
-        <div class="cl-signIn-forgotPasswordMethods">
-          <div class="cl-header">
-            <h1 class="cl-headerTitle ${look.headerTitle}">Forgot password?</h1>
-          </div>
+        <div class="cl-header">
+          <h1 class="cl-headerTitle ${look.headerTitle}"></h1>
         </div>
         <button class="${look.socialButtonsBlockButton}">
           <span class="method ${look.socialButtonsBlockButtonText}">Continue with GitHub</span>
@@ -60,10 +83,20 @@ export async function checkAccountForms(browser: Browser, origin: string) {
         </div>
         <button type="submit" class="${look.formButtonPrimary}">Continue</button>`;
         const heading = host.querySelector("h1")!;
-        const word = document.createRange();
-        word.selectNodeContents(heading);
-        word.setStart(heading.firstChild!, "Forgot ".length);
-        await document.fonts.load(getComputedStyle(heading).font, "password?");
+        await document.fonts.load(
+          getComputedStyle(heading).font,
+          titles.join(" "),
+        );
+        const split = titles.filter((title) => {
+          heading.textContent = title;
+          if (heading.scrollWidth > heading.clientWidth) return true;
+          const word = document.createRange();
+          return Array.from(title.matchAll(/\S+/g)).some((match) => {
+            word.setStart(heading.firstChild!, match.index);
+            word.setEnd(heading.firstChild!, match.index + match[0].length);
+            return word.getClientRects().length > 1;
+          });
+        });
         const labels = host.querySelectorAll(".method");
         const reveal = host.querySelector(
           'button[aria-label="Show password"]',
@@ -72,9 +105,7 @@ export async function checkAccountForms(browser: Browser, origin: string) {
         const error = host.querySelector("p")!;
         const input = host.querySelector("input")!;
         return {
-          headingFits:
-            heading.scrollWidth <= heading.clientWidth &&
-            word.getClientRects().length === 1,
+          split,
           labelsFit: Array.from(labels).every((label) => {
             const button = label.closest("button")!.getBoundingClientRect();
             const text = label.getBoundingClientRect();
@@ -94,8 +125,10 @@ export async function checkAccountForms(browser: Browser, origin: string) {
           ),
           width: document.documentElement.scrollWidth,
         };
-      }, clerkLook);
-    assert(layout.headingFits);
+      },
+      { look: clerkLook, titles },
+    );
+    assert.deepEqual(layout.split, []);
     assert(layout.labelsFit);
     assert(layout.messageFits);
     assert(layout.revealWidth >= 40 && layout.reserved >= layout.revealWidth);

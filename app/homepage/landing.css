@@ -923,24 +923,15 @@ html .landing .nav:not(:has(.nav-links)) {
     }
   }
 
-  /* In Lux Display, “password” takes 3.82em and “password?” takes
-     4.31em. Cap only these headings when the word would split. */
+  /* The widest word in Clerk’s headings, “compromised”, takes 5.62em
+     in Lux Display. Let it fit even when the browser enlarges text. */
   @media (width < 64rem) {
-    :where(
-        .cl-signIn-password,
-        .cl-card:has(input[name="confirmPassword"]),
-        .cl-signIn-forgotPasswordMethods
-      )
-      .cl-header {
+    .cl-header {
       container-type: inline-size;
-
-      .cl-headerTitle {
-        font-size: min(2.25rem, 26cqi);
-      }
     }
 
-    .cl-signIn-forgotPasswordMethods .cl-headerTitle {
-      font-size: min(2.25rem, 23.2cqi);
+    .cl-headerTitle {
+      font-size: min(2.25rem, 17.75cqi);
     }
   }
 
