@@ -1,3 +1,4 @@
+import { saveElementPicture } from "./element-picture.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import assert from "node:assert/strict";
@@ -190,9 +191,10 @@ try {
           fullPage: true,
         });
         if (await page.getByRole("dialog").isVisible())
-          await page.getByRole("dialog").screenshot({
-            path: `${output}/${width}-${theme}-${state}-dialog.png`,
-          });
+          await saveElementPicture(
+            page.getByRole("dialog"),
+            `${output}/${width}-${theme}-${state}-dialog.png`,
+          );
         assert.deepEqual(
           report.findings.filter((finding) => !measured.has(finding.selector)),
           [],
