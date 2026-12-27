@@ -1,4 +1,4 @@
-import { ReadError, useRead } from "./read-error.tsx";
+import { ReadError, readFailure, useRead } from "./read-error.tsx";
 import {
   useEffect,
   useCallback,
@@ -100,7 +100,7 @@ export function Reviews({
   const [page, setPage] = useState(1),
     [more, setMore] = useState(false),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState<ReturnType<typeof readFailure>>();
   const readConnection = useCallback(
     async (signal: AbortSignal) => {
       const value = await request<Connection>("/api/reviews");
@@ -117,7 +117,7 @@ export function Reviews({
       setRepository("");
       setPage(1);
       setMore(false);
-      setError("");
+      setError(undefined);
       setBusy(!!installation);
       if (!installation) return;
       try {
@@ -149,12 +149,12 @@ export function Reviews({
         installationId: installation,
         page: page + 1,
       });
-      setError("");
+      setError(undefined);
       setRepositories((old) => [...(old ?? []), ...value.repositories]);
       setPage(page + 1);
       setMore(value.hasMore);
     } catch (e) {
-      setError((e as Error).message);
+      setError(readFailure(e));
     } finally {
       setBusy(false);
     }
@@ -291,7 +291,7 @@ export function Reviews({
                           : "No repositories selected."}
                     </p>
                   )}
-                  {more && (
+                  {more && error?.status !== 403 && (
                     <Button
                       variant="secondary"
                       disabled={busy}
@@ -342,7 +342,7 @@ export function Reviews({
       {repositoryError && <ReadError {...repositoryError} />}
       {error ? (
         <ReadError
-          message={error}
+          {...error}
           pending={busy}
           retry={() => void nextRepositories()}
         />
