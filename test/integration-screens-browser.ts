@@ -147,15 +147,18 @@ try {
 
       await page.evaluate(() => scrollTo(0, 0));
       await page.screenshot({ path: join(output, name, "overview.png") });
+      console.log(`Saving ${name} brand`);
       await saveElementPicture(
         page.locator("[data-brand]"),
         join(output, name, "brand.png"),
       );
-      for (const flow of flows)
+      for (const flow of flows) {
+        console.log(`Saving ${name} flow ${flow}`);
         await saveElementPicture(
           page.locator(`[data-flow="${flow}"]`),
           join(output, name, `${flow}.png`),
         );
+      }
       assert.deepEqual(errors, [], `${name}: page errors`);
       results.push({
         ...size,
