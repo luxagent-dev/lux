@@ -1,4 +1,5 @@
 "use client";
+import { ReadError } from "./read-error.tsx";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -380,19 +381,25 @@ export function AgentConnectionDialog({
         : state,
     );
   }
+  const [reading, setReading] = useState(false);
   async function loadConnections() {
+    setReading(true);
     const generation = connectionGeneration.current;
     try {
       const rows = await request<Connection[]>("/api/connections");
-      if (mounted.current && generation === connectionGeneration.current)
+      if (mounted.current && generation === connectionGeneration.current) {
         setConnections(rows);
+        setLoadError("");
+      }
     } catch (cause) {
       if (mounted.current && generation === connectionGeneration.current)
         setLoadError(
           cause instanceof Error
             ? cause.message
-            : "Could not load connections. Close this dialog and try again.",
+            : "Could not load connections.",
         );
+    } finally {
+      if (mounted.current) setReading(false);
     }
   }
   useEffect(() => {
@@ -754,9 +761,12 @@ export function AgentConnectionDialog({
             <p className="connection-help">Loading connections…</p>
           ) : null}
           {loadError ? (
-            <p role="alert" className="form-error">
-              {loadError}
-            </p>
+            <ReadError
+              message={loadError}
+              pending={reading}
+              retry={() => void loadConnections()}
+              text="form-error"
+            />
           ) : null}
           {connections?.length === 0 ? (
             <p className="connection-help">
