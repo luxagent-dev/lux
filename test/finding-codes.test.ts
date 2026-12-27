@@ -234,6 +234,32 @@ test("every workspace name gives a usable short name", options, async (t) => {
   assert.equal(await slug(pool, renamed), "fieldwork");
 });
 
+test(
+  "reserving results keeps a workspace that already has the address",
+  options,
+  async (t) => {
+    const pool = await schema(t);
+    const files = (await readdir(migrations))
+      .filter((file) => file.endsWith(".sql"))
+      .sort();
+    for (const file of files.slice(0, 94))
+      await pool.query(await readFile(new URL(file, migrations), "utf8"));
+    const company = await workspace(pool, "Results");
+    assert.equal(await slug(pool, company), "results");
+    const notices: string[] = [];
+    const client = await pool.connect();
+    client.on("notice", (notice) => notices.push(notice.message ?? ""));
+    client.release();
+    await migrate(pool);
+    assert.equal(await slug(pool, company), "results");
+    assert(notices.includes("Workspaces using newly reserved addresses: 1"));
+    assert.equal(
+      await slug(pool, await workspace(pool, "Results")),
+      "results-2",
+    );
+  },
+);
+
 test("no workspace can take a path Lux uses", options, async (t) => {
   const pool = await schema(t);
   await migrate(pool);
@@ -272,7 +298,9 @@ test("no workspace can take a path Lux uses", options, async (t) => {
     ...pages,
     ...(await folders(new URL("../public/", import.meta.url))),
     ...builtFolders,
-
+    ..."results docs guides blog changelog status security help contact".split(
+      " ",
+    ),
     // The words the app's own pages use.
     ..."home agents runs findings reviews checks usage feed".split(" "),
     ..."agent run finding check logs workspace new-workspace".split(" "),
