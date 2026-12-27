@@ -2526,6 +2526,9 @@ p.leading-snug,
   font-size: var(--text-xs);
   font-weight: var(--font-weight-normal);
 }
+.connections-error {
+  padding: var(--space-2) var(--space-2) 0;
+}
 .connections-group ul {
   display: grid;
   gap: var(--space-half);
@@ -3925,14 +3928,20 @@ ol.reproduction-steps li {
   margin: var(--space-2) 0 0;
   color: var(--color-kumo-default);
 }
-.review-connection-error {
+.read-error {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-2);
 }
-.review-connection-error > p {
-  margin: 0;
+.read-error-message {
+  color: var(--console-danger);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1023px) {
+  .read-error > button {
+    min-height: calc(var(--u) * 2.5);
+  }
 }
 .review-source-trigger {
   min-width: 0;
@@ -7025,7 +7034,10 @@ g[data-partial][data-dim] > .overview-bar {
   font: inherit;
   text-align: left;
 }
-.settings-row + .settings-row::before {
+.settings-row-error {
+  padding: 0 var(--space-2) var(--space-2);
+}
+:is(.settings-row, .settings-row-error) + .settings-row::before {
   content: "";
   position: absolute;
   top: calc(var(--space-1) * -1);
@@ -7133,7 +7145,9 @@ g[data-partial][data-dim] > .overview-bar {
   overflow-wrap: anywhere;
 }
 /* Project fix settings: grouped rows, with build details on their own page. */
-#project-fix-settings .dialog-body > .form-error {
+#project-fix-settings
+  .dialog-body
+  > :is(.form-error, .read-error):not(:last-child) {
   margin-bottom: var(--space-4);
 }
 .fix-settings {

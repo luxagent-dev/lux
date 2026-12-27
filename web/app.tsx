@@ -847,7 +847,11 @@ export function Dashboard({
     },
     [selectedOwner, signingOut],
   );
-  const workspaces = useWorkspaceList(request, !!state?.hosted, state?.csrf);
+  const { list: workspaces, error: workspaceError } = useWorkspaceList(
+    request,
+    !!state?.hosted,
+    state?.csrf,
+  );
   useEffect(() => {
     if (!resolveAddress) return;
     // Back can arrive before the switcher loads. The server already named
@@ -1608,7 +1612,8 @@ export function Dashboard({
       }}
       switcher={
         <WorkspaceMenu
-          list={state?.hosted ? workspaces : undefined}
+          list={workspaces}
+          error={workspaceError}
           accountEmail={accountEmail}
           settings={
             !state
@@ -2398,6 +2403,7 @@ export function Dashboard({
         <DeferredContent title="Connections" close={closeConnections}>
           <ConnectionsDialog
             request={request}
+            canManageEmail={allowed(state, "admin")}
             agents={state?.agents || []}
             projects={state?.projects || []}
             hosted={!!state?.hosted}
