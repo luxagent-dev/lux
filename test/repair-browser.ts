@@ -141,6 +141,88 @@ try {
         colorScheme: theme,
       });
       const page = await context.newPage();
+      let releaseResult!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseResult = resolve;
+      });
+      await page.route(`**/api/runs/${source.id}`, async (route) => {
+        console.log("GATE", width);
+        await gate;
+        await route.continue();
+      });
+      const measure = async (label: string) => {
+        console.log(
+          "MEASURE",
+          width,
+          label,
+          JSON.stringify(
+            await page.evaluate(() => {
+              const row = document.querySelector(".agent-fix-summary")!;
+              const y = row.getBoundingClientRect().top;
+              const parts = [
+                ...document.querySelectorAll(
+                  ".agent-detail-view, .agent-detail-top, .agent-results-column, .agent-results-column > *, .agent-configuration, .agent-configuration > *, .agent-configuration > section > *, .agent-fix-summary, .verification-settings",
+                ),
+              ];
+              const matches = [...document.querySelectorAll("*")].filter(
+                (el) => {
+                  const b = el.getBoundingClientRect();
+                  const cs = getComputedStyle(el);
+                  return [
+                    b.height,
+                    b.height +
+                      parseFloat(cs.marginTop) +
+                      parseFloat(cs.marginBottom),
+                    b.top + scrollY,
+                    b.bottom + scrollY,
+                  ].some((d) => Math.abs(d - 385) < 1 || Math.abs(d - 261) < 1);
+                },
+              );
+              const info = (el: Element) => {
+                const b = el.getBoundingClientRect();
+                return [el.className || el.tagName, b.top + scrollY, b.height];
+              };
+              return {
+                y,
+                scrollY,
+                doc: document.documentElement.scrollHeight,
+                focus: row === document.activeElement,
+                parts: parts.map(info),
+                matches: matches.map(info),
+              };
+            }),
+          ),
+        );
+      };
+      await page.addInitScript(() => {
+        let last = "";
+        const trace = () => {
+          const row = document.querySelector(".agent-fix-summary");
+          const report = JSON.stringify([
+            scrollY,
+            innerHeight,
+            document.documentElement.scrollHeight,
+            row?.getBoundingClientRect().top,
+            document
+              .querySelector(".agent-results-column")
+              ?.getBoundingClientRect().height,
+            document
+              .querySelector(".agent-configuration")
+              ?.getBoundingClientRect().height,
+            document.querySelector("[role=dialog]")?.getBoundingClientRect()
+              .height,
+          ]);
+          if (report !== last) {
+            console.log("TRACE", Math.round(performance.now()), report);
+            last = report;
+          }
+          requestAnimationFrame(trace);
+        };
+        requestAnimationFrame(trace);
+      });
+      page.on("console", (msg) => {
+        if (msg.text().startsWith("TRACE")) console.log(width, msg.text());
+      });
       await page.goto(app.origin + `/#agent/${agent.id}`);
       const dialog = page.getByRole("dialog");
       const fixes = page.getByRole("button", { name: /^Automatic fixes/ });
@@ -164,11 +246,14 @@ try {
         return saved;
       };
       await fixes.filter({ hasText: /Off|On/ }).waitFor();
+      await measure("loading");
+      releaseResult();
       // The latest result loads above the settings and can move the row.
       await page.getByRole("link", { name: "View result" }).waitFor();
       await page.waitForLoadState("networkidle");
       await fixes.scrollIntoViewIfNeeded();
       const position = await fixes.boundingBox();
+      await measure("ready");
       await openSettings();
       const audit = async (state: string) => {
         // Tall enough for the whole report, so its action bar covers none of it.
@@ -260,6 +345,7 @@ try {
       await dialog.getByText("$0.50", { exact: true }).waitFor();
       assert.equal((await save()).status(), 200);
       await dialog.waitFor({ state: "hidden" });
+      await measure("saved");
       assert.equal(settings.enabled, true);
       assert.equal(settings.repository, "acme/shop");
       assert.equal(settings.installationId, 42);
