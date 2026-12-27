@@ -1,3 +1,4 @@
+import { ScheduleKey, type OpenProviderKeys } from "./schedule-key.tsx";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "../src/agent-brief.ts";
 import { ProviderKeySelect } from "./provider-key-select.tsx";
 import { CliSelection } from "./cli-selection.tsx";
@@ -278,6 +279,8 @@ const actionFor = (editor: EditorState) =>
             : "Create agent";
 
 export function EditorDialog({
+  openProviderKeys,
+  providerKeyDialog,
   editor,
   state,
   request,
@@ -289,6 +292,8 @@ export function EditorDialog({
   onCreated,
 }: {
   editor: EditorState;
+  openProviderKeys: OpenProviderKeys;
+  providerKeyDialog: ReactNode;
   state: State;
   request: RequestFn;
   close: () => void;
@@ -1013,6 +1018,7 @@ export function EditorDialog({
                   </div>
                   {state.hosted ? (
                     <ProviderKeySelect
+                      keys={state.billingKeys}
                       model={selectedModel}
                       value={draft.providerKeyId}
                       change={(value) => update("providerKeyId", value)}
@@ -1410,7 +1416,16 @@ export function EditorDialog({
                       setOpen={setProjectOptionsOpen}
                     />
                   ) : null}
-                  <ScheduleSettings draft={draft} update={update} />
+                  <ScheduleSettings draft={draft} update={update}>
+                    {draft.scheduled ? (
+                      <ScheduleKey
+                        state={state}
+                        model={selectedModel}
+                        selected={draft.providerKeyId}
+                        open={openProviderKeys}
+                      />
+                    ) : null}
+                  </ScheduleSettings>
                   <section className="setup-section">
                     <Checkbox.Group
                       legend="Send notifications for"
@@ -1460,6 +1475,7 @@ export function EditorDialog({
           ) : null}
         </form>
       </DialogFrame>
+      {providerKeyDialog}
     </Dialog.Root>
   );
 }
@@ -2040,7 +2056,9 @@ function SimpleScheduleFields({
 function ScheduleSettings({
   draft,
   update,
+  children,
 }: {
+  children: React.ReactNode;
   draft: Draft;
   update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
 }) {
@@ -2112,6 +2130,7 @@ function ScheduleSettings({
           ]}
         />
       </div>
+      {children}
       {simple ? (
         <SimpleScheduleFields
           draft={draft}

@@ -112,28 +112,9 @@
     "font ui fallback": 1,
     "font ui-monospace,sfmono-regular,menlo,monaco,consolas,\"liberation mono\",\"courier new\",monospace": 1,
     "font var(--font-inter)": 1,
-    "frame evidence.module.css": 4,
     "frame gallery.css": 1,
     "heading <h1": 16,
-    "heading <h2": 5,
-    "palette #00000099": 1,
-    "palette #040404": 1,
-    "palette #0a0a0a": 1,
-    "palette #0a0b0fcc": 1,
-    "palette #141414": 1,
-    "palette #14151a": 1,
-    "palette #1f7fc0": 1,
-    "palette #3a3a40": 1,
-    "palette #6fd3a0": 1,
-    "palette #7fdcff": 1,
-    "palette #949494": 1,
-    "palette #c4c4c2": 1,
-    "palette #f4f4f2": 1,
-    "palette #f5c05a": 1,
-    "palette #f6566f": 1,
-    "palette #ffffff14": 1,
-    "palette #ffffff1a": 1,
-    "palette #ffffff24": 2,
+    "heading <h2": 2,
     "radius 0.0625em": 1,
     "radius 0.3125rem": 1,
     "radius 0.875rem": 1,
@@ -162,14 +143,6 @@
     "size max(1rem,16px)": 1,
     "size min(2.25rem,17.75cqi)": 1,
     "weight font-semibold": 3
-  },
-  "app/(public)/accuracy/page.tsx": {
-    "frame evidence.module.css": 1,
-    "heading <h2": 1
-  },
-  "app/(public)/bugs/page.tsx": {
-    "frame evidence.module.css": 1,
-    "heading <h2": 1
   },
   "app/account/password/change-password.tsx": {
     "heading <h1": 1
@@ -219,26 +192,6 @@
   },
   "app/design/preview-runtime.tsx": {
     "heading <h1": 2
-  },
-  "app/evidence.module.css": {
-    "palette #00000099": 1,
-    "palette #040404": 1,
-    "palette #0a0a0a": 1,
-    "palette #0a0b0fcc": 1,
-    "palette #141414": 1,
-    "palette #14151a": 1,
-    "palette #1f7fc0": 1,
-    "palette #3a3a40": 1,
-    "palette #6fd3a0": 1,
-    "palette #7fdcff": 1,
-    "palette #949494": 1,
-    "palette #c4c4c2": 1,
-    "palette #f4f4f2": 1,
-    "palette #f5c05a": 1,
-    "palette #f6566f": 1,
-    "palette #ffffff14": 1,
-    "palette #ffffff1a": 1,
-    "palette #ffffff24": 2
   },
   "app/homepage/account-look.ts": {
     "size max(0.875rem,13px)": 1,
@@ -482,13 +435,6 @@
   },
   "app/oauth/authorize/page.tsx": {
     "heading <h1": 1
-  },
-  "app/replay.tsx": {
-    "frame evidence.module.css": 1
-  },
-  "app/report-eye.tsx": {
-    "frame evidence.module.css": 1,
-    "heading <h2": 1
   },
   "app/reset-password/page.tsx": {
     "heading <h1": 1

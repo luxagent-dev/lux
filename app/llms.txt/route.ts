@@ -73,7 +73,10 @@ Review the first findings before you add a schedule, pull request checks, or dra
    - Codex: \`codex mcp add lux --url ${siteOrigin}/mcp\`.
 3. Call \`lux_get_guide\` for setup details. It exposes each API operation as a \`lux_*\` tool, limited to the access the user approved.
 
-Ask the user before you create an account, connect Lux, or start a run that spends money. The REST API at ${siteOrigin}/api/v1 accepts a scoped token from Lux settings.
+Ask the user before you create an account, connect Lux, or start a run that spends money.
+
+For the REST API, open your personal workspace menu → Workspace settings (Settings on a phone) → Lux API tokens → New token. Name it, choose Run tests and select Create token. Save it now. Lux shows it once.
+Read the [API guide](${siteOrigin}/api/v1) with \`GET\` and the header \`Authorization: Bearer <token>\`.
 
 ## Main features
 
@@ -88,13 +91,14 @@ Ask the user before you create an account, connect Lux, or start a run that spen
 
 ## Pages
 
-- [Home](${siteOrigin}/): what Lux does, with its screens on sample data
+- [Home](${siteOrigin}/home.md): what Lux does, with its screens on sample data
 - [Demo](${siteOrigin}/demo): the Lux dashboard on sample data, no account needed
 ${evidence}
+- [Every report as data](${siteOrigin}/results.csv): the reports on the results page as CSV, or as JSON at ${siteOrigin}/results.json
 - [Pricing](${siteOrigin}/pricing): how model and sandbox usage is billed
-- [Privacy](${siteOrigin}/privacy): what Lux stores and which providers process it
-- [Terms](${siteOrigin}/terms)
-- [Support](${siteOrigin}/support)
+- [Privacy](${siteOrigin}/privacy.md): what Lux stores and which providers process it
+- [Terms](${siteOrigin}/terms.md)
+- [Support](${siteOrigin}/support.md)
 `;
   return new Response(text, {
     headers: { "content-type": "text/plain; charset=utf-8" },

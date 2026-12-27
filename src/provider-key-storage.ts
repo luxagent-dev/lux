@@ -10,11 +10,13 @@ import type { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
 export class ProviderKeyRequiredError extends UserError {
   readonly code: string;
-  constructor(provider: ProviderId, id: string) {
+  readonly refused: boolean;
+  constructor(provider: ProviderId, id: string, refused = false) {
     super(
       `${PROVIDERS[provider]} billing key "${id}" is unavailable. Choose a saved, validated key in account settings.`,
       409,
     );
+    this.refused = refused;
     this.code = `${provider}_key_required`;
   }
 }
@@ -88,7 +90,11 @@ export async function selectedProviderKey(
 ) {
   const key = await storedProviderKey(store, provider, id);
   if (!key.value || (!cleanup && (!key.configured || !key.validated)))
-    throw new ProviderKeyRequiredError(provider, key.id);
+    throw new ProviderKeyRequiredError(
+      provider,
+      key.id,
+      key.configured && !key.validated,
+    );
   ensure(
     expectedRevision === undefined || expectedRevision === key.revision,
     "This billing key changed. Review the current key and start a new run.",

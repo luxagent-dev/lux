@@ -18,6 +18,60 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { chromium } from "playwright";
+import { createSocket } from "node:dgram";
+import { once } from "node:events";
+import { X509Certificate } from "node:crypto";
+import { browserCertificate } from "../src/browser-certificate.ts";
+import { startBrowser } from "../src/browser-network.ts";
+
+test("browser calls use the configured network route", async () => {
+  const listener = createSocket("udp4");
+  listener.bind(0, "127.0.0.1");
+  await once(listener, "listening");
+  let packets = 0;
+  listener.on("message", () => packets++);
+  const sample = async (browser: Awaited<ReturnType<typeof startBrowser>>) => {
+    try {
+      const page = await browser.newPage();
+      await page.evaluate(async (port) => {
+        const connection = new RTCPeerConnection({
+          iceServers: [{ urls: "stun:127.0.0.1:" + port }],
+        });
+        connection.createDataChannel("test");
+        await connection.setLocalDescription(await connection.createOffer());
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        connection.close();
+      }, listener.address().port);
+    } finally {
+      await browser.close();
+    }
+  };
+  try {
+    await sample(await chromium.launch());
+    assert(packets > 0);
+    packets = 0;
+    await sample(await startBrowser());
+    assert.equal(packets, 0);
+  } finally {
+    listener.close();
+  }
+});
+
+test("each browser gets a local certificate without command line tools", async () => {
+  const env = { ...process.env };
+  try {
+    process.env.PATH = "";
+    const first = browserCertificate();
+    const cert = new X509Certificate(first.cert);
+    assert(cert.verify(cert.publicKey));
+    assert.equal(cert.checkIP("127.0.0.1"), "127.0.0.1");
+    assert.notEqual(first.hash, browserCertificate().hash);
+    const browser = await startBrowser({ env });
+    await browser.close();
+  } finally {
+    process.env.PATH = env.PATH;
+  }
+});
 
 // Never answers, but closes when asked, so the test skips the 30 seconds that
 // Playwright allows a browser to close.
