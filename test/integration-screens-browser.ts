@@ -7,6 +7,7 @@
 // Evidence: test-results/integration-screens/ (screenshots, Lintapple reports,
 // receipt.json with the page hash and per-size results).
 import { saveElementPicture } from "./element-picture.ts";
+import { checkElementPictures } from "./element-picture-checks.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -59,6 +60,7 @@ const sizes = [
 const results: Record<string, unknown>[] = [];
 const browser = await chromium.launch();
 try {
+  await checkElementPictures(browser, output);
   for (const size of sizes)
     for (const colorScheme of ["light", "dark"] as const) {
       const name = `${size.name}-${colorScheme}`;

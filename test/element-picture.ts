@@ -6,8 +6,22 @@ import type { Locator } from "playwright";
 // on a static page. Capture the same area in document coordinates instead.
 export async function saveElementPicture(target: Locator, path: string) {
   try {
-    const clip = await target.evaluate(async (element) => {
+    const visible = target.filter({ visible: true });
+    const clip = await visible.evaluate(async (element) => {
       await document.fonts.ready;
+      // A transition on a parent can scale the entire picture.
+      for (
+        let node: Element | null = element;
+        node;
+        node = node.parentElement
+      ) {
+        for (const animation of node.getAnimations()) {
+          if (!Number.isFinite(animation.effect?.getComputedTiming().endTime))
+            continue;
+          if (animation.playbackRate === 0) animation.playbackRate = 1;
+          animation.finish();
+        }
+      }
       element.scrollIntoView({
         behavior: "instant",
         block: "nearest",
@@ -30,9 +44,7 @@ export async function saveElementPicture(target: Locator, path: string) {
       };
     });
     assert(clip, "The picture needs a visible element.");
-    await target
-      .page()
-      .screenshot({ path, fullPage: true, clip, animations: "disabled" });
+    await target.page().screenshot({ path, fullPage: true, clip });
   } catch (cause) {
     throw new Error(`Could not save ${path}`, { cause });
   }
