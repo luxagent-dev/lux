@@ -75,6 +75,12 @@ try {
                 await bugs
                   .getByRole("link", { name: "View result" })
                   .waitFor({ timeout: 5000 });
+              } else if (controls.includes("Edit test settings")) {
+                if (!visible)
+                  await main
+                    .locator(".agent-configuration")
+                    .getByText("17 minutes", { exact: true })
+                    .waitFor({ timeout: 5000 });
               } else if (visible) {
                 await bugs
                   .getByText("Run this agent to check for bugs.", {
@@ -105,10 +111,44 @@ try {
                   await main
                     .getByRole("button", { name: new RegExp("^" + label) })
                     .count(),
-                  (label === "Automatic fixes" ? !workspace : visible) ? 1 : 0,
+                  visible ? 1 : 0,
                   label,
                 );
               }
+            }
+            if (controls.includes("Copy agent") && visible) {
+              await main
+                .getByRole("button", { name: /^Automatic fixes/ })
+                .click();
+              const dialog = page.getByRole("dialog", {
+                name: "Automatic fixes",
+              });
+              if (user === operator) {
+                for (const label of ["Repository", "Time limit", "Cost limit"])
+                  await dialog
+                    .getByText(label, { exact: true })
+                    .waitFor({ timeout: 5000 });
+                assert.equal(
+                  await dialog.getByRole("button", { name: "Save" }).count(),
+                  0,
+                );
+              } else
+                await dialog
+                  .getByRole("button", { name: "Save", exact: true })
+                  .waitFor({ timeout: 5000 });
+            }
+            if (controls.includes("Send"))
+              assert.equal(
+                await main.getByLabel("Instructions for agent").count(),
+                visible ? 1 : 0,
+              );
+            if (ready === ".budget-recovery") {
+              await main
+                .getByText("Budget reached", { exact: true })
+                .waitFor({ timeout: 5000 });
+              await main
+                .getByText(/Session saved until/)
+                .waitFor({ timeout: 5000 });
             }
             if (menu) {
               await main
@@ -186,6 +226,62 @@ try {
       action: "archive",
     });
     await check(agentPath, ".agent-detail-banner", ["Restore"]);
+    const saved = {
+      ...agent,
+      id: randomUUID(),
+      name: "Saved checkout",
+      verificationMaxMinutes: 17,
+      nativeRegression: {
+        findingId: randomUUID(),
+        origin: project.origin,
+        expected: "The cart opens.",
+        steps: "Open the cart.",
+      },
+    };
+    await f.pool.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'agent',$2,$3)",
+      [workspace || "clerk:" + owner, saved.id, JSON.stringify(saved)],
+    );
+    await check("agent/" + saved.id, ".agent-detail-view", [
+      "Edit test settings",
+    ]);
+    for (const state of ["running", "verifying", "paused"]) {
+      const current = {
+        ...run,
+        id: randomUUID(),
+        state,
+        completedAt: undefined,
+        error: undefined,
+        agentId: saved.id,
+        snapshot: { agent: saved, project },
+        sessionId: randomUUID(),
+        remainingMs: 60000,
+        budgetPause:
+          state === "paused"
+            ? {
+                at,
+                expiresAt: new Date(Date.now() + 3600000).toISOString(),
+                maxCostCents: agent.maxCostCents,
+              }
+            : undefined,
+      };
+      await f.pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+        [workspace || "clerk:" + owner, current.id, JSON.stringify(current)],
+      );
+      if (state === "paused")
+        await check("run/" + current.id, ".budget-recovery", [
+          "Increase budget and continue",
+          "Change",
+          "Stop and clean up",
+        ]);
+      else
+        await check("run/" + current.id, ".run-outcome-heading h2", [
+          "Pause",
+          "Stop and clean up",
+          "Send",
+        ]);
+    }
   }
 } finally {
   await app.close();

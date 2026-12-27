@@ -2278,6 +2278,7 @@ export function Dashboard({
           close={() => setDialog(undefined)}
         >
           <FixSettingsDialog
+            readOnly={!allowed(state, "admin")}
             projectId={fixProjectId}
             projectName={
               state.projects.find((project) => project.id === fixProjectId)
@@ -4557,6 +4558,16 @@ function AgentView({
             </div>
             <SettingsList label="This agent">
               <SettingsRow label="Role" value={agent.role} />
+              {!canEdit ? (
+                <SettingsRow
+                  label="Verification time limit"
+                  value={
+                    agent.verificationMaxMinutes
+                      ? runDuration(agent.verificationMaxMinutes)
+                      : "Default"
+                  }
+                />
+              ) : null}
               <SettingsRow
                 label="Stops at"
                 value={
@@ -4596,7 +4607,7 @@ function AgentView({
                 value={EXECUTIONS[agent.execution || "openai_hosted"]}
               />
             </SettingsList>
-            {agent.regression || agent.nativeRegression ? (
+            {canEdit && (agent.regression || agent.nativeRegression) ? (
               <Button
                 variant="secondary"
                 onClick={() => openEditor({ type: "agent", id })}
@@ -4695,7 +4706,7 @@ function AgentView({
                   key={fixesRevision}
                   projectId={agent.projectId}
                   request={request}
-                  readOnly={!allowed(state, "admin")}
+                  readOnly={!canEdit}
                   configure={() => openProjectFixSettings(agent.projectId)}
                 />
               </DeferredContent>
@@ -6593,12 +6604,11 @@ function RunView(
     setDisclosures((current) => ({ ...current, [name]: open }));
   const terminal = runFinished(run);
   const showBudgetRecovery =
-    canRun &&
-    ((!!run.budgetPause &&
+    (!!run.budgetPause &&
       (run.state === "paused" ||
         Date.parse(run.budgetPause.expiresAt) <= Date.now())) ||
-      (!!run.budgetCents &&
-        ["queued", "running", "verifying", "pausing"].includes(run.state)));
+    (!!run.budgetCents &&
+      ["queued", "running", "verifying", "pausing"].includes(run.state));
   // Bugs seen again count as found: they still happen on the site.
   const foundCount = detail.findings.filter(
     (finding) => isBug(finding) || finding.status === "duplicate",
@@ -6902,6 +6912,7 @@ function RunView(
       ) : null}
       {showBudgetRecovery ? (
         <RunBudgetRecovery
+          readOnly={!canRun}
           run={run}
           cost={detail.cost}
           request={request}
@@ -6977,7 +6988,8 @@ function RunView(
             ) : null}
             {runTab === "details" ? <RunDetails detail={detail} /> : null}
           </div>
-          {!run.fixCheck &&
+          {canRun &&
+          !run.fixCheck &&
           !run.nativeCheck &&
           ["running", "verifying"].includes(run.state) ? (
             <MessageForm
