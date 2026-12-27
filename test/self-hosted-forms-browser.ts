@@ -191,9 +191,16 @@ try {
     "They sign in, after one mistake, and reach the page they wanted",
   );
 
+  // Give the reset and scripted forms their own account so the earlier
+  // password checks cannot affect them.
+  const resetEmail = "bea@forms.test";
+  await pool.query(
+    "INSERT INTO lux_local_people(id,email,sign_in_revision) VALUES($1,$2,$3)",
+    [randomUUID(), resetEmail, randomUUID()],
+  );
   await pool.query(
     "INSERT INTO lux_local_password_resets(id,person_id,token_hash,expires_at) SELECT $1,id,$2,now()+interval '1 hour' FROM lux_local_people WHERE email=$3",
-    [randomUUID(), digest(reset), email],
+    [randomUUID(), digest(reset), resetEmail],
   );
   const resetPage = `${origin}/reset-password?token=${reset}`;
 
@@ -274,7 +281,7 @@ try {
   const post = (from: string) => {
     const form = new FormData();
     for (const [name, value] of hidden) form.append(name!, value!);
-    form.append("email", email);
+    form.append("email", resetEmail);
     form.append("password", third);
     return fetch(`${origin}/sign-in`, {
       method: "POST",
@@ -297,7 +304,7 @@ try {
   const context = await browser.newContext();
   const page = await context.newPage();
   const signInAgain = async () => {
-    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.getByLabel("Email", { exact: true }).fill(resetEmail);
     await page.getByLabel("Password", { exact: true }).fill(third);
     await page.getByRole("button", { name: "Sign in" }).click();
     await page.waitForURL(password);
