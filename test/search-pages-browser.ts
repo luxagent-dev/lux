@@ -669,15 +669,64 @@ async function oneSite(name: string, options: BrowserContextOptions) {
     if (request.resourceType() === "font") fonts++;
     if (request.isNavigationRequest()) loads++;
   });
-  // Where every part of the top bar is, on every frame.
+  // Where every part of the top bar is, on every frame. Also where the title, the
+  // list and the footer of Guides are, against the first frame that shows them.
   await page.evaluate(() => {
     const seen = new Set<string>();
-    Object.assign(window, { seen, shift: 0 });
+    const shifts: { at: number; value: number; footer: boolean }[] = [];
+    // From the last frame of one page to the first of the next, where either is so
+    // short that its footer is on screen. The footer has another place on the next
+    // page, so the browser counts a shift, though nothing moved on either page.
+    const swaps: { from: number; to: number }[] = [];
+    const visits: { frames: number; parts: number; moved: string[] }[] = [];
+    Object.assign(window, { seen, shifts, swaps, visits });
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries())
-        (window as any).shift += (entry as any).value;
+        shifts.push({
+          at: entry.startTime,
+          value: (entry as any).value,
+          footer: (entry as any).sources.every(({ node }: { node?: Node }) =>
+            document.querySelector("footer")!.contains(node ?? null),
+          ),
+        });
     }).observe({ type: "layout-shift" });
+    let title = document.querySelector("h1");
+    let last = performance.now();
+    let short = false;
+    let swap: { from: number; to: number } | undefined;
+    let first: number[] | undefined;
+    const watch = () => {
+      const now = performance.now();
+      if (swap) swap.to = now;
+      swap = undefined;
+      const footer = document.querySelector("footer")!;
+      const next = document.querySelector("h1");
+      if (next !== title) {
+        title = next;
+        const wasShort = short;
+        short = footer.getBoundingClientRect().top < innerHeight;
+        if (short || wasShort)
+          swaps.push((swap = { from: last, to: Infinity }));
+        first = undefined;
+        if (location.pathname === "/guides")
+          visits.push({ frames: 0, parts: 0, moved: [] });
+      }
+      last = now;
+      if (location.pathname !== "/guides") return;
+      const tops = [
+        title!,
+        ...document.querySelectorAll("main li"),
+        footer,
+      ].map((part) => part.getBoundingClientRect().top);
+      const visit = visits.at(-1)!;
+      first ??= tops;
+      visit.frames++;
+      visit.parts = tops.length;
+      if (tops.join() !== first.join())
+        visit.moved.push(`${first.join(" ")} to ${tops.join(" ")}`);
+    };
     const look = () => {
+      watch();
       seen.add(
         [...document.querySelectorAll(".nav-bar, .nav-bar a")]
           .map((part) => {
@@ -733,6 +782,8 @@ async function oneSite(name: string, options: BrowserContextOptions) {
     );
     assert.equal(await row.locator("p").innerText(), summary ?? description);
   }
+  // Long enough to see a part that moves after the page appears.
+  await page.waitForTimeout(800);
   await page.getByRole("link", { name: "How to test an MCP server" }).click();
   await page
     .getByRole("heading", { level: 1, name: "How to test an MCP server" })
@@ -741,14 +792,33 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   assert.equal(await page.evaluate(() => scrollY), 0);
   await page.getByRole("link", { name: "All guides" }).click();
   await page.waitForURL(`${app.origin}/guides`);
+  await page.waitForTimeout(800);
   await page.getByRole("link", { name: "Lux home" }).click();
   await page.waitForURL(`${app.origin}/`);
   await page.getByRole("region", { name: "Product" }).waitFor();
   await page.waitForTimeout(800);
-  const { bars, shift } = await page.evaluate(() => ({
-    bars: [...((window as any).seen as Set<string>)],
-    shift: (window as any).shift as number,
-  }));
+  const { bars, shift, visits } = await page.evaluate(() => {
+    const { seen, shifts, swaps, visits } = window as any;
+    return {
+      bars: [...(seen as Set<string>)],
+      visits: visits as { frames: number; parts: number; moved: string[] }[],
+      shift: (shifts as { at: number; value: number; footer: boolean }[])
+        .filter(
+          ({ at, footer }) =>
+            !footer ||
+            !(swaps as { from: number; to: number }[]).some(
+              ({ from, to }) => at >= from && at < to,
+            ),
+        )
+        .reduce((sum, { value }) => sum + value, 0),
+    };
+  });
+  assert.equal(visits.length, 2);
+  for (const { frames, parts, moved } of visits) {
+    assert.ok(frames > 5, `Guides was only seen on ${frames} frames.`);
+    assert.equal(parts, guides.length + 2);
+    assert.deepEqual(moved.slice(0, 3), [], "Guides moved after it appeared.");
+  }
   assert.equal(bars.length, 1, `The top bar moved: ${bars.join("\n")}`);
   assert.ok(shift < 0.01, `The page jumped by ${shift}.`);
   assert.equal(loads, 0, "A link between public pages reloaded the site.");
