@@ -4838,7 +4838,7 @@ function AgentView({
                 placeholder={<AutomaticFixesPlaceholder readOnly={!canEdit} />}
               >
                 <Repairs
-                  key={fixesRevision}
+                  revision={fixesRevision}
                   projectId={agent.projectId}
                   request={request}
                   readOnly={!canEdit}

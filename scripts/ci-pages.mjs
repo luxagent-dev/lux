@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { build } from "esbuild";
+
+async function inputs(entryPoints, platform) {
+  const { metafile } = await build({
+    entryPoints,
+    platform,
+    format: "esm",
+    bundle: true,
+    metafile: true,
+    write: false,
+    packages: "external",
+    outdir: "dist",
+  });
+  return new Set(Object.keys(metafile.inputs));
+}
+
+export async function pageSelector() {
+  const [web, review, traces] = await Promise.all([
+    inputs(["web/main.tsx"], "browser"),
+    inputs(["test/review-browser.ts"], "node"),
+    inputs(["test/traces-browser.ts", "test/trace-preview.tsx"], "node"),
+  ]);
+  return (changed) => {
+    const both = changed.some(
+      (path) =>
+        web.has(path) ||
+        /^(web\/(style\.css|workspace\.css|index\.html)$|app\/homepage\/fonts\/|public\/(brand\/|integrations\/linear\/|logo\.png$))/.test(
+          path,
+        ) ||
+        /^(patches\/|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig\.json$|scripts\/(ci-pages\.mjs|build-web\.mjs|ci-browser-tools\.sh)$|\.github\/(actions\/(dependencies|browser-tools)\/|workflows\/check\.yml$))/.test(
+          path,
+        ),
+    );
+    const checks = [];
+    if (
+      both ||
+      changed.some(
+        (path) =>
+          review.has(path) ||
+          /^(ui-policy\.json$|test\/(review-tooltip-interactions\.json$|fixtures\/ui-media\/))/.test(
+            path,
+          ),
+      )
+    )
+      checks.push("ci:review");
+    if (both || changed.some((path) => traces.has(path)))
+      checks.push("ci:traces");
+    return checks;
+  };
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  const [, , flag, base, plan] = process.argv;
+  assert(
+    flag === "--base" && /^[a-f0-9]{40}$/.test(base),
+    "Missing pull request base.",
+  );
+  execFileSync("git", ["merge-base", "--is-ancestor", base, "HEAD"]);
+  const changed = execFileSync(
+    "git",
+    ["diff", "--name-only", "--no-renames", "-z", base, "HEAD"],
+    { encoding: "utf8" },
+  )
+    .split("\0")
+    .filter(Boolean);
+  const select = await pageSelector();
+  const checks = select(changed);
+  if (plan === "--plan") {
+    assert(process.env.GITHUB_OUTPUT);
+    appendFileSync(
+      process.env.GITHUB_OUTPUT,
+      "checks=" + checks.join(" ") + "\n",
+    );
+  } else if (checks.length) {
+    // The backup runner prepares the browser locally.
+    execFileSync("bash", ["scripts/ci-browser-tools.sh", "browser"], {
+      stdio: "inherit",
+    });
+    execFileSync("bun", ["scripts/build-web.mjs"], { stdio: "inherit" });
+    execFileSync(
+      "bun",
+      ["run", "--parallel", "--no-exit-on-error", ...checks],
+      { stdio: "inherit" },
+    );
+  }
+}

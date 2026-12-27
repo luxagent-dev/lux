@@ -577,7 +577,6 @@ export function FindingInbox({
           ? page
           : Math.min(page, last);
     if (next !== page) {
-      if (!savingOrRetrying) setSelected([]);
       setPage(next);
       return;
     }
@@ -615,7 +614,6 @@ export function FindingInbox({
     openId,
     openFinding,
     arrivedWith,
-    savingOrRetrying,
     queue,
     viewHash,
     page,

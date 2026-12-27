@@ -1000,14 +1000,61 @@ try {
   ] as const) {
     const term = "Basket" + width + arriving;
     const ids = [];
-    for (let i = 0; i < count; i++)
+    for (let i = 0; i <= FINDINGS_PAGE; i++)
       ids.push(await add(term + " " + i, i + 2, false));
     const { page, context } = await app.page(user, workspace, width, "light");
     try {
-      await page.goto(
-        new URL("/#findings?search=" + term + "&unreadOnly=true", page.url())
-          .href,
+      // When a different finding leaves 51 unread results, the chosen
+      // finding moves to page one and stays selected.
+      const url = new URL(
+        "/#findings?search=" + term + "&unreadOnly=true",
+        page.url(),
+      ).href;
+      await page.goto(url);
+      await row(page, ids[0]!).waitFor();
+      await page.getByRole("button", { name: "Next page" }).click();
+      await row(page, ids[FINDINGS_PAGE]!).waitFor();
+      await pickInFindingsMenu(page, "Select findings");
+      const chosen = page.getByLabel("Select " + term + " " + FINDINGS_PAGE, {
+        exact: true,
+      });
+      await chosen.check();
+      const selected = page
+        .getByRole("region", { name: "Selected findings" })
+        .getByText("1 selected", { exact: true });
+      await selected.waitFor();
+      const read = await f.call(
+        user,
+        "/findings/" + ids[0] + "/read",
+        "PUT",
+        {},
+        workspace || undefined,
       );
+      assert.equal(read.status, 200);
+      const searches: number[] = [];
+      const recordPage = (request: Request) => {
+        if (
+          request.url().endsWith("/api/findings/search") &&
+          request.postDataJSON().pageSize === FINDINGS_PAGE
+        )
+          searches.push(request.postDataJSON().page);
+      };
+      page.on("request", recordPage);
+      await comeBack(page);
+      await row(page, ids[1]!).waitFor();
+      assert(await chosen.isChecked());
+      await selected.waitFor();
+      page.off("request", recordPage);
+      assert.deepEqual(searches, [2, 1]);
+
+      await page.goto("about:blank");
+      await f.pool.query(
+        "UPDATE lux_records SET data=data-'readBy' WHERE id=$1",
+        [ids[0]],
+      );
+      for (let i = ids.length; i < count; i++)
+        ids.push(await add(term + " " + i, i + 2, false));
+      await page.goto(url);
       const last = ids[FINDINGS_PAGE - 1]!;
       await row(page, last).waitFor();
       await pickInFindingsMenu(page, "Select findings");

@@ -58,9 +58,12 @@ export function Repairs({
   onChange,
   configure,
   readOnly = false,
+  revision,
 }: {
   /** The person's role may read fixes but not start one. */
   readOnly?: boolean;
+  /** Refresh the settings without replacing the button that opened them. */
+  revision?: number;
   projectId: string;
   findingId?: string;
   request: RequestFn;
@@ -118,7 +121,7 @@ export function Repairs({
       current = false;
       generation.current++;
     };
-  }, [projectId, request, load]);
+  }, [projectId, request, load, revision]);
   const act = async (fn: () => Promise<unknown>) => {
     let reading = false;
     const scope = generation.current;
