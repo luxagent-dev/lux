@@ -614,7 +614,7 @@ try {
                 url: origin,
               },
             ]);
-            await page.goto(origin + back);
+            await page.goto(origin + back, { waitUntil: "commit" });
             await page
               .getByRole("button", { name: "Join Harbor", exact: true })
               .waitFor();
@@ -622,6 +622,10 @@ try {
               new URL(page.url()).search,
               new URL(destination, origin).search,
             );
+            // The same return address cannot reopen the invitation.
+            await page.goto(origin + back);
+            await heading(page, "Findings").waitFor();
+            assert(!new URL(page.url()).searchParams.has("workspaceInvite"));
             continue;
           }
           await page.goto(origin + "/#findings");
