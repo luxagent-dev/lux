@@ -6,6 +6,7 @@
 // accounts signs in for real. Clerk's own form needs Clerk, so the test takes
 // the same steps through Next's router that Clerk's library takes.
 import assert from "node:assert/strict";
+import { FINDINGS_PAGE } from "../web/finding-list-page.ts";
 import { dashboardDocument } from "./dashboard-document.ts";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -135,13 +136,15 @@ async function backDuringListUpdate(page: Page) {
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route(path, async (route) => {
-    if (route.request().postDataJSON().severity === "high") await held;
+    const { severity, pageSize } = route.request().postDataJSON();
+    if (pageSize === FINDINGS_PAGE && severity === "high") await held;
     await route.continue();
   });
   try {
     const filtered = page.waitForRequest(
       (request) =>
         request.url().endsWith("/api/findings/search") &&
+        request.postDataJSON().pageSize === FINDINGS_PAGE &&
         request.postDataJSON().severity === "high",
     );
     await stepBack(page);
@@ -149,6 +152,7 @@ async function backDuringListUpdate(page: Page) {
     const restored = page.waitForResponse(
       (response) =>
         response.url().endsWith("/api/findings/search") &&
+        response.request().postDataJSON().pageSize === FINDINGS_PAGE &&
         !response.request().postDataJSON().severity,
     );
     await stepBack(page);
