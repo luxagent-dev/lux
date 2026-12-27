@@ -225,6 +225,15 @@ try {
       await dialog.getByRole("button", { name: "Add check" }).click();
       await dialog.getByRole("textbox", { name: "Check 2" }).fill("typecheck");
       await audit("build-and-checks");
+      // The first Remove button stays mounted but becomes disabled.
+      const addFolder = dialog.getByRole("button", { name: "Add folder" });
+      await addFolder.press("Enter");
+      await dialog.getByRole("textbox", { name: "Folder 2" }).fill("lib");
+      await dialog.getByRole("button", { name: "Remove src" }).press("Enter");
+      await addFolder.and(page.locator(":focus")).waitFor();
+      const folder = dialog.getByRole("textbox", { name: "Folder 1" });
+      assert.equal(await folder.inputValue(), "lib");
+      await folder.fill("src");
       // Removing a row by keyboard goes on to the row that adds one. A second
       // Enter must not remove another row or close the window.
       await dialog.getByRole("button", { name: "Add check" }).click();
@@ -243,15 +252,6 @@ try {
         "typecheck",
       );
       await dialog.getByRole("button", { name: "Remove check 3" }).click();
-      // The first Remove button stays mounted but becomes disabled.
-      const addFolder = dialog.getByRole("button", { name: "Add folder" });
-      await addFolder.press("Enter");
-      await dialog.getByRole("textbox", { name: "Folder 2" }).fill("lib");
-      await dialog.getByRole("button", { name: "Remove src" }).press("Enter");
-      await addFolder.and(page.locator(":focus")).waitFor();
-      const folder = dialog.getByRole("textbox", { name: "Folder 1" });
-      assert.equal(await folder.inputValue(), "lib");
-      await folder.fill("src");
       await dialog.getByRole("button", { name: "Back", exact: true }).click();
       assert.match(await buildRow.innerText(), /Custom/);
       // 10 min down to 5 min, and $1.00 down to $0.50.
