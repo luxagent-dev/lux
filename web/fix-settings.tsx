@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { ReadError, useRead } from "./read-error.tsx";
+import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -144,54 +145,41 @@ export function FixSettingsDialog({
   const installationId =
     settings?.installationId || installations?.[0]?.installation_id;
 
-  useEffect(() => {
-    let current = true;
-    request<{ settings: RepairSettings }>(`/api/projects/${projectId}/repairs`)
-      .then((value) => {
-        if (current) setSettings(value.settings);
-      })
-      .catch((cause) => {
-        if (current)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Could not load fix settings.",
-          );
-      });
-    if (readOnly)
-      return () => {
-        current = false;
-      };
-    request<{ installations: Installation[] }>("/api/deployments/github")
-      .then((value) => {
-        if (current) setInstallations(value.installations);
-      })
-      .catch(() => {
-        if (current) setInstallations([]);
-      });
-    return () => {
-      current = false;
-    };
-  }, [projectId, request, readOnly]);
-
-  useEffect(() => {
-    let current = true;
-    setRepositories([]);
-    if (readOnly || !installationId) return;
-    request<{ repositories: { full_name: string }[] }>(
-      "/api/reviews/repositories",
-      "POST",
-      { installationId, page: 1 },
-    )
-      .then((value) => {
-        if (current)
-          setRepositories(value.repositories.map((r) => r.full_name));
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [installationId, request, readOnly]);
+  const readSettings = useCallback(
+    async (signal: AbortSignal) => {
+      const value = await request<{ settings: RepairSettings }>(
+        `/api/projects/${projectId}/repairs`,
+      );
+      if (!signal.aborted) setSettings(value.settings);
+    },
+    [projectId, request],
+  );
+  const settingsError = useRead(readSettings, "Could not load fix settings.");
+  const readInstallations = useCallback(
+    async (signal: AbortSignal) => {
+      const value = await request<{ installations: Installation[] }>(
+        "/api/deployments/github",
+      );
+      if (!signal.aborted) setInstallations(value.installations);
+    },
+    [request],
+  );
+  const installationError = useRead(readOnly ? undefined : readInstallations);
+  const readRepositories = useCallback(
+    async (signal: AbortSignal) => {
+      setRepositories([]);
+      if (!installationId) return;
+      const value = await request<{ repositories: { full_name: string }[] }>(
+        "/api/reviews/repositories",
+        "POST",
+        { installationId, page: 1 },
+      );
+      if (!signal.aborted)
+        setRepositories(value.repositories.map((r) => r.full_name));
+    },
+    [installationId, request],
+  );
+  const repositoryError = useRead(readOnly ? undefined : readRepositories);
 
   const update = (change: Partial<RepairSettings>) =>
     setSettings((current) => current && { ...current, ...change });
@@ -265,7 +253,15 @@ export function FixSettingsDialog({
             {error}
           </p>
         ) : null}
-        {!settings ? (
+        {installationError && (
+          <ReadError {...installationError} text="form-error" />
+        )}
+        {repositoryError && (
+          <ReadError {...repositoryError} text="form-error" />
+        )}
+        {settingsError ? (
+          <ReadError {...settingsError} text="form-error" />
+        ) : !settings ? (
           error ? null : (
             <p role="status">Loading fix settings…</p>
           )
