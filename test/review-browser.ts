@@ -659,6 +659,8 @@ try {
       "Toggle review queue",
       "More review actions",
       "Description",
+      "Show change outlines",
+      "Fullscreen",
       "Previous review",
       "Next review",
       "Request changes",

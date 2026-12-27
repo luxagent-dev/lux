@@ -4133,6 +4133,7 @@ ol.reproduction-steps li {
   .review-workspace .review-navigation button,
   .review-workspace .primary-actions button,
   .review-workspace .comparison-heading button[aria-label="Description"],
+  .review-workspace .comparison-toolbar button,
   .review-workspace .comparison-view [role="tab"],
   .review-more-menu [role="menuitem"] {
     min-width: 44px;
