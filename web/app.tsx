@@ -1105,7 +1105,7 @@ export function Dashboard({
         // by now, gives way to it. Someone who opened another page stays there.
         const waiting = routeFromLocation(window.location).name === "findings";
         if (waiting) {
-          const hash = `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}`;
+          const hash = `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}` as const;
           // A queue shared with the person opens in their personal workspace.
           if (inCompany) {
             try {
