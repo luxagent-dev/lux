@@ -75,6 +75,7 @@ try {
         sidebars: boxes(".lux-sidebar"),
         mains: boxes("main"),
         viewport: innerWidth,
+        clientWidth: document.documentElement.clientWidth,
         pageWidth: document.documentElement.scrollWidth,
         scrollX,
         scrollY,
@@ -93,7 +94,9 @@ try {
       const [sidebar] = layout.sidebars;
       assert(sidebar, details);
       assert.equal(main.x, sidebar.x + sidebar.width, details);
-      assert(main.x + main.width <= layout.viewport, details);
+      const right = main.x + main.width;
+      assert(right <= layout.viewport, details);
+      assert(Math.abs(layout.clientWidth - right) <= 12, details);
     }
     assert(html.includes("Current account project"));
     assert(!html.includes("Other account private project"));
