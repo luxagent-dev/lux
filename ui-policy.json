@@ -20,7 +20,7 @@
       "sizes": [14]
     },
     {
-      "selector": ".review-source h1, .check-layout[data-pictures] h1",
+      "selector": ".check-layout[data-pictures] h1",
       "sizes": [18]
     },
     {
