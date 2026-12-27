@@ -1,8 +1,8 @@
 import { pageMetadata, readPage, slug, split } from "../../content";
 import styles from "../../evidence.module.css";
-import { Prose } from "../../prose";
+import { Prose } from "../../homepage/reading/prose";
+import { ReadingPage } from "../../homepage/reading/reading-page";
 import { Replay, type Frame } from "../../replay";
-import { SitePage } from "../../site-frame";
 
 export const metadata = pageMetadata("bugs");
 
@@ -33,12 +33,12 @@ function frames(markdown: string): Frame[] {
 export default function BugsPage() {
   const page = readPage("bugs");
   return (
-    <SitePage>
-      <main className={styles.page}>
-        <header className={styles.head}>
-          <h1>{page.title}</h1>
-          <Prose className={styles.lead}>{page.intro}</Prose>
-        </header>
+    <ReadingPage
+      path="bugs"
+      title={page.title}
+      lead={<Prose className="[&>p]:mt-0">{page.intro}</Prose>}
+    >
+      <div className={styles.page}>
         {page.sections.map((bug) => {
           const [app, title] = bug.title.split(": ") as [string, string];
           const [intro, parts] = split(bug.body, "### ");
@@ -62,14 +62,14 @@ export default function BugsPage() {
                 {["Expected", "What Lux saw", "The fix"].map((name) => (
                   <div key={name}>
                     <h3>{name}</h3>
-                    <Prose className={styles.linked}>{part(name)}</Prose>
+                    <Prose className="[&>p]:mt-0">{part(name)}</Prose>
                   </div>
                 ))}
               </div>
             </section>
           );
         })}
-      </main>
-    </SitePage>
+      </div>
+    </ReadingPage>
   );
 }
