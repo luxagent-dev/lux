@@ -83,6 +83,19 @@ function sharesCookies(url: string, origins: string[]) {
   return origins.some((origin) => site(origin) === site(url));
 }
 
+// Whether a page's own script reads this, rather than Chromium opening or
+// downloading a page. Plain http sites get no Sec-Fetch headers, but only a
+// page load asks for a secure version and only a download names no format.
+function scriptRead(method: string, headers: Record<string, string>) {
+  return (
+    ["GET", "HEAD"].includes(method) &&
+    !headers.upgrade &&
+    headers["sec-fetch-mode"] !== "navigate" &&
+    !headers["upgrade-insecure-requests"] &&
+    Boolean(headers.accept)
+  );
+}
+
 export function stripDependencyCredentials(headers: Record<string, string>) {
   delete headers.authorization;
   delete headers.cookie;
@@ -838,19 +851,24 @@ export class Executor {
             network.bytes <= 1_000_000_000,
             "Browser transfer limit reached.",
           );
+          // A page may read from its own site's other addresses. The proxy sends
+          // those reads without cookies.
+          const read =
+            !run.snapshot.agent.strictBrowserScope &&
+            scriptRead(method, headers);
           await this.guard(
             run,
             url.href,
             policyMethod,
             false,
-            !own,
+            !own || read,
             false,
             requested ? "" : body.toString(),
           );
           const dependency = !inScope(url.href, policyMethod, run.snapshot);
           if (dependency) {
             ensure(
-              !sharesCookies(url.href, targetOrigins(run.snapshot)),
+              read || !sharesCookies(url.href, targetOrigins(run.snapshot)),
               `Outside scope: ${method} ${url.origin}${url.pathname}`,
             );
             const outgoing = url.href + body.toString();

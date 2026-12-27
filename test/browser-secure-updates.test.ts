@@ -223,7 +223,7 @@ test(
             assert.deepEqual(received, ["POST /save 1048576"]);
             received.length = 0;
             store.update("run", run.id, { state: "cleaning" });
-            assert.equal(await send(), 403);
+            assert.equal(await send(), 0);
           } else if (step === "budget") {
             Object.assign(executor.network.get(run.id)!, {
               buffered: 79_999_999,
