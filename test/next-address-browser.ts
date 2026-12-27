@@ -6,6 +6,7 @@
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { publicRoots } from "../src/page-address.ts";
 import { chromium } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
@@ -197,6 +198,30 @@ try {
       JSON.stringify([...response.headers]) + (await response.text()),
       /the-order-is-lost/,
     );
+  }
+  for (const root of [...publicRoots, "results"]) {
+    for (const suffix of ["-2", "co"]) {
+      const path = "/" + root + suffix + "/finding/ADM-1";
+      const response = await fetch(origin + path + "/private-title", {
+        headers: {
+          ...expired,
+          "sec-fetch-dest": "document",
+          accept: "text/html",
+        },
+        redirect: "manual",
+      });
+      assert.equal(response.status, 307, path);
+      assert.equal(
+        new URL(response.headers.get("location")!, origin).href,
+        origin + path,
+        path,
+      );
+      assert.doesNotMatch(
+        JSON.stringify([...response.headers]) + (await response.text()),
+        /private-title/,
+        path,
+      );
+    }
   }
   const stripped = await fetch(origin + titled, { redirect: "manual" });
   assert.equal(stripped.status, 307);

@@ -70,7 +70,7 @@ export default function proxy(request: NextRequest, event: NextFetchEvent) {
   // the workspace matcher must retain its normal cache and sign-in behavior.
   if (
     path !== "/" &&
-    !/^\/(?:api|admin[^/]*|reviews|search|signed-out|sign-in|sign-up|finding-invite|approve|__clerk|oauth)(?:\/|$)/.test(
+    !/^\/(?:api|admin|reviews|search|signed-out|sign-in|sign-up|finding-invite|approve|__clerk|oauth)(?:\/|$)/.test(
       path,
     )
   ) {

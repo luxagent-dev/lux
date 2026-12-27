@@ -197,7 +197,7 @@ export function sharedViewPath(here: URL, current: string, link: string) {
 
 // Keep Next's fixed pages and its statically generated information pages
 // ahead of workspace names. The database reserves these names as well.
-const publicRoots = new Set([
+export const publicRoots: ReadonlySet<string> = new Set([
   "account",
   "accuracy",
   "admin",
