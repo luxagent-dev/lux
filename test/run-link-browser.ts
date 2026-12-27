@@ -8,7 +8,7 @@ import { performanceNext } from "./performance-next.ts";
 // Failure cases: fragments never reach the server; sign-in loses the run or
 // query; public anchors redirect; hash-only navigation is missed; an existing
 // session loops through sign-in; signed-out visitors can read protected runs.
-// Layout checks run separately; the session journey needs one viewport and theme.
+// Check findings queue invitation returns on phone and desktop.
 const output = "test-results/run-link";
 await mkdir(output, { recursive: true });
 const app = await performanceNext(".");
@@ -66,6 +66,43 @@ try {
       const signIn = new URL(page.url());
       assert.equal(signIn.pathname, "/sign-in");
       assert.equal(signIn.searchParams.get("redirect_url"), invitation);
+    }
+    const queueToken = "aB_-" + "q".repeat(39);
+    const queue = "/?findingInvite=" + queueToken;
+    for (const size of [390, width]) {
+      await page.setViewportSize({ width: size, height: 900 });
+      for (const path of [
+        "/?findingInvite=short",
+        queue.slice(0, -1) + "!",
+        queue + "a",
+        queue + "&findingInvite=" + queueToken,
+      ]) {
+        await page.goto(app.origin + path);
+        await headerSignIn.waitFor();
+        assert.equal(new URL(page.url()).pathname, "/");
+      }
+      for (const suffix of ["", "&tracking=" + "a".repeat(2048)]) {
+        await page.goto(app.origin + queue + suffix);
+        const signIn = new URL(page.url());
+        assert.equal(signIn.pathname, "/sign-in");
+        assert.equal(signIn.searchParams.get("redirect_url"), queue);
+      }
+      // Queue settings copies a link that puts #findings inside the return path.
+      await page.goto(app.origin + "/finding-invite?token=" + queueToken);
+      await page.waitForURL((url) => url.pathname === "/sign-in");
+      const copied = new URL(page.url());
+      assert.equal(
+        copied.searchParams.get("redirect_url"),
+        queue + "#findings",
+      );
+      assert.equal(copied.hash, "");
+
+      // With a direct link, the browser carries the fragment across the redirect.
+      await page.goto(app.origin + queue + "#findings");
+      const direct = new URL(page.url());
+      assert.equal(direct.pathname, "/sign-in");
+      assert.equal(direct.searchParams.get("redirect_url"), queue);
+      assert.equal(direct.hash, "#findings");
     }
     for (const hash of ["", "#home", "#unknown"]) {
       await page.goto(app.origin + "/" + hash);
@@ -148,6 +185,20 @@ try {
       path: `${output}/${width}-${colorScheme}.png`,
       fullPage: true,
     });
+    const accept = "**/api/findings/team/invites/accept";
+    await page.route(accept, (route) =>
+      route.fulfill({
+        status: 404,
+        json: { error: "Invitation unavailable." },
+      }),
+    );
+    for (const size of [390, width]) {
+      await page.setViewportSize({ width: size, height: 900 });
+      const request = page.waitForRequest(accept);
+      await page.goto(app.origin + queue);
+      assert.equal((await request).postDataJSON().token, queueToken);
+      assert.equal(new URL(page.url()).pathname, "/");
+    }
     results.push({
       width,
       colorScheme,

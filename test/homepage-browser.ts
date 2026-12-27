@@ -210,17 +210,30 @@ try {
     const back = product.getByRole("button", { name: "Back", exact: true });
     if (name === "desktop") {
       await back.hover();
-      const tip = await back.evaluate(async (button) => {
-        const style = getComputedStyle(button, "::after");
-        const delay = style.transitionDelay;
-        await Promise.all(
-          button
-            .getAnimations({ subtree: true })
-            .map((animation) => animation.finished),
-        );
-        return [style.content, style.visibility, style.opacity, delay];
-      });
-      assert.deepEqual(tip, ['"Back"', "visible", "1", "0.5s"]);
+      const tip = await page.waitForFunction(
+        (button) => {
+          const style = getComputedStyle(button, "::after");
+          if (
+            button
+              .getAnimations({ subtree: true })
+              .some((move) => move.playState !== "finished")
+          )
+            return false;
+          return [
+            style.content,
+            style.visibility,
+            style.opacity,
+            style.transitionDelay,
+          ];
+        },
+        await back.elementHandle(),
+      );
+      assert.deepEqual(await tip.jsonValue(), [
+        '"Back"',
+        "visible",
+        "1",
+        "0.5s",
+      ]);
     }
 
     // The replay becomes interactive when it scrolls into view.
