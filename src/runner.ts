@@ -14,6 +14,7 @@ import { runLimits } from "./run-limits.ts";
 import {
   nextEligibleScheduleTime,
   scheduleDue,
+  scheduleStartFailed,
   scheduleEnabled,
   scheduleStopReason,
 } from "./schedule.ts";
@@ -604,10 +605,12 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         }
         try {
           await this.startRun(agent.id, true);
-        } catch {
+        } catch (error) {
           await advance(
             Date.now(),
-            "Admission failed; the scheduled time was skipped.",
+            error instanceof UserError
+              ? this.executor.redact(error.message)
+              : scheduleStartFailed,
           );
         }
       }

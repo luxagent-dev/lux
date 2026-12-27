@@ -10,7 +10,10 @@ import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { prepareVerification } from "./verification.ts";
 import { launchDefaults } from "./launch-defaults.ts";
-import { selectedProviderKey } from "./provider-key-storage.ts";
+import {
+  ProviderKeyRequiredError,
+  selectedProviderKey,
+} from "./provider-key-storage.ts";
 import { modelProvider } from "./models.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import { runApiTokens } from "./api-credentials.ts";
@@ -63,7 +66,11 @@ import type {
   UsageLedger,
   PaymentMethod,
 } from "./domain.ts";
-import { accountProvider, checkModelAccess } from "./account-openai.ts";
+import {
+  accountProvider,
+  checkModelAccess,
+  OpenAIKeyError,
+} from "./account-openai.ts";
 import {
   reservePrepaid,
   selectedPaymentMethod,
@@ -74,6 +81,8 @@ import {
   nextEligibleScheduleTime,
   nextScheduleTime,
   scheduleDue,
+  scheduleKeyRequired,
+  scheduleStartFailed,
   scheduleEnabled,
   scheduleStopReason,
 } from "./schedule.ts";
@@ -144,6 +153,20 @@ function scheduleRetry(agent: Agent, now: number) {
     ? { nextRunAt: retry, scheduleWaitingSince: since }
     : undefined;
 }
+// Keep internal errors out of the schedule history.
+function scheduleFailure(error: unknown) {
+  if (error instanceof AdmissionCapacityError)
+    return "No run slot opened in time.";
+  if (
+    error instanceof ProviderKeyRequiredError ||
+    (error instanceof OpenAIKeyError && error.code.endsWith("_key_invalid"))
+  )
+    return scheduleKeyRequired;
+  return error instanceof UserError
+    ? redact(error.message)
+    : scheduleStartFailed;
+}
+
 export async function enqueueScheduled(store: PostgresStore, agentId: string) {
   return store.transaction(async () => {
     const agent = await store.get("agent", agentId);
@@ -288,13 +311,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
           nextRunAt: undefined,
           scheduleDisabledReason: error.message,
         });
-      else
-        await advance(
-          Date.now(),
-          full
-            ? "No run slot opened in time."
-            : "Admission failed; the scheduled time was skipped.",
-        );
+      else await advance(Date.now(), scheduleFailure(error));
     }
   });
 }

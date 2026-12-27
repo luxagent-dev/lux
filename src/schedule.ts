@@ -7,6 +7,9 @@ import {
 export { scheduleEnabled, scheduledRunLimit } from "./schedule-limits.ts";
 import type { Agent, AgentInput } from "./domain.ts";
 
+export const scheduleKeyRequired = "Scheduled tests need a valid provider key.";
+export const scheduleStartFailed = "Lux couldn’t start this test.";
+
 function ensure(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
