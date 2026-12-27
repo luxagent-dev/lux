@@ -80,8 +80,8 @@ type PresentationFinding = Pick<
 export function renderDiscordFindingSummary(
   finding: PresentationFinding,
   targetOrigin: string,
-  origin: string,
-  options: { links?: MessageLinks; preview?: boolean; mentionId?: string } = {},
+  evidenceUrl: string,
+  options: { preview?: boolean; mentionId?: string } = {},
 ) {
   const mention =
     options.mentionId &&
@@ -95,13 +95,7 @@ export function renderDiscordFindingSummary(
       text(
         `${mention ? `<@${mention}>\n` : ""}${options.preview ? "Design preview\n\n" : ""}${new URL(targetOrigin).hostname}\n\n**${plain(finding.title.replace(/\s+/g, " "), 180)}**${finding.impact ? "\n\n" + plain(finding.impact, 180) : ""}`,
       ),
-      row([
-        link(
-          "View evidence",
-          options.links?.url("finding", finding.duplicateOf || finding.id) ??
-            `${origin.replace(/\/$/, "")}/#finding/${finding.duplicateOf || finding.id}`,
-        ),
-      ]),
+      row([link("View evidence", evidenceUrl)]),
     ],
     allowed_mentions: {
       parse: [] as string[],
@@ -131,7 +125,7 @@ export function renderDiscordFinding(
     return renderDiscordFindingSummary(
       finding,
       run.snapshot.project.origin,
-      origin,
+      evidenceUrl,
       options,
     );
   components.push(

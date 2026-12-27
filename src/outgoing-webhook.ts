@@ -973,7 +973,7 @@ export function chatAlert(
       "origin" in event.project
         ? event.project.origin
         : new URL(finding.surface, origin).origin,
-      origin!,
+      finding.url,
       { mentionId: mention || undefined },
     );
     return {
