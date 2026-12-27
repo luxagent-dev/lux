@@ -213,9 +213,7 @@ try {
       await form(page).waitFor();
       await page.goForward();
       await form(page).waitFor({ state: "detached" });
-      // Forward can restore the list with its default filters in the address.
-      await page.waitForURL((url) => url.hash.split("?", 1)[0] === "#findings");
-      await page.locator(".lux-sidebar, .mobile-topbar").first().waitFor();
+      await onFindings(page);
       await heading(page, "Findings").waitFor();
       await lookAround(page);
 
