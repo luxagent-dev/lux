@@ -63,7 +63,7 @@ export function SnoozeField({
           type="datetime-local"
           value={value ? localInput(value) : ""}
           min={localInput(new Date(Date.now() + 60_000).toISOString())}
-          disabled={disabled}
+          busy={disabled}
           required
           onValueChange={(value) =>
             onChange(value ? new Date(value).toISOString() : "")

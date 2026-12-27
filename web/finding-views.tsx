@@ -337,7 +337,7 @@ export function FindingViews({
                   maxLength={80}
                   required
                   autoFocus
-                  disabled={busy}
+                  busy={busy}
                 />
                 {panel.error ? (
                   <p role="alert" className="form-error">
