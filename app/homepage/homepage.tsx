@@ -1,21 +1,17 @@
-import type { Metadata, Viewport } from "next";
+import type { Metadata } from "next";
 import type { ComponentType } from "react";
 import { sharePicture as picture } from "../share-metadata.ts";
 import { siteOrigin } from "../site-origin.ts";
 import { Bento } from "./bento.tsx";
 import { Console } from "./console.tsx";
-import { features, hero, sections, signIn, site } from "./content/site.ts";
+import { features, sections, site } from "./content/site.ts";
 import type { SectionId } from "./content/types.ts";
-import { Footer } from "./footer.tsx";
 import { Hero } from "./hero.tsx";
 import { HowItWorks } from "./how-it-works.tsx";
-import "./landing.css";
-import { Nav } from "./nav.tsx";
 import { Pricing } from "./pricing.tsx";
 import { Replay } from "./replay.tsx";
-import { typefaces } from "./typefaces.ts";
 
-// "/" and "/home" show the same page, so both point search engines at "/".
+// The server shows this page at "/", so that is the address for search engines.
 export const homepageMetadata: Metadata = {
   title: site.title,
   description: site.description,
@@ -34,8 +30,6 @@ export const homepageMetadata: Metadata = {
     images: [picture],
   },
 };
-
-export const homepageViewport: Viewport = { themeColor: "#040404" };
 
 // Who makes Lux, what this site is called, and what the product is. Search
 // engines read the site name from the WebSite entry. Prices are on /pricing.
@@ -85,16 +79,10 @@ const SECTIONS: Record<SectionId, ComponentType> = {
 
 export default function Homepage() {
   return (
-    <div className={`landing ${typefaces}`}>
+    <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: structuredData }}
-      />
-      <Nav
-        brand={site.brand}
-        sections={sections}
-        signIn={signIn}
-        start={hero.cta}
       />
       <main>
         <Hero />
@@ -103,7 +91,6 @@ export default function Homepage() {
           return <Part key={id} />;
         })}
       </main>
-      <Footer />
-    </div>
+    </>
   );
 }
