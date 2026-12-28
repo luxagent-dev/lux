@@ -174,25 +174,25 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 
 **P1.** Reuse these. You must not make a second version of one.
 
-| Need                   | Copy                                            | Notes                                                                 |
-| ---------------------- | ----------------------------------------------- | --------------------------------------------------------------------- |
-| Button on a page       | `PillButton` in `ui.tsx`                        | `3.75rem` high. Cream for the main action, dark for the other         |
-| Button in the console  | `Button` in `console-parts.tsx`                 | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream             |
-| Icon button            | `Filter` in `console-filter.tsx`                | Needs `aria-label` and `data-tip`                                     |
-| Text link on a page    | `TextLink` in `action-link.tsx`                 | Bright text and an arrow                                              |
-| Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                     |
-| Choose one of a few    | `Segmented` in `segmented.tsx`                  | The chosen one slides into place                                      |
-| Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                       |
-| List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard inbox, the workflow mark is at the right end of the row (D3a) |
-| Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                      |
-| Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                       |
-| Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px     |
-| Recording of a bug     | `BugRecording` in `results/bug-recording.tsx`   | The real app, never drawn or edited. The steps follow the video       |
-| Long list that opens   | `ReportList` in `results/report-list.tsx`       | Titles first. A row opens in place                                    |
-| Steps of a replay      | The step list in `replay-player.tsx`            | The failing step is red                                               |
-| Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                        |
+| Need                   | Copy                                            | Notes                                                                                          |
+| ---------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Button on a page       | `PillButton` in `ui.tsx`                        | `3.75rem` high. Cream for the main action, dark for the other                                  |
+| Button in the console  | `Button` in `console-parts.tsx`                 | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream                                      |
+| Icon button            | `Filter` in `console-filter.tsx`                | Needs `aria-label` and `data-tip`                                                              |
+| Text link on a page    | `TextLink` in `action-link.tsx`                 | Bright text and an arrow                                                                       |
+| Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                                              |
+| Choose one of a few    | `Segmented` in `segmented.tsx`                  | The chosen one slides into place                                                               |
+| Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                                                |
+| List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard inbox, the workflow mark is at the right end of the row (D3a)                 |
+| Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                                               |
+| Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                                                |
+| Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px                              |
+| Recording of a bug     | `BugRecording` in `results/bug-recording.tsx`   | The real app, never drawn or edited. The steps follow the video                                |
+| Long list that opens   | `ReportList` in `results/report-list.tsx`       | Titles first. A row opens in place                                                             |
+| Steps of a replay      | The step list in `replay-player.tsx`            | The failing step is red                                                                        |
+| Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                                                 |
 | Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Outside dashboard findings (D3a): open is a ring, in progress a half ring, fixed a green check |
-| Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                         |
+| Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                                                  |
 
 **P2.** A view must have at most one cream button.
 
@@ -249,13 +249,13 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 
 ## Do and don't
 
-| Do                                                                           | Don't                                                       |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `text-danger` on "Charged twice", because it failed (`bento.tsx`)            | Color 86 squares blue and gold and explain them in a legend |
+| Do                                                                           | Don't                                                                                       |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `text-danger` on "Charged twice", because it failed (`bento.tsx`)            | Color 86 squares blue and gold and explain them in a legend                                 |
 | List findings by title, with severity and page under it (`console-demo.tsx`) | Make people hover over a shape to learn what it is, except for accessible inbox marks (D3a) |
-| Use `Section` and `SectionHeading` on a new page (`replay.tsx`)              | Start a CSS module with its own colors                      |
-| `text-[max(0.875rem,12px)]` for a small label (`replay-player.tsx`)          | `text-[0.875rem]` alone, which is 11.4px on a small laptop  |
-| One title edge, with a column for the unread dot (`finding-list.tsx`)        | Push an unread title over to make room for its dot          |
+| Use `Section` and `SectionHeading` on a new page (`replay.tsx`)              | Start a CSS module with its own colors                                                      |
+| `text-[max(0.875rem,12px)]` for a small label (`replay-player.tsx`)          | `text-[0.875rem]` alone, which is 11.4px on a small laptop                                  |
+| One title edge, with a column for the unread dot (`finding-list.tsx`)        | Push an unread title over to make room for its dot                                          |
 
 ## Where today's code differs
 
