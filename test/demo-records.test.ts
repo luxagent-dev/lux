@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 Object.assign(globalThis, { window: globalThis });
 const { createDb } = await import("../app/demo/demo-store.ts");
 const { seed } = await import("../app/demo/demo-seed.ts");
+const { createServer } = await import("../app/demo/demo-server.ts");
 const { newRun, startScript } = await import("../app/demo/demo-runs.ts");
 
 // The numbers from before the sample repository joined.
@@ -103,4 +104,21 @@ test("a repeated investigation finds the same bugs", (t) => {
   const found = db.findings.filter((item) => item.runId === run.id);
   assert(found.length && found.every((item) => item.status === "duplicate"));
   assert.equal(run.stopReason, "Finished reading the code.");
+});
+
+test("a folder in a link is no branch", async () => {
+  const demo = createServer(sample(), () => {});
+  const linked = async (link: string) => {
+    const reply = await demo.handle(
+      "GET",
+      new URL(
+        `https://demo.test/api/repositories/branches?${new URLSearchParams({ repository: "acme/unknown", link })}`,
+      ),
+      {},
+    );
+    assert(reply.kind === "json");
+    return (reply.body as { linked: string }).linked;
+  };
+  assert.equal(await linked("main/packages/react"), "main");
+  assert.equal(await linked("feature/tax"), "feature/tax");
 });
