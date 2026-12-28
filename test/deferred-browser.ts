@@ -92,17 +92,27 @@ try {
             await page.route("**/api/account/webhooks", (route) =>
               route.fulfill({ json: [] }),
             );
-            await page.route("**/chunks/chat-settings-*.js", async (route) => {
+            const chunk = "**/chunks/chat-settings-*.js";
+            let held = false;
+            await page.route(chunk, async (route) => {
+              held = true;
               await pending;
               await route.continue();
             });
-            await page.goto(
-              `${app.origin}/?notification=connected#agent/${agent.id}`,
-            );
+            await Promise.all([
+              page.waitForRequest(chunk),
+              page.goto(
+                `${app.origin}/?notification=connected#agent/${agent.id}`,
+              ),
+            ]);
+            await page
+              .getByRole("status", { name: "Loading Connections", exact: true })
+              .waitFor();
             await page
               .getByRole("button", { name: "Close Connections", exact: true })
               .waitFor();
             await audit("pending");
+            assert(held, "The Connections chunk must be held before closing");
             await page
               .getByRole("button", { name: "Close Connections", exact: true })
               .click();

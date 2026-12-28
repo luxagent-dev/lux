@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import { parse } from "yaml";
 import { fullInventory, partitionPlan } from "../scripts/ci-partitions.mjs";
+import { dependencyPlan } from "../scripts/ci-plan.mjs";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "lux-ci-plan-"));
@@ -94,6 +95,20 @@ async function fixture() {
     close: () => rm(root, { recursive: true, force: true }),
   };
 }
+test("schedule timing changes keep runtime tests and validation changes also select domain consumers", () => {
+  const timing = dependencyPlan({ changed: ["src/schedule.ts"] });
+  const validation = dependencyPlan({
+    changed: ["src/schedule-validation.ts"],
+  });
+
+  assert.equal(timing.full, false);
+  assert.equal(validation.full, false);
+  assert(timing.unit.includes("test/schedule.test.ts"));
+  assert(!timing.unit.includes("test/agent-brief.test.ts"));
+  assert(validation.unit.includes("test/schedule.test.ts"));
+  assert(validation.unit.includes("test/agent-brief.test.ts"));
+});
+
 test("PR selection follows transitive imports and includes browser runtime consumers", async () => {
   const f = await fixture();
   try {
@@ -121,6 +136,33 @@ test("configuration, deleted sources, and unknown inputs select the full feedbac
       assert.equal(plan.unit.length, 2);
       assert.equal(plan.browser.length, 1);
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test("a change only in the docs runs no other test, and hides no other change", async () => {
+  const f = await fixture();
+  try {
+    const docs = [
+      "docs/content/index.mdx",
+      "docs/lib/gone.ts",
+      "docs/bun.lock",
+    ];
+    // Any other change selects a file whose imports are unknown.
+    await writeFile(
+      join(f.root, "test/unrelated.test.ts"),
+      "await import(process.env.MODULE);\n",
+    );
+    assert.deepEqual(f.plan("README.md").unit, ["test/unrelated.test.ts"]);
+    const plan = f.plan(...docs);
+    assert.equal(plan.full, false);
+    assert.deepEqual([plan.unit, plan.browser, plan.ui], [[], [], []]);
+    assert.deepEqual(
+      f.plan(...docs, "src/value.ts").unit,
+      f.plan("src/value.ts").unit,
+    );
+    assert.equal(f.plan(...docs, "bun.lock").full, true);
   } finally {
     await f.close();
   }

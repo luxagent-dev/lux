@@ -1,3 +1,4 @@
+import { messageLinks } from "./message-links.ts";
 import { randomUUID } from "node:crypto";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { appOrigin } from "./agent-oauth.ts";
@@ -621,6 +622,7 @@ async function advanceRunning(store: PostgresStore, check: Check) {
     return picture && checkPictureUrl(finding.runId, picture.evidenceId);
   };
   const body = previewComment({
+    checkId: check.id,
     ruleId: check.rule_id,
     run,
     pull: run.pullRequest!,
@@ -637,8 +639,7 @@ async function advanceRunning(store: PostgresStore, check: Check) {
         after: after?.evidenceId && checkPictureUrl(run.id, after.evidenceId),
       };
     }),
-    page: `${appOrigin()}/#check/${check.id}`,
-    appOrigin: appOrigin(),
+    links: await messageLinks(appOrigin(), "github"),
   });
   const moved = await store.transaction(async () => {
     if (!(await move(store, check, "reporting", { reason: body, result })))

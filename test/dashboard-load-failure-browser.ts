@@ -65,16 +65,17 @@ try {
       await page.goto(origin);
       const retry = page.getByRole("button", { name: "Try again" });
       await retry.waitFor();
-      const spacing = await page.evaluate(() => {
-        const failure = document.querySelector(".load-failure")!;
+      const spacing = await retry.evaluate((retryButton) => {
+        const failure = retryButton.closest(".load-failure")!;
         const panel = failure.closest("main")!.getBoundingClientRect();
         const banner = failure.firstElementChild!.getBoundingClientRect();
         const text = failure.querySelector("p")!.getBoundingClientRect();
-        const button = failure.querySelector("button")!.getBoundingClientRect();
+        const button = retryButton.getBoundingClientRect();
         return {
           left: banner.left - panel.left,
           right: panel.right - banner.right,
           button: button.left - panel.left,
+          gap: button.top - banner.bottom,
           above: text.top - banner.top,
           below: banner.bottom - text.bottom,
         };
@@ -83,6 +84,10 @@ try {
       assert(Math.abs(spacing.left - inset) <= 0.5, name);
       assert(Math.abs(spacing.right - inset) <= 0.5, name);
       assert(Math.abs(spacing.button - inset) <= 0.5, name);
+      assert(
+        Math.abs(spacing.gap - 12) <= 0.5,
+        `${name}: expected 12px between the error and Try again, got ${spacing.gap}px`,
+      );
       assert(
         spacing.above > 0 && Math.abs(spacing.above - spacing.below) <= 0.5,
         name,

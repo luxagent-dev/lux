@@ -1,5 +1,5 @@
 import type { Evidence } from "../src/domain.ts";
-import { describeEvidence } from "./model.ts";
+import { describeEvidence } from "../src/evidence-description.ts";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const object = (value: unknown): Record<string, unknown> =>

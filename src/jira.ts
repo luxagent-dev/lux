@@ -1,3 +1,4 @@
+import { messageLinks } from "./message-links.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
@@ -319,7 +320,7 @@ async function findIssue(
   token: string,
   projectKey: string,
   ageMinutes: number,
-  source: string,
+  sources: string[],
 ) {
   // Restrict the scan to the attempt, allowing for clock differences.
   const jql = [
@@ -350,7 +351,10 @@ async function findIssue(
       fields.description?.content.some((block) =>
         block.content?.some((node) =>
           node.marks?.some(
-            (mark) => mark.type === "link" && mark.attrs?.href === source,
+            (mark) =>
+              mark.type === "link" &&
+              mark.attrs?.href &&
+              sources.includes(mark.attrs.href),
           ),
         ),
       ),
@@ -419,9 +423,13 @@ export async function createJiraIssue(
 ) {
   jiraIssueInputSchema.parse(input);
   const ids = [store.owner, findingId];
-  const source = `${appOrigin()}/#finding/${findingId}`;
+  const origin = appOrigin();
+  const links = await messageLinks(origin, "jira", store, [findingId]);
   const check = async () => {
     await requireAccountNotDeleted(store);
+    await store.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+      `lux-jira:${store.owner}:${findingId}`,
+    ]);
     await checkAccess();
     const finding = await store.get("finding", findingId);
     ensure(
@@ -470,7 +478,7 @@ export async function createJiraIssue(
           unseal(row.token_box, `${store.owner}:jira:token`),
           prior.project_key,
           prior.age_minutes,
-          source,
+          links.paths("finding", findingId).map((path) => origin + path),
         ).catch((error: unknown) => {
           if (
             prior.project_key !== row.project_key &&
@@ -521,7 +529,12 @@ export async function createJiraIssue(
     );
     let created;
     try {
-      created = await submitIssue(store, row, finding, source);
+      created = await submitIssue(
+        store,
+        row,
+        finding,
+        links.url("finding", findingId),
+      );
     } catch (error) {
       if (error instanceof JiraRejection) await clear();
       else

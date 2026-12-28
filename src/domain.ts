@@ -33,7 +33,7 @@ import type { AttachmentSelection } from "./finding-report.ts";
 import * as z from "zod";
 import { createHash } from "node:crypto";
 import { softwarePlanSchema } from "./software-plan.ts";
-import { validateSchedule } from "./schedule.ts";
+import { validateSchedule } from "./schedule-validation.ts";
 import { DEFAULT_AGENT_NAME, DEFAULT_TEST } from "./test-defaults.ts";
 
 import { EXECUTION_IDS } from "./execution.ts";

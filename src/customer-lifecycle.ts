@@ -22,7 +22,7 @@ import { editProject } from "./project-edit.ts";
 import { requireProjectAccessIdle } from "./project-access.ts";
 import { PostgresStore } from "./postgres.ts";
 import type { Run, Resource } from "./domain.ts";
-import { jsonBody } from "./hosted-api.ts";
+import { jsonBody } from "./request-body.ts";
 import { command, usageLedger } from "./hosted-runs.ts";
 import {
   evidenceRetention,

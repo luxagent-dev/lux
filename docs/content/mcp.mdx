@@ -1,0 +1,51 @@
+---
+title: MCP server
+description: The address, the tools and the permissions, for an agent or a client of your own.
+---
+
+| | |
+| --- | --- |
+| Address | `https://luxagent.dev/mcp` |
+| Transport | Streamable HTTP |
+| Sign-in | OAuth, with dynamic client registration |
+
+[Connect a coding agent](/coding-agents) has the steps for the common ones. Any other client that supports remote servers with OAuth needs only the address.
+
+## Tools
+
+Each operation of the [API](/api) is a tool. Its name is the method and the path:
+
+| Operation | Tool |
+| --- | --- |
+| `GET /agents` | `lux_get_agents` |
+| `POST /setup` | `lux_post_setup` |
+| `POST /agents/{id}/runs` | `lux_post_agents_by_id_runs` |
+| `GET /runs/{id}` | `lux_get_runs_by_id` |
+| `POST /findings/search` | `lux_post_findings_search` |
+
+`lux_get_guide` returns a guide to all of them. An agent should read it first.
+
+A tool takes the values in the path by name, such as `id`, and the rest as `body` or `query`. Tools that start or create something also need an `idempotencyKey`, which stops the same action from happening twice.
+
+## Permissions
+
+You choose these when you sign in. An agent sees only the tools it has permission for.
+
+| Permission | Allows |
+| --- | --- |
+| `read` | Read agents, runs, findings and evidence |
+| `write` | Create and change projects and agents, and work on findings |
+| `run` | Start and control runs, which cost money |
+| `credentials` | Change keys, connections and draft fix settings |
+| `review` | Ask for changes to a pull request, close it or merge it |
+| `cleanup` | Delete projects and agents |
+
+## Company workspaces
+
+A tool works in your personal workspace unless you name another. `lux_get_workspaces` lists them. Pass the ID as `workspace`. Your role there still applies.
+
+A workspace that requires single sign-on doesn't accept a personal connection. Use the API with [a service account](/members#scripts-and-services) there.
+
+## Actions that need approval
+
+These answer with an error that has an `approval.url`. Show it to the person. After they approve, repeat the call with the same values within an hour.

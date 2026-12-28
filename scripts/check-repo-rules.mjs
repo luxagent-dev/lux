@@ -81,6 +81,7 @@ for (const file of files("app", /^route\.ts$/))
 
 // Markdown is written by people. Agents report in their reply or in a PR.
 const MARKDOWN = new Set([
+  ".github/pull_request_template.md",
   "AGENTS.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
