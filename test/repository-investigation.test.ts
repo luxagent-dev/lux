@@ -38,6 +38,9 @@ import { parseAdvancedCommand } from "../src/advanced-command.ts";
 import { repositoryAt, targetName } from "../src/repository-address.ts";
 import { planQuickstart, quickstartDraft } from "../src/quickstart.ts";
 import { projectRepository } from "../src/repository-address.ts";
+import { useAfterResponse } from "../src/after-response.ts";
+import { enqueue } from "../src/hosted-runs.ts";
+import { saveLogin } from "../src/login-credentials.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { seal } from "../src/secrets.ts";
 import { reconcileVanillaRun } from "../src/vanilla.ts";
@@ -74,6 +77,10 @@ function githubStandIn() {
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
+    if (url.hostname === "api.openai.com") {
+      assert.match(url.pathname, /^\/v1\/models\//);
+      return Response.json({ id: url.pathname.split("/").at(-1) });
+    }
     if (!/^(raw\.githubusercontent|github)\.com$/.test(url.hostname))
       return transport(input, init);
     github.requests.push(url.pathname);
@@ -425,6 +432,11 @@ test(
     Object.assign(process.env, {
       DATABASE_URL: url.href,
       LUX_CSRF_SECRET: "synthetic-repository-secret",
+      LUX_RUNTIME: "hosted",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "test",
+      CLERK_SECRET_KEY: "test",
+      CLERK_WEBHOOK_SIGNING_SECRET: "test",
+      CRON_SECRET: "test",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       APP_ORIGIN: "https://lux.test",
     });
@@ -456,22 +468,21 @@ test(
     const github = githubStandIn();
     try {
       await migrate(pool);
+      // The test checks each run itself.
+      useAfterResponse(() => {});
+      await store.query(
+        "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+        [store.owner, seal("sk-test-never-real", `${store.owner}:openai`)],
+      );
       const makeProject = async (origin: string) => {
         const project = await store.insert(
           "project",
           projectSchema.parse({ origin }),
         );
-        await store.query(
-          "INSERT INTO lux_secrets(owner,project_id,name,value) VALUES($1,$2,'login',$3)",
-          [
-            store.owner,
-            project.id,
-            seal(
-              JSON.stringify({ username: "maya", password: "saved-password" }),
-              `${store.owner}:${project.id}:login`,
-            ),
-          ],
-        );
+        await saveLogin(store, project.id, {
+          username: "maya",
+          password: "saved-password",
+        });
         return project;
       };
       const makeAgent = (project: Project, branch?: string) =>
@@ -479,43 +490,28 @@ test(
           "agent",
           agentSchema.parse({
             projectId: project.id,
-            mode: "vanilla",
             task: "Check the order totals.",
             ...(branch ? { branch } : {}),
           }),
         );
-      const makeRun = (
-        project: Project,
-        agent: Agent,
-        changes: Partial<Run> = {},
-      ) =>
-        store.insert("run", {
-          agentId: agent.id,
-          snapshot: { project, agent },
-          execution: "openai_hosted",
-          state: "queued",
-          phase: "explore",
-          actions: 0,
-          verifierSessionIds: [],
-          deadline: Date.now() + 600000,
-          ...changes,
-        });
+      // Runs start as they do for a person, and end before the next one starts.
+      const makeRun = (agent: Agent, findingId?: string) =>
+        enqueue(store, agent.id, false, findingId, "api");
+      const finish = async (id: string, api: ReportingAPI) => {
+        for (let check = 0; check < 6; check++) {
+          await reconcileVanillaRun(store, id, api);
+          const run = await store.get("run", id);
+          if (["completed", "failed", "stopped", "blocked"].includes(run.state))
+            return run;
+        }
+        return store.get("run", id);
+      };
       const shop = await makeProject("https://github.com/acme/shop");
       const agent = await makeAgent(shop);
-      const investigate = async (
-        answer: unknown,
-        changes: Partial<Run> = {},
-        using = agent,
-      ) => {
-        const run = await makeRun(shop, using, changes);
+      const investigate = async (answer: unknown, findingId?: string) => {
         const api = new ReportingAPI(answer);
-        for (let check = 0; check < 6; check++) {
-          await reconcileVanillaRun(store, run.id, api);
-          const { state } = await store.get("run", run.id);
-          if (["completed", "failed", "stopped", "blocked"].includes(state))
-            break;
-        }
-        return { api, run: await store.get("run", run.id) };
+        const { id } = await makeRun(agent, findingId);
+        return { api, run: await finish(id, api) };
       };
 
       // Starting: one commit, and nothing the code could misuse.
@@ -632,16 +628,7 @@ test(
           evidence: "Line 3.",
           blockers: [],
         },
-        {
-          nativeCheck: {
-            findingId: saved[0]!.id,
-            sourceRunId: first.run.id,
-            expected: saved[0]!.expected,
-            actual: saved[0]!.actual,
-            steps: saved[0]!.steps,
-            surface: saved[0]!.surface,
-          },
-        },
+        saved[0]!.id,
       );
       assert.match(check.api.input, /try to disprove the report/);
       assert(check.api.input.includes(FIRST));
@@ -649,7 +636,7 @@ test(
 
       // A branch, and a commit that moves while the agent works.
       const branch = await makeAgent(shop, "next");
-      const moving = await makeRun(shop, branch);
+      const moving = await makeRun(branch);
       const api = new ReportingAPI(report(finding("Still free", quote, 3)));
       await reconcileVanillaRun(store, moving.id, api);
       github.commit = LATER;
@@ -668,7 +655,7 @@ test(
       ] as const) {
         const project =
           origin === shop.origin ? shop : await makeProject(origin);
-        const run = await makeRun(project, await makeAgent(project, name));
+        const run = await makeRun(await makeAgent(project, name));
         const refused = new ReportingAPI();
         await reconcileVanillaRun(store, run.id, refused);
         const ended = await store.get("run", run.id);
@@ -698,7 +685,7 @@ test(
       }
 
       // An outage passes: the run waits, then starts.
-      const waiting = await makeRun(shop, agent);
+      const waiting = await makeRun(agent);
       const later = new ReportingAPI(report());
       github.down = true;
       await assert.rejects(reconcileVanillaRun(store, waiting.id, later));
@@ -710,7 +697,7 @@ test(
 
       // An app's run is what it was.
       const app = await makeProject("https://shop.example");
-      const hunt = await makeRun(app, await makeAgent(app));
+      const hunt = await makeRun(await makeAgent(app));
       const tester = new ReportingAPI(report());
       const before = github.requests.length;
       await reconcileVanillaRun(store, hunt.id, tester);
@@ -723,6 +710,7 @@ test(
         /autonomous software tester/,
       );
     } finally {
+      useAfterResponse(undefined);
       github.restore();
       storage.close();
       storage.closeAllConnections();
