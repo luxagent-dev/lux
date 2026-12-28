@@ -2,6 +2,8 @@
 
 Lux runs software test agents with a specific assignment against a web app, HTTP API, MCP tool, or CLI. Each agent stays inside the scope and limits you set. A bug counts only after a separate verification session reproduces it. Every confirmed finding comes with its recorded evidence: requests, screenshots, recordings, and reproduction steps.
 
+Working on the code? See the [architecture guide](docs/ARCHITECTURE.md).
+
 You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, Discord, or the command line.
 
 ## Features
