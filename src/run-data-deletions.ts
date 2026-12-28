@@ -203,10 +203,15 @@ async function advance(store: PostgresStore, job: Deletion, deadline: number) {
     index++
   ) {
     const [table, predicate] = runDataTables[index]!;
-    const removed = await store.query(
-      `DELETE FROM ${table} WHERE ctid=ANY(ARRAY(SELECT ctid FROM ${table} WHERE ${predicate} AND $1::text IS NOT NULL AND $2::text IS NOT NULL AND $3::uuid[] IS NOT NULL AND $4::text[] IS NOT NULL LIMIT 100))`,
-      [store.owner, run.id, findings, job.session_ids],
-    );
+    const removeBatch = (name: string) =>
+      store.query(
+        `DELETE FROM ${name} WHERE ctid=ANY(ARRAY(SELECT ctid FROM ${name} WHERE ${predicate} AND $1::text IS NOT NULL AND $2::text IS NOT NULL AND $3::uuid[] IS NOT NULL AND $4::text[] IS NOT NULL LIMIT 100))`,
+        [store.owner, run.id, findings, job.session_ids],
+      );
+    // Keep persisted step numbers stable across releases.
+    let removed = await removeBatch(table);
+    if (table === "lux_jira_links" && !removed.rowCount)
+      removed = await removeBatch("lux_jira_creations");
     await store.query(
       "UPDATE lux_run_data_deletions SET records_deleted=records_deleted+$3,record_step=$4 WHERE owner=$1 AND id=$2",
       [

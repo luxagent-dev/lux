@@ -176,6 +176,24 @@ try {
     observation: { body: "Second saved observation" },
     contextId: "offline",
   });
+  const findingId = randomUUID();
+  await f.pool.query(
+    "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
+    [
+      owner,
+      findingId,
+      {
+        id: findingId,
+        runId: run.id,
+        projectId: project.id,
+        createdAt: new Date().toISOString(),
+      },
+    ],
+  );
+  await f.pool.query(
+    "INSERT INTO lux_jira_creations(owner,finding_id,site_url,project_key,state) VALUES($1,$2,'https://example.atlassian.net','FW','uncertain')",
+    [owner, findingId],
+  );
   const created = await call("/workspace/data/deletions", "POST", {
     runId: run.id,
     reason: "Disposable end-to-end erasure",
@@ -266,6 +284,15 @@ try {
   const complete = await job();
   assert.equal(complete.state, "complete", JSON.stringify(complete));
   assert.equal(complete.providerConfirmed, 1);
+  assert.equal(
+    (
+      await f.pool.query(
+        "SELECT 1 FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2",
+        [owner, findingId],
+      )
+    ).rowCount,
+    0,
+  );
   assert.equal((await call(`/runs/${run.id}`)).status, 404);
   assert.equal(
     storage.state.providerDeletes,

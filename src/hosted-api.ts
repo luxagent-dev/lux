@@ -1631,8 +1631,8 @@ async function handleHostedAPI(
     if (method === "POST") {
       const input = await jsonBody(request, 256);
       return send(
-        await asQueueMember(workspace, userId, () =>
-          createJiraIssue(workspace, jiraFinding, input),
+        await createJiraIssue(workspace, jiraFinding, input, () =>
+          asQueueMember(workspace, userId, async () => {}),
         ),
       );
     }
