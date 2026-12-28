@@ -91,10 +91,11 @@ async function seed(user: string, workspace?: string) {
     },
     400,
   );
-  const ids: Record<"repository" | "app" | "branched", string> = {
+  const ids: Record<"repository" | "app" | "branched" | "fixed", string> = {
     repository: randomUUID(),
     app: randomUUID(),
     branched: "",
+    fixed: randomUUID(),
   };
   for (const kind of ["app", "repository"] as const) {
     const read = kind === "repository";
@@ -252,7 +253,7 @@ async function seed(user: string, workspace?: string) {
       },
     };
     await put("evidence", evidence);
-    await put("finding", {
+    const finding = {
       id: ids[kind],
       projectId: project.id,
       runId: run.id,
@@ -295,19 +296,37 @@ async function seed(user: string, workspace?: string) {
               status: "fails",
               source: "draft",
               reason: "The `lint` script fails with this fix.",
-              setupChange: "Add `test/tax` to `vitest.config.ts`.",
               commit: COMMIT,
               runId: run.id,
               checkedAt: time,
             },
-            verification: `Found by reading the code at commit ${COMMIT.slice(0, 7)}. Lux did not run it.`,
+            // Lux removes "Lux did not run it." once a test has run.
+            verification: `Found by reading the code at commit ${COMMIT.slice(0, 7)}.`,
           }
         : { verification: "Reproduced by the testing agent." }),
       evidenceIds: [evidence.id],
       fingerprint: randomUUID(),
       createdAt: time,
       updatedAt: time,
-    });
+    };
+    await put("finding", finding);
+    // Lux keeps what a fix still needs only when the fix passes.
+    if (read)
+      await put("finding", {
+        ...finding,
+        id: ids.fixed,
+        title: "Credit notes charge the wrong tax",
+        fingerprint: randomUUID(),
+        fixTest: {
+          status: "passes",
+          source: "draft",
+          output: "Tests  1 passed (1)",
+          setupChange: "Add `test/tax` to `vitest.config.ts`.",
+          commit: COMMIT,
+          runId: run.id,
+          checkedAt: time,
+        },
+      });
   }
   return ids;
 }
@@ -360,6 +379,10 @@ try {
       assert.equal(await page.locator(".finding-code").count(), 0);
       const appEdges = await edges(page);
 
+      await open(page, ids.fixed, "Credit notes charge the wrong tax");
+      await report(page).getByText("The fix also needs this:").waitFor();
+      assert.deepEqual(await edges(page), appEdges);
+
       await open(
         page,
         ids.repository,
@@ -370,7 +393,8 @@ try {
         0,
       );
       await report(page).getByRole("heading", { name: "Root cause" }).waitFor();
-      await report(page).getByText("Lux did not run it.").waitFor();
+      await report(page).getByText("Found by reading the code").waitFor();
+      assert.equal(await report(page).getByText("did not run it").count(), 0);
       const code = page.locator(".finding-code");
       assert.equal(await code.count(), 2);
       const link = code.first().getByRole("link");
@@ -408,7 +432,7 @@ try {
         await ofFix.innerText(),
         /The draft fix doesn't pass\. The lint script fails with this fix\./,
       );
-      await ofFix.getByText("The fix also needs this:").waitFor();
+      assert.equal(await ofFix.getByText("also needs").count(), 0);
       await ofBug.getByRole("button", { name: "Test", exact: true }).click();
       await ofBug.getByText("test/totals.test.ts", { exact: true }).waitFor();
       assert.equal(
