@@ -1,7 +1,7 @@
 ---
 title: Find bugs outside the pull request
 summary: A change broke a filter that wasn’t in the diff. See how Lux found it, and look for bugs like it.
-description: A catalog change broke a filter whose code stayed the same. See how Lux found the bug, and how to have Lux read your code and look for more like it.
+description: A catalog change broke a filter whose code stayed the same. See how Lux found the bug, and how to have Lux look for more like it on a schedule.
 ---
 
 A change to a catalog broke a filter whose code stayed the same. All 672 tests passed. Lux found the problem by using the filter.
@@ -14,9 +14,9 @@ The line that set the filter’s value was missing from the diff. A reviewer cou
 
 ## Look for bugs like this
 
-Lux can read your code before it tests. It lists what could go wrong, tries each one in your running app, and reports the ones that fail. The code has to be in a public GitHub repository.
+Lux can read a whole public GitHub repository, on a schedule and with no pull request open. [Start with your repository](/guides/investigate-a-repository).
 
-Connect Lux to [Claude Code or Codex](/guides/claude-code-and-codex), then send this.
+If the app is running somewhere, Lux can also try what it suspects there. Connect Lux to [Claude Code or Codex](/guides/claude-code-and-codex), then send this.
 
 ```text
 Use Lux to find bugs in <your app's address>. Save <owner>/<repository> as the project's source repository, so Lux reads the code first. Run it every day at 2:00 AM in my time zone, up to 31 runs a month, with a cost limit of $2 a run. Show me the settings before you save them.

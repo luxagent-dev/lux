@@ -9,6 +9,7 @@ import { Prose } from "./prose.tsx";
 import { ReadingPage } from "./reading-page.tsx";
 
 const shortLabels: Partial<Record<ContentPath, string>> = {
+  "guides/investigate-a-repository": "Find bugs in a repository",
   "guides/preview-deployments": "Test pull requests",
   "guides/beyond-code-review": "Outside the pull request",
   "guides/keep-bugs-fixed": "Keep a bug fixed",

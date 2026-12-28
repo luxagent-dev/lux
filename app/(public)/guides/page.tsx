@@ -6,7 +6,7 @@ import { shareMetadata } from "../../share-metadata";
 export const metadata = shareMetadata(
   "guides",
   "Guides",
-  "How to find bugs with Lux from your coding agent, check pull requests and MCP servers, and keep a fixed bug from coming back.",
+  "How to find bugs in a GitHub repository with Lux, work from your coding agent, check pull requests, and keep a fixed bug from coming back.",
 );
 
 export default function Guides() {

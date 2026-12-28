@@ -4,6 +4,7 @@
 // read stops the build.
 export const contentPages = {
   results: "Bugs Lux found, and how often it was right",
+  "guides/investigate-a-repository": "Find bugs in a GitHub repository",
   "guides/claude-code-and-codex": "Use Lux in Claude Code and Codex",
   "guides/beyond-code-review": "Find bugs outside the pull request",
   "guides/keep-bugs-fixed": "Keep a fixed bug from coming back",
