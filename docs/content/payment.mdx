@@ -1,0 +1,40 @@
+---
+title: Pay for runs
+description: Pay with Lux credits, or connect your own OpenAI, Anthropic or Google key.
+---
+
+A run uses an AI model and a sandbox, and you pay for what it uses. Every run has a cost limit, which is $2.50 unless you change it.
+
+## Lux credits
+
+Credits run Claude models, and you don't need an account with an AI company.
+
+To buy some, open **Workspace settings**, choose **Usage and billing**, then **Manage credits**. You can buy from $1 to $500 at a time and pay on Stripe's page. In a company workspace, administrators and people with the Billing role can buy them.
+
+When you start a run, **Pay with** shows which way you pay. Lux sets aside the run's cost limit from your balance. When the run ends, the part it didn't use goes back.
+
+If you buy credits and don't save a key, new agents use a Claude model.
+
+## Your own AI key
+
+Save a key from OpenAI, Anthropic or Google under **AI provider keys**. That company bills you directly. Lux keeps the key encrypted and never shows it again. In a company workspace, only an administrator can do this.
+
+You can save several keys for one company, for example one for each client. Give each a name, then select **Use as default** for the one that most agents should use. An agent can have a key of its own.
+
+New agents use a model that your key can run. To choose another, open **General** and set **Default model**. Agents you already have keep theirs.
+
+## Which one pays
+
+Credits pay for the runs you start in Lux or [with the API](/api/runs). These use your own key:
+
+- [Scheduled runs](/schedules)
+- [Second checks and fix checks](/check-fixes)
+- [Draft fixes](/draft-fixes)
+- [Tests of pull requests](/pull-requests) and runs after a deployment
+- Runs you start from [Slack or Discord](/slack-and-discord)
+
+## See what you spent
+
+A run's page shows its cost while it works. **Usage and billing** has the total for the month, by source, and **Monthly cost alert** tells you when it passes an amount you choose.
+
+To stop spending at an amount, [set a limit](/limits).
