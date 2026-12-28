@@ -3,8 +3,9 @@ import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { currentIdentity } from "../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../src/agent-oauth";
-import { ensure } from "../../../../../src/domain";
+import { signInFirst } from "../sign-in-first";
 import {
+  GITHUB_COOKIE_SECONDS,
   githubReturnDestination,
   installationAuthorization,
 } from "../../../../../src/github-deployments";
@@ -16,7 +17,10 @@ export const dynamic = "force-dynamic";
 async function execute(request: NextRequest) {
   try {
     const identity = await currentIdentity();
-    ensure(identity, "Sign in to connect GitHub.", 401);
+    if (!identity)
+      return NextResponse.redirect(
+        signInFirst(request.cookies.get("lux_github_return")?.value),
+      );
     const workspace = await withWorkspaceRequest(
       request,
       identity.owner,
@@ -35,21 +39,18 @@ async function execute(request: NextRequest) {
       secure: new URL(appOrigin()).protocol === "https:",
       sameSite: "lax",
       path: "/api/integrations/github",
-      maxAge: 600,
+      maxAge: GITHUB_COOKIE_SECONDS,
     });
     return response;
   } catch (error) {
-    const refusal = failure(error);
-    // Signing in comes first. Anything else can be tried again in Lux.
-    return refusal.status === 401
-      ? refusal
-      : NextResponse.redirect(
-          githubReturnDestination(
-            undefined,
-            request.cookies.get("lux_github_return")?.value,
-            "failed",
-          ),
-        );
+    failure(error);
+    return NextResponse.redirect(
+      githubReturnDestination(
+        undefined,
+        request.cookies.get("lux_github_return")?.value,
+        "failed",
+      ),
+    );
   }
 }
 

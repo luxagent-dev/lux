@@ -57,6 +57,10 @@ const PUBLIC = new Set([
 const PUBLIC_PATTERN =
   /^((OpenAI|Anthropic|Google) (could not start the hosted agent|could not prepare the selected API tokens|did not confirm that the agent started\. Start a new run)\.|Draft PR #\d+ created)$/;
 
+// Why Lux could not read the repository that a person chose. Lux wrote these.
+const REPOSITORY_PATTERN =
+  /^(Lux can't read [\w.-]+\/[\w.-]+\. Check its name and that it is public\.|[\w.-]+\/[\w.-]+ has (no branch named .{1,255}\.|no commits\.|moved\. Use its new GitHub address\.))$/;
+
 type Reasons = Partial<
   Pick<Run, "state" | "blockers" | "error" | "stopReason">
 >;
@@ -66,6 +70,7 @@ export function publicText(run: Reasons, value: string | undefined) {
   return value &&
     (PUBLIC.has(value) ||
       PUBLIC_PATTERN.test(value) ||
+      REPOSITORY_PATTERN.test(value) ||
       (!!run.blockers?.length && value === run.blockers.join("\n")))
     ? value
     : undefined;

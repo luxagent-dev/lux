@@ -361,6 +361,10 @@ export async function userAccessToken(
   });
 }
 
+/** The browser keeps the attempt longer than the ten minutes it is valid, so a
+ * late return still finds its workspace and page. */
+export const GITHUB_COOKIE_SECONDS = 24 * 60 * 60;
+
 export function installationStart(owner: string, agentId?: string) {
   ensure(configured(), "GitHub deployment connection is unavailable.", 503);
   if (agentId) agentId = z.string().uuid().parse(agentId);

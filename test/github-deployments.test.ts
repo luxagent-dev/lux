@@ -1,3 +1,4 @@
+import { integrationRequest } from "../src/integration-workspace.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
@@ -11,6 +12,7 @@ import {
   finishInstallation,
   installationAuthorization,
   installationRepositories,
+  GITHUB_COOKIE_SECONDS,
   installationStart,
   receiveGithubWebhook,
   saveDeploymentRule,
@@ -491,4 +493,26 @@ test("zero-padded GitHub installation IDs still require owner approval to discon
     () => gateAgentAction(store, access, overflowRequest),
     /GitHub installation not found\./,
   );
+});
+
+test("a late return from GitHub still finds its workspace", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { cookie, url } = installationStart("workspace:acme");
+  const state = new URL(url).searchParams.get("state")!;
+  t.mock.timers.setTime(Date.now() + 11 * 60_000);
+  const back = (value: string) =>
+    integrationRequest(
+      new Request(
+        `https://lux.test/api/integrations/github/callback?state=${value}`,
+      ),
+      () => cookie,
+    ).headers.get("x-lux-workspace");
+  assert.equal(back(state), "workspace:acme");
+  assert.equal(back("someone-else"), null);
+  // The attempt itself has ended.
+  assert.throws(
+    () => installationAuthorization(cookie, "workspace:acme", state, "12"),
+    /expired/,
+  );
+  assert(GITHUB_COOKIE_SECONDS > 11 * 60);
 });

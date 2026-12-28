@@ -21,12 +21,13 @@ export function integrationRequest(
   const value = cookie(name);
   if (!value) return request;
   try {
+    // An expired attempt still says which workspace it began in, so its error
+    // shows there. The provider handler refuses the attempt itself.
     const data = JSON.parse(unseal(value, context));
     if (
       typeof data.owner !== "string" ||
       !data.state ||
-      data.state !== url.searchParams.get("state") ||
-      !(data.expires > Date.now())
+      data.state !== url.searchParams.get("state")
     )
       return request;
     const headers = new Headers(request.headers);

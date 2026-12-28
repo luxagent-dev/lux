@@ -57,16 +57,25 @@ export const targetName = (origin: string) =>
   projectRepository({ origin }) ?? new URL(origin).host;
 
 /** The address that someone typed in a chat. "owner/name" is a repository on
- * GitHub, because no owner has a dot in its name. */
+ * GitHub, because no owner has a dot in its name. Without http:// or https://,
+ * it must look like a public address, because a typing mistake would start a
+ * paid run. */
 export function typedAddress(text: string) {
   const value = text.trim().replace(/^<|>$/g, "");
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
   const address = /^[\w-]+\/[\w.-]+$/.test(value)
     ? repositoryUrl(value)
-    : /^[a-z][a-z0-9+.-]*:/i.test(value)
+    : withScheme
       ? value
-      : `https://${value}`;
+      : `${/^localhost\b/i.test(value) ? "http" : "https"}://${value}`;
   const url = URL.canParse(address) ? new URL(address) : undefined;
-  return url?.hostname.includes(".") || url?.hostname === "localhost"
+  if (!url?.hostname) return undefined;
+  // GitHub itself is no app that Lux tests.
+  if (/^(?:www\.)?github\.com$/.test(url.hostname) && !repositoryAt(url.href))
+    return undefined;
+  return withScheme ||
+    url.hostname === "localhost" ||
+    /\.[^.]*[a-z][^.]*$/.test(url.hostname)
     ? url
     : undefined;
 }
@@ -120,7 +129,8 @@ function generatedName(
   repository: string,
   branch?: string | null,
 ) {
-  const number = Number(/ (\d+)$/.exec(name)?.[1] ?? 1);
+  // Lux counts up from 2. A longer number, such as a year, is a person's.
+  const number = Number(/ ([2-9]|[1-9]\d)$/.exec(name)?.[1] ?? 1);
   return [1, number].some(
     (value) =>
       numbered(nameFor(repository, branch), value).toLowerCase() ===

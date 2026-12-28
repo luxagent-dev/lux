@@ -141,6 +141,7 @@ try {
     run(["--test", "test/repository-investigation.test.ts"], url),
     run(["test/repository-finding-browser.ts"], url),
     run(["test/connect-repository-browser.ts"], url),
+    run(["test/investigation-form-browser.ts"], url),
   ]);
   if (passed.includes(false)) process.exitCode = 1;
 } finally {

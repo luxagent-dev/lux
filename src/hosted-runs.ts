@@ -57,6 +57,7 @@ import {
   redact,
   UserError,
   continuationSchema,
+  runScope,
   scopeOverlap,
   agentSchema,
 } from "./domain.ts";
@@ -266,7 +267,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
     const conflict = active.some(
       (run) =>
         run.agentId === agentId ||
-        scopeOverlap({ agent, project }, run.snapshot),
+        scopeOverlap({ agent, project }, runScope(run)),
     );
     if (
       conflict ||
@@ -945,7 +946,7 @@ export async function continueRun(
       !active.some(
         (other) =>
           other.agentId === run.agentId ||
-          scopeOverlap(run.snapshot, other.snapshot),
+          scopeOverlap(runScope(run), runScope(other)),
       ),
       "An unfinished run overlaps this assignment. Stop it before continuing.",
       409,

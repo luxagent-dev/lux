@@ -159,6 +159,23 @@ try {
       status: 307,
     });
   }
+  // Someone whose session ended meanwhile signs in first, and then comes back.
+  for (const path of ["callback?code=x&state=y", "setup?installation_id=7"]) {
+    const response: Response = await fetch(
+      `${app.origin}/api/integrations/github/${path}`,
+      {
+        redirect: "manual",
+        headers: { cookie: "lux_github_return=repositories" },
+      },
+    );
+    assert.equal(response.status, 307, `${path}: ${await response.text()}`);
+    const target = new URL(response.headers.get("location")!);
+    assert.equal(target.pathname, "/sign-in");
+    assert.equal(
+      target.searchParams.get("redirect_url"),
+      "/?github=failed#findings",
+    );
+  }
   assert(!JSON.stringify(lines).includes(secret), "No sent value is logged.");
   await mkdir("test-results", { recursive: true });
   await writeFile(

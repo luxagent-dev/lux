@@ -5,7 +5,7 @@ import {
   nativePolicyError,
 } from "./native-execution.ts";
 import type { Storage } from "./storage.ts";
-import { scopeOverlap, UserError } from "./domain.ts";
+import { runScope, scopeOverlap, UserError } from "./domain.ts";
 import { newestCommit } from "./github-source.ts";
 import { projectRepository } from "./repository-address.ts";
 import type { Project } from "./domain.ts";
@@ -55,7 +55,7 @@ export async function preflight(
   const selfTestActive = activeLuxTest(active);
   const ownRun = active.find((run) => run.agentId === agentId);
   const overlapping = active.find((run) =>
-    scopeOverlap({ agent, project }, run.snapshot),
+    scopeOverlap({ agent, project }, runScope(run)),
   );
   // Hosted Lux checks API tokens separately; they have their own rules.
   const credentialNames =

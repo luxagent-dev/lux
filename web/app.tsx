@@ -250,6 +250,11 @@ import {
 
 import { QuickStart } from "./quickstart.tsx";
 import { FirstInvestigation } from "./first-investigation.tsx";
+import {
+  saveInvestigationDraft,
+  takeInvestigationDraft,
+  type InvestigationDraft,
+} from "./investigation-draft.ts";
 import type { RepositoryChoice } from "./repository-picker.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
@@ -695,7 +700,9 @@ export function Dashboard({
   // The new investigation form, and the repository it starts with.
   const [investigation, setInvestigation] = useState<{
     initial?: RepositoryChoice;
+    draft?: InvestigationDraft;
   }>();
+  const investigationDraft = useRef<InvestigationDraft>(undefined);
   const [runningAppFor, setRunningAppFor] = useState<string>();
   const [dialog, setDialog] = useState<DialogName>();
   const [keyProvider, setKeyProvider] = useState<ProviderId>("openai");
@@ -789,6 +796,7 @@ export function Dashboard({
   }, []);
   const queueFindingUpdatedAt = useRef(0);
 
+  const ownerRef = useRef<string>(undefined);
   const request = useCallback<RequestFn>(
     async <T,>(
       path: string,
@@ -840,6 +848,8 @@ export function Dashboard({
         setSession("expired");
         setDialog(undefined);
         setEditor(undefined);
+        if (investigationDraft.current)
+          saveInvestigationDraft(ownerRef.current, investigationDraft.current);
         setInvestigation(undefined);
         setRunningAppFor(undefined);
         setQuickStartOpen(false);
@@ -884,6 +894,7 @@ export function Dashboard({
     !!state?.hosted,
     state?.csrf,
   );
+  ownerRef.current = selectedOwner ?? workspaces?.current;
   useEffect(() => {
     if (!resolveAddress) return;
     // Back can arrive before the switcher loads. The server already named
@@ -1235,7 +1246,7 @@ export function Dashboard({
     if (["cancelled", "failed"].includes(callbackParams.get("github") ?? "")) {
       setNotice(
         callbackParams.get("github") === "cancelled"
-          ? "GitHub is not connected, because the request was cancelled."
+          ? "Lux's access to GitHub did not change, because the request was cancelled."
           : "Could not connect GitHub. Try again.",
       );
       replaceAddress(window.location.pathname + window.location.hash);
@@ -1489,6 +1500,19 @@ export function Dashboard({
   };
   const newInvestigation = (initial?: RepositoryChoice) =>
     setInvestigation({ initial });
+  const testApp = state?.projects.some((project) => !projectRepository(project))
+    ? () => {
+        setInvestigation(undefined);
+        setQuickStartOpen(true);
+      }
+    : undefined;
+  // The form comes back with its fields after the session ended in it.
+  const formOwner = selectedOwner ?? workspaces?.current;
+  useEffect(() => {
+    if (!state || !formOwner || session === "expired") return;
+    const draft = takeInvestigationDraft(formOwner);
+    if (draft) setInvestigation({ draft });
+  }, [state, formOwner, session]);
   const openEditorWithSettings = async (next: EditorState) => {
     if (state?.bounded && next.id) {
       try {
@@ -1891,6 +1915,7 @@ export function Dashboard({
     refreshSlot,
     openEditor,
     newInvestigation,
+    testApp,
     openRunningApp: setRunningAppFor,
     openProviderKeys,
     editorOpen: Boolean(editor),
@@ -2197,6 +2222,7 @@ export function Dashboard({
                 request={request}
                 open={newInvestigation}
                 canConnect={can("credentials")}
+                testApp={testApp}
               />
             ) : null}
             {(route.name === "agents" && state.agents.length > 0) ||
@@ -2325,14 +2351,11 @@ export function Dashboard({
             refresh={refresh}
             start={start}
             close={() => setInvestigation(undefined)}
-            testApp={
-              state.projects.some((project) => !projectRepository(project))
-                ? () => {
-                    setInvestigation(undefined);
-                    setQuickStartOpen(true);
-                  }
-                : undefined
-            }
+            testApp={testApp}
+            draft={investigation.draft}
+            keepDraft={(draft) => {
+              investigationDraft.current = draft;
+            }}
             openProviderKeys={openProviderKeys}
             providerKeyDialog={providerKeyDialog}
           />
@@ -2367,6 +2390,9 @@ export function Dashboard({
             const apps = state.projects.filter(
               (project) => !projectRepository(project),
             );
+            // An address that Lux doesn't know yet makes a new project.
+            if (origin && !apps.some((project) => project.origin === origin))
+              return openEditor({ type: "setup", draft: { task, origin } });
             openEditor({
               type: "agent",
               draft: {
@@ -3474,6 +3500,7 @@ function WorkspaceView(props: {
   openProviderKeys: OpenProviderKeys;
   openEditor: (editor: EditorState) => void;
   newInvestigation: (initial?: RepositoryChoice) => void;
+  testApp?: () => void;
   /** Opens the running app settings of a repository. */
   openRunningApp: (repository: string) => void;
   editorOpen: boolean;
@@ -5660,6 +5687,7 @@ function FindingsView({
             request={props.request}
             open={props.newInvestigation}
             canConnect={allowed(props.state, "credentials")}
+            testApp={props.testApp}
           />
         )
       }

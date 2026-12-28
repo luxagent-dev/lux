@@ -92,7 +92,7 @@ export interface EditorState {
   copy?: boolean;
   rerun?: Agent;
   /** What a new agent starts with. */
-  draft?: { task: string; projectId?: string };
+  draft?: { task: string; projectId?: string; origin?: string };
 }
 
 type ScopeRow = {
@@ -210,7 +210,7 @@ function draftFor(editor: EditorState, state: State): Draft {
       "",
     branch: source?.branch ?? "",
     additionalOrigins: (source?.additionalOrigins ?? []).join("\n"),
-    projectOrigin: project?.origin ?? "",
+    projectOrigin: project?.origin ?? editor.draft?.origin ?? "",
     projectName: project?.name ?? "",
     projectNotes: project?.notes ?? "",
     tokenName: "",

@@ -320,6 +320,14 @@ export const branchName = z
   .regex(
     /^(?![/.-]|@$)(?![^]*(?:\.\.|\/[/.]|@\{|\.lock(?:\/|$)))[^\0-\x20\x7f~^:?*[\\]+(?<![/.])$/,
     "Use a branch name, such as main.",
+  )
+  // Half of an emoji is no text that can be saved.
+  .refine(
+    (name) =>
+      !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(
+        name,
+      ),
+    "Use a branch name, such as main.",
   );
 const agentFields = {
   automationId: z
@@ -1358,10 +1366,25 @@ export function sameEndpoint(
     b = new URL(right, origin);
   return a.origin === b.origin && a.pathname === b.pathname;
 }
-export function scopeOverlap(a: Snapshot, b: Snapshot): boolean {
-  // Runs that only read a repository can't disturb each other.
-  if (projectRepository(a.project) && projectRepository(b.project))
-    return false;
+type Scope = Snapshot & Pick<Run, "investigation">;
+/** A run's scope. A repository run also knows the name of the default branch. */
+export const runScope = (
+  run: Pick<Run, "snapshot" | "investigation">,
+): Scope => ({ ...run.snapshot, investigation: run.investigation });
+export function scopeOverlap(a: Scope, b: Scope): boolean {
+  const [one, other] = [a, b].map(({ project }) => projectRepository(project));
+  // Two runs on one branch would find the same bugs, so the second waits. Runs
+  // on different branches or repositories can't disturb each other.
+  if (one && other)
+    return (
+      one.toLowerCase() === other.toLowerCase() &&
+      ((a.agent.branch ?? null) === (b.agent.branch ?? null) ||
+        [a.agent.branch, b.agent.branch].some(
+          (branch) =>
+            !!branch &&
+            [a.investigation?.branch, b.investigation?.branch].includes(branch),
+        ))
+    );
   return (
     targetOrigins(a).some((origin) => targetOrigins(b).includes(origin)) &&
     overlap(a.agent, { ...b.agent, projectId: a.agent.projectId })

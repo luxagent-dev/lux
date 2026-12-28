@@ -3,7 +3,7 @@ import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { currentIdentity } from "../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../src/agent-oauth";
-import { ensure } from "../../../../../src/domain";
+import { signInFirst } from "../sign-in-first";
 import {
   finishInstallation,
   githubReturnDestination,
@@ -19,7 +19,7 @@ async function execute(request: NextRequest) {
   const returnTo = request.cookies.get("lux_github_return")?.value;
   try {
     const identity = await currentIdentity();
-    ensure(identity, "Sign in to connect GitHub.", 401);
+    if (!identity) return goTo(signInFirst(returnTo));
     if (request.nextUrl.searchParams.has("error"))
       return goTo(githubReturnDestination(undefined, returnTo, "cancelled"));
     const owner = await withWorkspaceRequest(
@@ -38,11 +38,8 @@ async function execute(request: NextRequest) {
     );
     return goTo(githubReturnDestination(agentId, returnTo));
   } catch (error) {
-    const refusal = failure(error);
-    // Signing in comes first. Anything else can be tried again in Lux.
-    return refusal.status === 401
-      ? refusal
-      : goTo(githubReturnDestination(undefined, returnTo, "failed"));
+    failure(error);
+    return goTo(githubReturnDestination(undefined, returnTo, "failed"));
   }
 }
 

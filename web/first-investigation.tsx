@@ -16,7 +16,10 @@ export function FirstInvestigation({
   request,
   open,
   canConnect,
+  testApp,
 }: {
+  /** Opens the app test form, for a workspace that has a running app. */
+  testApp?: () => void;
   /** Only some roles may connect GitHub. Others can use what is connected. */
   canConnect: boolean;
   request: RequestFn;
@@ -114,6 +117,16 @@ export function FirstInvestigation({
           </p>
         ) : null}
       </form>
+      {testApp ? (
+        <Button
+          type="button"
+          variant="ghost"
+          className="investigation-app"
+          onClick={testApp}
+        >
+          Test an app
+        </Button>
+      ) : null}
     </div>
   );
 }

@@ -3,7 +3,10 @@ import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { currentIdentity } from "../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../src/agent-oauth";
-import { installationStart } from "../../../../../src/github-deployments";
+import {
+  GITHUB_COOKIE_SECONDS,
+  installationStart,
+} from "../../../../../src/github-deployments";
 import { failure } from "../../../../../src/hosted-api";
 
 export const runtime = "nodejs";
@@ -29,7 +32,7 @@ async function execute(request: NextRequest) {
       secure: new URL(appOrigin()).protocol === "https:",
       sameSite: "lax",
       path: "/api/integrations/github",
-      maxAge: 600,
+      maxAge: GITHUB_COOKIE_SECONDS,
     });
     response.cookies.set(
       "lux_github_return",
@@ -41,7 +44,7 @@ async function execute(request: NextRequest) {
         secure: new URL(appOrigin()).protocol === "https:",
         sameSite: "lax",
         path: "/api/integrations/github",
-        maxAge: 600,
+        maxAge: GITHUB_COOKIE_SECONDS,
       },
     );
     return response;

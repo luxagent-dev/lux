@@ -8936,6 +8936,12 @@ body:has(.agent-list-resizer[data-dragging]) {
   padding-inline: var(--space-3);
   text-align: left;
 }
+/* The list cuts off what is drawn outside a row. */
+.repository-picker .repository-row:focus-visible {
+  outline: 2px solid var(--color-kumo-focus);
+  outline-offset: -2px;
+  box-shadow: none;
+}
 .repository-row > span {
   min-width: 0;
   overflow-wrap: anywhere;

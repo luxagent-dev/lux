@@ -2340,7 +2340,9 @@ export function createServer(db: Db, onChange: () => void) {
                 ? (branches.find(
                     (name) => link === name || link.startsWith(`${name}/`),
                   ) ?? null)
-                : link,
+                : // Without GitHub, the demo can't tell a branch from a folder.
+                  // Most links open the default branch.
+                  (/^(main|master)(?=\/)/.exec(link)?.[0] ?? link),
             }
           : {}),
       });

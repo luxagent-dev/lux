@@ -16,6 +16,7 @@ import {
   freeName,
   projectRepository,
   repositoryUrl,
+  sameProjectOrigin,
   runningApps,
   targetName,
 } from "../src/repository-address.ts";
@@ -26,6 +27,7 @@ import {
 } from "../src/run-cost-copy.ts";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import type { InvestigationDraft } from "./investigation-draft.ts";
 import type { RequestFn, State } from "./model.ts";
 import {
   RepositoryPicker,
@@ -55,6 +57,46 @@ type Branches = {
 const WEEKDAYS = [1, 2, 3, 4, 5];
 const costPattern = /^\d{1,4}(?:\.\d{1,2})?$/;
 
+type SetupInput = {
+  project: { origin: string };
+  reuseProject: boolean;
+  agent: Partial<Agent> & { maxMinutes: number; maxCostCents: number };
+};
+type Unanswered = { key: string; input: SetupInput; before: string[] };
+// The last save that got no answer. It outlives the form, because someone may
+// close the form and enter the same again.
+let unanswered: Unanswered | undefined;
+
+const sameTarget = (a: SetupInput, b: SetupInput) =>
+  a.project.origin === b.project.origin;
+const settings = ({ agent }: SetupInput) =>
+  JSON.stringify([
+    agent.branch,
+    agent.maxMinutes,
+    agent.maxCostCents,
+    agent.cronExpression,
+    agent.scheduleTimeZone,
+  ]);
+const sameSettings = (a: SetupInput, b: SetupInput) =>
+  settings(a) === settings(b);
+
+/** The agent that an unanswered save made, if it arrived. */
+async function savedBy({ input, before }: Unanswered, request: RequestFn) {
+  const now = await request<State>("/api/state");
+  const project = now.projects.find((item) =>
+    sameProjectOrigin(item.origin, input.project.origin),
+  );
+  return now.agents.find(
+    (agent) =>
+      !before.includes(agent.id) &&
+      agent.projectId === project?.id &&
+      (agent.branch ?? undefined) === input.agent.branch &&
+      agent.maxMinutes === input.agent.maxMinutes &&
+      agent.maxCostCents === input.agent.maxCostCents &&
+      (agent.cronExpression ?? undefined) === input.agent.cronExpression,
+  );
+}
+
 /** The one form for a new investigation: which code to read, for how long, and when. */
 export function InvestigationDialog({
   initial,
@@ -63,6 +105,8 @@ export function InvestigationDialog({
   refresh,
   start,
   close,
+  draft,
+  keepDraft,
   testApp,
   openProviderKeys,
   providerKeyDialog,
@@ -73,36 +117,44 @@ export function InvestigationDialog({
   refresh: () => Promise<void>;
   start: (agentId: string) => void;
   close: () => void;
+  /** The fields from before the person had to sign in again. */
+  draft?: InvestigationDraft;
+  /** Told about every change, and about nothing once the form closes. */
+  keepDraft: (draft: InvestigationDraft | undefined) => void;
   /** Opens the app test form, for a workspace that has a running app. */
   testApp?: () => void;
   openProviderKeys: OpenProviderKeys;
   providerKeyDialog: ReactNode;
 }) {
   const [address, setAddress] = useState(
-    initial ? repositoryUrl(initial.repository) : "",
+    draft?.address ?? (initial ? repositoryUrl(initial.repository) : ""),
   );
   const [chosen, setChosen] = useState<Branches>();
-  const [checking, setChecking] = useState(Boolean(initial));
+  const [checking, setChecking] = useState(
+    Boolean(initial || draft?.repository),
+  );
   const [branch, setBranch] = useState("");
   const [cost, setCost] = useState(
-    (DEFAULT_TEST.maxCostCents / 100).toFixed(2),
+    draft?.cost ?? (DEFAULT_TEST.maxCostCents / 100).toFixed(2),
   );
-  const [minutes, setMinutes] = useState(String(DEFAULT_TEST.maxMinutes));
-  const [when, setWhen] = useState<"now" | "schedule">("now");
-  const [schedule, setSchedule] = useState<SimpleSchedule>({
-    frequency: "weekly",
-    days: WEEKDAYS,
-    time: DEFAULT_TIME,
-  });
-  const [zone, setZone] = useState(browserTimeZone);
+  const [minutes, setMinutes] = useState(
+    draft?.minutes ?? String(DEFAULT_TEST.maxMinutes),
+  );
+  const [when, setWhen] = useState<"now" | "schedule">(draft?.when ?? "now");
+  const [schedule, setSchedule] = useState<SimpleSchedule>(
+    draft?.schedule ?? {
+      frequency: "weekly",
+      days: WEEKDAYS,
+      time: DEFAULT_TIME,
+    },
+  );
+  const [zone, setZone] = useState(() => draft?.zone ?? browserTimeZone());
   const [app, setApp] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   // What the link named when that is no branch of the repository.
   const [missing, setMissing] = useState("");
-  // One key for the whole form: a save whose answer was lost is not repeated.
-  const key = useRef("");
-  const names = useRef<Record<string, string>>({});
+  const restored = useRef(draft);
   const repositoryName = useRef<HTMLDivElement>(null);
 
   const choose = useCallback(
@@ -120,6 +172,11 @@ export function InvestigationDialog({
         const { linked } = found;
         setBranch(linked && linked !== found.defaultBranch ? linked : "");
         setMissing(choice.branch && !linked ? choice.branch : "");
+        if (restored.current?.repository) {
+          setBranch(restored.current.branch);
+          setApp(restored.current.app);
+        }
+        restored.current = undefined;
         setChosen(found);
       } catch (cause) {
         setError(
@@ -134,8 +191,34 @@ export function InvestigationDialog({
     [request],
   );
   useEffect(() => {
-    if (initial) void choose(initial);
-  }, [initial, choose]);
+    if (draft?.repository) void choose({ repository: draft.repository });
+    else if (initial) void choose(initial);
+  }, [draft, initial, choose]);
+  useEffect(() => {
+    keepDraft({
+      address,
+      repository: chosen?.repository ?? restored.current?.repository,
+      branch: chosen ? branch : (restored.current?.branch ?? ""),
+      app: chosen ? app : (restored.current?.app ?? ""),
+      cost,
+      minutes,
+      when,
+      schedule,
+      zone,
+    });
+  }, [
+    address,
+    app,
+    branch,
+    chosen,
+    cost,
+    keepDraft,
+    minutes,
+    schedule,
+    when,
+    zone,
+  ]);
+  useEffect(() => () => keepDraft(undefined), [keepDraft]);
   // The form replaces the field or row that had the focus.
   useEffect(() => {
     if (chosen) repositoryName.current?.focus();
@@ -156,20 +239,19 @@ export function InvestigationDialog({
     const known = state.projects
       .flatMap((project) => projectRepository(project) ?? [])
       .find((name) => name.toLowerCase() === chosen.repository.toLowerCase());
-    key.current ||= crypto.randomUUID();
-    // The first attempt may have saved this name, so a second one must not see
-    // it as taken.
-    if (app)
-      names.current[app] ??= freeName(
-        `${known ?? chosen.repository} (${targetName(app)})`,
-        state.agents.map((agent) => agent.name),
-      );
-    const input = {
+    const input: SetupInput = {
       project: { origin: app || repositoryUrl(chosen.repository) },
       reuseProject: true,
       agent: {
         // Lux names the agent of a repository after it, and decides where to look.
-        ...(app ? { name: names.current[app] } : {}),
+        ...(app
+          ? {
+              name: freeName(
+                `${known ?? chosen.repository} (${targetName(app)})`,
+                state.agents.map((agent) => agent.name),
+              ),
+            }
+          : {}),
         ...(branch.trim() && !app ? { branch: branch.trim() } : {}),
         maxFindings: DEFAULT_TEST.maxFindings,
         maxMinutes: Number(minutes),
@@ -189,12 +271,34 @@ export function InvestigationDialog({
       },
     };
     try {
+      let sent: Unanswered = {
+        key: crypto.randomUUID(),
+        input,
+        before: state.agents.map((agent) => agent.id),
+      };
+      const earlier = unanswered;
+      if (earlier && sameTarget(earlier.input, input)) {
+        const again = sameSettings(earlier.input, input);
+        const saved = await savedBy(earlier, request);
+        if (saved && !again) {
+          // Said once. Saving again adds a second investigation on purpose.
+          unanswered = undefined;
+          void refresh().catch(() => {});
+          return setError(
+            `Lux saved this investigation when you tried before, without your later changes. ${saved.cronExpression ? "It runs on its schedule." : "No run has started."} Close this window to see it, or save again to add another.`,
+          );
+        }
+        // The same key: Lux answers with what it saved, or saves it now.
+        if (again) sent = earlier;
+      }
+      unanswered = sent;
       const { agent } = await request<{ agent: Agent }>(
         "/api/setup",
         "POST",
-        input,
-        { "Idempotency-Key": key.current },
+        sent.input,
+        { "Idempotency-Key": sent.key },
       );
+      unanswered = undefined;
       await refresh();
       close();
       window.location.hash = `agent/${agent.id}`;
@@ -202,14 +306,14 @@ export function InvestigationDialog({
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "";
       // The browser's own words for a lost connection help nobody.
-      if (!message || cause instanceof TypeError)
+      if (!message || cause instanceof TypeError) {
         setError("Lux did not answer. Try again.");
-      else if (/Idempotency-Key was already used/.test(message)) {
-        setError(
-          "Lux already saved this investigation when you tried before. Close this window to see it.",
-        );
-        void refresh();
-      } else setError(message);
+        // It may have been saved. Then the page behind the form shows it.
+        void refresh().catch(() => {});
+      } else {
+        unanswered = undefined;
+        setError(message);
+      }
     } finally {
       setSaving(false);
     }

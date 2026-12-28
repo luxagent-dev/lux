@@ -570,7 +570,9 @@ try {
       await form.getByLabel("Cost limit (USD)").fill("9");
       await start.click();
       await form
-        .getByText(/^Lux already saved this investigation when you tried/)
+        .getByText(
+          /^Lux saved this investigation when you tried before, without your later changes\. No run has started\./,
+        )
         .waitFor();
       assert.equal((await agents()).length, 2);
       await form.getByRole("button", { name: "Cancel" }).click();
@@ -631,7 +633,7 @@ try {
       ["failed", "Could not connect GitHub. Try again."],
       [
         "cancelled",
-        "GitHub is not connected, because the request was cancelled.",
+        "Lux's access to GitHub did not change, because the request was cancelled.",
       ],
     ]) {
       await page.goto(`${origin}/?github=${outcome}#findings`);

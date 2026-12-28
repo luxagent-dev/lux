@@ -24,6 +24,7 @@ import {
   inScope,
   prepareProject,
   projectSchema,
+  scopeOverlap,
   validateAgentProject,
 } from "../src/domain.ts";
 import type { Agent, Project, Run } from "../src/domain.ts";
@@ -37,6 +38,7 @@ import { linearIssueText } from "../src/linear.ts";
 import { createAgentInput, createInput } from "../src/discord-commands.ts";
 import { parseAdvancedCommand } from "../src/advanced-command.ts";
 import {
+  editedAgent,
   repositoryAgent,
   repositoryAt,
   targetName,
@@ -45,7 +47,11 @@ import { DEFAULT_TEST, INVESTIGATION_TASK } from "../src/test-defaults.ts";
 import { planQuickstart, quickstartDraft } from "../src/quickstart.ts";
 import { projectRepository } from "../src/repository-address.ts";
 import { investigationTask } from "../src/agent-instructions.ts";
-import { publicReasons } from "../src/public-reason.ts";
+import {
+  publicReason,
+  publicReasons,
+  STOPPED_EARLY,
+} from "../src/public-reason.ts";
 import { discordRunOutcome } from "../src/discord-run-outcome.ts";
 import { useAfterResponse } from "../src/after-response.ts";
 import { enqueue, enqueueScheduled } from "../src/hosted-runs.ts";
@@ -402,8 +408,39 @@ test("a repository address is a project of its own", () => {
     createAgentInput("http://localhost:3000").origin,
     "http://localhost:3000",
   );
-  for (const address of ["shop", "", "acme shop"]) {
-    assert.throws(() => createAgentInput(address), /owner\/repository/);
+  // With http:// or https://, the person named the app exactly.
+  for (const [address, origin] of [
+    ["http://staging:3000", "http://staging:3000"],
+    ["http://intranet", "http://intranet"],
+    ["http://10.0.0.5:8080/shop", "http://10.0.0.5:8080"],
+    ["localhost:3000", "http://localhost:3000"],
+    ["staging.example.com:8080", "https://staging.example.com:8080"],
+  ])
+    assert.equal(createAgentInput(address!).origin, origin, address);
+  // A typing mistake must not start a run.
+  for (const address of [
+    "shop",
+    "",
+    "acme shop",
+    "1.5",
+    "v2.0",
+    "10.0.0.5",
+    "github.com",
+    "github.com/acme",
+    "https://github.com/acme",
+    "https://www.github.com/",
+  ]) {
+    assert.throws(
+      () => createAgentInput(address),
+      /owner\/repository/,
+      address,
+    );
+    if (address)
+      assert.throws(
+        () => parseAdvancedCommand(`launch ${address}`),
+        /owner\/repository/,
+        address,
+      );
   }
   assert.throws(() => createAgentInput("ftp://shop.example"), /HTTP\(S\)/);
   for (const address of [
@@ -458,6 +495,71 @@ test("a repository's agent needs no task and no name", () => {
   );
   assert.equal(app.name, "Find any bug");
   assert.equal(app.task, DEFAULT_TEST.task);
+});
+
+test("runs on one branch wait for each other", () => {
+  const scope = (repository: string, branch?: string, read?: string) => ({
+    project: { origin: `https://github.com/${repository}` },
+    agent: { branch },
+    ...(read ? { investigation: { branch: read } } : {}),
+  });
+  const wait = (...scopes: ReturnType<typeof scope>[]) =>
+    scopeOverlap(scopes[0] as never, scopes[1] as never);
+  assert(wait(scope("acme/shop"), scope("Acme/Shop")));
+  assert(wait(scope("acme/shop", "next"), scope("acme/shop", "next")));
+  // The run without a branch reads the default one, which it knows by now.
+  assert(
+    wait(scope("acme/shop", "main"), scope("acme/shop", undefined, "main")),
+  );
+  assert(
+    !wait(scope("acme/shop", "next"), scope("acme/shop", undefined, "main")),
+  );
+  assert(!wait(scope("acme/shop", "next"), scope("acme/shop", "main")));
+  assert(!wait(scope("acme/shop"), scope("acme/other")));
+});
+
+test("a person's name stays when the branch changes", () => {
+  const project = { id: "shop", origin: "https://github.com/acme/shop" };
+  const moved = (name: string) => {
+    const agent = agentSchema.parse({
+      projectId: "shop",
+      name,
+      task: INVESTIGATION_TASK,
+    });
+    return editedAgent(
+      { ...agent, branch: "next" },
+      project,
+      { ...agent, project },
+      [],
+    ).name;
+  };
+  assert.equal(moved("acme/shop 2020"), "acme/shop 2020");
+  assert.equal(moved("acme/shop 1"), "acme/shop 1");
+  assert.equal(moved("acme/shop"), "acme/shop (next)");
+  assert.equal(moved("acme/shop 2"), "acme/shop (next)");
+  assert.equal(moved("acme/shop 12"), "acme/shop (next)");
+});
+
+test("half of an emoji is no branch", () => {
+  const branch = (name: string) =>
+    agentSchema.safeParse({ projectId: "shop", branch: name }).success;
+  assert(branch("fix-🐛"));
+  assert(!branch("fix-\ud83d"));
+  assert(!branch("\udc1b-fix"));
+});
+
+test("a chat hears why the code could not be read", () => {
+  for (const error of [
+    "Lux can't read acme/shop. Check its name and that it is public.",
+    "acme/shop has no branch named next.",
+    "acme/shop has no commits.",
+    "acme/shop has moved. Use its new GitHub address.",
+  ])
+    assert.equal(publicReason({ state: "failed", error }), error);
+  assert.equal(
+    publicReason({ state: "failed", error: "Lux can't read the page: secret" }),
+    STOPPED_EARLY,
+  );
 });
 
 test("a link into a repository keeps what it points at", async () => {

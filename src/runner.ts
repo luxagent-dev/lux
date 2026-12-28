@@ -32,6 +32,7 @@ import {
   evidenceSummary,
   recentTestEvidence,
   ensure,
+  runScope,
   scopeOverlap,
   ScopeConflictError,
   sameEndpoint,
@@ -189,7 +190,7 @@ export class Runner {
         409,
       );
       const conflict = active.find((r) =>
-        scopeOverlap({ agent, project }, r.snapshot),
+        scopeOverlap({ agent, project }, runScope(r)),
       );
       if (conflict)
         throw new ScopeConflictError(conflict.id, conflict.snapshot.agent.name);
@@ -587,7 +588,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         const conflict = (await this.store.active()).some(
           (run) =>
             run.agentId === agent.id ||
-            scopeOverlap({ agent, project }, run.snapshot),
+            scopeOverlap({ agent, project }, runScope(run)),
         );
         if (
           conflict ||

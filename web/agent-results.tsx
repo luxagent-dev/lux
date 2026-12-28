@@ -2,6 +2,7 @@ import { findingHref } from "./finding-address.ts";
 import { useEffect, useState } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
+import { runFinished } from "../src/run-transitions.ts";
 import { regressionOutcome } from "../src/regression-result.ts";
 import {
   date,
@@ -136,7 +137,7 @@ export function AgentLatestResult({
         <p className="agent-open-bugs-checked">
           {regression
             ? `Regression ${regression} on ${date(detail.run.createdAt)}`
-            : !terminalRun(detail.run.state)
+            : !runFinished(detail.run)
               ? `Running now, started ${date(detail.run.createdAt)}`
               : detail.run.state === "completed"
                 ? `Last checked ${date(detail.run.createdAt)}`
