@@ -21,6 +21,7 @@ bun run test
 - Keep each pull request to one change. Open an issue first for large features.
 - Reuse existing modules, validation, and test helpers before adding new ones. `bun run lint` checks the conventions.
 - Add or update tests for behavior changes.
+- Update the docs, guides, and `llms.txt` text that your change affects in the same pull request.
 - Make new user-facing features available to agents (API and MCP) as well as the dashboard, unless there is a reason not to.
 - Never commit keys, tokens, `.env` files, or real customer data.
 
