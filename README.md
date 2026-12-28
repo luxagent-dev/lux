@@ -138,6 +138,8 @@ bun run demo           # a sample target with a deliberate login bug on :3200
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. Report security issues as described in [SECURITY.md](SECURITY.md).
 
+To run one unit test file through the normal test harness, use `bun run test:unit test/schedule-form.test.ts`.
+
 ## License
 
 Lux is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, modify, and share it for any noncommercial purpose. Commercial use requires a separate license from the author.
