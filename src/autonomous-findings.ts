@@ -504,7 +504,10 @@ export async function saveAutonomousFindings(
         phase: "explore",
         kind: "agent_report",
         contextId: run.sessionId || run.id,
-        action: { action: "Agent reproduction", steps: finding.steps },
+        action: {
+          action: run.investigation ? "Agent report" : "Agent reproduction",
+          steps: finding.steps,
+        },
         observation: { url: finding.surface, body },
       });
       const suggestion: Omit<BugSuggestion, "id" | "createdAt" | "updatedAt"> =

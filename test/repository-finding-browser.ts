@@ -142,7 +142,7 @@ async function seed(user: string, workspace?: string) {
       kind: "agent_report",
       contextId: run.id,
       createdAt: time,
-      action: { action: "Agent reproduction" },
+      action: { action: read ? "Agent report" : "Agent reproduction" },
       observation: {
         url: read
           ? `${REPOSITORY}/blob/main/src/totals.ts`
@@ -299,6 +299,11 @@ try {
       await page.evaluate(() => {
         location.hash = "#agents";
       });
+      await page
+        .locator(".agent-list-site")
+        .getByText("northwind/invoices", { exact: true })
+        .first()
+        .waitFor();
       await page.locator("#new-agent").click();
       await page
         .getByLabel("What should Lux test?")

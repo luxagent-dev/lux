@@ -452,6 +452,9 @@ test(
         saved.map((item) => item.title),
         ["The first item is free", "The payment link is broken"],
       );
+      // Nothing was run, so the log does not say that it was reproduced.
+      const [reported] = await store.forRun("evidence", first.run.id);
+      assert.equal(reported!.action.action, "Agent report");
       assert.deepEqual(saved[0]!.sourceCode, [
         {
           path: "src/total.js",

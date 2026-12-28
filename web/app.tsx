@@ -185,6 +185,7 @@ import type {
   Finding,
   Run,
 } from "../src/domain.ts";
+import { projectRepository } from "../src/repository-address.ts";
 import type { Confirmation } from "./dialogs.tsx";
 import type { EditorState } from "./editor.tsx";
 import {
@@ -4366,7 +4367,9 @@ function AgentRow({
   const active = run && !terminalRun(run.state);
   const project = state.projects.find((item) => item.id === agent.projectId);
   const origin = projectOrigin || project?.origin;
-  const site = origin ? new URL(origin).hostname : projectName || project?.name;
+  const site = origin
+    ? (projectRepository({ origin }) ?? new URL(origin).hostname)
+    : projectName || project?.name;
   const progressing = startProgress?.agentId === agent.id;
   const startLabel = action === "retry" ? "Retry" : "Run now";
   if (compact)
