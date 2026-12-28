@@ -1,6 +1,6 @@
 # Lux
 
-Lux is an autonomous software engineer that finds and fixes bugs in your codebase.
+Lux is an autonomous agent that finds and fixes bugs in your codebase.
 
 Give it a public GitHub repository. Lux reads the code, on a schedule or when you ask, and reports each bug with the lines that are wrong, the root cause, and a suggested fix. It does not run the code. If the software is also running somewhere, Lux can check bugs there: in a web app, HTTP API, MCP server, or CLI.
 
