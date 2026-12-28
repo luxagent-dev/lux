@@ -1,9 +1,10 @@
+import { modelInput } from "./model-input.ts";
 import { CLI_IDS, cliLabel } from "./cli-catalog.ts";
 import type { FileMetadata } from "./project-files.ts";
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import {
-  DEFAULT_MODEL,
   MODEL_IDS,
+  runModel,
   MODELS,
   PROVIDERS,
   modelProvider,
@@ -115,7 +116,7 @@ export type CreateAgentOptions = {
   keys: { provider: string; id: string; name: string; isDefault: boolean }[];
 };
 const createOptionsSchema = z.object({
-  model: z.enum(MODEL_IDS).optional(),
+  model: modelInput.optional(),
   keys: z
     .array(
       z.object({
@@ -148,7 +149,7 @@ export async function createAgentModalOptions(
       model: defaults.model,
       keys: saved.keys,
     });
-    return { defaultModel: parsed.model || DEFAULT_MODEL, keys: parsed.keys };
+    return { defaultModel: runModel(parsed.model), keys: parsed.keys };
   } catch {
     return undefined;
   } finally {
@@ -261,7 +262,7 @@ export function agentForm(
           ],
           ["unchanged"],
           false,
-          `Current: ${MODELS[agent.model || DEFAULT_MODEL].name}. Choose a model in one provider only.`,
+          `Current: ${MODELS[runModel(agent.model)].name}. Choose a model in one provider only.`,
         ),
       ),
       ...(executions.length > 1 || agent.execution === "local_worker"

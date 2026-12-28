@@ -57,8 +57,9 @@ import { mergeRunDetail, newestRunRecord } from "../src/run-detail-updates.ts";
 import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
 
 import {
-  DEFAULT_MODEL,
   MODELS,
+  currentModel,
+  runModel,
   modelProvider,
   type ProviderId,
 } from "../src/models.ts";
@@ -4763,7 +4764,7 @@ function AgentView({
               ) : null}
               <SettingsRow
                 label="Model"
-                value={MODELS[agent.model || DEFAULT_MODEL].name}
+                value={MODELS[runModel(agent.model)].name}
               />
               <SettingsRow
                 label="Billing"
@@ -7476,7 +7477,12 @@ function RunDetails({ detail }: { detail: Detail }) {
         <h3>Technical details</h3>
         <Facts
           items={[
-            ["Model", run.model || "Not recorded"],
+            [
+              "Model",
+              currentModel(run.model) === "gemini-4-carbon"
+                ? MODELS["gemini-4-carbon"].name
+                : run.model || "Not recorded",
+            ],
             ...(run.providerKeyName
               ? [["Billing account", run.providerKeyName] as [string, string]]
               : []),

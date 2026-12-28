@@ -1,3 +1,4 @@
+import { currentModel } from "./models.ts";
 import { LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import { recordRunAttribution, financialRunFields } from "./run-attribution.ts";
 import {
@@ -342,7 +343,10 @@ export class PostgresStore implements Storage {
       "SELECT data FROM lux_records WHERE owner=$1 AND kind=$2 ORDER BY sequence DESC",
       [this.owner, kind],
     );
-    return result.rows.map((r) => r.data as Records[K]);
+    return result.rows.map(({ data }) => {
+      if (kind === "agent" && data.model) data.model = currentModel(data.model);
+      return data as Records[K];
+    });
   }
   async get<K extends keyof Records>(kind: K, id: string): Promise<Records[K]> {
     const saved: Records[keyof Records] = await this.stored(kind, id);
@@ -372,7 +376,9 @@ export class PostgresStore implements Storage {
         "Evidence has expired. Finding summaries remain saved.",
         410,
       );
-    return result.rows[0].data;
+    const { data } = result.rows[0];
+    if (kind === "agent" && data.model) data.model = currentModel(data.model);
+    return data;
   }
   async listRuns(selection: RunSelection): Promise<Run[]> {
     const result = await this.query(

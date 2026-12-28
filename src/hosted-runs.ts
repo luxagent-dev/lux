@@ -14,7 +14,7 @@ import {
   ProviderKeyRequiredError,
   selectedProviderKey,
 } from "./provider-key-storage.ts";
-import { modelProvider } from "./models.ts";
+import { currentModel, modelProvider, runModel } from "./models.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import { runApiTokens } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
@@ -533,7 +533,7 @@ export async function enqueue(
           );
     await checkModelAccess(
       store,
-      agent.model || MODEL,
+      runModel(agent.model),
       method,
       selectedKey?.id,
     );
@@ -584,7 +584,7 @@ export async function enqueue(
             maxFindings: agent.maxFindings,
           },
         },
-        model: agent.model || MODEL,
+        model: runModel(agent.model),
         sessionAttempt: attemptId,
         ...(agent.nativeRegression
           ? { nativeCheck: agent.nativeRegression }
@@ -977,7 +977,7 @@ export async function continueRun(
     );
     await checkModelAccess(
       store,
-      run.model || MODEL,
+      currentModel(run.model) || MODEL,
       runBillingMode(run),
       run.providerKeyId || "default",
       run.providerKeyRevision || 1,
