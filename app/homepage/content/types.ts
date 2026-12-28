@@ -151,7 +151,7 @@ export type Agent = {
   project: string;
   repo: string;
   branch: string;
-  /** The parts it chose, in order, and what in the code led it there. The second is next. */
+  /** The parts it chose, in order, and what in the code led it there. */
   route: { part: string; why: string; read: string }[];
   schedule?: string;
 };

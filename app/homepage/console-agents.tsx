@@ -27,17 +27,20 @@ const LOOK: Record<State, string> = {
   none: "No result yet",
 };
 
-/** An agent stands where its latest run left it. */
+/** An agent has findings to review until the last one is settled, also when a later run finds nothing. */
 function read(agent: Agent, app: ConsoleState) {
   const runs = app.runs.filter((r) => r.agent === agent.id);
-  const last = runs[0];
+  const open = runs.find((r) =>
+    r.findings.some((id) =>
+      app.findings.some((f) => f.id === id && pending(f.status)),
+    ),
+  );
+  const last = runs[0] && app.running(runs[0]) ? runs[0] : (open ?? runs[0]);
   const state: State = !last
     ? "none"
     : app.running(last)
       ? "running"
-      : last.findings.some((id) =>
-            app.findings.some((f) => f.id === id && pending(f.status)),
-          )
+      : open
         ? "review"
         : "passing";
   return { agent, runs, last, state };
@@ -114,6 +117,10 @@ export function AgentView({ id, app }: { id: string; app: ConsoleState }) {
     agents.find((a) => a.id === id) as Agent,
     app,
   );
+  // the first part it has not been to yet
+  const next = agent.route.find(
+    ({ part }) => !runs.some((r) => r.title === part),
+  );
   return (
     <Detail
       id="Agent"
@@ -158,7 +165,7 @@ export function AgentView({ id, app }: { id: string; app: ConsoleState }) {
               <span className="text-[#c4c4c2]">
                 {why} <code className="font-mono text-[#a4a4a2]">{read}</code>
               </span>
-              {i === 1 && <span className={small}>Next</span>}
+              {part === next?.part && <span className={small}>Next</span>}
             </li>
           ))}
         </ol>

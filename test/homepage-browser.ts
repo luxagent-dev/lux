@@ -391,7 +391,9 @@ try {
     if (name === "desktop") {
       await product.getByRole("button", { name: "More actions" }).click();
       await page.getByRole("menuitem", { name: "Mark fixed" }).click();
-      await page.getByRole("menu").waitFor({ state: "detached" });
+      await page
+        .getByRole("menu", { name: "More actions" })
+        .waitFor({ state: "detached" });
     }
     await page.getByRole("link", { name: "See the run" }).click();
     await product
