@@ -3,59 +3,86 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "./icons.tsx";
 
-/** Copies a text, or the file at an address. */
+/** For a page without https, where the browser has no clipboard to write to. */
+function copyOldWay(text: string) {
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.style.position = "fixed";
+  field.style.opacity = "0";
+  document.body.append(field);
+  field.select();
+  const done = document.execCommand("copy");
+  field.remove();
+  if (!done) throw new Error("The browser refused to copy.");
+}
+
+/** Copies a text, or the file at an address, and shows a check for a moment. */
 export function CopyButton({
   text,
   from,
   label,
+  done = "Copied",
   children,
   className,
 }: {
   text?: string;
   from?: string;
   label: string;
-  children: ReactNode;
+  done?: string;
+  /** Without words the button is only its icon. */
+  children?: ReactNode;
   className: string;
 }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     if (state === "idle") return;
-    const timer = setTimeout(() => setState("idle"), 2500);
+    const timer = setTimeout(() => setState("idle"), 2000);
     return () => clearTimeout(timer);
   }, [state]);
 
   async function copy() {
+    const read = async () => {
+      if (!from) return text ?? "";
+      const response = await fetch(from);
+      if (!response.ok) throw new Error(`${response.status}`);
+      return response.text();
+    };
     try {
       // Safari only allows a copy that starts in the click, so the clipboard
       // gets the promise and not the text.
-      const file = from
-        ? fetch(from).then(async (response) => {
-            if (!response.ok) throw new Error(`${response.status}`);
-            return new Blob([await response.text()], { type: "text/plain" });
-          })
-        : new Blob([text ?? ""], { type: "text/plain" });
-      await navigator.clipboard.write([
-        new ClipboardItem({ "text/plain": file }),
-      ]);
+      if (navigator.clipboard?.write)
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/plain": read().then(
+              (words) => new Blob([words], { type: "text/plain" }),
+            ),
+          }),
+        ]);
+      else copyOldWay(await read());
       setState("copied");
     } catch {
       setState("failed");
     }
   }
+  const said =
+    state === "copied" ? done : state === "failed" ? "Couldn’t copy" : "";
   return (
     <button
       type="button"
-      aria-label={state === "idle" ? label : undefined}
+      aria-label={children ? undefined : label}
+      title={children ? undefined : said || label}
       onClick={() => void copy()}
       className={className}
     >
-      <Icon name={state === "copied" ? "check" : "copy"} className="size-4" />
-      <span aria-live="polite">
-        {state === "copied"
-          ? "Copied"
-          : state === "failed"
-            ? "Couldn’t copy"
-            : children}
+      <Icon
+        name={
+          state === "copied" ? "check" : state === "failed" ? "close" : "copy"
+        }
+        className={`size-4 ${state === "copied" ? "text-ink" : ""}`}
+      />
+      {children && <span>{said || children}</span>}
+      <span role="status" className="sr-only">
+        {said}
       </span>
     </button>
   );
