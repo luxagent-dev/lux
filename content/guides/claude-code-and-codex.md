@@ -72,6 +72,14 @@ Use Lux to test the sign-up flow on https://staging.example.com. Set a cost limi
 Read the newest Lux findings for this project. Repeat each bug yourself, fix the ones that are real, and tell me which ones you don't agree with.
 ```
 
+**Let Lux read your code first**
+
+```text
+Set the source repository of my Lux project to https://github.com/example/app.
+```
+
+In the API, this is the project's `sourceRepository`. Lux uses the code to choose what to test, and still proves each bug in the running app. The repository must be public.
+
 **Check a fix**
 
 ```text
