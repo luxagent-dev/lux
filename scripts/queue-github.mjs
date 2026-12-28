@@ -11,6 +11,19 @@ import { repository } from "../src/repository.ts";
 
 export { repository };
 const root = `/repos/${repository}`;
+// Queue errors are persisted and posted to checks. Only pass through known
+// GitHub messages, which cannot echo credentials or request contents.
+const safeErrorMessages = new Set([
+  "Bad credentials",
+  "Base branch not found",
+  "Merge conflict",
+  "Not Found",
+  "Reference already exists",
+  "Reference does not exist",
+  "Resource not accessible by integration",
+  "Server Error",
+  "Validation Failed",
+]);
 // The state branch holds no app. Without this file, Vercel starts a preview
 // build for every state update, and each one fails.
 const stateFiles = (content) =>
@@ -70,7 +83,7 @@ export class GithubQueue {
     assert(this.accessToken);
     return this.accessToken;
   }
-  async api(path, method = "GET", body, missing = false) {
+  async api(path, method = "GET", body, missing = false, signal) {
     assert(
       !this.options.readToken || method === "GET",
       "A read-only queue client cannot change GitHub.",
@@ -88,7 +101,7 @@ export class GithubQueue {
             "x-github-api-version": "2026-03-10",
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-          signal: AbortSignal.timeout(20000),
+          signal: signal ?? AbortSignal.timeout(20000),
           redirect: "error",
         },
       );
@@ -97,16 +110,27 @@ export class GithubQueue {
       throw error;
     }
     if (response.status === 404 && missing) return null;
-    // GitHub answers 422, not 404, when the branch to delete is already gone.
-    if (response.status === 422 && missing && method === "DELETE") {
+    if (!response.ok) {
       const reply = await response.json().catch(() => null);
-      if (reply?.message === "Reference does not exist") return null;
-    }
-    if (!response.ok)
+      // GitHub answers 422, not 404, when the branch to delete is already gone.
+      if (
+        response.status === 422 &&
+        missing &&
+        method === "DELETE" &&
+        reply?.message === "Reference does not exist"
+      )
+        return null;
+      const detail = safeErrorMessages.has(reply?.message)
+        ? ` ${reply.message}.`
+        : "";
       throw Object.assign(
-        Error(`GitHub ${method} ${path} failed (${response.status}).`),
-        { uncertain: method !== "GET" && response.status >= 500 },
+        Error(`GitHub ${method} ${path} failed (${response.status}).${detail}`),
+        {
+          status: response.status,
+          uncertain: method !== "GET" && response.status >= 500,
+        },
       );
+    }
     if (response.status === 204) return null;
     try {
       return await response.json();
@@ -282,11 +306,36 @@ export class GithubQueue {
         ref: `refs/heads/${branch}`,
         sha: base,
       });
-    const merged = await this.api("/merges", "POST", {
+    const input = {
       base: branch,
       head,
       commit_message: `Integrate Lux pull request #${number}`,
-    });
+    };
+    const retryUntil = performance.now() + 3000;
+    const retryDelays = [250, 750, 1500];
+    let merged;
+    let signal;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        merged = await this.api("/merges", "POST", input, false, signal);
+        break;
+      } catch (error) {
+        const delay = retryDelays[attempt];
+        // A newly created ref can take a moment to become visible to /merges.
+        if (
+          existing ||
+          error.status !== 404 ||
+          error.uncertain ||
+          delay === undefined ||
+          performance.now() + delay >= retryUntil
+        )
+          throw error;
+        await setTimeout(delay);
+        const remaining = Math.floor(retryUntil - performance.now());
+        if (remaining <= 0) throw error;
+        signal = AbortSignal.timeout(remaining);
+      }
+    }
     const sha =
       merged?.sha || (await this.api(`/git/ref/heads/${branch}`)).object.sha;
     const commit = await this.api(`/git/commits/${sha}`);
