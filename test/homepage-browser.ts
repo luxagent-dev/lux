@@ -50,9 +50,7 @@ const LINKS: Record<string, string> = {
   "Sign in": "/sign-in",
   Website: "/",
   "For agents": "/llms.txt",
-  "Test an MCP server": "/guides/test-mcp-server",
-  "Test pull requests": "/guides/preview-deployments",
-  "Claude Code and Codex": "/guides/claude-code-and-codex",
+  Guides: "/guides",
   Support: "/support",
   Privacy: "/privacy",
   Terms: "/terms",
@@ -294,7 +292,6 @@ try {
     const links = await page
       .locator("a")
       .evaluateAll((all) => all.map((link) => link.getAttribute("href")));
-    const reachable = new Set(links);
     for (const href of new Set(links)) {
       assert.ok(href && href !== "#", "Every link needs a destination.");
       if (href.startsWith("#"))
@@ -302,24 +299,23 @@ try {
       else {
         const response = await fetch(new URL(href, app.origin));
         assert.equal(response.status, 200, href);
-        // Follow only guides linked directly from the homepage.
-        if (href.startsWith("/guides/")) {
-          const destinations = await page.evaluate(
-            (html) => {
-              const guide = new DOMParser().parseFromString(html, "text/html");
-              return Array.from(guide.links, (link) =>
-                link.getAttribute("href"),
-              );
-            },
-            await response.text(),
-          );
-          for (const destination of destinations) reachable.add(destination);
-        }
       }
     }
     // Search engines find a page through the links to it.
-    for (const path of Object.keys(contentPages))
-      assert.ok(reachable.has(`/${path}`), `Nothing links to /${path}.`);
+    assert.deepEqual(
+      await page.locator('footer a[href^="/guides"]').allTextContents(),
+      ["Guides"],
+    );
+    const index = await context.newPage();
+    await index.goto(`${app.origin}/guides`);
+    const guideLinks = await index
+      .locator("main a")
+      .evaluateAll((all) => all.map((link) => link.getAttribute("href")));
+    await index.close();
+    for (const path of Object.keys(contentPages)) {
+      const source = path.startsWith("guides/") ? guideLinks : links;
+      assert.ok(source.includes(`/${path}`), `Nothing links to /${path}.`);
+    }
     checks.push(`links: all ${links.length} lead to a real page or part`);
 
     const meta = (selector: string, name: string) =>

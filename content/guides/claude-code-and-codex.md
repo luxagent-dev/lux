@@ -1,5 +1,6 @@
 ---
 title: Use Lux in Claude Code and Codex
+summary: Ask your coding agent to run a Lux test and fix the bugs it finds.
 description: Connect Lux with one command, then ask your agent to test your app, read what broke, and fix it. Includes a real session.
 ---
 
@@ -41,7 +42,7 @@ What did Lux find about St. Petersburg in Dailyo?
 { "search": "St. Petersburg", "includeClosed": true, "pageSize": 5 }
 ```
 
-One finding, medium severity: Cities asks “Find St. Petersburg” without a country and scores a correct pin in Russia as 8,407 km off.
+One finding, medium severity: Cities asks “Find St. Petersburg” without a country and scores a correct pin in Russia as more than 8,400 km off.
 
 ### lux_get_findings_by_id_report
 
@@ -51,11 +52,11 @@ One finding, medium severity: Cities asks “Find St. Petersburg” without a co
 
 Five steps to repeat it, what Lux expected, what it saw, and this suggested fix: when a city's name appears more than once in the data, show the country too.
 
-![A pin on St. Petersburg, Russia, marked 8,407 km away.](/bugs/cities/before-4.webp)
+![A pin on St. Petersburg, Russia, marked 8,407 km away.](/bugs/cities/reported.webp)
 
 ### The result
 
-Claude Code wrote the fix, and it was merged in [pull request 248](https://github.com/gholtzap/Dailyo/pull/248). Eight city names had the same problem. [Watch the bug and the fix](/bugs#dailyo).
+Claude Code wrote the fix, and it was merged in [pull request 248](https://github.com/gholtzap/Dailyo/pull/248). Eight city names had the same problem. [Watch the bug and the fix](/results#dailyo).
 
 ## What to ask for
 

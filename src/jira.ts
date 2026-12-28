@@ -2,7 +2,7 @@ import { messageLink } from "./message-links.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
-import { ensure, UserError } from "./domain.ts";
+import { ensure, UserError, type Finding } from "./domain.ts";
 import { findingReportFields } from "./finding-report.ts";
 import { safeRequest } from "./network.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -268,6 +268,20 @@ const section = (heading: string, text?: string) =>
       ]
     : [];
 
+export function jiraIssueSections(finding: Finding) {
+  const safe = findingReportFields(finding);
+  return [
+    ...section("Impact", safe.impact),
+    ...section("Expected", safe.expected),
+    ...section("Actual", safe.actual),
+    ...section("Reproduction steps", safe.steps),
+    ...section("Root cause", safe.rootCause),
+    ...section("Code", safe.sourceCode?.map(({ url }) => url).join("\n")),
+    ...section("Suggested fix", safe.suggestedFix),
+    ...section("Team note", safe.note),
+  ];
+}
+
 // One issue per finding. The workspace lock makes a retry or a second click
 // wait for the first request and reuse its issue.
 export async function createJiraIssue(
@@ -319,12 +333,7 @@ export async function createJiraIssue(
                 paragraph(
                   `Severity: ${safe.severity}\nSurface: ${safe.surface}`,
                 ),
-                ...section("Impact", safe.impact),
-                ...section("Expected", safe.expected),
-                ...section("Actual", safe.actual),
-                ...section("Reproduction steps", safe.steps),
-                ...section("Suggested fix", safe.suggestedFix),
-                ...section("Team note", safe.note),
+                ...jiraIssueSections(finding),
                 {
                   type: "paragraph",
                   content: [

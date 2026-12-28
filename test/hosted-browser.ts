@@ -192,7 +192,7 @@ async function verify() {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(origin, { waitUntil: "domcontentloaded" });
-    await openSettingOn(page, "Add project");
+    await openSettingOn(page, "Add a running app");
     await page.getByRole("button", { name: /^Project options/ }).click();
     const privateNetwork = page.getByRole("checkbox", {
       name: "Allow this target on a local or private network (optional)",
@@ -421,15 +421,14 @@ async function verify() {
   assert(await page.locator("#usage-warning").isHidden());
   await page.unroute(stateEndpoint);
   // The server-rendered controls can be visible before routing mounts.
-  // Its default hash is an observable readiness boundary for this interaction.
-  await page.waitForURL(`${origin}/#findings`, {
+  const { slug } = (
+    await pool.query("SELECT lux_workspace_slug($1) AS slug", [owner])
+  ).rows[0];
+  await page.waitForURL(`${origin}/${slug}/findings`, {
     waitUntil: "domcontentloaded",
   });
   await page.locator("#agents-nav").click();
-  await page
-    .getByRole("region", { name: "Start a test from context" })
-    .getByRole("button", { name: "Set up manually", exact: true })
-    .waitFor();
+  await page.getByLabel(/public repository/i).waitFor();
   assert.equal(
     await page.getByRole("heading", { name: "No matching agents" }).count(),
     0,
@@ -648,7 +647,7 @@ async function verify() {
     .getByRole("button", { name: "Close API tokens", exact: true })
     .click();
   assert.equal(await page.getByLabel("New token (shown once)").count(), 0);
-  await openSetting("Add project");
+  await openSetting("Add a running app");
   await page.getByRole("button", { name: /^Project options/ }).click();
   await page.getByLabel("Project name").fill("Hosted project");
   await page.getByLabel("Application URL").fill("https://example.test");
@@ -818,21 +817,26 @@ async function verify() {
     "INSERT INTO lux_limits(owner,monthly_cents) VALUES($1,250) ON CONFLICT(owner) DO UPDATE SET monthly_cents=250",
     [owner],
   );
-  const editorSaved = page.waitForRequest(
-    (r) => r.url().endsWith("/api/agents") && r.method() === "POST",
+  const editorSaved = page.waitForResponse(
+    (r) => r.url().endsWith("/api/agents") && r.request().method() === "POST",
   );
   await page.locator("#save-editor").click();
   await page
     .getByRole("button", { name: "Schedule agent", exact: true })
     .click();
-  const editorRequest = (await editorSaved).postDataJSON();
+  const saved = await editorSaved;
+  const editorRequest = saved.request().postDataJSON();
+  const { id: agentId } = await saved.json();
+  assert.match(agentId, /^[0-9a-f-]{36}$/);
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page
     .getByText(
       "Your agent is ready. Choose where new bugs from your agents go.",
     )
     .waitFor();
-  assert.match(new URL(page.url()).hash, /^#agent\/[0-9a-f-]{36}$/);
+  await page.waitForURL(`${origin}/${slug}/agent/2/hosted-login`, {
+    waitUntil: "domcontentloaded",
+  });
   await page
     .getByRole("button", { name: "Close Connections", exact: true })
     .click();
@@ -842,7 +846,7 @@ async function verify() {
     (
       await pool.query(
         "SELECT data->>'model' AS model FROM lux_records WHERE owner=$1 AND kind='agent' AND id=$2",
-        [owner, new URL(page.url()).hash.slice("#agent/".length)],
+        [owner, agentId],
       )
     ).rows[0]?.model,
     "gpt-6.2-sol",
@@ -884,11 +888,9 @@ async function verify() {
   ]);
   // Hosted runs reject the scope rule saved above, and Lux now checks a run as
   // soon as it starts. Clear the rule so the run below stays active.
-  await new PostgresStore(owner, pool).update(
-    "agent",
-    new URL(page.url()).hash.slice("#agent/".length),
-    { rules: defaultScope() },
-  );
+  await new PostgresStore(owner, pool).update("agent", agentId, {
+    rules: defaultScope(),
+  });
   await page.reload({ waitUntil: "domcontentloaded" });
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
@@ -956,7 +958,8 @@ async function verify() {
       .then((items) => items.join(" ")),
     /Actions used\s*0/,
   );
-  const stoppingRunUrl = page.url();
+  const stoppingRunUrl = `${origin}/${slug}/run/1`;
+  await page.waitForURL(stoppingRunUrl, { waitUntil: "domcontentloaded" });
   let releaseUsage!: () => void, usageRequested!: () => void;
   const usageHeld = new Promise<void>((resolve) => {
     releaseUsage = resolve;
@@ -997,18 +1000,13 @@ async function verify() {
   await usageStarted;
   const refreshedRun = page.waitForResponse(
     (response) =>
-      response
-        .url()
-        .endsWith(`/api/runs/${new URL(stoppingRunUrl).hash.split("/")[1]}`) &&
+      response.url().endsWith(`/api/runs/${admitted.id}`) &&
       response.request().method() === "GET",
   );
-  await page.goto(stoppingRunUrl, { waitUntil: "domcontentloaded" });
-  // A completed Usage refresh may already have removed the cached run. Let
-  // that navigation load; otherwise retain the menu across the delayed read.
-  if (!(await page.getByText("Stopping", { exact: true }).isVisible())) {
-    releaseUsage();
-    await (await refreshedRun).finished();
-  }
+  // Keep the pending Usage read alive until the run menu is open.
+  await page.evaluate((id) => {
+    location.hash = "#run/" + id;
+  }, admitted.id);
   await page.getByText("Stopping", { exact: true }).waitFor();
   await page.getByRole("button", { name: "More", exact: true }).click();
   assert(
@@ -1079,7 +1077,7 @@ async function verify() {
   );
   await refreshVisiblePage();
   await page
-    .getByRole("heading", { name: "Testing stopped", exact: true })
+    .getByRole("heading", { name: "Run stopped", exact: true })
     .waitFor();
   await cleanupCard.getByText(/Cleanup pending/).waitFor();
   await pool.query("UPDATE lux_jobs SET state='blocked' WHERE owner=$1", [

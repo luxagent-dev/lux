@@ -1,5 +1,9 @@
 import { notFound } from "next/navigation";
-import { informationPages, SUPPORT_EMAIL } from "../../information";
+import {
+  informationPages,
+  sectionMarkdown,
+  SUPPORT_EMAIL,
+} from "../../information";
 import { publicPages } from "../../public-links";
 import { Pricing } from "../../homepage/reading/pricing-page";
 import { LINK, Prose } from "../../homepage/reading/prose";
@@ -43,23 +47,16 @@ export default async function Page({ params }: PageProps) {
           <a className={LINK} href={`mailto:${SUPPORT_EMAIL}`}>
             {SUPPORT_EMAIL}
           </a>
-        ) : undefined
+        ) : (
+          page.updated
+        )
       }
       // Pricing has its own cards and tables, which need the whole width.
       group={information === "pricing" ? undefined : GROUP}
     >
       {information === "pricing" && <Pricing />}
-      {page.sections.map(([title, ...blocks]) => (
-        <Prose key={title}>
-          {[
-            `## ${title}`,
-            ...blocks.map((block) =>
-              typeof block === "string"
-                ? block
-                : block.map((text) => `- ${text}`).join("\n"),
-            ),
-          ].join("\n\n")}
-        </Prose>
+      {page.sections.map((section) => (
+        <Prose key={section[0]}>{sectionMarkdown(section)}</Prose>
       ))}
     </ReadingPage>
   );

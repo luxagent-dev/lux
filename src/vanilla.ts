@@ -58,7 +58,13 @@ import { ZodError } from "zod";
 import { providerRejectedKey, providerTurnError } from "./provider.ts";
 import { modelProvider, PROVIDERS } from "./models.ts";
 import { providerLimitCents, runBillingMode } from "./prepaid.ts";
-import { agentReportJSON, agentReportProblem } from "./agent-report.ts";
+import {
+  agentReportJSON,
+  agentReportProblem,
+  redactReport,
+} from "./agent-report.ts";
+import { newestCommit } from "./github-source.ts";
+import { projectRepository } from "./repository-address.ts";
 import {
   CLEANUP_CONFIRM_MS,
   CLEANUP_GIVE_UP_MS,
@@ -66,8 +72,9 @@ import {
 } from "./run-cleanup.ts";
 import {
   saveAutonomousFindings,
-  parseAutonomousReport,
+  parseRunReport,
   huntReportSchema,
+  investigationReportSchema,
   testingBlockers,
   previewReportSchema,
   autonomousReportText,
@@ -78,6 +85,13 @@ import { withSessionCheck } from "./ended-session.ts";
 import { settleReservation } from "./account-allowances.ts";
 
 const BROWSER_STARTUP_EXPIRED = "Browser startup exceeded three minutes";
+
+// Keeps the first time, so later cleanup adds nothing to the sandbox's cost.
+const recordSandboxEnd = (store: PostgresStore, run: Run, at?: string) =>
+  store.query(
+    "UPDATE lux_reservations SET machine_stopped_at=COALESCE(machine_stopped_at,GREATEST(machine_started_at,COALESCE($3::timestamptz,now()))) WHERE owner=$1 AND attempt_id=$2 AND worker_region IN ('openai','anthropic','google') AND machine_started_at IS NOT NULL",
+    [store.owner, run.sessionAttempt, at ?? null],
+  );
 
 async function complete(
   store: PostgresStore,
@@ -97,10 +111,7 @@ async function complete(
         "UPDATE lux_sessions SET closed=true WHERE owner=$1 AND run_id=$2 AND session_id=$3",
         [store.owner, run.id, run.sessionId],
       );
-    await store.query(
-      "UPDATE lux_reservations SET machine_stopped_at=COALESCE(machine_stopped_at,now()) WHERE owner=$1 AND attempt_id=$2 AND worker_region IN ('openai','anthropic','google') AND machine_started_at IS NOT NULL",
-      [store.owner, run.sessionAttempt],
-    );
+    await recordSandboxEnd(store, run);
     await store.update("run", run.id, {
       state,
       sessionCreating: false,
@@ -177,6 +188,30 @@ async function attachSession(
   });
 }
 
+// Fixes the commit a repository run reads, before its session can start. A
+// repository Lux can't read ends the run without starting one; an outage leaves
+// it queued for the next check. Returns nothing when the run went elsewhere.
+async function pinCommit(store: PostgresStore, run: Run, repository: string) {
+  let source: Awaited<ReturnType<typeof newestCommit>> | undefined;
+  let refusal: string | undefined;
+  try {
+    source = await newestCommit(repository, run.snapshot.agent.branch);
+  } catch (error) {
+    if (!(error instanceof UserError)) throw error;
+    refusal = error.message;
+  }
+  return store.transaction(async () => {
+    const current = await store.get("run", run.id);
+    if (current.state !== "queued" || current.sessionCreating) return;
+    if (current.investigation) return current;
+    if (source)
+      return store.update("run", run.id, {
+        investigation: { repository, ...source },
+      });
+    await complete(store, current, "failed", refusal);
+  });
+}
+
 async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   if (run.sessionCreating) {
     // Another dispatch may still be uploading this attempt's credentials.
@@ -191,7 +226,12 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     // Keep checking until the provider confirms whether one exists.
     return;
   }
-  // Repair and preview runs execute unreviewed code; they receive no secrets.
+  const repository = !run.repair && projectRepository(run.snapshot.project);
+  if (repository && !run.investigation) {
+    const pinned = await pinCommit(store, run, repository);
+    if (!pinned) return;
+    run = pinned;
+  }
   const untrusted = runsUntrustedCode(run);
   const login = untrusted
     ? undefined
@@ -330,8 +370,10 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   const hunt = reportsFindings(run) && !run.pullRequest;
   const input = [
     nativeTask(run),
-    knownBugsTask(known),
-    hunt ? coverageTask(await earlierCoverage(store, run)) : "",
+    knownBugsTask(known, !!run.investigation),
+    hunt
+      ? coverageTask(await earlierCoverage(store, run), !!run.investigation)
+      : "",
     run.pullRequest && !run.nativeCheck
       ? previewTask(run.pullRequest, await readPreviewContext(store, run.id))
       : "",
@@ -397,8 +439,13 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
           : run.pullRequest
             ? { reportSchema: previewReportSchema }
             : hunt
-              ? { reportSchema: huntReportSchema }
+              ? {
+                  reportSchema: run.investigation
+                    ? investigationReportSchema
+                    : huntReportSchema,
+                }
               : {}),
+        investigation: !!run.investigation && !run.repair,
         ...(run.repair
           ? {
               repairSchema: z.toJSONSchema(
@@ -484,6 +531,8 @@ async function finish(
       }
       if (!absenceConfirmed) return;
     }
+    // The provider lists no session, so nothing ran after the stop.
+    await recordSandboxEnd(store, run, run.stoppingAt);
     await api.cleanupAttempt();
     if (!(await deleteRunVault(store, run, api, absenceConfirmed))) return;
     if (run.sessionCreating && run.stopReason === BROWSER_STARTUP_EXPIRED)
@@ -571,6 +620,7 @@ async function finish(
       if (!(error instanceof APIError) || error.status !== 404) throw error;
     }
   }
+  await recordSandboxEnd(store, run);
   await api.cleanupAttempt();
   if (!(await deleteRunVault(store, run, api))) return;
   const outstanding = (await store.forRun("resource", run.id)).filter(
@@ -621,6 +671,11 @@ const REPORT_REQUEST = [
   "If one quick call to a Lux tool would confirm or rule out a bug you are checking right now, make that one call first. Do nothing else. If its result shows the failure, the bug is confirmed: report it.",
   "Then return your final report JSON, in the format you were given. Include every bug you have reproduced, with its saved evidence IDs.",
   "Use blockers only for access or setup problems that kept you from testing. Reaching the limit is not a blocker. Leave out unconfirmed bugs and checks that passed.",
+].join(" ");
+const INVESTIGATION_REPORT_REQUEST = [
+  "This run is almost at its limit. Stop reading code.",
+  "Return your final report JSON now, in the format you were given. Include every bug you are convinced of, with its quoted code.",
+  "Use blockers only for access problems that kept you from reading the code. Reaching the limit is not a blocker.",
 ].join(" ");
 
 function reportLimit(
@@ -687,7 +742,10 @@ async function requestReport(
         limitCents,
         reportHeldCents(limitCents, spent / 10000),
       );
-      await api.redirect(current.sessionId!, REPORT_REQUEST);
+      await api.redirect(
+        current.sessionId!,
+        current.investigation ? INVESTIGATION_REPORT_REQUEST : REPORT_REQUEST,
+      );
     } catch (error) {
       if (!providerRefused(error)) throw error;
       await store.update("run", run.id, {
@@ -716,8 +774,7 @@ async function reportAtBudget(run: Run, api: AgentsAPI) {
     ? await api.finalAnswer(run.sessionId!, turn.id)
     : await api.lastMessage(run.sessionId!);
   try {
-    if (reportsFindings(run))
-      parseAutonomousReport(answer, run.agentReportVersion, !!run.pullRequest);
+    if (reportsFindings(run)) parseRunReport(run, answer);
     else nativeCheckReportSchema.parse(JSON.parse(agentReportJSON(answer)));
     return answer;
   } catch {
@@ -747,6 +804,12 @@ const KEEP_TESTING = [
   "Work through the areas that you listed as not tested, the most used ones first. For each one, look for a specific input or order of steps that is likely to give a wrong result, and try it. Do not repeat checks that passed.",
   "Then return the final report JSON again, in the same format. It replaces your earlier report, so keep any findings from it and describe the coverage of the whole run.",
   "Report only bugs that you reproduced. Finding none is still a valid result. If nothing else within your task can be tested, return the report now.",
+].join(" ");
+const KEEP_INVESTIGATING = [
+  "You found no new bug, and this run still has money and time left. Keep investigating.",
+  "Work through the areas that you listed as not tested, the most important ones first. For each one, look for an input, state or order of events that the code handles wrongly. Do not read the same code again.",
+  "Then return the final report JSON again, in the same format. It replaces your earlier report, so keep any findings from it and describe the coverage of the whole run.",
+  "Report only bugs that you are convinced of. Finding none is still a valid result. If nothing else within your task can be investigated, return the report now.",
 ].join(" ");
 
 // True while the message to continue has not started its turn yet.
@@ -780,11 +843,7 @@ function stoppedEarly(
   if (money < runCostLimit(run) * 0.1 || time < 3 * 60000) return false;
   let report;
   try {
-    report = parseAutonomousReport(
-      answer,
-      run.agentReportVersion,
-      !!run.pullRequest,
-    );
+    report = parseRunReport(run, answer);
   } catch {
     return false; // The caller explains what is wrong with the report.
   }
@@ -827,7 +886,10 @@ async function keepTesting(
     if (request?.turnId !== turnId || request.state !== "requested")
       return request?.state !== "refused";
     try {
-      await api.message(current.sessionId!, KEEP_TESTING);
+      await api.message(
+        current.sessionId!,
+        current.investigation ? KEEP_INVESTIGATING : KEEP_TESTING,
+      );
     } catch (error) {
       if (!providerRefused(error)) throw error;
       await store.update("run", run.id, {
@@ -1169,7 +1231,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
       ? (turn.finalAnswer ?? (await api.finalAnswer(run.sessionId, turn.id)))
       : "");
   const secrets = await modelTraceSecrets(store, run, api.apiKey);
-  const safeAnswer = redact(answer, secrets);
+  const safeAnswer = redactReport(answer, secrets);
   if (
     reportsFindings(run) &&
     !overLimit &&
@@ -1196,11 +1258,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
           reportError = "The agent could not complete the saved check.";
       } else {
         await saveAutonomousFindings(store, run, safeAnswer, secrets);
-        const report = parseAutonomousReport(
-          safeAnswer,
-          run.agentReportVersion,
-          !!run.pullRequest,
-        );
+        const report = parseRunReport(run, safeAnswer);
         blockers = testingBlockers(report);
         if ("coverage" in report)
           await store.update("run", run.id, { coverage: report.coverage });
@@ -1268,7 +1326,9 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         ? "Check inconclusive"
         : "Invalid agent report"
       : blockers.length
-        ? "Testing blocked"
+        ? run.investigation
+          ? "Investigation blocked"
+          : "Testing blocked"
         : answer
           ? run.reportRequest?.state === "sent"
             ? `Reported at the ${run.reportRequest.limit} limit`
@@ -1278,7 +1338,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   await store.event(
     run.id,
     blockers.length
-      ? "Testing was blocked. Cleaning up the hosted sandbox."
+      ? `${run.investigation ? "The investigation" : "Testing"} was blocked. Cleaning up the hosted sandbox.`
       : answer
         ? "Agent finished its task."
         : "Agent ended without a final answer.",

@@ -401,7 +401,46 @@ try {
       await page.getByRole("button", { name: "Filter", exact: true }).click();
       await page.getByRole("menuitem", { name: /^Project/ }).click();
     };
-    await projects();
+    await page.route(
+      "**/api/findings/team",
+      (route) =>
+        route.fulfill({
+          status: 403,
+          json: {
+            error: "Your workspace role does not permit this operation.",
+          },
+        }),
+      { times: 1 },
+    );
+    await page
+      .getByRole("button", { name: "Filter", exact: true })
+      .press("Enter");
+    await page.getByText("Ask your Lux administrator for access.").waitFor();
+    assert.equal(
+      await page.getByRole("menuitem", { name: "Try again" }).count(),
+      0,
+    );
+    await page.keyboard.press("Escape");
+    await page.getByRole("menu").first().waitFor({ state: "detached" });
+    await page.route(
+      "**/api/findings/team",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Temporarily unavailable." },
+        }),
+      { times: 1 },
+    );
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
+    const failure = page.getByText("Some filters could not be loaded.");
+    await failure.waitFor();
+    await page
+      .getByRole("menuitem", { name: "Try again", exact: true })
+      .press("Enter");
+    await failure.waitFor({ state: "detached" });
+    assert(await page.getByRole("menu").first().isVisible());
+    await page.locator(".finding-filter-menu:focus-within").waitFor();
+    await page.getByRole("menuitem", { name: /^Project/ }).click();
     const oldName = page.getByRole("menuitemradio", {
       name: personal.project.name,
     });
@@ -570,7 +609,15 @@ try {
       await settled(page, "slow");
       assert.equal(await page.locator("[data-search-row]").count(), 5);
       assert.equal(
-        await page.locator("[data-finding-id] .finding-list-state").count(),
+        await page
+          .locator(
+            "[data-finding-id] .finding-list-state .finding-workflow-mark",
+          )
+          .count(),
+        5,
+      );
+      assert.equal(
+        await page.locator("[data-finding-id] .severity-grid").count(),
         5,
       );
       assert.equal(

@@ -1,4 +1,5 @@
 import type { MessageLinks } from "./message-links.ts";
+import { targetName } from "./repository-address.ts";
 import { safeText } from "./discord-text.ts";
 import { nativeExecution } from "./native-execution.ts";
 import { runFinished } from "./run-transitions.ts";
@@ -93,7 +94,7 @@ export function renderDiscordFindingSummary(
     flags: 1 << 15,
     components: [
       text(
-        `${mention ? `<@${mention}>\n` : ""}${options.preview ? "Design preview\n\n" : ""}${new URL(targetOrigin).hostname}\n\n**${plain(finding.title.replace(/\s+/g, " "), 180)}**${finding.impact ? "\n\n" + plain(finding.impact, 180) : ""}`,
+        `${mention ? `<@${mention}>\n` : ""}${options.preview ? "Design preview\n\n" : ""}${targetName(targetOrigin)}\n\n**${plain(finding.title.replace(/\s+/g, " "), 180)}**${finding.impact ? "\n\n" + plain(finding.impact, 180) : ""}`,
       ),
       row([link("View evidence", evidenceUrl)]),
     ],

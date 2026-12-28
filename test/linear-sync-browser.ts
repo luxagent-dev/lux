@@ -424,6 +424,31 @@ try {
       await dialog.getByText("Jira shows it as In Progress.").waitFor();
       await dialog.getByText(/Status sync is not available in Jira/).waitFor();
       await audit("jira");
+      await page.keyboard.press("Escape");
+      await page.goto(app.origin + `/#finding/${first.id}`);
+      await pickInFindingMenu(page, "Jira issue");
+      const createIssue = page.getByRole("button", {
+        name: "Create Jira issue",
+        exact: true,
+      });
+      await createIssue.waitFor();
+      await page.route(
+        "**/api/findings/*/jira",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Temporarily unavailable." },
+          }),
+        { times: 1 },
+      );
+      await createIssue.focus();
+      await page.keyboard.press("Enter");
+      await page.getByRole("dialog").getByRole("alert").waitFor();
+      assert(
+        await createIssue.evaluate(
+          (button) => button === document.activeElement,
+        ),
+      );
       assert.deepEqual(errors, []);
       checks.push(
         `${width}px ${theme}: Linear issue state beside the issue link; Jira dialog with status and the Jira limit.`,

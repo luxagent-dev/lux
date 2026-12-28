@@ -1,5 +1,6 @@
 ---
 title: Lux and Playwright
+summary: Turn a bug Lux found into a test that catches it if it comes back.
 description: See how Lux found a broken filter and how a Playwright test can catch the same bug if it returns.
 ---
 
@@ -11,7 +12,7 @@ On Model release dates, Lux chose DeepSeek in the provider filter. The catalog h
 
 ![The search returned 200 OK and zero rows.](/bugs/deepseek/before-3.webp)
 
-The filter asked for `deepseek-ai`. The catalog used `deepseek`. [Watch the search before and after the fix](/bugs#model-release-dates).
+The filter asked for `deepseek-ai`. The catalog used `deepseek`. [Watch the search before and after the fix](/results#model-release-dates).
 
 ## How to check the fix
 

@@ -9,7 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import * as z from "zod";
 import { fullUrl } from "./http-url.ts";
 import { appOrigin } from "./agent-oauth.ts";
-import { ensure, UserError } from "./domain.ts";
+import { ensure, UserError, type Finding } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
 import { findingReportFields } from "./finding-report.ts";
@@ -563,25 +563,20 @@ export async function createLinearIssue(
       409,
     );
   }
-  const safe = findingReportFields(finding);
-  const description = [
-    `[Lux finding](${marker})`,
-    `Verification: ${safe.verification || "Reproduced during testing"}`,
-    ...(finding.impact ? [`Impact: ${safe.impact}`] : []),
-    `Surface: ${safe.surface}`,
-    `Expected: ${safe.expected}`,
-    `Actual: ${safe.actual}`,
-    `Steps: ${safe.steps}`,
-    ...(safe.suggestedFix ? [`Suggested fix: ${safe.suggestedFix}`] : []),
-    ...(safe.note ? [`Team note: ${safe.note}`] : []),
-  ].join("\n\n");
+  const description = linearIssueText(finding, marker);
   try {
     const created = await graphQL<{
       issueCreate: { success: boolean; issue: unknown };
     }>(
       token,
       `mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier title url state { name type } } } }`,
-      { input: { teamId, title: safe.title, description } },
+      {
+        input: {
+          teamId,
+          title: findingReportFields(finding).title,
+          description,
+        },
+      },
     );
     if (!created.issueCreate.success && !created.issueCreate.issue) {
       await store.query(
@@ -620,4 +615,23 @@ export async function createLinearIssue(
       { cause },
     );
   }
+}
+
+export function linearIssueText(finding: Finding, marker: string) {
+  const safe = findingReportFields(finding);
+  return [
+    `[Lux finding](${marker})`,
+    `Verification: ${safe.verification || "Reproduced during testing"}`,
+    ...(finding.impact ? [`Impact: ${safe.impact}`] : []),
+    `Surface: ${safe.surface}`,
+    `Expected: ${safe.expected}`,
+    `Actual: ${safe.actual}`,
+    `Steps: ${safe.steps}`,
+    ...(safe.rootCause ? [`Root cause: ${safe.rootCause}`] : []),
+    ...(safe.sourceCode
+      ? [`Code:\n\n${safe.sourceCode.map(({ url }) => url).join("\n\n")}`]
+      : []),
+    ...(safe.suggestedFix ? [`Suggested fix: ${safe.suggestedFix}`] : []),
+    ...(safe.note ? [`Team note: ${safe.note}`] : []),
+  ].join("\n\n");
 }

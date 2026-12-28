@@ -151,9 +151,27 @@ try {
       // The owner creates a company workspace from the switcher.
       const owned = await open(owner, width, colorScheme);
       const page = owned.page;
+      await page.route(
+        "**/api/workspaces",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Workspaces unavailable." },
+          }),
+        { times: 1 },
+      );
       await page.goto(`${app.origin}/#runs`);
       await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
       await switcher(page).waitFor();
+      await switcher(page).click();
+      await page.getByText("Workspaces unavailable.").waitFor();
+      await page.getByRole("menuitem", { name: "Try again" }).press("Enter");
+      await page
+        .getByRole("menuitem", { name: "Switch workspace", exact: true })
+        .waitFor();
+      await page.locator('[role="menu"]:focus-within').waitFor();
+      await page.keyboard.press("Escape");
+      await page.getByRole("menu").first().waitFor({ state: "detached" });
       await audit(page, `${state}-personal`);
       await openWorkspaces(page);
       await page
@@ -217,20 +235,93 @@ try {
 
       // Pending invitations show the role and who sent them.
       for (const section of ["general", "members"]) {
+        let reads = 0;
         await page.route(
           "**/api/workspace",
           (route) =>
             route.fulfill({
               status: 503,
-              json: { error: "Temporarily unavailable." },
+              json: {
+                error:
+                  ++reads === 1
+                    ? "Temporarily unavailable."
+                    : "Name unavailable.",
+              },
             }),
-          { times: 1 },
+          { times: section === "general" ? 2 : 1 },
         );
+        let finish: (() => void) | undefined;
+        const held = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        let attempts = 0;
+        if (section === "general") {
+          await page.route("**/api/tests", async (route) => {
+            attempts++;
+            if (attempts === 2) await held;
+            if (attempts <= 2)
+              await route.fulfill({
+                status: 503,
+                json: {
+                  error:
+                    attempts === 1
+                      ? "Tests unavailable."
+                      : "Still unavailable.",
+                },
+              });
+            else await route.fallback();
+          });
+        }
         await page.goto(`${app.origin}/#workspace/${section}`);
         await page.getByText("Temporarily unavailable.").waitFor();
-        await page.getByRole("button", { name: "Try again" }).click();
-        if (section === "general")
+        if (section === "general") {
+          const dialog = page.locator("#workspace-dialog");
+          await dialog.getByText("Tests unavailable.").waitFor();
+          assert.equal(
+            await dialog.getByText("No customer test records.").count(),
+            0,
+          );
+          assert.equal(
+            await dialog.getByText("Loading usage limits…").count(),
+            0,
+          );
+          const retry = dialog.getByRole("button", { name: "Try again" });
+          await retry.focus();
+          const sent = page.waitForRequest("**/api/tests");
+          await page.keyboard.press("Enter");
+          await sent;
+          assert.equal(await retry.getAttribute("aria-busy"), "true");
+          await page.keyboard.press("Enter");
+          assert(
+            await retry.evaluate((button) => button === document.activeElement),
+          );
+          finish!();
+          await dialog.getByText("Still unavailable.").waitFor();
+          assert(
+            await retry.evaluate((button) => button === document.activeElement),
+          );
+          await page.keyboard.press("Enter");
+          await dialog.getByText("No customer test records.").waitFor();
+          await page.keyboard.press("Tab");
+          await dialog
+            .locator("input:enabled:focus, button:enabled:focus")
+            .waitFor();
+          assert.equal(attempts, 3);
+          await page.unroute("**/api/tests");
+        }
+        const retryName = page.getByRole("button", { name: "Try again" });
+        await retryName.focus();
+        await page.keyboard.press("Enter");
+        if (section === "general") {
+          await page.getByText("Name unavailable.").waitFor();
+          assert(
+            await retryName.evaluate(
+              (button) => button === document.activeElement,
+            ),
+          );
+          await page.keyboard.press("Enter");
           await page.locator(".workspace-rename input:enabled").waitFor();
+        }
       }
       await page
         .getByRole("heading", { name: "Members", exact: true })

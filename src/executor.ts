@@ -83,6 +83,19 @@ function sharesCookies(url: string, origins: string[]) {
   return origins.some((origin) => site(origin) === site(url));
 }
 
+// Whether a page's own script reads this, rather than Chromium opening or
+// downloading a page. Plain http sites get no Sec-Fetch headers, but only a
+// page load asks for a secure version and only a download names no format.
+function scriptRead(method: string, headers: Record<string, string>) {
+  return (
+    ["GET", "HEAD"].includes(method) &&
+    !headers.upgrade &&
+    headers["sec-fetch-mode"] !== "navigate" &&
+    !headers["upgrade-insecure-requests"] &&
+    Boolean(headers.accept)
+  );
+}
+
 export function stripDependencyCredentials(headers: Record<string, string>) {
   delete headers.authorization;
   delete headers.cookie;
@@ -151,6 +164,7 @@ interface Identity {
   blocked: string[];
   stopped: Set<string>;
   proxy?: BrowserProxy;
+  forwarding: Set<Request>;
   assets: Map<string, { response: HttpResult; expires: number }>;
   assetBytes: number;
   connections: Connections;
@@ -390,6 +404,7 @@ export class Executor {
         jar: new CookieJar(),
         secrets: new Map(),
         blocked: [],
+        forwarding: new Set(),
         stopped: new Set(),
         pending: new Set(),
         saving: new Set(),
@@ -457,7 +472,12 @@ export class Executor {
     this.targetPolicy?.checkRun(run);
     const current = countAction
       ? await this.reserve(run, cleanup)
-      : await this.currentRun(run.id);
+      : await this.currentRun(
+          run.id,
+          ["GET", "HEAD", "OPTIONS"].includes(method)
+            ? undefined
+            : () => this.store.get("run", run.id),
+        );
     ensure(
       cleanup
         ? current.state === "cleaning"
@@ -766,6 +786,185 @@ export class Executor {
     );
     return evidence;
   }
+  private async blocked(run: Run, identity: Identity, message: string) {
+    const separator = message.indexOf(": Outside scope: ");
+    if (separator > 0) {
+      const target = message.slice(0, separator);
+      if (message === `${target}: Outside scope: ${target}`)
+        message = `Outside scope: ${target}`;
+    }
+    identity.blocked.push(message);
+    await this.store.event(run.id, `Browser request blocked: ${message}`);
+  }
+  private async requestFailed(run: Run, message: string) {
+    await this.store.event(run.id, `Browser request failed: ${message}`);
+  }
+  browserProxy(run: Run, identity: Identity) {
+    const network = this.network.get(run.id) ?? { requests: 0, bytes: 0 };
+    this.network.set(run.id, network);
+    return startBrowserProxy(
+      async (hostname, port, request) => {
+        const own = targetOrigins(run.snapshot).some((target) => {
+          if (this.targetPolicy && !this.targetPolicy.allows(target))
+            return false;
+          const u = new URL(target);
+          return (
+            u.hostname.replace(/^\[|\]$/g, "") === hostname &&
+            (Number(u.port) || (u.protocol === "https:" ? 443 : 80)) === port
+          );
+        });
+        try {
+          ensure(
+            own || !run.snapshot.agent.strictBrowserScope,
+            `Outside scope: ${hostname}:${port}`,
+          );
+          const address = await checkedAddress(
+            hostname,
+            own && run.snapshot.project.allowLocal,
+          );
+          if (!request) return address;
+          const { method, url, headers } = request;
+          const requested =
+            method === "OPTIONS" && headers.origin
+              ? headers["access-control-request-method"]
+              : undefined;
+          const policyMethod = requested || method;
+          if (requested)
+            ensure(
+              targetOrigins(run.snapshot).includes(headers.origin!) &&
+                (!this.targetPolicy ||
+                  this.targetPolicy.allows(headers.origin!)),
+              `Outside scope: ${method} ${url.origin}${url.pathname}`,
+            );
+          // Match only for accounting. Every request gets its own policy decision.
+          const routed = [...identity.forwarding].find(
+            (item) => item.method() === method && item.url() === url.href,
+          );
+          if (routed) identity.forwarding.delete(routed);
+          else
+            ensure(
+              ++network.requests <= 100000,
+              "Browser request limit reached.",
+            );
+          const body = await request.body(network, run.deadline);
+          ensure(
+            network.bytes <= 1_000_000_000,
+            "Browser transfer limit reached.",
+          );
+          // A page may read from its own site's other addresses. The proxy sends
+          // those reads without cookies.
+          const read =
+            !run.snapshot.agent.strictBrowserScope &&
+            scriptRead(method, headers);
+          await this.guard(
+            run,
+            url.href,
+            policyMethod,
+            false,
+            !own || read,
+            false,
+            requested ? "" : body.toString(),
+          );
+          const dependency = !inScope(url.href, policyMethod, run.snapshot);
+          if (dependency) {
+            ensure(
+              read || !sharesCookies(url.href, targetOrigins(run.snapshot)),
+              `Outside scope: ${method} ${url.origin}${url.pathname}`,
+            );
+            const outgoing = url.href + body.toString();
+            ensure(
+              ![...this.loginSecrets(), ...identity.secrets.values()].some(
+                (value) => outgoing.includes(value),
+              ),
+              "Private credentials cannot be sent to a page dependency.",
+            );
+          }
+          if (requested || dependency) stripDependencyCredentials(headers);
+          const write = !["GET", "HEAD", "OPTIONS"].includes(method);
+          if (!routed) {
+            await this.evidence(
+              run,
+              "browser_network",
+              { url: url.href, method, ...(write ? { attempted: true } : {}) },
+              { url: url.href },
+              identity,
+            );
+          }
+          return {
+            ...address,
+            preflight: Boolean(requested),
+            dependency: dependency || Boolean(requested),
+            beforeSend: write
+              ? async () => {
+                  try {
+                    const current = await this.store.get("run", run.id);
+                    ensure(
+                      ["running", "verifying"].includes(current.state),
+                      "Run is not accepting test actions.",
+                    );
+                    ensure(
+                      Date.now() < current.deadline,
+                      "Time limit reached.",
+                    );
+                  } catch (error) {
+                    await this.blocked(
+                      run,
+                      identity,
+                      redact(
+                        `${method} ${url.origin}${url.pathname}: ${error instanceof Error ? error.message : "Connection refused"}`,
+                        [...identity.secrets.values(), ...this.loginSecrets()],
+                      ),
+                    );
+                    throw error;
+                  }
+                }
+              : undefined,
+            transfer: (bytes: number) => {
+              network.bytes += bytes;
+              if (network.bytes <= 1_000_000_000) return true;
+              const pending = this.blocked(
+                run,
+                identity,
+                "Browser transfer limit reached.",
+              );
+              identity.pending.add(pending);
+              void pending.then(
+                () => identity.pending.delete(pending),
+                () => identity.pending.delete(pending),
+              );
+              return false;
+            },
+          };
+        } catch (error) {
+          const target = request
+            ? `${request.method} ${request.url.origin}${request.url.pathname}`
+            : `${hostname}:${port}`;
+          await this.blocked(
+            run,
+            identity,
+            redact(
+              `${target}: ${error instanceof Error ? error.message : "Connection refused"}`,
+              [...identity.secrets.values(), ...this.loginSecrets()],
+            ),
+          );
+          throw error;
+        }
+      },
+      this.browser,
+      (message, kind) => {
+        const detail = redact(message, [
+          ...identity.secrets.values(),
+          ...this.loginSecrets(),
+        ]);
+        const pending =
+          kind === "blocked"
+            ? this.blocked(run, identity, detail)
+            : this.requestFailed(run, detail);
+        identity.pending.add(pending);
+        return pending.finally(() => identity.pending.delete(pending));
+      },
+    );
+  }
   async page(
     run: Run,
     name: string,
@@ -790,39 +989,8 @@ export class Executor {
         );
       }
       executionSignal()?.throwIfAborted();
-      // Chromium sends background loads, their redirects and WebSockets itself.
-      // They all pass this proxy, which allows only the project's own hosts or,
-      // unless the agent limits the browser to them, other public hosts.
-      const blocked = async (message: string) => {
-        identity.blocked.push(message);
-        await this.store.event(run.id, `Browser request blocked: ${message}`);
-      };
-      identity.proxy ??= await startBrowserProxy(async (hostname, port) => {
-        const own = targetOrigins(run.snapshot).some((target) => {
-          if (this.targetPolicy && !this.targetPolicy.allows(target))
-            return false;
-          const u = new URL(target);
-          return (
-            u.hostname.replace(/^\[|\]$/g, "") === hostname &&
-            (Number(u.port) || (u.protocol === "https:" ? 443 : 80)) === port
-          );
-        });
-        try {
-          ensure(
-            own || !run.snapshot.agent.strictBrowserScope,
-            `Outside scope: ${hostname}:${port}`,
-          );
-          return await checkedAddress(
-            hostname,
-            own && run.snapshot.project.allowLocal,
-          );
-        } catch (error) {
-          await blocked(
-            `${hostname}:${port}: ${error instanceof Error ? error.message : "Connection refused"}`,
-          );
-          throw error;
-        }
-      });
+      const blocked = (message: string) => this.blocked(run, identity, message);
+      identity.proxy ??= await this.browserProxy(run, identity);
       const viewport = identity.restore?.viewport ?? DEFAULT_VIEWPORT;
       const context = await this.browser.newContext({
         serviceWorkers: "block",
@@ -872,10 +1040,6 @@ export class Executor {
         const target = new URL(socket.url());
         target.protocol = target.protocol === "wss:" ? "https:" : "http:";
         try {
-          ensure(
-            ++network.requests <= 100000,
-            "Browser request limit reached.",
-          );
           await this.guard(run, target.href, "GET", false, true, false, "");
           socket.connectToServer();
         } catch (error) {
@@ -906,7 +1070,6 @@ export class Executor {
           const response = await request.response();
           if (!response) return;
           const bytes = await response.body().catch(() => Buffer.alloc(0));
-          network.bytes += bytes.length;
           const url = request.url();
           const body = bytes.toString("utf8");
           const headers = await response.allHeaders();
@@ -945,10 +1108,12 @@ export class Executor {
         identity.started.set(key, times);
         if (times >= POLL_REPEATS) identity.polled.add(key);
       });
-      context.on("requestfailed", (request) =>
-        identity.loading.delete(request),
-      );
+      context.on("requestfailed", (request) => {
+        identity.forwarding.delete(request);
+        identity.loading.delete(request);
+      });
       context.on("requestfinished", (request) => {
+        identity.forwarding.delete(request);
         identity.loading.delete(request);
         const pending = record(request);
         identity.pending.add(pending);
@@ -1016,6 +1181,7 @@ export class Executor {
               false,
             );
             native.set(request, parent);
+            identity.forwarding.add(request);
             if (scoped) return await route.continue();
             ensure(
               ![...this.loginSecrets(), ...identity.secrets.values()].some(

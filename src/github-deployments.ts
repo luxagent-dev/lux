@@ -1,3 +1,4 @@
+import { githubLimit } from "./github-limit.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import {
   createHmac,
@@ -103,7 +104,13 @@ export const gh = {
   }),
   installationRepositories: z.object({
     total_count: z.number(),
-    repositories: z.array(z.object({ id: z.number(), full_name: z.string() })),
+    repositories: z.array(
+      z.object({
+        id: z.number(),
+        full_name: z.string(),
+        private: z.boolean().optional(),
+      }),
+    ),
   }),
   repositoryId: z.object({ id: z.number(), full_name: z.string() }),
   repository: z.object({
@@ -199,14 +206,20 @@ export async function github<T>(
       "GitHub blocked the merge. Check repository access, required reviews, branch rules, or the merge queue on GitHub.",
       409,
     );
+  const limit = [403, 429].includes(response.status)
+    ? githubLimit(response, await response.text())
+    : undefined;
+  ensure(!limit, limit ?? "", 429);
   ensure(
     response.ok,
     response.status === 404
       ? "GitHub installation or repository is unavailable."
       : response.status === 401
         ? "Reconnect GitHub in Settings."
-        : "GitHub could not verify this connection.",
-    response.status === 404 || response.status === 401 ? 409 : 502,
+        : response.status === 403
+          ? "GitHub refused access. Check what Lux may use in your GitHub settings."
+          : "GitHub could not verify this connection.",
+    [401, 403, 404].includes(response.status) ? 409 : 502,
   );
   const parsed = schema.safeParse(await response.json());
   ensure(parsed.success, "GitHub returned an unexpected response.", 502);
@@ -532,9 +545,12 @@ export async function installationRepositoryPage(
     token,
   );
   return {
-    repositories: result.repositories.map(({ id, full_name }) => ({
-      id,
-      full_name,
+    repositories: result.repositories.map((repository) => ({
+      id: repository.id,
+      full_name: repository.full_name,
+      ...(repository.private === undefined
+        ? {}
+        : { private: repository.private }),
     })),
     hasMore: page * 100 < result.total_count,
   };
@@ -861,10 +877,21 @@ export async function receiveGithubWebhook(
 export function githubReturnDestination(
   agentId: string | undefined,
   returnTo: string | undefined,
-) {
+  outcome: "connected" | "cancelled" | "failed" = "connected",
+): URL {
+  if (outcome !== "connected") {
+    const page = githubReturnDestination(agentId, returnTo);
+    page.searchParams.set("github", outcome);
+    return page;
+  }
   const destination = new URL(appOrigin());
   if (!agentId && (returnTo === "reviews" || returnTo === "checks")) {
     destination.hash = returnTo;
+    return destination;
+  }
+  if (!agentId && returnTo === "repositories") {
+    destination.searchParams.set("github", "repositories");
+    destination.hash = "findings";
     return destination;
   }
   destination.searchParams.set("github", "connected");

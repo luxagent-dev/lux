@@ -83,6 +83,7 @@ export async function openPage(
         address = "findings";
       } else if (record) address = route + "/" + record.id;
       const external = new URLSearchParams(params);
+      params.delete("findingInvite");
       const mode = page.query.get("mode");
       if (mode === "light" || mode === "dark") external.set("mode", mode);
       if (route === "logs" && params.has("finding")) {

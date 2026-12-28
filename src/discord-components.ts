@@ -1,4 +1,5 @@
 import type { MessageLinks } from "./message-links.ts";
+import { modelInput } from "./model-input.ts";
 import { discordReceiptId } from "./discord-receipts.ts";
 import { discordFindingCopy } from "./discord-finding-presentation.ts";
 import { discordRunOutcome, discordRunFailure } from "./discord-run-outcome.ts";
@@ -169,7 +170,7 @@ function homeControls(card: ContainerBuilder, origin: string) {
   card.addActionRowComponents(
     row(
       button("Run an agent", "agents-latest", ButtonStyle.Primary),
-      button("Create agent", "create", ButtonStyle.Primary),
+      button("New investigation", "create", ButtonStyle.Primary),
       button("Review fixes", "feed"),
       button("Runs", "runs:0"),
     ),
@@ -1017,7 +1018,7 @@ export function renderDiscord(
             `${report.findings.filter((f) => ["candidate", "unresolved"].includes(f.status)).length} findings still need verification.`,
             `**Cleanup:** ${resources.filter((r) => r.state !== "complete").length} resources outstanding · Worker ${worker?.state || "unknown"}`,
             ...(["stopped", "failed", "blocked"].includes(run.state)
-              ? ["This run did not complete all planned tests."]
+              ? ["This run did not finish everything it planned."]
               : []),
             ...(stopReason ? [`Stop reason: ${clean(stopReason, 180)}`] : []),
             ...(error ? [`Error: ${clean(error, 180)}`] : []),
@@ -1146,7 +1147,7 @@ export function renderDiscord(
           ? []
           : [
               button("Agents", "agents-latest"),
-              button("Create agent", "create"),
+              button("New investigation", "create"),
             ]),
       ),
     );
@@ -1231,7 +1232,7 @@ export function componentCommand(
       target === "none"
         ? ({ state: "needs-model", provider } as const)
         : selectModelProvider(
-            { state: "selected", model: z.enum(MODEL_IDS).parse(target) },
+            { state: "selected", model: modelInput.parse(target) },
             provider,
           );
     return `default-model-draft ${JSON.stringify(selection)}`;
@@ -1242,7 +1243,7 @@ export function componentCommand(
   ) {
     ensure(!rest.length && values.length === 1, "Choose one model.");
     const provider = z.enum(providerIds).parse(target);
-    const model = z.enum(MODEL_IDS).parse(values[0]);
+    const model = modelInput.parse(values[0]);
     ensure(
       modelProvider(model) === provider,
       "Choose a model from this provider's list.",
@@ -1253,7 +1254,7 @@ export function componentCommand(
   }
   if (prefix === "lux" && action === "model-save") {
     ensure(!rest.length && !values.length, "Invalid model confirmation.");
-    return `default-model ${z.enum(MODEL_IDS).parse(target)}`;
+    return `default-model ${modelInput.parse(target)}`;
   }
   if (prefix === "lux" && action === "default-key") {
     ensure(!rest.length && values.length === 1, "Choose one billing key.");

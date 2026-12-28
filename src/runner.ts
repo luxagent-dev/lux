@@ -14,6 +14,7 @@ import { runLimits } from "./run-limits.ts";
 import {
   nextEligibleScheduleTime,
   scheduleDue,
+  scheduleStartFailed,
   scheduleEnabled,
   scheduleStopReason,
 } from "./schedule.ts";
@@ -39,7 +40,6 @@ import {
   checkAssertion,
   evaluateAssertion,
   canPropose,
-  MODEL,
   UserError,
   agentSchema,
 } from "./domain.ts";
@@ -53,7 +53,7 @@ import type {
 import { matchingFixEvidence } from "./fix-check.ts";
 import type { FixPreparation } from "./fix-check.ts";
 import { softwareSurface } from "./software-plan.ts";
-import { modelPrice } from "./models.ts";
+import { currentModel, modelPrice, runModel } from "./models.ts";
 import { selectedPaymentMethod, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
 import { activeLuxTest } from "./self-test.ts";
 import { BrowserObservationPresenter } from "./browser-observation.ts";
@@ -195,7 +195,8 @@ export class Runner {
         throw new ScopeConflictError(conflict.id, conflict.snapshot.agent.name);
       const repair = fix && "repair" in fix ? fix.repair : undefined;
       const replay = fix && "check" in fix ? fix : undefined;
-      const model = agent.model || MODEL;
+      if (agent.model) agent.model = currentModel(agent.model);
+      const model = runModel(agent.model);
       const run = await this.store.insert("run", {
         agentId,
         ...(agent.execution === "local_worker"
@@ -284,6 +285,7 @@ export class Runner {
         ...(scheduled
           ? {
               lastScheduledRunAt: now,
+              lastScheduleSkipReason: undefined,
               scheduleWaitingSince: undefined,
               scheduledRunsTotal,
               scheduledReservedMinutes,
@@ -604,10 +606,12 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         }
         try {
           await this.startRun(agent.id, true);
-        } catch {
+        } catch (error) {
           await advance(
             Date.now(),
-            "Admission failed; the scheduled time was skipped.",
+            error instanceof UserError
+              ? this.executor.redact(error.message)
+              : scheduleStartFailed,
           );
         }
       }
@@ -683,7 +687,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           input,
           runId,
           attempt,
-          run.model,
+          currentModel(run.model),
         )
         .catch(async (error: unknown) => {
           if (
@@ -705,7 +709,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           throw error;
         });
       if (!session) return;
-      if (session.agent.model !== run.model) {
+      if (currentModel(session.agent.model) !== currentModel(run.model)) {
         await this.api.cancel(session.id);
         throw new Error("The provider returned a different model.");
       }
@@ -731,7 +735,10 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       return;
     }
     const session = await this.api.retrieve(run.sessionId);
-    ensure(session.agent.model === run.model, "Unexpected model in session.");
+    ensure(
+      currentModel(session.agent.model) === currentModel(run.model),
+      "Unexpected model in session.",
+    );
     for (const action of session.required_actions) {
       if (session.status === "failed") break;
       run = await this.store.get("run", runId);

@@ -79,7 +79,7 @@ test("home shows status and every main and account action in Discord limits", as
     buttons.map((button) => [button.label, button.custom_id || button.url]),
     [
       ["Run an agent", "lux:agents-latest"],
-      ["Create agent", "lux:create"],
+      ["New investigation", "lux:create"],
       ["Review fixes", "lux:feed"],
       ["Runs", "lux:runs:0"],
       ["Default model", "lux:account-model"],

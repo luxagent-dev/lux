@@ -124,6 +124,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /deployments/github/repositories": {
     roles: ["admin", "operator", "viewer"],
   },
+  "GET /repositories/branches": { roles: ["admin", "operator"] },
   "PUT /deployments/github/rules/{id}": { roles: ["admin", "operator"] },
   "POST /deployments/github/rules": { roles: ["admin", "operator"] },
   "DELETE /deployments/github/installations/{installationId}": {
@@ -372,7 +373,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "POST /findings/team": { roles: ["admin", "operator", "viewer"] },
   "POST /findings/workflow": { roles: ["admin", "operator", "viewer"] },
   "POST /findings/team/invites": { roles: ["admin", "operator"] },
-  "POST /findings/team/invites/accept": { roles: ["admin", "operator"] },
+  "POST /findings/team/invites/accept": "person",
   "DELETE /findings/team/invites/{id}": { roles: ["admin", "operator"] },
   "DELETE /findings/team/members/{userId}": { roles: ["admin", "operator"] },
   "POST /findings/team/leave": { roles: ["admin", "operator"] },

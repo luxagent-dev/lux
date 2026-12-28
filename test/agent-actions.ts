@@ -5,27 +5,37 @@ import type { Locator, Page } from "playwright";
 export const createAgentButton = (page: Page) =>
   page.locator("#new-agent").filter({ visible: true });
 
-// Follow the same create path in both empty and populated workspaces.
+// The full form for an agent that tests a running app. The workspace needs an
+// app. Before its first agent, only the button at the top starts a new one.
 export async function openManualAgentEditor(page: Page, touch = false) {
+  const press = (target: Locator) => (touch ? target.tap() : target.click());
   const create = createAgentButton(page);
-  const manual = page.getByRole("button", {
-    name: "Set up manually",
+  const menu = page
+    .getByRole("button", { name: "Run an agent", exact: true })
+    .filter({ visible: true });
+  const testApp = page.getByRole("button", {
+    name: "Test an app",
     exact: true,
   });
-  const editor = page.locator("#editor");
-  const opened = editor.or(manual);
-  const press = (target: Locator) => (touch ? target.tap() : target.click());
+  await menu.waitFor();
   for (let attempt = 0; attempt < 5; attempt++) {
-    await press(create);
+    if (await create.count()) await press(create);
+    else {
+      await press(menu);
+      await press(page.getByRole("menuitem", { name: "New investigation" }));
+    }
     try {
-      await opened.waitFor({ state: "visible", timeout: 5_000 });
+      await testApp.waitFor({ timeout: 5_000 });
       break;
-    } catch {
-      if (attempt === 4) await opened.waitFor({ state: "visible" });
+    } catch (error) {
+      if (attempt === 4) throw error;
     }
   }
-  if (await manual.isVisible()) await press(manual);
-  await editor.waitFor();
+  await press(testApp);
+  await press(
+    page.getByRole("button", { name: "Set up manually", exact: true }),
+  );
+  await page.locator("#editor").waitFor();
 }
 
 export async function openAgentActions(page: Page, name: string) {

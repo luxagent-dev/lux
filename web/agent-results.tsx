@@ -43,8 +43,14 @@ export function AgentLatestResult({
   const requestPage = useHistoryRequest(request, revision);
   useEffect(() => {
     let current = true;
-    // A new identity/retry loads; only this attempt may publish a response.
-    setResult({ phase: "loading" });
+    // The agent is keyed by id. Keep its result in place while a workspace
+    // refresh reads the same run, including when history supplies the id.
+    setResult((previous) =>
+      previous.phase === "ready" &&
+      (latestRunId === undefined || previous.detail.run.id === latestRunId)
+        ? previous
+        : { phase: "loading" },
+    );
     const load = async () => {
       const items =
         latestRunId === undefined
@@ -131,7 +137,7 @@ export function AgentLatestResult({
           {regression
             ? `Regression ${regression} on ${date(detail.run.createdAt)}`
             : !terminalRun(detail.run.state)
-              ? `Testing now, started ${date(detail.run.createdAt)}`
+              ? `Running now, started ${date(detail.run.createdAt)}`
               : detail.run.state === "completed"
                 ? `Last checked ${date(detail.run.createdAt)}`
                 : `The last run did not finish${

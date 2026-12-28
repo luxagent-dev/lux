@@ -107,7 +107,8 @@ test(
       );
       const move = (text: string) =>
         text
-          .replaceAll("/workspace", join(root, "workspace"))
+          // This checkout can itself be in a folder such as /home/me/workspaces.
+          .replaceAll(/\/workspace(?![\w-])/g, join(root, "workspace"))
           .replaceAll("/mnt/session", join(root, "session"));
       const config = JSON.parse(move(runtime.config));
       for (const item of config.files)
