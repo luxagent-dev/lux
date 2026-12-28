@@ -35,6 +35,7 @@ export type Bug = Pick<
 type CodeBug = Omit<Bug, "page" | "coverage" | "method" | "status"> & {
   rootCause: string;
   code: { path: string; startLine: number; lines: string[] }[];
+  test?: { path: string; content: string };
 };
 type Step =
   | {
@@ -392,6 +393,24 @@ const codeBugs: CodeBug[] = [
         ],
       },
     ],
+    test: {
+      path: "test/orders/update.test.ts",
+      content: `import assert from "node:assert/strict";
+import { it } from "vitest";
+import { createOrder } from "../../src/orders/create.ts";
+import { updateOrder } from "../../src/orders/update.ts";
+
+it("keeps the discount when an order is edited", async () => {
+  const order = await createOrder([{ cents: 10000, quantity: 1 }], "WELCOME10");
+  const edited = await updateOrder(order, { note: "Leave at the door" });
+  assert.equal(
+    edited.totalCents,
+    9000,
+    "Lux finding: Editing an order applies its discount twice",
+  );
+});
+`,
+    },
   },
   {
     key: "code-refund-month-end",
@@ -812,8 +831,17 @@ function playStep(db: Db, run: Run, state: Live, step: Step) {
       ["confirmed", "suspected"].includes(item.status),
   );
   finding.verifiedAt = now;
+  if (source && "test" in bug && bug.test)
+    finding.reproduction = {
+      status: "reproduced",
+      test: { ...bug.test, directory: ".", runner: "vitest" },
+      output: ` FAIL  ${bug.test.path}\nAssertionError: Lux finding: ${bug.title}\n\n- Expected: 9000\n+ Received: 8100\n\n Tests  1 failed (1)`,
+      commit: source.commit,
+      runId: run.id,
+      checkedAt: now,
+    };
   finding.verification = source
-    ? `Found by reading the code at commit ${source.commit.slice(0, 7)}. Lux did not run it.`
+    ? `Found by reading the code at commit ${source.commit.slice(0, 7)}.${finding.reproduction ? "" : " Lux did not run it."}`
     : "A fresh browser session reproduced the failure with the saved steps.";
   finding.updatedAt = now;
   if (root) {
