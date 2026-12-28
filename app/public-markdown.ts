@@ -27,6 +27,7 @@ export function homeMarkdown() {
     [
       `# ${hero.title.join(" ")}`,
       link(hero.cta),
+      link(hero.source),
       ...heading(product),
       ...heading(how),
       ...how.steps.flatMap(({ title, text, you }) => [

@@ -13,9 +13,8 @@ import type { FeatureCell, Heading, LinkTo, SectionId } from "./types.ts";
 
 /** The main line stands alone. Link previews use it too. */
 const HEADLINE = [
-  `${NAME} is an autonomous`,
-  "software engineer that finds",
-  "and fixes bugs in your codebase.",
+  `${NAME} is an autonomous software engineer`,
+  "that finds and fixes bugs in your codebase.",
 ];
 const DESCRIPTION = `${NAME} finds bugs on a schedule or on demand. It shows the evidence and drafts tested fixes for public GitHub repositories.`;
 /** The license does not allow commercial use, so this is not open source. */
@@ -45,9 +44,10 @@ export const sections: { id: SectionId; nav?: string }[] = [
   { id: "pricing", nav: "Pricing" },
 ];
 
-export const hero: { title: string[]; cta: LinkTo } = {
+export const hero: { title: string[]; cta: LinkTo; source: LinkTo } = {
   title: HEADLINE,
   cta: { label: "Get started", href: "/sign-up" },
+  source: { label: "View on GitHub", href: "https://github.com/luxagent-dev" },
 };
 
 /** Pages in the top bar, after the sections of the homepage. */

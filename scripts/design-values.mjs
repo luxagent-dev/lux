@@ -14,7 +14,7 @@ const LIST = "scripts/old-styles.json";
 const HOMEPAGE = /^app\/homepage\//;
 // Pictures made of code. Their colors belong to the drawing.
 const DRAWINGS = new Set([
-  "app/homepage/light-sweep.tsx",
+  "app/homepage/code-background.tsx",
   "app/homepage/photo-scene.tsx",
   "app/homepage/marks.tsx",
 ]);
