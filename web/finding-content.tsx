@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Collapsible } from "./ui.tsx";
 import type { Evidence, Finding } from "../src/domain.ts";
 import { FindingEvidence } from "./finding-evidence.tsx";
+import { SeverityMark } from "./severity-mark.tsx";
 import { StatusBadge } from "./ui.tsx";
 import { FindingText, ReproductionSteps } from "./finding-links.tsx";
 
@@ -156,7 +157,7 @@ export function FindingContent({
       {facts && !(finding.pullRequest && finding.closeReason) ? (
         <div className="queue-facts">
           <FindingCheck finding={finding} />
-          <StatusBadge value={finding.severity} />
+          <SeverityMark level={finding.severity} />
           <FindingResolutionBadge finding={finding} />
         </div>
       ) : null}
