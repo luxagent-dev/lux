@@ -314,6 +314,14 @@ test(
         logs.path,
         "/northwind/run/1/logs?finding=NOR-1&record=event",
       );
+      const { messageLinks } = await import("../src/message-links.ts");
+      const { PostgresStore } = await import("../src/postgres.ts");
+      const store = new PostgresStore(owner);
+      const sent = await messageLinks("", "slack", store, [
+        agent,
+        run,
+        finding,
+      ]);
       await f.pool.query(
         "UPDATE lux_workspaces SET name='Meadow' WHERE owner=$1",
         [owner],
@@ -321,6 +329,41 @@ test(
       assert.equal(
         (await openPage(identity(member), path))?.path,
         "/meadow/project/1/my-shop",
+      );
+      const current = await messageLinks("", "slack", store, [
+        agent,
+        run,
+        finding,
+      ]);
+      for (const [kind, record, key] of [
+        ["agent", agent, "1"],
+        ["run", run, "1"],
+        ["finding", finding, "NOR-1"],
+      ] as const) {
+        const link = sent.url(kind, record);
+        assert.equal(link, `/northwind/${kind}/${key}`);
+        assert.equal(current.url(kind, record), `/meadow/${kind}/${key}`);
+        assert.ok(current.paths(kind, record).includes(link));
+        assert.equal(
+          (await openPage(identity(member), pageAddress(link)!))?.address,
+          "#" + kind + "/" + record,
+        );
+      }
+      await f.pool.query(
+        "DELETE FROM lux_page_numbers WHERE owner=$1 AND kind='run' AND id=$2",
+        [owner, run],
+      );
+      const fallback = await messageLinks("", "slack", store, [run, finding]);
+      assert.equal(fallback.url("run", run), "/#run/" + run);
+      assert.equal(fallback.url("finding", finding), "/meadow/finding/NOR-1");
+      assert.equal(
+        await oldPageWorkspace(
+          identity(member),
+          "run",
+          run,
+          identity(member).owner,
+        ),
+        "meadow",
       );
       assert.match(
         (await openPage(identity(member), pageAddress("/personal/findings")!))!
@@ -350,6 +393,54 @@ test(
   },
 );
 
+test("messages leave titles out and recognize an earlier workspace name and run link", async () => {
+  const { messageLinks, mentionsRun } = await import("../src/message-links.ts");
+  const run = crypto.randomUUID(),
+    finding = crypto.randomUUID();
+  const store = {
+    owner: "one",
+    query: async (sql: string) => ({
+      rows: sql.includes("lux_page_numbers")
+        ? [
+            { kind: "run", id: run, key: "12" },
+            { kind: "finding", id: finding, key: "NOR-4" },
+          ]
+        : [{ slug: "meadow", former: ["northwind"] }],
+    }),
+  };
+  const origin = "https://lux.example/";
+  const records =
+    store as unknown as import("../src/postgres.ts").PostgresStore;
+  const github = await messageLinks(origin, "github");
+  assert.equal(github.url("finding", finding), origin + "#finding/" + finding);
+  assert.equal(github.url("check", run), origin + "#check/" + run);
+  for (const destination of [
+    "email",
+    "slack",
+    "discord",
+    "linear",
+    "jira",
+    "webhook",
+    "cli",
+    "export",
+  ] as const) {
+    const links = await messageLinks(origin, destination, records, [
+      run,
+      finding,
+    ]);
+    assert.equal(
+      links.url("finding", finding),
+      origin + "meadow/finding/NOR-4",
+    );
+    assert.equal(links.url("run", run), origin + "meadow/run/12");
+  }
+  const links = await messageLinks(origin, "slack", records, [run, finding]);
+  const paths = links.paths("run", run);
+  for (const link of ["/meadow/run/12", "/northwind/run/12", "/#run/" + run])
+    assert.ok(mentionsRun("<https://lux.example" + link + "|Running>", paths));
+  assert.equal(mentionsRun("/meadow/run/123", paths), false);
+  assert.equal(mentionsRun("/meadow/run/123 and /meadow/run/12", paths), true);
+});
 test("changing the theme keeps the open review and restoring the path finds it again", async (t) => {
   const { installPage, dashboardAddress, knownPath } =
     await import("../web/address.ts");

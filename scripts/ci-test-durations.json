@@ -161,6 +161,7 @@
     "test/sign-in-page-browser.ts#journey=recovery": 70961,
     "test/signed-out-browser-errors-http.ts": 5748,
     "test/synthetics-report-http.ts": 16955,
+    "test/triage-alerts-browser.ts": 29230,
     "test/workspace-invitation-email-http.ts": 14547
   },
   "unit": {

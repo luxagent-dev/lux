@@ -1,3 +1,4 @@
+import { messageLink } from "./message-links.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
@@ -305,7 +306,13 @@ export async function createJiraIssue(
     const row = await connection(store);
     ensure(row, "Connect Jira in Settings first.", 409);
     const safe = findingReportFields(finding);
-    const source = `${appOrigin()}/#finding/${finding.id}`;
+    const source = await messageLink(
+      "jira",
+      store,
+      appOrigin(),
+      "finding",
+      finding.id,
+    );
     const created = createdIssue.parse(
       await jiraRequest(
         row.site_url,
