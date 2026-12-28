@@ -32,13 +32,20 @@ export function Operation({
   id,
   idempotencyKey,
   explain = {},
+  others = false,
 }: {
   id: string;
   /** Whether this operation reads the Idempotency-Key header. */
   idempotencyKey?: "required" | "optional";
   explain?: Record<string, string>;
+  /** Lists the fields without an explanation by name only. */
+  others?: boolean;
 }) {
-  const { method, path, permission, roles, fields } = readOperation(id);
+  const { method, path, permission, roles, ...found } = readOperation(id);
+  const shown = ({ name, place }: Field) =>
+    !others || place === "path" || name in explain;
+  const fields = found.fields.filter(shown);
+  const rest = found.fields.filter((field) => !shown(field));
   const all: Field[] = [
     ...fields.filter(({ place }) => place === "path"),
     ...(idempotencyKey
@@ -67,7 +74,7 @@ export function Operation({
     throw new Error(
       `${id} has the fields ${names.join(", ")}. Explain each one.`,
     );
-  const access = `Token permission: ${permission}. Company roles: ${roles.length === 4 ? "all" : roles.join(", ")}.`;
+  const access = `Token permission: ${permission}.${roles.length ? ` Company roles: ${roles.length === 4 ? "all" : roles.join(", ")}.` : ""}`;
 
   if (asMarkdown())
     return (
@@ -85,6 +92,9 @@ export function Operation({
             </li>
           ))}
         </ul>
+        {rest.length > 0 && (
+          <p>{`It also takes ${rest.map(({ name }) => `\`${name}\``).join(", ")}.`}</p>
+        )}
       </>
     );
   return (
@@ -117,6 +127,13 @@ export function Operation({
           </div>
         ))}
       </dl>
+      {rest.length > 0 && (
+        <p className="[overflow-wrap:anywhere]">
+          <Words
+            text={`It also takes ${rest.map(({ name }) => `\`${name}\``).join(", ")}.`}
+          />
+        </p>
+      )}
     </>
   );
 }

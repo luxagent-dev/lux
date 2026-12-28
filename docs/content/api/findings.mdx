@@ -1,0 +1,114 @@
+---
+title: Findings API
+description: List bugs, close them, have a fix checked, and ask for a draft fix.
+---
+
+A finding has an `id` for the API, and a `code` such as `STO-12` that people see.
+
+## List findings
+
+<Operation
+  id="POST /findings/search"
+  others
+  explain={{
+    projectId: "Only this project.",
+    severity: "Only this severity.",
+    state: "Only this state, such as `triage`.",
+    search: "Words from the title, or a code.",
+    createdPeriod: "Only findings from this time.",
+    includeClosed: "`true` adds the ones that are fixed or closed.",
+    actionableOnly: "`true` leaves out findings without a suggested fix.",
+    sort: "The order.",
+    page: "Which page to read.",
+    pageSize: "How many on a page.",
+  }}
+/>
+
+```bash
+curl https://luxagent.dev/api/v1/findings/search \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"severity":"high","actionableOnly":true}'
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "3c2b1a09-8f7e-4d6c-9b5a-4c3d2e1f0a9b",
+      "code": "STO-12",
+      "title": "Editing an order applies its discount twice",
+      "severity": "high",
+      "queueState": "triage"
+    }
+  ],
+  "page": 1,
+  "pageSize": 50,
+  "total": 1
+}
+```
+
+`POST /findings/export` takes the same filters and returns CSV.
+
+## Read one
+
+<Operation
+  id="GET /findings/{id}/report"
+  explain={{
+    id: "The finding to read.",
+  }}
+/>
+
+The answer has what was expected, what happened, the steps, the root cause and the suggested fix.
+
+## Change its state
+
+<Operation
+  id="PUT /findings/{id}/queue"
+  explain={{
+    id: "The finding to change.",
+    state:
+      "Where it goes, such as `planned`, `in_progress` or `invalid`. `GET /findings/workflow` lists the states of the workspace.",
+    reason:
+      "Why. Needed when you close a finding as `invalid` or open it again. Later runs read it.",
+    priority: "How soon someone should look.",
+    assigneeId:
+      "Who gets it. `POST /findings/team` lists the people. `null` takes it away from them.",
+    note: "A note for the team. `null` removes it.",
+    tags: "The tags it should have, instead of the ones it has.",
+    snoozedUntil: "Hides it until this time. `null` shows it again.",
+  }}
+/>
+
+```bash
+curl -X PUT https://luxagent.dev/api/v1/findings/$FINDING_ID/queue \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"state":"invalid","reason":"Discounts add up on purpose."}'
+```
+
+## Check a fix
+
+<Operation
+  id="POST /findings/{id}/fix-request/check"
+  explain={{
+    id: "The finding you fixed.",
+  }}
+/>
+
+This marks the finding as fixed and starts [a check](/check-fixes). If the bug is gone, Lux closes the finding. With `POST /findings/{id}/fix-request` instead, Lux waits for the next deployment.
+
+## Ask for a draft fix
+
+<Operation
+  id="POST /findings/{id}/repair"
+  idempotencyKey="required"
+  explain={{
+    id: "The finding to fix.",
+    retry: "`true` tries again after an attempt that failed.",
+    feedback: "What to change in the pull request Lux opened.",
+    sha: "With `feedback`: the commit you looked at.",
+  }}
+/>
+
+[Draft fixes](/draft-fixes) have to be on for the project. The answer is the run that writes the fix. `GET /projects/{id}/repairs` has the link to the pull request when it's ready.
