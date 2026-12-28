@@ -41,6 +41,14 @@ Seed now shows 7% of daily calories with Per serving on.
 
 Food categories, Per serving, and daily values work.
 
+## How to read the comment
+
+- **Bug.** Follow the steps in the finding on the same preview. After a fix, check the result on the next deployment.
+- **Not tested.** Check these steps yourself. Lux gets no saved logins on a pull request, so it may stop at a sign-in screen.
+- **Works.** Lux found no bug in that step. If a customer’s main task is missing, try it before you merge.
+
+If the bug could come back, [turn the steps into a repeatable check](/guides/keep-bugs-fixed).
+
 ## What starts a check
 
 Each successful preview deployment starts one, if all of these are true:

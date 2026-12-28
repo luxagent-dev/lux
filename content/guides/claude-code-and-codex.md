@@ -60,6 +60,14 @@ Claude Code wrote the fix, and it was merged in [pull request 248](https://githu
 
 ## What to ask for
 
+**Find bugs in your codebase**
+
+```text
+Use Lux to find bugs in https://staging.example.com. Save example/shop as the project's source repository, so Lux reads the code first. Set a cost limit of $2 and show me the settings before you start.
+```
+
+The repository has to be a public one on GitHub. Lux tries what it suspects in the running app, and reports what fails.
+
 **Test a change you just made**
 
 ```text
