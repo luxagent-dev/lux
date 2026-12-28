@@ -102,9 +102,14 @@ test(
           JSON.stringify({ id: findingId, status: "confirmed" }),
         ],
       );
+      const slug = (
+        await store.query("SELECT lux_workspace_slug($1) AS slug", [
+          store.owner,
+        ])
+      ).rows[0].slug;
       assert.equal(
         await startChatFix(discord, true),
-        `https://luxagent.dev/#finding/${findingId}`,
+        `https://luxagent.dev/${slug}/finding/PER-1`,
       );
       assert.equal((await store.list("run")).length, 0);
       await assert.rejects(

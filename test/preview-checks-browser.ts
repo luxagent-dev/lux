@@ -382,6 +382,19 @@ try {
   assert.equal(await forged(3, stranger), 404);
   const [finding] = await app.store.list("finding");
   assert.equal(finding!.pullRequest?.number, 42);
+  const checkId = (await check(one)).id;
+  assert(firstComment.includes(`https://lux.example/#check/${checkId}`));
+  assert(firstComment.includes(`https://lux.example/#finding/${finding!.id}`));
+  const { slug, number } = (
+    await app.pool.query(
+      "SELECT lux_workspace_slug(owner) AS slug,number FROM lux_page_numbers WHERE owner=$1 AND kind='check' AND id=$2",
+      [app.owner, checkId],
+    )
+  ).rows[0];
+  assert(slug && number && finding!.code);
+  assert(!firstComment.includes(`/${slug}/`));
+  assert(!firstComment.includes(`/check/${number})`));
+  assert(!firstComment.includes(finding!.code));
   // The saved position is the real position of the total on the page.
   const reported = await (await detail((await check(one)).id)).json();
   assert.deepEqual(

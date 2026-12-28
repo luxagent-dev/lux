@@ -38,6 +38,8 @@ import {
   queueReportedFinding,
   deliverPendingWebhooks,
 } from "../src/outgoing-webhook.ts";
+import { openPage } from "../src/open-page.ts";
+import { pageAddress } from "../src/page-address.ts";
 import { readKnownFindings } from "../src/finding-history.ts";
 import policy from "../ui-policy.json" with { type: "json" };
 
@@ -531,7 +533,20 @@ try {
   assert.equal(await deliverPendingWebhooks(5, Date.now() + 10000), 1);
   const alert = emails.at(-1)!;
   assert.equal(alert.body.subject, `Bug found: ${finding.title}`);
-  assert.match(String(alert.body.text), new RegExp(`#finding/${finding.id}`));
+  const link = String(alert.body.text).match(/^Open in Lux: (\S+)$/m)?.[1];
+  assert.ok(link);
+  const { slug, code } = (
+    await app.pool.query(
+      "SELECT lux_workspace_slug(owner) AS slug, data->>'code' AS code FROM lux_records WHERE owner=$1 AND kind='finding' AND id=$2",
+      [app.owner, finding.id],
+    )
+  ).rows[0];
+  assert.equal(link, `${app.origin}/${slug}/finding/${code}`);
+  const opened = await openPage(
+    { owner: app.owner, personId: app.reader },
+    pageAddress(new URL(link).pathname)!,
+  );
+  assert.equal(opened?.address, "#finding/" + finding.id);
   assert(!JSON.stringify(alert.body).includes("email-test-key"));
   emailStatus = 500;
   await app.pool.query("DELETE FROM lux_webhook_deliveries WHERE owner=$1", [
