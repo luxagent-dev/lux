@@ -1,3 +1,4 @@
+import { messageLinks } from "./message-links.ts";
 import {
   linearCreateSchema,
   linearLinkSchema,
@@ -510,24 +511,32 @@ export async function createLinearIssue(
     "This Linear team is no longer available. Choose another team.",
     409,
   );
-  const marker = `${appOrigin()}/#finding/${findingId}`;
+  const links = await messageLinks(appOrigin(), "linear", store, [findingId]);
+  const marker = links.url("finding", findingId);
   const recover = async () => {
-    const prior = await graphQL<{ issues: { nodes: unknown[] } }>(
-      token,
-      `query($marker: String!) { issues(first: 1, filter: { description: { contains: $marker } }) { nodes { id identifier title url state { name type } } } }`,
-      { marker },
-    );
-    if (!prior.issues.nodes.length) return null;
-    const linked = await saveLink(
-      store,
-      findingId,
-      issue.parse(prior.issues.nodes[0]),
-    );
-    await store.query(
-      "UPDATE lux_linear_creations SET state='linked' WHERE owner=$1 AND finding_id=$2",
-      [store.owner, findingId],
-    );
-    return linked;
+    for (const path of links.paths("finding", findingId)) {
+      const prior = await graphQL<{ issues: { nodes: unknown[] } }>(
+        token,
+        `query($marker: String!) { issues(first: 1, filter: { description: { contains: $marker } }) { nodes { id identifier title url state { name type } } } }`,
+        {
+          marker: path.startsWith("/#")
+            ? appOrigin() + path
+            : "(" + appOrigin() + path + ")",
+        },
+      );
+      if (!prior.issues.nodes.length) continue;
+      const linked = await saveLink(
+        store,
+        findingId,
+        issue.parse(prior.issues.nodes[0]),
+      );
+      await store.query(
+        "UPDATE lux_linear_creations SET state='linked' WHERE owner=$1 AND finding_id=$2",
+        [store.owner, findingId],
+      );
+      return linked;
+    }
+    return null;
   };
   // Recover older creations as well as a provider success whose response was lost.
   const recovered = await recover();
@@ -611,7 +620,7 @@ export async function createLinearIssue(
 export function linearIssueText(finding: Finding, marker: string) {
   const safe = findingReportFields(finding);
   return [
-    `Lux finding: ${marker}`,
+    `[Lux finding](${marker})`,
     `Verification: ${safe.verification || "Reproduced during testing"}`,
     ...(finding.impact ? [`Impact: ${safe.impact}`] : []),
     `Surface: ${safe.surface}`,

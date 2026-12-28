@@ -1,5 +1,8 @@
 "use client";
-import { ScheduleKey, type OpenProviderKeys } from "./schedule-key.tsx";
+import {
+  ScheduleKey,
+  type OpenProviderKeys,
+} from "./schedule/schedule-key.tsx";
 import { openWorkspace, searchPath, workspaceApi } from "./workspace-api.ts";
 import {
   isSearchPath,
@@ -119,7 +122,7 @@ import {
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Collapsible } from "./ui.tsx";
-import { describeCron, zoneLabel } from "./schedule-form.ts";
+import { describeCron, zoneLabel } from "./schedule/schedule-form.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Empty } from "@cloudflare/kumo/components/empty";

@@ -39,8 +39,11 @@ import {
   EVERY_DAY,
   monthlyRunLimit,
   type SimpleSchedule,
-} from "./schedule-form.ts";
-import { ScheduleKey, type OpenProviderKeys } from "./schedule-key.tsx";
+} from "./schedule/schedule-form.ts";
+import {
+  ScheduleKey,
+  type OpenProviderKeys,
+} from "./schedule/schedule-key.tsx";
 import { DialogFrame, FilterTabs, NativeSelect } from "./ui.tsx";
 
 type Branches = {

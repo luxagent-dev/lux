@@ -1,10 +1,10 @@
 import { Button } from "@cloudflare/kumo/components/button";
-import { modelProvider, type ProviderId } from "../src/models.ts";
+import { modelProvider, type ProviderId } from "../../src/models.ts";
 import {
   scheduleKeyRequired,
   scheduleKeyRefused,
-} from "../src/schedule-limits.ts";
-import type { State } from "./model.ts";
+} from "../../src/schedule-limits.ts";
+import type { State } from "../model.ts";
 
 export type OpenProviderKeys = (provider: ProviderId) => void;
 

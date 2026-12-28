@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import { parse } from "yaml";
 import { fullInventory, partitionPlan } from "../scripts/ci-partitions.mjs";
+import { dependencyPlan } from "../scripts/ci-plan.mjs";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "lux-ci-plan-"));
@@ -94,6 +95,20 @@ async function fixture() {
     close: () => rm(root, { recursive: true, force: true }),
   };
 }
+test("schedule timing changes keep runtime tests and validation changes also select domain consumers", () => {
+  const timing = dependencyPlan({ changed: ["src/schedule.ts"] });
+  const validation = dependencyPlan({
+    changed: ["src/schedule-validation.ts"],
+  });
+
+  assert.equal(timing.full, false);
+  assert.equal(validation.full, false);
+  assert(timing.unit.includes("test/schedule.test.ts"));
+  assert(!timing.unit.includes("test/agent-brief.test.ts"));
+  assert(validation.unit.includes("test/schedule.test.ts"));
+  assert(validation.unit.includes("test/agent-brief.test.ts"));
+});
+
 test("PR selection follows transitive imports and includes browser runtime consumers", async () => {
   const f = await fixture();
   try {
