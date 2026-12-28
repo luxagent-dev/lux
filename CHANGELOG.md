@@ -9,6 +9,7 @@ First public release.
 - Verified findings with recorded evidence, a triage inbox, fix checks, and regression tests.
 - Schedules, saved API tokens through vaults, login placeholders, and input files.
 - REST API, MCP server, Slack and Discord bots, and the standalone `lux` CLI.
+- Investigations of public GitHub repositories, without a running app or a pull request.
 - Draft-fix PRs for confirmed bugs, configured per project with any public GitHub repository.
 
 ### Upgrading a self-hosted server
