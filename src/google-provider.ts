@@ -19,14 +19,11 @@ import type {
   ManagedTurn,
   ManagedUsage,
 } from "./managed-session.ts";
-import { ensure, UserError, redact } from "./domain.ts";
+import { ensure, PRIVATE_MODEL_MESSAGE, UserError, redact } from "./domain.ts";
 import { digest } from "./secrets.ts";
 import { providerFetch } from "./provider-request.ts";
 import { modelPrice, type ModelId } from "./models.ts";
-import {
-  PRIVATE_MODEL_MESSAGE,
-  UnsupportedExecutionPolicy,
-} from "./native-execution.ts";
+import { UnsupportedExecutionPolicy } from "./native-execution.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
 import { GOOGLE_RECORD_PREFIX } from "./google-journal.ts";
@@ -844,7 +841,8 @@ export class GoogleAgentsAPI extends AgentsAPI {
   override async createVanilla(
     ...args: Parameters<AgentsAPI["createVanilla"]>
   ) {
-    if (args[6]?.code) throw new UnsupportedExecutionPolicy(PRIVATE_MODEL_MESSAGE);
+    if (args[6]?.code)
+      throw new UnsupportedExecutionPolicy(PRIVATE_MODEL_MESSAGE);
     const request = this.vanillaRequest(...args),
       runtime = managedSandbox(request, true),
       env: Record<string, unknown> = {};

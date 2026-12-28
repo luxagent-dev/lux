@@ -231,14 +231,7 @@ async function captureTracePages(
     : batch.save;
   let complete: boolean;
   try {
-    complete = await readTracePages(
-      store,
-      run,
-      api,
-      session,
-      secrets,
-      save,
-    );
+    complete = await readTracePages(store, run, api, session, secrets, save);
   } catch (error) {
     // Keep the steps read before the failure. The next check continues there.
     await batch.flush().catch(() => {});

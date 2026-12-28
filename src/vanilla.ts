@@ -19,7 +19,6 @@ import { processRunAdmissions } from "./run-admission.ts";
 import { withExecutionSignal } from "./execution-scope.ts";
 import { findingResolutions } from "./fix-check.ts";
 import {
-  PRIVATE_MODEL_MESSAGE,
   UnsupportedExecutionPolicy,
   nativeTask,
   nativeExecution,
@@ -53,7 +52,13 @@ import { unseal } from "./secrets.ts";
 import { modelTraceSecrets, captureProviderDiagnostics } from "./traces.ts";
 import { readLogin } from "./login-credentials.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
-import { ensure, redact, runsUntrustedCode, UserError } from "./domain.ts";
+import {
+  ensure,
+  PRIVATE_MODEL_MESSAGE,
+  redact,
+  runsUntrustedCode,
+  UserError,
+} from "./domain.ts";
 import { previewTask, readPreviewContext } from "./preview-report.ts";
 import { ZodError } from "zod";
 import { providerRejectedKey, providerTurnError } from "./provider.ts";
@@ -210,11 +215,7 @@ async function pinCommit(store: PostgresStore, run: Run) {
       run.snapshot.agent.branch,
     );
     if (source.private)
-      ensure(
-        modelProvider(run.model) !== "google",
-        PRIVATE_MODEL_MESSAGE,
-        409,
-      );
+      ensure(modelProvider(run.model) !== "google", PRIVATE_MODEL_MESSAGE, 409);
   } catch (error) {
     if (!(error instanceof UserError)) throw error;
     refusal = error.message;
@@ -259,7 +260,10 @@ function reportWithoutCode(run: Run, answer: string, archive: CodeArchive) {
     return undefined;
   }
   const texts: string[] = [];
-  const visit = (value: unknown, change?: (text: string) => string): unknown => {
+  const visit = (
+    value: unknown,
+    change?: (text: string) => string,
+  ): unknown => {
     if (typeof value === "string") {
       if (change) return change(value);
       texts.push(value);

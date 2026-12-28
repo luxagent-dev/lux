@@ -194,9 +194,10 @@ export async function preflight(
   } else if (repository)
     checks.push({
       label: "Repository access",
-      ...(await (store instanceof PostgresStore
-        ? projectCommit(store, project, agent.branch)
-        : newestCommit(repository, agent.branch)
+      ...(await (
+        store instanceof PostgresStore
+          ? projectCommit(store, project, agent.branch)
+          : newestCommit(repository, agent.branch)
       ).then(
         ({ branch, commit }) => ({
           status: "pass" as const,

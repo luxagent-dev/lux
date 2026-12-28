@@ -256,8 +256,7 @@ export function withoutCopiedCode(
     let end = 0;
     for (const [from, to] of copied[index]!.sort((a, b) => a[0] - b[0])) {
       if (to <= end) continue;
-      if (from >= end)
-        result += text.slice(kept, places[from]) + REMOVED_CODE;
+      if (from >= end) result += text.slice(kept, places[from]) + REMOVED_CODE;
       end = to;
       kept = places[to - 1]! + 1;
     }

@@ -4,16 +4,12 @@ import { downloadArchive } from "./code-archive.ts";
 import { ensure, UserError } from "./domain.ts";
 import type { CodeExcerpt, Finding, Project, Run } from "./domain.ts";
 import { evidenceExpired } from "./evidence-retention.ts";
-import { githubJwt, userAccessToken } from "./github-deployments.ts";
 import { newestCommit, repositoryBranches } from "./github-source.ts";
-import { command } from "./hosted-runs.ts";
 import { PostgresStore } from "./postgres.ts";
 import { privateRepositorySchema } from "./private-repository-inputs.ts";
 import { projectRepository, repositoryUrl } from "./repository-address.ts";
 import { runFinished } from "./run-transitions.ts";
 import { seal, unseal } from "./secrets.ts";
-import { directoryRole } from "./workspace-directory.ts";
-import { requireWorkspacePolicy, workspacePolicy } from "./workspace-policy.ts";
 import {
   currentWorkspaceRequest,
   requireWorkspaceGrant,
@@ -116,6 +112,8 @@ async function requireConnector(store: PostgresStore, actor: string | null) {
     )
   ).rows[0];
   if (!member) throw new RepositoryAccessLost(gone);
+  const { directoryRole } = await import("./workspace-directory.ts");
+  const { workspacePolicy } = await import("./workspace-policy.ts");
   let role: WorkspaceRole;
   try {
     role = await directoryRole(
@@ -163,6 +161,9 @@ async function readAccess(
   ).rows[0];
   if (!connection) throw new RepositoryAccessLost();
   await requireConnector(store, connection.connected_by);
+  // These modules import this one, so load them when they are needed.
+  const { githubJwt, userAccessToken } =
+    await import("./github-deployments.ts");
   const repository = await askGithub(
     repositorySchema,
     `/repositories/${repositoryId}`,
@@ -199,6 +200,7 @@ export async function loseRepositoryAccess(
   projectId: string,
   reason = ACCESS_LOST,
 ) {
+  const { command } = await import("./hosted-runs.ts");
   await store.transaction(async () => {
     const lost = await store.query(
       `UPDATE lux_private_repositories SET lost_at=now(),lost_reason=$3
@@ -330,11 +332,11 @@ export async function openRunArchive(store: PostgresStore, run: Run) {
 async function requireAdder(store: PostgresStore) {
   await requireWorkspaceGrant(store);
   const context = currentWorkspaceRequest();
-  ensure(
-    context && context.scopes.includes("credentials"),
-    "Only someone who can connect GitHub in this workspace can add a private repository.",
-    403,
-  );
+  const refusal =
+    "Only someone who can connect GitHub in this workspace can add a private repository.";
+  ensure(context, refusal, 403);
+  ensure(context.scopes.includes("credentials"), refusal, 403);
+  const { requireWorkspacePolicy } = await import("./workspace-policy.ts");
   await requireWorkspacePolicy(store, context, "credentialRoles");
   return context.actor;
 }
@@ -466,7 +468,9 @@ export async function loseInstallationAccess(
   );
   for (const row of rows)
     await loseRepositoryAccess(
-      row.owner === store.owner ? store : new PostgresStore(row.owner, store.pool),
+      row.owner === store.owner
+        ? store
+        : new PostgresStore(row.owner, store.pool),
       row.project_id,
     );
 }

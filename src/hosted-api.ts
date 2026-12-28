@@ -174,7 +174,11 @@ import {
 import { repairStatus } from "./repair.ts";
 import { settleRepairForRetry } from "./repair-settle.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
-import { PRIVATE_FIX_MESSAGE, repairGithub, validateRepairRepository } from "./repair-github.ts";
+import {
+  PRIVATE_FIX_MESSAGE,
+  repairGithub,
+  validateRepairRepository,
+} from "./repair-github.ts";
 import { runStartSchema, evidenceDetail } from "./domain.ts";
 import { runDetailSince } from "./run-detail-updates.ts";
 import {
@@ -1638,11 +1642,7 @@ async function handleHostedAPI(
     const report = await githubIssueReport(workspace, githubIssueId);
     if (method === "GET") return send(report);
     const input = githubIssueInputSchema.parse(await jsonBody(request, 1024));
-    ensure(
-      issueAllowedIn(report, input.repository),
-      privateIssueMessage,
-      409,
-    );
+    ensure(issueAllowedIn(report, input.repository), privateIssueMessage, 409);
     return send(githubIssueDraft(report, input.repository));
   }
   const sharedReport = path.match(

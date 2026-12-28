@@ -461,7 +461,7 @@ test("the branches of a public repository", async (t) => {
   await assert.rejects(repositoryBranches("acme/empty"), /has no commits/);
   await assert.rejects(repositoryBranches("acme/secret"), {
     message:
-      "Lux can't read acme/secret. Check its name and that it is public.",
+      "Lux can't read acme/secret. Check its name. If it is private, it must be added from your connected GitHub account.",
     status: 409,
   });
   github.down = true;

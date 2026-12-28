@@ -61,7 +61,9 @@ export function FindingGithubIssueDialog({
   }, [id, request, attempt]);
   const parsed = githubIssueRepository(repository);
   const refused =
-    state.phase === "ready" && !!parsed && !issueAllowedIn(state.report, parsed);
+    state.phase === "ready" &&
+    !!parsed &&
+    !issueAllowedIn(state.report, parsed);
   const draft =
     state.phase === "ready" && parsed && !refused
       ? githubIssueDraft(state.report, parsed)
@@ -131,7 +133,9 @@ export function FindingGithubIssueDialog({
               maxLength={300}
               aria-invalid={refused || (touched && !parsed) || undefined}
               aria-describedby={
-                refused || (touched && !parsed) ? "github-issue-repository-error" : undefined
+                refused || (touched && !parsed)
+                  ? "github-issue-repository-error"
+                  : undefined
               }
               onBlur={() => setTouched(true)}
               onValueChange={(value) => {

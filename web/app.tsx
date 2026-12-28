@@ -249,6 +249,7 @@ import {
 
 import { QuickStart } from "./quickstart.tsx";
 import { FirstInvestigation } from "./first-investigation.tsx";
+import { connectGithub } from "./connect-github.ts";
 import type { RepositoryChoice } from "./repository-picker.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
@@ -2315,6 +2316,7 @@ export function Dashboard({
             }
             openProviderKeys={openProviderKeys}
             providerKeyDialog={providerKeyDialog}
+            company={!!currentWorkspace && !currentWorkspace.personal}
           />
         </DeferredContent>
       ) : null}
@@ -4768,7 +4770,25 @@ function AgentView({
           title={agent.queuedStartError}
         />
       ) : null}
-      {agent.scheduleDisabledReason ? (
+      {project?.privateRepository?.lost ? (
+        <Banner
+          id="repository-access-lost"
+          className="agent-detail-banner"
+          variant="alert"
+          title={project.privateRepository.lost}
+          action={
+            allowed(state, "credentials") ? (
+              <Button
+                variant="secondary"
+                icon={<ServiceLogo service="github" />}
+                onClick={connectGithub}
+              >
+                Connect GitHub
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : agent.scheduleDisabledReason ? (
         <Banner
           className="agent-detail-banner"
           variant="alert"
@@ -6070,7 +6090,7 @@ function FindingView({
           <p className="queue-close-reason">{finding.closeReason}</p>
         ) : null}
         {finding.sourceCode ? (
-          <FindingSource finding={finding} />
+          <FindingSource finding={finding} request={request} />
         ) : (
           <section className="finding-screenshot" aria-label="Screenshot">
             <h3>Screenshot</h3>
@@ -7850,6 +7870,7 @@ function RunOverview({
             >
               <h3>{selected.title}</h3>
               <FindingContent
+                request={request}
                 finding={selected}
                 evidence={evidence}
                 evidenceExpired={detail.evidenceExpired}
@@ -8227,6 +8248,7 @@ function FindingReport({
         </h3>
       </header>
       <FindingContent
+        request={request}
         finding={finding}
         evidence={detail.evidence}
         evidenceExpired={detail.evidenceExpired}

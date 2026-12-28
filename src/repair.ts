@@ -3,7 +3,11 @@ import { ensure } from "./domain.ts";
 import type { Snapshot, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
-import { PRIVATE_FIX_MESSAGE, repairGithub, validateRepairRepository } from "./repair-github.ts";
+import {
+  PRIVATE_FIX_MESSAGE,
+  repairGithub,
+  validateRepairRepository,
+} from "./repair-github.ts";
 import { gh } from "./github-deployments.ts";
 import type { GithubRequest } from "./github-deployments.ts";
 import { repairSettingsSchema, repairWorkspaceConfig } from "./repair-plan.ts";

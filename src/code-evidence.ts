@@ -73,9 +73,10 @@ export function findQuote(file: string, quote: QuotedCode) {
 export function codeReader(
   { repository, commit }: NonNullable<Run["investigation"]>,
   // A private repository's files are already here.
-  readFile: (path: string) => string | undefined | Promise<string | undefined> = (
-    path,
-  ) => readSourceFile(repository, commit, path),
+  readFile: (
+    path: string,
+  ) => string | undefined | Promise<string | undefined> = (path) =>
+    readSourceFile(repository, commit, path),
 ) {
   const files = new Map<string, Promise<string | undefined>>();
   return async (quotes: QuotedCode[]) => {
@@ -86,8 +87,7 @@ export function codeReader(
         !path.split("/").some((part) => !part || part === "." || part === ".."),
         "The path of the quoted code is not a file in the repository.",
       );
-      if (!files.has(path))
-        files.set(path, Promise.resolve(readFile(path)));
+      if (!files.has(path)) files.set(path, Promise.resolve(readFile(path)));
       const file = await files.get(path);
       const place = file === undefined ? undefined : findQuote(file, quote);
       ensure(

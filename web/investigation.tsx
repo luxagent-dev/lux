@@ -10,7 +10,12 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import type { Agent } from "../src/domain.ts";
-import { DEFAULT_MODEL, type ModelId } from "../src/models.ts";
+import {
+  DEFAULT_MODEL,
+  modelProvider,
+  PROVIDERS,
+  type ModelId,
+} from "../src/models.ts";
 import {
   freeName,
   projectRepository,
@@ -28,6 +33,7 @@ import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import type { RequestFn, State } from "./model.ts";
 import {
   RepositoryPicker,
+  type PrivateRepository,
   type RepositoryChoice,
 } from "./repository-picker.tsx";
 import { SimpleScheduleFields } from "./schedule-fields.tsx";
@@ -71,6 +77,7 @@ export function InvestigationDialog({
   testApp,
   openProviderKeys,
   providerKeyDialog,
+  company,
 }: {
   initial?: RepositoryChoice;
   state: State;
@@ -82,11 +89,15 @@ export function InvestigationDialog({
   testApp?: () => void;
   openProviderKeys: OpenProviderKeys;
   providerKeyDialog: ReactNode;
+  /** Other people work in this workspace. */
+  company: boolean;
 }) {
   const [address, setAddress] = useState(
     initial ? repositoryUrl(initial.repository) : "",
   );
   const [chosen, setChosen] = useState<Branches>();
+  // The private repository to add when the form is saved.
+  const [adding, setAdding] = useState<PrivateRepository>();
   const [checking, setChecking] = useState(Boolean(initial));
   const [branch, setBranch] = useState("");
   const [cost, setCost] = useState(
@@ -111,8 +122,11 @@ export function InvestigationDialog({
       setApp("");
       try {
         const found = await request<Branches>(
-          `/api/repositories/branches?repository=${encodeURIComponent(choice.repository)}`,
+          choice.add
+            ? `/api/repositories/private/branches?installationId=${choice.add.installationId}&repositoryId=${choice.add.repositoryId}`
+            : `/api/repositories/branches?repository=${encodeURIComponent(choice.repository)}`,
         );
+        setAdding(choice.add);
         const linked = linkedBranch(found.branches, choice.branch);
         setBranch(linked && linked !== found.defaultBranch ? linked : "");
         setChosen(found);
@@ -132,7 +146,18 @@ export function InvestigationDialog({
     if (initial) void choose(initial);
   }, [initial, choose]);
 
-  const apps = chosen ? runningApps(state.projects, chosen.repository) : [];
+  // GitHub ignores capitals, so a known repository keeps its saved name.
+  const known =
+    chosen &&
+    state.projects.find(
+      (project) =>
+        projectRepository(project)?.toLowerCase() ===
+        chosen.repository.toLowerCase(),
+    );
+  const isPrivate = !!adding || !!known?.privateRepository;
+  // Its code never leaves for the test of an app.
+  const apps =
+    chosen && !isPrivate ? runningApps(state.projects, chosen.repository) : [];
   const scheduled = when === "schedule";
   const runsPerMonth = monthlyRunLimit(schedule);
 
@@ -143,11 +168,12 @@ export function InvestigationDialog({
       return setError("Enter a cost limit above $0 with at most two decimals.");
     setSaving(true);
     setError("");
-    // GitHub ignores capitals, so a known repository keeps its saved name.
-    const known = state.projects
-      .flatMap((project) => projectRepository(project) ?? [])
-      .find((name) => name.toLowerCase() === chosen.repository.toLowerCase());
     try {
+      if (adding) {
+        await request("/api/repositories/private", "POST", adding);
+        setAdding(undefined);
+        await refresh();
+      }
       const { agent } = await request<{ agent: Agent }>("/api/setup", "POST", {
         project: { origin: app || repositoryUrl(chosen.repository) },
         reuseProject: true,
@@ -156,7 +182,7 @@ export function InvestigationDialog({
           ...(app
             ? {
                 name: freeName(
-                  `${known ?? chosen.repository} (${targetName(app)})`,
+                  `${(known && projectRepository(known)) ?? chosen.repository} (${targetName(app)})`,
                   state.agents.map((agent) => agent.name),
                 ),
               }
@@ -411,6 +437,11 @@ export function InvestigationDialog({
                   open={openProviderKeys}
                 />
               </>
+            ) : null}
+            {isPrivate ? (
+              <p className="hint">
+                {`Lux sends this code to ${PROVIDERS[modelProvider(model)]}.${company ? " Everyone in this workspace can see the lines that Lux quotes." : ""}`}
+              </p>
             ) : null}
             {error ? (
               <p className="form-error" role="alert">
