@@ -103,7 +103,17 @@ Lux reads the latest commit on the selected branch without installing or running
 
 You don't tell Lux what to look for. Each run reads how the code is laid out, starts with the parts where a bug would do the most harm, and saves what it covered. The next run on that branch starts with the rest. Later runs also get the bugs that are already known, so they can link a repeat to the first report.
 
-Anyone can write in a public repository, so these runs receive no saved login, API token, input file, MCP connection or software. They need the hosted sandbox. Private repositories are not supported: the list shows them, and Lux says so when you choose one.
+Anyone can write in a public repository, so these runs receive no saved login, API token, input file, MCP connection or software. They need the hosted sandbox.
+
+### Private repositories
+
+A server reads private repositories only when `LUX_PRIVATE_REPOSITORIES=on`. Until then the list shows them, and Lux says so when you choose one.
+
+Someone who can connect GitHub in the workspace chooses the repository from the list. After that, operators can start and schedule its investigations, and everyone in the workspace can read the lines that Lux quotes. The Lux server downloads the code of one commit and puts it in a sandbox without network access or a GitHub credential. The code goes to the provider of the chosen model, which can be OpenAI or Anthropic. Lux reads up to 10 MB of compressed code and 50 MB unpacked, without pictures and other media, Git submodules or Git LFS files.
+
+The lines that Lux quotes are encrypted and deleted with the run's evidence. The title, the explanation and the file names stay. Run logs have the steps, their status and times, but no commands, output or messages. Chat, email and webhook alerts have the title, the file name and a link. Linear and Jira issues have the explanation and links to the code.
+
+Lux checks access with GitHub when a run starts, during it, before it saves findings and before it sends one elsewhere. When access ends, Lux stops the repository's runs and schedules, and hides the quoted lines until access returns. A rename is followed. After a transfer to another owner, someone must add the repository again. Draft fixes and running apps are not available for private repositories.
 
 To check bugs in a running copy of the app too, open the agent and choose **Running app**. A new investigation can then test that app. It reads the code first.
 

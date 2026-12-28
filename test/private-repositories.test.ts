@@ -17,7 +17,7 @@ import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { useAfterResponse } from "../src/after-response.ts";
 import { MODEL } from "../src/domain.ts";
-import type { Agent, Finding, Project, Run } from "../src/domain.ts";
+import type { Agent, Project, Run } from "../src/domain.ts";
 import { deleteExpiredEvidence } from "../src/evidence-retention.ts";
 import {
   disconnectInstallation,
@@ -394,7 +394,7 @@ test(
         },
       ]);
       assert.deepEqual(await call(store, `/findings/${finding!.id}/code`), {
-        excerpts: [{ url: finding!.sourceCode![0]!.url, text: QUOTE }],
+        excerpts: [{ url: finding!.sourceCode[0]!.url, text: QUOTE }],
       });
 
       // The log of a real provider session goes through the same function.
@@ -873,7 +873,7 @@ test(
       const store = await personal();
       const { project, agent } = await setup(store);
       const { run } = await investigate(store, agent);
-      const [finding] = (await store.forRun("finding", run.id)) as Finding[];
+      const [finding] = await store.forRun("finding", run.id);
       for (const path of [`/agents/${agent.id}`, `/projects/${project.id}`])
         await call(store, path, undefined, store.owner, "DELETE");
       for (const table of ["lux_private_code", "lux_private_repositories"])
