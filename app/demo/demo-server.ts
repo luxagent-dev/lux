@@ -2327,11 +2327,22 @@ export function createServer(db: Db, onChange: () => void) {
       );
       // The demo asks GitHub nothing, so it can't name another repository's
       // branches. The form then has a field for one.
+      const branches = known ? ["main", "next"] : [];
+      const link = url.searchParams.get("link");
       return json({
         repository,
         defaultBranch: known ? "main" : null,
-        branches: known ? ["main", "next"] : [],
+        branches,
         more: false,
+        ...(link
+          ? {
+              linked: known
+                ? (branches.find(
+                    (name) => link === name || link.startsWith(`${name}/`),
+                  ) ?? null)
+                : link,
+            }
+          : {}),
       });
     }
     if (path === "/api/deployments/github/repositories")
