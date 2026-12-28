@@ -8,7 +8,7 @@ import { GithubMark } from "./icons.tsx";
 import { SearchButton } from "./search.tsx";
 
 const LINK =
-  "flex h-[2.375rem] items-center gap-2 rounded-[0.5rem] px-3.5 text-[1rem] font-medium leading-none transition-colors duration-150 hover:text-ink";
+  "flex h-[2.375rem] items-center gap-2 rounded-[0.5rem] px-3.5 text-[max(1.125rem,16px)] font-medium leading-none transition-colors duration-150 hover:text-ink";
 
 /**
  * The top bar of luxagent.dev (app/homepage/nav.tsx), with the same links in the
@@ -72,19 +72,18 @@ export function Bar({ logo, menu }: { logo: ReactNode; menu: ReactNode }) {
           <a href={`${SITE}/blog`} className={`${LINK} text-nav`}>
             Blog
           </a>
+        </nav>
+        <div className="ml-auto flex items-center gap-2">
+          <SearchButton compact />
           <a
             href={SOURCE}
             target="_blank"
             rel="noopener"
-            className={`${LINK} text-nav`}
+            aria-label="Lux on GitHub"
+            className="grid size-[2.375rem] place-items-center rounded-[0.5rem] text-nav transition-colors duration-150 hover:text-ink max-lg:hidden"
           >
             <GithubMark />
-            GitHub
-            <span className="sr-only"> (opens in a new tab)</span>
           </a>
-        </nav>
-        <div className="ml-auto flex items-center gap-2">
-          <SearchButton compact />
           <a
             href={`${SITE}/sign-in`}
             className={`${LINK} text-nav max-lg:hidden`}
@@ -93,7 +92,7 @@ export function Bar({ logo, menu }: { logo: ReactNode; menu: ReactNode }) {
           </a>
           <a
             href={`${SITE}/sign-up`}
-            className="flex h-11 items-center whitespace-nowrap rounded-[0.5rem] bg-strong px-3.5 text-[1rem] font-medium leading-none text-strong-ink transition-colors duration-200 hover:bg-strong-hover sm:px-4 lg:h-[2.375rem]"
+            className="flex h-11 items-center whitespace-nowrap rounded-[0.5rem] bg-strong px-3.5 text-[max(1.125rem,16px)] font-medium leading-none text-strong-ink transition-colors duration-200 hover:bg-strong-hover sm:px-4 lg:h-[2.375rem]"
           >
             Get started
           </a>
@@ -131,7 +130,7 @@ export function Bar({ logo, menu }: { logo: ReactNode; menu: ReactNode }) {
         <ul className="mt-7 border-t border-line pt-4">
           {[
             ["Blog", `${SITE}/blog`],
-            ["GitHub", SOURCE],
+            ["Lux on GitHub", SOURCE],
             ["Sign in", `${SITE}/sign-in`],
           ].map(([label, href]) => (
             <li key={label}>

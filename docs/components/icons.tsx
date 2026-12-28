@@ -36,7 +36,7 @@ export function Icon({
 export const GithubMark = () => (
   <svg
     viewBox="0 0 24 24"
-    className="size-[1.125rem] shrink-0"
+    className="size-[max(1.375rem,20px)] shrink-0"
     fill="currentColor"
     aria-hidden="true"
   >
