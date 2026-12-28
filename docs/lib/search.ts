@@ -145,7 +145,13 @@ export function find(pages: IndexedPage[], query: string): Result[] {
   return [
     ...groups.flatMap((group) => top.filter((item) => item.group === group)),
     ...sections.slice(0, MOST - top.length),
-  ].map(({ score: _, ...result }) => result);
+  ].map(({ url, title, detail, group, part }) => ({
+    url,
+    title,
+    detail,
+    group,
+    part,
+  }));
 }
 
 /** A text cut where the words of the search are. */

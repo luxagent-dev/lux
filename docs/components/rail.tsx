@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CopyButton } from "./copy.tsx";
 import { Glide } from "./glide.tsx";
 import { Icon } from "./icons.tsx";
@@ -37,6 +37,11 @@ export function Rail({
   const [moving, setMoving] = useState(false);
   const start = useRef({ x: 0, width: 0 });
   const open = over === "outline";
+  // The text keeps its width while the column closes.
+  const sizes: CSSProperties & Record<`--${string}`, string> = {
+    "--inner": `${width}px`,
+    "--rail": outline ? `${width}px` : "0px",
+  };
 
   useEffect(() => {
     const pane = document.getElementById(PANE)!;
@@ -61,7 +66,7 @@ export function Rail({
       aria-label="On this page"
       data-over="outline"
       inert={over === "menu"}
-      style={{ "--rail": outline ? `${width}px` : "0px" } as object}
+      style={sizes}
       className={`no-print relative flex min-h-0 flex-col overflow-hidden bg-main text-[0.875rem] max-xl:fixed max-xl:bottom-0 max-xl:right-0 max-xl:z-40 max-xl:duration-[260ms] max-xl:ease-[cubic-bezier(0.2,0,0,1)] max-sm:inset-x-0 max-sm:top-[4.25rem] max-sm:rounded-t-[1.25rem] sm:max-xl:top-0 sm:max-xl:w-80 sm:max-xl:border-l sm:max-xl:border-line xl:col-start-3 xl:row-span-2 xl:row-start-1 xl:w-[var(--rail)] ${moving ? "" : "xl:transition-[width,visibility] xl:duration-[240ms] xl:ease-[cubic-bezier(0.2,0,0,1)]"} ${outline ? "" : "xl:invisible"} ${open ? "max-xl:transition-[translate]" : "max-xl:transition-[translate,visibility] max-sm:translate-y-full max-xl:invisible sm:max-xl:translate-x-full"}`}
     >
       <div
@@ -104,10 +109,7 @@ export function Rail({
         <Icon name="back" />
         Back
       </button>
-      <div
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-8 pt-6 xl:w-[var(--inner)]"
-        style={{ "--inner": `${width}px` } as object}
-      >
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-8 pt-6 xl:w-[var(--inner)]">
         {headings.length > 0 && (
           <Glide className="mb-6 border-b border-line pb-6">
             <nav aria-label="On this page">
