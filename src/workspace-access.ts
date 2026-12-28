@@ -20,13 +20,8 @@ const policies = {
   spendingRoles: "spending",
 } as const;
 
-// Derives the access the server enforces for a guide operation such as
-// ["GET", "/runs/{id}"]. Path parameters are filled with a sample ID.
-export function workspaceAccess(
-  method: string,
-  guidePath: string,
-): WorkspaceAccess {
-  const path = `/api${guidePath.replace(/\{\w+\}/g, "00000000-0000-4000-8000-000000000000")}`;
+// Derives the access the server enforces for a concrete request path.
+export function workspaceAccess(method: string, path: string): WorkspaceAccess {
   if (actsForPerson(path)) return "person";
   const roles = workspaceRoles.filter((role) =>
     rolePermissions[role].includes(workspacePermission(method, path, role)),
@@ -35,7 +30,7 @@ export function workspaceAccess(
     roles.map((role) => policyOperation(method, path, role)).filter(Boolean),
   );
   if (found.size > 1)
-    throw new Error(`${method} ${guidePath} falls under several policies.`);
+    throw new Error(`${method} ${path} falls under several policies.`);
   const [policy] = [...found];
   return policy ? { roles, policy: policies[policy] } : { roles };
 }
