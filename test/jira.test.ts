@@ -11,7 +11,16 @@ test(
     const f = await enterpriseFixture("jira");
     t.after(() => f.close());
     process.env.LUX_RUNTIME = "local";
-    const issues: { key: string; fields: { description: unknown } }[] = [];
+    const issues: {
+      key: string;
+      fields: {
+        description: {
+          content: {
+            content: { marks?: { type: string; attrs: { href: string } }[] }[];
+          }[];
+        };
+      };
+    }[] = [];
     let mode: "normal" | "lost" | "rejected" | "offline" = "normal";
     let searches = 0;
     let visible = true;
@@ -135,21 +144,48 @@ test(
           workspace,
         );
       const context = workspace ? "company operator" : "personal";
-      await t.test(
-        `${context} recovers the saved issue after a lost response`,
-        async () => {
-          const id = await finding();
-          const before = issues.length;
-          mode = "lost";
-          assert.equal((await create(id)).status, 502);
-          assert.equal(issues.length, before + 1);
-          mode = "normal";
-          const result = await create(id);
-          assert.equal(result.status, 200);
-          assert.equal(issues.length, before + 1);
-          assert.equal(result.data.key, issues[before]!.key);
-        },
-      );
+      for (const link of [
+        "current",
+        "legacy",
+        ...(workspace ? ["renamed"] : []),
+      ]) {
+        await t.test(
+          `${context} recovers the saved issue after a lost response with a ${link} link`,
+          async () => {
+            const id = await finding();
+            const before = issues.length;
+            mode = "lost";
+            assert.equal((await create(id)).status, 502);
+            assert.equal(issues.length, before + 1);
+            mode = "normal";
+            const issue = issues[before]!;
+            const mark = issue.fields.description.content
+              .at(-1)
+              ?.content[0]?.marks?.find((m) => m.type === "link");
+            assert(mark);
+            assert.match(mark.attrs.href, /\/finding\/[^/]+$/);
+            if (link === "renamed") {
+              assert.match(mark.attrs.href, /\/fieldwork\/finding\/FIE-\d+$/);
+              const renamed = await f.call(
+                admin,
+                "/workspace",
+                "PUT",
+                { name: "Meadow" },
+                workspace,
+              );
+              assert.equal(renamed.status, 200);
+              assert.equal(renamed.data.slug, "meadow");
+            }
+            if (link === "legacy") {
+              mark.attrs.href = `${process.env.APP_ORIGIN}/#finding/${id}`;
+            }
+            const result = await create(id);
+            assert.equal(result.status, 200);
+            assert.equal(issues.length, before + 1);
+            assert.equal(result.data.key, issue.key);
+          },
+        );
+      }
       await t.test(
         `${context} shares a link across simultaneous requests`,
         async () => {
