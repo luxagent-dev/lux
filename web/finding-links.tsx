@@ -1,3 +1,4 @@
+import { fixTestResult, reproductionResult } from "../src/test-result-copy.ts";
 import type { Finding } from "../src/domain.ts";
 import { reproductionSteps } from "../src/finding-steps.ts";
 import { findingTextParts } from "../src/finding-text.ts";
@@ -67,6 +68,8 @@ export function copyFindingReport(
     | "steps"
     | "rootCause"
     | "sourceCode"
+    | "reproduction"
+    | "fixTest"
     | "suggestedFix"
     | "verification"
   >,
@@ -82,6 +85,8 @@ export function copyFindingReport(
         `Surface: ${finding.surface}`,
         finding.rootCause ? `Root cause: ${finding.rootCause}` : "",
         ...(finding.sourceCode ?? []).map(({ url }) => `Code: ${url}`),
+        reproductionResult(finding)?.text ?? "",
+        fixTestResult(finding)?.text ?? "",
         `Steps: ${finding.steps}`,
         finding.suggestedFix ? `Suggested fix: ${finding.suggestedFix}` : "",
         `Verification: ${finding.verification || "Pending"}`,
