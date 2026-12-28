@@ -224,7 +224,7 @@ try {
         assert.match(await notice.innerText(), /Couldn’t connect to Linear\./);
         assert.equal(
           await left(notice.locator("[role=alert]")),
-          await left(page.locator(".page-top h1")),
+          await left(page.locator(".finding-page-main .page-top h1")),
         );
         await page.route(start, (r) => r.fulfill({ body: "" }), { times: 1 });
         const [restart] = await Promise.all([
