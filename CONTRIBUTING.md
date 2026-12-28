@@ -75,7 +75,7 @@ Worker process → src/worker.ts → run-scoped API and execution
 ```
 
 - [`app/`](app/) owns Next.js routing, session entry points, HTTP adapters, and public and account screens. The [workspace route](app/dashboard/[workspace]/[[...path]]/page.tsx) resolves an address and identity through [`open-page.ts`](src/open-page.ts). It hands the opened workspace to [`workspace-page.tsx`](app/workspace-page.tsx), [`workspace.tsx`](app/workspace.tsx), and [`workspace-view.tsx`](app/workspace-view.tsx). The view binds the workspace API client and mounts the dashboard.
-- [`web/`](web/) owns the interactive dashboard, its view state, and its API client. [`web/main.tsx`](web/main.tsx) also mounts the dashboard in the local browser test bundle. Browser-safe domain types and pure rules can come from `src/`, as [`schedule-key.tsx`](web/schedule-key.tsx) does. Keep database, provider credential, and server-only imports behind the API boundary.
+- [`web/`](web/) owns the interactive dashboard, its view state, and its API client. [`web/main.tsx`](web/main.tsx) also mounts the dashboard in the local browser test bundle. Browser-safe domain types and pure rules can come from `src/`, as [`schedule-key.tsx`](web/schedule/schedule-key.tsx) does. Keep database, provider credential, and server-only imports behind the API boundary.
 - [`src/`](src/) owns authorization, shared validation, stored state, and execution. [`src/worker.ts`](src/worker.ts) starts the worker. Schema changes go in [`migrations/`](migrations/) with the code that reads and writes the changed data. Follow [deployment notes](DEPLOYMENT.md) for runtime setup.
 
 ### Change a public guide or page
@@ -92,7 +92,7 @@ bun run build && node test/search-pages-browser.ts
 
 ### Change a dashboard feature
 
-For a schedule reminder, find its call site in [`web/app.tsx`](web/app.tsx) and keep reminder presentation in [`web/schedule-key.tsx`](web/schedule-key.tsx). Put schedule rules used by the browser and server in [`src/schedule-limits.ts`](src/schedule-limits.ts) or the domain module that owns the rule. Trace workspace-bound requests through [`web/workspace-api.ts`](web/workspace-api.ts). Add a view helper next to its only caller and reuse existing UI components.
+For a schedule reminder, find its call site in [`web/app.tsx`](web/app.tsx) and keep reminder presentation in [`web/schedule/schedule-key.tsx`](web/schedule/schedule-key.tsx). Put schedule rules used by the browser and server in [`src/schedule-limits.ts`](src/schedule-limits.ts) or the domain module that owns the rule. Trace workspace-bound requests through [`web/workspace-api.ts`](web/workspace-api.ts). Add a view helper next to its only caller and reuse existing UI components.
 
 The [schedule browser check](test/schedule-browser.ts) uses a local fixture and exercises reminder state in personal and company contexts at phone and desktop widths. Use a production-app check when the change depends on Next.js routing or sign-in.
 
