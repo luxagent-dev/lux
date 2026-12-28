@@ -5,9 +5,7 @@ export const editorTitle = (editor: EditorState) =>
   editor.type === "setup"
     ? "Create agent"
     : editor.type === "project"
-      ? editor.id
-        ? "Project settings"
-        : "Add project"
+      ? "Project settings"
       : editor.type === "credential"
         ? "Save target credential"
         : editor.rerun
