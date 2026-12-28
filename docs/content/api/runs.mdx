@@ -5,7 +5,7 @@ description: Start a run, follow it, read its cost, and pause or stop it.
 
 A run is one piece of work by an agent. The agent holds the repository, the branch and the limits, so a request to start a run can be empty.
 
-Every request goes to `https://luxagent.dev/api/v1` with a token. In a personal workspace, open **Workspace settings**, choose **Lux API tokens**, and create one with **Run tests** access. In a company workspace, an administrator creates it under **Service accounts**. The examples read it from `LUX_TOKEN`.
+The examples read [a token](/api) from `LUX_TOKEN`.
 
 To get the ID of an agent, list them:
 
@@ -207,21 +207,3 @@ Use this after a `202`, before the run has an ID.
 ```json
 { "agentId": "5b0f3c9e-2a1d-4e57-8c43-7d2c1f9b6a10", "queued": false }
 ```
-
-## Errors
-
-Every error has a sentence you can show to a person:
-
-```json
-{ "error": "Run has already ended." }
-```
-
-| Status | Meaning                                                                      |
-| ------ | ---------------------------------------------------------------------------- |
-| `400`  | A field is missing or wrong                                                  |
-| `401`  | The token is missing, expired or revoked                                     |
-| `403`  | The token or your role doesn't allow this                                    |
-| `404`  | There is no such agent or run in this workspace                              |
-| `409`  | It can't be done now, or the idempotency key was used with another body      |
-| `429`  | Too many requests. Wait the number of seconds in the `Retry-After` header    |
-| `500`, `503` | Lux can't answer right now. Try again with the same idempotency key    |
