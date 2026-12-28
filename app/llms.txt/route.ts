@@ -54,7 +54,7 @@ Hosted Lux needs a target it can reach over the public internet. For localhost, 
 
 Start with one agent.
 
-- Public repository: create a project with the repository's address as its \`origin\`, such as \`https://github.com/owner/repository\`. Set the agent's \`branch\` to read another branch than the default.
+- Public repository: create a project with the repository's address as its \`origin\`, such as \`https://github.com/owner/repository\`. Set the agent's \`branch\` to read another branch than the default. Lux decides where to look, so don't ask the user for an area.
 
 To check running software, start with one important flow. Use staging or a test account, not real customer data. If its code is public, set \`sourceRepository\` on the project so Lux reads the code first.
 

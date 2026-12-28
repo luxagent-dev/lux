@@ -111,7 +111,7 @@ export const informationPages: Record<string, PublicPage> = {
     sections: [
       [
         "Prepare a first run",
-        "[Choose a public GitHub repository](/guides/investigate-a-repository), what to look for, and your limits. Pay with Lux credits or your own OpenAI, Anthropic, or Google key. Then start one run and review its findings.",
+        "[Choose a public GitHub repository](/guides/investigate-a-repository) and your limits. Lux decides where to look. Pay with Lux credits or your own OpenAI, Anthropic, or Google key. Then start one run and review its findings.",
         "To check a running app, add the address of one you own or are allowed to test, and a test login if it needs one.",
       ],
       [
