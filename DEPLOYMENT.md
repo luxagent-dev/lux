@@ -18,13 +18,13 @@ Set a separate random `CRON_SECRET`. Vercel calls `/api/cron` once per minute to
 
 | Limit                      | Default |
 | -------------------------- | ------: |
-| Hosted runs at once        |       5 |
+| Hosted runs at once        |       1 |
 | Spending a month           |  $1,000 |
 | Lux credits spent a day    |     $50 |
 | Runs at once, each account |       2 |
 | Spending a month, account  |    $100 |
 
-`LUX_MONTHLY_CENTS` sets the monthly spending limit for the whole deployment, and `LUX_HOSTED_DAILY_LIMIT_CENTS` sets how much all runs paid with Lux credits can use in 24 hours. Operators raise an account's allowance with `scripts/account-allowance.ts` or the operator API. Users can set lower limits for themselves. A run holds its full cost limit when it starts, and is charged its recorded cost when it ends. Pausing does not extend the run's hard expiry. Provider usage can arrive late and pass these limits, so also set a budget with each provider.
+`LUX_MAX_MACHINES` sets how many hosted runs can work at once, from 1 to 100. `.env.example` sets it to 10. `LUX_MONTHLY_CENTS` sets the monthly spending limit for the whole deployment, and `LUX_HOSTED_DAILY_LIMIT_CENTS` sets how much all runs paid with Lux credits can use in 24 hours. Operators raise an account's allowance with `scripts/account-allowance.ts` or the operator API. Users can set lower limits for themselves. A run holds its full cost limit when it starts, and is charged its recorded cost when it ends. Pausing does not extend the run's hard expiry. Provider usage can arrive late and pass these limits, so also set a budget with each provider.
 
 Configure credential variable names on each project or MCP connection. Use **Credentials** to save or replace values. Values use account/project/name-bound authenticated encryption and are never returned by the dashboard API.
 
