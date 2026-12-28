@@ -27,7 +27,7 @@ export function GET() {
     .join("\n");
   const text = `# Lux
 
-> Lux is an autonomous software engineer that finds and fixes bugs in your codebase. It reads a public GitHub repository, on a schedule or on demand, and reports each bug with the lines that are wrong, the root cause, steps to reproduce, and a suggested fix.
+> Lux is an autonomous agent that finds and fixes bugs in your codebase. It reads a public GitHub repository, on a schedule or on demand, and reports each bug with the lines that are wrong, the root cause, steps to reproduce, and a suggested fix.
 
 Nothing has to be running. Lux reads the code and does not run it. If the software is running somewhere, Lux can also check bugs there: in a web app, HTTP API, MCP server, or CLI. Those findings include requests, screenshots, or recordings.
 
