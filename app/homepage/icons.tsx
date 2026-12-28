@@ -49,6 +49,8 @@ import Plug01Icon from "@hugeicons/core-free-icons/Plug01Icon";
 import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
 import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon";
 import MinusSignIcon from "@hugeicons/core-free-icons/MinusSignIcon";
+import Link01Icon from "@hugeicons/core-free-icons/Link01Icon";
+import Wrench01Icon from "@hugeicons/core-free-icons/Wrench01Icon";
 import UserIcon from "@hugeicons/core-free-icons/UserIcon";
 
 const ICONS = {
@@ -103,6 +105,8 @@ const ICONS = {
   new: PencilEdit02Icon,
   back: ArrowLeft01Icon,
   open: ArrowDown01Icon,
+  link: Link01Icon,
+  wrench: Wrench01Icon,
 };
 
 export type IconName = keyof typeof ICONS;

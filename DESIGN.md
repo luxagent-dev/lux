@@ -56,7 +56,7 @@ File names below are in `app/homepage` unless they have a path.
 
 **C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for the hero, and for one small highlight in a section, such as a label on one card. In the hero, gold is code with a bug and blue is its fix. Neither may show a status, a severity, or a chart series.
 
-**C6.** Severity must stay gray: four bars and a word. Copy `SeverityMark` in `console-parts.tsx`.
+**C6.** Severity must stay gray: four bars and a word. Copy `SeverityMark` in `console-parts.tsx`. In the list of findings, four squares replace the bars, and each state has its own icon (`ListMark`): gold for work under way, green for fixed, red for invalid, gray for the rest.
 
 **C7.** Color must never be the only signal. Put a word, an icon, or a sign (+ or −) beside it.
 

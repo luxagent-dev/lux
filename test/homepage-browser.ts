@@ -1,5 +1,5 @@
 // Failures: the homepage scrolls sideways, logs errors, or loses its fonts; a
-// link goes nowhere or to the wrong page; the demo console, its menus, or the
+// link goes nowhere or to the wrong page; the demo console, its list, its menus, or the
 // links that open it stop working; the page needs scripts to be read; its
 // styles or fonts reach another page, or the product's reach it; a workspace
 // link stops leading to sign-in; search engines and link previews lose the
@@ -315,6 +315,25 @@ try {
     // Scrolling loads the code for each demo further down.
     const product = page.getByRole("region", { name: "Product" });
     await product.scrollIntoViewIfNeeded();
+    // Each finding names its state, and all titles start at the same place.
+    const rows = product.locator("[data-inbox] [data-row]");
+    await rows.getByText("In progress", { exact: true }).first().waitFor({
+      state: "attached",
+    });
+    assert.equal(
+      await rows.getByText(/^(Triage|Planned|In progress)$/).count(),
+      await rows.count(),
+    );
+    assert.equal(
+      new Set(
+        await rows.evaluateAll((all) =>
+          all.map((row) =>
+            Math.round(row.firstElementChild!.getBoundingClientRect().x),
+          ),
+        ),
+      ).size,
+      1,
+    );
     await product.getByRole("button", { name: "Filter" }).last().click();
     const menu = page.getByRole("menu", { name: "Filter" });
     await menu.waitFor();

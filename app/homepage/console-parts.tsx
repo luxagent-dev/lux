@@ -114,17 +114,80 @@ export function StatusMark({ status }: { status: FindingStatus }) {
   );
 }
 
+/** In the list of findings each state has its own shape. Gold is for work under way. */
+const LIST_MARK: Record<FindingStatus, { icon: IconName; color: string }> = {
+  triage: { icon: "inbox", color: "text-[#a4a4a2]" },
+  planned: { icon: "scheduled", color: "text-[#a4a4a2]" },
+  progress: { icon: "wrench", color: "text-highlight" },
+  fixed: { icon: "check", color: "text-success" },
+  invalid: { icon: "close", color: "text-danger" },
+  duplicate: { icon: "link", color: "text-[#a4a4a2]" },
+};
+
+/** Its name shows on hover, and is always there on a phone or a touch screen. */
+export function ListMark({
+  status,
+  checking,
+}: {
+  status: FindingStatus;
+  /** Marked fixed, and Lux has not checked it yet. */
+  checking: boolean;
+}) {
+  const { icon, color } = LIST_MARK[status];
+  const name = checking ? "Checking fix" : STATUS[status];
+  return (
+    <span
+      data-tip={name}
+      className="relative flex h-5 items-center justify-end gap-1 whitespace-nowrap"
+    >
+      {checking ? (
+        <span
+          aria-hidden="true"
+          className="spin size-4 shrink-0 rounded-full border-2 border-white/[0.16] border-r-highlight"
+        />
+      ) : (
+        <Icon name={icon} className={`size-4 shrink-0 ${color}`} />
+      )}
+      <span className="text-[max(0.75rem,12px)] text-[#a4a4a2] lg:[@media(hover:hover)]:sr-only">
+        {name}
+      </span>
+    </span>
+  );
+}
+
 const LEVELS: Severity[] = ["Low", "Medium", "High", "Critical"];
 
-/** Quiet on purpose: red is for something failing, not for a word. */
-export function SeverityMark({ level }: { level: Severity }) {
+/** Quiet on purpose: red is for something failing, not for a word. The list of findings has squares, which fill from the bottom left. */
+export function SeverityMark({
+  level,
+  squares,
+}: {
+  level: Severity;
+  squares?: boolean;
+}) {
+  const at = LEVELS.indexOf(level);
+  if (squares)
+    return (
+      <span className="inline-flex items-center gap-2 whitespace-nowrap">
+        <span aria-hidden="true" className="grid grid-cols-2 gap-[0.125rem]">
+          {[2, 3, 0, 1].map((i) => (
+            <span
+              key={i}
+              className={`size-[0.3125rem] ${i <= at ? "bg-[#a4a4a2]" : "bg-white/[0.16]"}`}
+            />
+          ))}
+        </span>
+        {level}
+        <span className="sr-only"> severity</span>
+      </span>
+    );
   return (
     <span className="inline-flex items-center gap-[0.45em] whitespace-nowrap text-[#a8a8a6]">
       <span aria-hidden="true" className="flex items-end gap-[0.125em]">
         {LEVELS.map((x, i) => (
           <span
             key={x}
-            className={`w-[0.1875em] rounded-[0.0625em] ${i <= LEVELS.indexOf(level) ? "bg-current" : "bg-white/[0.16]"}`}
+            className={`w-[0.1875em] rounded-[0.0625em] ${i <= at ? "bg-current" : "bg-white/[0.16]"}`}
             style={{ height: `${0.3 + i * 0.17}em` }}
           />
         ))}

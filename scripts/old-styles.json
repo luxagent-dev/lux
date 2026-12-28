@@ -54,7 +54,7 @@
     "color #d2d2d0": 1,
     "color #d8d8d8": 1,
     "color #dafbe1": 1,
-    "color #dcdcda": 9,
+    "color #dcdcda": 8,
     "color #dededc": 1,
     "color #e0e0de": 2,
     "color #e1e2e4": 1,
@@ -195,7 +195,7 @@
     "color #9a9a98": 3,
     "color #9a9a9a": 3,
     "color #b4b4b2": 1,
-    "color #dcdcda": 2,
+    "color #dcdcda": 1,
     "radius 0.3125rem": 1
   },
   "app/homepage/console-details.tsx": {

@@ -35,9 +35,9 @@ import {
   outcome,
   pending,
   RunRow,
+  ListMark,
   SeverityMark,
   STATUS,
-  StatusMark,
   type ConsoleState,
   type Place,
 } from "./console-parts.tsx";
@@ -749,7 +749,7 @@ export function ConsoleDemo() {
           <ul
             data-inbox
             data-keys
-            className="console-main min-h-0 flex-1 lg:overflow-y-auto lg:p-[0.375rem]"
+            className="console-main min-h-0 flex-1 lg:overflow-y-auto"
           >
             {list.map((f) => {
               const on = shown?.id === f.id;
@@ -760,25 +760,25 @@ export function ConsoleDemo() {
                     data-row={f.id}
                     aria-current={on ? "true" : undefined}
                     onClick={(e) => pick(e, f.id)}
-                    className={`grid w-full cursor-pointer grid-cols-[1.15em_minmax(0,1fr)_auto] gap-x-[0.7em] gap-y-[0.1875rem] px-[0.625rem] py-[0.5625rem] text-left leading-[1.45] focus-visible:-outline-offset-2 max-lg:border-b max-lg:border-white/[0.05] max-lg:px-4 max-lg:py-3 lg:rounded-[0.5rem] ${
+                    className={`grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1 border-b border-white/[0.05] py-3 pl-6 pr-4 text-left transition-colors duration-100 focus-visible:-outline-offset-2 ${
                       on ? "lg:bg-white/[0.07]" : "hover:bg-white/[0.035]"
                     }`}
                   >
-                    <span className="flex h-[1.45em] items-center">
-                      <StatusMark status={f.status} />
-                    </span>
                     <span
-                      className={`font-medium ${on ? "text-white" : "text-[#dcdcda]"}`}
+                      className={`leading-5 ${on ? "lg:text-white" : ""} text-[#ededeb]`}
                     >
                       {f.title}
                     </span>
-                    <span className="flex items-center gap-1 self-start tabular-nums text-[#858585]">
-                      {f.age}
-                      <Icon name="chevron" className="size-4 lg:hidden" />
+                    <ListMark
+                      status={f.status}
+                      checking={waiting.includes(f.id)}
+                    />
+                    <span className="flex min-w-0 items-center gap-2 text-[max(0.75rem,12px)] leading-4 text-[#858585]">
+                      <SeverityMark level={f.severity} squares />
+                      <span className="truncate">{f.page}</span>
                     </span>
-                    <span className="col-start-2 col-end-4 flex flex-wrap items-center gap-x-[0.7em] text-[#858585]">
-                      <SeverityMark level={f.severity} />
-                      <span>{f.page}</span>
+                    <span className="text-right text-[max(0.75rem,12px)] leading-4 tabular-nums text-[#858585]">
+                      {f.age}
                     </span>
                   </button>
                 </li>
