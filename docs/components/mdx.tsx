@@ -124,7 +124,9 @@ export const mdx = {
   ol: (props: ComponentProps<"ol">) => (
     <ol className={`${LIST} list-decimal`} {...props} />
   ),
-  li: (props: ComponentProps<"li">) => <li className="pl-1" {...props} />,
+  li: (props: ComponentProps<"li">) => (
+    <li className="pl-1 [&>figure]:mb-3 [&>figure]:mt-3" {...props} />
+  ),
   strong: (props: ComponentProps<"strong">) => (
     <strong className="font-[550] text-ink" {...props} />
   ),

@@ -15,7 +15,7 @@ import { Glide } from "./glide.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 import { DocsLink } from "./link.tsx";
 import { ICON_BUTTON, LABEL } from "./look.ts";
-import { useActiveHeading } from "./reading.ts";
+import { useReachedHeading } from "./reading.ts";
 import { SearchButton, openSearch } from "./search.tsx";
 import { useShell } from "./shell.tsx";
 import { ThemeChoice } from "./theme.tsx";
@@ -26,7 +26,7 @@ const ROW =
 /** One page, and the group below it if it has one. */
 function Row({ page }: { page: NavigationPage }) {
   const path = usePathname();
-  const heading = useActiveHeading();
+  const heading = useReachedHeading();
   const id = useId();
   const { title, href, icon, children = [] } = page;
   const here = path === href;
@@ -207,7 +207,7 @@ function NameMenu({ logo }: { logo: ReactNode }) {
         <div
           role="menu"
           aria-label="Lux docs"
-          className="absolute left-0 top-[calc(100%+0.375rem)] z-20 w-60 rounded-[0.875rem] border border-edge bg-menu p-1.5 text-[0.875rem] shadow-[var(--console-shadow)]"
+          className="absolute left-0 top-[calc(100%+0.375rem)] z-20 w-[14.25rem] rounded-[0.875rem] border border-edge bg-menu p-1.5 text-[0.875rem] shadow-[var(--console-shadow)]"
         >
           <button
             type="button"
@@ -270,7 +270,7 @@ export function Sidebar({ logo }: { logo: ReactNode }) {
       aria-label="Docs"
       data-over="menu"
       inert={over === "outline"}
-      className={`no-print flex min-h-0 flex-col overflow-hidden border-r border-line bg-side text-[0.875rem] max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:w-72 max-lg:transition-[translate,visibility] max-lg:duration-[240ms] max-lg:ease-[cubic-bezier(0.2,0,0,1)] lg:row-span-2 lg:row-start-1 lg:transition-[width] lg:duration-[260ms] lg:ease-[cubic-bezier(0.3,0,0,1)] ${open ? "" : "max-lg:invisible max-lg:-translate-x-full"} ${folded ? "lg:w-14" : "lg:w-[15.5rem]"}`}
+      className={`no-print flex min-h-0 flex-col overflow-hidden border-r border-line bg-side text-[0.875rem] max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:w-72 max-lg:duration-[240ms] max-lg:ease-[cubic-bezier(0.2,0,0,1)] lg:row-span-2 lg:row-start-1 lg:transition-[width] lg:duration-[260ms] lg:ease-[cubic-bezier(0.3,0,0,1)] ${open ? "max-lg:transition-[translate]" : "max-lg:invisible max-lg:-translate-x-full max-lg:transition-[translate,visibility]"} ${folded ? "lg:w-14" : "lg:w-[15.5rem]"}`}
     >
       <div className="relative z-10 flex h-16 shrink-0 items-center gap-1 px-2">
         <div className={`min-w-0 flex-1 ${folded ? "lg:hidden" : ""}`}>

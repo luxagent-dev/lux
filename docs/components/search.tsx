@@ -211,7 +211,10 @@ export function Search() {
     <dialog
       ref={dialog}
       aria-label="Search the docs"
-      onClose={() => setOpen(false)}
+      onClose={(event) => {
+        // The event comes late. By then the window may be open again.
+        if (!event.currentTarget.open) setOpen(false);
+      }}
       onCancel={(event) => {
         // Escape clears the words first, and closes the second time.
         if (!query) return;

@@ -15,7 +15,7 @@ import { SITE, SOURCE } from "../lib/site.ts";
 import { GithubMark, Icon } from "./icons.tsx";
 import { DocsLink } from "./link.tsx";
 import { ICON_BUTTON } from "./look.ts";
-import { PANE, jump, letGo } from "./reading.ts";
+import { GONE, PANE, jump, letGo } from "./reading.ts";
 import { Search } from "./search.tsx";
 import { Sidebar } from "./sidebar.tsx";
 
@@ -246,9 +246,12 @@ export function Frame({
       letGo();
       pane.scrollBy({ top: by, behavior: "smooth" });
     };
+    const gone = () => show("");
+    addEventListener(GONE, gone);
     addEventListener("popstate", pop);
     addEventListener("keydown", key);
     return () => {
+      removeEventListener(GONE, gone);
       removeEventListener("popstate", pop);
       removeEventListener("keydown", key);
     };

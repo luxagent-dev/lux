@@ -62,7 +62,7 @@ export function Rail({
       data-over="outline"
       inert={over === "menu"}
       style={{ "--rail": outline ? `${width}px` : "0px" } as object}
-      className={`no-print relative flex min-h-0 flex-col overflow-hidden bg-main text-[0.875rem] max-xl:fixed max-xl:bottom-0 max-xl:right-0 max-xl:z-40 max-xl:transition-[translate,visibility] max-xl:duration-[260ms] max-xl:ease-[cubic-bezier(0.2,0,0,1)] max-sm:inset-x-0 max-sm:top-[4.25rem] max-sm:rounded-t-[1.25rem] sm:max-xl:top-0 sm:max-xl:w-80 sm:max-xl:border-l sm:max-xl:border-line xl:col-start-3 xl:row-span-2 xl:row-start-1 xl:w-[var(--rail)] ${moving ? "" : "xl:transition-[width,visibility] xl:duration-[240ms] xl:ease-[cubic-bezier(0.2,0,0,1)]"} ${outline ? "" : "xl:invisible"} ${open ? "" : "max-sm:translate-y-full max-xl:invisible sm:max-xl:translate-x-full"}`}
+      className={`no-print relative flex min-h-0 flex-col overflow-hidden bg-main text-[0.875rem] max-xl:fixed max-xl:bottom-0 max-xl:right-0 max-xl:z-40 max-xl:duration-[260ms] max-xl:ease-[cubic-bezier(0.2,0,0,1)] max-sm:inset-x-0 max-sm:top-[4.25rem] max-sm:rounded-t-[1.25rem] sm:max-xl:top-0 sm:max-xl:w-80 sm:max-xl:border-l sm:max-xl:border-line xl:col-start-3 xl:row-span-2 xl:row-start-1 xl:w-[var(--rail)] ${moving ? "" : "xl:transition-[width,visibility] xl:duration-[240ms] xl:ease-[cubic-bezier(0.2,0,0,1)]"} ${outline ? "" : "xl:invisible"} ${open ? "max-xl:transition-[translate]" : "max-xl:transition-[translate,visibility] max-sm:translate-y-full max-xl:invisible sm:max-xl:translate-x-full"}`}
     >
       <div
         role="separator"
@@ -123,7 +123,6 @@ export function Rail({
                         if (!isPlain(event)) return;
                         event.preventDefault();
                         letGo();
-                        setOver("");
                         go(`#${id}`);
                       }}
                       className={`flex min-h-7 items-center rounded-[0.5rem] py-1 pr-2 leading-[1.125rem] text-sub transition-colors duration-150 hover:text-ink aria-[current=location]:bg-active aria-[current=location]:text-ink max-xl:min-h-11 ${depth > 2 ? "pl-5" : "pl-2"}`}
