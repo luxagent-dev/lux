@@ -971,7 +971,6 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     await this.call(() => this.anthropic.beta.sessions.archive(id));
     if (this.resources) {
       await this.call(() => this.anthropic.beta.sessions.delete(id));
-      await this.cleanupAttempt();
     } else {
       for (const file of (raw.metadata.lux_uploads || "")
         .split(",")
