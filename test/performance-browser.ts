@@ -125,7 +125,7 @@ try {
                     exact: true,
                   })
                 : page.getByRole("heading", {
-                    name: "Lux finds bugs on your app while you sleep",
+                    name: "Lux finds bugs in your code while you sleep",
                     exact: true,
                   })
               : page.getByRole("button", { name: "Run example", exact: true })
