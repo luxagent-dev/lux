@@ -16,10 +16,10 @@ const listed = navigation.flatMap((group) =>
 );
 
 test("the API description matches the code that serves the API", () => {
-  assert.equal(
-    readFileSync(API_FILE, "utf8"),
-    docsApi(),
-    "Run node scripts/docs-api.ts",
+  assert.deepEqual(
+    JSON.parse(readFileSync(API_FILE, "utf8")),
+    JSON.parse(docsApi()),
+    "Run node scripts/docs-api.ts and bun fmt docs/api.json",
   );
 });
 

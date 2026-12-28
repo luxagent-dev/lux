@@ -13,10 +13,7 @@
     "/agents/{id}/runs": {
       "post": {
         "x-permission": "run",
-        "x-roles": [
-          "Administrator",
-          "Operator"
-        ],
+        "x-roles": ["Administrator", "Operator"],
         "parameters": [
           {
             "name": "id",
@@ -36,10 +33,7 @@
                 "properties": {
                   "paymentMethod": {
                     "type": "string",
-                    "enum": [
-                      "prepaid",
-                      "customer_key"
-                    ]
+                    "enum": ["prepaid", "customer_key"]
                   },
                   "providerKeyId": {
                     "type": "string",
@@ -62,10 +56,7 @@
     "/agents/{id}/preflight": {
       "post": {
         "x-permission": "run",
-        "x-roles": [
-          "Administrator",
-          "Operator"
-        ],
+        "x-roles": ["Administrator", "Operator"],
         "parameters": [
           {
             "name": "id",
@@ -85,10 +76,7 @@
                 "properties": {
                   "paymentMethod": {
                     "type": "string",
-                    "enum": [
-                      "prepaid",
-                      "customer_key"
-                    ]
+                    "enum": ["prepaid", "customer_key"]
                   },
                   "providerKeyId": {
                     "type": "string",
@@ -111,11 +99,7 @@
     "/runs/{id}": {
       "get": {
         "x-permission": "read",
-        "x-roles": [
-          "Administrator",
-          "Operator",
-          "Viewer"
-        ],
+        "x-roles": ["Administrator", "Operator", "Viewer"],
         "parameters": [
           {
             "name": "id",
@@ -142,11 +126,7 @@
     "/runs/{id}/cost": {
       "get": {
         "x-permission": "read",
-        "x-roles": [
-          "Administrator",
-          "Operator",
-          "Viewer"
-        ],
+        "x-roles": ["Administrator", "Operator", "Viewer"],
         "parameters": [
           {
             "name": "id",
@@ -163,10 +143,7 @@
     "/runs/{id}/control": {
       "post": {
         "x-permission": "run",
-        "x-roles": [
-          "Administrator",
-          "Operator"
-        ],
+        "x-roles": ["Administrator", "Operator"],
         "parameters": [
           {
             "name": "id",
@@ -186,22 +163,14 @@
                 "properties": {
                   "command": {
                     "type": "string",
-                    "enum": [
-                      "pause",
-                      "resume",
-                      "stop",
-                      "message",
-                      "close"
-                    ]
+                    "enum": ["pause", "resume", "stop", "message", "close"]
                   },
                   "message": {
                     "type": "string",
                     "maxLength": 10000
                   }
                 },
-                "required": [
-                  "command"
-                ],
+                "required": ["command"],
                 "additionalProperties": false
               }
             }
@@ -212,10 +181,7 @@
     "/agents/{id}/queued-start": {
       "delete": {
         "x-permission": "run",
-        "x-roles": [
-          "Administrator",
-          "Operator"
-        ],
+        "x-roles": ["Administrator", "Operator"],
         "parameters": [
           {
             "name": "id",

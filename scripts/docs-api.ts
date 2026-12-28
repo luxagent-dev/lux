@@ -3,7 +3,7 @@
 // API, so a page can't say something else. test/docs-site.test.ts fails when
 // the file is old.
 //
-//   node scripts/docs-api.ts
+//   node scripts/docs-api.ts && bun fmt docs/api.json
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
