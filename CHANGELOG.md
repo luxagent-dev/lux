@@ -4,12 +4,12 @@
 
 First public release.
 
-- Scoped test agents for web apps, HTTP APIs, MCP tools, and CLIs.
+- Agents that find bugs in web apps, HTTP APIs, MCP servers, and CLIs, and can read a public GitHub repository first.
 - OpenAI, Anthropic, and Google managed agents, with hosted or local Podman execution.
 - Verified findings with recorded evidence, a triage inbox, fix checks, and regression tests.
 - Schedules, saved API tokens through vaults, login placeholders, and input files.
 - REST API, MCP server, Slack and Discord bots, and the standalone `lux` CLI.
-- Draft-fix PRs for confirmed bugs, configured per project with any public GitHub repository.
+- Draft-fix PRs for the bugs they find, configured per project with any public GitHub repository.
 
 ### Upgrading a self-hosted server
 
