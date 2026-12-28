@@ -15,7 +15,8 @@ test(
     let mode: "normal" | "lost" | "rejected" | "offline" = "normal";
     let searches = 0;
     let visible = true;
-    let searchFailed = false;
+    let searchStatus = 200;
+    let searchProject = "FW";
     const server = createServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -31,9 +32,9 @@ test(
         });
       if (req.method === "POST" && req.url === "/rest/api/3/search/jql") {
         searches++;
-        if (searchFailed) return reply(503, {});
         const { jql, fields, nextPageToken } = JSON.parse(body);
-        assert.match(jql, /project = "FW"/);
+        assert(jql.startsWith(`project = "${searchProject}"`));
+        if (searchStatus !== 200) return reply(searchStatus, {});
         assert.deepEqual(fields, ["description"]);
         if (!visible) return reply(200, { issues: [], isLast: true });
         if (issues.length > 1 && !nextPageToken)
@@ -45,6 +46,7 @@ test(
         return reply(200, { issues: issues.slice(-1), isLast: true });
       }
       if (req.method === "POST" && req.url === "/rest/api/3/issue") {
+        assert.equal(JSON.parse(body).fields.project.key, "FW");
         if (mode === "rejected") return reply(400, {});
         if (mode === "offline") return reply(503, {});
         const key = `FW-${issues.length + 1}`;
@@ -188,16 +190,43 @@ test(
             "UPDATE lux_jira_creations SET created_at=now()-interval '2 minutes' WHERE owner=$1 AND finding_id=$2",
             [owner, id],
           );
-          searchFailed = true;
+          searchStatus = 503;
           assert.equal((await create(id)).status, 502);
           assert.equal(issues.length, before);
-          searchFailed = false;
+          searchStatus = 200;
           assert.equal((await create(id)).status, 200);
           visible = true;
           assert.equal(searches, count + 3);
           assert.equal(issues.length, before + 1);
         },
       );
+      for (const project of ["OLD", "FW"]) {
+        for (const status of [400, 404, 401, 403, 422, 429, 500, 503]) {
+          await t.test(
+            `${context} searches ${project} with Jira response ${status}`,
+            async () => {
+              const id = await finding();
+              await f.pool.query(
+                `INSERT INTO lux_jira_creations(owner,finding_id,site_url,project_key,state,created_at)
+               VALUES($1,$2,$3,$4,'uncertain',now()-interval '2 minutes')`,
+                [owner, id, siteUrl, project],
+              );
+              const before = issues.length;
+              searchProject = project;
+              searchStatus = status;
+              const result = await create(id);
+              searchStatus = 200;
+              const proceed =
+                project === "OLD" && (status === 400 || status === 404);
+              assert.equal(
+                result.status,
+                proceed ? 200 : [401, 403, 404].includes(status) ? 400 : 502,
+              );
+              assert.equal(issues.length, before + Number(proceed));
+            },
+          );
+        }
+      }
     }
   },
 );

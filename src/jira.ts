@@ -77,7 +77,13 @@ const createdIssue = z.object({
   key: z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/),
 });
 
-class JiraRejection extends UserError {}
+class JiraRejection extends UserError {
+  readonly jiraStatus: number;
+  constructor(message: string, status: number, jiraStatus: number) {
+    super(message, status);
+    this.jiraStatus = jiraStatus;
+  }
+}
 
 async function jiraRequest(
   site: string,
@@ -109,14 +115,16 @@ async function jiraRequest(
     throw new JiraRejection(
       "Jira rejected the email or API token. Check them and try again.",
       400,
+      response.status,
     );
   if (response.status === 404)
     throw new JiraRejection(
       "Jira project not found. Check the project key.",
       400,
+      response.status,
     );
   if ([400, 422, 429].includes(response.status))
-    throw new JiraRejection("Jira rejected the request.", 502);
+    throw new JiraRejection("Jira rejected the request.", 502, response.status);
   ensure(
     response.status >= 200 && response.status < 300,
     "Jira rejected the request.",
@@ -463,7 +471,15 @@ export async function createJiraIssue(
           prior.project_key,
           prior.age_minutes,
           source,
-        );
+        ).catch((error: unknown) => {
+          if (
+            prior.project_key !== row.project_key &&
+            error instanceof JiraRejection &&
+            (error.jiraStatus === 400 || error.jiraStatus === 404)
+          )
+            return null;
+          throw error;
+        });
         if (key) return { link: await save(row.site_url, key) };
       }
       // Give Jira a minute to index a new issue. A second transaction checks
