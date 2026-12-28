@@ -2322,7 +2322,7 @@ export function createServer(db: Db, onChange: () => void) {
       );
       ensure(
         !known?.private,
-        `Lux can't read ${repository}. Check its name and that it is public.`,
+        `Lux can't read ${repository}. Check its name. If it is private, it must be added from your connected GitHub account.`,
         409,
       );
       // The demo asks GitHub nothing, so it can't name another repository's

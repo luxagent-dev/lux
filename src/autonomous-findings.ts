@@ -258,7 +258,8 @@ export async function saveAutonomousFindings(
     "The agent report exceeds the storage limit.",
   );
   const report = parseRunReport(run, redactReport(answer, secrets));
-  const readCode = run.investigation && codeReader(run.investigation, privateCode?.read);
+  const readCode =
+    run.investigation && codeReader(run.investigation, privateCode?.read);
   const origins = new Set([
     run.snapshot.project.origin,
     ...(run.snapshot.agent.additionalOrigins ?? []),

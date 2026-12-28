@@ -36,6 +36,7 @@ import { softwarePlanSchema } from "./software-plan.ts";
 import { validateSchedule } from "./schedule-validation.ts";
 import { DEFAULT_AGENT_NAME, DEFAULT_TEST } from "./test-defaults.ts";
 
+import { modelProvider } from "./models.ts";
 import { EXECUTION_IDS } from "./execution.ts";
 import { UserError } from "./user-error.ts";
 export { DEFAULT_MODEL as MODEL } from "./models.ts";
@@ -588,12 +589,15 @@ export const setupSchema = z
     reuseProject: z.boolean().optional(),
   })
   .strict();
+export const PRIVATE_MODEL_MESSAGE =
+  "Gemini models can't read private repositories yet. Choose a Claude or GPT model.";
 export function validateAgentProject(
   agent: Pick<AgentInput, "mcpTools"> &
     Partial<
       Pick<
         AgentInput,
         | "branch"
+        | "model"
         | "execution"
         | "additionalOrigins"
         | "apiCredentials"
@@ -602,9 +606,17 @@ export function validateAgentProject(
         | "expectations"
       >
     >,
-  project: Pick<ProjectInput, "mcps" | "origin">,
+  project: Pick<ProjectInput, "mcps" | "origin"> &
+    Partial<Pick<Project, "privateRepository">>,
 ) {
   if (projectRepository(project)) {
+    ensure(
+      !project.privateRepository ||
+        !agent.model ||
+        modelProvider(agent.model) !== "google",
+      PRIVATE_MODEL_MESSAGE,
+      409,
+    );
     ensure(
       agent.execution !== "local_worker",
       "Agents read a repository in the hosted sandbox. Choose hosted execution.",

@@ -108,6 +108,9 @@ function codeOnlyRequest({
   schema: z.ZodType;
   code: Buffer;
 }) {
+  const tools: AgentToolParam[] = [];
+  const env: Record<string, string> = {};
+  const vault_ids: string[] = [];
   const parts = Array.from(
     { length: Math.ceil(code.length / ARCHIVE_PART) },
     (_, index) => ({
@@ -122,7 +125,7 @@ function codeOnlyRequest({
     agent: {
       model,
       instructions: `${instructions}\n${REPORT_INSTRUCTIONS}`,
-      tools: [] as AgentToolParam[],
+      tools,
       text: {
         format: {
           type: "json_schema" as const,
@@ -143,9 +146,9 @@ function codeOnlyRequest({
           cwd: "/workspace",
         },
       ],
-      env: {} as Record<string, string>,
+      env,
     },
-    vault_ids: [] as string[],
+    vault_ids,
     input: task,
     metadata,
   } satisfies SessionRequest;
