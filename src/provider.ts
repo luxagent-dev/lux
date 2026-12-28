@@ -9,7 +9,10 @@ import {
 import { executionSignal } from "./execution-scope.ts";
 import { providerFetch } from "./provider-request.ts";
 import OpenAI from "openai";
-import { testingInstructions } from "./agent-instructions.ts";
+import {
+  investigationInstructions,
+  testingInstructions,
+} from "./agent-instructions.ts";
 import * as z from "zod";
 import { evidenceReportSchema } from "./autonomous-findings.ts";
 import { nativeBrowserRuntime } from "./native-browser-runtime.ts";
@@ -205,6 +208,8 @@ export class AgentsAPI {
       mcps: Project["mcps"];
       mcpTools: string[];
       reportSchema?: z.ZodType;
+      // The agent reads code instead of testing an app.
+      investigation?: boolean;
       repairSchema?: Record<string, unknown>;
       browser: NativeBrowserAccess;
     },
@@ -224,7 +229,7 @@ export class AgentsAPI {
     return {
       agent: {
         model,
-        instructions: `${testingInstructions(userInstructions)}\nReturn the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Use blockers only for access or setup failures that kept you from doing the task, and never report them as findings. If one check was refused or unavailable but you could test the rest, list that check as not tested and keep testing. Use an empty findings array when no bug meets the standard.`,
+        instructions: `${(access.investigation ? investigationInstructions : testingInstructions)(userInstructions)}\nReturn the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Use blockers only for access or setup failures that kept you from doing the task, and never report them as findings. If one check was refused or unavailable but you could test the rest, list that check as not tested and keep testing. Use an empty findings array when no bug meets the standard.`,
         tools: [
           browser.tool,
           ...(access?.mcps ?? []).flatMap((connection): AgentToolParam[] => {

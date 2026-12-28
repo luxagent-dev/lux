@@ -3,6 +3,7 @@ import {
   duplicateMcpConnectionMessage,
   ensure,
   projectAccessFields,
+  requireRepositoryProject,
   savedProjectSchema,
   uniqueMcpConnectionNames,
   validateAgentProject,
@@ -17,7 +18,7 @@ export function editProject(
   current: ProjectInput,
   patch: z.infer<typeof projectPatchSchema>,
   others: readonly ProjectInput[],
-  agents: readonly Pick<Agent, "mcpTools">[],
+  agents: readonly Agent[],
 ) {
   // Defaults a saved project lacks are not a change.
   const saved = savedProjectSchema.parse({
@@ -36,6 +37,7 @@ export function editProject(
       uniqueMcpConnectionNames(next.mcps),
     duplicateMcpConnectionMessage,
   );
+  requireRepositoryProject(next);
   next.name ||= next.origin.slice(0, 200);
   ensure(
     !others.some((p) => p.origin === next.origin),

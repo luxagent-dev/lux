@@ -1,9 +1,11 @@
 import { repeatedBug } from "./known-bugs.ts";
-import { agentReportJSON } from "./agent-report.ts";
+import { agentReportJSON, redactReport } from "./agent-report.ts";
+import { codeReader, quotedCodeSchema } from "./code-evidence.ts";
+import { codeUrl } from "./repository-address.ts";
 import { findingResolutions } from "./fix-check.ts";
 import { softwareSurfaces } from "./software-plan.ts";
 import * as z from "zod";
-import { ensure, fingerprint, inScope, redact, UserError } from "./domain.ts";
+import { ensure, fingerprint, inScope, UserError } from "./domain.ts";
 import type { Evidence, Run, Finding } from "./domain.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export type { BugSuggestion } from "./bug-suggestions.ts";
@@ -78,6 +80,21 @@ const receivedHuntReportSchema = huntReportSchema.partial({
   blockersStoppedTesting: true,
 });
 
+// A repository run has no running app to observe. Its findings quote the code,
+// and Lux reads the quoted lines itself before it saves them.
+export const investigationReportSchema = huntReportSchema.extend({
+  findings: z
+    .array(
+      huntReportSchema.shape.findings.element
+        .omit({ surface: true, primaryEvidenceId: true, evidenceIds: true })
+        .extend({
+          rootCause: text,
+          code: z.array(quotedCodeSchema).min(1).max(4),
+        }),
+    )
+    .max(50),
+});
+
 // A preview run also says what it covered, for the pull request comment.
 export const previewReportSchema = evidenceReportSchema.extend({
   findings: z
@@ -111,7 +128,8 @@ type Report =
   | z.infer<typeof previewReportSchema>
   | z.infer<typeof evidenceReportSchema>
   | z.infer<typeof knownBugsReportSchema>
-  | z.infer<typeof receivedHuntReportSchema>;
+  | z.infer<typeof receivedHuntReportSchema>
+  | z.infer<typeof investigationReportSchema>;
 type ReportFinding = Report["findings"][number];
 function worthwhileAssessment(
   finding: ReportFinding,
@@ -148,10 +166,12 @@ function parseShortened<T>(schema: z.ZodType<T>, json: unknown): T {
 export function parseAutonomousReport(
   answer: string,
   version?: 2,
-  preview = false,
+  source: "app" | "preview" | "repository" = "app",
 ): Report {
   const json: unknown = JSON.parse(agentReportJSON(answer));
-  if (preview) return parseShortened(previewReportSchema, json);
+  if (source === "preview") return parseShortened(previewReportSchema, json);
+  if (source === "repository")
+    return parseShortened(investigationReportSchema, json);
   // Only a hunt has coverage. Checking its own contract names the wrong field.
   if (typeof json === "object" && json && "coverage" in json)
     return parseShortened(receivedHuntReportSchema, json);
@@ -159,6 +179,14 @@ export function parseAutonomousReport(
   if (version === 2) return hosted.parse(json);
   return z.union([hosted, autonomousReportSchema]).parse(json);
 }
+
+/** The report a run was asked for. */
+export const parseRunReport = (run: Run, answer: string) =>
+  parseAutonomousReport(
+    answer,
+    run.agentReportVersion,
+    run.pullRequest ? "preview" : run.investigation ? "repository" : "app",
+  );
 
 // The problems that stopped the testing. Small gaps do not block a run. A
 // report that tested nothing was blocked, whatever it answers.
@@ -206,11 +234,8 @@ export async function saveAutonomousFindings(
     answer.length <= 100000,
     "The agent report exceeds the storage limit.",
   );
-  const report = parseAutonomousReport(
-    redact(answer, secrets),
-    run.agentReportVersion,
-    !!run.pullRequest,
-  );
+  const report = parseRunReport(run, redactReport(answer, secrets));
+  const readCode = run.investigation && codeReader(run.investigation);
   const origins = new Set([
     run.snapshot.project.origin,
     ...(run.snapshot.agent.additionalOrigins ?? []),
@@ -264,7 +289,10 @@ export async function saveAutonomousFindings(
   type SavedFinding = z.infer<
     typeof autonomousReportSchema
   >["findings"][number] &
-    Pick<Finding, "severity" | "stepEvidenceIds"> & {
+    Pick<
+      Finding,
+      "severity" | "stepEvidenceIds" | "rootCause" | "sourceCode"
+    > & {
       duplicateOf?: string | null;
     };
   // Pictures explain a bug; the cited evidence proves it. A wrong picture ID is
@@ -284,6 +312,28 @@ export async function saveAutonomousFindings(
   const refused: { index: number; error: UserError }[] = [];
   for (const [index, input] of report.findings.entries()) {
     if (!worthwhileAssessment(input)) continue;
+    if ("code" in input) {
+      try {
+        ensure(readCode, "This run has no repository to check the code in.");
+        const { code, ...fields } = input;
+        const sourceCode = await readCode(code);
+        findings.push({
+          ...fields,
+          sourceCode,
+          // Without the commit, so the same file is one place in every run.
+          surface: codeUrl(
+            run.investigation!.repository,
+            run.investigation!.branch,
+            sourceCode[0]!.path,
+          ),
+          evidenceIds: [],
+        });
+      } catch (error) {
+        if (!(error instanceof UserError)) throw error;
+        refused.push({ index, error });
+      }
+      continue;
+    }
     // Saved evidence, not the agent, names the target of such a finding.
     const primary =
       "primaryEvidenceId" in input && input.surface === null
@@ -483,7 +533,9 @@ export async function saveAutonomousFindings(
             : {}),
           ...(regressionOf ? { regressionOf } : {}),
           basis: finding.impact,
-          verification: "Reproduced by the testing agent.",
+          verification: run.investigation
+            ? `Found by reading the code at commit ${run.investigation.commit.slice(0, 7)}. Lux did not run it.`
+            : "Reproduced by the testing agent.",
           observedAt,
           evidenceIds: [
             ...(await withReproductionMedia(
