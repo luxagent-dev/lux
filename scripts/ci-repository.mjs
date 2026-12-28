@@ -128,6 +128,10 @@ const run = (args, url) =>
     child.once("close", (code) => done(code === 0));
   });
 
+// A run sends these files to its sandbox.
+execFileSync(process.execPath, ["scripts/build-native-browser.mjs"], {
+  stdio: "inherit",
+});
 const port = await freePort();
 const stop = startDatabase(port);
 try {
