@@ -223,9 +223,13 @@ try {
       beforeStatus,
       "Reading the status does not open a finding",
     );
-    await firstMark.focus();
-    await page.keyboard.press("Tab");
     await page.mouse.move(0, 0);
+    await list.getByRole("link").first().focus();
+    await page.keyboard.press("Tab");
+    assert(await firstMark.evaluate((mark) => document.activeElement === mark));
+    await page.getByRole("tooltip", { name: stateName, exact: true }).waitFor();
+    assert.equal(page.url(), beforeStatus);
+    await page.keyboard.press("Tab");
 
     // The sidebar's top row and the page header share one center.
     const middles = await page.evaluate(() =>
@@ -287,6 +291,12 @@ try {
       "A finding opens at its top",
     );
     assert.equal(await page.title(), `${data.titles[56]} · Lux`);
+    const report = page.locator(".finding-page");
+    assert.equal(await report.locator(".severity-grid [data-on]").count(), 3);
+    assert.equal(
+      await report.locator(".finding-status .finding-workflow-mark").count(),
+      1,
+    );
     assert.equal(await place(page), `${at + 1} of 30`);
     // A row under the pointer shows its menu instead of its age.
     await page.mouse.move(0, 0);
