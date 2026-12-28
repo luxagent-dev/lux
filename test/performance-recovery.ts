@@ -57,30 +57,34 @@ try {
         .getByRole("button", { name: "Try again", exact: true })
         .click();
       await page
-        .getByRole("button", { name: "Set up manually", exact: true })
+        .getByRole("button", { name: "Continue", exact: true })
         .waitFor();
+      const open = async () => {
+        await page.locator("#first-repository").fill("northwind/invoices");
+        await page.locator("#first-repository-continue").click();
+      };
       let release!: () => void;
       const pending = new Promise<void>((resolve) => {
         release = resolve;
       });
-      await page.route("**/chunks/editor-*.js", async (route) => {
+      await page.route("**/chunks/investigation-*.js", async (route) => {
         await pending;
         await route.abort("internetdisconnected");
       });
-      await page.locator("#new-agent").click();
+      await open();
       await page
-        .getByRole("button", { name: "Close Create agent", exact: true })
+        .getByRole("button", { name: "Close New investigation", exact: true })
         .waitFor();
       await audit("loading");
       await page
-        .getByRole("button", { name: "Close Create agent", exact: true })
+        .getByRole("button", { name: "Close New investigation", exact: true })
         .click();
       assert(
         await page
-          .getByRole("button", { name: "Set up manually", exact: true })
+          .getByRole("button", { name: "Continue", exact: true })
           .isVisible(),
       );
-      await page.locator("#new-agent").click();
+      await open();
       release();
       await page.getByRole("button", { name: "Reload", exact: true }).waitFor();
       await audit("chunk-error");
@@ -89,22 +93,24 @@ try {
       });
       assert(
         await page
-          .getByRole("button", { name: "Close Create agent", exact: true })
+          .getByRole("button", { name: "Close New investigation", exact: true })
           .isVisible(),
       );
-      await page.unroute("**/chunks/editor-*.js");
+      await page.unroute("**/chunks/investigation-*.js");
       await page.getByRole("button", { name: "Reload", exact: true }).click();
       await page
-        .getByRole("button", { name: "Set up manually", exact: true })
+        .getByRole("button", { name: "Continue", exact: true })
         .waitFor();
-      await page.locator("#new-agent").click();
-      await page.getByLabel("Application URL").fill("https://example.test");
+      await open();
+      await page.getByLabel("Public repository address").waitFor();
       assert(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       );
-      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Close New investigation", exact: true })
+        .click();
       results.push({
         width,
         colorScheme,

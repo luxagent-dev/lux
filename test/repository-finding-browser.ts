@@ -2,8 +2,7 @@
 // code or root cause; the code links to another commit or wrong lines; copying
 // the code copies the line numbers; a long line makes a phone page scroll
 // sideways; its title or headings start at another edge than an app finding's;
-// planning a repository run promises a browser, or names github.com instead of
-// the repository; a company member who is not an admin can't set one up; a
+// a new investigation loses its branch; a company member who is not an admin can't set one up; a
 // repository project accepts a connection that its code could misuse.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/repository-finding-browser.
@@ -13,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { publicGithub } from "./public-github.ts";
 
 const f = await enterpriseFixture("repository-finding");
 const suffix = randomUUID().slice(0, 8);
@@ -274,19 +274,7 @@ async function seed(user: string, workspace?: string) {
   return ids;
 }
 
-// GitHub, with one branch. No request leaves this computer for it.
-let down = false;
-const transport = globalThis.fetch;
-globalThis.fetch = async (input, init) => {
-  const request = new Request(input, init);
-  if (new URL(request.url).hostname !== "github.com")
-    return transport(input, init);
-  if (down) return new Response("", { status: 503 });
-  const line = `${COMMIT} refs/heads/next\n`;
-  return new Response(
-    `${(line.length + 4).toString(16).padStart(4, "0")}${line}0000`,
-  );
-};
+const github = publicGithub({ "northwind/invoices": ["main", "next"] });
 const personal = await seed(owner);
 const shared = await seed(operator, company);
 const app = await enterpriseBrowser(f, "repository-finding");
@@ -404,26 +392,19 @@ try {
         .first()
         .waitFor();
       await page.locator("#new-agent").click();
-      await page
-        .getByLabel("What should Lux test?")
-        .fill(`${REPOSITORY}/tree/next Check how tax is rounded.`);
-      down = true;
-      await page.getByRole("button", { name: "Prepare test" }).click();
-      await page.getByText("GitHub did not answer").waitFor();
-      down = false;
-      await page.getByRole("button", { name: "Prepare test" }).click();
-      const plan = page.getByRole("dialog", { name: "Review test plan" });
-      await plan.getByText("northwind/invoices", { exact: true }).waitFor();
-      await plan.getByText("Check how tax is rounded.").waitFor();
-      await plan.getByText("The code, without running it").waitFor();
-      await plan.getByText("Branch next", { exact: true }).waitFor();
-      assert.doesNotMatch(await plan.innerText(), /Browser|Stays on/);
-      if (scheme === "dark")
-        await page.screenshot({
-          path: `${app.output}/plan-${who}-${width}.png`,
-        });
+      const form = page.getByRole("dialog", { name: "New investigation" });
+      await form
+        .getByLabel("Public repository address")
+        .fill(`${REPOSITORY}/tree/next`);
+      github.down = true;
+      await form.getByRole("button", { name: "Continue" }).click();
+      await form.getByText("GitHub did not answer. Try again.").waitFor();
+      github.down = false;
+      await form.getByRole("button", { name: "Continue" }).click();
+      await form.getByText("northwind/invoices", { exact: true }).waitFor();
+      assert.equal(await form.getByLabel("Branch").inputValue(), "next");
       if (scheme === "dark") {
-        await plan.getByRole("button", { name: "Cancel" }).click();
+        await form.getByRole("button", { name: "Cancel" }).click();
         await page.evaluate((hash) => {
           location.hash = hash;
         }, `#agent/${ids.branched}`);

@@ -192,7 +192,7 @@ async function verify() {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(origin, { waitUntil: "domcontentloaded" });
-    await openSettingOn(page, "Add project");
+    await openSettingOn(page, "Add a running app");
     await page.getByRole("button", { name: /^Project options/ }).click();
     const privateNetwork = page.getByRole("checkbox", {
       name: "Allow this target on a local or private network (optional)",
@@ -428,10 +428,7 @@ async function verify() {
     waitUntil: "domcontentloaded",
   });
   await page.locator("#agents-nav").click();
-  await page
-    .getByRole("region", { name: "Start a test from context" })
-    .getByRole("button", { name: "Set up manually", exact: true })
-    .waitFor();
+  await page.getByLabel(/public repository/i).waitFor();
   assert.equal(
     await page.getByRole("heading", { name: "No matching agents" }).count(),
     0,
@@ -650,7 +647,7 @@ async function verify() {
     .getByRole("button", { name: "Close API tokens", exact: true })
     .click();
   assert.equal(await page.getByLabel("New token (shown once)").count(), 0);
-  await openSetting("Add project");
+  await openSetting("Add a running app");
   await page.getByRole("button", { name: /^Project options/ }).click();
   await page.getByLabel("Project name").fill("Hosted project");
   await page.getByLabel("Application URL").fill("https://example.test");

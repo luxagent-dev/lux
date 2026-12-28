@@ -34,7 +34,7 @@ import * as z from "zod";
 import { createHash } from "node:crypto";
 import { softwarePlanSchema } from "./software-plan.ts";
 import { validateSchedule } from "./schedule.ts";
-import { DEFAULT_TEST } from "./test-defaults.ts";
+import { DEFAULT_AGENT_NAME, DEFAULT_TEST } from "./test-defaults.ts";
 
 import { EXECUTION_IDS } from "./execution.ts";
 import { UserError } from "./user-error.ts";
@@ -371,7 +371,7 @@ const agentFields = {
     .describe(
       "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or gpt-6.2-sol. Existing runs keep their saved model and prices.",
     ),
-  name: short.default("Find any bug"),
+  name: short.default(DEFAULT_AGENT_NAME),
   task: z
     .string()
     .trim()

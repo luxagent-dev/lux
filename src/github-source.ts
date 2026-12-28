@@ -1,4 +1,5 @@
-import { ensure } from "./domain.ts";
+import { branchName, ensure, UserError } from "./domain.ts";
+import { githubLimit } from "./github-limit.ts";
 import { repositoryUrl } from "./repository-address.ts";
 
 // Reads public repositories the way Git does. These addresses need no token,
@@ -6,6 +7,10 @@ import { repositoryUrl } from "./repository-address.ts";
 
 const TIMEOUT_MS = 10000;
 const MAX_FILE_BYTES = 2_000_000;
+const MAX_BRANCHES = 500;
+// A link's branch is looked up by at most this many of its first folders.
+const MAX_LINK_PARTS = 10;
+const BRANCHES = "refs/heads/";
 
 // One line of Git's wire format: its length in hex, then the text.
 const packet = (text: string) =>
@@ -17,6 +22,8 @@ function packets(body: Buffer) {
     const size = Number.parseInt(body.toString("latin1", at, at + 4), 16);
     // Sizes below 4 are separators without text.
     if (!(size > 4)) at += 4;
+    // The last line of a list that was cut off.
+    else if (at + size > body.length) break;
     else {
       lines.push(body.toString("utf8", at + 4, at + size).replace(/\n$/, ""));
       at += size;
@@ -25,30 +32,37 @@ function packets(body: Buffer) {
   return lines;
 }
 
+// GitHub asks Lux to wait. Like an outage, it passes.
+class GithubLimitError extends Error {}
+
 // An outage passes, so the caller can try again. A refusal needs a person.
 function requireAnswer(response: Response, refusal: string) {
-  if (response.status === 429 || response.status >= 500)
+  const limit = githubLimit(response);
+  if (limit) throw new GithubLimitError(limit);
+  if (response.status >= 500)
     throw new Error(`GitHub answered with HTTP ${response.status}.`);
   ensure(response.ok, refusal, 409);
 }
 
+/** The start of an answer. `cut` says that there was more. */
 async function boundedBody(response: Response) {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of response.body ?? []) {
-    size += chunk.length;
-    if (size > MAX_FILE_BYTES) return undefined;
     chunks.push(chunk);
+    size += chunk.length;
+    if (size > MAX_FILE_BYTES) break;
   }
-  return Buffer.concat(chunks);
+  return {
+    body: Buffer.concat(chunks).subarray(0, MAX_FILE_BYTES),
+    cut: size > MAX_FILE_BYTES,
+  };
 }
 
-/** The branch to read, or the default one, and its newest commit. */
-export async function newestCommit(
-  repository: string,
-  branch?: string | null,
-): Promise<{ branch: string; commit: string }> {
-  const wanted = branch ? `refs/heads/${branch}` : "HEAD";
+// The commit, name and attributes of each ref that starts with a prefix. GitHub
+// sends HEAD first and then sorts by name, so a cut list still holds the default
+// branch, and a branch comes before the longer names that it starts.
+async function listRefs(repository: string, prefixes: string[]) {
   const response = await fetch(
     `${repositoryUrl(repository)}.git/git-upload-pack`,
     {
@@ -58,7 +72,7 @@ export async function newestCommit(
         accept: "application/x-git-upload-pack-result",
         "git-protocol": "version=2",
       },
-      body: `${packet("command=ls-refs\n")}0001${packet("symrefs\n")}${packet(`ref-prefix ${wanted}\n`)}0000`,
+      body: `${packet("command=ls-refs\n")}0001${packet("symrefs\n")}${prefixes.map((prefix) => packet(`ref-prefix ${prefix}\n`)).join("")}0000`,
       redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     },
@@ -72,16 +86,28 @@ export async function newestCommit(
     response,
     `Lux can't read ${repository}. Check its name and that it is public.`,
   );
-  const body = await boundedBody(response);
-  if (!body) throw new Error("GitHub sent an unexpectedly long answer.");
-  for (const line of packets(body)) {
-    const [commit, name, ...attributes] = line.split(" ");
-    if (name !== wanted || !/^[a-f0-9]{40}$/.test(commit!)) continue;
+  const { body, cut } = await boundedBody(response);
+  const refs = packets(body).flatMap((line) => {
+    const [commit = "", name = "", ...attributes] = line.split(" ");
+    if (!/^[a-f0-9]{40}$/.test(commit)) return [];
     const target = attributes
-      .find((item) => item.startsWith("symref-target:refs/heads/"))
-      ?.slice("symref-target:refs/heads/".length);
-    return { branch: branch || target || "HEAD", commit: commit! };
-  }
+      .find((item) => item.startsWith(`symref-target:${BRANCHES}`))
+      ?.slice(`symref-target:${BRANCHES}`.length);
+    return [{ commit, name, target }];
+  });
+  return { refs, cut };
+}
+
+/** The branch to read, or the default one, and its newest commit. */
+export async function newestCommit(
+  repository: string,
+  branch?: string | null,
+): Promise<{ branch: string; commit: string }> {
+  const wanted = branch ? `${BRANCHES}${branch}` : "HEAD";
+  const { refs } = await listRefs(repository, [wanted]);
+  const ref = refs.find((item) => item.name === wanted);
+  if (ref)
+    return { branch: branch || ref.target || "HEAD", commit: ref.commit };
   ensure(
     false,
     branch
@@ -89,6 +115,67 @@ export async function newestCommit(
       : `${repository} has no commits.`,
     409,
   );
+}
+
+const missing = (error: unknown) => {
+  if (error instanceof UserError) return undefined;
+  throw error;
+};
+
+// The branch in a path such as feature/tax/src, which may go on into a folder.
+// Git allows only one: feature and feature/tax can't both be branches.
+async function linkedBranch(
+  repository: string,
+  path: string,
+  listed: string[],
+  cut: boolean,
+) {
+  const parts = path.split("/").filter(Boolean);
+  const names = parts
+    .slice(0, MAX_LINK_PARTS)
+    .map((_, index) => parts.slice(0, index + 1).join("/"))
+    .filter((name) => branchName.safeParse(name).success);
+  const known = names.find((name) => listed.includes(name));
+  if (known || !cut) return known;
+  const found = await Promise.all(
+    names.map((name) =>
+      newestCommit(repository, name).then(() => name, missing),
+    ),
+  );
+  return found.find(Boolean);
+}
+
+/** The branches of a public repository. `more` says that the list is cut off.
+ * For the path of a link, `linked` is the branch it opens, or null for none. */
+export async function repositoryBranches(repository: string, link?: string) {
+  try {
+    const { refs, cut } = await listRefs(repository, ["HEAD", BRANCHES]);
+    ensure(refs.length, `${repository} has no commits.`, 409);
+    const branches = refs
+      .filter((item) => item.name.startsWith(BRANCHES))
+      .map((item) => item.name.slice(BRANCHES.length));
+    return {
+      repository,
+      defaultBranch: refs.find((item) => item.name === "HEAD")?.target ?? null,
+      branches: branches.slice(0, MAX_BRANCHES),
+      more: cut || branches.length > MAX_BRANCHES,
+      ...(link
+        ? {
+            linked:
+              (await linkedBranch(repository, link, branches, cut)) ?? null,
+          }
+        : {}),
+    };
+  } catch (error) {
+    if (error instanceof UserError) throw error;
+    // The API hides the text of an error with status 500 or higher.
+    throw new UserError(
+      error instanceof GithubLimitError
+        ? error.message
+        : "GitHub did not answer. Try again.",
+      409,
+    );
+  }
 }
 
 /** A file at one commit, or nothing when it isn't there or is too large. */
@@ -103,5 +190,6 @@ export async function readSourceFile(
   );
   if (response.status === 404) return undefined;
   requireAnswer(response, "Lux can no longer read this repository.");
-  return (await boundedBody(response))?.toString("utf8");
+  const { body, cut } = await boundedBody(response);
+  return cut ? undefined : body.toString("utf8");
 }

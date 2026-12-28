@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { openSetting } from "./settings-page.ts";
+import { openManualAgentEditor } from "./agent-actions.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { retainNativeArtifacts } from "../src/native-artifacts.ts";
@@ -251,7 +252,7 @@ export async function verifyApiTokenJourney({
     });
     // The setting opened over the settings page, so return to Agents first.
     await page.goto(origin + "/#agents", { waitUntil: "domcontentloaded" });
-    await page.locator("#new-agent").click();
+    await openManualAgentEditor(page);
     await page
       .locator("#editor")
       .getByLabel("What should Lux test?")

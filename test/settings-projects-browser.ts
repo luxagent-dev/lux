@@ -48,14 +48,12 @@ try {
   await projects(page).getByText("No projects.", { exact: true }).waitFor();
   steps.push({ step: "empty", listed: [] });
 
-  await openSetting(page, "Add project");
+  await openSetting(page, "Add a running app");
   await page.getByLabel(/^Application URL/).fill("https://shop.example.test");
   await page.getByRole("button", { name: /^Project options/ }).click();
   await page.getByLabel(/^Project name/).fill("Shop");
   const adding = page.getByRole("dialog");
-  await adding
-    .getByRole("button", { name: "Add project", exact: true })
-    .click();
+  await adding.getByRole("button", { name: "Add app", exact: true }).click();
   await adding.waitFor({ state: "hidden" });
   assert.deepEqual(await listed(page, "added", "Shop"), ["Shop"]);
   assert.equal(
@@ -96,7 +94,7 @@ try {
       reducedMotion: "reduce",
     });
     await form.goto(app.origin);
-    await openSetting(form, "Add project");
+    await openSetting(form, "Add a running app");
     const address = form.getByLabel(/^Application URL/);
     await address.fill("https://shop.example.test");
     await form.getByRole("button", { name: /^Project options/ }).click();
@@ -111,7 +109,7 @@ try {
       );
       await form
         .getByRole("dialog")
-        .getByRole("button", { name: "Add project", exact: true })
+        .getByRole("button", { name: "Add app", exact: true })
         .click();
       await rejected;
       await error.waitFor();

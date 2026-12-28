@@ -92,13 +92,15 @@ Every browser request needs a matching scope rule, including scripts, styles, an
 
 ## Investigate a repository
 
-Use a public GitHub repository, such as `https://github.com/owner/repository`, as a project's address. Its agents read the code instead of testing an app. They take the same limits and schedules as other agents. An agent reads the default branch unless you paste a branch link, such as `https://github.com/owner/repository/tree/next`, when you create it in the dashboard, or set its `branch` through the API or MCP.
+Choose **Connect GitHub**, or enter the address of a public repository, such as `https://github.com/owner/repository`. Then set the branch, the cost and time limits, and whether to start now or on a schedule. Without a branch, Lux reads the default one. Through the API or MCP, use the repository's address as a project's `origin`.
 
 When a run starts, Lux saves the newest commit of the branch, and the agent reads that commit. It does not install or run the code. Every finding quotes the lines that are wrong. Lux reads those lines from GitHub at the same commit and leaves out a finding when they are not there. The finding shows the code, the root cause, steps to reproduce and a suggested fix.
 
-Later runs get the bugs that are already known, so they can link a repeat to the first report.
+You don't tell Lux what to look for. Each run reads how the code is laid out, starts with the parts where a bug would do the most harm, and saves what it covered. The next run on that branch starts with the rest. Later runs also get the bugs that are already known, so they can link a repeat to the first report.
 
-Anyone can write in a public repository, so these runs receive no saved login, API token, input file, MCP connection or software. They need the hosted sandbox. Private repositories are not supported.
+Anyone can write in a public repository, so these runs receive no saved login, API token, input file, MCP connection or software. They need the hosted sandbox. Private repositories are not supported: the list shows them, and Lux says so when you choose one.
+
+To check bugs in a running copy of the app too, open the agent and choose **Running app**. A new investigation can then test that app. It reads the code first.
 
 ## Evidence and confirmation
 

@@ -29,13 +29,19 @@ import {
 import type { Agent, Project, Run } from "../src/domain.ts";
 import { findQuote } from "../src/code-evidence.ts";
 import { githubIssueReport } from "../src/github-issue.ts";
-import { newestCommit } from "../src/github-source.ts";
+import { publicGithub } from "./public-github.ts";
+import { newestCommit, repositoryBranches } from "../src/github-source.ts";
 import { preflight } from "../src/preflight.ts";
 import { jiraIssueSections } from "../src/jira.ts";
 import { linearIssueText } from "../src/linear.ts";
 import { createAgentInput, createInput } from "../src/discord-commands.ts";
 import { parseAdvancedCommand } from "../src/advanced-command.ts";
-import { repositoryAt, targetName } from "../src/repository-address.ts";
+import {
+  repositoryAgent,
+  repositoryAt,
+  targetName,
+} from "../src/repository-address.ts";
+import { DEFAULT_TEST, INVESTIGATION_TASK } from "../src/test-defaults.ts";
 import { planQuickstart, quickstartDraft } from "../src/quickstart.ts";
 import { projectRepository } from "../src/repository-address.ts";
 import { investigationTask } from "../src/agent-instructions.ts";
@@ -399,6 +405,37 @@ test("a repository address is a project of its own", () => {
   );
 });
 
+test("a repository's agent needs no task and no name", () => {
+  const project = { id: "shop", origin: "https://github.com/acme/shop" };
+  const named = (input: object, ...names: string[]) =>
+    repositoryAgent(
+      agentSchema.parse({ projectId: "shop", ...input }),
+      project,
+      names.map((name) => ({ name, projectId: "shop" })),
+    );
+  assert.equal(named({}).name, "acme/shop");
+  assert.equal(named({}).task, INVESTIGATION_TASK);
+  // Two agents on one repository are never called the same.
+  assert.equal(named({}, "Acme/Shop").name, "acme/shop 2");
+  assert.equal(
+    named({ name: "acme/shop" }, "acme/shop", "acme/shop 2").name,
+    "acme/shop 3",
+  );
+  assert.equal(named({ branch: "next" }, "acme/shop").name, "acme/shop (next)");
+  assert(named({ branch: "b".repeat(200) }).name.length <= 200);
+  // What a person wrote stays, and so does everything about an app.
+  const own = named({ name: "Billing", task: "Look at the invoices." });
+  assert.equal(own.name, "Billing");
+  assert.equal(own.task, "Look at the invoices.");
+  const app = repositoryAgent(
+    agentSchema.parse({ projectId: "app" }),
+    { id: "app", origin: "https://shop.example" },
+    [],
+  );
+  assert.equal(app.name, "Find any bug");
+  assert.equal(app.task, DEFAULT_TEST.task);
+});
+
 test("a link into a repository keeps what it points at", async () => {
   const github = githubStandIn();
   try {
@@ -449,6 +486,76 @@ test("a link into a repository keeps what it points at", async () => {
   } finally {
     github.restore();
   }
+});
+
+// Failure cases: the default branch isn't known or isn't listed; a private
+// repository, an empty one or an outage looks like one without branches; a very
+// long list is cut off without saying so.
+test("the branches of a public repository", async (t) => {
+  const many = [
+    ...Array.from({ length: 501 }, (_, index) => `b${index}`),
+    "feature/tax",
+    "zeta",
+  ];
+  const github = publicGithub({
+    "acme/shop": ["main", "next", "release/2.x"],
+    "acme/busy": many,
+    "acme/huge": [
+      "main",
+      "team",
+      ...Array.from({ length: 25_000 }, (_, index) =>
+        `team-${index}`.padEnd(40, "x"),
+      ),
+      "zeta",
+    ],
+    "acme/empty": [],
+  });
+  t.after(github.restore);
+  assert.deepEqual(await repositoryBranches("acme/shop"), {
+    repository: "acme/shop",
+    defaultBranch: "main",
+    branches: ["main", "next", "release/2.x"],
+    more: false,
+  });
+  const busy = await repositoryBranches("acme/busy");
+  assert.deepEqual([busy.branches.length, busy.more], [500, true]);
+  // A link names its branch wherever that is in the list, and a branch that is
+  // gone, a tag or a commit is not one.
+  const linked = async (repository: string, link: string) =>
+    (await repositoryBranches(repository, link)).linked;
+  assert.equal(await linked("acme/busy", "zeta"), "zeta");
+  assert.equal(
+    await linked("acme/busy", "feature/tax/src/total.js"),
+    "feature/tax",
+  );
+  assert.equal(await linked("acme/busy", "gone"), null);
+  assert.equal(await linked("acme/shop", "next/src"), "next");
+  assert.equal(await linked("acme/shop", "nex"), null);
+  assert.equal(await linked("acme/shop", "a b"), null);
+  // Longer than Lux reads: the start of the list, and any branch by its name.
+  const huge = await repositoryBranches("acme/huge", "zeta/src");
+  assert.deepEqual(
+    [huge.defaultBranch, huge.branches.length, huge.more, huge.linked],
+    ["main", 500, true, "zeta"],
+  );
+  assert.equal(await linked("acme/huge", "gone"), null);
+  assert.equal((await newestCommit("acme/huge", "team")).branch, "team");
+  await assert.rejects(repositoryBranches("acme/empty"), /has no commits/);
+  await assert.rejects(repositoryBranches("acme/secret"), {
+    message:
+      "Lux can't read acme/secret. Check its name and that it is public.",
+    status: 409,
+  });
+  github.down = true;
+  await assert.rejects(repositoryBranches("acme/shop"), {
+    message: "GitHub did not answer. Try again.",
+    status: 409,
+  });
+  github.limited = 700;
+  await assert.rejects(repositoryBranches("acme/shop"), {
+    message: "GitHub is limiting requests from Lux. Try again in 12 minutes.",
+    status: 409,
+  });
 });
 
 test("Lux finds the quoted lines itself", () => {
@@ -682,6 +789,12 @@ test(
       assert.match(check.api.input, /try to disprove the report/);
       assert(check.api.input.includes(FIRST));
       assert.equal(check.run.fixResult?.status, "still_failing");
+
+      // Another agent on the same branch goes on where the first one stopped.
+      const colleague = new ReportingAPI(report());
+      await finish((await makeRun(await makeAgent(shop))).id, colleague);
+      assert.match(colleague.input, /earlier runs in this repository reached/);
+      assert.match(colleague.input, /Refunds/);
 
       // A branch, and a commit that moves while the agent works.
       const branch = await makeAgent(shop, "next");

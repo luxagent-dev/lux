@@ -124,6 +124,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /deployments/github/repositories": {
     roles: ["admin", "operator", "viewer"],
   },
+  "GET /repositories/branches": { roles: ["admin", "operator"] },
   "PUT /deployments/github/rules/{id}": { roles: ["admin", "operator"] },
   "POST /deployments/github/rules": { roles: ["admin", "operator"] },
   "DELETE /deployments/github/installations/{installationId}": {
