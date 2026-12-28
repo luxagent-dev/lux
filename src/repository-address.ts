@@ -56,6 +56,23 @@ export const opensRepository = (address: string) =>
 export const targetName = (origin: string) =>
   projectRepository({ origin }) ?? new URL(origin).host;
 
+/** The address that someone typed in a chat. "owner/name" is a repository on
+ * GitHub, because no owner has a dot in its name. */
+export function typedAddress(text: string) {
+  const value = text.trim().replace(/^<|>$/g, "");
+  const address = /^[\w-]+\/[\w.-]+$/.test(value)
+    ? repositoryUrl(value)
+    : /^[a-z][a-z0-9+.-]*:/i.test(value)
+      ? value
+      : `https://${value}`;
+  const url = URL.canParse(address) ? new URL(address) : undefined;
+  return url?.hostname.includes(".") || url?.hostname === "localhost"
+    ? url
+    : undefined;
+}
+export const typedAddressMessage =
+  "Use a GitHub repository, such as owner/repository, or an app address, such as https://staging.example.com.";
+
 export const wholeRepositoryMessage =
   "Use the repository's own address, such as https://github.com/owner/repository.";
 

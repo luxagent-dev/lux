@@ -18,6 +18,7 @@ const PUBLIC = new Set([
   "Reported at the time limit",
   "Reported at the spending limit",
   "Testing blocked",
+  "Investigation blocked",
   "Check inconclusive",
   "Invalid agent report",
   "Agent session failed",

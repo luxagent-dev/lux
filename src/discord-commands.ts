@@ -1,6 +1,8 @@
 import {
   commandTarget,
   sameProjectOrigin,
+  typedAddress,
+  typedAddressMessage,
   wholeRepositoryMessage,
 } from "./repository-address.ts";
 import { modelInput } from "./model-input.ts";
@@ -204,7 +206,8 @@ export function createAgentInput(
   rawTask?: string,
   rule?: z.infer<typeof ruleSchema>,
 ) {
-  const url = new URL(rawUrl.trim().replace(/^<|>$/g, ""));
+  const url = typedAddress(rawUrl);
+  ensure(url, typedAddressMessage);
   ensure(
     ["https:", "http:"].includes(url.protocol) &&
       !url.username &&
