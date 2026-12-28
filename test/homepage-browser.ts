@@ -34,7 +34,8 @@ const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
 );
 const checks: string[] = [];
-const HEADLINE = "Lux is an autonomous software engineer that finds and fixes bugs in your codebase.";
+const HEADLINE =
+  "Lux is an autonomous software engineer that finds and fixes bugs in your codebase.";
 const desktop = { viewport: { width: 1440, height: 900 } };
 const phone = {
   viewport: { width: 390, height: 844 },
@@ -45,7 +46,9 @@ const phone = {
 // Where each link must lead. Links to a part of the page start with "#".
 const LINKS: Record<string, string> = {
   "Get started": "/sign-up",
-  "See what a test costs": "/pricing",
+  "See what a run costs": "/pricing",
+  "Real bugs Lux found, fixed by people": "/results",
+  "View source on GitHub": "https://github.com/luxagent-dev/lux",
   "Use your own key": "/sign-up",
   "Sign in": "/sign-in",
   Website: "/",
@@ -104,15 +107,12 @@ try {
         ["0px", "20px", "12px", "rgb(255, 0, 0)", 0],
         path,
       );
-      // Agent options and the homepage replay reposition content on transitionend.
-      if (path !== "/sign-in") {
-        const property = path === "/demo" ? "height" : "translate";
-        const ended = await root.evaluate(async (container, property) => {
+      // Agent options reposition content on transitionend.
+      if (path === "/demo") {
+        const ended = await root.evaluate(async (container) => {
           const probe = document.createElement("div");
-          probe.className =
-            property === "height" ? "options-panel" : "transition-transform";
-          probe.style.cssText =
-            "height:1px;translate:0px;transition-duration:1s";
+          probe.className = "options-panel";
+          probe.style.cssText = "height:1px;transition-duration:1s";
           const panel = document.createElement("div");
           panel.dataset.agentOptions = "";
           panel.append(probe);
@@ -122,38 +122,69 @@ try {
             setTimeout(() => resolve("no event"), 1000);
           });
           probe.getBoundingClientRect();
-          probe.style.setProperty(property, "10px");
+          probe.style.height = "10px";
           const result = await end;
           panel.remove();
           return result;
-        }, property);
-        assert.equal(ended, property);
+        });
+        assert.equal(ended, "height");
       }
     } finally {
       await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   }
-  // Choose a step after the replay mounts but before autoplay gets its frame.
+  // The walkthrough plays once, stops for a visitor who chooses a step, and
+  // never changes the height of the page.
   for (const options of [desktop, phone]) {
     const page = await browser.newPage(options);
     try {
       await page.clock.install();
       await page.goto(app.origin, { waitUntil: "networkidle" });
       await page.clock.pauseAt(Date.now() + 60000);
-      await page
-        .locator("#replay")
-        .evaluate((section) => section.scrollIntoView({ behavior: "instant" }));
-      await page
-        .locator('#replay [aria-label="Finding"][data-glide-on]')
-        .waitFor();
-      const step = page.locator("#replay li button").nth(1);
-      await step.press("Enter");
-      await step.and(page.locator('[aria-current="step"]')).waitFor();
-      await page.clock.runFor(32);
-      assert.equal(await step.getAttribute("aria-current"), "step");
+      const part = page.locator("#walkthrough");
+      await part.evaluate((section) =>
+        section.scrollIntoView({ behavior: "instant" }),
+      );
+      const step = (n: number) => part.locator("li button").nth(n);
+      const current = part.locator('[aria-current="step"]');
+      await page.clock.runFor(100);
+      await part.getByRole("button", { name: "Pause walkthrough" }).waitFor();
+      await step(0).and(current).waitFor();
+      const height = (await part.boundingBox())!.height;
+      await page.clock.runFor(3400);
+      await step(1).and(current).waitFor();
+      await step(4).press("Enter");
+      await step(4).and(current).waitFor();
+      await page.clock.runFor(8000);
+      assert.equal(await step(4).getAttribute("aria-current"), "step");
       assert.equal(
-        await page.getByRole("button", { name: "Pause replay" }).count(),
+        await part.getByRole("button", { name: "Pause walkthrough" }).count(),
+        0,
+      );
+      assert.equal((await part.boundingBox())!.height, height);
+    } finally {
+      await page.close();
+    }
+  }
+  {
+    // Without motion it rests on the step that shows the bug.
+    const page = await browser.newPage({
+      ...desktop,
+      reducedMotion: "reduce",
+    });
+    try {
+      await page.goto(app.origin, { waitUntil: "networkidle" });
+      const part = page.locator("#walkthrough");
+      await part.scrollIntoViewIfNeeded();
+      await part.getByRole("button", { name: "Next step" }).waitFor();
+      await page.waitForTimeout(4000);
+      assert.equal(
+        await part.locator("li button").nth(2).getAttribute("aria-current"),
+        "step",
+      );
+      assert.equal(
+        await part.getByRole("button", { name: /(Play|Pause)/ }).count(),
         0,
       );
     } finally {
@@ -200,9 +231,9 @@ try {
     );
     await page.screenshot({ path: `${output}/${name}-menu.png` });
     await page.keyboard.press("Escape");
-    await page.getByRole("link", { name: "See the test run" }).click();
+    await page.getByRole("link", { name: "See the run" }).click();
     await product
-      .getByText("Open the same link as someone else", { exact: true })
+      .getByText("Another card works after a decline", { exact: true })
       .waitFor();
     assert.equal(new URL(page.url()).hash, "#console");
     const back = product.getByRole("button", { name: "Back", exact: true });
@@ -234,20 +265,16 @@ try {
       ]);
     }
 
-    // The replay becomes interactive when it scrolls into view.
-    const choices = page.getByRole("radiogroup", {
-      name: "Finding",
-      exact: true,
-    });
-    await choices.scrollIntoViewIfNeeded();
-    await choices.and(page.locator("[data-glide-on]")).waitFor();
-    assert.equal(
-      await choices.getByRole("radio", { name: /Slow bank/i }).count(),
-      1,
-    );
-    const step = page.locator("#replay li button").first();
+    // Each step of the walkthrough can be chosen, and the last one leads to the
+    // fix in the console.
+    const walk = page.locator("#walkthrough");
+    await walk.scrollIntoViewIfNeeded();
+    // It answers once it has started to play.
+    await walk.getByRole("button", { name: "Pause walkthrough" }).waitFor();
+    const step = walk.locator("li button").nth(2);
     await step.press("Enter");
     await step.and(page.locator('[aria-current="step"]')).waitFor();
+    await walk.locator('[data-panel="2"]').getByText("2, expected 1").waitFor();
     // Moving focus can cancel the outline transition and start another.
     // Wait for the current colors to settle before measuring contrast.
     await page.waitForFunction(
@@ -256,14 +283,18 @@ try {
       { timeout: 5000 },
     );
     assert.equal(await step.getAttribute("aria-current"), "step");
-    // The lighting behind the replay prevents an automatic contrast reading.
+    // The lighting behind the walkthrough prevents an automatic contrast reading.
     await reviewUnmeasuredContrast(page, [
       {
         rule: "text-contrast",
         status: "unresolved",
-        selector: '#replay button[aria-current="step"] > span:last-child',
+        selector: '#walkthrough button[aria-current="step"] > span:last-child',
       },
     ]);
+    await walk.getByRole("link", { name: "Review the fix" }).click();
+    await product
+      .getByRole("heading", { name: "Keep one open payment for each checkout" })
+      .waitFor();
     checks.push(`${name}: the console, its menus, and links into it work`);
     assert.deepEqual(errors, []);
     await context.close();
@@ -296,7 +327,7 @@ try {
       assert.ok(href && href !== "#", "Every link needs a destination.");
       if (href.startsWith("#"))
         assert.equal(await page.locator(href).count(), 1, `No part ${href}.`);
-      else {
+      else if (href.startsWith("/")) {
         const response = await fetch(new URL(href, app.origin));
         assert.equal(response.status, 200, href);
       }
@@ -323,10 +354,7 @@ try {
     // A search result says what Lux is; a link preview repeats the headline.
     assert.match(await page.title(), /^Lux: Autonomous software engineer/);
     for (const preview of ['property="og:title"', 'name="twitter:title"'])
-      assert.equal(
-        await meta(`meta[${preview}]`, "content"),
-        HEADLINE,
-      );
+      assert.equal(await meta(`meta[${preview}]`, "content"), HEADLINE);
     const description = await meta('meta[name="description"]', "content");
     assert.ok(description && description.length <= 160);
     assert.equal(
@@ -388,9 +416,10 @@ try {
     });
     for (const text of [
       HEADLINE,
-      "Bank check drops the discount",
+      "Retrying after a timeout charges twice",
+      "New key on every try",
       "You set your own limits",
-      "Use your own AI key",
+      "Use Lux credits",
     ])
       assert.ok(
         (await page.locator("main").innerText())
@@ -398,6 +427,11 @@ try {
           .includes(text),
         text,
       );
+    // One story, and nothing left of the old one.
+    assert.doesNotMatch(
+      await page.locator("body").innerText(),
+      /replay|swarm|visual|markup|open source|\bdemo\b/i,
+    );
     checks.push("no scripts: the whole page can be read");
     await context.close();
   }

@@ -348,7 +348,9 @@ if (process.argv[2] === "cleanup") {
       assert(
         observed.observation.body
           .replace(/\s+/g, " ")
-          .includes("Lux is an autonomous software engineer that finds and fixes bugs in your codebase."),
+          .includes(
+            "Lux is an autonomous software engineer that finds and fixes bugs in your codebase.",
+          ),
         "The saved observation has no homepage heading.",
       );
       assert.equal(

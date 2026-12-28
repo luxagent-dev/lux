@@ -145,9 +145,10 @@ async function agentsAndSearch() {
         path === "home"
           ? [
               "#top .hero-copy",
-              "main > section:not(#pricing, #replay) > div > div:has(> h2)",
+              "main > section:not(#pricing, #walkthrough) > div > div:has(> h2)",
               "#how-it-works article > div:first-child",
               "#features article",
+              '#features div:has(> a[href^="https://github.com"])',
               ...(includeHomePricing ? ["#pricing"] : []),
             ].join(", ")
           : "main header, main article";
@@ -947,7 +948,7 @@ async function goingBack(
     return position;
   };
 
-  for (const link of ["See what a test costs", "Privacy", "Terms", "Guides"])
+  for (const link of ["See what a run costs", "Privacy", "Terms", "Guides"])
     for (const [round, start] of [
       "end",
       "middle",
@@ -1269,7 +1270,7 @@ async function signedIn(name: string, options: BrowserContextOptions) {
     .getByRole("link", { name: "Dashboard", exact: true })
     .first()
     .waitFor();
-  await page.getByRole("link", { name: "See the test run" }).click();
+  await page.getByRole("link", { name: "See the run" }).click();
   await page.waitForURL((url) => url.hash === "#console");
   assert.equal(new URL(page.url()).pathname, "/home");
   await product

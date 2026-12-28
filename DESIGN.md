@@ -54,7 +54,7 @@ File names below are in `app/homepage` unless they have a path.
 | Merged pull request                      | `#ab7df8` | `merged`  |
 | Needs a look, not broken                 | `#e08f35` | `warning` |
 
-**C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for one small highlight in a section, such as the pointer in `replay-player.tsx`. Neither may show a status, a severity, or a chart series.
+**C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for one small highlight in a section, such as a label on one card. Neither may show a status, a severity, or a chart series.
 
 **C6.** Severity must stay gray: four bars and a word. Copy `SeverityMark` in `console-parts.tsx`.
 
@@ -90,7 +90,7 @@ Monospace is only for code and commands.
 | Title of an open item        | 1.625rem / 2rem, weight 650                         | `title` in `console-finding.tsx`  |
 | Console and control text     | `max(0.9375rem,13px)` / 1.45                        | `console-demo.tsx`                |
 | Menus                        | `max(0.8125rem,13px)`                               | `console-menu.tsx`                |
-| Labels and times             | 0.875, 0.8125 or 0.75rem, each `max(…,12px)`        | `replay-player.tsx`               |
+| Labels and times             | 0.875, 0.8125 or 0.75rem, each `max(…,12px)`        | `walkthrough-player.tsx`          |
 | Fields on a phone            | 16px, so iPhones don't zoom in                      | `console-details.tsx`             |
 
 **T3.** Weights must be 400, 500, or 650. Use 400 for the serif, 500 for titles and page text, and 650 for a conclusion or an open item's title.
@@ -182,7 +182,7 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 | Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px     |
 | Recording of a bug     | `BugRecording` in `results/bug-recording.tsx`   | The real app, never drawn or edited. The steps follow the video       |
 | Long list that opens   | `ReportList` in `results/report-list.tsx`       | Titles first. A row opens in place                                    |
-| Steps of a replay      | The step list in `replay-player.tsx`            | The failing step is red                                               |
+| Steps of a walkthrough | The step list in `walkthrough-player.tsx`       | The failing step is red                                               |
 | Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                        |
 | Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Open is a ring, in progress a half ring, fixed a green check          |
 | Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                         |
@@ -239,8 +239,8 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `text-danger` on "Charged twice", because it failed (`bento.tsx`)            | Color 86 squares blue and gold and explain them in a legend |
 | List findings by title, with severity and page under it (`console-demo.tsx`) | Make people hover over a shape to learn what it is          |
-| Use `Section` and `SectionHeading` on a new page (`replay.tsx`)              | Start a CSS module with its own colors                      |
-| `text-[max(0.875rem,12px)]` for a small label (`replay-player.tsx`)          | `text-[0.875rem]` alone, which is 11.4px on a small laptop  |
+| Use `Section` and `SectionHeading` on a new page (`walkthrough.tsx`)         | Start a CSS module with its own colors                      |
+| `text-[max(0.875rem,12px)]` for a small label (`walkthrough-player.tsx`)     | `text-[0.875rem]` alone, which is 11.4px on a small laptop  |
 | One title edge, with a column for the unread dot (`finding-list.tsx`)        | Push an unread title over to make room for its dot          |
 
 ## Where today's code differs
@@ -248,9 +248,8 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 Don't copy these. Fix them when you next work on the file.
 
 - The homepage and console use about 70 grays. The tables above are the ones to use. The nearest listed gray replaces the rest, such as `#8a8a8a`, `#9a9a9a`, `#b4b4b2` and `#dcdcda`.
-- Some small text is too dark for A2: group counts (`#767676`, `console-parts.tsx`), step times (`#7f7f7f`, `replay-player.tsx`), step numbers (`#7b7b7b`, `how-it-works.tsx`), and the text under the hero (`#7d7d7d`).
-- The second half of the replay heading is `#6e6e6e`. That passes for large text only, so keep it to `SectionHeading`.
-- `replay-player.tsx` has one 0.875rem corner, a shadow under the page it shows, and a Before and After control that is 2rem high on phones.
+- Some small text is too dark for A2: group counts (`#767676`, `console-parts.tsx`) and step numbers (`#7b7b7b`, `how-it-works.tsx`).
+- The second half of the walkthrough heading is `#6e6e6e`. That passes for large text only, so keep it to `SectionHeading`.
 - The focus outline on the cards in `bento.tsx` is cream. Every other one is blue.
 
 ## Checklist

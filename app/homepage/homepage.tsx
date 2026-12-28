@@ -9,7 +9,7 @@ import type { SectionId } from "./content/types.ts";
 import { Hero } from "./hero.tsx";
 import { HowItWorks } from "./how-it-works.tsx";
 import { Pricing } from "./pricing.tsx";
-import { Replay } from "./replay.tsx";
+import { Walkthrough } from "./walkthrough.tsx";
 
 // The server shows this page at "/", so that is the address for search engines.
 export const homepageMetadata: Metadata = {
@@ -75,7 +75,7 @@ const structuredData = JSON.stringify({
 const SECTIONS: Record<SectionId, ComponentType> = {
   product: Console,
   "how-it-works": HowItWorks,
-  replay: Replay,
+  walkthrough: Walkthrough,
   features: Bento,
   pricing: Pricing,
 };

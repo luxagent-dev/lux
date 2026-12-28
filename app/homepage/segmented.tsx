@@ -3,7 +3,7 @@
 import { useRef, type ReactNode } from "react";
 import { useGlide } from "./motion.tsx";
 
-/** One of a few choices, side by side. The chosen one slides into place, as in the replay. */
+/** One of a few choices, side by side. The chosen one slides into place. */
 export function Segmented<T extends string>({
   label,
   value,

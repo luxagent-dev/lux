@@ -129,23 +129,23 @@ test("a new page heading, stylesheet, or font fails", () => {
 });
 
 test("old code can move, and the list of old styles can't grow", () => {
-  // "#8c8c8a" is one old gray in the replay player.
-  const player = homepage("replay-player.tsx");
-  const source = readFileSync(player, "utf8");
-  assert.equal(source.split("#8c8c8a").length, 2);
-  writeFileSync(player, source.replace("#8c8c8a", "#858585"));
-  writeFileSync(homepage("marker.tsx"), component("bg-[#8c8c8a]", "i"));
+  // "#7b7b7b" is one old gray in How it works.
+  const steps = homepage("how-it-works.tsx");
+  const source = readFileSync(steps, "utf8");
+  assert.equal(source.split("#7b7b7b").length, 2);
+  writeFileSync(steps, source.replace("#7b7b7b", "#858585"));
+  writeFileSync(homepage("marker.tsx"), component("bg-[#7b7b7b]", "i"));
   assert.match(check().text, /old-styles\.json is out of date.*--shrink/);
   check("--shrink");
   assert.ok(check().passed, "Moving an old style must pass.");
 
   // Another use of it is new.
-  appendFileSync(homepage("marker.tsx"), component("bg-[#8c8c8a]", "b"));
-  assert.match(check().text, /marker\.tsx:2 "#8c8c8a"/);
+  appendFileSync(homepage("marker.tsx"), component("bg-[#7b7b7b]", "b"));
+  assert.match(check().text, /marker\.tsx:2 "#7b7b7b"/);
   // Writing it into the list by hand doesn't help.
   const path = join(root, "scripts/old-styles.json");
   const list = JSON.parse(readFileSync(path, "utf8"));
-  list["app/homepage/marker.tsx"]["color #8c8c8a"] = 2;
+  list["app/homepage/marker.tsx"]["color #7b7b7b"] = 2;
   writeFileSync(path, JSON.stringify(list));
   assert.match(check().text, /The list only gets shorter/);
 
@@ -153,8 +153,8 @@ test("old code can move, and the list of old styles can't grow", () => {
   writeFileSync(homepage("marker.tsx"), component("bg-[#858585]"));
   check("--shrink");
   assert.ok(check().passed);
-  appendFileSync(homepage("marker.tsx"), component("bg-[#8c8c8a]"));
-  assert.match(check().text, /marker\.tsx:2 "#8c8c8a"/);
+  appendFileSync(homepage("marker.tsx"), component("bg-[#7b7b7b]"));
+  assert.match(check().text, /marker\.tsx:2 "#7b7b7b"/);
 });
 
 test("public routes use shared headings, classes and stylesheets", () => {
@@ -204,7 +204,7 @@ test("styles in helpers, components and stylesheets follow the same rules", () =
 
 test("two independent cleanups can merge without editing a shared count", () => {
   for (const [file, color] of [
-    ["replay-player.tsx", "#8c8c8a"],
+    ["demos.tsx", "#6a6a6a"],
     ["how-it-works.tsx", "#7b7b7b"],
   ] as const) {
     const path = homepage(file);
@@ -246,10 +246,10 @@ test("two files can retire the same color independently", () => {
 
 test("a cleanup leaves no allowance for a different style", () => {
   const path = join(root, "scripts/old-styles.json");
-  const player = homepage("replay-player.tsx");
+  const steps = homepage("how-it-works.tsx");
   writeFileSync(
-    player,
-    readFileSync(player, "utf8").replace("#8c8c8a", "#858585"),
+    steps,
+    readFileSync(steps, "utf8").replace("#7b7b7b", "#858585"),
   );
   assert.ok(check("--shrink").passed);
   writeFileSync(homepage("extra.tsx"), component("text-[#123456]"));
