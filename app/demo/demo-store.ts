@@ -1,3 +1,4 @@
+import { INVESTIGATION_TASK } from "../../src/test-defaults.ts";
 import type {
   Activity,
   Agent,
@@ -189,6 +190,20 @@ export function uid() {
   counter += 1;
   return `d3000000-0000-4000-8000-${counter.toString(16).padStart(12, "0")}`;
 }
+// Links to the demo hold these numbers. A record that joins the sample data later
+// takes its own from another range, so the older ones keep theirs.
+const FIRST_ADDED = 0xa00000;
+let added = FIRST_ADDED;
+export function addedRecords<T>(create: () => T): T {
+  const kept = counter;
+  counter = added;
+  try {
+    return create();
+  } finally {
+    added = counter;
+    counter = kept;
+  }
+}
 export const randomId = () => globalThis.crypto?.randomUUID?.() ?? uid();
 export const ago = (minutes: number) =>
   new Date(Date.now() - minutes * 60_000).toISOString();
@@ -258,6 +273,10 @@ export function agentRecord(
 }
 
 export function createDb(): Db {
+  // Every new demo starts from the same numbers, so a link opens the same record
+  // however often the sample data is made.
+  counter = 0;
+  added = FIRST_ADDED;
   const shop = project(
     "Storefront",
     "https://shop.example.com",
@@ -276,6 +295,33 @@ export function createDb(): Db {
     "",
     ago(60 * 24 * 19),
   );
+  // The same store's code. The shop above is its running app.
+  const code = addedRecords(() =>
+    project(
+      "acme/storefront",
+      "https://github.com/acme/storefront",
+      "",
+      ago(60 * 24 * 14),
+    ),
+  );
+  shop.sourceRepository = "acme/storefront";
+  const storefront = addedRecords(() =>
+    agentRecord(
+      {
+        projectId: code.id,
+        name: "acme/storefront",
+        task: INVESTIGATION_TASK,
+        maxFindings: 10,
+        maxMinutes: 120,
+        maxCostCents: 250,
+        cronExpression: "0 7 * * 1-5",
+        scheduleTimeZone: "America/New_York",
+        listOrder: -1,
+      },
+      ago(60 * 24 * 14),
+    ),
+  );
+  storefront.scheduleWindow.maxRunsPerMonth = 23;
   const checkout = agentRecord(
     {
       projectId: shop.id,
@@ -309,13 +355,13 @@ export function createDb(): Db {
   );
   docsAgent.scheduleWindow.maxRunsPerMonth = 31;
   settings.scheduleWindow.maxRunsPerMonth = 5;
-  for (const agent of [docsAgent, settings])
+  for (const agent of [storefront, docsAgent, settings])
     agent.nextRunAt = initialScheduleTime(agent);
   const db: Db = {
     revision: 1,
     sequence: 0,
-    projects: [shop, docs, account],
-    agents: [checkout, docsAgent, settings],
+    projects: [shop, docs, account, code],
+    agents: [storefront, checkout, docsAgent, settings],
     runs: [],
     findings: [],
     evidence: [],

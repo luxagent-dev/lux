@@ -4642,6 +4642,24 @@ function AgentRow({
   );
 }
 
+const ASSERTION_FIELDS = {
+  status: "Response status",
+  body: "Response body",
+  url: "URL",
+  clipboard: "Clipboard",
+};
+const ASSERTION_OPERATORS = {
+  equals: "Equals",
+  contains: "Contains",
+  not_contains: "Does not contain",
+};
+const assertionSentence = ({
+  field,
+  operator,
+  value,
+}: NonNullable<Run["fixCheck"]>["assertion"]) =>
+  `${ASSERTION_FIELDS[field]} ${ASSERTION_OPERATORS[operator].toLowerCase()} ${value}`;
+
 function allowed(state: State, permission: string) {
   return state.permissions?.includes(permission) ?? true;
 }
@@ -6968,9 +6986,13 @@ function RunView(
       ? run.snapshot.agent.regression
         ? `Regression ${regressionOutcome(run)}`
         : run.fixResult?.status === "fixed"
-          ? "Not reproduced"
+          ? projectRepository(run.snapshot.project)
+            ? "Bug gone from the code"
+            : "Not reproduced"
           : run.fixResult?.status === "still_failing"
-            ? "Bug still reproduces"
+            ? projectRepository(run.snapshot.project)
+              ? "Bug still in the code"
+              : "Bug still reproduces"
             : run.state === "failed"
               ? "Verification inconclusive"
               : run.state === "blocked"
@@ -7710,7 +7732,8 @@ function RunOverview({
           }
         />
         <p>
-          {run.nativeCheck?.expected || JSON.stringify(run.fixCheck!.assertion)}
+          {run.nativeCheck?.expected ||
+            assertionSentence(run.fixCheck!.assertion)}
         </p>
         <BackLink href={`#run/${source.sourceRunId}`}>Original run</BackLink>
       </LayerCard>
@@ -7745,23 +7768,8 @@ function RunOverview({
         <h3>Assertion result</h3>
         <Facts
           items={[
-            [
-              "Field",
-              {
-                status: "Response status",
-                body: "Response body",
-                url: "URL",
-                clipboard: "Clipboard",
-              }[run.fixCheck.assertion.field],
-            ],
-            [
-              "Check",
-              {
-                equals: "Equals",
-                contains: "Contains",
-                not_contains: "Does not contain",
-              }[run.fixCheck.assertion.operator],
-            ],
+            ["Field", ASSERTION_FIELDS[run.fixCheck.assertion.field]],
+            ["Check", ASSERTION_OPERATORS[run.fixCheck.assertion.operator]],
             [
               "Expected",
               comparison?.expected ?? String(run.fixCheck.assertion.value),

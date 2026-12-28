@@ -1,5 +1,12 @@
 import type { Run } from "../../src/domain.ts";
-import { ago, owner, repairDefaults, uid, type Db } from "./demo-store.ts";
+import {
+  addedRecords,
+  ago,
+  owner,
+  repairDefaults,
+  uid,
+  type Db,
+} from "./demo-store.ts";
 import { newRun, replayScript, type Bug, type RunHooks } from "./demo-runs.ts";
 import type { DemoPage } from "./demo-pages.ts";
 
@@ -252,6 +259,7 @@ export function seed(db: Db) {
   past(db, "Checkout", 60 * 24 * 3, quiet);
   past(db, "Account settings", 60 * 24 * 2 + 200, quiet);
   const docs = past(db, "Docs site", 60 * 24 * 2, quiet);
+  addedRecords(() => past(db, "acme/storefront", 60 * 24 + 40, quiet));
   past(db, "Checkout", 60 * 5, quiet);
   fixedCheck(db, docs, "docs-signature-link", 60 * 20, "docs-guide");
 
