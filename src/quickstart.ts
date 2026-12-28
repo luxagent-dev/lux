@@ -3,6 +3,7 @@ import {
   branchName,
   ensure,
   projectSchema,
+  UserError,
 } from "./domain.ts";
 import { githubIssueRepository } from "./github-issue-draft.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -37,14 +38,22 @@ export function referenceUrls(prompt: string) {
 // in the task.
 async function linkedBranch(link = "") {
   const repository = repositoryAt(link);
-  const path = /^https:\/\/[^/]+\/+[^/]+\/[^/]+\/tree\/([^?#]+?)\/?$/.exec(
-    link,
-  );
+  const path =
+    /^https:\/\/[^/]+\/+[^/]+\/[^/]+\/tree\/([^?#]+?)\/?(?:[?#].*)?$/.exec(
+      link,
+    );
   const branch = branchName.safeParse(path?.[1]);
   if (!repository || !branch.success) return undefined;
   return newestCommit(repository, branch.data).then(
     () => branch.data,
-    () => undefined,
+    (error) => {
+      if (error instanceof UserError) return undefined;
+      // Without an answer the plan could name the wrong code.
+      throw new UserError(
+        "GitHub did not answer, so Lux can't tell which branch this link opens. Try again.",
+        503,
+      );
+    },
   );
 }
 

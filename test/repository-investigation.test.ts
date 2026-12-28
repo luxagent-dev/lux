@@ -33,7 +33,9 @@ import { newestCommit } from "../src/github-source.ts";
 import { preflight } from "../src/preflight.ts";
 import { jiraIssueSections } from "../src/jira.ts";
 import { linearIssueText } from "../src/linear.ts";
-import { createInput } from "../src/discord-commands.ts";
+import { createAgentInput, createInput } from "../src/discord-commands.ts";
+import { parseAdvancedCommand } from "../src/advanced-command.ts";
+import { targetName } from "../src/repository-address.ts";
 import { planQuickstart, quickstartDraft } from "../src/quickstart.ts";
 import { projectRepository } from "../src/repository-address.ts";
 import { AgentsAPI } from "../src/provider.ts";
@@ -292,6 +294,24 @@ test("a repository address is a project of its own", () => {
     () => createInput("https://github.com/acme/shop/tree/next | Code | Look"),
     /own address/,
   );
+  const unnamed = createAgentInput("https://github.com/acme/shop").agent;
+  assert.equal(unnamed.name, "acme/shop");
+  assert.match(unnamed.task, /codebase/);
+  assert.deepEqual(
+    parseAdvancedCommand("launch https://github.com/acme/shop")!.body,
+    {
+      project: { origin: "https://github.com/acme/shop" },
+      agent: { name: "acme/shop", task: unnamed.task },
+      start: true,
+      reuseProject: true,
+    },
+  );
+  assert.throws(
+    () => parseAdvancedCommand("launch https://github.com/acme/shop/tree/next"),
+    /own address/,
+  );
+  assert.equal(targetName("https://github.com/acme/shop"), "acme/shop");
+  assert.equal(targetName("https://shop.example:8443"), "shop.example:8443");
   assert.throws(
     () =>
       prepareProject(
@@ -314,6 +334,10 @@ test("a link into a repository keeps what it points at", async () => {
       return [agent.branch, agent.task];
     };
     const at = "https://github.com/acme/shop";
+    assert.deepEqual(
+      await plan(`${at}/tree/next?tab=readme-ov-file#tax Look.`),
+      ["next", "Look."],
+    );
     for (const branch of ["next", "release/2.x"])
       assert.deepEqual(await plan(`${at}/tree/${branch} Look here.`), [
         branch,
@@ -330,10 +354,8 @@ test("a link into a repository keeps what it points at", async () => {
       for (const prompt of [`${at}${path} Look here.`, `${at}${path}`])
         assert.deepEqual(await plan(prompt), [undefined, prompt]);
     github.down = true;
-    assert.deepEqual(await plan(`${at}/tree/next`), [
-      undefined,
-      `${at}/tree/next`,
-    ]);
+    await assert.rejects(plan(`${at}/tree/next`), /GitHub did not answer/);
+    assert.deepEqual(await plan(`${at} Look here.`), [undefined, "Look here."]);
   } finally {
     github.restore();
   }

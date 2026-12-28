@@ -1,4 +1,5 @@
 import { githubIssueRepository } from "./github-issue-draft.ts";
+import { INVESTIGATION_TASK } from "./test-defaults.ts";
 
 // A project investigates either a running app or a GitHub repository. Its
 // origin says which: a repository's origin keeps the owner and name.
@@ -19,6 +20,27 @@ export function projectRepository(project: { origin: string }) {
   const repository = repositoryAt(project.origin);
   return repository && project.origin === repositoryUrl(repository)
     ? repository
+    : undefined;
+}
+
+/** A repository's owner and name, or an app's host. */
+export const targetName = (origin: string) =>
+  projectRepository({ origin }) ?? new URL(origin).host;
+
+export const wholeRepositoryMessage =
+  "Use the repository's own address, such as https://github.com/owner/repository.";
+
+/** The project that a typed address means. A link to a page inside a repository
+ * means none: a command has no plan that shows what would be left out. */
+export function commandTarget(url: URL) {
+  const repository = repositoryAt(url.href);
+  if (!repository) return { origin: url.origin, name: url.hostname };
+  return githubIssueRepository(url.href)
+    ? {
+        origin: repositoryUrl(repository),
+        name: repository,
+        task: INVESTIGATION_TASK,
+      }
     : undefined;
 }
 
