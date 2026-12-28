@@ -148,10 +148,10 @@ async function closeButton(page: Page, id: string, width: number) {
   assert.equal(long.left, opened.box[0], "A long title moved the button.");
 }
 
-// Create agent stays on the page while it is closed, so each opening must ask
-// again whether the keyboard was used.
+// Each opening of a window must ask again whether the keyboard was used.
 async function openingFocus(page: Page) {
-  const open = page.locator("#new-agent");
+  const open = page.getByRole("button", { name: "Test an app", exact: true });
+  const create = page.locator("#new-agent");
   const frame = page.locator("#quickstart-create");
   const button = frame.locator(".dialog-close");
   const opened = async (keyboard: boolean) => {
@@ -179,14 +179,16 @@ async function openingFocus(page: Page) {
         ? { focus: "button", outline: "solid", help: true }
         : { focus: "dialog", outline: "none", help: false },
     );
-    if (!keyboard) assert.equal(name, "Create agent");
+    if (!keyboard) assert.equal(name, "Test an app");
   };
   const close = async () => {
     await page.keyboard.press("Escape");
     await frame.waitFor({ state: "detached" });
   };
-  await open.waitFor();
+  await create.waitFor();
   for (const keyboard of [true, false, true]) {
+    await create.click();
+    await open.waitFor();
     if (keyboard) {
       await open.focus();
       await page.keyboard.press("Enter");
@@ -197,12 +199,16 @@ async function openingFocus(page: Page) {
   // Shift alone is not the keyboard. Command and Tab, to leave the browser,
   // also sends only its first key.
   await page.mouse.click(2, 2);
+  await create.click();
+  await open.waitFor();
   await page.keyboard.press("Shift");
   await open.evaluate((button: HTMLElement) => button.click());
   await opened(false);
   await close();
   // An example goes away when it is chosen. A second Enter must not close the
   // window or lose the text.
+  await create.click();
+  await open.waitFor();
   await open.focus();
   await page.keyboard.press("Enter");
   await opened(true);

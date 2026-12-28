@@ -511,7 +511,7 @@ try {
       0,
     );
     assert.equal(
-      await page.getByRole("button", { name: "Add project" }).count(),
+      await page.getByRole("button", { name: "Add repository" }).count(),
       0,
     );
     // Reading, copying and downloading are all the menu holds.

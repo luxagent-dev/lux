@@ -27,7 +27,9 @@ export function publicGithub(repositories: Record<string, string[]>) {
       ...(await request.text()).matchAll(/ref-prefix (\S+)/g),
     ].map((match) => match[1]!);
     const refs = [
-      `HEAD symref-target:refs/heads/${branches[0]}`,
+      ...(branches.length
+        ? [`HEAD symref-target:refs/heads/${branches[0]}`]
+        : []),
       ...branches.map((branch) => `refs/heads/${branch}`),
     ].filter((ref) => prefixes.some((prefix) => ref.startsWith(prefix)));
     return new Response(

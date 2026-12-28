@@ -11,7 +11,11 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import type { Agent } from "../src/domain.ts";
 import { DEFAULT_MODEL, type ModelId } from "../src/models.ts";
-import { repositoryUrl, targetName } from "../src/repository-address.ts";
+import {
+  projectRepository,
+  repositoryUrl,
+  targetName,
+} from "../src/repository-address.ts";
 import {
   COST_LIMIT_FIELD,
   COST_LIMIT_NOTICE,
@@ -20,7 +24,7 @@ import {
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import { DEFAULT_TEST, INVESTIGATION_TASK } from "../src/test-defaults.ts";
 import { MAX_AGENT_BRIEF_LENGTH } from "../src/agent-brief.ts";
-import type { RequestFn, State } from "./model.ts";
+import { suggestedAgentName, type RequestFn, type State } from "./model.ts";
 import {
   RepositoryPicker,
   type RepositoryChoice,
@@ -142,12 +146,18 @@ export function InvestigationDialog({
       );
     setSaving(true);
     setError("");
+    // GitHub ignores capitals, so a known repository keeps its saved name.
+    const known = state.projects
+      .flatMap((project) => projectRepository(project) ?? [])
+      .find((name) => name.toLowerCase() === chosen.repository.toLowerCase());
     try {
       const { agent } = await request<{ agent: Agent }>("/api/setup", "POST", {
         project: { origin: app || repositoryUrl(chosen.repository) },
         reuseProject: true,
         agent: {
-          name: chosen.repository,
+          name: task.trim()
+            ? suggestedAgentName(task)
+            : (known ?? chosen.repository),
           task: task.trim() || INVESTIGATION_TASK,
           ...(branch.trim() && !app ? { branch: branch.trim() } : {}),
           maxFindings: DEFAULT_TEST.maxFindings,

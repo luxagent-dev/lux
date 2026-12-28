@@ -29,7 +29,8 @@ import {
 import type { Agent, Project, Run } from "../src/domain.ts";
 import { findQuote } from "../src/code-evidence.ts";
 import { githubIssueReport } from "../src/github-issue.ts";
-import { newestCommit } from "../src/github-source.ts";
+import { publicGithub } from "./public-github.ts";
+import { newestCommit, repositoryBranches } from "../src/github-source.ts";
 import { preflight } from "../src/preflight.ts";
 import { jiraIssueSections } from "../src/jira.ts";
 import { linearIssueText } from "../src/linear.ts";
@@ -400,6 +401,38 @@ test("a link into a repository keeps what it points at", async () => {
   } finally {
     github.restore();
   }
+});
+
+// Failure cases: the default branch isn't known or isn't listed; a private
+// repository, an empty one or an outage looks like one without branches; a very
+// long list is cut off without saying so.
+test("the branches of a public repository", async (t) => {
+  const many = Array.from({ length: 501 }, (_, index) => `b${index}`);
+  const github = publicGithub({
+    "acme/shop": ["main", "next", "release/2.x"],
+    "acme/busy": many,
+    "acme/empty": [],
+  });
+  t.after(github.restore);
+  assert.deepEqual(await repositoryBranches("acme/shop"), {
+    repository: "acme/shop",
+    defaultBranch: "main",
+    branches: ["main", "next", "release/2.x"],
+    more: false,
+  });
+  const busy = await repositoryBranches("acme/busy");
+  assert.deepEqual([busy.branches.length, busy.more], [500, true]);
+  await assert.rejects(repositoryBranches("acme/empty"), /has no commits/);
+  await assert.rejects(repositoryBranches("acme/secret"), {
+    message:
+      "Lux can't read acme/secret. Check its name and that it is public.",
+    status: 409,
+  });
+  github.down = true;
+  await assert.rejects(repositoryBranches("acme/shop"), {
+    message: "GitHub did not answer. Try again.",
+    status: 409,
+  });
 });
 
 test("Lux finds the quoted lines itself", () => {

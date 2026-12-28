@@ -271,7 +271,9 @@ const actionFor = (editor: EditorState) =>
   editor.type === "setup"
     ? "Create agent"
     : editor.type === "project"
-      ? "Save project"
+      ? editor.id
+        ? "Save project"
+        : "Add app"
       : editor.type === "credential"
         ? "Save credential"
         : editor.copy
@@ -542,13 +544,16 @@ export function EditorDialog({
           testAccount: draft.keepTestData ? "dedicated" : "shared",
           mcps: draft.mcps ? JSON.parse(draft.mcps) : [],
         };
-        const saved = state.projects.find((item) => item.id === editor.id);
-        if (!saved) throw new Error("This project is no longer available.");
-        const { references: _references, ...changes } = project;
-        await request(`/api/projects/${saved.id}`, "PATCH", changes, {
-          "if-match": projectRevision(saved),
-        });
-        notify("Project saved.");
+        const saved = editor.id
+          ? state.projects.find((item) => item.id === editor.id)
+          : undefined;
+        if (saved) {
+          const { references: _references, ...changes } = project;
+          await request(`/api/projects/${saved.id}`, "PATCH", changes, {
+            "if-match": projectRevision(saved),
+          });
+          notify("Project saved.");
+        } else await request("/api/projects", "POST", project);
         await refresh();
         close();
         return;

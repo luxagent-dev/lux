@@ -124,7 +124,7 @@ try {
         .frameLocator("iframe")
         .locator('[data-design-ready="true"][data-design-state="empty"]')
         .waitFor();
-      await page.frameLocator("iframe").locator("#quickstart-form").waitFor();
+      await page.frameLocator("iframe").locator("#first-repository").waitFor();
       await chooseState(page, "Populated");
       await page
         .frameLocator("iframe")

@@ -26,6 +26,7 @@ export async function pageSelector() {
     inputs(
       [
         "test/repository-finding-browser.ts",
+        "test/connect-repository-browser.ts",
         "test/repository-investigation.test.ts",
       ],
       "node",

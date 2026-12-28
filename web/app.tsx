@@ -151,6 +151,7 @@ import {
   KeyIcon,
   HistoryIcon,
   SearchIcon,
+  AppIcon,
   PlusIcon,
   AgentIcon,
   TokenIcon,
@@ -834,6 +835,8 @@ export function Dashboard({
         setSession("expired");
         setDialog(undefined);
         setEditor(undefined);
+        setInvestigation(undefined);
+        setRunningAppFor(undefined);
         setQuickStartOpen(false);
         setRegressionEditorId(undefined);
         setPreflightAgent("");
@@ -1249,6 +1252,11 @@ export function Dashboard({
             ? { message: "", variant: "default" }
             : previous,
         );
+      // A window belongs to the page it was opened on.
+      if (syncedPage !== currentPage()) {
+        setInvestigation(undefined);
+        setQuickStartOpen(false);
+      }
       syncedPage = currentPage();
       const next = routeFromLocation(window.location);
       const saved = rememberRoute(next);
@@ -3257,6 +3265,11 @@ function workspaceSettingsActions(
       separator: true,
       select: newInvestigation,
     },
+    {
+      label: "Add a running app",
+      icon: <AppIcon />,
+      select: () => openEditor({ type: "project" }),
+    },
   ].filter((action) => {
     const permissions: Record<string, string | undefined> = {
       "Usage and billing": "billing",
@@ -3267,6 +3280,7 @@ function workspaceSettingsActions(
       Credentials: "credentials",
       Connections: "credentials",
       "Add repository": "write",
+      "Add a running app": "write",
     };
     const permission = permissions[action.label];
     return (
@@ -4804,6 +4818,9 @@ function AgentView({
               <h2 id="agent-settings-heading">This agent</h2>
             </div>
             <SettingsList label="This agent">
+              {repository ? (
+                <SettingsRow label="Branch" value={agent.branch || "Default"} />
+              ) : null}
               {repository ? (
                 <SettingsRow
                   label="Running app"
