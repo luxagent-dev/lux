@@ -30,7 +30,12 @@ import {
 import { initialScheduleTime } from "../../src/schedule.ts";
 import { siteOrigins } from "../../src/site.ts";
 import { verificationSettingsSchema } from "../../src/verification-settings.ts";
-import { MODELS, MODEL_IDS, modelProvider } from "../../src/models.ts";
+import {
+  MODELS,
+  MODEL_IDS,
+  currentModel,
+  modelProvider,
+} from "../../src/models.ts";
 import { runFinished } from "../../src/run-transitions.ts";
 import { runLogPage } from "../../src/run-logs.ts";
 import { newBugFinding, repeatBugFinding } from "../../src/bug-suggestions.ts";
@@ -69,6 +74,7 @@ import {
 } from "../../src/test-defaults.ts";
 import {
   projectRepository,
+  editedAgent,
   repositoryAgent,
   repositoryAt,
   repositoryUrl,
@@ -1034,6 +1040,19 @@ export function createServer(db: Db, onChange: () => void) {
       db.agents.find((value) => value.id === source.agentId) ??
       source.snapshot.agent;
     return newRun(db, owned, {
+      // Reading the code replays no steps, so the bug itself says what to expect.
+      ...(item.sourceCode
+        ? {
+            nativeCheck: {
+              findingId: item.duplicateOf || item.id,
+              sourceRunId: source.id,
+              expected: item.expected,
+              actual: item.actual,
+              steps: item.steps,
+              surface: item.surface,
+            },
+          }
+        : {}),
       fixCheck: {
         findingId: item.duplicateOf || item.id,
         sourceRunId: source.id,
@@ -1285,7 +1304,12 @@ export function createServer(db: Db, onChange: () => void) {
       branch: input.branch as Agent["branch"],
     };
     const { name, task } = current
-      ? named
+      ? editedAgent(
+          named,
+          project(projectId),
+          { ...current, project: project(current.projectId) },
+          db.agents.filter((item) => item !== current),
+        )
       : repositoryAgent(named, project(projectId), db.agents);
     const next = agentRecord(
       {
@@ -1294,10 +1318,11 @@ export function createServer(db: Db, onChange: () => void) {
         projectId,
         name,
         task,
-        model:
+        model: currentModel(
           (input.model as Agent["model"]) ||
-          current?.model ||
-          db.launchDefaults.model,
+            current?.model ||
+            db.launchDefaults.model,
+        ),
       },
       current?.createdAt,
     );
@@ -2302,11 +2327,22 @@ export function createServer(db: Db, onChange: () => void) {
       );
       // The demo asks GitHub nothing, so it can't name another repository's
       // branches. The form then has a field for one.
+      const branches = known ? ["main", "next"] : [];
+      const link = url.searchParams.get("link");
       return json({
         repository,
         defaultBranch: known ? "main" : null,
-        branches: known ? ["main", "next"] : [],
+        branches,
         more: false,
+        ...(link
+          ? {
+              linked: known
+                ? (branches.find(
+                    (name) => link === name || link.startsWith(`${name}/`),
+                  ) ?? null)
+                : link,
+            }
+          : {}),
       });
     }
     if (path === "/api/deployments/github/repositories")
@@ -2398,8 +2434,9 @@ export function createServer(db: Db, onChange: () => void) {
     if (path === "/api/account/launch-defaults") {
       if (method === "PATCH" || method === "PUT") {
         if (typeof input.model === "string")
-          db.launchDefaults.model =
-            input.model as typeof db.launchDefaults.model;
+          db.launchDefaults.model = currentModel(
+            input.model as typeof db.launchDefaults.model,
+          );
         if (typeof input.verificationMaxMinutes === "number")
           db.launchDefaults.verificationMaxMinutes =
             input.verificationMaxMinutes;

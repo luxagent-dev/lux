@@ -27,7 +27,10 @@ test("Google interaction chains survive adapter restart, tools, steering, and cl
         return Response.json({ id: "env-test" });
       if (path === "/interactions" && req.method === "POST") {
         const body = await req.json();
-        assert.equal(body.agent_config.model, "gemini-4-hydrogen");
+        assert.equal(
+          body.agent_config.model,
+          serial === 0 ? "gemini-4-hydrogen" : "gemini-4-carbon",
+        );
         assert(Number(body.agent_config.max_total_tokens) > 0);
         const id = "int-" + ++serial;
         const interaction = {
@@ -94,6 +97,11 @@ test("Google interaction chains survive adapter restart, tools, steering, and cl
     "attempt",
     "gemini-4-hydrogen",
   );
+  // Restore a session saved before the model changed.
+  const saved = await journal.get(session.id);
+  assert(saved);
+  saved.model = "gemini-4-argon";
+  await journal.save(saved);
   api = new GoogleAgentsAPI("test-google-key", journal);
   // Recovery must use the attempt identity without decrypting unrelated sessions.
   const enumeration = t.mock.method(journal, "list", async () => {

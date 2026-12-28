@@ -43,6 +43,10 @@ const EXAMPLES = [
 ];
 
 const hasUrl = (value: string) => /https?:\/\/\S/.test(value);
+const urlOrigin = (value: string) => {
+  const url = /https?:\/\/[^\s<>"']+/.exec(value)?.[0] ?? "";
+  return URL.canParse(url) ? new URL(url).origin : undefined;
+};
 const siteLabel = (origin: string) => {
   try {
     return projectRepository({ origin }) ?? new URL(origin).host;
@@ -311,8 +315,8 @@ export function QuickStart({
   refresh: () => Promise<void>;
   start: (agentId: string) => void;
   close: () => void;
-  // Opens the full agent form.
-  manual: () => void;
+  // Opens the full agent form, with what was written and chosen here.
+  manual: (draft: { task: string; origin?: string }) => void;
 }) {
   const [prompt, setPrompt] = useState("");
   const promptField = useRef<HTMLTextAreaElement>(null);
@@ -425,7 +429,12 @@ export function QuickStart({
               <Button
                 className="quickstart-manual"
                 variant="ghost"
-                onClick={manual}
+                onClick={() =>
+                  manual({
+                    task: prompt.trim(),
+                    origin: hasUrl(prompt) ? urlOrigin(prompt) : site,
+                  })
+                }
                 disabled={working}
               >
                 Set up manually

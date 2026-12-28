@@ -429,7 +429,7 @@ export const customerGuide = {
       "GET",
       "/repositories/branches",
       "write",
-      "List the branches of a public GitHub repository and its default branch. Query: {repository} as owner/repository. more is true when only the first branches are listed.",
+      "List the branches of a public GitHub repository and its default branch. Query: {repository, link?}, with repository as owner/repository. more is true when only the first branches are listed. link is what a GitHub address holds after /tree/, and linked is then the branch it opens, or null for none.",
     ],
     [
       "PUT",

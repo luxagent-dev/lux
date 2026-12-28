@@ -141,6 +141,34 @@ try {
     await page.screenshot({ path: `${output}/${width}-finding.png` });
     checks.push(`${width}px: shows a repository finding with its code`);
 
+    // Checking that bug again reads the code. It replays no saved steps.
+    await page.evaluate(async () => {
+      const call = async (path: string, body?: unknown) =>
+        (
+          await fetch(
+            path,
+            body ? { method: "POST", body: JSON.stringify(body) } : {},
+          )
+        ).json();
+      const { findings } = await call("/api/state");
+      const bug = findings.find(
+        (item: { title: string }) =>
+          item.title === "Editing an order applies its discount twice",
+      );
+      const path = `/api/findings/${bug.id}/verify-fix`;
+      const { revision, maxMinutes } = await call(path);
+      const run = await call(path, { revision, maxMinutes });
+      location.hash = `run/${run.id}`;
+    });
+    await page
+      .getByRole("heading", { name: "Bug still in the code" })
+      .waitFor({ timeout: 60_000 });
+    await page.getByRole("heading", { name: "Fix check" }).waitFor();
+    const checked = await page.locator("main").innerText();
+    assert.doesNotMatch(checked, /saved steps|"field"|reproduces/);
+    await page.screenshot({ path: `${output}/${width}-fix-check.png` });
+    checks.push(`${width}px: checks a repository finding again`);
+
     // The full path of a new investigation, from the list to the saved agent.
     await page.goto(`${app.origin}/demo#agents`);
     await page.locator("#new-agent:visible").click();

@@ -17,7 +17,10 @@ export function discordRunOutcome(run: Run, findings?: Finding[]) {
   if (["failed", "blocked"].includes(run.state) && count)
     return `${count} ${count === 1 ? "bug" : "bugs"} found before the run stopped`;
   if (["failed", "blocked"].includes(run.state))
-    return run.actions ? "The run couldn’t finish" : "The run couldn’t start";
+    // A hosted run counts no actions, but it has a session once it started.
+    return run.actions || run.sessionId || run.explorerSessionId
+      ? "The run couldn’t finish"
+      : "The run couldn’t start";
   return run.state.charAt(0).toUpperCase() + run.state.slice(1);
 }
 
