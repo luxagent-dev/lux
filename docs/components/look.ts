@@ -1,8 +1,13 @@
-// The type of a reading page, from app/homepage/reading/prose.tsx.
-export const TEXT = "text-[1.125rem] leading-[1.75rem] text-text";
+/** The styles that more than one part of the docs uses. */
 export const LINK =
-  "rounded-[0.25rem] font-medium text-name underline decoration-sub/60 underline-offset-[0.1875rem] transition-colors hover:decoration-current";
+  "rounded-[0.25rem] font-medium text-ink underline decoration-accent decoration-[1.5px] underline-offset-[0.25rem] transition-[text-decoration-color] hover:decoration-ink";
 export const MONO =
-  "rounded-[0.25rem] bg-active px-[0.3em] py-[0.1em] font-mono text-[0.9em] text-ink [overflow-wrap:anywhere]";
+  "rounded-[0.3125rem] bg-active px-[0.35em] py-[0.12em] font-mono text-[0.86em] text-ink [overflow-wrap:anywhere]";
+/** A square button with only an icon. */
+export const ICON_BUTTON =
+  "grid size-8 shrink-0 cursor-pointer place-items-center rounded-[0.625rem] text-nav transition-[color,background-color,scale] duration-150 hover:bg-active hover:text-ink active:scale-[0.97] max-lg:size-11";
+/** A row of the outline's tools. */
 export const TOOL =
-  "flex min-h-11 cursor-pointer items-center gap-2 rounded-[0.25rem] font-ui text-[max(0.875rem,12px)] font-medium text-nav transition-colors duration-100 hover:text-ink lg:min-h-8";
+  "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-[0.5rem] px-2 text-left text-nav transition-[color,background-color] duration-150 hover:bg-active hover:text-ink max-xl:h-11";
+/** A short label above a list. */
+export const LABEL = "text-[0.8125rem] font-medium text-sub";

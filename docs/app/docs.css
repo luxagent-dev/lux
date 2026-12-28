@@ -8,15 +8,6 @@
 /* What text shows in until its own font loads, as wide as the font. The sizes
    are those of app/homepage/landing.css. */
 @font-face {
-  font-family: "sans Fallback";
-  src:
-    local("Arial"), local("Liberation Sans"), local("Arimo"), local("Roboto");
-  size-adjust: 103.22%;
-  ascent-override: 93.97%;
-  descent-override: 24.22%;
-  line-gap-override: 0%;
-}
-@font-face {
   font-family: "ui Fallback";
   src:
     local("Arial"), local("Liberation Sans"), local("Arimo"), local("Roboto");
@@ -52,19 +43,25 @@
   --console-strong-ink: light-dark(#ffffff, #141414);
   --console-focus: light-dark(#1d76ab, #5fb4e3);
   --console-shadow: 0 12px 32px light-dark(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.45));
-  /* The homepage has no light page, so light uses the panel of the dashboard. */
-  --page: light-dark(#ffffff, #040404);
-  --card: light-dark(#fafaf9, #0a0a0a);
+  /* The page and the panel of the homepage. Light uses those of the dashboard. */
+  --side: light-dark(#fafaf9, #040404);
+  --main: light-dark(#ffffff, #0a0a0a);
+  /* One color marks what is chosen, and is the same as the focus outline. */
+  --accent-soft: color-mix(
+    in srgb,
+    var(--console-focus) light-dark(10%, 14%),
+    transparent
+  );
+  --shade: light-dark(rgb(0 0 0 / 0.2), rgb(0 0 0 / 0.6));
 }
 
 @theme inline {
-  --font-sans:
-    var(--font-instrument-sans), ui-sans-serif, system-ui, sans-serif;
   --font-ui: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-serif: var(--font-lux-display), ui-serif, Georgia, serif;
 
-  --color-page: var(--page);
-  --color-card: var(--card);
+  --color-side: var(--side);
+  --color-main: var(--main);
+  --color-raised: var(--console-raised);
   --color-menu: var(--console-menu);
   --color-line: var(--console-line);
   --color-ink: var(--console-ink);
@@ -78,25 +75,22 @@
   --color-strong: var(--console-strong);
   --color-strong-hover: var(--console-strong-hover);
   --color-strong-ink: var(--console-strong-ink);
-  --color-focus: var(--console-focus);
+  --color-accent: var(--console-focus);
+  --color-accent-soft: var(--accent-soft);
+  --color-shade: var(--shade);
+  --color-code-string: light-dark(#6b5a34, #d8cdb4);
+  --color-code-number: light-dark(#3a3a38, #f3efe6);
 }
 
 /* theme.tsx sets the mode before the page is drawn. */
 html {
   color-scheme: dark;
-  background: var(--page);
+  background: var(--main);
   scrollbar-color: light-dark(#c9c9c7, #333) transparent;
-  scroll-padding-top: 6rem;
   -webkit-tap-highlight-color: transparent;
 }
 html[data-mode="light"] {
   color-scheme: light;
-}
-/* The size of a rem follows the window, as on the homepage. */
-@media (min-width: 1024px) {
-  html {
-    font-size: clamp(81.25%, 40.625% + min(0.5556vw, 0.78125svh), 150%);
-  }
 }
 html[data-mode="light"] .dark-only,
 html:not([data-mode="light"]) .light-only {
@@ -105,7 +99,7 @@ html:not([data-mode="light"]) .light-only {
 
 body {
   color: var(--console-text);
-  font-family: var(--font-sans);
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   line-height: 1.5;
   text-rendering: geometricPrecision;
   -webkit-font-smoothing: antialiased;
@@ -116,12 +110,26 @@ body {
   outline-offset: 2px;
 }
 
-dialog::backdrop {
-  background: light-dark(rgb(0 0 0 / 0.2), rgb(0 0 0 / 0.6));
+/* The list of pages fades where it goes on. */
+.fades {
+  mask-image: linear-gradient(
+    transparent,
+    #000 0.75rem,
+    #000 calc(100% - 1.75rem),
+    transparent
+  );
 }
-::highlight(fd-search) {
-  color: var(--console-ink);
-  text-decoration: underline;
+.search::backdrop {
+  background: var(--shade);
+}
+.search[open] {
+  animation: appear 140ms ease-out;
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    scale: 0.985;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -129,6 +137,7 @@ dialog::backdrop {
   ::before,
   ::after {
     transition-duration: 0s !important;
+    animation-duration: 0s !important;
   }
 }
 @media print {
