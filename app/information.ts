@@ -116,7 +116,8 @@ export const informationPages: Record<string, PublicPage> = {
       ],
       [
         "Supported targets",
-        "Hosted tests use Chromium. Password logins can use saved test credentials. Private networks, WebSockets, and sign-in challenges that need human help are outside the hosted pilot.",
+        "Lux tests running web apps, HTTP APIs, MCP servers, and CLIs. If the code is in a public GitHub repository, Lux can read it first. It can't check a repository with nothing running yet.",
+        "Hosted tests use Chromium. Password logins can use saved test credentials. Private networks and sign-in challenges that need human help are outside the hosted pilot.",
       ],
       [
         "Costs and limits",

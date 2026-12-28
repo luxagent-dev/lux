@@ -109,7 +109,7 @@ async function agentsAndSearch() {
   ]);
   assert.match(
     llms,
-    /^- \[Guides\]\(https?:\/\/[^/]+\/guides\.md\): how to test apps and MCP servers with Lux$/m,
+    /^- \[Guides\]\(https?:\/\/[^/]+\/guides\.md\): how to find bugs with Lux and keep them fixed$/m,
   );
   assert.equal(sitemap.match(/\/guides<\/loc>/g)?.length, 1);
 

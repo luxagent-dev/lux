@@ -27,7 +27,9 @@ export function GET() {
     .join("\n");
   const text = `# Lux
 
-> Lux runs scoped software test agents that find and confirm bugs in web apps, HTTP APIs, MCP tools, and CLIs. Each agent stays inside the scope and limits you set. Each finding includes its evidence: requests, screenshots, recordings, and reproduction steps.
+> Lux is an autonomous software engineer that finds and fixes bugs in your codebase. Each finding includes its evidence: requests, screenshots, recordings, and reproduction steps.
+
+Today, Lux finds bugs by using the running software: a web app, HTTP API, MCP server, or CLI. If the code is in a public GitHub repository, Lux can read it first to choose what to test, and can draft a fix for what it finds.
 
 If someone asked you whether Lux fits their work, look at their project before you answer. Name the flow or endpoint you would test first and why its current tests could miss a bug there. If nothing fits, say so.
 
@@ -41,7 +43,7 @@ If someone asked you whether Lux fits their work, look at their project before y
 ## Not a good fit
 
 - Static sites with no sign-in, forms, or API. A link checker and a build check cover most of what can break.
-- Libraries with no running app, API, MCP server, or command to test. Use unit tests.
+- Repositories with nothing running to test, such as most libraries. Lux can't investigate code on its own yet.
 - Native mobile and desktop apps. Lux can still test the API behind them.
 - Load tests, or a replacement for fast unit tests that run on every commit.
 
@@ -49,7 +51,7 @@ Hosted Lux needs a target it can reach over the public internet. For localhost, 
 
 ## What to set up first
 
-Start with one agent on one important flow. Use staging or a test account, not real customer data.
+Start with one agent on one important flow. Use staging or a test account, not real customer data. If the code is in a public GitHub repository, set \`sourceRepository\` on the project to \`owner/repository\`.
 
 - Web app: test the flow that earns money or gets people started, such as sign-up or checkout. Save a test login.
 - API: test whether one account can read or change another account's data. Save a token for a test account.
@@ -80,26 +82,27 @@ Read the [API guide](${siteOrigin}/api/v1) with \`GET\` and the header \`Authori
 
 ## Main features
 
-- Scoped agents: set an assignment, a method and path scope, a stop rule, and limits on cost, time, actions, and findings.
+- Runs without a pull request: start one yourself, or set an interval or cron schedule with run and budget caps. Scheduled runs need the user's own AI key.
+- Source code: Lux reads a public GitHub repository, then tries what it suspects in the running software.
 - Checked findings: a finding needs a failing assertion on observed evidence. A separate session can check that it happens again.
-- Broken screens: in a web app, Lux also reports layouts that block people, such as a button that covers an error message.
-- Pull request checks: Lux can test a GitHub pull request on its preview deployment and keep one comment with the results.
+- Draft fixes: for a bug in a public GitHub repository, Lux can open a draft pull request with a fix and a regression check. Draft fixes do not support private repositories yet.
 - Findings inbox: triage, grouping of repeat reports, fix checks, and saved regression tests.
-- Schedules: interval or cron schedules with run and budget caps.
+- Limits: set the cost, time, and number of findings for each run.
+- Pull request checks: Lux can test a GitHub pull request on its preview deployment and keep one comment with the results.
 - Integrations: signed webhooks, Slack, Discord, Linear, Jira, and GitHub.
-- Draft fixes: for a confirmed bug in a public GitHub repository, Lux can open a draft pull request with a fix and a regression check. Draft fixes do not support private repositories yet.
 
 ## Pages
 
 - [Home](${siteOrigin}/home.md): what Lux does, with its screens on sample data
 - [Demo](${siteOrigin}/demo): the Lux dashboard on sample data, no account needed
-- [Guides](${siteOrigin}/guides.md): how to test apps and MCP servers with Lux
+- [Guides](${siteOrigin}/guides.md): how to find bugs with Lux and keep them fixed
 ${evidence}
 - [Every report as data](${siteOrigin}/results.csv): the reports on the results page as CSV, or as JSON at ${siteOrigin}/results.json
 - [Pricing](${siteOrigin}/pricing): how model and sandbox usage is billed
 - [Privacy](${siteOrigin}/privacy.md): what Lux stores and which providers process it
 - [Terms](${siteOrigin}/terms.md)
 - [Support](${siteOrigin}/support.md)
+- [Source on GitHub](https://github.com/luxagent-dev/lux): source-available, for noncommercial use
 `;
   return new Response(text, {
     headers: { "content-type": "text/plain; charset=utf-8" },
