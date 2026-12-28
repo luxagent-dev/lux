@@ -1,22 +1,25 @@
 # Lux
 
-Lux runs software test agents with a specific assignment against a web app, HTTP API, MCP tool, or CLI. Each agent stays inside the scope and limits you set. A bug counts only after a separate verification session reproduces it. Every confirmed finding comes with its recorded evidence: requests, screenshots, recordings, and reproduction steps.
+Lux is an autonomous software engineer that finds and fixes bugs in your codebase.
+
+Give it a public GitHub repository. Lux reads the code, on a schedule or when you ask, and reports each bug with the lines that are wrong, the root cause, and a suggested fix. It does not run the code. If the software is also running somewhere, Lux can check bugs there: in a web app, HTTP API, MCP server, or CLI.
 
 You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, Discord, or the command line.
 
 ## Features
 
-- **Scoped agents.** Set an assignment, role, method/path scope, stop rule, and limits on cost, time, actions, and findings.
+- **Repository investigations.** Point an agent at a public GitHub repository and it reads the code for bugs, with no running app or pull request. See [Investigate a repository](#investigate-a-repository).
+- **Runs without a pull request.** Start a run yourself, or set an interval or cron schedule with time zones, run caps, budget caps, and stop-on-finding.
+- **Your limits.** Set limits on cost, time, and findings for each run.
 - **Multiple model providers.** OpenAI (default `gpt-6.2-sol`), Anthropic Claude, and Google Gemini managed agents. Usage is billed to your own provider key.
 - **Hosted or local execution.** Runs use a provider-hosted sandbox by default. A local Podman worker is also available.
-- **Verified findings.** A finding must quote an expectation and include an assertion that fails on observed evidence. An independent session must then reproduce the failure.
-- **Repository investigations.** Point an agent at a public GitHub repository and it reads the code for bugs, with no running app or pull request. See [Investigate a repository](#investigate-a-repository).
+- **Checked findings.** In code, Lux checks that the lines a finding quotes are in the repository. In a running app, a finding needs an assertion that fails on observed evidence. A second agent can then check the bug again.
 - **Findings inbox.** Triage, grouping of repeat reports, history search, fix checks, and saved regression tests.
-- **Schedules.** Interval or cron schedules with time zones, run caps, budget caps, and stop-on-finding.
 - **Credentials and files.** Saved API tokens are delivered through host-restricted vaults. `{{login:*}}` placeholders supply login details. You can attach input files to an agent.
 - **Pinned CLI tools.** Sandboxes can install checksum-verified `gh`, `stripe`, and `jq`.
-- **Integrations.** Signed webhooks, Slack, Discord, Linear, and GitHub (PR visual review and deployment status).
-- **Draft fixes.** Lux can open a draft PR with a fix and a regression check for a confirmed bug in a project's GitHub repository. See [Draft fixes](#draft-fixes).
+- **Integrations.** Signed webhooks, Slack, Discord, Linear, and GitHub (preview checks on pull requests, and review of draft fixes).
+- **Running apps.** Lux can also test a web app, HTTP API, MCP server, or CLI. It can read the app's code first. See [Test a running app](#test-a-running-app).
+- **Draft fixes.** Lux can open a draft PR with a fix and a regression check for a bug it found. The repository must be public and hold a web app. See [Draft fixes](#draft-fixes).
 
 ## Quick start: standalone CLI
 
@@ -62,37 +65,9 @@ Ctrl-C stops the app and its containers. `bun run local:stop` cleans up after an
 
 To test an app on your own computer, use its normal `localhost` URL and allow local network access in its project.
 
-## Create an agent
-
-1. Add a project with its application origin and expected behavior.
-2. Create an agent with an assignment, role, scope, stop rule, and limits.
-3. Start it. Open the run to review coverage, activity, findings, evidence, and cleanup.
-
-Example expectations:
-
-> Invalid credentials must return HTTP 401. A customer can only read their own records.
-
-Example scope:
-
-```text
-GET /login test
-POST /api/login test session
-GET /api/session support
-POST /api/accounts support
-GET,DELETE /api/accounts/* support
-```
-
-Paths are exact unless they end with `*`. Scope covers methods and paths, not query values.
-
-- `test` allows exploration and findings.
-- `support` allows setup and verification, but cannot be the main surface for a finding.
-- `session` marks a write that only changes login state. Any other write needs a registered cleanup operation.
-
-Every browser request needs a matching scope rule, including scripts, styles, and images. Add asset paths as support rules, such as `GET /_next/static/* support`. Requests to other origins, popups, downloads, service workers, and WebSockets are blocked. When a missing rule blocks a journey, the run reports it rather than widening the scope.
-
 ## Investigate a repository
 
-Choose **Connect GitHub**, or enter the address of a public repository, such as `https://github.com/owner/repository`. Then set the branch, the cost and time limits, and whether to start now or on a schedule. Without a branch, Lux reads the default one. Through the API or MCP, use the repository's address as a project's `origin`.
+Choose **Connect GitHub**, or enter the address of a public repository, such as `https://github.com/owner/repository`. Then set the branch, the cost and time limits, and whether to start now or on a schedule. Without a branch, Lux reads the default one. Lux credits pay for runs you start yourself. Scheduled runs need your own OpenAI, Anthropic, or Google key. Through the API or MCP, use the repository's address as a project's `origin`.
 
 When a run starts, Lux saves the newest commit of the branch, and the agent reads that commit. It does not install or run the code. Every finding quotes the lines that are wrong. Lux reads those lines from GitHub at the same commit and leaves out a finding when they are not there. The finding shows the code, the root cause, steps to reproduce and a suggested fix.
 
@@ -102,6 +77,46 @@ Anyone can write in a public repository, so these runs receive no saved login, A
 
 To check bugs in a running copy of the app too, open the agent and choose **Running app**. A new investigation can then test that app. It reads the code first.
 
+## Test a running app
+
+1. Add a project with its application origin and expected behavior.
+2. Create an agent with an assignment and limits.
+3. Start it. Open the run to review coverage, activity, findings, and evidence.
+
+Example expectations:
+
+> Invalid credentials must return HTTP 401. A customer can only read their own records.
+
+### Let Lux read the code
+
+If the app's code is in a public GitHub repository, open that repository's agent, choose **Running app**, and add the app's address. Through the API or MCP, set `sourceRepository` on the app's project:
+
+```sh
+node scripts/lux.mjs api PATCH /projects/<project-id> '{"sourceRepository":"owner/repository"}'
+```
+
+Lux reads the default branch and lists what could go wrong. It then tries each suspect in the running app, and reports the ones that fail there. Only hosted runs read the code, not local workers or the `lux` command line tool.
+
+### Restrict paths
+
+An agent can use every path and method on the project's origin unless you add rules. Rules are enforced only by the `lux` command line tool and local workers. The hosted sandbox rejects an agent that has them.
+
+```text
+GET /login test
+POST /api/login test session
+GET /api/session support
+POST /api/accounts support
+GET,DELETE /api/accounts/* support
+```
+
+Paths are exact unless they end with `*`. Rules cover methods and paths, not query values.
+
+- `test` allows exploration and findings.
+- `support` allows setup and verification, but cannot be the main surface for a finding.
+- `session` marks a write that only changes login state.
+
+Scripts, styles, and images can load without a rule. With `strictBrowserScope` on, they need one too, such as `GET /_next/static/* support`. When a missing rule blocks a journey, the run reports it rather than widening the scope.
+
 ## Evidence and confirmation
 
 This section is about running apps. For code, see [Investigate a repository](#investigate-a-repository).
@@ -110,9 +125,11 @@ A candidate finding must quote an expectation from the assignment or project not
 
 "Confirmed" means the evidence check passed. It is not a proof of correctness. The model still judges whether an expectation and procedure are appropriate, and cases with undefined expectations stay unresolved.
 
-## Cleanup
+## Test data
 
-Agents create accounts and records only through scoped product operations. Lux makes no hidden database writes. Each resource write needs a registered delete operation and an independent check that the resource is gone. Cleanup runs after completion, cancellation, or a limit. A deletion that fails or can't be confirmed stays visible and is not retried blindly.
+Agents create accounts and records only through the product itself. By default they use disposable data and clean up what they create. If an account exists only for testing, set the project's `testAccount` to `dedicated` so agents keep the data for later runs.
+
+With `requireCleanup` on, Lux blocks a write until the agent has registered how to delete the record, then checks that the record is gone. A deletion that fails or can't be confirmed stays visible and is not retried blindly. Like path rules, this needs the `lux` command line tool or a local worker.
 
 ## API, MCP, and chat
 
@@ -122,7 +139,7 @@ Agents create accounts and records only through scoped product operations. Lux m
 
 ## Draft fixes
 
-Lux can open a draft pull request that fixes a confirmed bug. Set this up per project under **Automatic fixes**:
+Lux can open a draft pull request that fixes a bug it found, in an app or in its code. Lux checks the fix in a browser, so the repository must hold a web app. Set this up per project under **Automatic fixes**:
 
 1. Connect the Lux GitHub app with Contents and Pull requests write access.
 2. Choose the repository. It must be public. Fixes branch from its default branch.
@@ -155,4 +172,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. Report se
 
 ## License
 
-Lux is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, modify, and share it for any noncommercial purpose. Commercial use requires a separate license from the author.
+Lux is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, modify, and share it for any noncommercial purpose. Commercial use requires a separate license from the author.
