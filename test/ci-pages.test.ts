@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { parse } from "yaml";
+import { docsCommands } from "../scripts/ci-docs.mjs";
 import { pageSelector } from "../scripts/ci-pages.mjs";
 import { ciCommands } from "../scripts/mini-backup.mjs";
 
@@ -63,6 +64,37 @@ test("only affected page checks run", async () => {
     );
 });
 
+test("the docs are built when they change, and only tested when what they read does", async () => {
+  const select = await pageSelector();
+  for (const path of [
+    "docs/content/index.mdx",
+    "docs/app/docs.css",
+    "docs/bun.lock",
+    "scripts/ci-docs.mjs",
+    ".github/workflows/check.yml",
+  ]) {
+    const commands = docsCommands([path]).map((command) => command.join(" "));
+    assert.equal(commands.length, 5, path);
+    assert.ok(commands.includes("bun run --cwd docs build"));
+  }
+  assert.deepEqual(select(["docs/app/docs.css", "docs/lib/search.ts"]), []);
+  for (const path of [
+    "src/customer-inputs.ts",
+    "web/main.tsx",
+    "web/style.css",
+    "app/homepage/fonts/deleted.woff2",
+    "scripts/docs-api.ts",
+    "test/docs-site.test.ts",
+  ])
+    assert.deepEqual(
+      docsCommands([path]),
+      [["node", "--test", "test/docs-site.test.ts"]],
+      path,
+    );
+  for (const path of ["README.md", "app/page.tsx", "test/ci-plan.test.ts"])
+    assert.deepEqual(docsCommands([path]), [], path);
+});
+
 test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   const { jobs } = parse(readFileSync(".github/workflows/check.yml", "utf8"));
   assert.equal(jobs.pages.needs, undefined);
@@ -85,7 +117,7 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   assert.equal(run.run, "bun run --parallel --no-exit-on-error $CHECKS");
   assert.deepEqual(
     steps
-      .slice(3, -1)
+      .slice(3, -2)
       .map((step: { uses?: string; run?: string; if?: string }) => {
         assert.equal(step.if, "steps.pages.outputs.checks != ''");
         return step.uses ?? step.run;
@@ -93,6 +125,17 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
     ["./.github/actions/browser-tools", "bun scripts/build-web.mjs", run.run],
   );
   assert.equal(steps[3].with.mode, "pages");
+  // A failed page check must not hide the docs, and the docs have no condition
+  // on the pages that were chosen.
+  const docs = steps.at(-2);
+  assert.equal(
+    docs.if,
+    "${{ !cancelled() && steps.pages.outcome == 'success' }}",
+  );
+  assert.equal(
+    docs.run,
+    'node scripts/ci-docs.mjs --base "$(git rev-parse HEAD^1)"',
+  );
   const queue = parse(
     readFileSync(".github/workflows/queue-integration.yml", "utf8"),
   );
@@ -127,6 +170,10 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
     "scripts/ci-browser-tools.sh",
   ])
     writeFileSync(join(cwd, file), "");
+  writeFileSync(
+    join(cwd, "scripts/ci-docs.mjs"),
+    'import { writeFileSync } from "node:fs"; writeFileSync("docs-ran", process.argv.slice(2).join(" "));',
+  );
   writeFileSync(
     join(cwd, "package.json"),
     JSON.stringify({
@@ -184,6 +231,7 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   const result = spawnSync("node", args, { cwd, encoding: "utf8" });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /ci:review/);
+  assert.equal(readFileSync(join(cwd, "docs-ran"), "utf8"), `--base ${base}`);
   assert.equal(readFileSync(join(cwd, "traces-ran"), "utf8"), "");
   assert.equal(readFileSync(join(cwd, "repository-ran"), "utf8"), "");
 });

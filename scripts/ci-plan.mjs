@@ -114,7 +114,10 @@ export function dependencyPlan({ root = process.cwd(), changed }) {
     visit(syntax);
     graph.set(file, dependencies);
   }
-  const reasons = changed.filter(
+  // The docs are their own app, which scripts/ci-docs.mjs checks. Nothing else
+  // uses them, not even a file whose imports are unknown.
+  const relevant = changed.filter((file) => !file.startsWith("docs/"));
+  const reasons = relevant.filter(
     (file) =>
       !/\.md$/i.test(file) &&
       (!/^(src|web|app|test)\//.test(file) ||
@@ -122,8 +125,8 @@ export function dependencyPlan({ root = process.cwd(), changed }) {
         !existsSync(resolve(root, file))),
   );
   const full = reasons.length > 0;
-  const affected = new Set(changed);
-  let progressed = true;
+  const affected = new Set(relevant);
+  let progressed = relevant.length > 0;
   while (progressed) {
     progressed = false;
     for (const [file, dependencies] of graph) {

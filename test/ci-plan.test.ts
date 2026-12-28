@@ -141,6 +141,33 @@ test("configuration, deleted sources, and unknown inputs select the full feedbac
   }
 });
 
+test("a change only in the docs runs no other test, and hides no other change", async () => {
+  const f = await fixture();
+  try {
+    const docs = [
+      "docs/content/index.mdx",
+      "docs/lib/gone.ts",
+      "docs/bun.lock",
+    ];
+    // Any other change selects a file whose imports are unknown.
+    await writeFile(
+      join(f.root, "test/unrelated.test.ts"),
+      "await import(process.env.MODULE);\n",
+    );
+    assert.deepEqual(f.plan("README.md").unit, ["test/unrelated.test.ts"]);
+    const plan = f.plan(...docs);
+    assert.equal(plan.full, false);
+    assert.deepEqual([plan.unit, plan.browser, plan.ui], [[], [], []]);
+    assert.deepEqual(
+      f.plan(...docs, "src/value.ts").unit,
+      f.plan("src/value.ts").unit,
+    );
+    assert.equal(f.plan(...docs, "bun.lock").full, true);
+  } finally {
+    await f.close();
+  }
+});
+
 // Feedback must execute the selected tests, reject a real transitive failure,
 // retain the exact checked revision, and distinguish no work from a test pass.
 test("the PR feedback command blocks a real transitive error and records recovery", async () => {
