@@ -26,6 +26,8 @@ import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
 import { workspaceBillingAPI } from "./workspace-billing.ts";
+import { jsonBody } from "./request-body.ts";
+export { jsonBody };
 import { workspaceConnectorAPI } from "./connector-api.ts";
 import type { Agent, Project } from "./domain.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
@@ -428,33 +430,6 @@ function webhookKind(request: Request) {
     .enum(["automation", "github", "slack", "discord", "email"])
     .optional()
     .parse(new URL(request.url).searchParams.get("kind") ?? undefined);
-}
-export async function jsonBody(request: Request, limit = 128000) {
-  ensure(
-    request.headers.get("content-type")?.startsWith("application/json"),
-    "Use JSON requests.",
-    415,
-  );
-  const reader = request.body?.getReader();
-  ensure(reader, "Request body is required.");
-  let size = 0;
-  const chunks: Uint8Array[] = [];
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      ensure(size <= limit, "Request body too large.", 413);
-      chunks.push(value);
-    }
-  } finally {
-    await reader.cancel();
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString());
-  } catch {
-    throw new UserError("Invalid JSON.");
-  }
 }
 // Start at the transport boundary, before authentication or body parsing. An
 // internal hostedAPI call inherits this ID instead of inventing a second one.
