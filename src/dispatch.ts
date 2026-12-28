@@ -794,6 +794,8 @@ async function dispatchCurrent(
               stopped = error instanceof APIError && error.status === 404;
               if (!stopped) stopFailure = error;
             }
+            if (stopped && run.billing?.usageVersion && api?.resources)
+              await api.cleanupAttempt();
             if (stopped)
               await store.query(
                 "INSERT INTO lux_sessions(session_id,run_id,owner,closed) VALUES($1,$2,$3,true) ON CONFLICT(session_id) DO UPDATE SET closed=true WHERE lux_sessions.run_id=EXCLUDED.run_id AND lux_sessions.owner=EXCLUDED.owner",
