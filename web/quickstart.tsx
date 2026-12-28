@@ -208,7 +208,7 @@ function useTestPlan({
               <dt>Uses</dt>
               <dd>
                 {repository
-                  ? "The code only. Lux doesn't run it"
+                  ? "The code, without running it"
                   : proposal.agent.software
                     ? "Browser, HTTP, and installed software"
                     : "Browser and HTTP"}
