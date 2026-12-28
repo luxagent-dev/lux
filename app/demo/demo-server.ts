@@ -74,6 +74,7 @@ import {
 } from "../../src/test-defaults.ts";
 import {
   projectRepository,
+  editedAgent,
   repositoryAgent,
   repositoryAt,
   repositoryUrl,
@@ -1039,6 +1040,19 @@ export function createServer(db: Db, onChange: () => void) {
       db.agents.find((value) => value.id === source.agentId) ??
       source.snapshot.agent;
     return newRun(db, owned, {
+      // Reading the code replays no steps, so the bug itself says what to expect.
+      ...(item.sourceCode
+        ? {
+            nativeCheck: {
+              findingId: item.duplicateOf || item.id,
+              sourceRunId: source.id,
+              expected: item.expected,
+              actual: item.actual,
+              steps: item.steps,
+              surface: item.surface,
+            },
+          }
+        : {}),
       fixCheck: {
         findingId: item.duplicateOf || item.id,
         sourceRunId: source.id,
@@ -1290,7 +1304,12 @@ export function createServer(db: Db, onChange: () => void) {
       branch: input.branch as Agent["branch"],
     };
     const { name, task } = current
-      ? named
+      ? editedAgent(
+          named,
+          project(projectId),
+          { ...current, project: project(current.projectId) },
+          db.agents.filter((item) => item !== current),
+        )
       : repositoryAgent(named, project(projectId), db.agents);
     const next = agentRecord(
       {
