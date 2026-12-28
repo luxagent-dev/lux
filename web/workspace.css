@@ -11691,7 +11691,7 @@ input[type="search"]::-webkit-search-cancel-button {
 
 /* D3a: retain the flat inbox surface, align the two reading lines to a shared
    column template. Keep the header height shared with the adjacent report. */
-.finding-inbox .finding-list-row {
+.finding-queue .finding-list-row {
   grid-template-columns: var(--space-2) minmax(0, 1fr) var(--space-8);
   grid-template-rows: minmax(var(--space-5), auto) minmax(var(--space-4), auto);
   gap: var(--space-1) var(--space-2);
@@ -11700,37 +11700,37 @@ input[type="search"]::-webkit-search-cancel-button {
     var(--space-2);
   align-items: center;
 }
-.finding-inbox .finding-list-dot {
+.finding-queue .finding-list-dot {
   justify-items: center;
   align-self: start;
   height: var(--space-5);
 }
-.finding-inbox .finding-list-title {
+.finding-queue .finding-list-title {
   align-self: start;
 }
-.finding-inbox .finding-list-title a,
-.finding-inbox .finding-list-row[data-closed] .finding-list-title a {
+.finding-queue .finding-list-title a,
+.finding-queue .finding-list-row[data-closed] .finding-list-title a {
   color: var(--console-name);
   font-weight: var(--font-weight-normal);
   line-height: max(var(--space-5), 1.45em);
 }
-.finding-inbox .finding-list-row[data-unread] .finding-list-title a {
+.finding-queue .finding-list-row[data-unread] .finding-list-title a {
   color: var(--color-strong);
   font-weight: var(--font-weight-medium);
 }
-.finding-inbox .finding-list-row[data-selected] .finding-list-title a {
+.finding-queue .finding-list-row[data-selected] .finding-list-title a {
   color: var(--color-strong);
 }
-.finding-inbox .finding-list-facts,
-.finding-inbox .finding-list-age {
+.finding-queue .finding-list-facts,
+.finding-queue .finding-list-age {
   font-size: var(--text-xs);
   line-height: max(var(--space-4), 1.333em);
 }
-.finding-inbox .finding-list-facts {
+.finding-queue .finding-list-facts {
   gap: var(--space-2);
   align-items: center;
 }
-.finding-inbox .severity-mark {
+.finding-queue .severity-mark {
   gap: var(--space-2);
   flex: none;
 }
@@ -11802,16 +11802,16 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-workflow-touch-label {
   display: none;
 }
-.finding-inbox .finding-list-age {
+.finding-queue .finding-list-age {
   padding-inline-end: var(--space-half);
 }
-.finding-inbox .finding-list-row > .control-tooltip {
+.finding-queue .finding-list-row > .control-tooltip {
   bottom: calc(var(--space-3) + var(--space-2) - var(--space-px));
 }
-.finding-inbox .finding-inbox-empty,
-.finding-inbox .finding-inbox-list > .empty-card,
-.finding-inbox .inbox-feedback,
-.finding-inbox .locked-feature.finding-locked {
+.finding-queue .finding-inbox-empty,
+.finding-queue .finding-inbox-list > .empty-card,
+.finding-queue .inbox-feedback,
+.finding-queue .locked-feature.finding-locked {
   padding-inline-start: var(--space-6);
 }
 @media (hover: none) {
