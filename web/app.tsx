@@ -5007,7 +5007,7 @@ function AgentView({
             </SettingsList>
             <p className="settings-list-note">
               {project
-                ? `Applies to every agent on ${project.origin}.`
+                ? `Applies to every agent on ${target}.`
                 : "Applies to every agent in this project."}
             </p>
           </section>
@@ -5655,6 +5655,7 @@ function BugFeedEmpty({
   const agent =
     state.agents.find((item) => item.id === latest?.agentId) || state.agents[0];
   const project = state.projects.find((item) => item.id === active?.projectId);
+  const ready = state.projects.find((item) => item.id === agent?.projectId);
   const failed = latest && ["failed", "blocked"].includes(latest.state);
   const activeTitles: Record<Run["state"], string> = {
     queued: `Waiting to investigate ${project?.name || active?.agentName}…`,
@@ -5677,7 +5678,7 @@ function BugFeedEmpty({
         : !agent
           ? "Find your first bug."
           : !latest
-            ? "Ready to find bugs."
+            ? `Ready to investigate ${ready ? targetName(ready.origin) : agent.name}.`
             : failed
               ? "The last run could not finish."
               : latest.state === "completed"
@@ -5702,7 +5703,7 @@ function BugFeedEmpty({
               progress={startProgress}
               onClick={() => start(agent.id)}
             >
-              {latest ? "Run again" : `Run ${agent.name}`}
+              {latest ? "Run again" : "Run now"}
             </RunButton>
           ) : (
             <ArcButton
@@ -7012,7 +7013,10 @@ function RunView(
               <StatusBadge value={run.state} />
             </div>
           ) : null}
-          <p className="run-target">{run.snapshot.project.origin}</p>
+          <p className="run-target">
+            {projectRepository(run.snapshot.project) ??
+              run.snapshot.project.origin}
+          </p>
           {run.snapshot.agent.mode === "vanilla" && !detail.cost ? (
             <p>
               ${(run.snapshot.agent.maxCostCents / 100).toFixed(2)} projected
