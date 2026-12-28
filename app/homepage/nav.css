@@ -201,6 +201,13 @@
   @media (width < 19rem) {
     .bar-box {
       gap: 0.5rem;
+      padding-inline: 5vw;
+    }
+    .bar-account {
+      gap: 0.25rem;
+    }
+    .bar-burger {
+      margin-right: -5vw;
     }
     .bar-logo .wordmark {
       display: none;
