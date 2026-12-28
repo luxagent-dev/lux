@@ -27,6 +27,7 @@ import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
 import { workspaceBillingAPI } from "./workspace-billing.ts";
 import { workspaceConnectorAPI } from "./connector-api.ts";
+import type { Agent, Project } from "./domain.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
 import { runDataExport } from "./run-data-export.ts";
 import { workspaceDataAPI } from "./workspace-data-api.ts";
@@ -290,12 +291,20 @@ import {
   scheduleEnabled,
   validateSchedule,
 } from "./schedule.ts";
-import { repositoryAgent, sameProjectOrigin } from "./repository-address.ts";
+import {
+  editedAgent,
+  repeatsAgent,
+  repositoryAgent,
+  sameProjectOrigin,
+} from "./repository-address.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
 import { githubIssueReport } from "./github-issue.ts";
 import { githubIssueDraft } from "./github-issue-draft.ts";
-import { githubIssueInputSchema } from "./github-issue-inputs.ts";
+import {
+  githubIssueInputSchema,
+  repositoryBranchesSchema,
+} from "./github-issue-inputs.ts";
 import {
   findingViews,
   saveFindingView,
@@ -1100,12 +1109,12 @@ async function handleHostedAPI(
       return send(await decideReview(api, input));
     });
   }
-  if (path === "/api/repositories/branches" && method === "GET")
-    return send(
-      await repositoryBranches(
-        githubIssueInputSchema.parse(operationQuery(request)).repository,
-      ),
+  if (path === "/api/repositories/branches" && method === "GET") {
+    const { repository, link } = repositoryBranchesSchema.parse(
+      operationQuery(request),
     );
+    return send(await repositoryBranches(repository, link));
+  }
   if (path.startsWith("/api/deployments/github")) {
     const url = new URL(request.url);
     if (path === "/api/deployments/github" && method === "GET")
@@ -2330,9 +2339,7 @@ async function handleHostedAPI(
         agents.find(
           (item) =>
             item.projectId === project.id &&
-            item.task === agentInput.task &&
-            item.name === agentInput.name &&
-            (item.branch ?? null) === (agentInput.branch ?? null) &&
+            repeatsAgent(item, agentInput, project) &&
             isDeepStrictEqual(item.software, agentInput.software),
         ) ||
         (await store.insert(
@@ -2612,20 +2619,22 @@ async function handleHostedAPI(
             input.providerKeyId,
           );
         let archivedAt: string | undefined;
-        let moved = false;
+        let before: (Agent & { project: Project }) | undefined;
         if (id) {
           const current = await store.get("agent", id);
           archivedAt = current.archivedAt;
-          moved = current.projectId !== input.projectId;
+          const moved = current.projectId !== input.projectId;
+          before = {
+            ...current,
+            project: moved
+              ? await store.get("project", current.projectId)
+              : project,
+          };
           const expected = request.headers.get("if-match");
-          const currentOrigin = !expected
-            ? ""
-            : current.projectId === input.projectId
-              ? project.origin
-              : (await store.get("project", current.projectId)).origin;
           ensure(
             !expected ||
-              expected === `"${agentSettingsRevision(current, currentOrigin)}"`,
+              expected ===
+                `"${agentSettingsRevision(current, before.project.origin)}"`,
             "These settings changed. Review the target and limits again.",
             412,
           );
@@ -2636,7 +2645,9 @@ async function handleHostedAPI(
         const data = {
           ...input,
           // A branch belongs to the repository that the agent leaves.
-          ...(moved ? { branch: input.branch } : {}),
+          ...(before && before.projectId !== input.projectId
+            ? { branch: input.branch }
+            : {}),
           // The verification time limit has its own endpoint, and the settings
           // editor does not send it, so a PUT that omits it keeps it.
           providerKeyId: input.providerKeyId ?? undefined,
@@ -2657,12 +2668,22 @@ async function handleHostedAPI(
           scheduleDisabledReason: undefined,
           nextRunAt: archivedAt ? undefined : initialScheduleTime(input),
         };
+        const agents = await store.list("agent");
         return send(
-          id
-            ? await store.update("agent", id, data)
+          before
+            ? await store.update(
+                "agent",
+                before.id,
+                editedAgent(
+                  data,
+                  project,
+                  before,
+                  agents.filter((item) => item.id !== before.id),
+                ),
+              )
             : await store.insert(
                 "agent",
-                repositoryAgent(data, project, await store.list("agent")),
+                repositoryAgent(data, project, agents),
               ),
           id ? 200 : 201,
         );

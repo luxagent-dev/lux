@@ -492,10 +492,22 @@ test("a link into a repository keeps what it points at", async () => {
 // repository, an empty one or an outage looks like one without branches; a very
 // long list is cut off without saying so.
 test("the branches of a public repository", async (t) => {
-  const many = Array.from({ length: 501 }, (_, index) => `b${index}`);
+  const many = [
+    ...Array.from({ length: 501 }, (_, index) => `b${index}`),
+    "feature/tax",
+    "zeta",
+  ];
   const github = publicGithub({
     "acme/shop": ["main", "next", "release/2.x"],
     "acme/busy": many,
+    "acme/huge": [
+      "main",
+      "team",
+      ...Array.from({ length: 25_000 }, (_, index) =>
+        `team-${index}`.padEnd(40, "x"),
+      ),
+      "zeta",
+    ],
     "acme/empty": [],
   });
   t.after(github.restore);
@@ -507,6 +519,27 @@ test("the branches of a public repository", async (t) => {
   });
   const busy = await repositoryBranches("acme/busy");
   assert.deepEqual([busy.branches.length, busy.more], [500, true]);
+  // A link names its branch wherever that is in the list, and a branch that is
+  // gone, a tag or a commit is not one.
+  const linked = async (repository: string, link: string) =>
+    (await repositoryBranches(repository, link)).linked;
+  assert.equal(await linked("acme/busy", "zeta"), "zeta");
+  assert.equal(
+    await linked("acme/busy", "feature/tax/src/total.js"),
+    "feature/tax",
+  );
+  assert.equal(await linked("acme/busy", "gone"), null);
+  assert.equal(await linked("acme/shop", "next/src"), "next");
+  assert.equal(await linked("acme/shop", "nex"), null);
+  assert.equal(await linked("acme/shop", "a b"), null);
+  // Longer than Lux reads: the start of the list, and any branch by its name.
+  const huge = await repositoryBranches("acme/huge", "zeta/src");
+  assert.deepEqual(
+    [huge.defaultBranch, huge.branches.length, huge.more, huge.linked],
+    ["main", 500, true, "zeta"],
+  );
+  assert.equal(await linked("acme/huge", "gone"), null);
+  assert.equal((await newestCommit("acme/huge", "team")).branch, "team");
   await assert.rejects(repositoryBranches("acme/empty"), /has no commits/);
   await assert.rejects(repositoryBranches("acme/secret"), {
     message:
@@ -516,6 +549,11 @@ test("the branches of a public repository", async (t) => {
   github.down = true;
   await assert.rejects(repositoryBranches("acme/shop"), {
     message: "GitHub did not answer. Try again.",
+    status: 409,
+  });
+  github.limited = 700;
+  await assert.rejects(repositoryBranches("acme/shop"), {
+    message: "GitHub is limiting requests from Lux. Try again in 12 minutes.",
     status: 409,
   });
 });

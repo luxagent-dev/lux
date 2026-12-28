@@ -1,3 +1,4 @@
+import { githubLimit } from "./github-limit.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import {
   createHmac,
@@ -205,14 +206,20 @@ export async function github<T>(
       "GitHub blocked the merge. Check repository access, required reviews, branch rules, or the merge queue on GitHub.",
       409,
     );
+  const limit = [403, 429].includes(response.status)
+    ? githubLimit(response, await response.text())
+    : undefined;
+  ensure(!limit, limit ?? "", 429);
   ensure(
     response.ok,
     response.status === 404
       ? "GitHub installation or repository is unavailable."
       : response.status === 401
         ? "Reconnect GitHub in Settings."
-        : "GitHub could not verify this connection.",
-    response.status === 404 || response.status === 401 ? 409 : 502,
+        : response.status === 403
+          ? "GitHub refused access. Check what Lux may use in your GitHub settings."
+          : "GitHub could not verify this connection.",
+    [401, 403, 404].includes(response.status) ? 409 : 502,
   );
   const parsed = schema.safeParse(await response.json());
   ensure(parsed.success, "GitHub returned an unexpected response.", 502);
