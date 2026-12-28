@@ -6560,6 +6560,10 @@ g[data-partial][data-dim] > .overview-bar {
   position: relative;
   min-width: 0;
 }
+.history-select > * {
+  min-width: 0;
+  max-width: 100%;
+}
 .history-picker {
   position: absolute;
   z-index: 30;
