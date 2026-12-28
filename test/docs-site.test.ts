@@ -134,7 +134,7 @@ test("each API sample sends a request that Lux accepts, in every language", asyn
   const { port } = server.address() as AddressInfo;
   const id = "0d9b7a52-6f0e-4c1f-9a55-3f1f0c6f2b11";
   const env = {
-    PATH: process.env.PATH,
+    ...process.env,
     LUX_TOKEN: "token",
     AGENT_ID: id,
     RUN_ID: id,

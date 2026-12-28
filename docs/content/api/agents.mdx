@@ -23,7 +23,7 @@ A project is what Lux looks at: a repository or the address of an app. An agent 
 
 <Samples>
 
-```bash {5-14}
+```bash
 curl https://luxagent.dev/api/v1/setup \
   -H "Authorization: Bearer $LUX_TOKEN" \
   -H "Idempotency-Key: $(uuidgen)" \
@@ -40,7 +40,7 @@ curl https://luxagent.dev/api/v1/setup \
   }'
 ```
 
-```ts {8-17}
+```ts
 const response = await fetch("https://luxagent.dev/api/v1/setup", {
   method: "POST",
   headers: {
@@ -62,7 +62,7 @@ const response = await fetch("https://luxagent.dev/api/v1/setup", {
 console.log(await response.json());
 ```
 
-```python {13-22}
+```python
 import json
 import os
 import uuid
