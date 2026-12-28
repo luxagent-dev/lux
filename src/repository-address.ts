@@ -101,6 +101,15 @@ export function repositoryAgent<
   };
 }
 
+/** What a person asked an agent to do. A repository's agent often has no such
+ * task: then it holds one that Lux wrote, which is not worth showing. */
+export const writtenTask = (task: string, project?: { origin: string }) =>
+  project &&
+  projectRepository(project) &&
+  [INVESTIGATION_TASK, DEFAULT_TEST.task].includes(task.trim())
+    ? undefined
+    : task;
+
 /** GitHub ignores capitals in a repository's address, so one project covers them. */
 export function sameProjectOrigin(a: string, b: string) {
   return (

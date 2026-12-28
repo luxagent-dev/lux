@@ -77,7 +77,11 @@ import {
 } from "../src/models.ts";
 import { EXECUTIONS, type Execution } from "../src/execution.ts";
 import { DEFAULT_TEST, INVESTIGATION_TASK } from "../src/test-defaults.ts";
-import { projectRepository } from "../src/repository-address.ts";
+import {
+  projectRepository,
+  repositoryUrl,
+  writtenTask,
+} from "../src/repository-address.ts";
 import { editorTitle } from "./editor-title.ts";
 
 export type EditorKind = "setup" | "agent" | "project" | "credential";
@@ -391,7 +395,8 @@ export function EditorDialog({
   // saved through the API is shown, so they can change or clear it.
   const asksTask =
     !repository ||
-    !["", INVESTIGATION_TASK, DEFAULT_TEST.task].includes(defaults.task);
+    (defaults.task !== "" &&
+      !!writtenTask(defaults.task, { origin: repositoryUrl(repository) }));
   const updateRule = (id: string, patch: Partial<ScopeRow>) => {
     setScopeError("");
     setDraft((current) => ({

@@ -256,10 +256,7 @@ try {
       await page.getByRole("button", { name: /^Running app/ }).waitFor();
       // The page says each thing once.
       const details = page.locator(".agent-detail-view");
-      assert.equal(
-        await details.locator(".agent-target").innerText(),
-        "northwind/invoices",
-      );
+      assert.equal(await details.locator(".agent-target").count(), 0);
       assert.equal(await details.locator(".agent-assignment").count(), 0);
       if (width === 390) {
         // Edit and Run now are a pair of the same size.
@@ -301,11 +298,35 @@ try {
       assert.equal(second.agent.cronExpression, undefined);
       await form.waitFor({ state: "detached" });
 
+      // Settings ask for no task either. One that came from the API is shown.
+      const editor = page.locator("#editor");
+      for (const task of [undefined, "Look at the invoices."]) {
+        if (task)
+          assert.equal(
+            (
+              await f.call(
+                user,
+                `/agents/${saved.agent.id}`,
+                "PATCH",
+                { task },
+                workspace || undefined,
+              )
+            ).status,
+            200,
+          );
+        await page.reload();
+        await page.evaluate((hash) => {
+          location.hash = hash;
+        }, `#agent/${saved.agent.id}`);
+        await page.getByRole("button", { name: "Edit agent settings" }).click();
+        await editor.getByLabel("Branch").waitFor();
+        assert.equal(await editor.locator("#f-task").count(), task ? 1 : 0);
+        if (!task) await shot("settings");
+        await page.keyboard.press("Escape");
+        await editor.waitFor({ state: "detached" });
+      }
+
       // A running app is a setting of the repository.
-      await page.reload();
-      await page.evaluate((hash) => {
-        location.hash = hash;
-      }, `#agent/${saved.agent.id}`);
       await page.getByRole("button", { name: /^Running app/ }).click();
       const running = page.getByRole("dialog", { name: "Running app" });
       await running.getByLabel("App address").fill("staging.example.com");
@@ -334,6 +355,7 @@ try {
       const live = await (await tested).json();
       assert.equal(live.project.origin, "https://staging.example.com");
       assert.equal(live.project.sourceRepository, "northwind/invoices");
+      assert.equal(live.agent.name, "northwind/invoices (staging.example.com)");
       await form.waitFor({ state: "detached" });
 
       await page.reload();
