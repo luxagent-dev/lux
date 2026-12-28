@@ -8,6 +8,8 @@ import {
   isSearchPath,
   pagePath,
   sharedFindingPath,
+  clearConnectionResult,
+  takeConnectionRestart,
 } from "../src/page-address.ts";
 import { followPagePaths } from "./page-paths.ts";
 import { dashboardAddress, dashboardHash, replaceAddress } from "./address.ts";
@@ -121,7 +123,8 @@ import {
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Collapsible } from "./ui.tsx";
+import { Collapsible, CloseButton } from "./ui.tsx";
+import { RetryButton } from "./read-error.tsx";
 import { describeCron, zoneLabel } from "./schedule/schedule-form.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
@@ -640,6 +643,8 @@ export function Dashboard({
   useEffect(() => {
     if (["run", "agent", "finding"].includes(route.name)) void detailParts();
   }, [route.name]);
+  const [restartProvider, setRestartProvider] =
+    useState<ReturnType<typeof takeConnectionRestart>>();
   const [notice, setNoticeState] = useState({
     message: initialError || "",
     variant: "error" as "error" | "default",
@@ -744,6 +749,7 @@ export function Dashboard({
   const [alertAgentId, setAlertAgentId] = useState<string>();
   const closeConnections = () => {
     setDialog(undefined);
+    setRestartProvider(undefined);
     setAlertAgentId(undefined);
     setDeploymentAgentId(undefined);
   };
@@ -1216,24 +1222,28 @@ export function Dashboard({
       else setNotice("Could not connect the channel. Try again.");
       replaceAddress(window.location.pathname + window.location.hash);
     }
-    const callbackParams = new URLSearchParams(window.location.search);
+    const callback = new URL(window.location.href);
+    const callbackParams = callback.searchParams;
+    const restart = takeConnectionRestart(callbackParams);
+    if (restart) setRestartProvider(restart);
+    if (callbackParams.get("linear") === "cancelled")
+      setNotice("Linear connection cancelled.");
+    if (callbackParams.get("linear") === "failed")
+      setNotice("Couldn’t connect to Linear.");
     if (callbackParams.get("linear") === "connected") {
       const findingId = callbackParams.get("findingId");
       if (findingId) setResumeLinearFindingId(findingId);
       else setDialog("integrations");
       notify("Linear connected.");
-      replaceAddress(window.location.pathname + window.location.hash);
     }
     if (callbackParams.get("github") === "connected") {
       const agentId = callbackParams.get("agentId");
       if (agentId) setDeploymentAgentId(agentId);
       setDialog("integrations");
       notify("GitHub connected. Review the deployment rule.");
-      replaceAddress(window.location.pathname + window.location.hash);
     }
     if (callbackParams.get("github") === "repositories") {
       setInvestigation({});
-      replaceAddress(window.location.pathname + window.location.hash);
     }
     if (["cancelled", "failed"].includes(callbackParams.get("github") ?? "")) {
       setNotice(
@@ -1241,8 +1251,9 @@ export function Dashboard({
           ? "GitHub is not connected, because the request was cancelled."
           : "Could not connect GitHub. Try again.",
       );
-      replaceAddress(window.location.pathname + window.location.hash);
     }
+    clearConnectionResult(callbackParams);
+    if (callback.href !== window.location.href) replaceAddress(callback);
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
     let syncedPath = window.location.pathname;
@@ -1272,6 +1283,7 @@ export function Dashboard({
       if (syncedPage !== currentPage()) {
         setInvestigation(undefined);
         setQuickStartOpen(false);
+        setRestartProvider(undefined);
       }
       syncedPage = currentPage();
       const next = routeFromLocation(window.location);
@@ -1855,7 +1867,76 @@ export function Dashboard({
         />
       </DeferredContent>
     ) : null;
+  const service = restartProvider === "linear" ? "Linear" : "GitHub";
+  const returnTo =
+    restartProvider === "repositories"
+      ? "repositories-agents"
+      : route.name === "findings"
+        ? "repositories"
+        : route.name === "reviews" || route.name === "checks"
+          ? route.name
+          : undefined;
+  const restartDialog =
+    route.name === "agents" &&
+    restartProvider &&
+    restartProvider !== "repositories" &&
+    (restartProvider === "linear" || state.hosted) &&
+    can("credentials") &&
+    session === "ready"
+      ? restartProvider
+      : undefined;
+  const dismissRestart = () => {
+    if (restartDialog) setDialog("integrations");
+    setRestartProvider(undefined);
+  };
+  const findingUnavailable =
+    route.name === "finding" &&
+    detailError?.id === route.id &&
+    queueFinding?.finding.id !== route.id;
+  const restartNotice =
+    restartProvider && session === "ready" ? (
+      <div
+        className={findingUnavailable ? "read-error load-failure" : "read-error"}
+        data-connection-restart
+      >
+        <div className="repository-picker-heading settings-heading-row">
+          {can("credentials") ? (
+            <p className="form-error read-error-message" role="alert">
+              Couldn’t connect to {service}.
+            </p>
+          ) : (
+            <span role="status" className="muted">
+              Ask a workspace administrator to connect {service}.
+            </span>
+          )}
+          <ControlTooltip label="Close notice" portal>
+            <CloseButton aria-label="Close notice" onClick={dismissRestart} />
+          </ControlTooltip>
+        </div>
+        {can("credentials") ? (
+          <RetryButton
+            pending={false}
+            retry={() => {
+              setRestartProvider(undefined);
+              const params = new URLSearchParams();
+              if (restartProvider === "linear" && route.name === "finding")
+                params.set("findingId", route.id);
+              if (restartProvider === "github" && route.name === "agent")
+                params.set("agentId", route.id);
+              if (returnTo && restartProvider !== "linear")
+                params.set("returnTo", returnTo);
+              const path =
+                restartProvider === "linear"
+                  ? "/api/integrations/linear/start"
+                  : "/api/integrations/github/start";
+              leaveFor(workspaceApi(params.size ? path + "?" + params : path));
+            }}
+          />
+        ) : null}
+      </div>
+    ) : null;
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
+    restartNotice,
     route,
     workspaceOwner: workspaces?.current,
     returnFindingId,
@@ -1933,6 +2014,7 @@ export function Dashboard({
     resumeLinearFindingId,
     clearResumeLinearFinding: () => setResumeLinearFindingId(undefined),
   };
+
   const companyAdmin = !!state.permissions?.includes("admin");
   const settingsSurface = (content: ReactNode) => (
     <DeferredContent>{content}</DeferredContent>
@@ -2170,9 +2252,7 @@ export function Dashboard({
               route.name,
             ) &&
             // A finding shows its own title, unless it could not be read.
-            (route.name !== "finding" ||
-              (detailError?.id === route.id &&
-                queueFinding?.finding.id !== route.id)) ? (
+            (route.name !== "finding" || findingUnavailable) ? (
               <section className="page-top">
                 <div>
                   {title ? (
@@ -2195,8 +2275,15 @@ export function Dashboard({
                 ) : null}
               </section>
             ) : null}
+            {route.name !== "findings" &&
+            (route.name !== "finding" || findingUnavailable) &&
+            !restartDialog
+              ? restartNotice
+              : null}
             {route.name === "agents" && !state.agents.length && can("write") ? (
               <FirstInvestigation
+                agentsPage
+                restarting={restartProvider === "repositories"}
                 request={request}
                 open={newInvestigation}
                 canConnect={can("credentials")}
@@ -2513,9 +2600,12 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
-      {dialog === "integrations" ? (
+      {dialog === "integrations" || restartDialog ? (
         <DeferredContent title="Connections" close={closeConnections}>
           <ConnectionsDialog
+            restart={restartDialog}
+            notice={restartDialog ? restartNotice : null}
+            dismissNotice={dismissRestart}
             request={request}
             canManageEmail={allowed(state, "admin")}
             agents={state?.agents || []}
@@ -3445,6 +3535,7 @@ function MobileNavigation({
 }
 
 function WorkspaceView(props: {
+  restartNotice?: ReactNode;
   route: Route;
   detailError?: DetailLoadError;
   accountEmail?: string;
@@ -5646,6 +5737,9 @@ function FindingsView({
   Pick<ComponentProps<typeof FindingInbox>, "beside" | "changes">) {
   return (
     <FindingInbox
+      restartNotice={
+        props.route.name === "findings" ? props.restartNotice : null
+      }
       beside={beside}
       changes={changes}
       request={props.request}
@@ -5660,6 +5754,7 @@ function FindingsView({
           <BugFeedEmpty {...props} />
         ) : (
           <FirstInvestigation
+            restarting={!!props.restartNotice}
             request={props.request}
             open={props.newInvestigation}
             canConnect={allowed(props.state, "credentials")}
@@ -5806,6 +5901,7 @@ function queueActivityLabel(
 }
 
 function FindingView({
+  restartNotice,
   id,
   queueFinding,
   state,
@@ -6058,6 +6154,9 @@ function FindingView({
             )}
           </div>
         </div>
+        {restartNotice ? (
+          <section className="workspace-management">{restartNotice}</section>
+        ) : null}
         <FindingOutcome finding={finding} />
         {/* Said only where it holds: an open bug found on a pull request. */}
         {finding.pullRequest && canSnooze && !finding.closeReason ? (

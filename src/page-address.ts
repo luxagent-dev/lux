@@ -15,6 +15,39 @@ const code = /^[A-Z]{2,5}-[1-9]\d{0,9}$/i;
 const workspaceName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const settings =
   /^settings\/(general|members|security|service-accounts|policies|data|audit|connectors)$/;
+// The callback stays in the initial URL until the dashboard consumes it.
+// A saved address must still match after that one-time result is gone.
+export function clearConnectionResult(query: URLSearchParams) {
+  takeConnectionRestart(query);
+  if (["cancelled", "failed"].includes(query.get("linear") ?? ""))
+    query.delete("linear");
+  if (query.get("github") === "connected") {
+    query.delete("github");
+    query.delete("agentId");
+  }
+  if (query.get("linear") === "connected") {
+    query.delete("linear");
+    query.delete("findingId");
+  }
+  if (
+    ["repositories", "cancelled", "failed"].includes(query.get("github") ?? "")
+  )
+    query.delete("github");
+}
+
+export function takeConnectionRestart(query: URLSearchParams) {
+  if (query.get("github") === "restart-repositories") {
+    query.delete("github");
+    return "repositories";
+  }
+  for (const provider of ["github", "linear"] as const) {
+    if (query.get(provider) === "restart") {
+      query.delete(provider);
+      return provider;
+    }
+  }
+}
+
 const lists = /^(agents|findings|runs|checks|usage|search)$/;
 
 export function pageAddress(
