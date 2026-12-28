@@ -1,5 +1,5 @@
 import type { PostgresStore } from "./postgres.ts";
-import { pagePath, type PageKind } from "./page-address.ts";
+import type { PageKind } from "./page-address.ts";
 
 type Destination =
   | "slack"
@@ -45,12 +45,11 @@ export async function messageLinks(
       names = [row.slug, ...row.former];
     }
   }
+  // Workers ship without the dashboard. Only include the stable record path.
   const paths = (kind: PageKind, id: string) => {
     const key = keys.get(kind + "/" + id);
     return [
-      ...(key
-        ? names.map((name) => pagePath(name, kind, undefined, { kind, key }))
-        : []),
+      ...(key ? names.map((name) => `/${name}/${kind}/${key}`) : []),
       "/#" + kind + "/" + id,
     ];
   };
