@@ -41,12 +41,11 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 
 ## Repository checks
 
+Start with the [contributor checks](CONTRIBUTING.md#setup). Use these commands to check the hosted build and worker image.
+
 ```sh
-bun run check
-LUX_TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/lux_test_hosted bun run test
 bun run build
 bun run build:local
-bun run test:browser
 LUX_TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/lux_test_hosted bun run test:hosted-browser
 podman build -f Dockerfile.worker -t lux-worker:test .
 ```
