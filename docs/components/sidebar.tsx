@@ -16,20 +16,14 @@ export function PageList({ groups }: { groups: NavigationGroup[] }) {
           </h2>
           <ul>
             {pages.map((page) => (
-              <li key={page.title}>
-                {page.href ? (
-                  <Link
-                    href={page.href}
-                    aria-current={path === page.href ? "page" : undefined}
-                    className="flex min-h-11 items-center rounded-[0.5rem] px-2.5 text-[max(0.9375rem,13px)] font-medium text-nav transition-colors duration-100 hover:text-ink aria-[current=page]:bg-active aria-[current=page]:text-ink lg:min-h-8"
-                  >
-                    {page.title}
-                  </Link>
-                ) : (
-                  <span className="flex min-h-11 items-center px-2.5 text-[max(0.9375rem,13px)] text-sub lg:min-h-8">
-                    {page.title}
-                  </span>
-                )}
+              <li key={page.href}>
+                <Link
+                  href={page.href}
+                  aria-current={path === page.href ? "page" : undefined}
+                  className="flex min-h-11 items-center rounded-[0.5rem] px-2.5 text-[max(0.9375rem,13px)] font-medium text-nav transition-colors duration-100 hover:text-ink aria-[current=page]:bg-active aria-[current=page]:text-ink lg:min-h-8"
+                >
+                  {page.title}
+                </Link>
               </li>
             ))}
           </ul>

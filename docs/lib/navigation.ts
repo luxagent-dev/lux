@@ -1,8 +1,5 @@
-/**
- * The sidebar, in reading order. A page with a `href` has a file in content/.
- * One without is planned: previews show its name, and production leaves it out.
- */
-export type NavigationPage = { title: string; href?: string };
+/** The sidebar, in reading order. Each page has a file in content/. */
+export type NavigationPage = { title: string; href: string };
 export type NavigationGroup = { title: string; pages: NavigationPage[] };
 
 export const navigation: NavigationGroup[] = [
@@ -11,78 +8,72 @@ export const navigation: NavigationGroup[] = [
     pages: [
       { title: "Overview", href: "/" },
       { title: "Quickstart", href: "/quickstart" },
-      { title: "Pay for runs" },
+      { title: "Pay for runs", href: "/payment" },
     ],
   },
   {
     title: "Find and fix bugs",
     pages: [
-      { title: "How a run works" },
-      { title: "Read a finding" },
-      { title: "Triage findings" },
-      { title: "Get a draft fix" },
-      { title: "Check a fix" },
-      { title: "Test a running app" },
-      { title: "Test pull requests" },
+      { title: "How a run works", href: "/runs" },
+      { title: "Findings", href: "/findings" },
+      { title: "Get a draft fix", href: "/draft-fixes" },
+      { title: "Check a fix", href: "/check-fixes" },
+      { title: "Test a running app", href: "/running-apps" },
+      { title: "Test pull requests", href: "/pull-requests" },
     ],
   },
   {
     title: "Schedules and limits",
-    pages: [{ title: "Run on a schedule" }, { title: "Limit what Lux spends" }],
+    pages: [
+      { title: "Run on a schedule", href: "/schedules" },
+      { title: "Limit what Lux spends", href: "/limits" },
+    ],
   },
   {
     title: "Connections",
     pages: [
-      { title: "GitHub" },
-      { title: "Slack" },
-      { title: "Discord" },
-      { title: "Linear" },
-      { title: "Jira" },
-      { title: "Webhooks and email" },
+      { title: "GitHub", href: "/github" },
+      { title: "Slack and Discord", href: "/slack-and-discord" },
+      { title: "Linear and Jira", href: "/linear-and-jira" },
+      { title: "Webhooks and email", href: "/webhooks-and-email" },
     ],
   },
   {
     title: "Workspaces",
-    pages: [{ title: "Members and roles" }, { title: "Data and retention" }],
+    pages: [
+      { title: "Members and roles", href: "/members" },
+      { title: "Data and retention", href: "/data" },
+    ],
   },
   {
     title: "Coding agents",
-    pages: [{ title: "Claude Code and Codex" }, { title: "MCP server" }],
+    pages: [
+      { title: "Connect a coding agent", href: "/coding-agents" },
+      { title: "MCP server", href: "/mcp" },
+    ],
   },
   {
     title: "API",
     pages: [
-      { title: "Tokens and errors" },
-      { title: "Projects and agents" },
+      { title: "Tokens and errors", href: "/api" },
+      { title: "Agents and projects", href: "/api/agents" },
       { title: "Runs", href: "/api/runs" },
-      { title: "Findings" },
-      { title: "Command line" },
+      { title: "Findings", href: "/api/findings" },
+      { title: "Command line", href: "/command-line" },
     ],
   },
   {
     title: "Host it yourself",
     pages: [
-      { title: "On your computer" },
-      { title: "On a server" },
-      { title: "Settings" },
+      { title: "On a server", href: "/self-host" },
+      { title: "Settings", href: "/self-host/settings" },
+      { title: "On your computer", href: "/self-host/local" },
     ],
   },
 ];
 
-const live = process.env.VERCEL_ENV === "production";
-export const sidebar = live
-  ? navigation
-      .map((group) => ({
-        ...group,
-        pages: group.pages.filter(({ href }) => href),
-      }))
-      .filter(({ pages }) => pages.length)
-  : navigation;
-
 const written = navigation.flatMap(({ title, pages }) =>
-  pages.flatMap((page) =>
-    page.href ? [{ title: page.title, href: page.href, group: title }] : [],
-  ),
+  pages.map((page) => ({ ...page, group: title })),
 );
 
 /** The group a page is in, and the pages before and after it. */

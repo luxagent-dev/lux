@@ -12,7 +12,7 @@ const root = join(import.meta.dirname, "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 const pages = docsPages();
 const listed = navigation.flatMap((group) =>
-  group.pages.flatMap(({ href }) => (href ? [href] : [])),
+  group.pages.map(({ href }) => href),
 );
 
 test("the API description matches the code that serves the API", () => {
@@ -43,9 +43,38 @@ test("the docs use the product's colors and the homepage's fonts", () => {
 
 test("each page is in the sidebar once, and each link has a page", () => {
   assert.deepEqual(listed.toSorted(), pages.map(({ href }) => href).toSorted());
-  for (const { file, text } of pages)
-    for (const [, path] of text.matchAll(/(?:\]\(|href=")(\/[^)"#]*)/g))
-      assert.ok(listed.includes(path!), `${file} links to ${path}`);
+  // The headings of a page, as the addresses that links use.
+  const parts = new Map(
+    pages.map(({ href, text }) => [
+      href,
+      [...text.matchAll(/^#{2,3} (.+)$/gm)].map((match) =>
+        match[1]!
+          .toLowerCase()
+          .replace(/[^\w\s-]/g, "")
+          .trim()
+          .replace(/\s/g, "-"),
+      ),
+    ]),
+  );
+  // redirects.json has the pages of luxagent.dev that move here at launch.
+  const moved = Object.values(
+    JSON.parse(read("docs/redirects.json")) as Record<string, string>,
+  );
+  const links = [
+    ...moved.map((link) => ({ file: "redirects.json", link })),
+    ...pages.flatMap(({ file, text }) =>
+      [...text.matchAll(/(?:\]\(|href=")(\/[^)"]*)/g)].map((match) => ({
+        file,
+        link: match[1]!,
+      })),
+    ),
+  ];
+  for (const { file, link } of links) {
+    const [path = "", part] = link.split("#");
+    assert.ok(parts.has(path), `${file} links to ${link}`);
+    if (part)
+      assert.ok(parts.get(path)!.includes(part), `${file} links to ${link}`);
+  }
 });
 
 test("each picture exists in both themes and says what it shows", () => {

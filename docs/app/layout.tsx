@@ -8,7 +8,7 @@ import { Bar } from "../components/bar.tsx";
 import { Search, SearchButton } from "../components/search.tsx";
 import { PageList } from "../components/sidebar.tsx";
 import { ThemeChoice, themeScript } from "../components/theme.tsx";
-import { sidebar } from "../lib/navigation.ts";
+import { navigation } from "../lib/navigation.ts";
 import { DOCS } from "../lib/site.ts";
 import "./docs.css";
 
@@ -74,7 +74,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             logo={logo}
             menu={
               <>
-                <PageList groups={sidebar} />
+                <PageList groups={navigation} />
                 <div className="mt-7 px-2.5">
                   <ThemeChoice />
                 </div>
@@ -91,7 +91,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               </div>
               <div className="-mx-2.5 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pb-6 [scrollbar-width:thin]">
                 <div className="-mx-2.5">
-                  <PageList groups={sidebar} />
+                  <PageList groups={navigation} />
                 </div>
               </div>
               <div className="border-t border-line py-4">

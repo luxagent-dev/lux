@@ -1,0 +1,9 @@
+{
+  "/guides": "/",
+  "/guides/claude-code-and-codex": "/coding-agents",
+  "/guides/investigate-a-repository": "/quickstart",
+  "/guides/preview-deployments": "/pull-requests",
+  "/guides/beyond-code-review": "/runs",
+  "/guides/keep-bugs-fixed": "/check-fixes#keep-it-from-coming-back",
+  "/guides/test-mcp-server": "/running-apps#test-an-mcp-server"
+}
