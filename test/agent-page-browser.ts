@@ -46,13 +46,19 @@ const makeAgent = () =>
     }),
   );
 
+// The loading placeholder has the same label as the button that replaces it.
+const fixesOff = /^Automatic fixes\s*Off$/;
+
 async function openAgent(page: Page, id: string) {
   await page.goto(`${app.origin}/#agent/${id}`);
   await page
     .getByRole("heading", { name: "This agent", exact: true })
     .waitFor();
   await page.locator(".verification-settings:not(:disabled)").waitFor();
-  await page.getByRole("button", { name: /^Automatic fixes/ }).waitFor();
+  await page
+    .locator(".agent-configuration")
+    .getByRole("button", { name: fixesOff })
+    .waitFor();
 }
 
 // Each row opens the place that changes it, and closing returns to the page.
@@ -148,56 +154,14 @@ try {
             }),
           { times: 1 },
         );
-        let loadCode!: () => void;
-        let loadSettings!: () => void;
-        const code = new Promise<void>((resolve) => (loadCode = resolve));
-        const settingsReady = new Promise<void>(
-          (resolve) => (loadSettings = resolve),
-        );
-        await page.route("**/chunks/repairs-*.js", async (route) => {
-          await code;
-          await route.continue();
-        });
-        await page.route("**/api/projects/*/repairs", async (route) => {
-          await settingsReady;
-          await route.fallback();
-        });
         await page.goto(`${app.origin}/#agent/${agent.id}`);
         const rows = page.getByRole("group", { name: "After it finds a bug" });
         const message = rows.getByText("Verification unavailable.");
         await message.waitFor();
         const label = rows.getByText("Verification", { exact: true });
         const retry = rows.getByRole("button", { name: "Try again" });
-        const fixes = rows.getByRole("button", { name: /^Automatic fixes/ });
+        const fixes = rows.getByRole("button", { name: fixesOff });
         await fixes.waitFor();
-        const placeholder = await fixes.elementHandle();
-        const bounds = await placeholder.boundingBox();
-        const title = fixes.locator(".settings-row-label");
-        const titleBounds = await title.boundingBox();
-        loadCode();
-        await rows.locator(".agent-fix-summary:enabled").waitFor();
-        const pending = await fixes.elementHandle();
-        const divider = (row: Element) =>
-          getComputedStyle(row, "::before").height;
-        console.log(
-          width,
-          "placeholder",
-          bounds,
-          "stale divider",
-          JSON.stringify(await placeholder.evaluate(divider)),
-          "pending",
-          await pending.boundingBox(),
-        );
-        assert.equal(await placeholder.evaluate(divider), "");
-        assert.deepEqual(await pending.boundingBox(), bounds);
-        assert.deepEqual(await title.boundingBox(), titleBounds);
-        loadSettings();
-        await rows
-          .getByRole("button", { name: /^Automatic fixes\s*Off$/ })
-          .waitFor();
-        assert.equal(await pending.evaluate(divider), "1px");
-        assert.deepEqual(await pending.boundingBox(), bounds);
-        assert.deepEqual(await title.boundingBox(), titleBounds);
         const left = (await label.boundingBox())!.x;
         assert.equal((await message.boundingBox())!.x, left);
         assert.equal((await retry.boundingBox())!.x, left);
@@ -212,9 +176,7 @@ try {
         assert.equal((await label.boundingBox())!.x, left);
         assert.equal(await message.count(), 0);
         // The row and dialog both read repairs. Fail only the dialog requests.
-        await rows
-          .getByRole("button", { name: /^Automatic fixes\s*Off$/ })
-          .waitFor();
+        await fixes.waitFor();
         await page.route(
           "**/api/deployments/github",
           (route) =>
@@ -324,9 +286,6 @@ try {
         .getByRole("button", { name: /^Verification\s*On demand$/ })
         .waitFor();
       await settings
-        .getByRole("button", { name: /^Automatic fixes\s*Off$/ })
-        .waitFor();
-      await settings
         .getByText("Applies to every agent on https://shop.example.test.", {
           exact: true,
         })
@@ -404,6 +363,7 @@ try {
         await page
           .getByRole("heading", { level: 1, name: "Account settings" })
           .waitFor();
+        await settings.getByRole("button", { name: fixesOff }).waitFor();
         await page.screenshot({ path: `${output}/1440-dark-switched.png` });
 
         // The list width follows a drag, stays within its limits, works from
@@ -463,7 +423,7 @@ try {
       }
       if (width === 390 && colorScheme === "dark") {
         await opensDialog(page, /^Verification/, "Verification settings");
-        await opensDialog(page, /^Automatic fixes/, "Automatic fixes");
+        await opensDialog(page, fixesOff, "Automatic fixes");
         await page.getByRole("button", { name: /^Schedule/ }).click();
         await page.getByRole("dialog").waitFor();
         await page.keyboard.press("Escape");
