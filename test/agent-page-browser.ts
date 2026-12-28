@@ -148,6 +148,20 @@ try {
             }),
           { times: 1 },
         );
+        let loadCode!: () => void;
+        let loadSettings!: () => void;
+        const code = new Promise<void>((resolve) => (loadCode = resolve));
+        const settingsReady = new Promise<void>(
+          (resolve) => (loadSettings = resolve),
+        );
+        await page.route("**/chunks/repairs-*.js", async (route) => {
+          await code;
+          await route.continue();
+        });
+        await page.route("**/api/projects/*/repairs", async (route) => {
+          await settingsReady;
+          await route.fallback();
+        });
         await page.goto(`${app.origin}/#agent/${agent.id}`);
         const rows = page.getByRole("group", { name: "After it finds a bug" });
         const message = rows.getByText("Verification unavailable.");
@@ -156,6 +170,34 @@ try {
         const retry = rows.getByRole("button", { name: "Try again" });
         const fixes = rows.getByRole("button", { name: /^Automatic fixes/ });
         await fixes.waitFor();
+        const placeholder = await fixes.elementHandle();
+        const bounds = await placeholder.boundingBox();
+        const title = fixes.locator(".settings-row-label");
+        const titleBounds = await title.boundingBox();
+        loadCode();
+        await rows.locator(".agent-fix-summary:enabled").waitFor();
+        const pending = await fixes.elementHandle();
+        const divider = (row: Element) =>
+          getComputedStyle(row, "::before").height;
+        console.log(
+          width,
+          "placeholder",
+          bounds,
+          "stale divider",
+          JSON.stringify(await placeholder.evaluate(divider)),
+          "pending",
+          await pending.boundingBox(),
+        );
+        assert.equal(await placeholder.evaluate(divider), "");
+        assert.deepEqual(await pending.boundingBox(), bounds);
+        assert.deepEqual(await title.boundingBox(), titleBounds);
+        loadSettings();
+        await rows
+          .getByRole("button", { name: /^Automatic fixes\s*Off$/ })
+          .waitFor();
+        assert.equal(await pending.evaluate(divider), "1px");
+        assert.deepEqual(await pending.boundingBox(), bounds);
+        assert.deepEqual(await title.boundingBox(), titleBounds);
         const left = (await label.boundingBox())!.x;
         assert.equal((await message.boundingBox())!.x, left);
         assert.equal((await retry.boundingBox())!.x, left);
