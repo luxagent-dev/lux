@@ -114,6 +114,9 @@ export function requiredScope(
   if (path === "/workspace/invitations/accept") return "write";
   // Only someone who may save an investigation needs to look up its branches.
   if (path === "/repositories/branches") return "write";
+  // A private repository shows its code to the workspace, so adding one takes the
+  // same permission as connecting GitHub.
+  if (/^\/repositories\/private(?:\/|$)/.test(path)) return "credentials";
   if (path === "/workspace/invitations/preview") return "read";
   if (path === "/workspace" || path.startsWith("/workspace/"))
     return method === "GET" ? "read" : "admin";

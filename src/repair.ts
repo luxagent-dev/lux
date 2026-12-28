@@ -7,6 +7,7 @@ import { identityDirectory, isPersonOwner } from "./identity.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
 import {
   creditLookup,
+  PRIVATE_FIX_MESSAGE,
   repairGithub,
   validateRepairRepository,
 } from "./repair-github.ts";
@@ -85,6 +86,7 @@ export async function prepareRepair(
     409,
   );
   const project = await store.get("project", finding.projectId);
+  ensure(!project.privateRepository, PRIVATE_FIX_MESSAGE, 409);
   const settings = repairSettingsSchema.parse(
     project.repairSettings || { enabled: false },
   );

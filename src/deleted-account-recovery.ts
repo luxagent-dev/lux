@@ -108,6 +108,8 @@ export async function acknowledgeDeletedAccountCleanup(
       OR EXISTS(SELECT 1 FROM lux_files WHERE owner=$1)
       OR EXISTS(SELECT 1 FROM lux_google_journal WHERE owner=$1)
       OR EXISTS(SELECT 1 FROM lux_github_installations WHERE owner=$1)
+      OR EXISTS(SELECT 1 FROM lux_private_repositories WHERE owner=$1)
+      OR EXISTS(SELECT 1 FROM lux_private_code WHERE owner=$1)
       OR EXISTS(SELECT 1 FROM lux_trace_secrets WHERE owner=$1)
       OR EXISTS(SELECT 1 FROM lux_saved_provider_keys WHERE owner=$1)
       OR EXISTS(SELECT 1 FROM lux_provider_keys WHERE owner=$1)`,

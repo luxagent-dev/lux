@@ -78,7 +78,12 @@ import { prepareVerification } from "./verification.ts";
 import { requireHostedPolicy } from "./native-execution.ts";
 import { listPreviewChecks, readPreviewCheck } from "./preview-checks.ts";
 import { previewChecksQuerySchema } from "./deployment-inputs.ts";
-import { repositoryBranches } from "./github-source.ts";
+import {
+  addPrivateRepository,
+  privateBranches,
+  readPrivateCode,
+  workspaceBranches,
+} from "./private-repositories.ts";
 import {
   agentVerificationDefault,
   saveAgentVerificationDefault,
@@ -187,7 +192,7 @@ import {
 import { repairStatus } from "./repair.ts";
 import { settleRepairForRetry } from "./repair-settle.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
-import { repairGithub, validateRepairRepository } from "./repair-github.ts";
+import { PRIVATE_FIX_MESSAGE, repairGithub, validateRepairRepository } from "./repair-github.ts";
 import { runStartSchema, evidenceDetail } from "./domain.ts";
 import { runDetailSince } from "./run-detail-updates.ts";
 import {
@@ -315,7 +320,11 @@ import {
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
 import { githubIssueReport } from "./github-issue.ts";
-import { githubIssueDraft } from "./github-issue-draft.ts";
+import {
+  githubIssueDraft,
+  issueAllowedIn,
+  privateIssueMessage,
+} from "./github-issue-draft.ts";
 import {
   githubIssueInputSchema,
   repositoryBranchesSchema,
@@ -1115,8 +1124,27 @@ async function handleHostedAPI(
     const { repository, link } = repositoryBranchesSchema.parse(
       operationQuery(request),
     );
-    return send(await repositoryBranches(repository, link));
+    return send(await workspaceBranches(store, repository, link));
   }
+  if (path === "/api/repositories/private/branches" && method === "GET") {
+    const { installationId, repositoryId } = operationQuery(request);
+    return send(
+      await privateBranches(store, {
+        installationId: Number(installationId),
+        repositoryId: Number(repositoryId),
+      }),
+    );
+  }
+  if (path === "/api/repositories/private" && method === "POST")
+    return send(
+      await addPrivateRepository(
+        store,
+        await jsonBody(request, 1024),
+        (input, existing) =>
+          createProject(store, hostedProject(input), existing),
+      ),
+      201,
+    );
   if (path.startsWith("/api/deployments/github")) {
     const url = new URL(request.url);
     if (path === "/api/deployments/github" && method === "GET")
@@ -1616,6 +1644,16 @@ async function handleHostedAPI(
   }
   if (fixRequestId && !fixRequest[2] && method === "DELETE")
     return send(await cancelFixRequest(store, fixRequestId, userId));
+  const codeId = path.match(/^\/api\/findings\/([a-f0-9-]{36})\/code$/)?.[1];
+  if (codeId && method === "GET") {
+    // A chat would copy the code to its own servers.
+    ensure(
+      !access?.id.startsWith("chat:"),
+      "Open this finding in Lux to read its code.",
+      403,
+    );
+    return send(await readPrivateCode(store, z.uuid().parse(codeId)));
+  }
   const githubIssueId = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/github-issue$/,
   )?.[1];
@@ -1629,6 +1667,11 @@ async function handleHostedAPI(
     const report = await githubIssueReport(workspace, githubIssueId);
     if (method === "GET") return send(report);
     const input = githubIssueInputSchema.parse(await jsonBody(request, 1024));
+    ensure(
+      issueAllowedIn(report, input.repository),
+      privateIssueMessage,
+      409,
+    );
     return send(githubIssueDraft(report, input.repository));
   }
   const sharedReport = path.match(
@@ -1839,6 +1882,11 @@ async function handleHostedAPI(
   if (repairProject && method === "PUT") {
     const project = await store.get("project", repairProject);
     const settings = repairSettingsSchema.parse(await jsonBody(request));
+    ensure(
+      !settings.enabled || !project.privateRepository,
+      PRIVATE_FIX_MESSAGE,
+      409,
+    );
     if (settings.enabled)
       await validateRepairRepository(
         await repairGithub(store, settings),

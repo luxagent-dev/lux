@@ -7,6 +7,8 @@ import {
 import type { Storage } from "./storage.ts";
 import { scopeOverlap, UserError } from "./domain.ts";
 import { newestCommit } from "./github-source.ts";
+import { projectCommit } from "./private-repositories.ts";
+import { PostgresStore } from "./postgres.ts";
 import { projectRepository } from "./repository-address.ts";
 import type { Project } from "./domain.ts";
 import { safeRequest } from "./network.ts";
@@ -192,7 +194,10 @@ export async function preflight(
   } else if (repository)
     checks.push({
       label: "Repository access",
-      ...(await newestCommit(repository, agent.branch).then(
+      ...(await (store instanceof PostgresStore
+        ? projectCommit(store, project, agent.branch)
+        : newestCommit(repository, agent.branch)
+      ).then(
         ({ branch, commit }) => ({
           status: "pass" as const,
           detail: `Lux can read ${repository}, branch ${branch}, at commit ${commit.slice(0, 7)}.`,
