@@ -55,12 +55,12 @@ export function ScheduleKey({
   const message = refused
     ? scheduleKeyRefused
     : !canEdit && !skipped
-      ? "Ask an admin to add an AI key for scheduled tests."
+      ? "Ask an admin to add an AI key for scheduled runs."
       : scheduleKeyRequired;
   return (
     <div className="schedule-key">
       <p className={skipped ? "settings-list-note" : "hint"}>
-        {skipped ? "The last test was skipped. " : ""}
+        {skipped ? "The last run was skipped. " : ""}
         {message}
       </p>
       {canEdit ? (

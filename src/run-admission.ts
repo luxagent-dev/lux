@@ -12,7 +12,10 @@ import {
   admissionDescription,
   admissionWait,
 } from "./admission-view.ts";
-import { agentSettingsRevision } from "./agent-settings.ts";
+import {
+  agentSettingsRevision,
+  matchesQueuedSettings,
+} from "./agent-settings.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import { scopes } from "./customer-permissions.ts";
 import {
@@ -396,7 +399,7 @@ export async function startQueuedRun(store: PostgresStore, agentId: string) {
         // Starts queued before durable admission have no saved settings to
         // compare; they run with the current settings, as they did before.
         row.agent_revision === LEGACY_AGENT_REVISION ||
-          agentSettingsRevision(agent, project.origin) === row.agent_revision,
+          matchesQueuedSettings(agent, project.origin, row.agent_revision),
         "Agent settings changed. Review them and request this start again.",
         409,
       );

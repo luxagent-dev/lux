@@ -4,7 +4,7 @@ import {
   runDuration,
 } from "./run-cost-copy.ts";
 import type { ChatAgent } from "./chat-run.ts";
-import { DEFAULT_MODEL, MODELS, type ModelId } from "./models.ts";
+import { MODELS, runModel, type ModelId } from "./models.ts";
 import { EXECUTIONS } from "./execution.ts";
 
 export const slackChatHelp =
@@ -14,7 +14,7 @@ export const chatAgentHasLimits = (agent: ChatAgent) =>
   agent.maxMinutes > 0 && agent.maxCostCents > 0;
 
 export function executionSummary(agent: ChatAgent) {
-  return `${MODELS[(agent.model || DEFAULT_MODEL) as ModelId]?.name || agent.model} · ${EXECUTIONS[agent.execution || "openai_hosted"]}`;
+  return `${MODELS[runModel(agent.model as ModelId | undefined)]?.name || agent.model} · ${EXECUTIONS[agent.execution || "openai_hosted"]}`;
 }
 
 export function previewText(agent: ChatAgent) {

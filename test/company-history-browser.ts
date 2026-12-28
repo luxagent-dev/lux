@@ -66,7 +66,7 @@ try {
               .getByRole("link", { name: "Checkout", exact: true })
               .waitFor();
             for (const name of [
-              "Create agent",
+              "New investigation",
               "Run now",
               "Actions for Checkout",
             ])
@@ -76,18 +76,20 @@ try {
                 name,
               );
           } else if (user === owner) {
-            await button("Set up manually").waitFor();
+            await main.getByLabel(/public repository/i).waitFor();
           } else {
             await main
               .getByText("No agents yet", { exact: true })
               .waitFor({ timeout: 5000 });
-            assert.equal(await button("Set up manually").count(), 0);
-            assert.equal(await button("Prepare test").count(), 0);
+            assert.equal(
+              await main.getByLabel(/public repository/i).count(),
+              0,
+            );
           }
           await page.goto(new URL("/#runs", page.url()).href);
           await main.getByText("No runs yet", { exact: true }).waitFor();
           for (const [needsAgent, instruction] of [
-            [true, "Create an agent, then run it to see results here."],
+            [true, "Start an investigation to see its results here."],
             [false, "Run an agent to see its results here."],
           ] as const) {
             assert.equal(

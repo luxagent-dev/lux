@@ -1,6 +1,7 @@
+import { modelInput } from "./model-input.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import * as z from "zod";
-import { MODEL_IDS } from "./models.ts";
+
 import { EXECUTION_IDS } from "./execution.ts";
 import type { PostgresStore } from "./postgres.ts";
 export const launchDefaultsSchema = z
@@ -11,7 +12,7 @@ export const launchDefaultsSchema = z
       .min(1)
       .max(MAX_RUN_MINUTES)
       .optional(),
-    model: z.enum(MODEL_IDS).optional(),
+    model: modelInput.optional(),
     execution: z.enum(EXECUTION_IDS).optional(),
     maxMinutes: z.number().int().min(1).max(MAX_RUN_MINUTES).optional(),
     maxCostCents: z.number().int().min(1).max(100000).optional(),
@@ -26,7 +27,7 @@ export const launchDefaultsPatchSchema = launchDefaultsSchema
       .max(MAX_RUN_MINUTES)
       .nullable()
       .optional(),
-    model: z.enum(MODEL_IDS).nullable().optional(),
+    model: modelInput.nullable().optional(),
     applyToExistingAgents: z.boolean().optional(),
   })
   .refine(

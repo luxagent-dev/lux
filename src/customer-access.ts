@@ -80,7 +80,13 @@ export async function authenticateCustomer(
     "This API token is invalid, expired, or revoked. Create a new token and reconnect with it.",
     401,
   );
-  return { ...result.rows[0], kind: "token" };
+  // A person's own token has neither, and the database says so with null.
+  const { serviceAccountId, role, ...access } = result.rows[0];
+  return {
+    ...access,
+    ...(serviceAccountId ? { serviceAccountId, role } : {}),
+    kind: "token",
+  };
 }
 
 export function requiredScope(
@@ -106,6 +112,8 @@ export function requiredScope(
   if (/^\/workspace\/service-accounts\/[^/]+\/tokens$/.test(path))
     return "admin";
   if (path === "/workspace/invitations/accept") return "write";
+  // Only someone who may save an investigation needs to look up its branches.
+  if (path === "/repositories/branches") return "write";
   if (path === "/workspace/invitations/preview") return "read";
   if (path === "/workspace" || path.startsWith("/workspace/"))
     return method === "GET" ? "read" : "admin";

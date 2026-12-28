@@ -57,8 +57,9 @@ import { mergeRunDetail, newestRunRecord } from "../src/run-detail-updates.ts";
 import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
 
 import {
-  DEFAULT_MODEL,
   MODELS,
+  PROVIDERS,
+  runModel,
   modelProvider,
   type ProviderId,
 } from "../src/models.ts";
@@ -74,6 +75,7 @@ import {
 import { FindingFixStatus } from "./finding-fix-status.tsx";
 import { FindingTagList, FindingTagsField } from "./finding-tags.tsx";
 import { copyFindingReport, webUrl } from "./finding-links.tsx";
+import { FindingSource } from "./finding-code.tsx";
 import {
   FindingEvidence,
   FindingLog,
@@ -150,6 +152,7 @@ import {
   KeyIcon,
   HistoryIcon,
   SearchIcon,
+  AppIcon,
   PlusIcon,
   AgentIcon,
   TokenIcon,
@@ -184,6 +187,12 @@ import type {
   Finding,
   Run,
 } from "../src/domain.ts";
+import {
+  projectRepository,
+  runningApps,
+  targetName,
+  writtenTask,
+} from "../src/repository-address.ts";
 import type { Confirmation } from "./dialogs.tsx";
 import type { EditorState } from "./editor.tsx";
 import {
@@ -239,7 +248,9 @@ import {
   type RunStartProgress,
 } from "./ui.tsx";
 
-import { FirstTest, QuickStart } from "./quickstart.tsx";
+import { QuickStart } from "./quickstart.tsx";
+import { FirstInvestigation } from "./first-investigation.tsx";
+import type { RepositoryChoice } from "./repository-picker.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
 import { editorTitle } from "./editor-title.ts";
@@ -256,7 +267,6 @@ import { pageKey } from "./page-keys.ts";
 import { lastSearchHref } from "./last-search.ts";
 import type { LinearActions } from "./linear.tsx";
 import { FindingStateMark } from "./finding-state-mark.tsx";
-import { LockedFeature } from "./locked-feature.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
 import {
   AutomaticFixesPlaceholder,
@@ -480,6 +490,16 @@ const ConnectionsDialog = lazy(() =>
     default: module.ConnectionsDialog,
   })),
 );
+const InvestigationDialog = lazy(() =>
+  import("./investigation.tsx").then((module) => ({
+    default: module.InvestigationDialog,
+  })),
+);
+const RunningAppDialog = lazy(() =>
+  import("./running-app.tsx").then((module) => ({
+    default: module.RunningAppDialog,
+  })),
+);
 const EditorDialog = lazy(() =>
   import("./editor.tsx").then((module) => ({ default: module.EditorDialog })),
 );
@@ -672,6 +692,11 @@ export function Dashboard({
   const [regressionEditorId, setRegressionEditorId] = useState<string>();
   const [editor, setEditor] = useState<EditorState>();
   const [quickStartOpen, setQuickStartOpen] = useState(false);
+  // The new investigation form, and the repository it starts with.
+  const [investigation, setInvestigation] = useState<{
+    initial?: RepositoryChoice;
+  }>();
+  const [runningAppFor, setRunningAppFor] = useState<string>();
   const [dialog, setDialog] = useState<DialogName>();
   const [keyProvider, setKeyProvider] = useState<ProviderId>("openai");
   useEffect(() => {
@@ -815,6 +840,8 @@ export function Dashboard({
         setSession("expired");
         setDialog(undefined);
         setEditor(undefined);
+        setInvestigation(undefined);
+        setRunningAppFor(undefined);
         setQuickStartOpen(false);
         setRegressionEditorId(undefined);
         setPreflightAgent("");
@@ -1201,6 +1228,18 @@ export function Dashboard({
       notify("GitHub connected. Review the deployment rule.");
       replaceAddress(window.location.pathname + window.location.hash);
     }
+    if (callbackParams.get("github") === "repositories") {
+      setInvestigation({});
+      replaceAddress(window.location.pathname + window.location.hash);
+    }
+    if (["cancelled", "failed"].includes(callbackParams.get("github") ?? "")) {
+      setNotice(
+        callbackParams.get("github") === "cancelled"
+          ? "GitHub is not connected, because the request was cancelled."
+          : "Could not connect GitHub. Try again.",
+      );
+      replaceAddress(window.location.pathname + window.location.hash);
+    }
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
     let syncedPath = window.location.pathname;
@@ -1226,6 +1265,11 @@ export function Dashboard({
             ? { message: "", variant: "default" }
             : previous,
         );
+      // A window belongs to the page it was opened on.
+      if (syncedPage !== currentPage()) {
+        setInvestigation(undefined);
+        setQuickStartOpen(false);
+      }
       syncedPage = currentPage();
       const next = routeFromLocation(window.location);
       const saved = rememberRoute(next);
@@ -1236,8 +1280,6 @@ export function Dashboard({
       );
       setRunPage(1);
       setRunTab(saved?.tab || "overview");
-      // Create agent belongs to the Agents page; leaving the page closes it.
-      if (next.name !== "agents") setQuickStartOpen(false);
     };
     if (!window.location.hash && window.location.pathname === "/") {
       // The first list belongs to the entry that sign-in opened. Otherwise
@@ -1427,13 +1469,26 @@ export function Dashboard({
       );
     }
   };
+  // A link can open the form for someone who may only look.
+  const refused = !!investigation && !!state && !allowed(state, "write");
+  useEffect(() => {
+    if (!refused) return;
+    setInvestigation(undefined);
+    setNotice("Ask an admin or an operator to start an investigation.");
+  }, [refused, setNotice]);
   const openProviderKeys: OpenProviderKeys = (provider) => {
+    if (state && !allowed(state, "credentials"))
+      return setNotice(
+        `Ask an admin to add a key for ${PROVIDERS[provider]}, then run this agent.`,
+      );
     setKeyProvider(provider);
     setDialog("openai");
   };
   const openEditor = (next: EditorState) => {
     void openEditorWithSettings(next);
   };
+  const newInvestigation = (initial?: RepositoryChoice) =>
+    setInvestigation({ initial });
   const openEditorWithSettings = async (next: EditorState) => {
     if (state?.bounded && next.id) {
       try {
@@ -1609,7 +1664,7 @@ export function Dashboard({
                 ),
               add:
                 !state.permissions || state.permissions.includes("write")
-                  ? () => openEditor({ type: "project" })
+                  ? () => newInvestigation()
                   : undefined,
             }
           : undefined
@@ -1658,10 +1713,7 @@ export function Dashboard({
             start={start}
             create={
               !state.permissions || state.permissions.includes("write")
-                ? () =>
-                    openEditor({
-                      type: state.projects.length ? "agent" : "setup",
-                    })
+                ? () => newInvestigation()
                 : undefined
             }
           />
@@ -1751,7 +1803,9 @@ export function Dashboard({
       ? queueFinding.finding
       : undefined;
   const can = (permission: string) => allowed(state, permission);
-  const settings = workspaceSettingsActions(state, setDialog, openEditor);
+  const settings = workspaceSettingsActions(state, setDialog, openEditor, () =>
+    newInvestigation(),
+  );
   settings.push(
     ...(can("read") && state.role !== "billing"
       ? [
@@ -1836,6 +1890,8 @@ export function Dashboard({
     findingRead,
     refreshSlot,
     openEditor,
+    newInvestigation,
+    openRunningApp: setRunningAppFor,
     openProviderKeys,
     editorOpen: Boolean(editor),
     start,
@@ -2129,42 +2185,18 @@ export function Dashboard({
                     id="new-agent"
                     className="primary-action"
                     icon={<PlusIcon />}
-                    onClick={() => setQuickStartOpen(true)}
+                    onClick={() => newInvestigation()}
                   >
-                    Create agent
+                    New investigation
                   </Button>
                 ) : null}
               </section>
             ) : null}
-            {route.name === "agents" ? (
-              <LockedFeature name="Agent swarm" className="mobile-locked" />
-            ) : null}
-            {route.name === "agents" && session === "ready" && can("write") ? (
-              <QuickStart
+            {route.name === "agents" && !state.agents.length && can("write") ? (
+              <FirstInvestigation
                 request={request}
-                refresh={refresh}
-                sites={state.projects.map((project) => project.origin)}
-                start={start}
-                modal={
-                  state.agents.length
-                    ? {
-                        open: quickStartOpen,
-                        onOpenChange: (open) => {
-                          setQuickStartOpen(open);
-                          if (!open)
-                            requestAnimationFrame(() =>
-                              document.getElementById("new-agent")?.focus(),
-                            );
-                        },
-                      }
-                    : undefined
-                }
-                manual={() => {
-                  setQuickStartOpen(false);
-                  openEditor({
-                    type: state.projects.length ? "agent" : "setup",
-                  });
-                }}
+                open={newInvestigation}
+                canConnect={can("credentials")}
               />
             ) : null}
             {(route.name === "agents" && state.agents.length > 0) ||
@@ -2280,6 +2312,72 @@ export function Dashboard({
             close={() => setRegressionEditorId(undefined)}
           />
         </DeferredContent>
+      ) : null}
+      {investigation && !refused ? (
+        <DeferredContent
+          title="New investigation"
+          close={() => setInvestigation(undefined)}
+        >
+          <InvestigationDialog
+            initial={investigation.initial}
+            state={state}
+            request={request}
+            refresh={refresh}
+            start={start}
+            close={() => setInvestigation(undefined)}
+            testApp={
+              state.projects.some((project) => !projectRepository(project))
+                ? () => {
+                    setInvestigation(undefined);
+                    setQuickStartOpen(true);
+                  }
+                : undefined
+            }
+            openProviderKeys={openProviderKeys}
+            providerKeyDialog={providerKeyDialog}
+          />
+        </DeferredContent>
+      ) : null}
+      {runningAppFor ? (
+        <DeferredContent
+          title="Running app"
+          close={() => setRunningAppFor(undefined)}
+        >
+          <RunningAppDialog
+            repository={runningAppFor}
+            projects={state.projects}
+            request={request}
+            refresh={refresh}
+            notify={notify}
+            close={() => setRunningAppFor(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {quickStartOpen ? (
+        <QuickStart
+          request={request}
+          refresh={refresh}
+          sites={state.projects
+            .filter((project) => !projectRepository(project))
+            .map((project) => project.origin)}
+          start={start}
+          close={() => setQuickStartOpen(false)}
+          manual={({ task, origin }) => {
+            setQuickStartOpen(false);
+            const apps = state.projects.filter(
+              (project) => !projectRepository(project),
+            );
+            openEditor({
+              type: "agent",
+              draft: {
+                task,
+                projectId: (
+                  apps.find((project) => project.origin === origin) ?? apps[0]
+                )?.id,
+              },
+            });
+          }}
+        />
       ) : null}
       {editor ? (
         <DeferredContent
@@ -2946,11 +3044,11 @@ function SidebarProjects({
           <FoldIcon />
         </ArcButton>
         {add ? (
-          <ControlTooltip label="Add project" portal>
+          <ControlTooltip label="Add repository" portal>
             <ArcButton
               variant="ghost"
               shape="square"
-              aria-label="Add project"
+              aria-label="Add repository"
               icon={<PlusIcon size={17} />}
               onClick={add}
             />
@@ -3089,7 +3187,6 @@ function WorkspaceSidebar({
               );
             })}
           </Sidebar.Menu>
-          <LockedFeature name="Agent swarm" className="sidebar-locked" />
         </Sidebar.Group>
         {projects ? <SidebarProjects {...projects} /> : null}
       </Sidebar.Content>
@@ -3125,6 +3222,7 @@ function workspaceSettingsActions(
   state: State,
   setDialog: (name: DialogName) => void,
   openEditor: (editor: EditorState) => void,
+  newInvestigation: () => void,
 ): SettingsAction[] {
   return [
     ...(state.operator
@@ -3192,9 +3290,14 @@ function workspaceSettingsActions(
         ]
       : []),
     {
-      label: "Add project",
+      label: "Add repository",
       icon: <PlusIcon />,
       separator: true,
+      select: newInvestigation,
+    },
+    {
+      label: "Add a running app",
+      icon: <AppIcon />,
       select: () => openEditor({ type: "project" }),
     },
   ].filter((action) => {
@@ -3206,7 +3309,8 @@ function workspaceSettingsActions(
       "AI provider keys": "credentials",
       Credentials: "credentials",
       Connections: "credentials",
-      "Add project": "write",
+      "Add repository": "write",
+      "Add a running app": "write",
     };
     const permission = permissions[action.label];
     return (
@@ -3369,6 +3473,9 @@ function WorkspaceView(props: {
   refreshSlot?: HTMLElement | null;
   openProviderKeys: OpenProviderKeys;
   openEditor: (editor: EditorState) => void;
+  newInvestigation: (initial?: RepositoryChoice) => void;
+  /** Opens the running app settings of a repository. */
+  openRunningApp: (repository: string) => void;
   editorOpen: boolean;
   start: (id: string, review?: boolean) => void;
   startProgress?: RunStartProgress;
@@ -3457,7 +3564,10 @@ function WorkspaceView(props: {
     return props.queueFinding?.finding.id === props.route.id ? (
       <DetailPage
         placeholder={
-          <FindingPlaceholder title={props.queueFinding.finding.title} />
+          <FindingPlaceholder
+            title={props.queueFinding.finding.title}
+            code={!!props.queueFinding.finding.sourceCode}
+          />
         }
       >
         <FindingView
@@ -4362,7 +4472,9 @@ function AgentRow({
   const active = run && !terminalRun(run.state);
   const project = state.projects.find((item) => item.id === agent.projectId);
   const origin = projectOrigin || project?.origin;
-  const site = origin ? new URL(origin).hostname : projectName || project?.name;
+  const site = origin
+    ? (projectRepository({ origin }) ?? new URL(origin).hostname)
+    : projectName || project?.name;
   const progressing = startProgress?.agentId === agent.id;
   const startLabel = action === "retry" ? "Retry" : "Run now";
   if (compact)
@@ -4547,6 +4659,7 @@ function AgentView({
   openDeploymentConnection,
   editorOpen,
   openProjectFixSettings,
+  openRunningApp,
   fixesRevision,
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
   const [refreshRuns, setRefreshRuns] = useState<HTMLElement | null>(null);
@@ -4563,6 +4676,8 @@ function AgentView({
   const settingsDisabled =
     Boolean(startProgress) || runs.some((run) => !terminalRun(run.state));
   const project = state.projects.find((item) => item.id === agent.projectId);
+  const repository = project && projectRepository(project);
+  const target = repository ?? project?.origin;
   const remove = async () => {
     if (
       !(await confirmChoice(
@@ -4582,12 +4697,16 @@ function AgentView({
     <div className="agent-detail-view">
       <div className="agent-detail-top">
         <div>
-          {project ? <p className="agent-target">{project.origin}</p> : null}
-          <p className="agent-assignment">{agent.task}</p>
+          {/* The name above can already be the repository or the task. */}
+          {target && !agent.name.startsWith(target) ? (
+            <p className="agent-target">{target}</p>
+          ) : null}
+          {agent.task.trim() !== agent.name &&
+          writtenTask(agent.task, project) ? (
+            <p className="agent-assignment">{agent.task}</p>
+          ) : null}
           <div className="agent-run-limits">
-            <span>
-              ${(agent.maxCostCents / 100).toFixed(2)} projected cost limit
-            </span>
+            <span>${(agent.maxCostCents / 100).toFixed(2)} cost limit</span>
             <span>{scheduleSummary(agent)}</span>
           </div>
         </div>
@@ -4734,7 +4853,24 @@ function AgentView({
               <h2 id="agent-settings-heading">This agent</h2>
             </div>
             <SettingsList label="This agent">
-              <SettingsRow label="Role" value={agent.role} />
+              {repository ? (
+                <SettingsRow label="Branch" value={agent.branch || "Default"} />
+              ) : null}
+              {repository ? (
+                <SettingsRow
+                  label="Running app"
+                  value={
+                    runningApps(state.projects, repository)
+                      .map((item) => targetName(item.origin))
+                      .join(", ") || "None"
+                  }
+                  onClick={
+                    canEdit ? () => openRunningApp(repository) : undefined
+                  }
+                />
+              ) : (
+                <SettingsRow label="Role" value={agent.role} />
+              )}
               {!canEdit ? (
                 <SettingsRow
                   label="Verification time limit"
@@ -4763,7 +4899,7 @@ function AgentView({
               ) : null}
               <SettingsRow
                 label="Model"
-                value={MODELS[agent.model || DEFAULT_MODEL].name}
+                value={MODELS[runModel(agent.model)].name}
               />
               <SettingsRow
                 label="Billing"
@@ -4904,7 +5040,7 @@ function AgentView({
             </SettingsList>
             <p className="settings-list-note">
               {project
-                ? `Applies to every agent on ${project.origin}.`
+                ? `Applies to every agent on ${target}.`
                 : "Applies to every agent in this project."}
             </p>
           </section>
@@ -5055,7 +5191,7 @@ function RunsEmpty(props: Parameters<typeof WorkspaceView>[0]) {
   if (!props.state.agents.length)
     return (
       <EmptyState title="No runs yet">
-        Create an agent, then run it to see results here.
+        Start an investigation to see its results here.
       </EmptyState>
     );
   return (
@@ -5336,7 +5472,7 @@ function runResult(
       headline: "Bug happened again",
       detail: title(repeat.duplicateOf ?? repeat.id) || repeat.title,
     };
-  if (!done) return { headline: "Testing the site", detail: "" };
+  if (!done) return { headline: "Looking for bugs", detail: "" };
   if (run.state === "completed")
     return { headline: "No bugs found", detail: "" };
   return { headline: "Run did not finish", detail: run.stopReason ?? "" };
@@ -5502,10 +5638,10 @@ function FindingsView({
         props.state.runs.some((run) => !terminalRun(run.state)) ? (
           <BugFeedEmpty {...props} />
         ) : (
-          <FirstTest
+          <FirstInvestigation
             request={props.request}
-            refresh={() => props.refresh()}
-            start={(id) => props.start(id)}
+            open={props.newInvestigation}
+            canConnect={allowed(props.state, "credentials")}
           />
         )
       }
@@ -5543,7 +5679,7 @@ function SearchView(props: Parameters<typeof WorkspaceView>[0]) {
 
 function BugFeedEmpty({
   state,
-  openEditor,
+  newInvestigation,
   start,
   startProgress,
 }: Parameters<typeof WorkspaceView>[0]) {
@@ -5552,16 +5688,17 @@ function BugFeedEmpty({
   const agent =
     state.agents.find((item) => item.id === latest?.agentId) || state.agents[0];
   const project = state.projects.find((item) => item.id === active?.projectId);
+  const ready = state.projects.find((item) => item.id === agent?.projectId);
   const failed = latest && ["failed", "blocked"].includes(latest.state);
   const activeTitles: Record<Run["state"], string> = {
-    queued: `Waiting to test ${project?.name || active?.agentName}…`,
-    running: `Testing ${project?.name || active?.agentName}…`,
+    queued: `Waiting to investigate ${project?.name || active?.agentName}…`,
+    running: `Investigating ${project?.name || active?.agentName}…`,
     verifying: "Verifying a possible bug…",
-    pausing: "Pausing the test…",
-    paused: "Test paused.",
-    stopping: "Stopping the test…",
-    cleaning: "Cleaning up after the test…",
-    blocked: "The test needs your attention.",
+    pausing: "Pausing the run…",
+    paused: "Run paused.",
+    stopping: "Stopping the run…",
+    cleaning: "Cleaning up after the run…",
+    blocked: "The run needs your attention.",
     completed: "No bugs found in the last run.",
     stopped: "No bugs found yet.",
     failed: "The last run could not finish.",
@@ -5574,7 +5711,7 @@ function BugFeedEmpty({
         : !agent
           ? "Find your first bug."
           : !latest
-            ? "Ready to test your app."
+            ? `Ready to investigate ${ready ? targetName(ready.origin) : agent.name}.`
             : failed
               ? "The last run could not finish."
               : latest.state === "completed"
@@ -5599,17 +5736,15 @@ function BugFeedEmpty({
               progress={startProgress}
               onClick={() => start(agent.id)}
             >
-              {latest ? "Run again" : `Run ${agent.name}`}
+              {latest ? "Run again" : "Run now"}
             </RunButton>
           ) : (
             <ArcButton
               id="start-testing"
               variant="primary"
-              onClick={() =>
-                openEditor({ type: state.projects.length ? "agent" : "setup" })
-              }
+              onClick={() => newInvestigation()}
             >
-              Start testing
+              New investigation
             </ArcButton>
           )
         }
@@ -5965,30 +6100,34 @@ function FindingView({
         {finding.closeReason ? (
           <p className="queue-close-reason">{finding.closeReason}</p>
         ) : null}
-        <section className="finding-screenshot" aria-label="Screenshot">
-          <h3>Screenshot</h3>
-          {evidenceState.state === "loading" ? (
-            <Pending label="Loading screenshot">
-              <ScreenshotPlaceholder />
-            </Pending>
-          ) : evidenceState.state === "failed" ? (
-            <div className="finding-retry" role="alert">
-              <p>{evidenceState.message}</p>
-              <ArcButton
-                size="sm"
-                onClick={() => setEvidenceAttempt((value) => value + 1)}
-              >
-                Retry evidence
-              </ArcButton>
-            </div>
-          ) : runDetail?.evidenceExpired ? (
-            <p className="hint">Evidence expired.</p>
-          ) : hasScreenshot ? (
-            <FindingEvidence finding={finding} evidence={saved} />
-          ) : (
-            <p className="hint">No screenshot was saved.</p>
-          )}
-        </section>
+        {finding.sourceCode ? (
+          <FindingSource finding={finding} />
+        ) : (
+          <section className="finding-screenshot" aria-label="Screenshot">
+            <h3>Screenshot</h3>
+            {evidenceState.state === "loading" ? (
+              <Pending label="Loading screenshot">
+                <ScreenshotPlaceholder />
+              </Pending>
+            ) : evidenceState.state === "failed" ? (
+              <div className="finding-retry" role="alert">
+                <p>{evidenceState.message}</p>
+                <ArcButton
+                  size="sm"
+                  onClick={() => setEvidenceAttempt((value) => value + 1)}
+                >
+                  Retry evidence
+                </ArcButton>
+              </div>
+            ) : runDetail?.evidenceExpired ? (
+              <p className="hint">Evidence expired.</p>
+            ) : hasScreenshot ? (
+              <FindingEvidence finding={finding} evidence={saved} />
+            ) : (
+              <p className="hint">No screenshot was saved.</p>
+            )}
+          </section>
+        )}
         <section className="finding-evidence-section" aria-label="Evidence">
           <h3>Evidence</h3>
           {runDetail?.evidenceExpired ? (
@@ -6848,16 +6987,16 @@ function RunView(
           : run.state === "completed"
             ? "No bugs found"
             : run.state === "failed"
-              ? "Testing failed"
+              ? "Run failed"
               : run.state === "blocked"
-                ? "Testing blocked"
+                ? "Run blocked"
                 : run.state === "stopped"
-                  ? "Testing stopped"
+                  ? "Run stopped"
                   : run.state === "queued"
                     ? "Waiting to start"
                     : run.state === "paused"
-                      ? "Testing paused"
-                      : "Testing in progress";
+                      ? "Run paused"
+                      : "Looking for bugs";
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
     !terminal &&
@@ -6908,7 +7047,10 @@ function RunView(
               <StatusBadge value={run.state} />
             </div>
           ) : null}
-          <p className="run-target">{run.snapshot.project.origin}</p>
+          <p className="run-target">
+            {projectRepository(run.snapshot.project) ??
+              run.snapshot.project.origin}
+          </p>
           {run.snapshot.agent.mode === "vanilla" && !detail.cost ? (
             <p>
               ${(run.snapshot.agent.maxCostCents / 100).toFixed(2)} projected
@@ -7066,7 +7208,7 @@ function RunView(
           <p>
             {run.error ||
               run.stopReason ||
-              "Testing needs attention before it can continue."}
+              "This run needs attention before it can continue."}
           </p>
           {resumeBlocker && resumeBlocker !== run.error ? (
             <p>{resumeBlocker}</p>
@@ -7405,8 +7547,12 @@ function RunDetails({ detail }: { detail: Detail }) {
             ["Started", date(run.createdAt)],
           ]}
         />
-        <h3>Task</h3>
-        <p>{run.snapshot.agent.task}</p>
+        {writtenTask(run.snapshot.agent.task, run.snapshot.project) ? (
+          <>
+            <h3>Task</h3>
+            <p>{run.snapshot.agent.task}</p>
+          </>
+        ) : null}
         {run.snapshot.project.notes ? (
           <>
             <h3>Expected behavior</h3>
@@ -7476,7 +7622,12 @@ function RunDetails({ detail }: { detail: Detail }) {
         <h3>Technical details</h3>
         <Facts
           items={[
-            ["Model", run.model || "Not recorded"],
+            [
+              "Model",
+              run.model === "gemini-4-carbon"
+                ? MODELS["gemini-4-carbon"].name
+                : run.model || "Not recorded",
+            ],
             ...(run.providerKeyName
               ? [["Billing account", run.providerKeyName] as [string, string]]
               : []),

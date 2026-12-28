@@ -21,8 +21,7 @@ const browser = await chromium.launch(
 const results: unknown[] = [];
 try {
   // An existing workspace, so Settings opens over the Findings list rather
-  // than the first-test setup, whose example card the contrast check cannot
-  // measure through the dialog.
+  // than the first investigation.
   const project = app.store.insert(
     "project",
     projectSchema.parse({

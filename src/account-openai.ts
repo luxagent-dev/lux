@@ -31,6 +31,7 @@ import {
   runBillingMode,
 } from "./prepaid.ts";
 import { removeFindingTeamMember } from "./finding-queue.ts";
+import { projectRepository } from "./repository-address.ts";
 import {
   captureSessionTrace,
   captureProviderDiagnostics,
@@ -239,10 +240,11 @@ export async function accountProvider(
     api.budgetCents = prepaid ? providerBudgetCents(limit) : limit;
     if (run && api.supportsBudgetResume && reportsFindings(run))
       api.reportReserveCents = reportReserveCents(api.budgetCents);
-    // Software and MCP tests may have no web page to begin with.
+    // Repositories, software and MCP tests may have no web page to begin with.
     api.openStartPage = Boolean(
       run &&
       reportsFindings(run) &&
+      !projectRepository(run.snapshot.project) &&
       !run.snapshot.agent.software &&
       !run.snapshot.agent.mcpTools.length,
     );

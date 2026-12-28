@@ -47,7 +47,9 @@ export default async function Page({ params }: PageProps) {
           <a className={LINK} href={`mailto:${SUPPORT_EMAIL}`}>
             {SUPPORT_EMAIL}
           </a>
-        ) : undefined
+        ) : (
+          page.updated
+        )
       }
       // Pricing has its own cards and tables, which need the whole width.
       group={information === "pricing" ? undefined : GROUP}
