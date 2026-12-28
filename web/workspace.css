@@ -6897,6 +6897,10 @@ g[data-partial][data-dim] > .overview-bar {
   display: grid;
   gap: var(--space-4);
 }
+/* View result arrives with the latest result. The title waits in its place. */
+.agent-open-bugs > .agent-section-heading {
+  min-height: 36px;
+}
 .agent-open-bugs > p {
   margin: 0;
 }
@@ -7240,7 +7244,8 @@ g[data-partial][data-dim] > .overview-bar {
   }
   .agent-primary-controls button,
   .agent-configuration button,
-  .agent-open-bugs a[data-kumo-component] {
+  .agent-open-bugs a[data-kumo-component],
+  .agent-open-bugs > .agent-section-heading {
     min-height: 44px;
   }
   .agent-run-limits {
