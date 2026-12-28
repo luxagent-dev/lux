@@ -73,11 +73,12 @@ export function guidesMarkdown() {
 }
 
 export function informationMarkdown(path: string) {
-  const { title, sections } = informationPages[path]!;
+  const { title, updated, sections } = informationPages[path]!;
   return (
     [
       `# ${title}`,
       path === "support" && `[${SUPPORT_EMAIL}](mailto:${SUPPORT_EMAIL})`,
+      updated,
       ...sections.map(sectionMarkdown),
     ]
       .filter(Boolean)
