@@ -15,6 +15,7 @@ import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
+import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
 
 const f = await enterpriseFixture("connect-repository");
 const github = publicGithub({
@@ -205,7 +206,7 @@ try {
         .waitFor();
       assert.equal(await typed.inputValue(), "github.com/northwind/secret");
 
-      // One form: branch, what to look for, limits and time.
+      // One form: branch, limits and time. Lux decides what to look for.
       await form.getByRole("button", { name: "northwind/invoices" }).click();
       const branch = form.getByLabel("Branch");
       await branch.waitFor();
@@ -215,9 +216,7 @@ try {
         "release/2.x",
       ]);
       await branch.selectOption("release/2.x");
-      await form
-        .getByLabel("What to look for (optional)")
-        .fill("Check how tax is rounded.");
+      assert.equal(await form.locator("textarea").count(), 0);
       await form.getByLabel("Cost limit (USD)").fill("1.50");
       await form.getByLabel("Time limit (minutes)").fill("45");
       assert.equal(await sideways(page), 0);
@@ -247,7 +246,9 @@ try {
         "https://github.com/northwind/invoices",
       );
       assert.equal(saved.agent.branch, "release/2.x");
-      assert.equal(saved.agent.task, "Check how tax is rounded.");
+      // Nobody was asked for a task or a name.
+      assert.equal(saved.agent.task, INVESTIGATION_TASK);
+      assert.equal(saved.agent.name, "northwind/invoices (release/2.x)");
       assert.equal(saved.agent.maxCostCents, 150);
       assert.equal(saved.agent.maxMinutes, 45);
       assert.equal(saved.agent.cronExpression, "30 7 * * *");
@@ -296,6 +297,7 @@ try {
       const second = await (await again).json();
       assert.equal(second.project.id, saved.project.id);
       assert.equal(second.agent.branch, "next");
+      assert.equal(second.agent.name, "northwind/invoices (next)");
       assert.equal(second.agent.cronExpression, undefined);
       await form.waitFor({ state: "detached" });
 
