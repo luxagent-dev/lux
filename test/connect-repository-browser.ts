@@ -149,7 +149,7 @@ try {
       // Only an admin may connect GitHub in a company workspace.
       assert.equal(await connect.count(), role ? 0 : 1);
       assert.equal(await page.getByLabel("App address").count(), 0);
-      assert.equal(await page.locator(".finding-locked:visible").count(), 0);
+      assert.equal(await page.getByText("Coming soon").count(), 0);
       await oneEdge(page);
       await shot("first");
       const report = await app.audit(page, `first-${who}-${width}-${scheme}`);

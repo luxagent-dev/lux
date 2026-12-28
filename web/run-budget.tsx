@@ -63,7 +63,7 @@ export function RunBudgetRecovery({
               {pending
                 ? "Continuing the saved session…"
                 : running
-                  ? "Testing in progress"
+                  ? "Looking for bugs"
                   : !live
                     ? "Session expired"
                     : ready

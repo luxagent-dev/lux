@@ -71,7 +71,7 @@ export const discordSlashCommands: readonly Command[] = [
     fields: [page],
     hidden: true,
   },
-  { name: "create", description: "Create an agent with a form" },
+  { name: "create", description: "Start an investigation with a form" },
   { name: "runs", description: "List runs", fields: [page] },
   {
     name: "agents",
@@ -164,11 +164,11 @@ export const discordSlashCommands: readonly Command[] = [
   },
   {
     name: "launch",
-    description: "Create and start an agent in one command",
+    description: "Investigate a repository or app in one command",
     fields: [
       {
         name: "target",
-        description: "Application URL",
+        description: "GitHub repository or app address",
         kind: "string",
         required: true,
         maxLength: 500,

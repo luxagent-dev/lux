@@ -337,9 +337,6 @@ span.frame-action {
 .lux-sidebar [data-sidebar="menu"] {
   gap: var(--space-px);
 }
-.mobile-locked {
-  display: none;
-}
 .connection-card strong,
 .connection-card small {
   display: block;
@@ -2952,11 +2949,6 @@ input[aria-hidden="true"][id$="-hidden-input"] {
 }
 
 @media (max-width: 900px) {
-  .mobile-locked {
-    display: flex;
-    min-height: 44px;
-    margin-bottom: var(--space-2);
-  }
   .lux-sidebar:not([data-mobile="true"]) {
     display: none;
   }
@@ -8852,8 +8844,7 @@ body:has(.agent-list-resizer[data-dragging]) {
 /* A new account sees the first investigation, not empty list controls. */
 .finding-inbox:has([data-first-investigation])
   > :is(.finding-inbox-toolbar, .finding-inbox-tabs, .finding-inbox-active),
-.finding-inbox:has([data-first-investigation])
-  :is(.finding-inbox-heading-actions, .finding-locked) {
+.finding-inbox:has([data-first-investigation]) .finding-inbox-heading-actions {
   display: none;
 }
 .first-investigation {
@@ -11109,47 +11100,7 @@ input[type="search"]::-webkit-search-cancel-button {
   stroke: var(--console-mark-ink);
 }
 
-/* Sidebar: what is not built yet, and the projects. */
-.locked-feature {
-  align-items: center;
-  gap: calc(var(--u) * 0.625);
-  margin: 0;
-  color: var(--console-closed);
-}
-.locked-feature:not(.mobile-locked, .sidebar-locked) {
-  display: flex;
-}
-.locked-feature > svg {
-  flex: none;
-}
-.locked-feature-name {
-  flex: 1;
-  min-width: 0;
-}
-.locked-feature-note {
-  flex: none;
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-/* Too narrow for both on one line, so the note goes under the name. */
-.lux-sidebar .sidebar-locked {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0 calc(var(--u) * 0.625);
-  margin-top: var(--space-px);
-  padding: calc(var(--u) * 0.25) calc(var(--u) * 0.5);
-  overflow: hidden;
-  font-size: var(--text-console);
-  white-space: nowrap;
-}
-.lux-sidebar .sidebar-locked > .locked-feature-note {
-  grid-column: 2;
-  line-height: 1.2;
-}
-.lux-sidebar .sidebar-locked > svg {
-  width: calc(var(--u) * 1.0625);
-  height: calc(var(--u) * 1.0625);
-}
+/* Sidebar: the projects. */
 .sidebar-projects {
   margin-top: calc(var(--u) * 0.75);
 }
@@ -11162,7 +11113,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 @media (pointer: coarse) {
   .lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
-    :is(.sidebar-projects, .sidebar-locked) {
+    .sidebar-projects {
     display: none;
   }
   .lux-sidebar {
@@ -11171,8 +11122,7 @@ input[type="search"]::-webkit-search-cancel-button {
     --sidebar-width-icon: calc(var(--sidebar-target) + var(--u) * 1.5);
   }
   .lux-sidebar [data-sidebar="menu-item"],
-  .lux-sidebar [data-sidebar="menu-button"],
-  .lux-sidebar .sidebar-locked {
+  .lux-sidebar [data-sidebar="menu-button"] {
     height: auto;
     min-height: var(--sidebar-target);
   }
@@ -11242,7 +11192,7 @@ input[type="search"]::-webkit-search-cancel-button {
   rotate: -90deg;
 }
 .lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
-  :is(.sidebar-projects, .sidebar-locked) {
+  .sidebar-projects {
   visibility: hidden;
 }
 
@@ -11684,16 +11634,6 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-inbox nav[aria-label="Pagination"],
 .finding-inbox > .finding-inbox-list > :has(> nav[aria-label="Pagination"]) {
   padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
-}
-/* Its name starts where the titles do. */
-.locked-feature.finding-locked {
-  padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
-  padding-left: calc(var(--u) * 1.625);
-  font-size: var(--text-console);
-}
-.finding-locked > svg {
-  width: calc(var(--u) * 0.9375);
-  height: calc(var(--u) * 0.9375);
 }
 .finding-inbox .slow-notice {
   margin: var(--space-3) var(--space-4);

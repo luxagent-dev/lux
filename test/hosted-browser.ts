@@ -1077,7 +1077,7 @@ async function verify() {
   );
   await refreshVisiblePage();
   await page
-    .getByRole("heading", { name: "Testing stopped", exact: true })
+    .getByRole("heading", { name: "Run stopped", exact: true })
     .waitFor();
   await cleanupCard.getByText(/Cleanup pending/).waitFor();
   await pool.query("UPDATE lux_jobs SET state='blocked' WHERE owner=$1", [

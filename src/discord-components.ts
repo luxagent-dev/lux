@@ -168,7 +168,7 @@ function homeControls(card: ContainerBuilder, origin: string) {
   card.addActionRowComponents(
     row(
       button("Run an agent", "agents-latest", ButtonStyle.Primary),
-      button("Create agent", "create", ButtonStyle.Primary),
+      button("New investigation", "create", ButtonStyle.Primary),
       button("Review fixes", "feed"),
       button("Runs", "runs:0"),
     ),
@@ -987,7 +987,7 @@ export function renderDiscord(
             `${report.findings.filter((f) => ["candidate", "unresolved"].includes(f.status)).length} findings still need verification.`,
             `**Cleanup:** ${resources.filter((r) => r.state !== "complete").length} resources outstanding · Worker ${worker?.state || "unknown"}`,
             ...(["stopped", "failed", "blocked"].includes(run.state)
-              ? ["This run did not complete all planned tests."]
+              ? ["This run did not finish everything it planned."]
               : []),
             ...(stopReason ? [`Stop reason: ${clean(stopReason, 180)}`] : []),
             ...(error ? [`Error: ${clean(error, 180)}`] : []),
@@ -1110,7 +1110,7 @@ export function renderDiscord(
           ? []
           : [
               button("Agents", "agents-latest"),
-              button("Create agent", "create"),
+              button("New investigation", "create"),
             ]),
       ),
     );
