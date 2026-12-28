@@ -21,7 +21,6 @@ test("only affected page checks run", async () => {
   assert.deepEqual(select(["README.md"]), []);
   for (const path of [
     "test/review-browser.ts",
-    "test/ui-audit.ts",
     "test/fixtures/ui-media/review.png",
     "ui-policy.json",
     "test/review-tooltip-interactions.json",
@@ -33,7 +32,22 @@ test("only affected page checks run", async () => {
     "test/target.ts",
   ])
     assert.deepEqual(select([path]), ["ci:traces"], path);
+  assert.deepEqual(select(["test/ui-audit.ts"]), [
+    "ci:review",
+    "ci:repository",
+  ]);
   for (const path of [
+    "test/repository-finding-browser.ts",
+    "test/connect-repository-browser.ts",
+    "test/repository-investigation.test.ts",
+    "test/enterprise-fixture.ts",
+    "scripts/ci-repository.mjs",
+    "scripts/build-native-browser.mjs",
+    "test/offline-openai.ts",
+  ])
+    assert.deepEqual(select([path]), ["ci:repository"], path);
+  for (const path of [
+    "src/github-source.ts",
     "test/local-server.ts",
     "web/main.tsx",
     "web/style.css",
@@ -42,7 +56,11 @@ test("only affected page checks run", async () => {
     "bun.lock",
     "bunfig.toml",
   ])
-    assert.deepEqual(select([path]), ["ci:review", "ci:traces"], path);
+    assert.deepEqual(
+      select([path]),
+      ["ci:review", "ci:traces", "ci:repository"],
+      path,
+    );
 });
 
 test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
@@ -67,18 +85,26 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   assert.equal(run.run, "bun run --parallel --no-exit-on-error $CHECKS");
   assert.deepEqual(
     steps
-      .slice(3, 7)
+      .slice(3, -1)
       .map((step: { uses?: string; run?: string; if?: string }) => {
         assert.equal(step.if, "steps.pages.outputs.checks != ''");
         return step.uses ?? step.run;
       }),
-    [
-      "./.github/actions/browser-tools",
-      "node node_modules/playwright/cli.js install-deps chromium",
-      "bun scripts/build-web.mjs",
-      run.run,
-    ],
+    ["./.github/actions/browser-tools", "bun scripts/build-web.mjs", run.run],
   );
+  assert.equal(steps[3].with.mode, "pages");
+  const queue = parse(
+    readFileSync(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const checks = queue.jobs.checks.steps;
+  assert.equal(
+    checks.find(
+      (step: { uses?: string }) =>
+        step.uses === "./.github/actions/browser-tools",
+    ).with.mode,
+    "pages",
+  );
+  assert.doesNotMatch(JSON.stringify(checks), /install-deps/);
   assert.equal(run.env.CHECKS, "${{ steps.pages.outputs.checks }}");
   const cwd = mkdtempSync(join(tmpdir(), "lux-pages-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -93,6 +119,9 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
     "test/traces-browser.ts",
     "test/trace-preview.tsx",
     "test/review-browser.ts",
+    "test/repository-finding-browser.ts",
+    "test/connect-repository-browser.ts",
+    "test/repository-investigation.test.ts",
     "web/style.css",
     "scripts/build-web.mjs",
     "scripts/ci-browser-tools.sh",
@@ -101,7 +130,11 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   writeFileSync(
     join(cwd, "package.json"),
     JSON.stringify({
-      scripts: { "ci:review": "exit 1", "ci:traces": "touch traces-ran" },
+      scripts: {
+        "ci:review": "exit 1",
+        "ci:traces": "touch traces-ran",
+        "ci:repository": "touch repository-ran",
+      },
     }),
   );
   const commit = () => git("commit", "-qm", "fixture");
@@ -144,11 +177,15 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
     cwd,
     env: { ...process.env, GITHUB_OUTPUT: output },
   });
-  assert.equal(readFileSync(output, "utf8"), "checks=ci:review ci:traces\n");
+  assert.equal(
+    readFileSync(output, "utf8"),
+    "checks=ci:review ci:traces ci:repository\n",
+  );
   const result = spawnSync("node", args, { cwd, encoding: "utf8" });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /ci:review/);
   assert.equal(readFileSync(join(cwd, "traces-ran"), "utf8"), "");
+  assert.equal(readFileSync(join(cwd, "repository-ran"), "utf8"), "");
 });
 
 test("the required check accepts only the expected results for each target", () => {

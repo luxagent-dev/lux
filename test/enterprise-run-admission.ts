@@ -453,6 +453,52 @@ try {
     (await personalStore.get("agent", personalAgent.id)).queuedStart,
     undefined,
   );
+  // A person's own API token has no service account. Its start waits too, and
+  // runs once there is room.
+  const token = (
+    await personalCall("/tokens", "POST", {
+      name: "Own",
+      scopes: ["read", "run"],
+      expiresInDays: 1,
+    })
+  ).data;
+  const next = (
+    await personalCall("/agents", "POST", {
+      projectId: personalProject.id,
+      name: "Next",
+      maxMinutes: 1,
+      maxCostCents: 100,
+      model: "gpt-6.2-sol",
+    })
+  ).data;
+  const waiting = await f.call(
+    personal,
+    `/agents/${next.id}/runs`,
+    "POST",
+    {},
+    undefined,
+    await authenticateCustomer(
+      new Request("http://localhost/api/v1", {
+        headers: { authorization: `Bearer ${token.token}` },
+      }),
+    ),
+  );
+  assert.equal(waiting.status, 202, JSON.stringify(waiting.data));
+  assert((await personalStore.get("agent", next.id)).queuedStart);
+  const [earlier] = await personalStore.list("run");
+  await personalStore.update("run", earlier!.id, { state: "stopping" });
+  await personalStore.update("run", earlier!.id, {
+    state: "stopped",
+    completedAt: new Date().toISOString(),
+  });
+  await settleReservation(personalStore, earlier!.id, earlier!.sessionAttempt!);
+  await startQueuedRun(personalStore, next.id);
+  assert.equal(
+    (await personalStore.list("run")).filter((run) => run.agentId === next.id)
+      .length,
+    1,
+    (await personalStore.get("agent", next.id)).queuedStartError,
+  );
   console.log(
     "Capacity admission, tenant fairness, concurrent sweeps, original authority, cancellation, changed settings, expiry, bounded retries, stale-worker cleanup and legacy personal starts passed.",
   );

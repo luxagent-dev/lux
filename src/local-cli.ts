@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { Store } from "./sqlite-store.ts";
 import { runCodexLocal } from "./codex-local.ts";
 import { agentSchema, projectSchema, ensure, redact } from "./domain.ts";
+import { projectRepository } from "./repository-address.ts";
 import { ruleSchema } from "./scope.ts";
 import { terminalRun } from "./run-transitions.ts";
 
@@ -134,6 +135,10 @@ export async function localCli(args: string[]) {
     origin: target,
     ...(values["allow-local"] ? { allowLocal: true } : {}),
   });
+  ensure(
+    !projectRepository(project),
+    "Standalone runs test a running app. To investigate a repository, add it to a Lux server.",
+  );
   const methods = values.methods
     ?.split(",")
     .map((method) => method.trim().toUpperCase());

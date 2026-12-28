@@ -22,7 +22,7 @@ import type {
 import { ensure, UserError, redact } from "./domain.ts";
 import { digest } from "./secrets.ts";
 import { providerFetch } from "./provider-request.ts";
-import { modelPrice, type ModelId } from "./models.ts";
+import { currentModel, modelPrice, type ModelId } from "./models.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
 import { GOOGLE_RECORD_PREFIX } from "./google-journal.ts";
@@ -250,7 +250,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
       metadata: r.metadata,
       agent: {
         id: "antigravity-preview-09-2026",
-        model: r.model,
+        model: currentModel(r.model),
         instructions: r.instructions,
       },
       usage: this.usage(r),
@@ -363,7 +363,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
           agent: "antigravity-preview-09-2026",
           agent_config: {
             type: "antigravity",
-            model: r.model,
+            model: currentModel(r.model),
             max_total_tokens: String(
               Math.max(1, Math.floor((remaining * 1000000) / maxRate)),
             ),
@@ -1091,7 +1091,6 @@ export class GoogleAgentsAPI extends AgentsAPI {
       await stopManagedBrowser(r.browser.name);
       await this.resources?.closed(r.browser.name);
     }
-    await this.cleanupAttempt();
     r.phase = "closed";
     await this.journal.save(r);
   }

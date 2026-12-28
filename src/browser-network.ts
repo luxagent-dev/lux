@@ -568,15 +568,8 @@ export async function startBrowserProxy(
     } catch (error) {
       free();
       if (!checking) return fail(connectionReason(error));
-      if (!browserGone(res)) {
-        if (checking && !res.headersSent) {
-          try {
-            res.writeHead(403).end();
-          } catch {
-            resetResponse(res);
-          }
-        } else resetResponse(res);
-      }
+      // An answer here would look like the site's own.
+      resetResponse(res);
     } finally {
       if (closed || browserGone(res) || res.writableEnded) release();
     }

@@ -1,3 +1,4 @@
+import { readGuides } from "./content.ts";
 import { includeHomePricing } from "./content-pages.ts";
 import {
   features,
@@ -63,12 +64,21 @@ export function homeMarkdown() {
   );
 }
 
+export function guidesMarkdown() {
+  const entries = readGuides().map(
+    ({ title, href, summary }) =>
+      `- ${link({ label: title, href: `${href}.md` })} — ${summary}`,
+  );
+  return `# Guides\n\n${entries.join("\n")}\n`;
+}
+
 export function informationMarkdown(path: string) {
-  const { title, sections } = informationPages[path]!;
+  const { title, updated, sections } = informationPages[path]!;
   return (
     [
       `# ${title}`,
       path === "support" && `[${SUPPORT_EMAIL}](mailto:${SUPPORT_EMAIL})`,
+      updated,
       ...sections.map(sectionMarkdown),
     ]
       .filter(Boolean)

@@ -27,6 +27,7 @@ import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
 import { workspaceBillingAPI } from "./workspace-billing.ts";
 import { workspaceConnectorAPI } from "./connector-api.ts";
+import type { Agent, Project } from "./domain.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
 import { runDataExport } from "./run-data-export.ts";
 import { workspaceDataAPI } from "./workspace-data-api.ts";
@@ -66,6 +67,7 @@ import { prepareVerification } from "./verification.ts";
 import { requireHostedPolicy } from "./native-execution.ts";
 import { listPreviewChecks, readPreviewCheck } from "./preview-checks.ts";
 import { previewChecksQuerySchema } from "./deployment-inputs.ts";
+import { repositoryBranches } from "./github-source.ts";
 import {
   agentVerificationDefault,
   saveAgentVerificationDefault,
@@ -152,7 +154,13 @@ import { displayActivity } from "./activity.ts";
 import { logFailure, observe, recordRequestFailure } from "./observability.ts";
 import { receiveBrowserDiagnostic } from "./browser-diagnostics.ts";
 import { readRunDiagnostics } from "./run-diagnostics.ts";
-import { MODELS, MODEL_IDS, DEFAULT_MODEL, modelPrice } from "./models.ts";
+import {
+  DEFAULT_MODEL,
+  MODELS,
+  MODEL_IDS,
+  modelPrice,
+  runModel,
+} from "./models.ts";
 import {
   reviewGithub,
   listReviews,
@@ -283,11 +291,20 @@ import {
   scheduleEnabled,
   validateSchedule,
 } from "./schedule.ts";
+import {
+  editedAgent,
+  repeatsAgent,
+  repositoryAgent,
+  sameProjectOrigin,
+} from "./repository-address.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
 import { githubIssueReport } from "./github-issue.ts";
 import { githubIssueDraft } from "./github-issue-draft.ts";
-import { githubIssueInputSchema } from "./github-issue-inputs.ts";
+import {
+  githubIssueInputSchema,
+  repositoryBranchesSchema,
+} from "./github-issue-inputs.ts";
 import {
   findingViews,
   saveFindingView,
@@ -1091,6 +1108,12 @@ async function handleHostedAPI(
       });
       return send(await decideReview(api, input));
     });
+  }
+  if (path === "/api/repositories/branches" && method === "GET") {
+    const { repository, link } = repositoryBranchesSchema.parse(
+      operationQuery(request),
+    );
+    return send(await repositoryBranches(repository, link));
   }
   if (path.startsWith("/api/deployments/github")) {
     const url = new URL(request.url);
@@ -2217,7 +2240,9 @@ async function handleHostedAPI(
         );
       const projects = await store.list("project");
       const existing = input.reuseProject
-        ? projects.find((project) => project.origin === input.project.origin)
+        ? projects.find((project) =>
+            sameProjectOrigin(project.origin, input.project.origin),
+          )
         : undefined;
       ensure(
         !existing ||
@@ -2233,7 +2258,10 @@ async function handleHostedAPI(
       const project =
         existing ||
         (await createProject(store, hostedProject(input.project), projects));
-      const agentInput = { ...input.agent, projectId: project.id };
+      const agentInput = {
+        ...repositoryAgent(input.agent, project, await store.list("agent")),
+        projectId: project.id,
+      };
       validateAgentProject(agentInput, project);
       requireHostedPolicy(agentInput);
       const agent = await store.insert("agent", {
@@ -2289,8 +2317,8 @@ async function handleHostedAPI(
             required.length,
         "Save exactly the credentials in the approved plan.",
       );
-      const existing = (await store.list("project")).find(
-        (item) => item.origin === input.project.origin,
+      const existing = (await store.list("project")).find((item) =>
+        sameProjectOrigin(item.origin, input.project.origin),
       );
       const project =
         existing ||
@@ -2306,14 +2334,18 @@ async function handleHostedAPI(
       validateAgentProject(agentInput, project);
       requireHostedPolicy(agentInput);
       await validateTestAgent(store, agentInput);
+      const agents = await store.list("agent");
       const agent =
-        (await store.list("agent")).find(
+        agents.find(
           (item) =>
             item.projectId === project.id &&
-            item.task === agentInput.task &&
-            item.name === agentInput.name &&
+            repeatsAgent(item, agentInput, project) &&
             isDeepStrictEqual(item.software, agentInput.software),
-        ) || (await store.insert("agent", agentInput));
+        ) ||
+        (await store.insert(
+          "agent",
+          repositoryAgent(agentInput, project, agents),
+        ));
       for (const credential of input.credentials)
         await store.query(
           "INSERT INTO lux_secrets VALUES($1,$2,$3,$4) ON CONFLICT(owner,project_id,name) DO UPDATE SET value=EXCLUDED.value",
@@ -2458,6 +2490,10 @@ async function handleHostedAPI(
               maxScheduledCostCents: undefined,
             }
           : {}),
+        // A branch belongs to the repository that the agent leaves.
+        ...(patch.projectId && patch.projectId !== source.projectId
+          ? { branch: undefined }
+          : {}),
         ...patch,
       });
       const url = new URL(request.url);
@@ -2583,18 +2619,22 @@ async function handleHostedAPI(
             input.providerKeyId,
           );
         let archivedAt: string | undefined;
+        let before: (Agent & { project: Project }) | undefined;
         if (id) {
           const current = await store.get("agent", id);
           archivedAt = current.archivedAt;
+          const moved = current.projectId !== input.projectId;
+          before = {
+            ...current,
+            project: moved
+              ? await store.get("project", current.projectId)
+              : project,
+          };
           const expected = request.headers.get("if-match");
-          const currentOrigin = !expected
-            ? ""
-            : current.projectId === input.projectId
-              ? project.origin
-              : (await store.get("project", current.projectId)).origin;
           ensure(
             !expected ||
-              expected === `"${agentSettingsRevision(current, currentOrigin)}"`,
+              expected ===
+                `"${agentSettingsRevision(current, before.project.origin)}"`,
             "These settings changed. Review the target and limits again.",
             412,
           );
@@ -2604,6 +2644,10 @@ async function handleHostedAPI(
         } else requireHostedPolicy(input);
         const data = {
           ...input,
+          // A branch belongs to the repository that the agent leaves.
+          ...(before && before.projectId !== input.projectId
+            ? { branch: input.branch }
+            : {}),
           // The verification time limit has its own endpoint, and the settings
           // editor does not send it, so a PUT that omits it keeps it.
           providerKeyId: input.providerKeyId ?? undefined,
@@ -2624,10 +2668,23 @@ async function handleHostedAPI(
           scheduleDisabledReason: undefined,
           nextRunAt: archivedAt ? undefined : initialScheduleTime(input),
         };
+        const agents = await store.list("agent");
         return send(
-          id
-            ? await store.update("agent", id, data)
-            : await store.insert("agent", data),
+          before
+            ? await store.update(
+                "agent",
+                before.id,
+                editedAgent(
+                  data,
+                  project,
+                  before,
+                  agents.filter((item) => item.id !== before.id),
+                ),
+              )
+            : await store.insert(
+                "agent",
+                repositoryAgent(data, project, agents),
+              ),
           id ? 200 : 201,
         );
       });
@@ -2758,7 +2815,7 @@ async function handleHostedAPI(
       try {
         await checkModelAccess(
           store,
-          result.agent.model || MODEL,
+          runModel(result.agent.model),
           paymentMethod,
           openaiKey.id,
           openaiKey.revision,
@@ -2779,7 +2836,7 @@ async function handleHostedAPI(
       detail:
         modelError ||
         (openaiKey.configured && openaiKey.validated
-          ? `${MODELS[result.agent.model || MODEL].name} is ready.`
+          ? `${MODELS[runModel(result.agent.model)].name} is ready.`
           : creditReason
             ? creditReason
             : `${PROVIDERS[selectedProvider]} billing key "${openaiKey.id}" is unavailable. Choose a saved, validated key in account settings.`),
@@ -2850,7 +2907,7 @@ async function handleHostedAPI(
     return send({
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
-      model: result.agent.model || MODEL,
+      model: runModel(result.agent.model),
       billingAccount: {
         id: openaiKey.id,
         revision: openaiKey.revision,

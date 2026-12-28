@@ -1,12 +1,19 @@
+import {
+  commandTarget,
+  sameProjectOrigin,
+  typedAddress,
+  typedAddressMessage,
+  wholeRepositoryMessage,
+} from "./repository-address.ts";
+import { modelInput } from "./model-input.ts";
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { centsText } from "./pricing.ts";
 import { publicReasons } from "./public-reason.ts";
 import { modelCommandResult } from "./model-command.ts";
-import { DEFAULT_MODEL } from "./models.ts";
 import { discordModelSelectionSchema } from "./discord-model-selection.ts";
 import { resolveAdvancedCommand } from "./advanced-command.ts";
-import { MODEL_IDS, PROVIDERS, modelProvider } from "./models.ts";
-import type { ProviderId } from "./models.ts";
+import { PROVIDERS, modelProvider, runModel } from "./models.ts";
+import type { ModelId, ProviderId } from "./models.ts";
 import { providerKeyIdSchema } from "./provider-key-inputs.ts";
 import { scheduleEnabled, previewSchedule } from "./schedule.ts";
 import {
@@ -199,7 +206,8 @@ export function createAgentInput(
   rawTask?: string,
   rule?: z.infer<typeof ruleSchema>,
 ) {
-  const url = new URL(rawUrl.trim().replace(/^<|>$/g, ""));
+  const url = typedAddress(rawUrl);
+  ensure(url, typedAddressMessage);
   ensure(
     ["https:", "http:"].includes(url.protocol) &&
       !url.username &&
@@ -208,13 +216,16 @@ export function createAgentInput(
       !url.hash,
     "Use an HTTP(S) URL without credentials, query, or fragment.",
   );
+  const target = commandTarget(url);
+  ensure(target, wholeRepositoryMessage);
+  const task = rawTask === undefined ? target.task : rawTask.trim();
   const agent = agentDraftSchema.parse({
-    name: rawName === undefined ? url.hostname.slice(0, 200) : rawName.trim(),
-    ...(rawTask === undefined ? {} : { task: rawTask.trim() }),
+    name: rawName === undefined ? target.name.slice(0, 200) : rawName.trim(),
+    ...(task === undefined ? {} : { task }),
     rules: rule ? [rule] : [],
     intervalMinutes: 0,
   });
-  return { origin: url.origin, agent };
+  return { origin: target.origin, agent };
 }
 export type RunReport = {
   events?: Activity[];
@@ -249,7 +260,7 @@ export function reportText(report: RunReport, origin: string) {
             )
             .join("\n")}`
         : run.state === "blocked"
-          ? "Testing was blocked."
+          ? "The run was blocked."
           : "No bugs found in this run.",
     ...(bugs.length > 5
       ? [
@@ -262,7 +273,7 @@ export function reportText(report: RunReport, origin: string) {
     `Coverage: ${coverage.filter((c) => c.status === "passed").length} passed, ${coverage.filter((c) => c.status === "bug").length} bug, ${coverage.filter((c) => c.status === "blocked").length} blocked, ${coverage.filter((c) => c.status === "planned").length} untested.`,
     `${run.actions} actions. Cleanup: ${resources.filter((r) => r.state !== "complete").length} resource(s) outstanding. Worker: ${worker?.state || "unknown"}.`,
     ...(["stopped", "failed", "blocked"].includes(run.state)
-      ? ["This run did not complete all planned tests."]
+      ? ["This run did not finish everything it planned."]
       : []),
     ...(stopReason
       ? [`Stop reason: ${safeText(stopReason).slice(0, 250)}`]
@@ -429,7 +440,7 @@ export async function executeDiscordCommand(
           text: safeText(text),
           card: {
             kind: "default-model",
-            model: (result as { model?: string }).model || DEFAULT_MODEL,
+            model: runModel((result as { model?: ModelId }).model),
           },
         };
       if (text) return { text: safeText(text) };
@@ -621,7 +632,7 @@ export async function executeDiscordCommand(
       .object({
         url: z.string(),
         instructions: z.string().max(4000).default(""),
-        model: z.union([z.literal("default"), z.enum(MODEL_IDS)]),
+        model: z.union([z.literal("default"), modelInput]),
         key: z.union([
           z.literal("default"),
           z
@@ -721,7 +732,7 @@ export async function executeDiscordCommand(
       : createInput(argument);
     const projects = await api.request<Project[]>("/projects");
     const project =
-      projects.find((p) => p.origin === origin) ||
+      projects.find((p) => sameProjectOrigin(p.origin, origin)) ||
       (await api.request<Project>(
         "/projects",
         "POST",

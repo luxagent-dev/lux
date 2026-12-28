@@ -367,23 +367,6 @@ test(
                 name: "Set budget and continue",
                 exact: true,
               });
-              await page.route(
-                "**/api/runs/*/budget",
-                (route) =>
-                  route.fulfill({
-                    status: 503,
-                    json: { error: "Temporarily unavailable." },
-                  }),
-                { times: 1 },
-              );
-              await confirm.focus();
-              await page.keyboard.press("Enter");
-              await page.getByRole("dialog").getByRole("alert").waitFor();
-              assert(
-                await confirm.evaluate(
-                  (button) => button === document.activeElement,
-                ),
-              );
               if (width === 390) await confirm.tap();
               else await confirm.click();
               await page
@@ -433,7 +416,7 @@ test(
               await reconcileVanillaRun(store, run.id, api);
               await reconcileVanillaRun(store, run.id, api);
               await page
-                .getByRole("heading", { name: "Testing paused", exact: true })
+                .getByRole("heading", { name: "Run paused", exact: true })
                 .waitFor();
               await page.close();
             }

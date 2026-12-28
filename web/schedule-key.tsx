@@ -14,12 +14,14 @@ export function ScheduleKey({
   selected,
   open,
   skipped,
+  agentUpdatedAt,
 }: {
   state: State;
   model?: string;
   selected?: string | null;
   open: OpenProviderKeys;
   skipped?: string;
+  agentUpdatedAt?: string;
 }) {
   const provider = modelProvider(model);
   const key = state.billingKeys?.find(
@@ -33,20 +35,32 @@ export function ScheduleKey({
       !state.billingKeys &&
       (state.providerKeys?.[provider]?.validated ??
         (provider === "openai" && state.keyPresent));
+  // The skip was recorded no later than the agent's last update.
+  const savedAt =
+    key?.updatedAt ??
+    (!selected && !state.billingKeys
+      ? state.providerKeys?.[provider]?.updatedAt
+      : null);
+  const savedSince =
+    ready &&
+    savedAt &&
+    agentUpdatedAt &&
+    Date.parse(savedAt) > Date.parse(agentUpdatedAt);
   const refused =
-    skipped === scheduleKeyRefused || (key?.configured && !key.validated);
+    (skipped === scheduleKeyRefused && !savedSince) ||
+    (key?.configured && !key.validated);
   if (!state.hosted || (ready && !refused)) return null;
   const canEdit =
     !state.permissions || state.permissions.includes("credentials");
   const message = refused
     ? scheduleKeyRefused
     : !canEdit && !skipped
-      ? "Ask an admin to add an AI key for scheduled tests."
+      ? "Ask an admin to add an AI key for scheduled runs."
       : scheduleKeyRequired;
   return (
     <div className="schedule-key">
       <p className={skipped ? "settings-list-note" : "hint"}>
-        {skipped ? "The last test was skipped. " : ""}
+        {skipped ? "The last run was skipped. " : ""}
         {message}
       </p>
       {canEdit ? (

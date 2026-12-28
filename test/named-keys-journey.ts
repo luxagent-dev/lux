@@ -1,4 +1,5 @@
 import { openSetting } from "./settings-page.ts";
+import { openManualAgentEditor } from "./agent-actions.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 // Real browser -> Next/Clerk -> customer API -> PostgreSQL; only vendor HTTP is
 // synthetic. Exercises named-key management, agent choice and a temporary run choice.
@@ -157,20 +158,22 @@ export async function verifyNamedKeys({
     name: "Personal",
     apiKey: "sk-test-named-personal",
   });
+  // A new account starts with a repository. To test an app, it adds the app first.
+  await openSetting(page, "Add a running app");
+  await page.getByLabel("Application URL").fill("https://example.com");
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
   await page.goto(origin + "/#agents", { waitUntil: "domcontentloaded" });
-  await page
-    .getByRole("button", { name: "Set up manually", exact: true })
-    .click();
-  await page.locator("#f-projectOrigin").fill("https://example.com");
+  await openManualAgentEditor(page);
   await page.locator("#f-task").fill("Checkout tests");
   await page.getByLabel("Model", { exact: true }).selectOption(model);
   await page
     .getByLabel("Billing account", { exact: true })
     .selectOption("acme");
   await audit("create-agent");
-  const setup = page.waitForResponse(
+  const saved = page.waitForResponse(
     (response) =>
-      response.url() === origin + "/api/setup" &&
+      response.url() === origin + "/api/agents" &&
       response.request().method() === "POST",
   );
   await page.locator("#save-editor").click();
@@ -184,7 +187,7 @@ export async function verifyNamedKeys({
   await page
     .getByRole("heading", { name: "Connections", exact: true })
     .waitFor({ state: "hidden" });
-  const { agent: created } = await (await setup).json();
+  const created = await (await saved).json();
   const { slug } = (
     await pool.query("SELECT lux_workspace_slug($1) AS slug", [owner])
   ).rows[0];

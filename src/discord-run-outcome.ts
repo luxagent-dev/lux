@@ -2,7 +2,7 @@ import type { Finding, Run } from "./domain.ts";
 import { reportableFinding } from "./bug-suggestions.ts";
 import { publicReason } from "./public-reason.ts";
 export function discordRunOutcome(run: Run, findings?: Finding[]) {
-  if (run.state === "completed" && !findings) return "Testing finished";
+  if (run.state === "completed" && !findings) return "Run finished";
   const saved = findings || [];
   const count = saved.filter(reportableFinding).length;
   const pending = saved.filter((f) =>
@@ -15,9 +15,12 @@ export function discordRunOutcome(run: Run, findings?: Finding[]) {
       ? `${count} ${count === 1 ? "bug" : "bugs"} found`
       : "No bugs found in this run";
   if (["failed", "blocked"].includes(run.state) && count)
-    return `${count} ${count === 1 ? "bug" : "bugs"} found before testing stopped`;
+    return `${count} ${count === 1 ? "bug" : "bugs"} found before the run stopped`;
   if (["failed", "blocked"].includes(run.state))
-    return run.actions ? "Testing couldn’t finish" : "Couldn’t test";
+    // A hosted run counts no actions, but it has a session once it started.
+    return run.actions || run.sessionId || run.explorerSessionId
+      ? "The run couldn’t finish"
+      : "The run couldn’t start";
   return run.state.charAt(0).toUpperCase() + run.state.slice(1);
 }
 

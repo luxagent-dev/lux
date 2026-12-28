@@ -167,7 +167,7 @@ test(
           if (body.flags === 1 << 15) {
             assert.match(
               JSON.stringify(body.components),
-              /activity|bugs? found|Couldn’t test|Blocked|Worker could not recover/,
+              /activity|bugs? found|The run couldn’t start|Blocked|Worker could not recover/,
             );
           } else {
             assert.equal(body.components[0].components[0].label, "View run");
@@ -401,7 +401,7 @@ test(
       const blockedThread = messages.get(messages.get(channel)![0]!.id)!;
       assert.match(
         JSON.stringify(blockedThread[0]!.components),
-        /Couldn’t test/,
+        /The run couldn’t start/,
       );
       assert.match(
         JSON.stringify(blockedThread[0]!.components),
@@ -479,7 +479,7 @@ test(
         );
       assert.match(
         JSON.stringify(blockedThread[0]!.components),
-        /Couldn’t test/,
+        /The run couldn’t start/,
       );
       assert.match(
         JSON.stringify(blockedThread[0]!.components),
@@ -534,8 +534,8 @@ test(
       assert.equal(await deliverDiscordRunThreads(1, send), 1);
       const root = messages.get(channel)![0]!;
       const bugsCard = JSON.stringify(messages.get(root.id)![0]!.components);
-      assert.match(root.content, /2 bugs found before testing stopped/);
-      assert.match(bugsCard, /2 bugs found before testing stopped/);
+      assert.match(root.content, /2 bugs found before the run stopped/);
+      assert.match(bugsCard, /2 bugs found before the run stopped/);
       assert.match(bugsCard, /The browser crashed once/);
     } finally {
       await pool.query("DELETE FROM lux_discord_run_threads WHERE owner=$1", [

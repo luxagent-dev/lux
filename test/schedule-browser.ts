@@ -1,3 +1,4 @@
+import { projectSchema } from "../src/domain.ts";
 import { saveElementPicture } from "./element-picture.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -61,8 +62,9 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
   });
   try {
     let saved: boolean | undefined;
+    let updatedAt: string | null = null;
     app.store.update("agent", id, {
-      lastScheduleSkipReason: "Scheduled tests need your own AI key.",
+      lastScheduleSkipReason: "Scheduled runs need your own AI key.",
       skippedScheduledRuns: 1,
     });
     await page.route("**/api/state*", async (route) => {
@@ -80,7 +82,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
                 validated: saved,
                 isDefault: true,
                 name: "Default",
-                updatedAt: null,
+                updatedAt,
               },
             ];
       await route.fulfill({
@@ -102,7 +104,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     await page.goto(`${app.origin}/#agent/${id}`);
     await page
       .getByText(
-        /The last test was skipped. Scheduled tests need your own AI key/,
+        /The last run was skipped. Scheduled runs need your own AI key/,
       )
       .waitFor();
     const keys = page.getByRole("button", {
@@ -126,7 +128,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     const warning = editor.getByText(
       member
         ? /Ask an admin to add an AI key/
-        : /Scheduled tests need your own AI key/,
+        : /Scheduled runs need your own AI key/,
     );
     await warning.waitFor();
     assert.equal(await open.count(), member ? 0 : 1);
@@ -153,7 +155,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     await page.goto(`${app.origin}/#agent/${id}`);
     await page.reload();
     await page
-      .getByText("The last test was skipped. Your AI key was refused.")
+      .getByText("The last run was skipped. Your AI key was refused.")
       .waitFor();
     await openSettings(page, id);
     await editor
@@ -177,13 +179,26 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     saved = true;
     await page.reload();
     await page
-      .getByText("The last test was skipped. Your AI key was refused.")
+      .getByText("The last run was skipped. Your AI key was refused.")
       .waitFor();
     assert.equal(
       await page.getByRole("button", { name: "Check your key" }).count(),
       member ? 0 : 1,
     );
 
+    updatedAt = new Date(
+      Date.parse(app.store.get("agent", id).updatedAt!) + 1000,
+    ).toISOString();
+    await page.reload();
+    await page.getByRole("heading", { name: "When it runs" }).waitFor();
+    assert.equal(await page.locator(".schedule-key").count(), 0);
+    saved = false;
+    await page.reload();
+    await page
+      .getByText("The last run was skipped. Your AI key was refused.")
+      .waitFor();
+
+    saved = true;
     app.store.update("agent", id, { lastScheduleSkipReason: undefined });
     await page.reload();
     await page.getByRole("heading", { name: "When it runs" }).waitFor();
@@ -203,10 +218,13 @@ try {
   });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  app.store.insert(
+    "project",
+    projectSchema.parse({ origin: "https://example.test" }),
+  );
   await page.goto(`${app.origin}/#agents`);
   await openManualAgentEditor(page);
   await page.getByRole("button", { name: "More options", exact: true }).click();
-  await page.getByLabel("Application URL").fill("https://example.test");
   await page.getByLabel("Agent name").fill("Weekday checkout");
   await page
     .locator("#editor")

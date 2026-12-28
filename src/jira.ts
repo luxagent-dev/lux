@@ -274,6 +274,20 @@ const section = (heading: string, text?: string) =>
       ]
     : [];
 
+export function jiraIssueSections(finding: Finding) {
+  const safe = findingReportFields(finding);
+  return [
+    ...section("Impact", safe.impact),
+    ...section("Expected", safe.expected),
+    ...section("Actual", safe.actual),
+    ...section("Reproduction steps", safe.steps),
+    ...section("Root cause", safe.rootCause),
+    ...section("Code", safe.sourceCode?.map(({ url }) => url).join("\n")),
+    ...section("Suggested fix", safe.suggestedFix),
+    ...section("Team note", safe.note),
+  ];
+}
+
 // Jira stores the finding URL in a link mark, separate from the searchable text.
 const mark = z.object({
   type: z.string(),
@@ -370,12 +384,7 @@ async function submitIssue(
             version: 1,
             content: [
               paragraph(`Severity: ${safe.severity}\nSurface: ${safe.surface}`),
-              ...section("Impact", safe.impact),
-              ...section("Expected", safe.expected),
-              ...section("Actual", safe.actual),
-              ...section("Reproduction steps", safe.steps),
-              ...section("Suggested fix", safe.suggestedFix),
-              ...section("Team note", safe.note),
+              ...jiraIssueSections(finding),
               {
                 type: "paragraph",
                 content: [

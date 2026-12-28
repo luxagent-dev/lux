@@ -480,6 +480,8 @@ test("Every editable agent field has a native form and preserves other fields", 
         "expectations",
         "automationId",
         "connectorId",
+        // Set through the API and MCP; Discord forms retain it.
+        "branch",
       ].includes(k),
   );
   assert.deepEqual(

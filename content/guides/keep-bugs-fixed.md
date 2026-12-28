@@ -1,5 +1,6 @@
 ---
 title: Lux and Playwright
+summary: Turn a bug Lux found into a test that catches it if it comes back.
 description: See how Lux found a broken filter and how a Playwright test can catch the same bug if it returns.
 ---
 

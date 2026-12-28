@@ -508,12 +508,13 @@ async function advanceWaiting(store: PostgresStore, check: Check) {
   try {
     await admit(store, check);
   } catch (error) {
-    // GitHub outages and full capacity pass. Any other refusal needs a person,
+    // GitHub outages and limits and full capacity pass. Any other refusal needs a person,
     // so trying again would only repeat it.
     const temporary =
       !(error instanceof UserError) ||
       error instanceof AdmissionCapacityError ||
       error instanceof ScopeConflictError ||
+      error.status === 429 ||
       error.status >= 500;
     if (!temporary)
       return move(store, check, "skipped", { reason: error.message });

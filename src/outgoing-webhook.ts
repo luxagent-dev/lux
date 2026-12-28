@@ -768,8 +768,8 @@ function alertHeadline(event: AlertEvent, summary: string) {
       finding: undefined,
       origin,
       link: event.finding.url,
-      title: "Couldn't reproduce this bug",
-      detail: `${event.finding.title}\nA second agent followed the steps and didn't see it.`,
+      title: "Couldn't confirm this bug",
+      detail: `${event.finding.title}\nA second agent checked it and didn't see the problem.`,
     };
   const finding = "finding" in event ? event.finding : undefined;
   const link =
@@ -835,14 +835,14 @@ function recipientAlert(
   return {
     to,
     subject: clip(
-      `${missing ? "Couldn't reproduce this bug" : event.type === "finding.reopened" ? "Bug returned" : "Bug found"}: ${finding.title}`,
+      `${missing ? "Couldn't confirm this bug" : event.type === "finding.reopened" ? "Bug returned" : "Bug found"}: ${finding.title}`,
       200,
     ),
     text: [
       clip(finding.title, 300),
       `${finding.severity} · ${project.name}`,
       missing
-        ? "A second agent followed the steps and didn't see it."
+        ? "A second agent checked it and didn't see the problem."
         : clip(finding.actual, 600),
       `Stop these emails: ${recipientLink(token)}`,
     ].join("\n\n"),
@@ -1226,7 +1226,7 @@ export async function deliverPendingWebhooks(
           checked,
           await store.get("run", checked.runId),
         );
-        summary = `Couldn't reproduce this bug: ${checked.title}\n${event.finding.url}`;
+        summary = `Couldn't confirm this bug: ${checked.title}\n${event.finding.url}`;
       } else {
         ensure(
           delivery.event_type &&

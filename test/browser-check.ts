@@ -7,6 +7,7 @@ import { createLux } from "./local-server.ts";
 import { openManualAgentEditor } from "./agent-actions.ts";
 import { checkPage } from "./ui-audit.ts";
 import { assertSteadyHover, launchWithScrollbars } from "./steady-hover.ts";
+import { projectSchema } from "../src/domain.ts";
 import { modelRates } from "../src/models.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
@@ -27,6 +28,10 @@ try {
   });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  app.store.insert(
+    "project",
+    projectSchema.parse({ origin: "https://example.test" }),
+  );
   await page.goto(`${app.origin}/#agents`);
   await openManualAgentEditor(page);
   // The default assignment is a suggestion, not text to delete first.
@@ -34,7 +39,6 @@ try {
   assert.equal(await newTask.inputValue(), "");
   assert.equal(await newTask.getAttribute("placeholder"), DEFAULT_TEST.task);
   await page.getByRole("button", { name: "More options", exact: true }).click();
-  await page.getByLabel("Application URL").fill("https://example.test");
   await page.getByLabel("Agent name").fill("Checkout journey");
   await page
     .locator("#editor")

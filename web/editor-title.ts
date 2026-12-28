@@ -7,7 +7,7 @@ export const editorTitle = (editor: EditorState) =>
     : editor.type === "project"
       ? editor.id
         ? "Project settings"
-        : "Add project"
+        : "Add a running app"
       : editor.type === "credential"
         ? "Save target credential"
         : editor.rerun
