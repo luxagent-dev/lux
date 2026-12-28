@@ -355,3 +355,51 @@ test("Anthropic latest turn reads each history page once and preserves fresh tur
     ),
   );
 });
+
+test("Claude session deletion finishes before tracked resource cleanup", async (t) => {
+  const calls: string[] = [];
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      calls.push(request.method + " " + path);
+      if (path === "/v1/environments/env_test")
+        return Response.json({ id: "env_test" });
+      return Response.json({
+        id: "sesn_test",
+        agent: {
+          id: "agent_test",
+          model: { id: "claude-sonnet-5-5" },
+          system: null,
+        },
+        environment_id: "env_test",
+        status: "idle",
+        created_at: "2026-11-28T00:00:00Z",
+        metadata: {},
+        usage: { input_tokens: 20, output_tokens: 10, active_seconds: 2 },
+      });
+    },
+  );
+  const api = new AnthropicAgentsAPI("test-anthropic-key");
+  let ready = false;
+  const closed: string[] = [];
+  api.resources = {
+    remember: async () => assert.fail("Unexpected resource"),
+    pending: async () => {
+      if (!ready) throw new Error("Cleanup pending");
+      return [{ kind: "environment", id: "env_test" }];
+    },
+    closed: async (id) => {
+      closed.push(id);
+    },
+  };
+  await api.delete("sesn_test");
+  assert.equal(calls.at(-1), "DELETE /v1/sessions/sesn_test");
+  await assert.rejects(api.cleanupAttempt(), /Cleanup pending/);
+  ready = true;
+  await api.cleanupAttempt();
+  assert.deepEqual(closed, ["env_test"]);
+  assert.equal(calls.at(-1), "DELETE /v1/environments/env_test");
+});
