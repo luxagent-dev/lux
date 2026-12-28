@@ -911,7 +911,7 @@ try {
     const failed = await newPage({ viewport: { width, height: 960 } });
     await failed.goto(`${app.origin}/#run/${failedRun.id}`);
     await failed
-      .getByRole("heading", { name: "Testing failed", exact: true })
+      .getByRole("heading", { name: "Run failed", exact: true })
       .waitFor();
     const runAgain = failed.getByRole("button", {
       name: "Run again",

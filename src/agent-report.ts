@@ -1,5 +1,5 @@
 import { ZodError } from "zod";
-import { specificIssues } from "./domain.ts";
+import { redact, specificIssues } from "./domain.ts";
 
 // Lux wrote this text, so it can be shown and logged. The JSON parser's own
 // messages quote the report.
@@ -75,4 +75,16 @@ export function agentReportJSON(answer: string) {
     fences[start]!.index + fences[start]![0].length,
     close.index,
   );
+}
+
+// Removes secrets from an answer. Quoted code often has text such as token="x",
+// where redacting the JSON itself would remove an escape and break the report.
+export function redactReport(answer: string, secrets: string[]) {
+  let report: unknown;
+  try {
+    report = JSON.parse(agentReportJSON(answer));
+  } catch {
+    return redact(answer, secrets);
+  }
+  return JSON.stringify(redact(report, secrets));
 }

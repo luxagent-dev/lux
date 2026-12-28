@@ -10,7 +10,14 @@ function SecondLine(props: ComponentProps<typeof Placeholder>) {
 }
 
 /** Laid out like the open finding, with its title when Lux already has it. */
-export function FindingPlaceholder({ title }: { title?: string }) {
+export function FindingPlaceholder({
+  title,
+  code = false,
+}: {
+  title?: string;
+  /** The finding shows code where others show a screenshot. */
+  code?: boolean;
+}) {
   return (
     <div className="finding-page finding-queue-detail">
       <div className="queue-detail-card">
@@ -45,7 +52,7 @@ export function FindingPlaceholder({ title }: { title?: string }) {
           </div>
         </Pending>
         <section className="finding-screenshot" aria-hidden="true">
-          <h3>Screenshot</h3>
+          <h3>{code ? "Code" : "Screenshot"}</h3>
           <ScreenshotPlaceholder />
         </section>
         <div className="finding-actions-bar" aria-hidden="true">

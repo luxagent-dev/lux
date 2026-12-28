@@ -6,6 +6,7 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "./arc/field.tsx";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { DialogFrame, SettingsRow } from "./ui.tsx";
+import { projectRepository } from "../src/repository-address.ts";
 import type { RequestFn } from "./model.ts";
 import type { FixReview } from "../src/fix-check.ts";
 import type { Run } from "../src/domain.ts";
@@ -53,6 +54,8 @@ export function VerifyFindingDialog({
   // Reads the limits once, when the dialog opens.
   // oxlint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => load(), []);
+  const repository =
+    "review" in view && projectRepository({ origin: view.review.target });
   return (
     <Dialog.Root
       open
@@ -77,7 +80,11 @@ export function VerifyFindingDialog({
           </div>
         ) : (
           <>
-            <p>Replay the reported failure on {view.review.target}.</p>
+            <p>
+              {repository
+                ? `A second agent reads the newest code of ${repository}.`
+                : `Replay the reported failure on ${view.review.target}.`}
+            </p>
             <dl className="verification-limits">
               <div>
                 <dt>Projected cost limit</dt>

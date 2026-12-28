@@ -66,6 +66,7 @@ import { prepareVerification } from "./verification.ts";
 import { requireHostedPolicy } from "./native-execution.ts";
 import { listPreviewChecks, readPreviewCheck } from "./preview-checks.ts";
 import { previewChecksQuerySchema } from "./deployment-inputs.ts";
+import { repositoryBranches } from "./github-source.ts";
 import {
   agentVerificationDefault,
   saveAgentVerificationDefault,
@@ -283,6 +284,7 @@ import {
   scheduleEnabled,
   validateSchedule,
 } from "./schedule.ts";
+import { sameProjectOrigin } from "./repository-address.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
 import { githubIssueReport } from "./github-issue.ts";
@@ -1092,6 +1094,12 @@ async function handleHostedAPI(
       return send(await decideReview(api, input));
     });
   }
+  if (path === "/api/repositories/branches" && method === "GET")
+    return send(
+      await repositoryBranches(
+        githubIssueInputSchema.parse(operationQuery(request)).repository,
+      ),
+    );
   if (path.startsWith("/api/deployments/github")) {
     const url = new URL(request.url);
     if (path === "/api/deployments/github" && method === "GET")
@@ -2217,7 +2225,9 @@ async function handleHostedAPI(
         );
       const projects = await store.list("project");
       const existing = input.reuseProject
-        ? projects.find((project) => project.origin === input.project.origin)
+        ? projects.find((project) =>
+            sameProjectOrigin(project.origin, input.project.origin),
+          )
         : undefined;
       ensure(
         !existing ||
@@ -2289,8 +2299,8 @@ async function handleHostedAPI(
             required.length,
         "Save exactly the credentials in the approved plan.",
       );
-      const existing = (await store.list("project")).find(
-        (item) => item.origin === input.project.origin,
+      const existing = (await store.list("project")).find((item) =>
+        sameProjectOrigin(item.origin, input.project.origin),
       );
       const project =
         existing ||
@@ -2312,6 +2322,7 @@ async function handleHostedAPI(
             item.projectId === project.id &&
             item.task === agentInput.task &&
             item.name === agentInput.name &&
+            (item.branch ?? null) === (agentInput.branch ?? null) &&
             isDeepStrictEqual(item.software, agentInput.software),
         ) || (await store.insert("agent", agentInput));
       for (const credential of input.credentials)
@@ -2458,6 +2469,10 @@ async function handleHostedAPI(
               maxScheduledCostCents: undefined,
             }
           : {}),
+        // A branch belongs to the repository that the agent leaves.
+        ...(patch.projectId && patch.projectId !== source.projectId
+          ? { branch: undefined }
+          : {}),
         ...patch,
       });
       const url = new URL(request.url);
@@ -2583,9 +2598,11 @@ async function handleHostedAPI(
             input.providerKeyId,
           );
         let archivedAt: string | undefined;
+        let moved = false;
         if (id) {
           const current = await store.get("agent", id);
           archivedAt = current.archivedAt;
+          moved = current.projectId !== input.projectId;
           const expected = request.headers.get("if-match");
           const currentOrigin = !expected
             ? ""
@@ -2604,6 +2621,8 @@ async function handleHostedAPI(
         } else requireHostedPolicy(input);
         const data = {
           ...input,
+          // A branch belongs to the repository that the agent leaves.
+          ...(moved ? { branch: input.branch } : {}),
           // The verification time limit has its own endpoint, and the settings
           // editor does not send it, so a PUT that omits it keeps it.
           providerKeyId: input.providerKeyId ?? undefined,

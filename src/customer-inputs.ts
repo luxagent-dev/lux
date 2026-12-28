@@ -223,6 +223,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
       page: z.number().int().min(1).max(100).optional(),
     })
     .strict(),
+  "GET /repositories/branches": githubIssueInputSchema,
   "GET /reviews/media": reviewRepositorySchema
     .extend({
       sha: z.string().regex(/^[a-f0-9]{40}$/),

@@ -192,6 +192,7 @@ test(
                     reviewPages && !target.endsWith("page=2")
                       ? "example/other"
                       : "example/site",
+                  private: true,
                 },
               ]
             : [],
@@ -228,9 +229,9 @@ test(
         /unavailable/,
       );
       repositoryAccessible = true;
-      assert.equal(
-        (await installationRepositories(store, 12, 1)).repositories[0]!.id,
-        34,
+      assert.deepEqual(
+        (await installationRepositories(store, 12, 1)).repositories,
+        [{ id: 34, full_name: "example/site", private: true }],
       );
       await saveDeploymentRule(store, {
         installationId: 12,
@@ -416,6 +417,15 @@ test("repository connection returns to the review queue without changing agent s
   assert.equal(
     githubReturnDestination(undefined, "https://evil.example").hash,
     "#agents",
+  );
+  const { connectionDestination } =
+    await import("../src/integration-workspace.ts");
+  assert.equal(
+    connectionDestination(
+      githubReturnDestination(undefined, "repositories"),
+      "northwind",
+    ).href,
+    "https://luxagent.dev/northwind/findings?github=repositories",
   );
   const id = randomUUID();
   assert.equal(githubReturnDestination(id, "reviews").hash, `#agent/${id}`);

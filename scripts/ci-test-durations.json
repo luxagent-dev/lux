@@ -21,7 +21,7 @@
     "test/design-system-browser.ts": 24096,
     "test/device-connection-browser.ts": 25148,
     "test/finding-verification-browser.ts": 48493,
-    "test/first-test-browser.ts": 33555,
+    "test/connect-repository-browser.ts": 15000,
     "test/history-requests-browser.ts": 19777,
     "test/homepage-browser.ts": 103192,
     "test/idle-polling-browser.ts": 35804,

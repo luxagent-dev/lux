@@ -10,7 +10,7 @@ export { discordSlashCommands } from "./chat-command-catalog.ts";
 export function discordSlashDefinition() {
   const definition = new SlashCommandBuilder()
     .setName("lux")
-    .setDescription("Create and control Lux testing agents");
+    .setDescription("Find bugs in your code with Lux");
   for (const command of discordSlashCommands.filter((item) => !item.hidden))
     definition.addSubcommand((subcommand) => {
       subcommand.setName(command.name).setDescription(command.description);
