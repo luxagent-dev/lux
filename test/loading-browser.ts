@@ -47,7 +47,7 @@ const repositoryAgent = app.store.insert(
   agentSchema.parse({ name: "Invoice code", projectId: repository.id }),
 );
 app.store.insert("run", {
-  ...app.store.get("run", run.id)!,
+  ...app.store.get("run", run.id),
   id: undefined,
   agentId: repositoryAgent.id,
   projectId: repository.id,
