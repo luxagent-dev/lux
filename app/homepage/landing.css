@@ -269,10 +269,6 @@ html .landing .nav:not(:has(.nav-links)) {
     text-wrap: pretty;
   }
 
-  .hero-sub {
-    text-wrap: balance;
-  }
-
   /* The small logo wordmark needs a touch more weight. */
   .wordmark {
     -webkit-text-stroke: 0.02em currentColor;
@@ -302,12 +298,6 @@ html .landing .nav:not(:has(.nav-links)) {
       letter-spacing: -0.036em;
       word-spacing: -0.025em;
     }
-    .hero-sub {
-      margin-top: calc(18.5 * var(--u));
-      max-width: calc(680 * var(--u));
-      font-size: calc(20 * var(--u));
-      line-height: calc(27 * var(--u));
-    }
     .hero-cta {
       margin-top: calc(35 * var(--u));
       min-width: calc(196 * var(--u));
@@ -318,7 +308,7 @@ html .landing .nav:not(:has(.nav-links)) {
     }
   }
 
-  /* A phone on its side: the headline, the text and the button fit under the least the drawing needs. */
+  /* A phone on its side: the headline and the button fit under the least the drawing needs. */
   @media (max-width: 1023px) and (max-height: 500px) {
     .hero > .hero-copy {
       padding-top: 11.5rem;
@@ -326,12 +316,6 @@ html .landing .nav:not(:has(.nav-links)) {
     }
     .hero-copy > .hero-title {
       font-size: 2.25rem;
-    }
-    .hero-copy > .hero-sub {
-      margin-top: 0.5rem;
-      max-width: 44rem;
-      font-size: 1rem;
-      line-height: 1.5rem;
     }
     .hero-copy > .hero-cta {
       margin-top: 0.625rem;

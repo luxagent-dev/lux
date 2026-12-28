@@ -6,7 +6,7 @@ export const sharePicture = {
   url: "/landing/opengraph-image.jpg",
   width: 1200,
   height: 630,
-  alt: "Fix everything wrong with your app before you ship",
+  alt: "Lux is an autonomous software engineer that finds and fixes bugs in your codebase.",
 };
 
 /** What search results and link previews show for a public page at `path`. */

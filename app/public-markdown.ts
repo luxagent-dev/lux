@@ -26,7 +26,6 @@ export function homeMarkdown() {
   return (
     [
       `# ${hero.title.join(" ")}`,
-      hero.text,
       link(hero.cta),
       ...heading(product),
       ...heading(how),

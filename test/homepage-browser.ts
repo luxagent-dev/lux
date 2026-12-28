@@ -34,7 +34,7 @@ const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
 );
 const checks: string[] = [];
-const HEADLINE = "Fix everything wrong with your app before you ship";
+const HEADLINE = "Lux is an autonomous software engineer that finds and fixes bugs in your codebase.";
 const desktop = { viewport: { width: 1440, height: 900 } };
 const phone = {
   viewport: { width: 390, height: 844 },
@@ -321,11 +321,11 @@ try {
     const meta = (selector: string, name: string) =>
       page.locator(selector).first().getAttribute(name);
     // A search result says what Lux is; a link preview repeats the headline.
-    assert.match(await page.title(), /^Lux: AI testing agent/);
+    assert.match(await page.title(), /^Lux: Autonomous software engineer/);
     for (const preview of ['property="og:title"', 'name="twitter:title"'])
       assert.equal(
         await meta(`meta[${preview}]`, "content"),
-        `Lux: ${HEADLINE}`,
+        HEADLINE,
       );
     const description = await meta('meta[name="description"]', "content");
     assert.ok(description && description.length <= 160);

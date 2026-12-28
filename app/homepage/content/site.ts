@@ -9,17 +9,21 @@ import type { FeatureCell, Heading, LinkTo, SectionId } from "./types.ts";
  * Every line has to be true of Lux as it is today, so check the code before you change one.
  */
 
-/** The main line and the sentence under it. Link previews use them too. */
-const HEADLINE = ["Fix everything wrong with", "your app before you ship"];
-const PITCH = `${NAME} sends an AI agent through your app to hunt down bugs, broken layouts, and dead ends.`;
+/** The main line stands alone. Link previews use it too. */
+const HEADLINE = [
+  `${NAME} is an autonomous`,
+  "software engineer that finds",
+  "and fixes bugs in your codebase.",
+];
+const DESCRIPTION = `${NAME} looks for bugs in your running app on a schedule or on demand. It shows the evidence and drafts tested fixes for public GitHub repositories.`;
 
 export const site = {
   brand: NAME,
-  /** What a search result shows. It says what Lux is, because the main line does not. */
-  title: `${NAME}: AI testing agent for web apps and APIs`,
-  description: `${NAME} is an AI agent that tests web apps and APIs. It finds bugs, broken layouts, and dead ends, then shows the evidence and the steps to reproduce each one.`,
+  /** What a search result shows. */
+  title: `${NAME}: Autonomous software engineer that finds and fixes bugs`,
+  description: DESCRIPTION,
   /** What a link preview shows, next to a picture of the main line. */
-  preview: { title: `${NAME}: ${HEADLINE.join(" ")}`, description: PITCH },
+  preview: { title: HEADLINE.join(" "), description: DESCRIPTION },
 };
 
 /**
@@ -34,9 +38,8 @@ export const sections: { id: SectionId; nav?: string }[] = [
   { id: "pricing", nav: "Pricing" },
 ];
 
-export const hero: { title: string[]; text: string; cta: LinkTo } = {
+export const hero: { title: string[]; cta: LinkTo } = {
   title: HEADLINE,
-  text: PITCH,
   cta: { label: "Get started", href: "/sign-up" },
 };
 
