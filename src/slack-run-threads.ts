@@ -1,3 +1,4 @@
+import { findingsToShare, sharedFinding } from "./shared-finding.ts";
 import { REPORTABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import type { Finding } from "./domain.ts";
 import { ensure, UserError } from "./domain.ts";
@@ -366,6 +367,11 @@ async function processThread(
         [row.owner, run.id],
       )
     ).rows as { data: Finding }[];
+    const shown = new Set(
+      findings.length
+        ? (await findingsToShare(store, run)).map((finding) => finding.id)
+        : [],
+    );
     const cost = await runCost(store, run);
     await sendOnce(
       store,
@@ -379,7 +385,9 @@ async function processThread(
         run,
         origin,
         mentionId: hook.mention_id,
-        findings: findings.map(({ data }) => data),
+        findings: findings
+          .filter(({ data }) => shown.has(data.id))
+          .map(({ data }) => sharedFinding(data)),
         cost,
       }),
       root,

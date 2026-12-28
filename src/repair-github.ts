@@ -76,6 +76,8 @@ export async function repairGithub(
     });
   };
 }
+export const PRIVATE_FIX_MESSAGE =
+  "Draft fixes are not available for private repositories yet.";
 export async function validateRepairRepository(
   api: GithubRequest,
   repository: string | undefined,

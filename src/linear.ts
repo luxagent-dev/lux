@@ -1,3 +1,4 @@
+import { openPrivateRepository } from "./private-repositories.ts";
 import {
   linearCreateSchema,
   linearLinkSchema,
@@ -489,6 +490,7 @@ export async function createLinearIssue(
   await requireAccountNotDeleted(store);
   const existing = await linearLink(store, findingId);
   if (existing) return existing;
+  await openPrivateRepository(store, finding.projectId);
   const previousAttempt = await store.query(
     `SELECT a.team_id FROM lux_linear_creations a JOIN lux_linear_connections c
      ON c.owner=a.owner AND c.workspace_id=a.workspace_id WHERE a.owner=$1 AND a.finding_id=$2`,

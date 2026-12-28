@@ -3,7 +3,7 @@ import { ensure } from "./domain.ts";
 import type { Snapshot, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
-import { repairGithub, validateRepairRepository } from "./repair-github.ts";
+import { PRIVATE_FIX_MESSAGE, repairGithub, validateRepairRepository } from "./repair-github.ts";
 import { gh } from "./github-deployments.ts";
 import type { GithubRequest } from "./github-deployments.ts";
 import { repairSettingsSchema, repairWorkspaceConfig } from "./repair-plan.ts";
@@ -44,6 +44,7 @@ export async function prepareRepair(
     409,
   );
   const project = await store.get("project", finding.projectId);
+  ensure(!project.privateRepository, PRIVATE_FIX_MESSAGE, 409);
   const settings = repairSettingsSchema.parse(
     project.repairSettings || { enabled: false },
   );

@@ -1,3 +1,4 @@
+import { openPrivateRepository } from "./private-repositories.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
@@ -295,6 +296,7 @@ export async function createJiraIssue(
     "Only an original finding can be sent to Jira.",
     409,
   );
+  await openPrivateRepository(store, finding.projectId);
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
     await store.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [

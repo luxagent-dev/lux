@@ -1,3 +1,5 @@
+import { openPrivateRepository } from "./private-repositories.ts";
+import { sharedFinding } from "./shared-finding.ts";
 import { removedOwner } from "./administrator-conditions.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
@@ -1213,13 +1215,15 @@ export async function deliverPendingWebhooks(
           "Finding has no reportable status.",
         );
         const run = await store.get("run", finding.runId);
+        if (run.investigation?.private)
+          await openPrivateRepository(store, run.snapshot.project.id);
+        finding = sharedFinding(finding);
         event = eventPayload(delivery, finding, run);
         summary = `${finding.regressionOf ? "Bug returned: " : ""}${finding.title}\n${event.finding.url}`;
       } else if (delivery.event_payload?.findingId) {
         // Not kept in `finding`: that would post it as a new bug in Discord.
-        const checked = await store.get(
-          "finding",
-          delivery.event_payload.findingId,
+        const checked = sharedFinding(
+          await store.get("finding", delivery.event_payload.findingId),
         );
         event = notReproducedPayload(
           delivery,

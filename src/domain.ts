@@ -675,6 +675,8 @@ export type Project = ProjectInput &
     verificationReservedCents?: number;
     repairSettings?: RepairSettings;
     repairEnabledAt?: string;
+    // Set when the repository is private. lost says why Lux can't read it now.
+    privateRepository?: { lost?: string };
   };
 export type Agent = AgentInput &
   RecordBase & {
@@ -827,7 +829,12 @@ export interface Run extends RecordBase {
   previewReport?: PreviewReport;
   // The code a repository run reads. Fixed when the run starts, so its report
   // can be checked against the same commit.
-  investigation?: { repository: string; branch: string; commit: string };
+  investigation?: {
+    repository: string;
+    branch: string;
+    commit: string;
+    private?: true;
+  };
   fixCheck?: {
     findingId: string;
     sourceRunId: string;
@@ -1162,7 +1169,9 @@ export interface CodeExcerpt {
   path: string;
   startLine: number;
   endLine: number;
-  text: string;
+  // Missing for a private repository: its lines are kept apart. See
+  // private-repositories.ts.
+  text?: string;
   // The same lines on GitHub, at that commit.
   url: string;
 }

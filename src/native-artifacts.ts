@@ -65,6 +65,8 @@ export async function retainNativeArtifacts(
   secrets: string[],
   publish = true,
 ) {
+  // Files from this sandbox can hold a private repository's code.
+  if (run.investigation?.private) return;
   if (run.nativeArtifactsSaved === turnId) return;
   await withArtifactInventory(api, run.sessionId!, turnId, () =>
     retainArtifactPass(store, run, api, turnId, secrets, publish),

@@ -37,6 +37,7 @@ async function execute(request: NextRequest) {
       request.cookies.get("lux_github_install")?.value,
       request.nextUrl.searchParams.get("state"),
       request.nextUrl.searchParams.get("code"),
+      identity.owner,
     );
     const destination = githubReturnDestination(
       agentId,

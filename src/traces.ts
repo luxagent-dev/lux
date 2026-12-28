@@ -193,6 +193,31 @@ export async function captureSessionTrace(
   );
 }
 
+// A run on a private repository keeps what happened and when, and how much it
+// used, but no commands, file contents or messages: they can hold its code.
+function withoutCode(
+  { preview: _preview, ...trace }: TraceStep,
+  payload: unknown,
+): [TraceStep, unknown] {
+  const item = payload as { type?: unknown; status?: unknown; usage?: unknown };
+  const type = typeof item?.type === "string" ? item.type : trace.type;
+  return [
+    {
+      ...trace,
+      name:
+        trace.type === "tool"
+          ? type.replaceAll("_", " ").slice(0, 60)
+          : trace.name,
+    },
+    {
+      type,
+      status: trace.status,
+      ...(item?.usage ? { usage: item.usage } : {}),
+      note: "Lux does not save the contents of steps that read a private repository.",
+    },
+  ];
+}
+
 async function captureTracePages(
   store: Storage,
   run: Run,
@@ -201,6 +226,9 @@ async function captureTracePages(
   secrets: string[],
 ) {
   const batch = traceBatch(store, run, secrets);
+  const save: typeof batch.save = run.investigation?.private
+    ? (trace, payload) => batch.save(...withoutCode(trace, payload))
+    : batch.save;
   let complete: boolean;
   try {
     complete = await readTracePages(
@@ -209,7 +237,7 @@ async function captureTracePages(
       api,
       session,
       secrets,
-      batch.save,
+      save,
     );
   } catch (error) {
     // Keep the steps read before the failure. The next check continues there.
@@ -493,6 +521,8 @@ export async function captureProviderDiagnostics(
   sessionId: string,
   secrets: string[],
 ) {
+  // They can hold a private repository's code.
+  if (run.investigation?.private) return;
   const source = `provider-diagnostics:${sessionId}`;
   const saved = await store.forRun("evidence", run.id, false);
   if (saved.some((e) => e.trace?.source === source)) return;

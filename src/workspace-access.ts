@@ -125,6 +125,13 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
     roles: ["admin", "operator", "viewer"],
   },
   "GET /repositories/branches": { roles: ["admin", "operator"] },
+  "POST /repositories/private": { roles: ["admin"], policy: "credentials" },
+  "GET /repositories/private/branches": {
+    roles: ["admin"],
+    policy: "credentials",
+  },
+  // Everyone who reads a finding may read the code that Lux quotes in it.
+  "GET /findings/{id}/code": { roles: ["admin", "operator", "viewer"] },
   "PUT /deployments/github/rules/{id}": { roles: ["admin", "operator"] },
   "POST /deployments/github/rules": { roles: ["admin", "operator"] },
   "DELETE /deployments/github/installations/{installationId}": {

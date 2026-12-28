@@ -208,6 +208,8 @@ export async function saveNativeCheck(
 // Hosted shells can access the target outside the browser adapter. Do not claim
 // browser-only checks enforce a method/path policy across that environment.
 export class UnsupportedExecutionPolicy extends UserError {}
+export const PRIVATE_MODEL_MESSAGE =
+  "Gemini models can't read private repositories yet. Choose a Claude or GPT model.";
 type PolicyFields = Pick<
   Snapshot["agent"],
   "rules" | "requireCleanup" | "strictBrowserScope" | "software"

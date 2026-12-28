@@ -54,6 +54,7 @@ import {
 } from "./verification-settings.ts";
 import { verificationSettingsSchema } from "./verification-settings.ts";
 import { agentOrganizationSchema } from "./agent-organization.ts";
+import { privateRepositorySchema } from "./private-repository-inputs.ts";
 import { githubIssueInputSchema } from "./github-issue-inputs.ts";
 import {
   supportAccessSchema,
@@ -224,6 +225,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     })
     .strict(),
   "GET /repositories/branches": githubIssueInputSchema,
+  "GET /repositories/private/branches": privateRepositorySchema,
   "GET /reviews/media": reviewRepositorySchema
     .extend({
       sha: z.string().regex(/^[a-f0-9]{40}$/),
@@ -232,6 +234,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     .strict(),
 };
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /repositories/private": privateRepositorySchema,
   "POST /workspace/data/deletions": runDataDeletionInput,
   "POST /workspace/data/deletions/{id}/retry": runDataRetryInput,
   "PUT /workspace/data": workspaceDataUpdateInput,

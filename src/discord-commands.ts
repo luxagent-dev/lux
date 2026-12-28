@@ -1,3 +1,4 @@
+import { isPrivateFinding } from "./shared-finding.ts";
 import {
   commandTarget,
   sameProjectOrigin,
@@ -463,9 +464,10 @@ export async function executeDiscordCommand(
     return {
       text: feed.items.length
         ? feed.items
-            .map(
-              (finding) =>
-                `${safeText(finding.title).slice(0, 200)}\n${excerpt(finding.impact)}\nSuggested fix: ${excerpt(finding.suggestedFix)}\n${api.origin}/#finding/${finding.id}`,
+            .map((finding) =>
+              isPrivateFinding(finding)
+                ? `${safeText(finding.title).slice(0, 200)}\n${api.origin}/#finding/${finding.id}`
+                : `${safeText(finding.title).slice(0, 200)}\n${excerpt(finding.impact)}\nSuggested fix: ${excerpt(finding.suggestedFix)}\n${api.origin}/#finding/${finding.id}`,
             )
             .join("\n\n") +
           (feed.total > (page + 1) * 2 ? `\n\nMore: @Lux feed ${page + 1}` : "")

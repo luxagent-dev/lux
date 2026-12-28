@@ -2,6 +2,7 @@ import { appOrigin } from "./agent-oauth.ts";
 import { ensure, UserError, type Project } from "./domain.ts";
 import { findingReportFields } from "./finding-report.ts";
 import { projectRepository } from "./repository-address.ts";
+import { isPrivateFinding } from "./shared-finding.ts";
 import type { Storage } from "./storage.ts";
 import {
   githubIssueRepository,
@@ -55,5 +56,13 @@ export async function githubIssueReport(
   ]
     .filter(Boolean)
     .join("\n\n");
-  return { repository, title: safe.title, body, sourceUrl };
+  return {
+    repository,
+    title: safe.title,
+    body,
+    sourceUrl,
+    ...(project?.privateRepository || isPrivateFinding(finding)
+      ? { privateRepository: (project && projectRepository(project)) ?? "" }
+      : {}),
+  };
 }
