@@ -1,15 +1,15 @@
 import type { ComponentType } from "react";
 import { how } from "./content/site.ts";
 import { TextLink } from "./action-link.tsx";
-import { ChangeMap, Proof, Session } from "./islands.tsx";
+import { Proof, Session, Setup } from "./islands.tsx";
 import { Glow } from "./motion.tsx";
 import { Stack } from "./stack.tsx";
 import { Section, SectionHeading } from "./ui.tsx";
 
 const DEMOS: Record<(typeof how.steps)[number]["id"], ComponentType> = {
-  plan: ChangeMap,
+  connect: Setup,
   test: Session,
-  prove: Proof,
+  review: Proof,
 };
 
 export function HowItWorks() {

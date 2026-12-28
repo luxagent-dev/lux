@@ -2,7 +2,7 @@
 
 import * as Switch from "@radix-ui/react-switch";
 import { useEffect, useId, useRef, useState } from "react";
-import { plan, proof, session } from "./content/demo.ts";
+import { proof, session, setup } from "./content/story.ts";
 import { KINDS } from "./events.ts";
 import { Icon } from "./icons.tsx";
 import { useCovered, usePhase, useReducedMotion } from "./motion.tsx";
@@ -24,57 +24,24 @@ function useCount(
   return [n, setN] as const;
 }
 
-/** Card 1: the change, and what it makes worth testing. */
-export function ChangeMap() {
-  const box = useRef<HTMLDivElement>(null);
-  const phase = usePhase(box, 0.6);
-  const covered = useCovered(box);
-  const [found] = useCount(
-    plan.parts.length,
-    phase === "run",
-    covered,
-    () => 420,
-  );
-  const shown = (i: number) =>
-    phase === "rest" || (phase === "run" && i < found);
-
+/** Card 1: what Lux is told before the first run. */
+export function Setup() {
   return (
-    <div ref={box} className="w-full font-ui text-[max(0.9375rem,12px)]">
+    <div className="w-full font-ui text-[max(0.9375rem,12px)]">
       <h4 className="font-sans text-[1.125rem] font-[650] leading-6 text-ink">
-        {plan.title}
+        {setup.title}
       </h4>
-      <p className="leading-6 text-[#8a8a8a]">{plan.note}</p>
-      <ul className="mt-4 flex flex-wrap gap-2">
-        {plan.files.map(({ name, change }) => (
-          <li
-            key={name}
-            className="flex min-h-10 items-center gap-3 rounded-[0.625rem] border border-white/[0.1] bg-white/[0.04] px-3 font-medium text-[#dcdcda]"
-          >
-            {name}
-            <span className="whitespace-nowrap font-normal tabular-nums text-[#8a8a8a]">
-              {change}
-            </span>
-          </li>
-        ))}
-      </ul>
-      <dl className="mt-4">
-        {plan.parts.map(({ icon, title, items }, i) => (
+      <dl className="mt-4 border-b border-white/[0.08]">
+        {setup.rows.map(({ icon, name, value }) => (
           <div
-            key={title}
-            className={`grid gap-x-4 gap-y-1 border-t border-white/[0.08] py-3 leading-6 transition duration-500 sm:grid-cols-[8.5rem_minmax(0,1fr)] ${shown(i) ? "" : "translate-y-1 opacity-0"}`}
+            key={name}
+            className="grid gap-x-4 border-t border-white/[0.08] py-3 leading-6 sm:grid-cols-[8.5rem_minmax(0,1fr)]"
           >
             <dt className="flex items-center gap-2 self-start text-[#9a9a9a]">
               <Icon name={icon} className="size-4 shrink-0" />
-              {title}
+              {name}
             </dt>
-            {items.map((item) => (
-              <dd
-                key={item}
-                className="font-medium text-[#e6e6e4] sm:col-start-2"
-              >
-                {item}
-              </dd>
-            ))}
+            <dd className="font-medium text-[#ededeb]">{value}</dd>
           </div>
         ))}
       </dl>
@@ -131,7 +98,7 @@ export function Session() {
 
 const STEPS = proof.steps;
 
-/** Card 3: the fix, and the same steps with it or without it. */
+/** Card 3: the same steps, with the draft fix or without it. */
 export function Proof() {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -172,17 +139,6 @@ export function Proof() {
           </Switch.Root>
         </label>
       </div>
-      <p className="mt-4 text-[#8a8a8a]">{proof.diff.file}</p>
-      <pre className="mt-2 overflow-hidden rounded-[0.625rem] border border-white/[0.07] bg-[#070707] py-2 font-mono text-[max(0.8125rem,12px)] leading-6">
-        <code className="block whitespace-pre-wrap bg-danger/[0.1] px-4 text-[#e3b6b8]">
-          − {proof.diff.before}
-        </code>
-        <code
-          className={`block whitespace-pre-wrap px-4 transition-colors duration-300 ${on ? "bg-success/[0.12] text-[#c9e6cf]" : "text-[#7a7a7a]"}`}
-        >
-          + {proof.diff.after}
-        </code>
-      </pre>
       <ol className="mt-4 border-b border-white/[0.08]">
         {STEPS.map((step, i) => {
           const past = i < count;
