@@ -45,6 +45,8 @@ import { DEFAULT_TEST, INVESTIGATION_TASK } from "../src/test-defaults.ts";
 import { planQuickstart, quickstartDraft } from "../src/quickstart.ts";
 import { projectRepository } from "../src/repository-address.ts";
 import { investigationTask } from "../src/agent-instructions.ts";
+import { publicReasons } from "../src/public-reason.ts";
+import { discordRunOutcome } from "../src/discord-run-outcome.ts";
 import { useAfterResponse } from "../src/after-response.ts";
 import { enqueue, enqueueScheduled } from "../src/hosted-runs.ts";
 import { saveLogin } from "../src/login-credentials.ts";
@@ -382,6 +384,28 @@ test("a repository address is a project of its own", () => {
       /own address/,
     );
   }
+  // The dashboard's short form works in a chat too. Anything else says what to
+  // write instead of "Invalid URL".
+  for (const address of ["acme/shop", "github.com/acme/shop"]) {
+    assert.equal(createAgentInput(address).origin, chat.origin);
+    assert.equal(createInput(`${address} | Code | Look`).origin, chat.origin);
+    const { body } = parseAdvancedCommand(`launch ${address}`)!;
+    assert.deepEqual((body as { project: unknown }).project, {
+      origin: chat.origin,
+    });
+  }
+  assert.equal(
+    createAgentInput("staging.example.com").origin,
+    "https://staging.example.com",
+  );
+  assert.equal(
+    createAgentInput("http://localhost:3000").origin,
+    "http://localhost:3000",
+  );
+  for (const address of ["shop", "", "acme shop"]) {
+    assert.throws(() => createAgentInput(address), /owner\/repository/);
+  }
+  assert.throws(() => createAgentInput("ftp://shop.example"), /HTTP\(S\)/);
   for (const address of [
     "https://github.com.evil.example/acme/shop",
     "https://github.com:8443/acme/shop",
@@ -845,6 +869,30 @@ test(
         assert.match(access.detail, detail);
         assert(!checks.some((item) => item.label === "Target access"));
       }
+
+      // Reading that is blocked says so in its own words, also outside Lux.
+      const stuck = await investigate({
+        ...report(),
+        blockers: ["The repository could not be cloned."],
+        blockersStoppedTesting: true,
+      });
+      assert.equal(stuck.run.state, "blocked");
+      assert.equal(stuck.run.stopReason, "Investigation blocked");
+      assert.equal(
+        publicReasons(stuck.run).stopReason,
+        "Investigation blocked",
+      );
+      assert.equal(discordRunOutcome(stuck.run), "The run couldn’t finish");
+      assert(
+        (await store.forRun("event", stuck.run.id)).some((event) =>
+          event.message.startsWith("The investigation was blocked."),
+        ),
+      );
+      // A run saved before that keeps its reason.
+      assert.equal(
+        publicReasons({ stopReason: "Testing blocked" }).stopReason,
+        "Testing blocked",
+      );
 
       // Two schedules on one repository are due at the same time every day.
       const daily = [await makeAgent(shop), await makeAgent(shop, "next")];

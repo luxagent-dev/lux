@@ -89,7 +89,7 @@ try {
           await page.goto(new URL("/#runs", page.url()).href);
           await main.getByText("No runs yet", { exact: true }).waitFor();
           for (const [needsAgent, instruction] of [
-            [true, "Create an agent, then run it to see results here."],
+            [true, "Start an investigation to see its results here."],
             [false, "Run an agent to see its results here."],
           ] as const) {
             assert.equal(

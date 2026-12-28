@@ -121,7 +121,7 @@ try {
             surface === "dashboard"
               ? agents
                 ? page.getByRole("heading", {
-                    name: "Ready to test your app.",
+                    name: "Ready to investigate example.test.",
                     exact: true,
                   })
                 : page.getByRole("heading", {
