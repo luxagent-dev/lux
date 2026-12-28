@@ -1,3 +1,4 @@
+import type { MessageLinks } from "./message-links.ts";
 import {
   commandTarget,
   sameProjectOrigin,
@@ -354,12 +355,56 @@ export type BillingKey = {
   isDefault: boolean;
 };
 export type CommandResult = {
+  links?: MessageLinks;
   channelId?: string;
   text: string;
   runId?: string;
   card?: DiscordCard;
 };
 export async function executeDiscordCommand(
+  api: Pick<LuxDiscordAPI, "request" | "origin"> & {
+    links?: (ids: string[]) => Promise<MessageLinks>;
+  },
+  input: DiscordCommand,
+  requestId: string,
+): Promise<CommandResult> {
+  const result = await commandResult(api, input, requestId);
+  if (!api.links) return result;
+  const ids: string[] = [];
+  const view = result.card;
+  if (view && "run" in view) {
+    const run = view.run;
+    ids.push(run.id, run.agentId);
+    const check = run.nativeCheck || run.fixCheck;
+    if (check) ids.push(check.findingId);
+  }
+  if (view?.kind === "findings" && view.finding)
+    ids.push(view.finding.duplicateOf || view.finding.id);
+  if (view?.kind === "agent" || view?.kind === "settings")
+    ids.push(view.agent.id);
+  const addresses = /\/#(run|agent|finding)\/([a-f0-9-]{36})/gi;
+  for (const match of result.text.matchAll(addresses)) ids.push(match[2]!);
+  if (!ids.length) return result;
+  const links = await api.links(ids);
+  return {
+    ...result,
+    links,
+    text: result.text.replace(
+      addresses,
+      (
+        match: string,
+        kind: "run" | "agent" | "finding",
+        id: string,
+        offset: number,
+      ) =>
+        result.text.slice(0, offset).endsWith(api.origin)
+          ? links.url(kind, id).slice(api.origin.length)
+          : match,
+    ),
+  };
+}
+
+async function commandResult(
   api: Pick<LuxDiscordAPI, "request" | "origin">,
   input: DiscordCommand,
   requestId: string,

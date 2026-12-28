@@ -14,7 +14,7 @@ import {
   requireSettingRevision,
 } from "./setting-revisions.ts";
 import { saveEvidenceRetention } from "./evidence-retention.ts";
-import { jsonBody } from "./hosted-api.ts";
+import { jsonBody } from "./request-body.ts";
 import { ensure } from "./domain.ts";
 const send = (data: unknown) =>
   Response.json(data, { headers: { "Cache-Control": "no-store" } });

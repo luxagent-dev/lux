@@ -1,13 +1,8 @@
 import { contentPages } from "../app/content-pages.ts";
+import { stableRecordPath, type PageRecord } from "./record-path.ts";
 import { reviewLocation, reviewPath } from "./review-route.ts";
 
-export type PageKind = "project" | "agent" | "finding" | "check" | "run";
-export type PageRecord = {
-  kind: PageKind;
-  key: string;
-  id: string;
-  title?: string;
-};
+export type { PageKind, PageRecord } from "./record-path.ts";
 export type PageAddress = {
   workspace: string;
   route: string;
@@ -113,28 +108,25 @@ export function pagePath(
   query = new URLSearchParams(),
   record?: Pick<PageRecord, "key" | "kind" | "title">,
 ) {
-  let page = route
+  const page = route
     .replace(/^workspace\//, "settings/")
     .replace(/^\/reviews\/([^/]+\/[^/]+)\/pull\//, "review/$1/")
     .replace(/^\//, "");
   if (page === "new-workspace" || page === "new-workspace/invite")
     return "/" + page;
   if (page === "home") return "/" + slug;
-  if (record) {
-    const title = titlePart(record.title);
-    page =
-      record.kind +
-      "/" +
-      record.key +
-      (route === "logs" ? "/logs" : title ? "/" + title : "");
-  }
+  const title = titlePart(record?.title);
+  const path = record
+    ? stableRecordPath(slug, record) +
+      (route === "logs" ? "/logs" : title ? "/" + title : "")
+    : "/" + slug + "/" + page;
   const search =
     route === "findings" || route === "project"
       ? findingFilters(query, !!record)
       : query.size
         ? "?" + query
         : "";
-  return "/" + slug + "/" + page + search;
+  return path + search;
 }
 
 // Sign-in services only need the stable portion of an address.

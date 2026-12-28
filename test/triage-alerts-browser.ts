@@ -25,8 +25,7 @@ import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { execFileSync } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { chromium, type Page } from "playwright";
 import { findingFeatureFixture } from "./finding-feature-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
@@ -38,6 +37,8 @@ import {
   queueReportedFinding,
   deliverPendingWebhooks,
 } from "../src/outgoing-webhook.ts";
+import { openPage } from "../src/open-page.ts";
+import { pageAddress } from "../src/page-address.ts";
 import { readKnownFindings } from "../src/finding-history.ts";
 import policy from "../ui-policy.json" with { type: "json" };
 
@@ -453,20 +454,7 @@ try {
   await journey.close();
   assert.deepEqual(errors, []);
   const video = await page.video()!.path();
-  execFileSync("ffmpeg", [
-    "-y",
-    "-loglevel",
-    "error",
-    "-i",
-    video,
-    "-c:v",
-    "libx264",
-    "-pix_fmt",
-    "yuv420p",
-    "-movflags",
-    "+faststart",
-    `${output}/journey.mp4`,
-  ]);
+  await copyFile(video, `${output}/journey.webm`);
   checks.push(
     "Browser journey: edit note, not a bug, inbox note, CSV download, email on and test, Jira connect, Jira issue.",
   );
@@ -531,7 +519,20 @@ try {
   assert.equal(await deliverPendingWebhooks(5, Date.now() + 10000), 1);
   const alert = emails.at(-1)!;
   assert.equal(alert.body.subject, `Bug found: ${finding.title}`);
-  assert.match(String(alert.body.text), new RegExp(`#finding/${finding.id}`));
+  const link = String(alert.body.text).match(/^Open in Lux: (\S+)$/m)?.[1];
+  assert.ok(link);
+  const { slug, code } = (
+    await app.pool.query(
+      "SELECT lux_workspace_slug(owner) AS slug, data->>'code' AS code FROM lux_records WHERE owner=$1 AND kind='finding' AND id=$2",
+      [app.owner, finding.id],
+    )
+  ).rows[0];
+  assert.equal(link, `${app.origin}/${slug}/finding/${code}`);
+  const opened = await openPage(
+    { owner: app.owner, personId: app.reader },
+    pageAddress(new URL(link).pathname)!,
+  );
+  assert.equal(opened?.address, "#finding/" + finding.id);
   assert(!JSON.stringify(alert.body).includes("email-test-key"));
   emailStatus = 500;
   await app.pool.query("DELETE FROM lux_webhook_deliveries WHERE owner=$1", [

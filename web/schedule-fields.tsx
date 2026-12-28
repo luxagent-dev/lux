@@ -9,7 +9,7 @@ import {
   timeZones,
   zoneLabel,
   type SimpleSchedule,
-} from "./schedule-form.ts";
+} from "./schedule/schedule-form.ts";
 import { NativeSelect } from "./ui.tsx";
 
 export type SimpleScheduleDraft = {

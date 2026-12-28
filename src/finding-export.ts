@@ -1,3 +1,4 @@
+import { messageLinks } from "./message-links.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { ensure, redact } from "./domain.ts";
 import { validFindingDates } from "./finding-dates.ts";
@@ -75,6 +76,12 @@ export async function exportFindingQueue(
     first.workflow.map((state) => [state.key, state.name]),
   );
   const origin = appOrigin();
+  const links = await messageLinks(
+    origin,
+    "export",
+    store,
+    items.map((item) => item.duplicateOf || item.id),
+  );
   const rows = items.map((item) => {
     const safe = findingReportFields(item);
     return [
@@ -97,7 +104,7 @@ export async function exportFindingQueue(
       redact(item.notABugReason),
       item.observationCount,
       item.createdAt,
-      `${origin}/#finding/${item.duplicateOf || item.id}`,
+      links.url("finding", item.duplicateOf || item.id),
     ];
   });
   const body = [

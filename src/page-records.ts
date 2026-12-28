@@ -1,4 +1,4 @@
-import type { PageKind, PageRecord } from "./page-address.ts";
+import type { PageKind, PageRecord } from "./record-path.ts";
 import type { PostgresStore } from "./postgres.ts";
 
 // The caller supplies a store for a workspace it can already read. Never
