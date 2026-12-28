@@ -328,7 +328,7 @@ export function Repairs({
                   </Button>
                 ) : null}
               </div>
-              {(phase === "ready" || active) && status ? (
+              {((phase === "ready" && !needsTest) || active) && status ? (
                 <dl className="fix-facts">
                   <dt>Repository</dt>
                   <dd>

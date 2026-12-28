@@ -460,7 +460,9 @@ export function FixSettingsDialog({
                     onChange={(checkScripts) => update({ checkScripts })}
                   />
                   <p className="settings-list-note">
-                    Each check runs with npm run and must pass after the fix.
+                    {repository
+                      ? "Each check is a package.json script and must pass after the fix."
+                      : "Each check runs with npm run and must pass after the fix."}
                   </p>
                 </div>
                 <div className="fix-settings-group">
