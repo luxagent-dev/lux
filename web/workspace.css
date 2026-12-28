@@ -1,6 +1,8 @@
 /* Workspace components. Tokens and base element styles live in style.css,
    which every page loads; this file loads only on signed-in app screens. */
 
+@import "./finding-marks.css";
+
 /* The homepage's own fonts, so the app and its console read the same. */
 @font-face {
   font-family: "Inter";
@@ -10251,12 +10253,6 @@ code.run-log-address {
 .checks-pulls a[data-tone="active"] svg {
   animation: check-spin 1s linear infinite;
 }
-@keyframes check-spin {
-  to {
-    rotate: 360deg;
-  }
-}
-
 /* One pull request test. The screenshots lead and the report sits beside them. */
 .check-page .page-shell {
   padding: 0;
@@ -11242,14 +11238,6 @@ input[type="search"]::-webkit-search-cancel-button {
   --tw-ring-color: color-mix(in srgb, var(--color-subtle) 64%, transparent);
 }
 
-/* Severity and state, drawn as the console draws them. */
-.severity-mark {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(var(--em) * 0.45);
-  color: var(--console-fact);
-  white-space: nowrap;
-}
 .finding-state-mark {
   display: block;
   flex: none;
@@ -11734,30 +11722,10 @@ input[type="search"]::-webkit-search-cancel-button {
   gap: var(--space-2);
   flex: none;
 }
-.severity-grid {
-  display: inline-grid;
-  flex: none;
-  grid-template:
-    repeat(2, calc(var(--space-3) / 2 - var(--space-half) / 2)) /
-    repeat(2, calc(var(--space-3) / 2 - var(--space-half) / 2));
-  gap: var(--space-half);
-}
-.severity-grid > span {
-  border-radius: var(--radius-severity-cell);
-  background: var(--console-bar-off);
-}
-.severity-grid > [data-on] {
-  background: currentColor;
-}
 .finding-list-row[data-finding-id] .finding-list-state {
   height: auto;
   min-height: var(--space-5);
   align-self: start;
-}
-.finding-workflow-mark {
-  display: inline-flex;
-  flex: none;
-  color: var(--console-nav);
 }
 .finding-workflow-label {
   display: inline-flex;
@@ -11768,31 +11736,6 @@ input[type="search"]::-webkit-search-cancel-button {
   justify-content: flex-end;
   color: var(--console-nav);
   padding-inline-end: var(--space-half);
-}
-.finding-workflow-mark > svg {
-  flex: none;
-  width: var(--space-4);
-  height: var(--space-4);
-  color: inherit;
-}
-.finding-workflow-mark[data-tone="active"] {
-  color: var(--console-workflow-active);
-}
-.finding-workflow-mark[data-tone="fixed"] {
-  color: var(--console-success);
-}
-.finding-workflow-mark[data-tone="invalid"] {
-  color: var(--console-danger);
-}
-.finding-workflow-checking {
-  flex: none;
-  width: var(--space-4);
-  height: var(--space-4);
-  box-sizing: border-box;
-  border: var(--space-half) solid var(--console-bar-off);
-  border-right-color: currentColor;
-  border-radius: var(--radius-full);
-  animation: check-spin 1s linear infinite;
 }
 .finding-workflow-label:focus-visible {
   outline: 2px solid var(--console-focus);
@@ -11829,11 +11772,6 @@ input[type="search"]::-webkit-search-cancel-button {
     font-size: var(--text-xs);
     line-height: 1.333;
     overflow-wrap: anywhere;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .finding-workflow-checking {
-    animation: none;
   }
 }
 
