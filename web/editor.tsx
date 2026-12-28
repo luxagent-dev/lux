@@ -364,9 +364,12 @@ export function EditorDialog({
       Object.fromEntries(
         state.projects.map((project) => [
           project.id,
-          project.name && project.name !== project.origin
-            ? `${project.name} · ${project.origin}`
-            : project.origin,
+          // A repository's name already says where it is.
+          project.name === projectRepository(project)
+            ? project.name
+            : project.name && project.name !== project.origin
+              ? `${project.name} · ${project.origin}`
+              : project.origin,
         ]),
       ),
     [state.projects],
