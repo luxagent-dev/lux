@@ -733,7 +733,7 @@ export function ConsoleDemo() {
         <div
           className={`flex min-h-0 min-w-0 flex-col border-line lg:border-r ${id ? "max-lg:hidden" : ""}`}
         >
-          <div className={`${bar} justify-between lg:pr-2`}>
+          <div className={`${bar} justify-between pl-6! lg:pr-2`}>
             <h3
               data-title={id ? undefined : true}
               tabIndex={-1}
