@@ -5,6 +5,12 @@ import { bugAlertEvents } from "./bug-alerts.ts";
 import type { AdmissionReason } from "./admission-view.ts";
 import { httpUrl } from "./http-url.ts";
 import { githubIssueRepositorySchema } from "./github-issue-inputs.ts";
+import {
+  projectRepository,
+  repositoryAt,
+  repositoryUrl,
+  sameProjectOrigin,
+} from "./repository-address.ts";
 export { httpUrl } from "./http-url.ts";
 import type { VerificationSettings } from "./verification-settings.ts";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "./agent-brief.ts";
@@ -28,7 +34,7 @@ import * as z from "zod";
 import { createHash } from "node:crypto";
 import { softwarePlanSchema } from "./software-plan.ts";
 import { validateSchedule } from "./schedule.ts";
-import { DEFAULT_TEST } from "./test-defaults.ts";
+import { DEFAULT_AGENT_NAME, DEFAULT_TEST } from "./test-defaults.ts";
 
 import { EXECUTION_IDS } from "./execution.ts";
 import { UserError } from "./user-error.ts";
@@ -93,6 +99,14 @@ export const loginUpdateSchema = loginCredentialsSchema
 // provider's placeholder as value; the provider substitutes the secret.
 export type RunApiToken = { name: string; hosts: string[]; value: string };
 const originUrl = httpUrl.transform((u) => new URL(u).origin);
+const projectOriginUrl = httpUrl
+  .transform((u) => {
+    const repository = repositoryAt(u);
+    return repository ? repositoryUrl(repository) : new URL(u).origin;
+  })
+  .describe(
+    "What the project's agents work on: the address of a running app, or a public GitHub repository such as https://github.com/owner/repository. For a repository, agents read its code and need no running app.",
+  );
 // Whether agents may keep what they create. shared (the default): clean up.
 // dedicated: the account exists for testing, so keep and reuse test data.
 export const testAccountSchema = z
@@ -141,7 +155,7 @@ const mcpConnectionsSchema = z
   .max(10);
 export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),
-  origin: originUrl,
+  origin: projectOriginUrl,
   notes: z.string().max(20000).default(""),
   references: z.array(httpUrl).max(5).default([]),
   allowLocal: z.boolean().default(false),
@@ -163,7 +177,7 @@ export const savedProjectSchema = projectSchema.extend({
 export const projectPatchSchema = z
   .object({
     name: z.string().trim().max(200),
-    origin: originUrl,
+    origin: projectOriginUrl,
     notes: z.string().max(20000),
     references: z.array(httpUrl).max(5),
     allowLocal: z.boolean(),
@@ -179,17 +193,36 @@ export const projectPatchSchema = z
   );
 export { projectRevision } from "./project-revision.ts";
 export const projectAccessFields = ["origin", "allowLocal", "mcps"] as const;
+// Anyone can write in a public repository, so nothing it could misuse may be
+// connected to a project that reads one.
+export function requireRepositoryProject(
+  project: Pick<
+    z.infer<typeof projectSchema>,
+    "origin" | "allowLocal" | "mcps"
+  >,
+) {
+  ensure(
+    !projectRepository(project) ||
+      (!project.allowLocal && !project.mcps.length),
+    "A repository project can't use private network access or MCP connections.",
+  );
+}
 export function prepareProject(
   project: z.infer<typeof projectSchema>,
   existing: readonly { name: string; origin: string }[],
 ) {
+  requireRepositoryProject(project);
   ensure(
-    !existing.some(({ origin }) => origin === project.origin),
-    "A project already exists for this application URL.",
+    !existing.some(({ origin }) => sameProjectOrigin(origin, project.origin)),
+    `A project already exists for this ${projectRepository(project) ? "repository" : "application URL"}.`,
     409,
   );
   const used = new Set(existing.map(({ name }) => name.toLowerCase()));
-  const base = (project.name || project.origin).slice(0, 200);
+  const base = (
+    project.name ||
+    projectRepository(project) ||
+    project.origin
+  ).slice(0, 200);
   if (!used.has(base.toLowerCase())) return { ...project, name: base };
   for (let number = 2; number <= used.size + 2; number++) {
     const suffix = ` (${number})`;
@@ -278,6 +311,16 @@ export const runStartSchema = z
     "A key revision requires its key alias.",
   );
 
+// Git's own rules for a branch name (git check-ref-format). GitHub allows 255
+// characters. A name may hold quotes, $ and line separators, so never put one
+// in a command, and encode it in an address.
+export const branchName = z
+  .string()
+  .max(255)
+  .regex(
+    /^(?![/.-]|@$)(?![^]*(?:\.\.|\/[/.]|@\{|\.lock(?:\/|$)))[^\0-\x20\x7f~^:?*[\\]+(?<![/.])$/,
+    "Use a branch name, such as main.",
+  );
 const agentFields = {
   automationId: z
     .uuid()
@@ -328,7 +371,7 @@ const agentFields = {
     .describe(
       "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or gpt-6.2-sol. Existing runs keep their saved model and prices.",
     ),
-  name: short.default("Find any bug"),
+  name: short.default(DEFAULT_AGENT_NAME),
   task: z
     .string()
     .trim()
@@ -337,6 +380,12 @@ const agentFields = {
     .default(DEFAULT_TEST.task),
   systemPrompt: z.string().trim().max(12000).optional(),
   role: short.default("Customer"),
+  branch: branchName
+    .nullable()
+    .optional()
+    .describe(
+      "For a repository project: the branch to read. Omit or use null for the repository's default branch. Each run reads the newest commit when it starts.",
+    ),
   expectations: z.array(contractExpectationSchema).max(100).default([]),
   additionalOrigins: z
     .array(originUrl)
@@ -535,9 +584,40 @@ export const setupSchema = z
   })
   .strict();
 export function validateAgentProject(
-  agent: Pick<AgentInput, "mcpTools">,
-  project: Pick<ProjectInput, "mcps">,
+  agent: Pick<AgentInput, "mcpTools"> &
+    Partial<
+      Pick<
+        AgentInput,
+        | "branch"
+        | "execution"
+        | "additionalOrigins"
+        | "apiCredentials"
+        | "inputFiles"
+        | "software"
+        | "expectations"
+      >
+    >,
+  project: Pick<ProjectInput, "mcps" | "origin">,
 ) {
+  if (projectRepository(project)) {
+    ensure(
+      agent.execution !== "local_worker",
+      "Agents read a repository in the hosted sandbox. Choose hosted execution.",
+    );
+    ensure(
+      !agent.mcpTools.length &&
+        !agent.additionalOrigins?.length &&
+        !agent.apiCredentials?.length &&
+        !agent.inputFiles?.length &&
+        !agent.software &&
+        !agent.expectations?.length,
+      "An agent that reads a repository can't use MCP tools, API tokens, input files, software, contract goals or additional origins.",
+    );
+  } else
+    ensure(
+      !agent.branch,
+      "Only an agent that reads a repository has a branch.",
+    );
   ensure(
     agent.mcpTools.every((selected) =>
       project.mcps.some((connection) =>
@@ -684,9 +764,13 @@ export interface PreviewReport {
     evidenceId: string | null;
   }[];
 }
-// A repair and a preview run both execute code nobody has merged or reviewed.
-export const runsUntrustedCode = (run: Pick<Run, "repair" | "pullRequest">) =>
-  !!(run.repair || run.pullRequest);
+// A repair and a preview run both execute code nobody has merged or reviewed. A
+// repository run reads text that anyone may have written, which can try to
+// steer the agent. None of them receives a secret.
+export const runsUntrustedCode = (
+  run: Pick<Run, "repair" | "pullRequest" | "snapshot">,
+) =>
+  !!(run.repair || run.pullRequest || projectRepository(run.snapshot.project));
 export interface Run extends RecordBase {
   budgetCents?: number;
   budgetPause?: { at: string; maxCostCents: number; expiresAt: string };
@@ -742,6 +826,9 @@ export interface Run extends RecordBase {
   // saved logins, tokens, files, or connections.
   pullRequest?: PullRequestCheck;
   previewReport?: PreviewReport;
+  // The code a repository run reads. Fixed when the run starts, so its report
+  // can be checked against the same commit.
+  investigation?: { repository: string; branch: string; commit: string };
   fixCheck?: {
     findingId: string;
     sourceRunId: string;
@@ -1071,6 +1158,15 @@ export const assertionComparisonSchema = z
   })
   .strict();
 export type AssertionComparison = z.infer<typeof assertionComparisonSchema>;
+// Lines Lux read from the repository at the investigated commit.
+export interface CodeExcerpt {
+  path: string;
+  startLine: number;
+  endLine: number;
+  text: string;
+  // The same lines on GitHub, at that commit.
+  url: string;
+}
 export interface Finding extends RecordBase {
   // The short code people see, such as NOR-12. The hosted database assigns it
   // and it never changes; a finding saved on this computer has none.
@@ -1098,6 +1194,9 @@ export interface Finding extends RecordBase {
   steps: string;
   impact?: string;
   suggestedFix?: string;
+  // Set on a bug found by reading a repository.
+  rootCause?: string;
+  sourceCode?: CodeExcerpt[];
   evidenceIds: string[];
   assertion?: Assertion;
   status:
@@ -1260,6 +1359,9 @@ export function sameEndpoint(
   return a.origin === b.origin && a.pathname === b.pathname;
 }
 export function scopeOverlap(a: Snapshot, b: Snapshot): boolean {
+  // Runs that only read a repository can't disturb each other.
+  if (projectRepository(a.project) && projectRepository(b.project))
+    return false;
   return (
     targetOrigins(a).some((origin) => targetOrigins(b).includes(origin)) &&
     overlap(a.agent, { ...b.agent, projectId: a.agent.projectId })

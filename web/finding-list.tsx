@@ -1,3 +1,4 @@
+import type { Finding } from "../src/domain.ts";
 import type { MouseEvent, ReactNode } from "react";
 import { Button } from "./arc/button.tsx";
 import { Menu } from "./arc/menu.tsx";
@@ -26,8 +27,12 @@ export function findingAge(value: string, now = Date.now()) {
   return `${Math.floor(days / 30)}mo`;
 }
 
-/** Where a finding is: the page's path, or its site when it is the front page. */
-export function findingArea(surface: string) {
+/** Where a finding is: its file, or the page's path, or its site when that is the front page. */
+export function findingArea({
+  surface,
+  sourceCode,
+}: Pick<Finding, "surface" | "sourceCode">) {
+  if (sourceCode?.[0]) return sourceCode[0].path;
   try {
     const url = new URL(surface);
     return url.pathname === "/" ? url.host : url.pathname;
@@ -94,7 +99,7 @@ export function FindingList({
         const state = findingState(item, workflow);
         const area = isFindingSnoozed(item)
           ? `Until ${date(item.snoozedUntil!)}`
-          : findingArea(item.surface);
+          : findingArea(item);
         const closed = !!state && state.category !== "open";
         const unread = unreadMarks && !item.readAt;
         return (

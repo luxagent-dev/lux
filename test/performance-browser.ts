@@ -41,19 +41,16 @@ try {
       "Capture the baseline with the same browser version.",
     );
   }
+  const store = new PostgresStore("clerk:user_performance", production.pool);
+  const project = await store.insert(
+    "project",
+    projectSchema.parse({
+      name: "Performance project",
+      origin: "https://example.test",
+    }),
+  );
   for (const agents of [0, 20]) {
     if (agents) {
-      const store = new PostgresStore(
-        "clerk:user_performance",
-        production.pool,
-      );
-      const project = await store.insert(
-        "project",
-        projectSchema.parse({
-          name: "Performance project",
-          origin: "https://example.test",
-        }),
-      );
       for (let index = 0; index < agents; index++)
         await store.insert(
           "agent",
@@ -124,11 +121,11 @@ try {
             surface === "dashboard"
               ? agents
                 ? page.getByRole("heading", {
-                    name: "Ready to test your app.",
+                    name: "Ready to investigate example.test.",
                     exact: true,
                   })
                 : page.getByRole("heading", {
-                    name: "Lux finds bugs on your app while you sleep",
+                    name: "Lux finds bugs in your code while you sleep",
                     exact: true,
                   })
               : page.getByRole("button", { name: "Run example", exact: true })
@@ -188,10 +185,6 @@ try {
               );
             await page.goto(`${production.origin}/#agents`);
             await openManualAgentEditor(page, width < 760);
-            if (!agents)
-              await page
-                .getByLabel("Application URL")
-                .fill("https://example.test");
             await page
               .getByRole("button", { name: "More options", exact: true })
               .click();
