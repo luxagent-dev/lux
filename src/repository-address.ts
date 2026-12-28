@@ -68,6 +68,19 @@ export function sameProjectOrigin(a: string, b: string) {
   );
 }
 
+/** The running apps where Lux may check bugs found in a repository's code. */
+export const runningApps = <
+  T extends { origin: string; sourceRepository?: string | null },
+>(
+  projects: readonly T[],
+  repository: string,
+) =>
+  projects.filter(
+    (project) =>
+      !projectRepository(project) &&
+      project.sourceRepository?.toLowerCase() === repository.toLowerCase(),
+  );
+
 export const codeUrl = (
   repository: string,
   revision: string,
