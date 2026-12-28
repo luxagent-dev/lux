@@ -148,8 +148,13 @@ try {
       );
       const step = (n: number) => part.locator("li button").nth(n);
       const current = part.locator('[aria-current="step"]');
-      await page.clock.runFor(100);
-      await part.getByRole("button", { name: "Pause walkthrough" }).waitFor();
+      // Its code arrives in real time, but its frames run on the test's clock.
+      const pause = part.getByRole("button", { name: "Pause walkthrough" });
+      for (let tries = 0; tries < 100 && !(await pause.count()); tries++) {
+        await page.clock.runFor(32);
+        await page.waitForTimeout(50);
+      }
+      await pause.waitFor();
       await step(0).and(current).waitFor();
       const height = (await part.boundingBox())!.height;
       await page.clock.runFor(3400);
@@ -158,10 +163,7 @@ try {
       await step(4).and(current).waitFor();
       await page.clock.runFor(8000);
       assert.equal(await step(4).getAttribute("aria-current"), "step");
-      assert.equal(
-        await part.getByRole("button", { name: "Pause walkthrough" }).count(),
-        0,
-      );
+      assert.equal(await pause.count(), 0);
       assert.equal((await part.boundingBox())!.height, height);
     } finally {
       await page.close();
