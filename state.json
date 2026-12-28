@@ -37343,13 +37343,11 @@
       "number": 1721,
       "head": "fc9f971345a4f5b059036d2586691ef3a93a4547",
       "devSha": "fc9f971345a4f5b059036d2586691ef3a93a4547",
-      "phase": "failed",
+      "phase": "queued",
       "queuedAt": "2026-12-28T19:20:35.558Z",
       "requestedAt": "2026-12-28T19:20:21.000Z",
       "separateRelease": false,
-      "checkId": 161974593336,
-      "base": "1e4cb8c8c0959454d3bef37479a1d5463cd56824",
-      "error": "GitHub POST /merges failed (404)."
+      "attempts": 2
     }
   ],
   "release": null,
