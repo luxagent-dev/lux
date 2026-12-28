@@ -761,6 +761,10 @@ export class PostgresStore implements Storage {
     );
     ensure(result.rows[0], `${kind} not found.`, 404);
     const updated = result.rows[0].data as Records[K];
+    if (kind === "agent") {
+      const agent = updated as Records["agent"];
+      if (agent.model) agent.model = currentModel(agent.model);
+    }
     if (kind === "run" && keys.some((key) => financialRunFields.has(key)))
       await recordRunAttribution(this, updated as Records["run"]);
     this.noteAuditResource(kind, id, "update");
