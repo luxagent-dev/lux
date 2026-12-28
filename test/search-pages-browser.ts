@@ -1822,6 +1822,63 @@ async function oneAddress() {
   checks.push("Both addresses serve the homepage and only / is advertised");
 }
 
+// Someone who enlarges the text of their browser still reaches the menu, which has "Sign in".
+async function largeText() {
+  const { context, page, errors } = await open("", phone);
+  const session = await context.newCDPSession(page);
+  const bar = page.getByRole("banner");
+  const menu = bar.getByRole("button", { name: "Menu", exact: true });
+  for (const [width, standard] of [
+    [320, 16],
+    [320, 20],
+    [390, 24],
+    [390, 32],
+    [320, 32],
+  ] as const) {
+    await session.send("Page.setFontSizes", { fontSizes: { standard } });
+    await page.setViewportSize({ width, height: 640 });
+    for (const path of ["", "blog", "support", "sign-in"]) {
+      const what = `/${path} at ${width}px with ${standard}px text`;
+      await page.goto(`${app.origin}/${path}`);
+      await page.waitForFunction(() => "next" in window);
+      const shown = await bar.locator("nav a, nav button").evaluateAll((all) =>
+        all.flatMap((part) => {
+          const { left, right, width } = part.getBoundingClientRect();
+          const name = part.getAttribute("aria-label") ?? part.textContent;
+          return width
+            ? [{ name, inside: left >= 0 && right <= innerWidth }]
+            : [];
+        }),
+      );
+      assert.equal(shown.length, 3, what);
+      for (const { name, inside } of shown)
+        assert.ok(inside, `${name} runs off ${what}.`);
+      assert.equal(
+        await bar.locator(".wordmark").isVisible(),
+        standard === 16,
+        what,
+      );
+      if (path && path !== "sign-in")
+        assert.equal(await sideways(page), 0, what);
+      await menu.click();
+      const signIn = bar
+        .locator(".bar-list")
+        .getByRole("link", { name: "Sign in", exact: true });
+      await signIn.scrollIntoViewIfNeeded();
+      const box = (await signIn.boundingBox())!;
+      assert.ok(box.y >= 0 && box.y + box.height <= 640, `The menu of ${what}`);
+      assert.ok(
+        box.x >= 0 && box.x + box.width <= width,
+        `The menu of ${what}`,
+      );
+      await menu.click();
+    }
+  }
+  assert.deepEqual(errors, []);
+  await context.close();
+  checks.push("With large text the bar and its menu stay on the screen");
+}
+
 const phone =
   engine === "chrome" ? { ...phoneMode, isMobile: false } : phoneMode;
 try {
@@ -1837,6 +1894,7 @@ try {
     playing("desktop", desktop),
     postPage("phone", phone),
     postPage("desktop", desktop),
+    ...(engine === "chrome" ? [largeText()] : []),
     logLine(),
     pushes(),
     copying(),

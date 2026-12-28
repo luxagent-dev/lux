@@ -88,27 +88,27 @@ Monospace is only for code and commands. Each family has a stand-in of the same 
 
 **T2.** Text must use one of these sizes. "Then" marks a step up on a wider screen. A `rem` shrinks on small laptops, so anything under `0.9375rem` must have a floor, as in `text-[max(0.875rem,12px)]`.
 
-| Use                          | Size / line height                                                                                       | Copy from                        |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| Hero                         | 2.25, then 3.75rem / 1.02. From 1024px, 62.6px in a 1440 x 900 window, and in proportion                 | `hero.tsx`, `landing.css`        |
-| Section heading              | 2.375, 3, then 3.5rem / 1.06                                                                             | `SectionHeading` in `ui.tsx`     |
-| Large card heading           | 2, then 2.25 or 2.5rem / 1.1                                                                             | `pricing.tsx`                    |
-| Small card heading           | 1.875rem / 1.12                                                                                          | `HEADING` in `reading/prose.tsx` |
-| One big value                | 2.25, then 3rem / 1.1                                                                                    | `FindingPane`                    |
-| Text under a section heading | 1.125rem / 1.75rem, then 1.25rem / 1.875rem, medium                                                      | `SectionHeading`                 |
-| Text in a card, links        | 1.125rem / 1.75rem, medium                                                                               | `pricing.tsx`                    |
-| Rows on a page               | 1.0625rem / 1.5rem                                                                                       | `features.css`                   |
-| Top bar                      | Name 1.375rem / 1.5. Links and button `max(1rem,16px)` / 1, medium. List on a phone 1.25rem              | `nav.css`                        |
-| Code beside a bug's fix      | `max(0.9375rem,13px)`, 12px from 1024px, 1rem from 1400px                                                | `features.css`                   |
-| Footer                       | The values at the top of `footer.css`: name, title, link and note. 1rem under an account form            | `footer.css`                     |
-| End of the homepage          | Two lines, 60px / 70px in a window 1512px wide. On a phone, the size that fits the second line           | `footer.css`                     |
-| Blog                         | Title 32, then 40px / 1.1. On a card: title 24px / 1.2, everything else 16px / 24px                      | `blog/post-list.tsx`             |
-| Post                         | Title 32, then 40px / 1.1. `h2` 26px / 1.2. Text 16px / 24px. Contents, replay and end 14px. Corners 4px | `blog/post-page.tsx`             |
-| Title of an open item        | 1.625rem / 2rem, weight 650                                                                              | `title` in `console-finding.tsx` |
-| Console and control text     | `max(0.9375rem,13px)` / 1.45                                                                             | `console-demo.tsx`               |
-| Menus                        | `max(0.8125rem,13px)`                                                                                    | `console-menu.tsx`               |
-| Labels and times             | 0.875, 0.8125 or 0.75rem, each `max(…,12px)`                                                             | `pricing.tsx`                    |
-| Fields on a phone            | 16px, so iPhones don't zoom in                                                                           | `console-details.tsx`            |
+| Use                          | Size / line height                                                                                                                                             | Copy from                        |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| Hero                         | 2.25, then 3.75rem / 1.02. From 1024px, 62.6px in a 1440 x 900 window, and in proportion                                                                       | `hero.tsx`, `landing.css`        |
+| Section heading              | 2.375, 3, then 3.5rem / 1.06                                                                                                                                   | `SectionHeading` in `ui.tsx`     |
+| Large card heading           | 2, then 2.25 or 2.5rem / 1.1                                                                                                                                   | `pricing.tsx`                    |
+| Small card heading           | 1.875rem / 1.12                                                                                                                                                | `HEADING` in `reading/prose.tsx` |
+| One big value                | 2.25, then 3rem / 1.1                                                                                                                                          | `FindingPane`                    |
+| Text under a section heading | 1.125rem / 1.75rem, then 1.25rem / 1.875rem, medium                                                                                                            | `SectionHeading`                 |
+| Text in a card, links        | 1.125rem / 1.75rem, medium                                                                                                                                     | `pricing.tsx`                    |
+| Rows on a page               | 1.0625rem / 1.5rem                                                                                                                                             | `features.css`                   |
+| Top bar                      | Name 1.375rem / 1.5. Links and button `max(1rem,16px)` / 1, medium. Button `min(1rem,5vw)` where enlarged text leaves less than 19rem. List on a phone 1.25rem | `nav.css`                        |
+| Code beside a bug's fix      | `max(0.9375rem,13px)`, 12px from 1024px, 1rem from 1400px                                                                                                      | `features.css`                   |
+| Footer                       | The values at the top of `footer.css`: name, title, link and note. 1rem under an account form                                                                  | `footer.css`                     |
+| End of the homepage          | Two lines, 60px / 70px in a window 1512px wide. On a phone, the size that fits the second line                                                                 | `footer.css`                     |
+| Blog                         | Title 32, then 40px / 1.1. On a card: title 24px / 1.2, everything else 16px / 24px                                                                            | `blog/post-list.tsx`             |
+| Post                         | Title 32, then 40px / 1.1. `h2` 26px / 1.2. Text 16px / 24px. Contents, replay and end 14px. Corners 4px                                                       | `blog/post-page.tsx`             |
+| Title of an open item        | 1.625rem / 2rem, weight 650                                                                                                                                    | `title` in `console-finding.tsx` |
+| Console and control text     | `max(0.9375rem,13px)` / 1.45                                                                                                                                   | `console-demo.tsx`               |
+| Menus                        | `max(0.8125rem,13px)`                                                                                                                                          | `console-menu.tsx`               |
+| Labels and times             | 0.875, 0.8125 or 0.75rem, each `max(…,12px)`                                                                                                                   | `pricing.tsx`                    |
+| Fields on a phone            | 16px, so iPhones don't zoom in                                                                                                                                 | `console-details.tsx`            |
 
 **T3.** Weights must be 400, 500, or 650, and 450 for the links of the footer. Use 400 for the serif, 500 for titles and page text, and 650 for a conclusion or an open item's title.
 

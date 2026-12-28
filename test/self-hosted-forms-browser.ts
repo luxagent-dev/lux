@@ -236,8 +236,7 @@ try {
       const link = document.createElement("a");
       link.href = address;
       link.textContent = "Leave";
-      // The bar of the page covers its top.
-      document.body.append(link);
+      document.querySelector("main form")!.prepend(link);
     }, other);
     await leaving.getByRole("link", { name: "Leave" }).click();
     await leaving.getByRole("heading", { name: "Elsewhere" }).waitFor();

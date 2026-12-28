@@ -196,14 +196,18 @@
     top: 0.5rem;
   }
 
-  /* A rem is the text size chosen in the browser here. At twice the usual size a phone has room
-     for the logo and the menu, and the menu has the button. */
+  /* A rem is the text size chosen in the browser here. When that is large, a phone has no room for
+     the word beside the mark, and the button stops growing. The menu has the button in full size. */
   @media (width < 19rem) {
     .bar-box {
-      gap: 1rem;
+      gap: 0.5rem;
     }
-    .bar .bar-box .bar-start {
+    .bar-logo .wordmark {
       display: none;
+    }
+    .bar-start {
+      padding: 0 3vw;
+      font-size: min(1rem, 5vw);
     }
   }
   @media (width >= 19rem) {

@@ -137,7 +137,7 @@ const ONLY = {
   // the top bar
   "app/homepage/nav.css": {
     color: ["#ececea", "#b4b4b2", "#f2f2f0", "rgb(4 4 4/0.86)"],
-    size: ["1.375rem", "max(1rem,16px)"],
+    size: ["1.375rem", "max(1rem,16px)", "min(1rem,5vw)"],
     radius: ["1px"],
   },
   // the two lines at the end of the homepage, and their arrow

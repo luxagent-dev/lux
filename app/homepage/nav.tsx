@@ -145,7 +145,7 @@ export function Nav({
           <li className="for-visitors">
             <a href={signIn.href}>{signIn.label}</a>
           </li>
-          {/* With very large text the bar has no room for its button. */}
+          {/* With large text the button of the bar is smaller than the rest. */}
           <li className="bar-more for-visitors">
             <a href={start.href}>{start.label}</a>
           </li>
