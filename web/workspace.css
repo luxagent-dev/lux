@@ -12399,6 +12399,72 @@ input[type="search"]::-webkit-search-cancel-button {
   margin: 0;
   color: var(--color-subtle);
 }
+.finding-cause {
+  max-width: calc(var(--u) * 44);
+  margin: calc(var(--u) * 0.25) 0 0;
+  color: var(--console-body);
+  line-height: 1.5;
+}
+.finding-code {
+  margin: calc(var(--u) * 0.5) 0 0;
+  overflow: hidden;
+  border: 1px solid var(--console-frame);
+  border-radius: var(--radius-frame);
+  background: var(--console-raised);
+}
+.finding-code + .finding-code {
+  margin-top: calc(var(--u) * 0.75);
+}
+.finding-code figcaption {
+  padding: calc(var(--u) * 0.4375) calc(var(--u) * 0.75);
+  border-bottom: 1px solid var(--console-active);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.finding-code figcaption a {
+  color: var(--color-subtle);
+  text-decoration: none;
+}
+.finding-code figcaption a:hover {
+  color: var(--color-strong);
+}
+.finding-code pre {
+  margin: 0;
+  padding: calc(var(--u) * 0.625) 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--console-body);
+  white-space: pre;
+  word-break: normal;
+}
+.finding-code code {
+  display: grid;
+  width: max-content;
+  min-width: 100%;
+}
+/* The numbers sit outside the text, so copying the code leaves them out. */
+.finding-code code > span {
+  display: grid;
+  grid-template-columns: 3.5em minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-right: calc(var(--u) * 0.75);
+}
+.finding-code code > span::before {
+  content: attr(data-line);
+  color: var(--color-subtle);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .finding-code pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .finding-code code {
+    width: 100%;
+  }
+}
 .finding-retry {
   display: flex;
   flex-wrap: wrap;

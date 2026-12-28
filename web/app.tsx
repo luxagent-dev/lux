@@ -74,6 +74,7 @@ import {
 import { FindingFixStatus } from "./finding-fix-status.tsx";
 import { FindingTagList, FindingTagsField } from "./finding-tags.tsx";
 import { copyFindingReport, webUrl } from "./finding-links.tsx";
+import { FindingSource } from "./finding-code.tsx";
 import {
   FindingEvidence,
   FindingLog,
@@ -3457,7 +3458,10 @@ function WorkspaceView(props: {
     return props.queueFinding?.finding.id === props.route.id ? (
       <DetailPage
         placeholder={
-          <FindingPlaceholder title={props.queueFinding.finding.title} />
+          <FindingPlaceholder
+            title={props.queueFinding.finding.title}
+            code={!!props.queueFinding.finding.sourceCode}
+          />
         }
       >
         <FindingView
@@ -5964,30 +5968,34 @@ function FindingView({
         {finding.closeReason ? (
           <p className="queue-close-reason">{finding.closeReason}</p>
         ) : null}
-        <section className="finding-screenshot" aria-label="Screenshot">
-          <h3>Screenshot</h3>
-          {evidenceState.state === "loading" ? (
-            <Pending label="Loading screenshot">
-              <ScreenshotPlaceholder />
-            </Pending>
-          ) : evidenceState.state === "failed" ? (
-            <div className="finding-retry" role="alert">
-              <p>{evidenceState.message}</p>
-              <ArcButton
-                size="sm"
-                onClick={() => setEvidenceAttempt((value) => value + 1)}
-              >
-                Retry evidence
-              </ArcButton>
-            </div>
-          ) : runDetail?.evidenceExpired ? (
-            <p className="hint">Evidence expired.</p>
-          ) : hasScreenshot ? (
-            <FindingEvidence finding={finding} evidence={saved} />
-          ) : (
-            <p className="hint">No screenshot was saved.</p>
-          )}
-        </section>
+        {finding.sourceCode ? (
+          <FindingSource finding={finding} />
+        ) : (
+          <section className="finding-screenshot" aria-label="Screenshot">
+            <h3>Screenshot</h3>
+            {evidenceState.state === "loading" ? (
+              <Pending label="Loading screenshot">
+                <ScreenshotPlaceholder />
+              </Pending>
+            ) : evidenceState.state === "failed" ? (
+              <div className="finding-retry" role="alert">
+                <p>{evidenceState.message}</p>
+                <ArcButton
+                  size="sm"
+                  onClick={() => setEvidenceAttempt((value) => value + 1)}
+                >
+                  Retry evidence
+                </ArcButton>
+              </div>
+            ) : runDetail?.evidenceExpired ? (
+              <p className="hint">Evidence expired.</p>
+            ) : hasScreenshot ? (
+              <FindingEvidence finding={finding} evidence={saved} />
+            ) : (
+              <p className="hint">No screenshot was saved.</p>
+            )}
+          </section>
+        )}
         <section className="finding-evidence-section" aria-label="Evidence">
           <h3>Evidence</h3>
           {runDetail?.evidenceExpired ? (
