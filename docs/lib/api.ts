@@ -2,7 +2,9 @@ import api from "../api.json" with { type: "json" };
 
 // api.json comes from the code of the API. scripts/docs-api.ts writes it.
 type Schema = {
-  type?: string;
+  type?: string | string[];
+  anyOf?: Schema[];
+  items?: Schema;
   format?: string;
   enum?: string[];
   minimum?: number;
@@ -28,12 +30,19 @@ export type Field = {
 
 function typeOf({
   type,
+  anyOf,
+  items,
   format,
   enum: values,
   minimum,
   maximum,
   maxLength,
-}: Schema) {
+}: Schema): string {
+  if (anyOf) return anyOf.map(typeOf).join(" or ");
+  if (Array.isArray(type)) return type.join(" or ");
+  if (type === "array" && items) return `list of ${typeOf(items)}`;
+  // A long list of names, such as the models, has an operation of its own.
+  if (values && values.length > 10) return "string";
   if (values) return values.join(" | ");
   if (format === "uuid") return "UUID";
   if (format === "date-time") return "ISO time";

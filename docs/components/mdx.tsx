@@ -13,7 +13,10 @@ import { Operation } from "./operation.tsx";
 
 const LIST = "mt-4 flex flex-col gap-2 pl-6 marker:text-sub [&_p]:mt-0";
 
-/** A command has a copy button. An answer or an example is there to read. */
+/**
+ * A command and a message for an agent have a copy button. An answer or an
+ * example is there to read.
+ */
 function Code({ children }: ComponentProps<"pre">) {
   if (!isValidElement(children)) return null;
   const { className = "", children: text } = (
@@ -21,18 +24,19 @@ function Code({ children }: ComponentProps<"pre">) {
   ).props;
   const code = String(text).trimEnd();
   const command = /language-(ba|z)?sh/.test(className);
+  const message = className.includes("language-text");
   return (
     <div className="mt-4 flex items-start overflow-hidden rounded-[0.625rem] border border-edge bg-card">
       <pre
         tabIndex={0}
-        className="min-w-0 flex-1 overflow-x-auto px-4 py-3 font-mono text-[max(0.875rem,12px)] leading-6 text-ink focus-visible:-outline-offset-2 max-sm:whitespace-pre-wrap max-sm:[overflow-wrap:anywhere]"
+        className={`min-w-0 flex-1 overflow-x-auto px-4 py-3 font-mono text-[max(0.875rem,12px)] leading-6 text-ink focus-visible:-outline-offset-2 max-sm:whitespace-pre-wrap max-sm:[overflow-wrap:anywhere] ${message ? "whitespace-pre-wrap" : ""}`}
       >
         <code>{code}</code>
       </pre>
-      {command && (
+      {(command || message) && (
         <CopyButton
           text={code}
-          label="Copy command"
+          label={message ? "Copy message" : "Copy command"}
           className="no-print m-1.5 flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-[0.4375rem] px-2 font-ui text-[max(0.875rem,12px)] font-medium text-nav transition-colors hover:bg-active hover:text-ink max-lg:h-10"
         >
           Copy
