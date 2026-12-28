@@ -11559,8 +11559,7 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-queue .finding-list-row > .control-tooltip {
   bottom: calc(var(--space-3) + var(--space-2) - var(--space-px));
 }
-.finding-queue .inbox-feedback,
-.finding-queue .locked-feature.finding-locked {
+.finding-queue .inbox-feedback {
   padding-inline-start: var(--space-6);
 }
 @media (hover: none) {
