@@ -43,4 +43,4 @@ Connect Lux to [Claude Code or Codex](/guides/claude-code-and-codex), then send 
 Save the last bug Lux found as a regression check, and run it now.
 ```
 
-You can run the check again after any change. Each run uses an AI model, which costs money.
+You can run the check again after any change. Each run uses an AI model, which costs money. Lux can't save a bug it found on a pull request's preview this way.
