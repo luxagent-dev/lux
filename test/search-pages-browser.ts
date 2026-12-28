@@ -793,10 +793,10 @@ async function oneSite(name: string, options: BrowserContextOptions) {
     assert.equal(await row.locator("p").innerText(), summary ?? description);
   }
   await watchGuides(1);
-  await page.getByRole("link", { name: "How to test an MCP server" }).click();
-  await page
-    .getByRole("heading", { level: 1, name: "How to test an MCP server" })
-    .waitFor();
+  // The first guide is on screen, so the click doesn't scroll the list.
+  const { title: firstGuide } = facts(await file(guides[0]!));
+  await page.getByRole("link", { name: firstGuide, exact: true }).click();
+  await page.getByRole("heading", { level: 1, name: firstGuide }).waitFor();
   await page.waitForTimeout(800);
   assert.equal(await page.evaluate(() => scrollY), 0);
   await page.getByRole("link", { name: "All guides" }).click();
