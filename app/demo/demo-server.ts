@@ -62,9 +62,14 @@ import {
 import { screenshotSvg, type DemoPage } from "./demo-pages.ts";
 import { ACTIVE, demoUsage } from "./demo-usage.ts";
 import type { RepairSettings } from "../../src/repair-plan.ts";
-import { DEFAULT_TEST, INVESTIGATION_TASK } from "../../src/test-defaults.ts";
+import {
+  DEFAULT_AGENT_NAME,
+  DEFAULT_TEST,
+  INVESTIGATION_TASK,
+} from "../../src/test-defaults.ts";
 import {
   projectRepository,
+  repositoryAgent,
   repositoryAt,
   repositoryUrl,
   sameProjectOrigin,
@@ -1274,13 +1279,21 @@ export function createServer(db: Db, onChange: () => void) {
       updatedAt: _updated,
       ...fields
     } = input;
+    const named = {
+      name: String(input.name || current?.name || DEFAULT_AGENT_NAME),
+      task: String(input.task || current?.task || DEFAULT_TEST.task),
+      branch: input.branch as Agent["branch"],
+    };
+    const { name, task } = current
+      ? named
+      : repositoryAgent(named, project(projectId), db.agents);
     const next = agentRecord(
       {
         ...current,
         ...(fields as Partial<Agent>),
         projectId,
-        name: String(input.name || current?.name || "Find any bug"),
-        task: String(input.task || current?.task || DEFAULT_TEST.task),
+        name,
+        task,
         model:
           (input.model as Agent["model"]) ||
           current?.model ||

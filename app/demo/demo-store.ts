@@ -1,3 +1,4 @@
+import { INVESTIGATION_TASK } from "../../src/test-defaults.ts";
 import type {
   Activity,
   Agent,
@@ -287,8 +288,8 @@ export function createDb(): Db {
   const storefront = agentRecord(
     {
       projectId: code.id,
-      name: "Storefront code",
-      task: "Look for wrong amounts in the cart, discounts and refunds.",
+      name: "acme/storefront",
+      task: INVESTIGATION_TASK,
       maxFindings: 10,
       maxMinutes: 120,
       maxCostCents: 250,

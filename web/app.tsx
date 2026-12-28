@@ -190,6 +190,7 @@ import {
   projectRepository,
   runningApps,
   targetName,
+  writtenTask,
 } from "../src/repository-address.ts";
 import type { Confirmation } from "./dialogs.tsx";
 import type { EditorState } from "./editor.tsx";
@@ -4676,10 +4677,11 @@ function AgentView({
       <div className="agent-detail-top">
         <div>
           {/* The name above can already be the repository or the task. */}
-          {target && target !== agent.name ? (
+          {target && !agent.name.startsWith(target) ? (
             <p className="agent-target">{target}</p>
           ) : null}
-          {agent.task.trim() !== agent.name ? (
+          {agent.task.trim() !== agent.name &&
+          writtenTask(agent.task, project) ? (
             <p className="agent-assignment">{agent.task}</p>
           ) : null}
           <div className="agent-run-limits">
@@ -7538,8 +7540,12 @@ function RunDetails({ detail }: { detail: Detail }) {
             ["Started", date(run.createdAt)],
           ]}
         />
-        <h3>Task</h3>
-        <p>{run.snapshot.agent.task}</p>
+        {writtenTask(run.snapshot.agent.task, run.snapshot.project) ? (
+          <>
+            <h3>Task</h3>
+            <p>{run.snapshot.agent.task}</p>
+          </>
+        ) : null}
         {run.snapshot.project.notes ? (
           <>
             <h3>Expected behavior</h3>

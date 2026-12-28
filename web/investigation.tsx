@@ -8,10 +8,11 @@ import {
 import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { Input, InputArea } from "@cloudflare/kumo/components/input";
+import { Input } from "@cloudflare/kumo/components/input";
 import type { Agent } from "../src/domain.ts";
 import { DEFAULT_MODEL, type ModelId } from "../src/models.ts";
 import {
+  freeName,
   projectRepository,
   repositoryUrl,
   runningApps,
@@ -23,9 +24,8 @@ import {
   TIME_LIMIT_FIELD,
 } from "../src/run-cost-copy.ts";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
-import { DEFAULT_TEST, INVESTIGATION_TASK } from "../src/test-defaults.ts";
-import { MAX_AGENT_BRIEF_LENGTH } from "../src/agent-brief.ts";
-import { suggestedAgentName, type RequestFn, type State } from "./model.ts";
+import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import type { RequestFn, State } from "./model.ts";
 import {
   RepositoryPicker,
   type RepositoryChoice,
@@ -60,7 +60,7 @@ const linkedBranch = (branches: string[], link?: string) =>
         .toSorted((a, b) => b.length - a.length)[0]
     : undefined;
 
-/** The one form for a new investigation: what to read, for how long, and when. */
+/** The one form for a new investigation: which code to read, for how long, and when. */
 export function InvestigationDialog({
   initial,
   state,
@@ -89,7 +89,6 @@ export function InvestigationDialog({
   const [chosen, setChosen] = useState<Branches>();
   const [checking, setChecking] = useState(Boolean(initial));
   const [branch, setBranch] = useState("");
-  const [task, setTask] = useState("");
   const [cost, setCost] = useState(
     (DEFAULT_TEST.maxCostCents / 100).toFixed(2),
   );
@@ -153,10 +152,15 @@ export function InvestigationDialog({
         project: { origin: app || repositoryUrl(chosen.repository) },
         reuseProject: true,
         agent: {
-          name: task.trim()
-            ? suggestedAgentName(task)
-            : (known ?? chosen.repository),
-          task: task.trim() || INVESTIGATION_TASK,
+          // Lux names the agent of a repository after it, and decides where to look.
+          ...(app
+            ? {
+                name: freeName(
+                  `${known ?? chosen.repository} (${targetName(app)})`,
+                  state.agents.map((agent) => agent.name),
+                ),
+              }
+            : {}),
           ...(branch.trim() && !app ? { branch: branch.trim() } : {}),
           maxFindings: DEFAULT_TEST.maxFindings,
           maxMinutes: Number(minutes),
@@ -313,15 +317,6 @@ export function InvestigationDialog({
                 </NativeSelect>
               </label>
             )}
-            <InputArea
-              id="investigation-task"
-              label="What to look for (optional)"
-              rows={3}
-              maxLength={MAX_AGENT_BRIEF_LENGTH}
-              placeholder={INVESTIGATION_TASK}
-              value={task}
-              onValueChange={setTask}
-            />
             {apps.length ? (
               <Checkbox.Group
                 legend="Running app"

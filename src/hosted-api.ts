@@ -288,7 +288,7 @@ import {
   scheduleEnabled,
   validateSchedule,
 } from "./schedule.ts";
-import { sameProjectOrigin } from "./repository-address.ts";
+import { repositoryAgent, sameProjectOrigin } from "./repository-address.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
 import { githubIssueReport } from "./github-issue.ts";
@@ -2256,7 +2256,10 @@ async function handleHostedAPI(
       const project =
         existing ||
         (await createProject(store, hostedProject(input.project), projects));
-      const agentInput = { ...input.agent, projectId: project.id };
+      const agentInput = {
+        ...repositoryAgent(input.agent, project, await store.list("agent")),
+        projectId: project.id,
+      };
       validateAgentProject(agentInput, project);
       requireHostedPolicy(agentInput);
       const agent = await store.insert("agent", {
@@ -2329,15 +2332,20 @@ async function handleHostedAPI(
       validateAgentProject(agentInput, project);
       requireHostedPolicy(agentInput);
       await validateTestAgent(store, agentInput);
+      const agents = await store.list("agent");
       const agent =
-        (await store.list("agent")).find(
+        agents.find(
           (item) =>
             item.projectId === project.id &&
             item.task === agentInput.task &&
             item.name === agentInput.name &&
             (item.branch ?? null) === (agentInput.branch ?? null) &&
             isDeepStrictEqual(item.software, agentInput.software),
-        ) || (await store.insert("agent", agentInput));
+        ) ||
+        (await store.insert(
+          "agent",
+          repositoryAgent(agentInput, project, agents),
+        ));
       for (const credential of input.credentials)
         await store.query(
           "INSERT INTO lux_secrets VALUES($1,$2,$3,$4) ON CONFLICT(owner,project_id,name) DO UPDATE SET value=EXCLUDED.value",
@@ -2659,7 +2667,10 @@ async function handleHostedAPI(
         return send(
           id
             ? await store.update("agent", id, data)
-            : await store.insert("agent", data),
+            : await store.insert(
+                "agent",
+                repositoryAgent(data, project, await store.list("agent")),
+              ),
           id ? 200 : 201,
         );
       });
