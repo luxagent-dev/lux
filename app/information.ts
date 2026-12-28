@@ -2,7 +2,7 @@ import { pricingSummary } from "./pricing-content.ts";
 
 // The words of the information pages. The pricing page's own words are in
 // pricing-content.ts.
-export const SUPPORT_EMAIL = "holtzapplegavin@gmail.com";
+export const SUPPORT_EMAIL = "support@luxagent.dev";
 
 // The day the Privacy and Terms text on the site last changed.
 const POLICIES_UPDATED = "Last updated December 28, 2026";
