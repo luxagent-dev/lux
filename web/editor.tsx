@@ -91,6 +91,8 @@ export interface EditorState {
   id?: string;
   copy?: boolean;
   rerun?: Agent;
+  /** What a new agent starts with. */
+  draft?: { task: string; projectId?: string };
 }
 
 type ScopeRow = {
@@ -201,7 +203,11 @@ function draftFor(editor: EditorState, state: State): Draft {
     providerKeyId: source?.providerKeyId,
     execution: source?.execution,
     connectorId: source?.connectorId ?? "",
-    projectId: source?.projectId ?? state.projects[0]?.id ?? "",
+    projectId:
+      source?.projectId ??
+      editor.draft?.projectId ??
+      state.projects[0]?.id ??
+      "",
     branch: source?.branch ?? "",
     additionalOrigins: (source?.additionalOrigins ?? []).join("\n"),
     projectOrigin: project?.origin ?? "",
@@ -217,7 +223,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     agentName: editor.copy
       ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
       : (source?.name ?? ""),
-    task: source ? agentBrief(source) : "",
+    task: source ? agentBrief(source) : (editor.draft?.task ?? ""),
     expectations: source?.expectations ?? [],
     role: source?.role ?? "Customer",
     rules,
@@ -383,6 +389,8 @@ export function EditorDialog({
       ...current,
       projectId,
       branch: "",
+      // The task that Lux wrote for reading code doesn't fit an app.
+      task: current.task.trim() === INVESTIGATION_TASK ? "" : current.task,
       apiCredentials: [],
       inputFiles: [],
     }));

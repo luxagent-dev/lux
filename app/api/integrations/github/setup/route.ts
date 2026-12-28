@@ -4,7 +4,10 @@ import { currentIdentity } from "../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../src/agent-oauth";
 import { ensure } from "../../../../../src/domain";
-import { installationAuthorization } from "../../../../../src/github-deployments";
+import {
+  githubReturnDestination,
+  installationAuthorization,
+} from "../../../../../src/github-deployments";
 import { failure } from "../../../../../src/hosted-api";
 
 export const runtime = "nodejs";
@@ -36,7 +39,17 @@ async function execute(request: NextRequest) {
     });
     return response;
   } catch (error) {
-    return failure(error);
+    const refusal = failure(error);
+    // Signing in comes first. Anything else can be tried again in Lux.
+    return refusal.status === 401
+      ? refusal
+      : NextResponse.redirect(
+          githubReturnDestination(
+            undefined,
+            request.cookies.get("lux_github_return")?.value,
+            "failed",
+          ),
+        );
   }
 }
 

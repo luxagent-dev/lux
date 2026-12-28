@@ -68,6 +68,8 @@ export class DeferredContent extends Component<
         onOpenChange={(open) => {
           if (!open) this.props.close?.();
         }}
+        // The second click of a double click lands outside this dialog.
+        disablePointerDismissal={!this.state.failed}
       >
         <DialogFrame
           id="view-loading"

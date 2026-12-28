@@ -877,7 +877,13 @@ export async function receiveGithubWebhook(
 export function githubReturnDestination(
   agentId: string | undefined,
   returnTo: string | undefined,
-) {
+  outcome: "connected" | "cancelled" | "failed" = "connected",
+): URL {
+  if (outcome !== "connected") {
+    const page = githubReturnDestination(agentId, returnTo);
+    page.searchParams.set("github", outcome);
+    return page;
+  }
   const destination = new URL(appOrigin());
   if (!agentId && (returnTo === "reviews" || returnTo === "checks")) {
     destination.hash = returnTo;

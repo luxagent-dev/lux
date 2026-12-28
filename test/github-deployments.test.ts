@@ -427,6 +427,18 @@ test("repository connection returns to the review queue without changing agent s
     ).href,
     "https://luxagent.dev/northwind/findings?github=repositories",
   );
+  // A refusal or a failure returns to the page that asked.
+  assert.equal(
+    connectionDestination(
+      githubReturnDestination(undefined, "repositories", "cancelled"),
+      "northwind",
+    ).href,
+    "https://luxagent.dev/northwind/findings?github=cancelled",
+  );
+  assert.equal(
+    githubReturnDestination(undefined, "reviews", "failed").href,
+    "https://luxagent.dev/?github=failed#reviews",
+  );
   const id = randomUUID();
   assert.equal(githubReturnDestination(id, "reviews").hash, `#agent/${id}`);
 });
