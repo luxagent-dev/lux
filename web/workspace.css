@@ -1426,29 +1426,6 @@ label[for="contract-file"] {
   margin: 0;
   color: var(--color-kumo-subtle);
 }
-.finding-severity {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--severity-color);
-  --severity-color: var(--color-severity-low);
-}
-.finding-severity::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-xs);
-  background: var(--severity-color);
-}
-.finding-severity[data-severity="medium"] {
-  --severity-color: var(--color-severity-medium);
-}
-.finding-severity[data-severity="high"] {
-  --severity-color: var(--color-severity-high);
-}
-.finding-severity[data-severity="critical"] {
-  --severity-color: var(--color-severity-critical);
-}
 .finding-report-heading h3 {
   margin: 0;
   overflow-wrap: anywhere;
@@ -6912,6 +6889,10 @@ g[data-partial][data-dim] > .overview-bar {
   display: grid;
   gap: var(--space-4);
 }
+/* View result arrives with the latest result. The title waits in its place. */
+.agent-open-bugs > .agent-section-heading {
+  min-height: 36px;
+}
 .agent-open-bugs > p {
   margin: 0;
 }
@@ -7255,7 +7236,8 @@ g[data-partial][data-dim] > .overview-bar {
   }
   .agent-primary-controls button,
   .agent-configuration button,
-  .agent-open-bugs a[data-kumo-component] {
+  .agent-open-bugs a[data-kumo-component],
+  .agent-open-bugs > .agent-section-heading {
     min-height: 44px;
   }
   .agent-run-limits {
@@ -11060,29 +11042,6 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--console-fact);
   white-space: nowrap;
 }
-.severity-bars {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: calc(var(--em) * 0.125);
-}
-.severity-bars > span {
-  width: 0.1875em;
-  height: 0.3em;
-  border-radius: var(--radius-xs);
-  background: var(--console-bar-off);
-}
-.severity-bars > :nth-child(2) {
-  height: 0.47em;
-}
-.severity-bars > :nth-child(3) {
-  height: 0.64em;
-}
-.severity-bars > :nth-child(4) {
-  height: 0.81em;
-}
-.severity-bars > [data-on] {
-  background: currentColor;
-}
 .finding-state-mark {
   display: block;
   flex: none;
@@ -11269,7 +11228,7 @@ input[type="search"]::-webkit-search-cancel-button {
   min-height: 0;
   margin: 0;
   /* On the titles' edge. */
-  padding: 0 calc(var(--u) * 0.5) 0 calc(var(--u) * 1.625);
+  padding: 0 calc(var(--u) * 0.5) 0 var(--space-6);
   border-bottom: 1px solid var(--console-line);
   background: var(--console-bg);
 }
@@ -11330,7 +11289,7 @@ input[type="search"]::-webkit-search-cancel-button {
    on the right. */
 .finding-inbox-empty,
 .finding-inbox-list > .empty-card {
-  padding-inline: calc(var(--u) * 1.625);
+  padding-inline: var(--space-6);
 }
 .finding-inbox-empty {
   container: finding-empty / inline-size;
@@ -11480,6 +11439,155 @@ input[type="search"]::-webkit-search-cancel-button {
     visibility: visible;
   }
 }
+
+/* D3a: retain the flat inbox surface, align the two reading lines to a shared
+   column template. Keep the header height shared with the adjacent report. */
+.finding-queue .finding-list-row {
+  grid-template-columns: var(--space-2) minmax(0, 1fr) var(--space-8);
+  grid-template-rows: minmax(var(--space-5), auto) minmax(var(--space-4), auto);
+  gap: var(--space-1) var(--space-2);
+  min-height: var(--space-16);
+  padding: var(--space-3) var(--space-4) calc(var(--space-3) - var(--space-px))
+    var(--space-2);
+  align-items: center;
+}
+.finding-queue .finding-list-dot {
+  justify-items: center;
+  align-self: start;
+  height: var(--space-5);
+}
+.finding-queue .finding-list-title {
+  align-self: start;
+}
+.finding-queue .finding-list-title a,
+.finding-queue .finding-list-row[data-closed] .finding-list-title a {
+  color: var(--console-name);
+  font-weight: var(--font-weight-normal);
+  line-height: max(var(--space-5), 1.45em);
+}
+.finding-queue .finding-list-row[data-unread] .finding-list-title a {
+  color: var(--color-strong);
+  font-weight: var(--font-weight-medium);
+}
+.finding-queue .finding-list-row[data-selected] .finding-list-title a {
+  color: var(--color-strong);
+}
+.finding-queue .finding-list-facts,
+.finding-queue .finding-list-age {
+  font-size: var(--text-xs);
+  line-height: max(var(--space-4), 1.333em);
+}
+.finding-queue .finding-list-facts {
+  gap: var(--space-2);
+  align-items: center;
+}
+.finding-queue .severity-mark {
+  gap: var(--space-2);
+  flex: none;
+}
+.severity-grid {
+  display: inline-grid;
+  flex: none;
+  grid-template:
+    repeat(2, calc(var(--space-3) / 2 - var(--space-half) / 2)) /
+    repeat(2, calc(var(--space-3) / 2 - var(--space-half) / 2));
+  gap: var(--space-half);
+}
+.severity-grid > span {
+  border-radius: var(--radius-severity-cell);
+  background: var(--console-bar-off);
+}
+.severity-grid > [data-on] {
+  background: currentColor;
+}
+.finding-list-row[data-finding-id] .finding-list-state {
+  height: auto;
+  min-height: var(--space-5);
+  align-self: start;
+}
+.finding-workflow-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--console-nav);
+}
+.finding-workflow-label {
+  display: inline-flex;
+  min-width: var(--space-5);
+  min-height: var(--space-5);
+  gap: var(--space-1);
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--console-nav);
+  padding-inline-end: var(--space-half);
+}
+.finding-workflow-mark > svg {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  color: inherit;
+}
+.finding-workflow-mark[data-tone="active"] {
+  color: var(--console-workflow-active);
+}
+.finding-workflow-mark[data-tone="fixed"] {
+  color: var(--console-success);
+}
+.finding-workflow-mark[data-tone="invalid"] {
+  color: var(--console-danger);
+}
+.finding-workflow-checking {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  box-sizing: border-box;
+  border: var(--space-half) solid var(--console-bar-off);
+  border-right-color: currentColor;
+  border-radius: var(--radius-full);
+  animation: check-spin 1s linear infinite;
+}
+.finding-workflow-label:focus-visible {
+  outline: 2px solid var(--console-focus);
+  outline-offset: 1px;
+  border-radius: var(--radius-xs);
+}
+.finding-workflow-touch-label {
+  display: none;
+}
+.finding-queue .finding-list-age {
+  padding-inline-end: var(--space-half);
+}
+.finding-queue .finding-list-row > .control-tooltip {
+  bottom: calc(var(--space-3) + var(--space-2) - var(--space-px));
+}
+.finding-queue .inbox-feedback,
+.finding-queue .locked-feature.finding-locked {
+  padding-inline-start: var(--space-6);
+}
+@media (hover: none) {
+  .finding-list:not([data-selecting]) .finding-list-row[data-finding-id] {
+    grid-template-columns: var(--space-2) minmax(0, 1fr) minmax(
+        var(--space-8),
+        calc(var(--space-16) + var(--space-8))
+      );
+  }
+  .finding-workflow-label {
+    text-align: end;
+  }
+  .finding-workflow-touch-label {
+    display: inline;
+    min-width: 0;
+    color: var(--console-nav);
+    font-size: var(--text-xs);
+    line-height: 1.333;
+    overflow-wrap: anywhere;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .finding-workflow-checking {
+    animation: none;
+  }
+}
+
 /* Search: the field is one line across the top of the panel, without a box,
    and results have the look of the findings. */
 .search-page-top {
