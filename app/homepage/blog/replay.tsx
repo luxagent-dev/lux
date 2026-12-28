@@ -230,7 +230,7 @@ export function Replay({
   return (
     // The arrow keys belong to the replay while something in it has focus.
     <div role="group" aria-label={`Replay of ${name}`} onKeyDown={keys}>
-      <div className="mb-[12px] flex items-center justify-between gap-3 font-ui text-[14px] font-medium">
+      <div className="mb-[12px] flex flex-wrap items-center justify-between gap-3 font-ui text-[14px] font-medium">
         <div
           role="group"
           aria-label={`Version of ${name}`}

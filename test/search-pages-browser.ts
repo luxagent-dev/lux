@@ -582,12 +582,14 @@ async function playing(name: string, options: BrowserContextOptions) {
   await page.waitForFunction(
     (slider) => slider.getAttribute("aria-valuenow") === "3",
     await first.slider.elementHandle(),
-    { timeout: 15_000 },
+    // A frame moves it on by a tenth of a second at most, so a busy machine takes longer.
+    { timeout: 60_000 },
   );
   await page.waitForFunction(
     (slider) => slider.getAttribute("aria-valuenow") === "1",
     await first.slider.elementHandle(),
-    { timeout: 15_000 },
+    // A frame moves it on by a tenth of a second at most, so a busy machine takes longer.
+    { timeout: 60_000 },
   );
   assert.equal(
     await first.take("The bug").getAttribute("aria-pressed"),
@@ -751,12 +753,22 @@ async function postPage(name: string, options: typeof desktop) {
       await page.waitForTimeout(350);
       return link.evaluate((link) => getComputedStyle(link).opacity);
     };
+    // A fade takes longer than its own time on a busy machine.
+    const fades = async (opacity: string, color?: string) =>
+      page.waitForFunction(
+        ([link, opacity, color]) => {
+          const style = getComputedStyle(link as Element);
+          return style.opacity === opacity && (!color || style.color === color);
+        },
+        [await link.elementHandle(), opacity, color] as const,
+      );
+    const ink = await heading.evaluate((h) => getComputedStyle(h).color);
     await heading.scrollIntoViewIfNeeded();
     await page.mouse.move(5, 500);
-    assert.equal(await shown(), "0");
+    await fades("0");
     const before = (await heading.boundingBox())!;
     await heading.hover();
-    assert.equal(await shown(), "1");
+    await fades("1");
     assert.deepEqual(await heading.boundingBox(), before);
     // On the way from the heading to the link it never goes.
     for (const x of [2, -4, -12, -20]) {
@@ -769,7 +781,7 @@ async function postPage(name: string, options: typeof desktop) {
     await page.mouse.move(5, 500);
     await page.keyboard.press(TAB);
     await link.focus();
-    assert.equal(await shown(), "1", "The keyboard finds it too.");
+    await fades("1", ink);
     const looks = () =>
       link.evaluate((link) => {
         const { color, outlineStyle } = getComputedStyle(link);
@@ -784,11 +796,9 @@ async function postPage(name: string, options: typeof desktop) {
     await heading.hover();
     // The page went to the section, so the heading has a new place.
     const now = (await heading.boundingBox())!;
-    assert.equal(await shown(), "1");
-    assert.equal((await looks()).light, false, "It is gray until pointed at.");
+    await fades("1", "rgb(133, 133, 133)");
     await page.mouse.move(now.x - 20, now.y + now.height / 2);
-    await shown();
-    assert.equal((await looks()).light, true);
+    await fades("1", ink);
 
     // "Blog / Product" stays in view, and ends before the footer.
     const place = page.getByRole("navigation", { name: "Blog", exact: true });
@@ -1321,6 +1331,36 @@ async function goingBack(
       await page.waitForTimeout(500);
       near(await place(), left, `${what}, back`);
     }
+
+  // Someone scrolls on while the next page is still on its way.
+  let arrive!: () => void;
+  const arrived = new Promise<void>((resolve) => (arrive = resolve));
+  await page.route(/\/support\?_rsc=/, async (route) => {
+    await arrived;
+    await route.continue();
+  });
+  await page.goto(`${app.origin}/`);
+  await home.waitFor();
+  await scrollTop(500);
+  await page.waitForTimeout(400);
+  await follow("Support");
+  await page.waitForTimeout(700);
+  assert.equal(new URL(page.url()).pathname, "/");
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        addEventListener("scroll", () => done(), { once: true });
+        scrollTo({ top: 1100, behavior: "instant" });
+      }),
+  );
+  arrive();
+  await page.waitForURL("**/support");
+  await page.waitForTimeout(300);
+  await page.goBack();
+  await home.waitFor();
+  await page.waitForTimeout(500);
+  near(await place(), 1100, `${name}, back to where a late scroll ended`);
+  await page.unroute(/\/support\?_rsc=/);
 
   // A link to a section is a step of its own, and Back from it doesn't reload.
   await page.goto(`${app.origin}/`);

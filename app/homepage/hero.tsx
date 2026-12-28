@@ -11,7 +11,7 @@ export function Hero() {
       aria-label={site.brand}
       className="hero relative isolate flex min-h-svh flex-col overflow-hidden bg-page"
     >
-      <div className="hero-copy relative z-10 mx-auto flex shrink-0 flex-col items-center px-5 pb-2 pt-[6.5rem] text-center md:max-lg:pt-[9rem]">
+      <div className="hero-copy relative z-10 mx-auto flex max-w-full shrink-0 flex-col items-center px-5 pb-2 pt-[6.5rem] text-center md:max-lg:pt-[9rem]">
         <h1 className="hero-title serif text-[2.25rem] leading-[1.02] text-[#e1e2e4] sm:text-[3.75rem]">
           <Lines text={hero.title} flow />
         </h1>

@@ -35,7 +35,10 @@ export default async function Page({ params }: PageProps) {
         information === "support" ? (
           <>
             <p>
-              <a className={LINK} href={`mailto:${SUPPORT_EMAIL}`}>
+              <a
+                className={`${LINK} [overflow-wrap:anywhere]`}
+                href={`mailto:${SUPPORT_EMAIL}`}
+              >
                 {SUPPORT_EMAIL}
               </a>
             </p>

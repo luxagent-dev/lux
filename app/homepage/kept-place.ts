@@ -42,8 +42,12 @@ export function useKeptPlace(path: string) {
   /** False from Back or Forward until its page is drawn. */
   const drawn = () => address(shown.current) === location.pathname;
 
+  /** When a link was pressed that leads to another page, until that page is drawn. */
+  const pressed = useRef(-Infinity);
+
   useLayoutEffect(() => {
     shown.current = path;
+    pressed.current = -Infinity;
     const fresh = !started;
     started = true;
     // The browser puts the place of a page it loads back by itself, but Firefox takes the place of
@@ -87,17 +91,17 @@ export function useKeptPlace(path: string) {
         // Safari refuses many changes in a row. The browser's own place is still there.
       }
     };
-    let clicked = -1000;
     const onClick = (event: MouseEvent) => {
       const link = (event.target as Element).closest?.("a");
       if (link && !link.getAttribute("href")?.startsWith("#"))
-        clicked = performance.now();
+        pressed.current = performance.now();
       save();
     };
     const onScroll = () => {
       clearTimeout(timer);
-      // A scroll that is still running goes on a little after a link is pressed.
-      if (performance.now() - clicked < 300) save();
+      // A scroll that is still running goes on after a link is pressed. On a slow computer it goes
+      // on for as long as the next page takes.
+      if (performance.now() - pressed.current < 5000) save();
       // Saving less often after many saves leaves room for the save when a link is pressed.
       else timer = window.setTimeout(save, saves.length < 20 ? 100 : 500);
     };
