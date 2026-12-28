@@ -2,14 +2,16 @@
 // PostgreSQL and an offline Google fixture.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
-import { enqueue } from "../src/hosted-runs.ts";
+import { agentSchema } from "../src/domain.ts";
+import { startQueuedRun } from "../src/run-admission.ts";
+import { continueRun, enqueue } from "../src/hosted-runs.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { seal } from "../src/secrets.ts";
 import { acceptedModel, modelCommandResult } from "../src/model-command.ts";
 import { discordModelChoices } from "../src/discord-slash.ts";
-import { modelRates } from "../src/models.ts";
+import { modelPrice, modelRates } from "../src/models.ts";
 
 const ARGON = "gemini-4-argon";
 const CARBON = "gemini-4-carbon";
@@ -95,6 +97,15 @@ test(
         "UPDATE lux_records SET data=data || jsonb_build_object('model',$1::text) WHERE owner=$2 AND kind='agent' AND id=$3",
         [ARGON, owner, agent.id],
       );
+      for (const action of ["archive", "restore"]) {
+        const response = await call(
+          `/agents/${agent.id}/organization`,
+          "POST",
+          { action },
+        );
+        assert.equal(response.status, 200, JSON.stringify(response.data));
+        assert.equal(response.data.model, CARBON);
+      }
       const preflight = (
         await call(`/agents/${agent.id}/preflight`, "POST", {})
       ).data;
@@ -121,8 +132,30 @@ test(
         },
       );
 
-      // A scheduled run takes the same path.
       const store = new PostgresStore(owner, f.pool);
+      const stop = async (id: string) => {
+        await store.update("run", id, { state: "stopping" });
+        await store.update("run", id, { state: "stopped" });
+      };
+      // A stopped run from before the switch keeps its original prices.
+      const priorPrice = modelPrice(ARGON, Date.UTC(2026, 10, 20));
+      await stop(started.data.id);
+      await store.update("run", started.data.id, {
+        model: ARGON,
+        billing: { ...started.data.billing, modelPrice: priorPrice },
+      });
+      assert.equal((await store.get("run", started.data.id)).model, ARGON);
+      asked.length = 0;
+      const continued = await continueRun(store, started.data.id, {
+        requestId: randomUUID(),
+        expectedContinuation: 0,
+        additionalMinutes: 1,
+      });
+      assert.deepEqual(asked, [CARBON]);
+      assert.equal(continued.model, CARBON);
+      assert.deepEqual(continued.billing.modelPrice, priorPrice);
+
+      // A scheduled run takes the same path.
       const scheduled = await create(ARGON);
       await store.update("agent", scheduled.id, {
         model: ARGON,
@@ -130,6 +163,37 @@ test(
         nextRunAt: Date.now() - 1000,
       });
       assert.equal((await enqueue(store, scheduled.id, true)).model, CARBON);
+      // Both slots are occupied. Recreate the exact pre-deploy revisions.
+      const queue = async () => {
+        const pending = await create(ARGON);
+        const saved = await store.update("agent", pending.id, { model: ARGON });
+        const project = await store.get("project", saved.projectId);
+        const settings = { ...agentSchema.parse(saved), model: ARGON };
+        const revision = createHash("sha256")
+          .update(JSON.stringify([settings, project.origin]))
+          .digest("hex")
+          .slice(0, 12);
+        const response = await call(`/agents/${saved.id}/runs`, "POST", {});
+        assert.equal(response.status, 202, JSON.stringify(response.data));
+        await store.query(
+          "UPDATE lux_run_admissions SET agent_revision=$1 WHERE owner=$2 AND agent_id=$3",
+          [revision, owner, saved.id],
+        );
+        return saved.id;
+      };
+      const unchanged = await queue(),
+        edited = await queue();
+      await store.update("agent", edited, { maxMinutes: 2 });
+      await stop(continued.id);
+      await startQueuedRun(store, edited);
+      assert.match(
+        (await store.get("agent", edited)).queuedStartError!,
+        /settings changed/,
+      );
+      const admitted = await startQueuedRun(store, unchanged);
+      assert(admitted?.kind === "started");
+      assert.equal(admitted.run.model, CARBON);
+
       // Nothing offers it, and every place that names the model says Carbon.
       const { models } = (await call("/models")).data;
       const ids = models.map((item: { id: string }) => item.id);

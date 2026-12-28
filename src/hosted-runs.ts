@@ -995,6 +995,7 @@ export async function continueRun(
     await store.update("run", runId, {
       execution: local ? "local_worker" : "openai_hosted",
       continuation,
+      model: currentModel(run.model),
       budgetCents: undefined,
       budgetPause: undefined,
       budgetResume: undefined,

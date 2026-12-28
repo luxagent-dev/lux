@@ -58,7 +58,6 @@ import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
 
 import {
   MODELS,
-  currentModel,
   runModel,
   modelProvider,
   type ProviderId,
@@ -7479,7 +7478,7 @@ function RunDetails({ detail }: { detail: Detail }) {
           items={[
             [
               "Model",
-              currentModel(run.model) === "gemini-4-carbon"
+              run.model === "gemini-4-carbon"
                 ? MODELS["gemini-4-carbon"].name
                 : run.model || "Not recorded",
             ],
