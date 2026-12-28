@@ -355,8 +355,8 @@ set -euo pipefail
 version=$(git rev-parse --short HEAD)
 docker build -t server:$version .
 docker push server:$version
-kubectl set image deploy/server app=server:$version
-kubectl rollout status deploy/server`,
+kubectl set image deploy/api api=server:$version
+kubectl rollout status deploy/api`,
   `
 // accounts/RateLimiter.java
 

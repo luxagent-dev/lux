@@ -228,9 +228,9 @@ const SPOTS = [
     [2, 590],
     [3, 590],
   ],
-  [[1, 800]],
-  [[4, 900]],
-  [[2, 560]],
+  [[1, 980]],
+  [[4, 1030]],
+  [[2, 630]],
   [[3, 520]],
   [[0, 1130]],
 ] as const;
@@ -331,7 +331,7 @@ export const planFlight = (phone: boolean, charWidth: number) =>
 /** Below 1024px a phone's flight, and the wide one from there. */
 export function viewOf(phone: boolean, width: number, height: number): View {
   if (phone) {
-    const unit = Math.min(1.35, Math.max(0.8, width / 390));
+    const unit = Math.min(1.25, Math.max(0.8, width / 390));
     return {
       width,
       depth: 139000 * unit,

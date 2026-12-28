@@ -5,7 +5,9 @@
 // link stops leading to sign-in; search engines and link previews lose the
 // title, address, structured data, or picture; or an agent that reads the
 // homepage can't find llms.txt, or finds one that lacks the facts it needs; or a
-// section's address comes back after the page is left for "/".
+// section's address comes back after the page is left for "/"; or the drawing
+// behind the headline leaves no picture without WebGL, goes on when nobody can
+// see it or motion is off, moves the page, or catches a click.
 //
 // Sign-in and sign-up share the homepage's look. They fail when a font falls
 // back, the page scrolls sideways, a link or the return address is lost, the
@@ -17,7 +19,7 @@
 //   bun run build && node test/homepage-browser.ts
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, type BrowserContextOptions } from "playwright";
+import { chromium, type BrowserContextOptions, type Page } from "playwright";
 import { contentPages } from "../app/content-pages.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
@@ -49,6 +51,7 @@ const LINKS: Record<string, string> = {
   "See what a run costs": "/pricing",
   "Real bugs Lux found, fixed by people": "/results",
   "View source on GitHub": "https://github.com/luxagent-dev/lux",
+  "View on GitHub": "https://github.com/luxagent-dev",
   "Use your own key": "/sign-up",
   "Sign in": "/sign-in",
   Website: "/",
@@ -193,6 +196,98 @@ try {
       await page.close();
     }
   }
+  // The flight behind the headline is decoration: it may stop, fail, or never
+  // start, and the headline and the buttons stay where they are.
+  await Promise.all(
+    Object.entries({ desktop, phone }).map(async ([name, options]) => {
+      const where = (page: Page) =>
+        page.locator("#top").evaluate((hero) =>
+          [hero, ...hero.querySelectorAll("h1, a")].map((part) => {
+            const { x, y, width, height } = part.getBoundingClientRect();
+            return [x, y, width, height].map(Math.round);
+          }),
+        );
+      const background = (page: Page, state: string) =>
+        page.locator(`[data-hero-background="${state}"]`).waitFor();
+      // Where the pointer is says which moment is drawn.
+      const moves = async (page: Page) => {
+        const at = () =>
+          page
+            .locator("[data-hero-background] svg")
+            .evaluate((pointer) => pointer.style.transform);
+        const before = await at();
+        await page.waitForTimeout(400);
+        return (await at()) !== before;
+      };
+      const context = await browser.newContext(options);
+      try {
+        const page = await context.newPage();
+        await page.goto(app.origin, { waitUntil: "domcontentloaded" });
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        const first = await where(page);
+        await background(page, "drawn");
+        assert.deepEqual(await where(page), first, name);
+        assert.equal(await moves(page), true, `${name}: it plays`);
+        const floor = (await page
+          .locator("[data-hero-background]")
+          .boundingBox())!;
+        assert.equal(
+          await page.evaluate(
+            ([x, y]) =>
+              !!document
+                .elementFromPoint(x!, y!)
+                ?.closest("[data-hero-background]"),
+            [floor.x + floor.width / 2, floor.y + 60],
+          ),
+          false,
+          `${name}: clicks pass through it`,
+        );
+        await page
+          .locator("#pricing")
+          .evaluate((part) => part.scrollIntoView({ behavior: "instant" }));
+        await page.waitForTimeout(200);
+        assert.equal(await moves(page), false, `${name}: off screen it stops`);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.waitForTimeout(200);
+        assert.equal(await moves(page), true, `${name}: and goes on`);
+        // The browser takes the graphics memory away, and gives it back.
+        const lose = await page
+          .locator("[data-hero-background] canvas")
+          .evaluateHandle((canvas: HTMLCanvasElement) =>
+            canvas.getContext("webgl2")!.getExtension("WEBGL_lose_context"),
+          );
+        await lose.evaluate((memory) => memory!.loseContext());
+        await background(page, "plain");
+        await page.locator("[data-hero-still]").waitFor();
+        assert.deepEqual(await where(page), first, name);
+        await lose.evaluate((memory) => memory!.restoreContext());
+        await background(page, "drawn");
+        assert.equal(await page.locator("[data-hero-still]").count(), 0);
+
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await background(page, "drawn");
+        await page.waitForTimeout(500);
+        assert.equal(await moves(page), false, `${name}: reduced motion`);
+
+        const plain = await context.newPage();
+        await plain.addInitScript(() => {
+          const get = HTMLCanvasElement.prototype.getContext;
+          Object.assign(HTMLCanvasElement.prototype, {
+            getContext(this: HTMLCanvasElement, kind: string) {
+              return kind === "webgl2" ? null : get.call(this, kind);
+            },
+          });
+        });
+        await plain.goto(app.origin);
+        await plain.locator("[data-hero-still]").waitFor();
+        assert.deepEqual(await where(plain), first, name);
+      } finally {
+        await context.close();
+      }
+    }),
+  );
+  checks.push("the drawing behind the headline stops, fails and comes back");
+
   for (const [name, options] of Object.entries({ desktop, phone })) {
     const { context, page, errors } = await homepage(options);
     await page.getByRole("heading", { level: 1, name: HEADLINE }).waitFor();
