@@ -1,0 +1,52 @@
+---
+title: Lux documentation
+description: Lux reads a public GitHub repository, finds bugs in the code, and shows you the lines that are wrong and how to fix them.
+---
+
+<Ways>
+  <Way
+    href="/quickstart"
+    title="Find your first bug"
+    text="Choose a repository, start a run and read what Lux finds."
+  />
+  <Way
+    href="/api/runs"
+    title="Start runs from your own code"
+    text="The API to start a run, follow it and see its cost."
+  />
+  <Way
+    href="https://luxagent.dev/demo"
+    title="Look around first"
+    text="The Lux app with sample data. You don't need an account."
+  />
+</Ways>
+
+## What you get
+
+Lux reports each bug as a finding. This one is from a made-up shop:
+
+<Picture
+  name="finding"
+  alt="A finding titled Editing an order applies its discount twice. It shows what was expected, what happened, the root cause, and five lines of code from src/orders/update.ts."
+  width={693}
+  height={469}
+/>
+
+Below the code are the steps to reproduce the bug and a suggested fix.
+
+## How a run works
+
+1. You choose a repository, a branch, and the most a run may cost.
+2. Lux saves the newest commit and reads the code. It starts where a bug would do the most harm. It doesn't install or run your code.
+3. Each finding quotes the lines that are wrong. Lux looks them up in the same commit, and drops the finding if they aren't there.
+4. The next run on that branch starts with the parts the last one didn't reach.
+
+## What works today
+
+|                  |                                                                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Repositories     | Public ones on GitHub                                                                                                    |
+| AI models        | Claude with Lux credits. Claude, GPT or Gemini with your own key                                                         |
+| Runs             | When you start one, or on a schedule. A schedule needs your own key                                                      |
+| Draft fixes      | For web apps in a public repository. Lux tests the fix in a browser and opens a draft pull request, which you can merge  |
+| Running software | Web apps, HTTP APIs, MCP servers and command line tools that you own or have written permission to test                  |
