@@ -1,3 +1,4 @@
+import { testInventory } from "./ci-plan.mjs";
 import { checkedSourceSha } from "./checked-source.mjs";
 import { balancedTestShards } from "./test-shards.mjs";
 import { caseTasks, caseWrappers, caseDurations } from "./test-cases.mjs";
@@ -22,13 +23,27 @@ const kind = process.argv[2];
 assert(["unit", "browser", "browser-unit", "hosted"].includes(kind));
 const arguments_ = process.argv.slice(3);
 const splitLanes = arguments_.includes("--split-lanes");
+const focused = arguments_.includes("--focused");
 const concurrencyOptions = arguments_.filter((value) =>
   value.startsWith("--concurrency="),
 );
 assert(concurrencyOptions.length <= 1, "Supply concurrency once.");
 const explicitFiles = arguments_.filter(
-  (value) => !value.startsWith("--concurrency=") && value !== "--split-lanes",
+  (value) =>
+    !value.startsWith("--concurrency=") &&
+    value !== "--split-lanes" &&
+    value !== "--focused",
 );
+if (focused) {
+  const [file] = explicitFiles;
+  assert(
+    kind === "unit" &&
+      explicitFiles.length === 1 &&
+      file &&
+      testInventory().unit.includes(file),
+    "Choose one unit test file: bun run test:unit test/name.test.ts",
+  );
+}
 const inventory = explicitFiles.length
   ? explicitFiles
   : JSON.parse(
