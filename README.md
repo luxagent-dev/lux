@@ -10,7 +10,7 @@ You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, D
 
 - **Repository investigations.** Point an agent at a public GitHub repository and it reads the code for bugs, with no running app or pull request. See [Investigate a repository](#investigate-a-repository).
 - **Runs without a pull request.** Start a run yourself, or set an interval or cron schedule with time zones, run caps, budget caps, and stop-on-finding.
-- **Your limits.** Give each agent an assignment, and limits on cost, time, and findings.
+- **Your limits.** Set limits on cost, time, and findings for each run.
 - **Multiple model providers.** OpenAI (default `gpt-6.2-sol`), Anthropic Claude, and Google Gemini managed agents. Usage is billed to your own provider key.
 - **Hosted or local execution.** Runs use a provider-hosted sandbox by default. A local Podman worker is also available.
 - **Checked findings.** In code, Lux checks that the lines a finding quotes are in the repository. In a running app, a finding needs an assertion that fails on observed evidence. A second agent can then check the bug again.
