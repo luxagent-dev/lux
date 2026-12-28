@@ -38,14 +38,13 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 - S3 stores immutable JSON evidence bodies. PostgreSQL stores metadata and SHA-256 hashes. Reads check ownership and content integrity. Downloads require a user session. Findings remain after evidence expires.
 - Hosted targets cannot use private or metadata network addresses. Enter only targets that you are authorized to test.
 
-## Repository checks
+## Hosted deployment checks
+
+Start with the [contributor checks](CONTRIBUTING.md#run-the-checks). Use these commands to check the hosted build and worker image.
 
 ```sh
-bun run check
-LUX_TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/lux_test_hosted bun run test
 bun run build
 bun run build:local
-bun run test:browser
 LUX_TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/lux_test_hosted bun run test:hosted-browser
 podman build -f Dockerfile.worker -t lux-worker:test .
 ```
