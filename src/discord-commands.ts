@@ -257,7 +257,7 @@ export function reportText(report: RunReport, origin: string) {
             )
             .join("\n")}`
         : run.state === "blocked"
-          ? "Testing was blocked."
+          ? "The run was blocked."
           : "No bugs found in this run.",
     ...(bugs.length > 5
       ? [
@@ -270,7 +270,7 @@ export function reportText(report: RunReport, origin: string) {
     `Coverage: ${coverage.filter((c) => c.status === "passed").length} passed, ${coverage.filter((c) => c.status === "bug").length} bug, ${coverage.filter((c) => c.status === "blocked").length} blocked, ${coverage.filter((c) => c.status === "planned").length} untested.`,
     `${run.actions} actions. Cleanup: ${resources.filter((r) => r.state !== "complete").length} resource(s) outstanding. Worker: ${worker?.state || "unknown"}.`,
     ...(["stopped", "failed", "blocked"].includes(run.state)
-      ? ["This run did not complete all planned tests."]
+      ? ["This run did not finish everything it planned."]
       : []),
     ...(stopReason
       ? [`Stop reason: ${safeText(stopReason).slice(0, 250)}`]

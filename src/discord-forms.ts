@@ -191,12 +191,12 @@ export function createAgentModal(options?: CreateAgentOptions) {
   ];
   return new ModalBuilder()
     .setCustomId("lux:form-create-v4")
-    .setTitle("Create agent")
+    .setTitle("New investigation")
     .addLabelComponents(
-      discordField("url", "Target URL", "", 500),
+      discordField("url", "GitHub repository or app address", "", 500),
       discordField(
         "instructions",
-        "What should Lux test?",
+        "What to look for",
         "",
         4000,
         false,

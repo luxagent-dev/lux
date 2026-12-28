@@ -110,9 +110,9 @@ test("The create form preselects the account defaults within Discord limits", as
     fields.map((f) => f.component.custom_id),
     ["url", "instructions", "model", "key"],
   );
-  assert.equal(fields[0]!.label, "Target URL");
+  assert.equal(fields[0]!.label, "GitHub repository or app address");
   assert.equal(fields[0]!.component.required, true);
-  assert.equal(fields[1]!.label, "What should Lux test?");
+  assert.equal(fields[1]!.label, "What to look for");
   assert.equal(fields[1]!.component.required, false);
   assert.equal(
     fields[1]!.description,
@@ -310,6 +310,6 @@ test("/lux create opens the form", () => {
     description: string;
     options?: unknown[];
   };
-  assert.equal(create.description, "Create an agent with a form");
+  assert.equal(create.description, "Start an investigation with a form");
   assert.equal(create.options?.length ?? 0, 0);
 });

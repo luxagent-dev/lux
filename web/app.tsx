@@ -265,7 +265,6 @@ import { pageKey } from "./page-keys.ts";
 import { lastSearchHref } from "./last-search.ts";
 import type { LinearActions } from "./linear.tsx";
 import { FindingStateMark } from "./finding-state-mark.tsx";
-import { LockedFeature } from "./locked-feature.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
 import {
   AutomaticFixesPlaceholder,
@@ -2172,9 +2171,6 @@ export function Dashboard({
                 ) : null}
               </section>
             ) : null}
-            {route.name === "agents" ? (
-              <LockedFeature name="Agent swarm" className="mobile-locked" />
-            ) : null}
             {route.name === "agents" && !state.agents.length && can("write") ? (
               <FirstInvestigation
                 request={request}
@@ -3159,7 +3155,6 @@ function WorkspaceSidebar({
               );
             })}
           </Sidebar.Menu>
-          <LockedFeature name="Agent swarm" className="sidebar-locked" />
         </Sidebar.Group>
         {projects ? <SidebarProjects {...projects} /> : null}
       </Sidebar.Content>
@@ -5163,7 +5158,7 @@ function RunsEmpty(props: Parameters<typeof WorkspaceView>[0]) {
   if (!props.state.agents.length)
     return (
       <EmptyState title="No runs yet">
-        Create an agent, then run it to see results here.
+        Start an investigation to see its results here.
       </EmptyState>
     );
   return (
@@ -5444,7 +5439,7 @@ function runResult(
       headline: "Bug happened again",
       detail: title(repeat.duplicateOf ?? repeat.id) || repeat.title,
     };
-  if (!done) return { headline: "Testing the site", detail: "" };
+  if (!done) return { headline: "Looking for bugs", detail: "" };
   if (run.state === "completed")
     return { headline: "No bugs found", detail: "" };
   return { headline: "Run did not finish", detail: run.stopReason ?? "" };
@@ -5662,14 +5657,14 @@ function BugFeedEmpty({
   const project = state.projects.find((item) => item.id === active?.projectId);
   const failed = latest && ["failed", "blocked"].includes(latest.state);
   const activeTitles: Record<Run["state"], string> = {
-    queued: `Waiting to test ${project?.name || active?.agentName}…`,
-    running: `Testing ${project?.name || active?.agentName}…`,
+    queued: `Waiting to investigate ${project?.name || active?.agentName}…`,
+    running: `Investigating ${project?.name || active?.agentName}…`,
     verifying: "Verifying a possible bug…",
-    pausing: "Pausing the test…",
-    paused: "Test paused.",
-    stopping: "Stopping the test…",
-    cleaning: "Cleaning up after the test…",
-    blocked: "The test needs your attention.",
+    pausing: "Pausing the run…",
+    paused: "Run paused.",
+    stopping: "Stopping the run…",
+    cleaning: "Cleaning up after the run…",
+    blocked: "The run needs your attention.",
     completed: "No bugs found in the last run.",
     stopped: "No bugs found yet.",
     failed: "The last run could not finish.",
@@ -5682,7 +5677,7 @@ function BugFeedEmpty({
         : !agent
           ? "Find your first bug."
           : !latest
-            ? "Ready to test your app."
+            ? "Ready to find bugs."
             : failed
               ? "The last run could not finish."
               : latest.state === "completed"
@@ -6957,16 +6952,16 @@ function RunView(
           : run.state === "completed"
             ? "No bugs found"
             : run.state === "failed"
-              ? "Testing failed"
+              ? "Run failed"
               : run.state === "blocked"
-                ? "Testing blocked"
+                ? "Run blocked"
                 : run.state === "stopped"
-                  ? "Testing stopped"
+                  ? "Run stopped"
                   : run.state === "queued"
                     ? "Waiting to start"
                     : run.state === "paused"
-                      ? "Testing paused"
-                      : "Testing in progress";
+                      ? "Run paused"
+                      : "Looking for bugs";
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
     !terminal &&
@@ -7175,7 +7170,7 @@ function RunView(
           <p>
             {run.error ||
               run.stopReason ||
-              "Testing needs attention before it can continue."}
+              "This run needs attention before it can continue."}
           </p>
           {resumeBlocker && resumeBlocker !== run.error ? (
             <p>{resumeBlocker}</p>
