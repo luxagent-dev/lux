@@ -11,7 +11,7 @@ You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, D
 - **Repository investigations.** Point an agent at a public GitHub repository and it reads the code for bugs, with no running app or pull request. See [Investigate a repository](#investigate-a-repository).
 - **Runs without a pull request.** Start a run yourself, or set an interval or cron schedule with time zones, run caps, budget caps, and stop-on-finding.
 - **Your limits.** Set limits on cost, time, and findings for each run.
-- **Multiple model providers.** OpenAI (default `gpt-6.2-sol`), Anthropic Claude, and Google Gemini managed agents. Usage is billed to your own provider key.
+- **Multiple model providers.** OpenAI (default `gpt-6.2-sol`), Anthropic Claude, and Google Gemini managed agents. Buy Lux credits to run Claude models, or save your own provider key.
 - **Hosted or local execution.** Runs use a provider-hosted sandbox by default. A local Podman worker is also available.
 - **Checked findings.** In code, Lux checks that the lines a finding quotes are in the repository. In a running app, a finding needs an assertion that fails on observed evidence. A second agent can then check the bug again.
 - **Findings inbox.** Triage, grouping of repeat reports, history search, fix checks, and saved regression tests.
@@ -121,7 +121,7 @@ Scripts, styles, and images can load without a rule. With `strictBrowserScope` o
 
 This section is about running apps. For code, see [Investigate a repository](#investigate-a-repository).
 
-A candidate finding must quote an expectation from the assignment or project notes. It must also include an assertion that fails on observed evidence. A separate verifier must produce a matching failure in a different context. Expected validation errors, tool failures, and blocked requests do not count as bug evidence.
+A candidate finding must quote an expectation from the assignment or project notes. It must also include an assertion that fails on observed evidence. A second agent can then try to reproduce the bug in a different context. New projects do this once for each new finding, within a check budget. Expected validation errors, tool failures, and blocked requests do not count as bug evidence.
 
 "Confirmed" means the evidence check passed. It is not a proof of correctness. The model still judges whether an expectation and procedure are appropriate, and cases with undefined expectations stay unresolved.
 
