@@ -1,21 +1,24 @@
 # Lux
 
-Lux runs software test agents with a specific assignment against a web app, HTTP API, MCP tool, or CLI. Each agent stays inside the scope and limits you set. A bug counts only after a separate verification session reproduces it. Every confirmed finding comes with its recorded evidence: requests, screenshots, recordings, and reproduction steps.
+Lux is an autonomous software engineer that finds and fixes bugs in your codebase.
+
+Today, Lux finds bugs by using the running software: a web app, HTTP API, MCP server, or CLI. If the code is in a public GitHub repository, Lux can read it first to choose what to test, and can draft a fix for what it finds. Investigating a repository with nothing running is [planned](https://github.com/luxagent-dev/lux/issues/1675).
 
 You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, Discord, or the command line.
 
 ## Features
 
-- **Scoped agents.** Set an assignment, role, method/path scope, stop rule, and limits on cost, time, actions, and findings.
+- **Runs without a pull request.** Start a run yourself, or set an interval or cron schedule with time zones, run caps, budget caps, and stop-on-finding.
+- **Your limits.** Give each agent an assignment, and limits on cost, time, and findings.
 - **Multiple model providers.** OpenAI (default `gpt-6.2-sol`), Anthropic Claude, and Google Gemini managed agents. Usage is billed to your own provider key.
 - **Hosted or local execution.** Runs use a provider-hosted sandbox by default. A local Podman worker is also available.
 - **Verified findings.** A finding must quote an expectation and include an assertion that fails on observed evidence. An independent session must then reproduce the failure.
 - **Findings inbox.** Triage, grouping of repeat reports, history search, fix checks, and saved regression tests.
-- **Schedules.** Interval or cron schedules with time zones, run caps, budget caps, and stop-on-finding.
 - **Credentials and files.** Saved API tokens are delivered through host-restricted vaults. `{{login:*}}` placeholders supply login details. You can attach input files to an agent.
 - **Pinned CLI tools.** Sandboxes can install checksum-verified `gh`, `stripe`, and `jq`.
-- **Integrations.** Signed webhooks, Slack, Discord, Linear, and GitHub (PR visual review and deployment status).
-- **Draft fixes.** Lux can open a draft PR with a fix and a regression check for a confirmed bug in a project's GitHub repository. See [Draft fixes](#draft-fixes).
+- **Integrations.** Signed webhooks, Slack, Discord, Linear, and GitHub (preview checks on pull requests, and review of draft fixes).
+- **Source code.** Lux can read a public GitHub repository before it tests. See [Let Lux read the code](#let-lux-read-the-code).
+- **Draft fixes.** Lux can open a draft PR with a fix and a regression check for a bug it found. The GitHub repository must be public. See [Draft fixes](#draft-fixes).
 
 ## Quick start: standalone CLI
 
@@ -64,14 +67,26 @@ To test an app on your own computer, use its normal `localhost` URL and allow lo
 ## Create an agent
 
 1. Add a project with its application origin and expected behavior.
-2. Create an agent with an assignment, role, scope, stop rule, and limits.
-3. Start it. Open the run to review coverage, activity, findings, evidence, and cleanup.
+2. Create an agent with an assignment and limits.
+3. Start it. Open the run to review coverage, activity, findings, and evidence.
 
 Example expectations:
 
 > Invalid credentials must return HTTP 401. A customer can only read their own records.
 
-Example scope:
+### Let Lux read the code
+
+Set `sourceRepository` on the project to its public GitHub repository, as `owner/repository`. You can set it through the API or MCP, not in the dashboard yet:
+
+```sh
+node scripts/lux.mjs api PATCH /projects/<project-id> '{"sourceRepository":"owner/repository"}'
+```
+
+Lux reads the default branch and lists what could go wrong. It then tries each suspect in the running app, and reports the ones that fail there.
+
+### Restrict paths
+
+An agent can use every path and method on the project's origin unless you add rules. Rules are enforced only by the `lux` command line tool and local workers. The hosted sandbox rejects an agent that has them.
 
 ```text
 GET /login test
@@ -81,13 +96,13 @@ POST /api/accounts support
 GET,DELETE /api/accounts/* support
 ```
 
-Paths are exact unless they end with `*`. Scope covers methods and paths, not query values.
+Paths are exact unless they end with `*`. Rules cover methods and paths, not query values.
 
 - `test` allows exploration and findings.
 - `support` allows setup and verification, but cannot be the main surface for a finding.
-- `session` marks a write that only changes login state. Any other write needs a registered cleanup operation.
+- `session` marks a write that only changes login state.
 
-Every browser request needs a matching scope rule, including scripts, styles, and images. Add asset paths as support rules, such as `GET /_next/static/* support`. Requests to other origins, popups, downloads, service workers, and WebSockets are blocked. When a missing rule blocks a journey, the run reports it rather than widening the scope.
+Scripts, styles, and images can load without a rule. With `strictBrowserScope` on, they need one too, such as `GET /_next/static/* support`. When a missing rule blocks a journey, the run reports it rather than widening the scope.
 
 ## Evidence and confirmation
 
@@ -95,9 +110,11 @@ A candidate finding must quote an expectation from the assignment or project not
 
 "Confirmed" means the evidence check passed. It is not a proof of correctness. The model still judges whether an expectation and procedure are appropriate, and cases with undefined expectations stay unresolved.
 
-## Cleanup
+## Test data
 
-Agents create accounts and records only through scoped product operations. Lux makes no hidden database writes. Each resource write needs a registered delete operation and an independent check that the resource is gone. Cleanup runs after completion, cancellation, or a limit. A deletion that fails or can't be confirmed stays visible and is not retried blindly.
+Agents create accounts and records only through the product itself. By default they use disposable data and clean up what they create. If an account exists only for testing, set the project's `testAccount` to `dedicated` so agents keep the data for later runs.
+
+With `requireCleanup` on, Lux blocks a write until the agent has registered how to delete the record, then checks that the record is gone. A deletion that fails or can't be confirmed stays visible and is not retried blindly. Like path rules, this needs the `lux` command line tool or a local worker.
 
 ## API, MCP, and chat
 
@@ -107,7 +124,7 @@ Agents create accounts and records only through scoped product operations. Lux m
 
 ## Draft fixes
 
-Lux can open a draft pull request that fixes a confirmed bug. Set this up per project under **Automatic fixes**:
+Lux can open a draft pull request that fixes a bug it found. Set this up per project under **Automatic fixes**:
 
 1. Connect the Lux GitHub app with Contents and Pull requests write access.
 2. Choose the repository. It must be public. Fixes branch from its default branch.
@@ -140,4 +157,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. Report se
 
 ## License
 
-Lux is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, modify, and share it for any noncommercial purpose. Commercial use requires a separate license from the author.
+Lux is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, modify, and share it for any noncommercial purpose. Commercial use requires a separate license from the author.
