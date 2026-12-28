@@ -1353,7 +1353,9 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         ? "Check inconclusive"
         : "Invalid agent report"
       : blockers.length
-        ? "Testing blocked"
+        ? run.investigation
+          ? "Investigation blocked"
+          : "Testing blocked"
         : answer
           ? run.reportRequest?.state === "sent"
             ? `Reported at the ${run.reportRequest.limit} limit`
@@ -1363,7 +1365,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   await store.event(
     run.id,
     blockers.length
-      ? "Testing was blocked. Cleaning up the hosted sandbox."
+      ? `${run.investigation ? "The investigation" : "Testing"} was blocked. Cleaning up the hosted sandbox.`
       : answer
         ? "Agent finished its task."
         : "Agent ended without a final answer.",

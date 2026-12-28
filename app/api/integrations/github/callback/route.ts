@@ -16,14 +16,12 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 async function execute(request: NextRequest) {
+  const returnTo = request.cookies.get("lux_github_return")?.value;
   try {
     const identity = await currentIdentity();
     ensure(identity, "Sign in to connect GitHub.", 401);
-    ensure(
-      !request.nextUrl.searchParams.has("error"),
-      "GitHub connection was not approved.",
-      400,
-    );
+    if (request.nextUrl.searchParams.has("error"))
+      return goTo(githubReturnDestination(undefined, returnTo, "cancelled"));
     const owner = await withWorkspaceRequest(
       request,
       identity.owner,
@@ -38,29 +36,34 @@ async function execute(request: NextRequest) {
       request.nextUrl.searchParams.get("state"),
       request.nextUrl.searchParams.get("code"),
     );
-    const destination = githubReturnDestination(
-      agentId,
-      request.cookies.get("lux_github_return")?.value,
-    );
-    const response = NextResponse.redirect(destination);
-    response.cookies.set("lux_github_install", "", {
-      httpOnly: true,
-      secure: new URL(appOrigin()).protocol === "https:",
-      sameSite: "lax",
-      path: "/api/integrations/github",
-      maxAge: 0,
-    });
-    response.cookies.set("lux_github_return", "", {
-      httpOnly: true,
-      secure: new URL(appOrigin()).protocol === "https:",
-      sameSite: "lax",
-      path: "/api/integrations/github",
-      maxAge: 0,
-    });
-    return response;
+    return goTo(githubReturnDestination(agentId, returnTo));
   } catch (error) {
-    return failure(error);
+    const refusal = failure(error);
+    // Signing in comes first. Anything else can be tried again in Lux.
+    return refusal.status === 401
+      ? refusal
+      : goTo(githubReturnDestination(undefined, returnTo, "failed"));
   }
+}
+
+/** Ends the connection attempt and returns to a page of Lux. */
+function goTo(destination: URL) {
+  const response = NextResponse.redirect(destination);
+  response.cookies.set("lux_github_install", "", {
+    httpOnly: true,
+    secure: new URL(appOrigin()).protocol === "https:",
+    sameSite: "lax",
+    path: "/api/integrations/github",
+    maxAge: 0,
+  });
+  response.cookies.set("lux_github_return", "", {
+    httpOnly: true,
+    secure: new URL(appOrigin()).protocol === "https:",
+    sameSite: "lax",
+    path: "/api/integrations/github",
+    maxAge: 0,
+  });
+  return response;
 }
 
 export async function GET(request: NextRequest) {

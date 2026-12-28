@@ -55,7 +55,10 @@ import {
 import { verificationSettingsSchema } from "./verification-settings.ts";
 import { repositoryTestsSchema } from "./repository-tests.ts";
 import { agentOrganizationSchema } from "./agent-organization.ts";
-import { githubIssueInputSchema } from "./github-issue-inputs.ts";
+import {
+  githubIssueInputSchema,
+  repositoryBranchesSchema,
+} from "./github-issue-inputs.ts";
 import {
   supportAccessSchema,
   supportReadQuery,
@@ -224,7 +227,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
       page: z.number().int().min(1).max(100).optional(),
     })
     .strict(),
-  "GET /repositories/branches": githubIssueInputSchema,
+  "GET /repositories/branches": repositoryBranchesSchema,
   "GET /reviews/media": reviewRepositorySchema
     .extend({
       sha: z.string().regex(/^[a-f0-9]{40}$/),

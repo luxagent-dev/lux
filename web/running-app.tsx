@@ -2,15 +2,12 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
-import {
-  projectRepository,
-  runningApps,
-  sameProjectOrigin,
-} from "../src/repository-address.ts";
+import { runningApps, sameProjectOrigin } from "../src/repository-address.ts";
 import type { RequestFn, State } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
 
-/** An app's origin. Accepts "example.com" as well as a full address. */
+/** An app's origin. Accepts "example.com" as well as a full address. GitHub's
+ * pages are code or about code, so they are no app, whatever their path. */
 export function appOrigin(text: string) {
   const value = text.trim();
   const address = /^[a-z][a-z0-9+.-]*:\/\//i.test(value)
@@ -19,6 +16,7 @@ export function appOrigin(text: string) {
   if (!URL.canParse(address)) return undefined;
   const url = new URL(address);
   return /^https?:$/.test(url.protocol) &&
+    !/^(?:www\.)?github\.com\.?$/.test(url.hostname) &&
     (url.hostname.includes(".") || url.hostname === "localhost")
     ? url.origin
     : undefined;
@@ -65,7 +63,7 @@ export function RunningAppDialog({
     event.preventDefault();
     if (saving) return;
     const origin = appOrigin(address);
-    if (!origin || projectRepository({ origin })) {
+    if (!origin) {
       setError("Enter an address like https://staging.example.com.");
       document.getElementById("running-app-address")?.focus();
       return;

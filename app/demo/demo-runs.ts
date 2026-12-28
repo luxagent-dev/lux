@@ -918,18 +918,21 @@ function advance(db: Db, run: Run, hooks: RunHooks) {
   const steps = scriptFor(run.snapshot.project.origin).steps;
   const step = steps[state.index];
   if (!step) {
-    const confirmed = db.findings.filter(
-      (item) => item.runId === run.id && item.status === "confirmed",
-    ).length;
+    // A bug that an earlier run reported was found again.
+    const found = db.findings.some(
+      (item) =>
+        item.runId === run.id &&
+        ["confirmed", "duplicate"].includes(item.status),
+    );
     finish(
       db,
       run,
       hooks,
       run.investigation
-        ? confirmed
+        ? found
           ? "Finished reading the code."
           : "Finished reading the code with no bugs found."
-        : confirmed
+        : found
           ? "Testing finished. Cleanup will be verified."
           : "Testing finished with no bugs found.",
     );
@@ -1109,8 +1112,12 @@ export function startFixCheck(
       run.completedAt = now;
       run.stopReason =
         outcome === "fixed"
-          ? "The saved steps no longer reproduce the bug."
-          : "The saved steps still reproduce the bug.";
+          ? run.investigation
+            ? "The code no longer has the bug."
+            : "The saved steps no longer reproduce the bug."
+          : run.investigation
+            ? "The code still has the bug."
+            : "The saved steps still reproduce the bug.";
       event(db, run, run.stopReason);
       touch(db, run);
       hooks.completed(run);

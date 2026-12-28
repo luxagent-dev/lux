@@ -26,6 +26,17 @@ export function repositoryPage(address: string) {
   return repository ? { repository, page: page.join("/") } : undefined;
 }
 
+/** What a page such as tree/next opens: a branch, a tag or a commit, and perhaps
+ * a folder in it. */
+export function treePath(page = "") {
+  const path = /^tree\/(.+)$/.exec(page)?.[1];
+  try {
+    return path && decodeURIComponent(path);
+  } catch {
+    return undefined;
+  }
+}
+
 export const repositoryAt = (address: string) =>
   repositoryPage(address)?.repository;
 
@@ -45,6 +56,23 @@ export const opensRepository = (address: string) =>
 export const targetName = (origin: string) =>
   projectRepository({ origin }) ?? new URL(origin).host;
 
+/** The address that someone typed in a chat. "owner/name" is a repository on
+ * GitHub, because no owner has a dot in its name. */
+export function typedAddress(text: string) {
+  const value = text.trim().replace(/^<|>$/g, "");
+  const address = /^[\w-]+\/[\w.-]+$/.test(value)
+    ? repositoryUrl(value)
+    : /^[a-z][a-z0-9+.-]*:/i.test(value)
+      ? value
+      : `https://${value}`;
+  const url = URL.canParse(address) ? new URL(address) : undefined;
+  return url?.hostname.includes(".") || url?.hostname === "localhost"
+    ? url
+    : undefined;
+}
+export const typedAddressMessage =
+  "Use a GitHub repository, such as owner/repository, or an app address, such as https://staging.example.com.";
+
 export const wholeRepositoryMessage =
   "Use the repository's own address, such as https://github.com/owner/repository.";
 
@@ -62,12 +90,19 @@ export function commandTarget(url: URL) {
     : undefined;
 }
 
+// A cut must not leave half of an emoji, which the database refuses.
+const cut = (name: string, length: number) =>
+  name.slice(0, length).replace(/[\ud800-\udbff]$/, "");
+
+// The name with a number, within the 200 characters that a name may have.
+const numbered = (name: string, number: number) =>
+  number === 1 ? cut(name, 200) : `${cut(name, 190)} ${number}`;
+
 /** The name, or the name with the next free number when it is taken. */
 export function freeName(name: string, taken: readonly string[]) {
   const used = new Set(taken.map((value) => value.toLowerCase()));
   for (let number = 1; ; number++) {
-    const next =
-      number === 1 ? name.slice(0, 200) : `${name.slice(0, 190)} ${number}`;
+    const next = numbered(name, number);
     if (!used.has(next.toLowerCase())) return next;
   }
 }
@@ -76,13 +111,31 @@ const automaticName = (name: string, repository: string) =>
   name === DEFAULT_AGENT_NAME ||
   name.toLowerCase() === repository.toLowerCase();
 
+const nameFor = (repository: string, branch?: string | null) =>
+  branch ? `${repository} (${branch})` : repository;
+
+/** Whether Lux gave this name to an agent of the repository and branch. */
+function generatedName(
+  name: string,
+  repository: string,
+  branch?: string | null,
+) {
+  const number = Number(/ (\d+)$/.exec(name)?.[1] ?? 1);
+  return [1, number].some(
+    (value) =>
+      numbered(nameFor(repository, branch), value).toLowerCase() ===
+      name.toLowerCase(),
+  );
+}
+
+type Named = { name: string; task: string; branch?: string | null };
+type Target = { id?: string; origin: string };
+
 /** A repository's new agent needs no task and no name from a person. Lux decides
  * where to look, and the name says which repository and branch it reads. */
-export function repositoryAgent<
-  T extends { name: string; task: string; branch?: string | null },
->(
+export function repositoryAgent<T extends Named>(
   agent: T,
-  project: { id?: string; origin: string },
+  project: Target,
   agents: readonly { name: string; projectId: string }[],
 ): T {
   const repository = projectRepository(project);
@@ -92,12 +145,70 @@ export function repositoryAgent<
     task: agent.task === DEFAULT_TEST.task ? INVESTIGATION_TASK : agent.task,
     name: automaticName(agent.name, repository)
       ? freeName(
-          agent.branch ? `${repository} (${agent.branch})` : repository,
+          nameFor(repository, agent.branch),
           agents
             .filter((item) => item.projectId === project.id)
             .map((item) => item.name),
         )
       : agent.name,
+  };
+}
+
+/** Whether saving `agent` as a new one would only repeat `saved`. */
+export function repeatsAgent(saved: Named, agent: Named, project: Target) {
+  const repository = projectRepository(project);
+  return (
+    saved.task === repositoryAgent(agent, project, []).task &&
+    (saved.branch ?? null) === (agent.branch ?? null) &&
+    (repository && automaticName(agent.name, repository)
+      ? generatedName(saved.name, repository, agent.branch)
+      : saved.name === agent.name)
+  );
+}
+
+/** An edited agent. A name and a task that Lux wrote follow what the agent now
+ * reads; those of a person stay. `agents` leaves out the agent itself. */
+export function editedAgent<T extends Named>(
+  agent: T,
+  project: Target,
+  before: Named & { project: Target },
+  agents: readonly { name: string; projectId: string }[],
+): T {
+  const left = projectRepository(before.project);
+  const kept =
+    before.project.origin === project.origin &&
+    (before.branch ?? null) === (agent.branch ?? null);
+  const follows =
+    !!left &&
+    agent.name === before.name &&
+    generatedName(before.name, left, before.branch);
+  if (follows && kept)
+    return {
+      ...repositoryAgent(agent, project, []),
+      name: before.name,
+    };
+  if (projectRepository(project))
+    return repositoryAgent(
+      follows ? { ...agent, name: DEFAULT_AGENT_NAME } : agent,
+      project,
+      agents,
+    );
+  return {
+    ...agent,
+    ...(follows
+      ? {
+          name: freeName(
+            targetName(project.origin),
+            agents
+              .filter((item) => item.projectId === project.id)
+              .map((item) => item.name),
+          ),
+        }
+      : {}),
+    task:
+      left && agent.task === INVESTIGATION_TASK
+        ? DEFAULT_TEST.task
+        : agent.task,
   };
 }
 
