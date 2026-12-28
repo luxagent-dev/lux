@@ -1,192 +1,367 @@
 "use client";
 
-import { useStaticSearch } from "fumadocs-core/search/client/orama-static";
-import { useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { listed } from "../lib/navigation.ts";
+import {
+  SECTIONS,
+  find,
+  marks,
+  type IndexedPage,
+  type Result,
+} from "../lib/search.ts";
 import { Icon } from "./icons.tsx";
+import { useGo } from "./reading.ts";
 
 const OPEN = "lux-search";
-const plain = (text: string) => text.replace(/[`*]/g, "");
+const RECENT = "lux-docs-recent";
+export const openSearch = () => dispatchEvent(new Event(OPEN));
 
-/** The search field in the sidebar, or only its icon in the bar of a phone. */
-export function SearchButton({ compact = false }: { compact?: boolean }) {
+let index: Promise<IndexedPage[]> | undefined;
+/** The index is one file. A failed download is tried again the next time. */
+function load() {
+  index ??= fetch("/search.json")
+    .then((response) => {
+      if (!response.ok) throw new Error(`${response.status}`);
+      return response.json() as Promise<IndexedPage[]>;
+    })
+    .catch((error: unknown) => {
+      index = undefined;
+      throw error;
+    });
+  return index;
+}
+
+/** ⌘ on Apple's systems, Ctrl elsewhere. */
+function useCommandKey() {
+  const [name, setName] = useState("⌘K");
+  useEffect(() => {
+    if (!/Mac|iPhone|iPad/.test(navigator.userAgent)) setName("Ctrl K");
+  }, []);
+  return name;
+}
+
+const KEY =
+  "rounded-[0.4375rem] border border-edge px-1.5 font-ui text-[0.75rem] font-medium leading-[1.125rem] text-sub";
+
+/** The search field in the sidebar. A folded sidebar has only its icon. */
+export function SearchButton({ small }: { small: boolean }) {
+  const command = useCommandKey();
   return (
     <button
       type="button"
       aria-label="Search the docs"
       aria-keyshortcuts="Meta+K Control+K /"
-      onClick={() => dispatchEvent(new Event(OPEN))}
-      className={
-        compact
-          ? "grid size-11 cursor-pointer place-items-center rounded-[0.5rem] text-nav hover:text-ink lg:hidden"
-          : "flex h-9 w-full cursor-pointer items-center gap-2 rounded-[0.5rem] border border-edge px-2.5 font-ui text-[max(0.9375rem,13px)] text-sub transition-colors duration-100 hover:text-ink"
-      }
+      onClick={openSearch}
+      onPointerEnter={() => void load().catch(() => {})}
+      className={`flex h-9 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-[0.625rem] border border-edge bg-main px-2.5 text-sub transition-colors duration-150 hover:border-sub hover:text-ink max-lg:h-11 ${small ? "lg:w-10 lg:px-[0.6875rem]" : ""}`}
     >
-      <Icon
-        name="search"
-        className={compact ? "size-[1.25rem]" : "size-[1.0625rem]"}
-      />
-      {!compact && (
-        <>
-          Search
-          <kbd className="ml-auto font-ui text-[max(0.8125rem,12px)]">/</kbd>
-        </>
-      )}
+      <Icon name="search" />
+      <span className={`contents ${small ? "lg:hidden" : ""}`}>
+        Search
+        <kbd className={`ml-auto ${KEY}`}>{command}</kbd>
+      </span>
     </button>
   );
 }
 
-/**
- * Search over the whole docs, in the browser. The index is a file that loads the
- * first time someone types. Arrow keys choose a result and Enter opens it.
- */
+/** What people see before they type: where they were, then the first pages. */
+function start(pages: IndexedPage[], recent: string[]): Result[] {
+  const as = (url: string, group?: string): Result[] => {
+    const page = pages.find((item) => item.url === url);
+    if (!page) return [];
+    const { title, detail } = page;
+    return [{ url, title, detail, group: group ?? page.group, part: false }];
+  };
+  const seen = recent.slice(0, 3);
+  const first = [
+    "/",
+    "/quickstart",
+    "/payment",
+    "/runs",
+    "/coding-agents",
+    "/api",
+  ];
+  return [
+    ...seen.flatMap((url) => as(url, "Recent")),
+    ...first.filter((url) => !seen.includes(url)).flatMap((url) => as(url)),
+  ].slice(0, 8);
+}
+
+function Marked({
+  text,
+  query,
+  look,
+}: {
+  text: string;
+  query: string;
+  look: string;
+}) {
+  return marks(text, query).map((piece, at) =>
+    piece.hit ? (
+      <mark key={at} className={`bg-transparent ${look}`}>
+        {piece.text}
+      </mark>
+    ) : (
+      piece.text
+    ),
+  );
+}
+
+/** Search over every page, in the browser. */
 export function Search() {
-  const router = useRouter();
+  const go = useGo();
+  const path = usePathname();
+  const command = useCommandKey();
   const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const mouse = useRef({ x: -1, y: -1 });
   const listId = useId();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState(0);
-  const { search, onSearchChange, data, error, isLoading } = useStaticSearch({
-    from: "/search.json",
-  });
-  const query = search.trim();
+  const [pages, setPages] = useState<IndexedPage[]>();
+  const [failed, setFailed] = useState(false);
+  const [recent, setRecent] = useState<string[]>([]);
+  /** Enter came before the index did. */
+  const [waiting, setWaiting] = useState(false);
+
+  // Remembers the last pages, for the list before anyone types.
+  useEffect(() => {
+    if (!listed.some(({ href }) => href === path)) return;
+    try {
+      const old = JSON.parse(localStorage.getItem(RECENT) ?? "[]") as string[];
+      const next = [path, ...old.filter((url) => url !== path)].slice(0, 5);
+      localStorage.setItem(RECENT, JSON.stringify(next));
+      setRecent(next.slice(1));
+    } catch {
+      // Without storage there are no recent pages.
+    }
+  }, [path]);
 
   useEffect(() => {
-    const open = () => {
-      if (dialog.current?.open) return;
-      dialog.current?.showModal();
-      dialog.current?.querySelector("input")?.select();
+    // Early, so the first search has nothing to wait for.
+    const early = setTimeout(() => void load().catch(() => {}), 1500);
+    const show = () => {
+      if (dialog.current!.open) return;
+      // The field has to be there when the window opens, to take the focus.
+      flushSync(() => {
+        setQuery("");
+        setChosen(0);
+        setWaiting(false);
+        setFailed(false);
+        setOpen(true);
+      });
+      dialog.current!.showModal();
+      input.current!.focus();
+      load().then(setPages, () => setFailed(true));
     };
     const key = (event: KeyboardEvent) => {
       const typing = (event.target as Element).closest?.(
         "input, textarea, select, [contenteditable]",
       );
       const slash =
-        event.key === "/" && !typing && !event.metaKey && !event.ctrlKey;
+        event.key === "/" &&
+        !typing &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey;
       const command =
-        event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey);
+        event.key.toLowerCase() === "k" &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey;
       if (!slash && !command) return;
       event.preventDefault();
-      open();
+      if (command && dialog.current!.open) dialog.current!.close();
+      else show();
     };
-    addEventListener(OPEN, open);
+    addEventListener(OPEN, show);
     addEventListener("keydown", key);
     return () => {
-      removeEventListener(OPEN, open);
+      clearTimeout(early);
+      removeEventListener(OPEN, show);
       removeEventListener("keydown", key);
     };
   }, []);
-  useEffect(() => setChosen(0), [data]);
 
-  // Each result names its page once, then the parts of it that match.
-  const results = (data?.items ?? [])
-    .flatMap((item) => ("rows" in item ? item.rows : [item]))
-    .slice(0, 24);
+  const results = !pages
+    ? []
+    : query.trim()
+      ? find(pages, query)
+      : start(pages, recent);
   const at = Math.min(chosen, results.length - 1);
 
-  function go(url: string) {
-    dialog.current?.close();
-    router.push(url);
+  function pick(url: string) {
+    dialog.current!.close();
+    go(url);
   }
+  const change = (words: string) => {
+    setQuery(words);
+    setChosen(0);
+    setWaiting(false);
+  };
+  useEffect(() => {
+    if (!waiting || !pages) return;
+    setWaiting(false);
+    if (results[0]) pick(results[0].url);
+  });
 
   return (
     <dialog
       ref={dialog}
       aria-label="Search the docs"
+      onClose={() => setOpen(false)}
+      onCancel={(event) => {
+        // Escape clears the words first, and closes the second time.
+        if (!query) return;
+        event.preventDefault();
+        change("");
+      }}
       onClick={(event) => {
         if (event.target === event.currentTarget) event.currentTarget.close();
       }}
-      className="mx-auto mb-auto mt-[12vh] max-h-[70vh] w-[min(40rem,calc(100vw-2rem))] overflow-hidden rounded-[0.75rem] border border-edge bg-menu font-ui text-text shadow-[var(--console-shadow)] max-sm:mt-3"
+      className="search mx-auto mb-auto mt-24 w-[min(37.5rem,calc(100vw-1.5rem))] overflow-hidden rounded-[1.25rem] border border-edge bg-menu p-0 text-text shadow-[var(--console-shadow)] max-sm:mt-3"
     >
-      <div className="flex max-h-[70vh] flex-col">
-        <div className="flex items-center gap-2.5 border-b border-line px-4 text-sub focus-within:border-focus">
-          <Icon name="search" />
-          <input
-            type="text"
-            role="combobox"
-            aria-label="Search the docs"
-            aria-expanded={results.length > 0}
-            aria-controls={listId}
-            aria-activedescendant={
-              results.length ? `${listId}-${at}` : undefined
-            }
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="Search"
-            value={search}
-            onChange={(event) => onSearchChange(event.target.value)}
-            onKeyDown={(event) => {
-              const move =
-                event.key === "ArrowDown"
-                  ? 1
-                  : event.key === "ArrowUp"
-                    ? -1
-                    : 0;
-              if (move && results.length) {
+      {open && (
+        <>
+          <div className="flex h-14 items-center gap-2 bg-active pl-4 pr-3">
+            <Icon name="search" className="size-[1.0625rem] text-nav" />
+            <input
+              ref={input}
+              type="text"
+              role="combobox"
+              aria-label="Search the docs"
+              aria-expanded={results.length > 0}
+              aria-controls={listId}
+              aria-activedescendant={
+                results.length ? `${listId}-${at}` : undefined
+              }
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              enterKeyHint="go"
+              placeholder="Search pages, endpoints and sections"
+              value={query}
+              onChange={(event) => change(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  if (query) change("");
+                  else dialog.current!.close();
+                }
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  if (results[at]) pick(results[at].url);
+                  else if (!pages && query.trim()) setWaiting(true);
+                }
+                const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+                if (!move || !results.length) return;
                 event.preventDefault();
                 const next = (at + move + results.length) % results.length;
                 setChosen(next);
                 document
                   .getElementById(`${listId}-${next}`)
                   ?.scrollIntoView({ block: "nearest" });
-              }
-              if (event.key === "Enter" && results[at]) go(results[at].url);
-            }}
-            className="h-12 min-w-0 flex-1 bg-transparent text-[16px] text-ink outline-none! placeholder:text-sub"
-          />
-          <button
-            type="button"
-            onClick={() => dialog.current?.close()}
-            className="-mr-2 h-10 cursor-pointer rounded-[0.4375rem] px-2 text-[max(0.8125rem,12px)] text-sub hover:text-ink"
-          >
-            Close
-          </button>
-        </div>
-        <ul
-          id={listId}
-          role="listbox"
-          aria-label="Results"
-          className="overflow-y-auto overscroll-contain"
-        >
-          {query &&
-            results.map((result, index) => (
-              <li
-                key={`${result.id}-${index}`}
-                id={`${listId}-${index}`}
-                role="option"
-                aria-selected={index === at}
-                onPointerMove={() => index !== at && setChosen(index)}
-                onClick={() => go(result.url)}
-                className={`mx-1.5 cursor-pointer rounded-[0.375rem] px-2.5 py-2 text-[max(0.9375rem,13px)] leading-[1.45] first:mt-1.5 last:mb-1.5 aria-selected:bg-active ${
-                  result.type === "page"
-                    ? "font-medium text-ink"
-                    : result.type === "heading"
-                      ? "pl-6 text-name"
-                      : "pl-6 text-sub"
-                }`}
+              }}
+              className="h-full min-w-0 flex-1 bg-transparent text-[1rem] text-ink outline-none! placeholder:text-sub sm:text-[0.9375rem]"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  change("");
+                  input.current!.focus();
+                }}
+                className="h-8 cursor-pointer rounded-[0.5rem] px-2 text-[0.8125rem] text-nav hover:bg-active hover:text-ink max-lg:h-11"
               >
-                <span className="line-clamp-2">{plain(result.content)}</span>
-              </li>
-            ))}
-        </ul>
-        <p
-          role="status"
-          className={
-            query && !results.length
-              ? "px-4 py-5 text-[max(0.9375rem,13px)] text-sub"
-              : "sr-only"
-          }
-        >
-          {!query
-            ? ""
-            : error
-              ? "Search didn’t load. Check your connection and try again."
-              : results.length
+                Clear
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="Close search"
+              onClick={() => dialog.current!.close()}
+              className="h-8 cursor-pointer rounded-[0.5rem] px-2 text-[0.8125rem] font-medium text-nav hover:bg-active hover:text-ink max-lg:h-11"
+            >
+              Esc
+            </button>
+            <kbd className={`${KEY} max-sm:hidden`}>{command}</kbd>
+          </div>
+          <div
+            id={listId}
+            role="listbox"
+            aria-label="Results"
+            className="max-h-[min(31rem,calc(100dvh-10rem))] overflow-y-auto overscroll-contain p-2 empty:hidden"
+          >
+            {results.map((result, place) => {
+              const { url, title, detail, group, part } = result;
+              return (
+                <div key={`${group}${url}`}>
+                  {group !== results[place - 1]?.group && (
+                    <div className="flex h-8 items-center px-2.5 pt-1 text-[0.8125rem] font-medium text-sub">
+                      {group}
+                    </div>
+                  )}
+                  <div
+                    id={`${listId}-${place}`}
+                    role="option"
+                    aria-selected={place === at}
+                    onPointerMove={({ clientX: x, clientY: y }) => {
+                      // A list that scrolls under a still mouse chooses nothing.
+                      if (x === mouse.current.x && y === mouse.current.y)
+                        return;
+                      mouse.current = { x, y };
+                      if (place !== at) setChosen(place);
+                    }}
+                    onClick={() => pick(url)}
+                    className="group flex h-[2.375rem] cursor-pointer items-center gap-2.5 rounded-[0.625rem] px-2.5 aria-selected:bg-accent-soft max-lg:h-11"
+                  >
+                    <Icon
+                      name={part && group === SECTIONS ? "hash" : "page"}
+                      className="size-4 text-sub group-aria-selected:text-accent"
+                    />
+                    <span className="max-w-[70%] shrink-0 truncate text-[0.875rem] text-ink">
+                      <Marked text={title} query={query} look="text-accent" />
+                    </span>
+                    <span className="truncate text-[0.8125rem] text-sub">
+                      <Marked text={detail} query={query} look="text-name" />
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {!results.length && (query.trim() || failed) && (
+            <div className="flex flex-col items-center px-6 pb-9 pt-7 text-center">
+              <Icon name="search" className="size-5 text-sub" />
+              <p className="mt-3 max-w-full text-[0.9375rem] font-medium text-ink [overflow-wrap:anywhere]">
+                {failed
+                  ? "Search didn’t load"
+                  : pages
+                    ? `No results for “${query.trim()}”`
+                    : "Loading search"}
+              </p>
+              <p className="mt-1 text-[0.8125rem] text-nav">
+                {failed
+                  ? "Check your connection, then close this and open it again."
+                  : pages
+                    ? "Try a different word or clear the search."
+                    : "This takes a moment the first time."}
+              </p>
+            </div>
+          )}
+          <p role="status" className="sr-only">
+            {query.trim() && pages
+              ? results.length
                 ? `${results.length} results`
-                : isLoading || data?.query !== search
-                  ? "Searching"
-                  : `Nothing about “${query}”.`}
-        </p>
-      </div>
+                : "No results"
+              : ""}
+          </p>
+        </>
+      )}
     </dialog>
   );
 }

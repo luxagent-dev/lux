@@ -1,47 +1,57 @@
-import { createSearchAPI } from "fumadocs-core/search/server";
-import { mdx } from "../../components/mdx.tsx";
-import { source } from "../../lib/source.ts";
+import type { IndexedPage } from "../../lib/search.ts";
+import { API_GROUP, placeOf } from "../../lib/navigation.ts";
+import { pageText, source } from "../../lib/source.ts";
 
-type Parts = Awaited<
-  ReturnType<
-    NonNullable<ReturnType<typeof source.getPage>>["data"]["structuredData"]
-  >
->;
+/** The words of Markdown, without its marks, its code and its pictures. */
+const plain = (text: string) =>
+  text
+    .replace(/^ *```[^]*?^ *```$/gm, " ")
+    .replace(/\(Picture: .*\)/g, " ")
+    .replace(/^Token permission: .*$/gm, " ")
+    .replace(/^\s*\|[\s|:-]+$/gm, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*(?:[-*]|\d+\.)\s+/gm, "")
+    .replace(/\s*\|\s*/g, " ")
+    .replace(/[`*\\]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 
-/** One result for each line, so a table row or an API field stands alone. */
-const byLine = (parts: Parts): Parts => ({
-  ...parts,
-  contents: parts.contents.flatMap(({ heading, content }) =>
-    content
-      .split("\n")
-      .map((line) =>
-        /^\s*\|/.test(line)
-          ? line
-              .split("|")
-              .map((cell) => cell.trim())
-              .filter((cell) => cell && !/^:?-+:?$/.test(cell))
-              .join(": ")
-          : line.replace(/^\s*(?:[-*]|\d+\.)\s+/, "").trim(),
-      )
-      .filter(Boolean)
-      .map((line) => ({ heading, content: line })),
-  ),
-});
-
-// The index is a file. The browser downloads it when someone starts to search.
+// The index is a file. The browser downloads it soon after the first page.
 export const dynamic = "force-static";
-export const { staticGET: GET } = createSearchAPI("advanced", {
-  indexes: () =>
-    Promise.all(
-      source.getPages().map(async ({ slugs, url, data }) => {
-        const page = source.getPage(slugs, { props: { components: mdx } })!;
-        return {
-          id: url,
-          url,
-          title: data.title,
-          description: data.description,
-          structuredData: byLine(await page.data.structuredData()),
-        };
-      }),
-    ),
-});
+export async function GET() {
+  const pages: IndexedPage[] = await Promise.all(
+    source.getPages().map(async ({ slugs, url, data }) => {
+      const { title, group } = placeOf(url);
+      // Each heading, its address, and the text up to the next one.
+      const [intro = "", ...parts] = (await pageText(slugs))!.split(
+        /^#{2,3} (.*?) \[#([\w-]+)\]$/m,
+      );
+      const sections = [{ id: "", title: "", words: plain(intro) }];
+      for (let at = 0; at < parts.length; at += 3)
+        sections.push({
+          id: parts[at + 1]!,
+          title: plain(parts[at]!),
+          words: plain(parts[at + 2]!),
+        });
+      // A page of the API is "Runs API" and not "Runs", so its name says more.
+      const api = group === API_GROUP;
+      return {
+        url,
+        title: api ? data.title : title,
+        ...(api || title === data.title ? {} : { also: data.title }),
+        detail: data.description ?? "",
+        group,
+        headings: sections.slice(1).map(({ id, title: heading, words }) => {
+          const operation = /^[A-Z]+ \/api\/v1\S*/.exec(words)?.[0];
+          return {
+            id,
+            title: heading,
+            ...(operation ? { detail: operation } : {}),
+          };
+        }),
+        text: sections.map(({ id, words }) => ({ id, words })),
+      };
+    }),
+  );
+  return Response.json(pages);
+}
