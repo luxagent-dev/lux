@@ -1,7 +1,8 @@
 import { asMarkdown } from "fumadocs-core/server";
-import { Fragment } from "react";
-import { readOperation, type Field } from "../lib/api.ts";
-import { MONO } from "./look.ts";
+import { Fragment, type ReactNode } from "react";
+import { CopyButton } from "./copy.tsx";
+import { ICON_BUTTON, MONO } from "./look.ts";
+import { API, readOperation, type Field } from "../lib/api.ts";
 
 const PLACES = {
   path: "in the path",
@@ -33,6 +34,7 @@ export function Operation({
   idempotencyKey,
   explain = {},
   others = false,
+  children,
 }: {
   id: string;
   /** Whether this operation reads the Idempotency-Key header. */
@@ -40,6 +42,8 @@ export function Operation({
   explain?: Record<string, string>;
   /** Lists the fields without an explanation by name only. */
   others?: boolean;
+  /** Samples of the request, above the fields. */
+  children?: ReactNode;
 }) {
   const { method, path, permission, roles, ...found } = readOperation(id);
   const shown = ({ name, place }: Field) =>
@@ -74,7 +78,13 @@ export function Operation({
     throw new Error(
       `${id} has the fields ${names.join(", ")}. Explain each one.`,
     );
-  const access = `Token permission: ${permission}.${roles.length ? ` Company roles: ${roles.length === 4 ? "all" : roles.join(", ")}.` : ""}`;
+  const facts = [
+    `Token permission: ${permission}`,
+    ...(roles.length
+      ? [`Company roles: ${roles.length === 4 ? "all" : roles.join(", ")}`]
+      : []),
+    ...(idempotencyKey ? ["Safe to retry with an Idempotency-Key"] : []),
+  ];
 
   if (asMarkdown())
     return (
@@ -84,7 +94,7 @@ export function Operation({
             {method} /api/v1{path}
           </code>
         </p>
-        <p>{access}</p>
+        <p>{`${facts.join(". ")}.`}</p>
         <ul>
           {all.map(({ name, type, place, required }) => (
             <li key={name}>
@@ -95,38 +105,65 @@ export function Operation({
         {rest.length > 0 && (
           <p>{`It also takes ${rest.map(({ name }) => `\`${name}\``).join(", ")}.`}</p>
         )}
+        {children}
       </>
     );
   return (
     <>
-      <p className="mt-4 flex gap-3 overflow-x-auto rounded-[0.625rem] border border-edge bg-card px-4 py-3 font-mono text-[max(0.875rem,12px)] leading-6 text-ink max-sm:flex-wrap max-sm:gap-x-3 max-sm:gap-y-0">
-        <span className="text-sub">{method}</span>
-        <span className="[overflow-wrap:anywhere]">/api/v1{path}</span>
-      </p>
-      <p className="mt-3 font-ui text-[max(0.875rem,12px)] leading-6 text-nav">
-        {access}
-      </p>
-      <dl className="my-6 border-t border-line">
-        {all.map(({ name, type, place, required }) => (
-          <div key={name} className="border-b border-line py-4">
-            <dt className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-              <code className="font-mono text-[max(0.9375rem,13px)] text-ink">
-                {name}
-              </code>
-              <span className="font-ui text-[max(0.8125rem,12px)] text-nav">
-                {type}
+      <div className="mt-4 flex min-h-11 items-center gap-2.5 rounded-[1rem] bg-raised py-1 pl-2 pr-1.5 ring-1 ring-line">
+        <span className="rounded-[0.5rem] bg-accent-soft px-[0.4375rem] py-0.5 font-mono text-[0.75rem] leading-[1.125rem] text-accent">
+          {method}
+        </span>
+        <code className="min-w-0 flex-1 font-mono text-[0.8125rem] leading-5 text-ink [overflow-wrap:anywhere]">
+          <span className="text-sub">{API.replace("https://", "")}</span>
+          {path}
+        </code>
+        <CopyButton
+          text={`${API}${path}`}
+          label="Copy endpoint address"
+          className={`no-print ${ICON_BUTTON}`}
+        />
+      </div>
+      <ul className="mt-2.5 flex flex-wrap gap-x-2 gap-y-0.5 px-0.5 text-[0.8125rem] leading-5 text-nav">
+        {facts.map((fact, at) => (
+          <li key={fact} className="flex gap-2">
+            {at > 0 && (
+              <span aria-hidden="true" className="text-sub">
+                •
               </span>
-              <span className="font-ui text-[max(0.8125rem,12px)] text-sub">
-                {required ? "required, " : ""}
-                {PLACES[place]}
-              </span>
-            </dt>
-            <dd className="mt-1">
-              <Words text={words[name]!} />
-            </dd>
-          </div>
+            )}
+            {fact}
+          </li>
         ))}
-      </dl>
+      </ul>
+      {children}
+      {all.length > 0 && (
+        <dl className="my-6 border-t border-line">
+          {all.map(({ name, type, place, required }) => (
+            <div key={name} className="border-b border-line py-3.5">
+              <dt className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <code className="font-mono text-[0.84375rem] text-ink">
+                  {name}
+                </code>
+                <span className="font-mono text-[0.78125rem] text-nav">
+                  {type}
+                </span>
+                <span className="text-[0.78125rem] text-sub">
+                  {PLACES[place]}
+                </span>
+                {required && (
+                  <span className="rounded-[0.4375rem] border border-edge px-1.5 text-[0.75rem] font-medium leading-[1.125rem] text-name">
+                    Required
+                  </span>
+                )}
+              </dt>
+              <dd className="mt-1 text-[0.875rem] leading-[1.375rem]">
+                <Words text={words[name]!} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {rest.length > 0 && (
         <p className="[overflow-wrap:anywhere]">
           <Words

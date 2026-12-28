@@ -19,19 +19,80 @@ A project is what Lux looks at: a repository or the address of an app. An agent 
     reuseProject:
       "`true` uses the project you already have for this address, instead of refusing.",
   }}
-/>
+>
 
-```bash
+<Samples>
+
+```bash {5-14}
 curl https://luxagent.dev/api/v1/setup \
   -H "Authorization: Bearer $LUX_TOKEN" \
   -H "Idempotency-Key: $(uuidgen)" \
   -H "Content-Type: application/json" \
   -d '{
-    "project": { "origin": "https://github.com/owner/repository" },
-    "agent": { "branch": "main", "maxCostCents": 250 },
+    "project": {
+      "origin": "https://github.com/owner/repository"
+    },
+    "agent": {
+      "branch": "main",
+      "maxCostCents": 250
+    },
     "reuseProject": true
   }'
 ```
+
+```ts {8-17}
+const response = await fetch("https://luxagent.dev/api/v1/setup", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Idempotency-Key": crypto.randomUUID(),
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    project: {
+      origin: "https://github.com/owner/repository",
+    },
+    agent: {
+      branch: "main",
+      maxCostCents: 250,
+    },
+    reuseProject: true,
+  }),
+});
+console.log(await response.json());
+```
+
+```python {13-22}
+import json
+import os
+import uuid
+from urllib.request import Request, urlopen
+
+request = Request(
+    "https://luxagent.dev/api/v1/setup",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Idempotency-Key": str(uuid.uuid4()),
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({
+        "project": {
+            "origin": "https://github.com/owner/repository",
+        },
+        "agent": {
+            "branch": "main",
+            "maxCostCents": 250,
+        },
+        "reuseProject": True,
+    }).encode(),
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
 
 The answer has the `project` and the `agent`. To pay for the run with Lux credits, leave `start` out and [start it](/api/runs#start-a-run) with the agent's `id`.
 
@@ -59,22 +120,100 @@ The answer has the `project` and the `agent`. To pay for the run with Lux credit
       "The schedule ends when its runs have used this much, in cents.",
     stopOnFinding: "`true` ends the schedule after a run that finds a bug.",
   }}
-/>
+>
 
-Fields you don't send stay as they are. A run that is under way keeps the settings it started with.
+<Samples>
 
 ```bash
 curl -X PATCH https://luxagent.dev/api/v1/agents/$AGENT_ID \
   -H "Authorization: Bearer $LUX_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"cronExpression":"0 2 * * *","scheduleTimeZone":"Europe/Paris"}'
+  -d '{
+    "cronExpression": "0 2 * * *",
+    "scheduleTimeZone": "Europe/Paris"
+  }'
 ```
+
+```ts
+const url = `https://luxagent.dev/api/v1/agents/${process.env.AGENT_ID}`;
+const response = await fetch(url, {
+  method: "PATCH",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    cronExpression: "0 2 * * *",
+    scheduleTimeZone: "Europe/Paris",
+  }),
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/agents/{os.environ['AGENT_ID']}",
+    method="PATCH",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({
+        "cronExpression": "0 2 * * *",
+        "scheduleTimeZone": "Europe/Paris",
+    }).encode(),
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+Fields you don't send stay as they are. A run that is under way keeps the settings it started with.
 
 A schedule needs a token with both `write` and `run`.
 
 ## List agents
 
-<Operation id="GET /agents" />
+<Operation id="GET /agents"
+>
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/agents \
+  -H "Authorization: Bearer $LUX_TOKEN"
+```
+
+```ts
+const response = await fetch("https://luxagent.dev/api/v1/agents", {
+  headers: { Authorization: `Bearer ${process.env.LUX_TOKEN}` },
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    "https://luxagent.dev/api/v1/agents",
+    headers={"Authorization": f"Bearer {os.environ['LUX_TOKEN']}"},
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
 
 This has the newest 100. `GET /agents/{id}` returns one. For older ones, use `POST /history/search` with `{"kind":"agent"}`.
 
@@ -93,7 +232,51 @@ This has the newest 100. `GET /agents/{id}` returns one. For older ones, use `PO
     testAccount:
       "`dedicated` if the test login is only for testing, so agents may keep the data they make.",
   }}
-/>
+>
+
+<Samples>
+
+```bash
+curl -X PATCH https://luxagent.dev/api/v1/projects/$PROJECT_ID \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"notes":"Discounts add up on purpose."}'
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/projects/${process.env.PROJECT_ID}`;
+const response = await fetch(url, {
+  method: "PATCH",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ notes: "Discounts add up on purpose." }),
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/projects/{os.environ['PROJECT_ID']}",
+    method="PATCH",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({"notes": "Discounts add up on purpose."}).encode(),
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
 
 ## Delete
 
@@ -102,6 +285,40 @@ This has the newest 100. `GET /agents/{id}` returns one. For older ones, use `PO
   explain={{
     id: "The agent to delete.",
   }}
-/>
+>
+
+<Samples>
+
+```bash
+curl -X DELETE https://luxagent.dev/api/v1/agents/$AGENT_ID \
+  -H "Authorization: Bearer $LUX_TOKEN"
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/agents/${process.env.AGENT_ID}`;
+const response = await fetch(url, {
+  method: "DELETE",
+  headers: { Authorization: `Bearer ${process.env.LUX_TOKEN}` },
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/agents/{os.environ['AGENT_ID']}",
+    method="DELETE",
+    headers={"Authorization": f"Bearer {os.environ['LUX_TOKEN']}"},
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
 
 Its runs and findings stay. `DELETE /projects/{id}` works the same way, after its agents are gone.

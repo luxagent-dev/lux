@@ -21,10 +21,34 @@ A token works for up to 90 days. Lux shows it once.
 
 Save it as `LUX_TOKEN` and check that it works:
 
+<Samples>
+
 ```bash
 curl https://luxagent.dev/api/v1/account \
   -H "Authorization: Bearer $LUX_TOKEN"
 ```
+
+```ts
+const response = await fetch("https://luxagent.dev/api/v1/account", {
+  headers: { Authorization: `Bearer ${process.env.LUX_TOKEN}` },
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    "https://luxagent.dev/api/v1/account",
+    headers={"Authorization": f"Bearer {os.environ['LUX_TOKEN']}"},
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
 
 A service account's token belongs to its workspace, so you don't have to name one.
 
@@ -36,7 +60,7 @@ Requests that start or create something take an `Idempotency-Key` header. Make a
 
 Every error has a sentence you can show to a person:
 
-```json
+```json title="Response"
 { "error": "Run has already ended." }
 ```
 
@@ -58,9 +82,33 @@ You can send 1,200 requests a minute that read and 300 that write.
 
 `GET /` returns the full list, with a JSON schema for each request:
 
+<Samples>
+
 ```bash
 curl https://luxagent.dev/api/v1 \
   -H "Authorization: Bearer $LUX_TOKEN"
 ```
+
+```ts
+const response = await fetch("https://luxagent.dev/api/v1", {
+  headers: { Authorization: `Bearer ${process.env.LUX_TOKEN}` },
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    "https://luxagent.dev/api/v1",
+    headers={"Authorization": f"Bearer {os.environ['LUX_TOKEN']}"},
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
 
 These pages explain the ones you need first: [agents and projects](/api/agents), [runs](/api/runs) and [findings](/api/findings).

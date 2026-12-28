@@ -1,5 +1,8 @@
 import api from "../api.json" with { type: "json" };
 
+/** Where the API is. */
+export const API = api.servers[0]!.url;
+
 // api.json comes from the code of the API. scripts/docs-api.ts writes it.
 type Schema = {
   type?: string | string[];
