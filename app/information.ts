@@ -153,7 +153,7 @@ export const informationPages: Record<string, PublicPage> = {
       ],
       [
         "Costs and limits",
-        "Your model provider bills your account for model use and hosted sandbox time. Cost limits are projected stop thresholds, not hard billing caps. Preflight checks key access, target access, and available account and platform capacity.",
+        "Lux credits pay for model use and hosted sandbox time. If you use your own key, your provider bills you directly. Cost limits are projected stop thresholds, not hard billing caps. Preflight checks key access, target access, and available account and platform capacity.",
       ],
       [
         "Review a result",
