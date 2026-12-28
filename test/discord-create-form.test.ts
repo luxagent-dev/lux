@@ -112,11 +112,11 @@ test("The create form preselects the account defaults within Discord limits", as
   );
   assert.equal(fields[0]!.label, "GitHub repository or app address");
   assert.equal(fields[0]!.component.required, true);
-  assert.equal(fields[1]!.label, "What to look for");
+  assert.equal(fields[1]!.label, "What to test in an app");
   assert.equal(fields[1]!.component.required, false);
   assert.equal(
     fields[1]!.description,
-    "Optional. Leave blank to look for any bug.",
+    "Optional. Leave blank for a repository. Lux decides what to look for.",
   );
   const models = fields[2]!.component.options!;
   assert(models.length <= 25);

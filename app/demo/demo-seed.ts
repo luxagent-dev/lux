@@ -252,7 +252,7 @@ export function seed(db: Db) {
   past(db, "Checkout", 60 * 24 * 3, quiet);
   past(db, "Account settings", 60 * 24 * 2 + 200, quiet);
   const docs = past(db, "Docs site", 60 * 24 * 2, quiet);
-  past(db, "Storefront code", 60 * 24 + 40, quiet);
+  past(db, "acme/storefront", 60 * 24 + 40, quiet);
   past(db, "Checkout", 60 * 5, quiet);
   fixedCheck(db, docs, "docs-signature-link", 60 * 20, "docs-guide");
 

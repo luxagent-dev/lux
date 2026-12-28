@@ -20,13 +20,13 @@ Choose **Connect GitHub** to pick from a list, or enter the repository's address
 
 ## Set up the investigation
 
-![The New investigation window, with the repository, branch, cost limit, time limit, and when to start.](/guides/new-investigation.webp "768x602")
+![The New investigation window, with the repository, branch, cost limit, time limit, and when to start.](/guides/new-investigation.webp "768x484")
 
 - **Branch.** Lux reads the newest commit when a run starts.
 - **Cost and time limits.** Lux stops the run when it reaches either one.
 - **When.** Start now, or choose hourly, daily or weekly. Lux credits pay for runs you start yourself. Scheduled runs need your own AI key.
 
-Lux decides where to look. It starts with the code that matters most.
+Lux decides where to look. It starts with the parts where a bug would do the most harm, and the next run on that branch starts with the parts it didn't reach.
 
 If something is missing, such as a key, Lux asks for it before the run starts.
 

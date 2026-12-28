@@ -75,11 +75,42 @@ try {
                 visible ? 1 : 0,
                 name,
               );
-            if (path === "findings" && !controls.length)
-              assert.equal(
-                await main.getByLabel("App address").count(),
-                visible ? 1 : 0,
-              );
+            if (path === "findings" && !controls.length) {
+              // Only people who can edit may choose a repository. Only people
+              // who manage credentials may connect GitHub.
+              const repository = main.getByLabel(/public repository/i);
+              const next = main.getByRole("button", {
+                name: "Continue",
+                exact: true,
+              });
+              assert.equal(await repository.count(), visible ? 1 : 0);
+              assert.equal(await next.count(), visible ? 1 : 0);
+              if (user !== owner)
+                assert.equal(
+                  await main
+                    .getByRole("button", { name: "Connect GitHub" })
+                    .count(),
+                  0,
+                );
+              if (visible) {
+                await page.route("**/api/repositories/branches?*", (route) =>
+                  route.fulfill({
+                    json: {
+                      repository: "northwind/invoices",
+                      defaultBranch: "main",
+                      branches: ["main"],
+                      more: false,
+                    },
+                  }),
+                );
+                await repository.fill("northwind/invoices");
+                await next.click();
+                await page
+                  .getByRole("dialog", { name: "New investigation" })
+                  .getByRole("button", { name: "Start investigation" })
+                  .waitFor({ timeout: 5000 });
+              }
+            }
             if (path.startsWith("agent/")) {
               const bugs = main.locator(".agent-open-bugs");
               if (controls.includes("Restore")) {
@@ -257,9 +288,7 @@ try {
       name: "Checkout",
       projectId: project.id,
     });
-    await check("findings", ".finding-inbox[data-inbox-ready]", [
-      "Run Checkout",
-    ]);
+    await check("findings", ".finding-inbox[data-inbox-ready]", ["Run now"]);
     const agentPath = "agent/" + agent.id;
     await check(agentPath, ".agent-detail-view", [
       "Edit agent settings",

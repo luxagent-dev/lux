@@ -213,6 +213,8 @@ export async function settleReservation(
       "Usage reservation belongs to another run.",
       409,
     );
+    // A hosted sandbox can end before the rest of its run's cleanup.
+    if (!job) stoppedAt = reservation.machine_stopped_at || stoppedAt;
     ensure(!startedAt || stoppedAt, "Worker end time is not confirmed.", 409);
     const charged = startedAt
       ? Math.max(

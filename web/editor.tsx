@@ -77,7 +77,11 @@ import {
 } from "../src/models.ts";
 import { EXECUTIONS, type Execution } from "../src/execution.ts";
 import { DEFAULT_TEST, INVESTIGATION_TASK } from "../src/test-defaults.ts";
-import { projectRepository } from "../src/repository-address.ts";
+import {
+  projectRepository,
+  repositoryUrl,
+  writtenTask,
+} from "../src/repository-address.ts";
 import { editorTitle } from "./editor-title.ts";
 
 export type EditorKind = "setup" | "agent" | "project" | "credential";
@@ -360,9 +364,12 @@ export function EditorDialog({
       Object.fromEntries(
         state.projects.map((project) => [
           project.id,
-          project.name && project.name !== project.origin
-            ? `${project.name} · ${project.origin}`
-            : project.origin,
+          // A repository's name already says where it is.
+          project.name === projectRepository(project)
+            ? project.name
+            : project.name && project.name !== project.origin
+              ? `${project.name} · ${project.origin}`
+              : project.origin,
         ]),
       ),
     [state.projects],
@@ -387,6 +394,12 @@ export function EditorDialog({
         ? projectRepository(project)
         : undefined;
   const defaultTask = repository ? INVESTIGATION_TASK : DEFAULT_TEST.task;
+  // Lux decides what to look for in a repository. Only a task that someone
+  // saved through the API is shown, so they can change or clear it.
+  const asksTask =
+    !repository ||
+    (defaults.task !== "" &&
+      !!writtenTask(defaults.task, { origin: repositoryUrl(repository) }));
   const updateRule = (id: string, patch: Partial<ScopeRow>) => {
     setScopeError("");
     setDraft((current) => ({
@@ -646,7 +659,7 @@ export function EditorDialog({
       const agent = {
         name:
           draft.agentName.trim() ||
-          suggestedAgentName(draft.task.trim() || defaultTask),
+          (repository ?? suggestedAgentName(draft.task.trim() || defaultTask)),
         task: draft.task.trim() || defaultTask,
         systemPrompt: "",
         expectations: draft.expectations,
@@ -985,21 +998,23 @@ export function EditorDialog({
                   change={(names) => update("apiCredentials", names)}
                 />
               ) : null}
-              <section className="setup-section">
-                <InputArea
-                  id="f-task"
-                  maxLength={MAX_AGENT_BRIEF_LENGTH}
-                  autoFocus={editor.type !== "setup"}
-                  label={marker(
-                    repository ? "What to look for" : "What should Lux test?",
-                    false,
-                  )}
-                  rows={5}
-                  value={draft.task}
-                  onValueChange={(value) => update("task", value)}
-                  placeholder={defaultTask}
-                />
-              </section>
+              {asksTask ? (
+                <section className="setup-section">
+                  <InputArea
+                    id="f-task"
+                    maxLength={MAX_AGENT_BRIEF_LENGTH}
+                    autoFocus={editor.type !== "setup"}
+                    label={marker(
+                      repository ? "What to look for" : "What should Lux test?",
+                      false,
+                    )}
+                    rows={5}
+                    value={draft.task}
+                    onValueChange={(value) => update("task", value)}
+                    placeholder={defaultTask}
+                  />
+                </section>
+              ) : null}
               {state.hosted &&
               editor.type === "agent" &&
               draft.projectId &&
@@ -1206,9 +1221,10 @@ export function EditorDialog({
                       maxLength={200}
                       value={draft.agentName}
                       onValueChange={(value) => update("agentName", value)}
-                      placeholder={suggestedAgentName(
-                        draft.task.trim() || defaultTask,
-                      )}
+                      placeholder={
+                        repository ??
+                        suggestedAgentName(draft.task.trim() || defaultTask)
+                      }
                     />
                     {repository ? null : (
                       <>
