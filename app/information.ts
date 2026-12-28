@@ -4,8 +4,13 @@ import { pricingSummary } from "./pricing-content.ts";
 // pricing-content.ts.
 export const SUPPORT_EMAIL = "holtzapplegavin@gmail.com";
 
+// The day the Privacy and Terms text on the site last changed.
+const POLICIES_UPDATED = "Last updated December 28, 2026";
+
 export type PublicPage = {
   title: string;
+  /** A line under the title. */
+  updated?: string;
   intro: string;
   /** What search results and link previews say. */
   description: string;
@@ -21,6 +26,7 @@ export const informationPages: Record<string, PublicPage> = {
   },
   privacy: {
     title: "Privacy",
+    updated: POLICIES_UPDATED,
     intro: "",
     description:
       "What Lux stores when it tests your app, which services receive it, how long it is kept, and when Lux staff can see a run.",
@@ -30,22 +36,22 @@ export const informationPages: Record<string, PublicPage> = {
         [
           "Clerk handles account sign-in.",
           "If you use your own model key, that provider bills runs to your account.",
-          "If you pay with Lux credits, the provider bills Lux, and Lux takes the cost of the run from your credits.",
-          "Stripe takes payments for credits. It receives your account ID and purchases, and the billing details a company workspace adds.",
-          "Metronome keeps the balance of your credits. It receives your account ID, purchases, run IDs, and what each run cost.",
-          "Lux stores account identifiers, run usage, credit purchases, and the email addresses of people you invite or add to alerts.",
+          "If you pay with Lux credits, the provider bills Lux, and Lux charges your credits for the run.",
+          "Stripe takes payments for credits. It receives your card details, account ID, and purchases, and the billing details a company workspace adds.",
+          "Metronome tracks your credits. It receives your account ID, purchases, run IDs, and what Lux charged for each run.",
+          "Lux stores account identifiers, run usage, credit purchases, and email addresses, including those of people you invite or add to alerts.",
         ],
       ],
       [
         "Test data and evidence",
-        "Lux stores project URLs, tasks, agent settings, files you upload, run activity, and findings. Evidence can include page text, screenshots, recordings, network responses, and test results from the app you test.",
+        "Lux stores project URLs, tasks, agent settings, files you upload, run activity, and findings. Evidence can include the agent's instructions, messages, and commands with their results, and page text, screenshots, recordings, network responses, and test results from the app you test.",
       ],
       [
         "GitHub",
         [
-          "If you name a public repository as a project's source, the agent copies its code into its sandbox and reads it there.",
-          "If you connect GitHub, Lux stores your GitHub account's name and ID and an encrypted access token. Lux uses the token to list your repositories, read pull requests and deployments, and do what you turn on below. It acts as you on GitHub.",
-          "If you turn on preview checks, Lux gives the agent the pull request's title, description, and code changes. Lux deletes the saved description and changes when the check ends. It posts the result as a comment on the pull request. Anyone with the link to a picture in that comment can open it.",
+          "If you name a public repository as a project's source, the agent copies its code into its sandbox and reads it there. Code it reads can be saved in the run's evidence.",
+          "If you connect GitHub, Lux stores the name of the GitHub account or organization you connect, your GitHub user ID, and an encrypted access token. Lux uses the token to list your repositories, read repositories and pull requests, and do what you turn on or choose in Lux. It acts as you on GitHub. GitHub also tells Lux about new deployments.",
+          "If you turn on preview checks, Lux gives the agent the pull request's title, description, and code changes. When the check ends, Lux clears its working copy of the description and changes. A copy stays in the run's evidence until that evidence is deleted. Lux posts the result as a comment on the pull request. Anyone with the link to a picture in that comment can open it.",
           "If you turn on draft fixes, the agent works on a copy of the repository. Lux adds a branch and a draft pull request with the code change and a picture or video from before and after the fix. The repository is public, so anyone can see them.",
           "Disconnect GitHub in Settings to delete the access token. Pull requests and comments stay on GitHub.",
         ],
@@ -54,11 +60,11 @@ export const informationPages: Record<string, PublicPage> = {
         "Service providers",
         [
           "The provider of the model you choose hosts the agents that process test tasks, selected access credentials, code, and target data: OpenAI for GPT models, Anthropic for Claude models, and Google for Gemini models. Runs paid with Lux credits use Anthropic, through Lux's account.",
-          "OpenAI and Anthropic also host the sandboxes for their runs. For Gemini runs, Vercel hosts the isolated browser, which receives the target data and selected access credentials.",
+          "For hosted runs, the same provider also hosts the sandbox. For Gemini runs, Vercel hosts the isolated browser, which receives the target data and selected access credentials.",
           "Vercel serves the app.",
-          "Neon hosts the database, which holds accounts, projects, runs, and findings.",
+          "Neon hosts the database. It holds accounts, projects, runs, findings, uploaded files, encrypted credentials, and a summary of each piece of evidence.",
           "AWS S3 stores evidence and database backups.",
-          "Lux may send its service logs to Axiom. They can include account and run IDs, page addresses, and error messages.",
+          "Lux may send its service logs to Axiom. They can include account and run IDs, page addresses, browser details, and error messages.",
           "Resend sends emails from Lux. It receives the address and the message, which can describe a finding.",
           "If you connect Slack, Discord, Linear, Jira, GitHub, or a webhook address, it receives the findings and run updates you choose to send there.",
           "MCP servers you add to a project receive what the agent sends them. Coding agents you connect can read what you allow in Lux.",
@@ -72,7 +78,8 @@ export const informationPages: Record<string, PublicPage> = {
       [
         "Lux support",
         [
-          "To keep the service working, Lux staff can see service logs, how many projects, agents, and runs an account has, when a run started and ended, why it ended, its model, and its cost.",
+          "To keep the service working, Lux staff can see service logs, when a run started and ended, why it ended, its model, and its cost.",
+          "For each account, they can also see its ID, which model providers it has keys for, how many projects, runs, connected coding agents, and API tokens it has, and when it was last active.",
           "Lux staff can open a run's tasks, activity, evidence, and findings in Lux only after you allow it for that run.",
           "You choose how long access lasts, up to 7 days. You can end it early and see what support opened.",
         ],
@@ -81,9 +88,9 @@ export const informationPages: Record<string, PublicPage> = {
         "Retention and requests",
         [
           "Evidence is kept for 30 days by default. Account settings can change this to between 1 and 365 days.",
-          "Evidence removal does not remove run records or finding summaries.",
+          "Evidence removal does not remove run records, activity, or findings.",
           "An admin of a company workspace can delete a run's activity, evidence, and findings. Usage, payment, and security records stay.",
-          "When an account is deleted, Lux stops its runs and deletes its saved keys, credentials, files, and connections. Run records, findings, and payment records stay.",
+          "When an account is deleted, Lux stops its runs and deletes its saved keys, credentials, files, and connections. Its projects, agents, runs, findings, and payment records stay, and so do company workspaces. Evidence is deleted when its period ends.",
           "Deleted evidence and records can stay in backups for a limited time.",
           "When a run ends, Lux asks the model provider to delete its session. Provider records can have separate retention periods.",
           "Contact support for account or data requests.",
@@ -93,6 +100,7 @@ export const informationPages: Record<string, PublicPage> = {
   },
   terms: {
     title: "Beta terms",
+    updated: POLICIES_UPDATED,
     intro: "",
     description:
       "The terms for using Lux during the beta: which apps and repositories you may use, who is responsible for what a test does, and how payments and limits work.",
