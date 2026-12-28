@@ -80,7 +80,13 @@ export async function authenticateCustomer(
     "This API token is invalid, expired, or revoked. Create a new token and reconnect with it.",
     401,
   );
-  return { ...result.rows[0], kind: "token" };
+  // A person's own token has neither, and the database says so with null.
+  const { serviceAccountId, role, ...access } = result.rows[0];
+  return {
+    ...access,
+    ...(serviceAccountId ? { serviceAccountId, role } : {}),
+    kind: "token",
+  };
 }
 
 export function requiredScope(

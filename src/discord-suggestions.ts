@@ -1,3 +1,4 @@
+import { targetName } from "./repository-address.ts";
 import * as z from "zod";
 import { safeText } from "./discord-text.ts";
 import type { LuxDiscordAPI } from "./discord-commands.ts";
@@ -77,7 +78,7 @@ function truncate(value: string, max: number) {
 }
 function host(origin?: string) {
   try {
-    return origin ? new URL(origin).host : "";
+    return origin ? targetName(origin).toLowerCase() : "";
   } catch {
     return "";
   }

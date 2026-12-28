@@ -1,3 +1,8 @@
+import {
+  commandTarget,
+  sameProjectOrigin,
+  wholeRepositoryMessage,
+} from "./repository-address.ts";
 import { modelInput } from "./model-input.ts";
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { centsText } from "./pricing.ts";
@@ -208,13 +213,16 @@ export function createAgentInput(
       !url.hash,
     "Use an HTTP(S) URL without credentials, query, or fragment.",
   );
+  const target = commandTarget(url);
+  ensure(target, wholeRepositoryMessage);
+  const task = rawTask === undefined ? target.task : rawTask.trim();
   const agent = agentDraftSchema.parse({
-    name: rawName === undefined ? url.hostname.slice(0, 200) : rawName.trim(),
-    ...(rawTask === undefined ? {} : { task: rawTask.trim() }),
+    name: rawName === undefined ? target.name.slice(0, 200) : rawName.trim(),
+    ...(task === undefined ? {} : { task }),
     rules: rule ? [rule] : [],
     intervalMinutes: 0,
   });
-  return { origin: url.origin, agent };
+  return { origin: target.origin, agent };
 }
 export type RunReport = {
   events?: Activity[];
@@ -721,7 +729,7 @@ export async function executeDiscordCommand(
       : createInput(argument);
     const projects = await api.request<Project[]>("/projects");
     const project =
-      projects.find((p) => p.origin === origin) ||
+      projects.find((p) => sameProjectOrigin(p.origin, origin)) ||
       (await api.request<Project>(
         "/projects",
         "POST",

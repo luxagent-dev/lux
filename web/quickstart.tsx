@@ -8,6 +8,7 @@ import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import type { Agent, ProjectInput } from "../src/domain.ts";
 import type { SoftwarePlan } from "../src/software-plan.ts";
 import { softwareSecretName } from "../src/software-secret.ts";
+import { projectRepository } from "../src/repository-address.ts";
 import type { RequestFn } from "./model.ts";
 import { DialogFrame, focusAfterKey } from "./ui.tsx";
 import { ArrowRightIcon, GlobeIcon, PullRequestIcon } from "./icons.tsx";
@@ -26,6 +27,7 @@ type Proposal = {
       effect: string;
     }[];
     software?: SoftwarePlan;
+    branch?: string | null;
     mode: "first";
     maxFindings: number;
     maxMinutes: number;
@@ -44,7 +46,7 @@ const EXAMPLES = [
 const hasUrl = (value: string) => /https?:\/\/\S/.test(value);
 const siteLabel = (origin: string) => {
   try {
-    return new URL(origin).host;
+    return projectRepository({ origin }) ?? new URL(origin).host;
   } catch {
     return origin;
   }
@@ -131,6 +133,7 @@ function useTestPlan({
   const closeReview = () => {
     if (!working) setProposal(undefined);
   };
+  const repository = proposal && projectRepository(proposal.project);
   const review = proposal ? (
     <Dialog.Root
       open
@@ -183,8 +186,15 @@ function useTestPlan({
           </div>
           <dl className="quickstart-facts">
             <div>
-              <dt>Stays on</dt>
+              <dt>{repository ? "Reads" : "Stays on"}</dt>
               <dd>{siteLabel(proposal.project.origin)}</dd>
+              {repository ? (
+                <dd className="quickstart-fact-note">
+                  {proposal.agent.branch
+                    ? `Branch ${proposal.agent.branch}`
+                    : "Default branch"}
+                </dd>
+              ) : null}
               {proposal.project.references.length > 1 ? (
                 <dd className="quickstart-fact-note">
                   Reads {proposal.project.references.length - 1} more{" "}
@@ -205,11 +215,13 @@ function useTestPlan({
             <div>
               <dt>Uses</dt>
               <dd>
-                {proposal.agent.software
-                  ? "Browser, HTTP, and installed software"
-                  : "Browser and HTTP"}
+                {repository
+                  ? "The code, without running it"
+                  : proposal.agent.software
+                    ? "Browser, HTTP, and installed software"
+                    : "Browser and HTTP"}
               </dd>
-              {proposal.agent.software ? null : (
+              {proposal.agent.software || repository ? null : (
                 <dd className="quickstart-fact-note">
                   No software is installed
                 </dd>

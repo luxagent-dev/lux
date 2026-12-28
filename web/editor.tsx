@@ -103,6 +103,7 @@ type Draft = {
   execution?: Execution;
   connectorId: string;
   projectId: string;
+  copiedBranch?: { projectId: string; branch: string };
   projectOrigin: string;
   projectName: string;
   projectNotes: string;
@@ -196,6 +197,10 @@ function draftFor(editor: EditorState, state: State): Draft {
     execution: source?.execution,
     connectorId: source?.connectorId ?? "",
     projectId: source?.projectId ?? state.projects[0]?.id ?? "",
+    copiedBranch:
+      editor.copy && source?.branch
+        ? { projectId: source.projectId, branch: source.branch }
+        : undefined,
     additionalOrigins: (source?.additionalOrigins ?? []).join("\n"),
     projectOrigin: project?.origin ?? "",
     projectName: project?.name ?? "",
@@ -633,6 +638,11 @@ export function EditorDialog({
         role,
         strictBrowserScope: draft.strictBrowserScope,
         requireCleanup: draft.requireCleanup,
+        // This form has no branch field. A save keeps the branch; a copy names it.
+        ...(draft.copiedBranch &&
+        draft.copiedBranch.projectId === draft.projectId
+          ? { branch: draft.copiedBranch.branch }
+          : {}),
         additionalOrigins: draft.additionalOrigins
           .split(/\r?\n/)
           .map((value) => value.trim())
