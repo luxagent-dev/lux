@@ -186,7 +186,11 @@ import type {
   Finding,
   Run,
 } from "../src/domain.ts";
-import { projectRepository, targetName } from "../src/repository-address.ts";
+import {
+  projectRepository,
+  runningApps,
+  targetName,
+} from "../src/repository-address.ts";
 import type { Confirmation } from "./dialogs.tsx";
 import type { EditorState } from "./editor.tsx";
 import {
@@ -1267,7 +1271,6 @@ export function Dashboard({
       );
       setRunPage(1);
       setRunTab(saved?.tab || "overview");
-      // Create agent belongs to the Agents page; leaving the page closes it.
     };
     if (!window.location.hash && window.location.pathname === "/") {
       // The first list belongs to the entry that sign-in opened. Otherwise
@@ -4825,8 +4828,7 @@ function AgentView({
                 <SettingsRow
                   label="Running app"
                   value={
-                    state.projects
-                      .filter((item) => item.sourceRepository === repository)
+                    runningApps(state.projects, repository)
                       .map((item) => targetName(item.origin))
                       .join(", ") || "None"
                   }

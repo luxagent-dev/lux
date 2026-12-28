@@ -14,6 +14,7 @@ import { DEFAULT_MODEL, type ModelId } from "../src/models.ts";
 import {
   projectRepository,
   repositoryUrl,
+  runningApps,
   targetName,
 } from "../src/repository-address.ts";
 import {
@@ -29,7 +30,6 @@ import {
   RepositoryPicker,
   type RepositoryChoice,
 } from "./repository-picker.tsx";
-import { runningApps } from "./running-app.tsx";
 import { SimpleScheduleFields } from "./schedule-fields.tsx";
 import {
   browserTimeZone,

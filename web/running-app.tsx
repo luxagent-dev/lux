@@ -4,21 +4,11 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import {
   projectRepository,
+  runningApps,
   sameProjectOrigin,
 } from "../src/repository-address.ts";
 import type { RequestFn, State } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
-
-/** The apps where Lux may check bugs it found in a repository's code. */
-export const runningApps = (
-  projects: State["projects"],
-  repository: string,
-): State["projects"] =>
-  projects.filter(
-    (project) =>
-      !projectRepository(project) &&
-      project.sourceRepository?.toLowerCase() === repository.toLowerCase(),
-  );
 
 /** An app's origin. Accepts "example.com" as well as a full address. */
 export function appOrigin(text: string) {
