@@ -1,7 +1,8 @@
 // Failures: /demo stops opening on its own page; its dashboard never finishes
-// drawing, throws, or scrolls sideways; its other views stop opening; a new
-// investigation loses its repository or opens a private one; the sample
-// repository finding has no code; or another site can show it in a frame.
+// drawing, throws, lists no findings until a click, or scrolls sideways; its
+// other views stop opening; a new investigation loses its repository or opens a
+// private one; the sample repository finding has no code; or another site can
+// show it in a frame.
 //
 //   bun run build && node test/demo-page-browser.ts
 import assert from "node:assert/strict";
@@ -50,7 +51,15 @@ try {
     await page.waitForFunction(() => "luxDemoSettled" in window, undefined, {
       timeout: 60_000,
     });
+    // The findings load a moment after the page, without a click.
+    const rows = page.locator(".finding-list-row[data-finding-id]");
+    await rows.nth(3).waitFor({ timeout: 5_000 });
+    assert.equal(await rows.count(), 4);
+    await page.waitForFunction(() =>
+      document.getAnimations().every((item) => item.playState !== "running"),
+    );
     await page.screenshot({ path: `${output}/${width}.png` });
+    checks.push(`${width}px: lists the findings on a first visit`);
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth > innerWidth,
