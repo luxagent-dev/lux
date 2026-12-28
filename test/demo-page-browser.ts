@@ -69,15 +69,17 @@ try {
       const create = page.locator("#new-agent:visible");
       await checkLabels(page);
       await create.tap();
-      await page.locator("#quickstart-create").waitFor();
-      checks.push("390px: opens Create agent on the first tap after search");
+      await page.locator("#new-investigation").waitFor();
+      checks.push(
+        "390px: opens New investigation on the first tap after search",
+      );
 
       await page.goto(app.origin + previewUrl("findings", "dark", "empty"));
-      const start = page.locator("#start-testing");
+      const start = page.locator("#first-repository-continue");
       await start.waitFor();
       await checkLabels(page);
       await start.tap();
-      await page.locator("#first-test-url-error").waitFor();
+      await page.locator("#first-repository-error").waitFor();
 
       // Disconnect only the in-memory demo installations to show empty Tests.
       await page.evaluate(async () => {
@@ -101,9 +103,7 @@ try {
       await page
         .getByRole("heading", { name: "Test pull requests", exact: true })
         .waitFor();
-      checks.push(
-        "390px: taps Start testing and Connect GitHub on empty pages",
-      );
+      checks.push("390px: taps Continue and Connect GitHub on empty pages");
 
       await page.goto(app.origin + previewUrl("agent", "dark"));
       const result = page.getByRole("link", {

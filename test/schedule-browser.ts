@@ -1,3 +1,4 @@
+import { projectSchema } from "../src/domain.ts";
 import { saveElementPicture } from "./element-picture.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -217,10 +218,13 @@ try {
   });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  app.store.insert(
+    "project",
+    projectSchema.parse({ origin: "https://example.test" }),
+  );
   await page.goto(`${app.origin}/#agents`);
   await openManualAgentEditor(page);
   await page.getByRole("button", { name: "More options", exact: true }).click();
-  await page.getByLabel("Application URL").fill("https://example.test");
   await page.getByLabel("Agent name").fill("Weekday checkout");
   await page
     .locator("#editor")
