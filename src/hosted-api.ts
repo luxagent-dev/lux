@@ -66,6 +66,7 @@ import { prepareVerification } from "./verification.ts";
 import { requireHostedPolicy } from "./native-execution.ts";
 import { listPreviewChecks, readPreviewCheck } from "./preview-checks.ts";
 import { previewChecksQuerySchema } from "./deployment-inputs.ts";
+import { repositoryBranches } from "./github-source.ts";
 import {
   agentVerificationDefault,
   saveAgentVerificationDefault,
@@ -1093,6 +1094,12 @@ async function handleHostedAPI(
       return send(await decideReview(api, input));
     });
   }
+  if (path === "/api/repositories/branches" && method === "GET")
+    return send(
+      await repositoryBranches(
+        githubIssueInputSchema.parse(operationQuery(request)).repository,
+      ),
+    );
   if (path.startsWith("/api/deployments/github")) {
     const url = new URL(request.url);
     if (path === "/api/deployments/github" && method === "GET")

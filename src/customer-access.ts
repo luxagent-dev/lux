@@ -106,6 +106,8 @@ export function requiredScope(
   if (/^\/workspace\/service-accounts\/[^/]+\/tokens$/.test(path))
     return "admin";
   if (path === "/workspace/invitations/accept") return "write";
+  // Only someone who may save an investigation needs to look up its branches.
+  if (path === "/repositories/branches") return "write";
   if (path === "/workspace/invitations/preview") return "read";
   if (path === "/workspace" || path.startsWith("/workspace/"))
     return method === "GET" ? "read" : "admin";
