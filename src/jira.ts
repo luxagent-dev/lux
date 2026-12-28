@@ -500,6 +500,11 @@ export async function createJiraIssue(
     const finding = await check();
     const existing = await jiraLink(store, findingId);
     if (existing) return existing;
+    ensure(
+      !reservation.waiting,
+      "Jira may have created this issue already. Try again in a minute.",
+      409,
+    );
     const row = await connection(store);
     ensure(row, "Connect Jira in Settings first.", 409);
     ensure(

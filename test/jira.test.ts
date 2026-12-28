@@ -184,7 +184,12 @@ test(
           assert.equal((await create(id)).status, 502);
           mode = "normal";
           visible = false;
-          assert.equal((await create(id)).status, 502);
+          const waiting = await create(id);
+          assert.equal(waiting.status, 409);
+          assert.equal(
+            waiting.data.error,
+            "Jira may have created this issue already. Try again in a minute.",
+          );
           assert.equal(issues.length, before);
           await f.pool.query(
             "UPDATE lux_jira_creations SET created_at=now()-interval '2 minutes' WHERE owner=$1 AND finding_id=$2",
