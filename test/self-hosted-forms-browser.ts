@@ -236,7 +236,8 @@ try {
       const link = document.createElement("a");
       link.href = address;
       link.textContent = "Leave";
-      document.querySelector("main form")!.prepend(link);
+      // Under the page, where neither its bar nor React touches it.
+      document.body.append(link);
     }, other);
     await leaving.getByRole("link", { name: "Leave" }).click();
     await leaving.getByRole("heading", { name: "Elsewhere" }).waitFor();

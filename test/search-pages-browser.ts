@@ -633,17 +633,18 @@ async function playing(name: string, options: BrowserContextOptions) {
 
     // The button shows under the mouse, and goes when the mouse rests.
     const button = first.picture.locator("span").first();
-    const shown = () =>
-      button.evaluate((part) => Number(getComputedStyle(part).opacity));
+    const fades = async (opacity: string) =>
+      page.waitForFunction(
+        ([part, opacity]) =>
+          getComputedStyle(part as Element).opacity === opacity,
+        [await button.elementHandle(), opacity] as const,
+      );
     await first.picture.click();
     await page.mouse.move(5, 5);
-    await page.waitForTimeout(400);
-    assert.equal(await shown(), 0);
+    await fades("0");
     await first.picture.hover();
-    await page.waitForTimeout(400);
-    assert.equal(await shown(), 1);
-    await page.waitForTimeout(1800);
-    assert.equal(await shown(), 0);
+    await fades("1");
+    await fades("0");
 
     // The keys work while the replay has focus, and nowhere else.
     await first.slider.focus();
