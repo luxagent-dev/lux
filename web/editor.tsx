@@ -1,5 +1,8 @@
 import { ReadError, useRead } from "./read-error.tsx";
-import { ScheduleKey, type OpenProviderKeys } from "./schedule-key.tsx";
+import {
+  ScheduleKey,
+  type OpenProviderKeys,
+} from "./schedule/schedule-key.tsx";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "../src/agent-brief.ts";
 import { ProviderKeySelect } from "./provider-key-select.tsx";
 import { CliSelection } from "./cli-selection.tsx";
@@ -65,7 +68,7 @@ import {
   zoneLabel,
   type ScheduleChoice,
   type SimpleSchedule,
-} from "./schedule-form.ts";
+} from "./schedule/schedule-form.ts";
 import { SimpleScheduleFields } from "./schedule-fields.tsx";
 import {
   currentModel,
