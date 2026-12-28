@@ -89,7 +89,10 @@ export default function Layout({ children }: { children: ReactNode }) {
               <div className="pb-5 pt-8">
                 <SearchButton />
               </div>
-              <div className="-mx-2.5 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pb-6 [scrollbar-width:thin]">
+              <div
+                data-scrolls
+                className="-mx-2.5 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pb-6 [scrollbar-width:thin]"
+              >
                 <div className="-mx-2.5">
                   <PageList groups={navigation} />
                 </div>
