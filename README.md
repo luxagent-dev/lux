@@ -67,7 +67,7 @@ To test an app on your own computer, use its normal `localhost` URL and allow lo
 
 ## Investigate a repository
 
-Choose **Connect GitHub**, or enter the address of a public repository, such as `https://github.com/owner/repository`. Then set the branch, what to look for, the cost and time limits, and whether to start now or on a schedule. Without a branch, Lux reads the default one. Lux credits pay for runs you start yourself. Scheduled runs need your own OpenAI, Anthropic, or Google key. Through the API or MCP, use the repository's address as a project's `origin`.
+Choose **Connect GitHub**, or enter the address of a public repository, such as `https://github.com/owner/repository`. Then set the branch, the cost and time limits, and whether to start now or on a schedule. Lux decides where to look, starting with the code that matters most. Without a branch, Lux reads the default one. Lux credits pay for runs you start yourself. Scheduled runs need your own OpenAI, Anthropic, or Google key. Through the API or MCP, use the repository's address as a project's `origin`.
 
 When a run starts, Lux saves the newest commit of the branch, and the agent reads that commit. It does not install or run the code. Every finding quotes the lines that are wrong. Lux reads those lines from GitHub at the same commit and leaves out a finding when they are not there. The finding shows the code, the root cause, steps to reproduce and a suggested fix.
 
