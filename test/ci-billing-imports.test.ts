@@ -6,12 +6,16 @@ import {
   connectorInput,
 } from "../src/connector-inputs.ts";
 import { jsonBody } from "../src/request-body.ts";
+import { serviceAccountInput } from "../src/service-account-inputs.ts";
 import { UserError } from "../src/user-error.ts";
 import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 import { billingProfileUpdateInput } from "../src/workspace-billing-inputs.ts";
 
-test("request handlers do not import the hosted API directly for parsing", () => {
-  const dataHandlers = [
+test("request handlers load without the hosted API entry point", () => {
+  const handlers = [
+    "./src/workspace-billing.ts",
+    "./src/connector-api.ts",
+    "./src/service-accounts.ts",
     "./src/workspace-data-api.ts",
     "./src/customer-lifecycle.ts",
   ];
@@ -24,22 +28,35 @@ test("request handlers do not import the hosted API directly for parsing", () =>
        import { pathToFileURL } from "node:url";
        const root = pathToFileURL(process.cwd() + "/");
        const hostedAPI = new URL("./src/hosted-api.ts", root).href;
-       const dataHandlers = ${JSON.stringify(dataHandlers)};
-       const dataURLs = new Set(dataHandlers.map((path) => new URL(path, root).href));
-       let checkTransitive = true;
        registerHooks({ resolve(specifier, context, next) {
          const resolved = next(specifier, context);
-         if (resolved.url === hostedAPI && (checkTransitive || dataURLs.has(context.parentURL)))
+         if (resolved.url === hostedAPI)
            throw new Error("Import jsonBody from request-body.ts instead of hosted-api.ts. Requested by " + context.parentURL);
          return resolved;
        }});
-       await import("./src/workspace-billing.ts");
-       await import("./src/connector-api.ts");
-       // Data handlers still reach the router through other services.
-       checkTransitive = false;
-       for (const handler of dataHandlers) await import(handler);`,
+       for (const handler of ${JSON.stringify(handlers)}) await import(handler);`,
     ],
     { cwd: new URL("..", import.meta.url), stdio: "pipe" },
+  );
+});
+
+test("service account JSON keeps its default role and parse error", async () => {
+  const request = (body: string) =>
+    new Request("https://lux.example/api/workspace/service-accounts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+  assert.deepEqual(
+    serviceAccountInput.parse(await jsonBody(request('{"name":" Example "}'))),
+    { name: "Example", role: "operator" },
+  );
+  await assert.rejects(
+    jsonBody(request("{")),
+    (error: unknown) =>
+      error instanceof UserError &&
+      error.status === 400 &&
+      error.message === "Invalid JSON.",
   );
 });
 

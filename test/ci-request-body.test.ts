@@ -7,10 +7,15 @@ import {
   directoryInput,
   directorySyncInput,
 } from "../src/workspace-directory-inputs.ts";
+import {
+  workspaceInput,
+  workspaceInvitationInput,
+} from "../src/workspace-inputs.ts";
 
 for (const { entry, forbidden } of [
   { entry: "./src/request-body.ts", forbidden: "./src/domain.ts" },
   { entry: "./src/workspace-directory.ts", forbidden: "./src/hosted-api.ts" },
+  { entry: "./src/workspaces.ts", forbidden: "./src/hosted-api.ts" },
 ]) {
   test(`${entry} loads without ${forbidden}`, () => {
     execFileSync(
@@ -60,5 +65,28 @@ test("directory JSON keeps its settings, sync default and parse error", async ()
       error instanceof UserError &&
       error.status === 400 &&
       error.message === "Invalid JSON.",
+  );
+});
+
+test("workspace JSON keeps name normalization and invitation defaults", async () => {
+  const request = (path: string, body: string) =>
+    new Request(`https://lux.example/api/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+  assert.deepEqual(
+    workspaceInput.parse(
+      await jsonBody(request("workspaces", '{"name":" Example "}')),
+    ),
+    { name: "Example" },
+  );
+  assert.deepEqual(
+    workspaceInvitationInput.parse(
+      await jsonBody(
+        request("workspace/invitations", '{"email":"Person@example.test"}'),
+      ),
+    ),
+    { email: "person@example.test", role: "operator" },
   );
 });

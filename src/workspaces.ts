@@ -27,7 +27,7 @@ import {
   emailWorkspaceInvitation,
   reserveInvitationEmail,
 } from "./workspace-invitation-email.ts";
-import { jsonBody } from "./hosted-api.ts";
+import { jsonBody } from "./request-body.ts";
 import {
   currentWorkspaceRequest,
   requireWorkspaceGrant,
