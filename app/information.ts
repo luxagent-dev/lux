@@ -92,7 +92,7 @@ export const informationPages: Record<string, PublicPage> = {
           "An admin of a company workspace can delete a run's activity, evidence, and findings. Usage, payment, and security records stay.",
           "When an account is deleted, Lux stops its runs and deletes its saved keys, credentials, files, and connections. Its projects, agents, runs, findings, and payment records stay, and so do company workspaces. Evidence is deleted when its period ends.",
           "Deleted evidence and records can stay in backups for a limited time.",
-          "When a run ends, Lux asks the model provider to delete its session. Provider records can have separate retention periods.",
+          "When a hosted run ends, Lux asks the model provider to delete its session. Provider records can have separate retention periods.",
           "Contact support for account or data requests.",
         ],
       ],
