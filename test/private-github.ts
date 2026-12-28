@@ -126,6 +126,17 @@ export function privateGithub(archive: Buffer, commit: string) {
         repositories: [{ id: REPOSITORY_ID }],
       });
     }
+    if (url.pathname === `/user/installations/${INSTALLATION_ID}/repositories`)
+      return Response.json({
+        total_count: 1,
+        repositories: [
+          {
+            id: REPOSITORY_ID,
+            full_name: github.name,
+            private: github.private,
+          },
+        ],
+      });
     if (url.pathname === `/repositories/${REPOSITORY_ID}`) {
       assert.equal(token, "Bearer user-token");
       return github.userCanRead

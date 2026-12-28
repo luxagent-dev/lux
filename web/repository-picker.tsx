@@ -163,6 +163,8 @@ export function RepositoryPicker({
       ? [{ repository, access: project.privateRepository }]
       : [];
   });
+  // One that lost access is chosen under GitHub again, or not at all.
+  const readable = saved.filter(({ access }) => !access?.lost);
   function chooseListed(item: ListedRepository) {
     const known = saved.find(
       ({ repository }) =>
@@ -212,11 +214,11 @@ export function RepositoryPicker({
           {message}
         </p>
       ) : null}
-      {saved.length ? (
+      {readable.length ? (
         <section aria-labelledby="saved-repositories">
           <h3 id="saved-repositories">In this workspace</h3>
           <ul>
-            {saved.map(({ repository, access }) => (
+            {readable.map(({ repository, access }) => (
               <RepositoryRow
                 key={repository}
                 name={repository}

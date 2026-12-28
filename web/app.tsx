@@ -4649,6 +4649,8 @@ function AgentView({
   const project = state.projects.find((item) => item.id === agent.projectId);
   const repository = project && projectRepository(project);
   const target = repository ?? project?.origin;
+  const isPrivate = !!project?.privateRepository;
+  const accessLost = project?.privateRepository?.lost;
   const remove = async () => {
     if (
       !(await confirmChoice(
@@ -4678,7 +4680,7 @@ function AgentView({
           ) : null}
           <div className="agent-run-limits">
             <span>${(agent.maxCostCents / 100).toFixed(2)} cost limit</span>
-            <span>{scheduleSummary(agent)}</span>
+            {accessLost ? null : <span>{scheduleSummary(agent)}</span>}
           </div>
         </div>
         {canEdit || canRun ? (
@@ -4700,7 +4702,9 @@ function AgentView({
               <Button
                 variant="secondary"
                 disabled={
-                  editorOpen || settingsDisabled || Boolean(agent.archivedAt)
+                  editorOpen ||
+                  settingsDisabled ||
+                  Boolean(agent.archivedAt || accessLost)
                 }
                 onClick={() => start(id, true)}
               >
@@ -4710,7 +4714,7 @@ function AgentView({
             {canRun ? (
               <RunButton
                 agentId={id}
-                disabled={editorOpen || Boolean(agent.archivedAt)}
+                disabled={editorOpen || Boolean(agent.archivedAt || accessLost)}
                 progress={startProgress}
                 onClick={() => start(id)}
               />
@@ -4770,12 +4774,12 @@ function AgentView({
           title={agent.queuedStartError}
         />
       ) : null}
-      {project?.privateRepository?.lost ? (
+      {accessLost ? (
         <Banner
           id="repository-access-lost"
           className="agent-detail-banner"
           variant="alert"
-          title={project.privateRepository.lost}
+          title={accessLost}
           action={
             allowed(state, "credentials") ? (
               <Button
@@ -4845,7 +4849,7 @@ function AgentView({
               {repository ? (
                 <SettingsRow label="Branch" value={agent.branch || "Default"} />
               ) : null}
-              {repository ? (
+              {repository && !isPrivate ? (
                 <SettingsRow
                   label="Running app"
                   value={
@@ -4857,7 +4861,7 @@ function AgentView({
                     canEdit ? () => openRunningApp(repository) : undefined
                   }
                 />
-              ) : (
+              ) : repository ? null : (
                 <SettingsRow label="Role" value={agent.role} />
               )}
               {!canEdit ? (
@@ -4978,7 +4982,7 @@ function AgentView({
             <SettingsList label="When it runs">
               <SettingsRow
                 label="Schedule"
-                value={scheduleText(agent)}
+                value={accessLost ? "Off" : scheduleText(agent)}
                 onClick={
                   canEdit ? () => openEditor({ type: "agent", id }) : undefined
                 }
@@ -5015,17 +5019,21 @@ function AgentView({
                 projectId={agent.projectId}
                 request={request}
               />
-              <DeferredContent
-                placeholder={<AutomaticFixesPlaceholder readOnly={!canEdit} />}
-              >
-                <Repairs
-                  revision={fixesRevision}
-                  projectId={agent.projectId}
-                  request={request}
-                  readOnly={!canEdit}
-                  configure={() => openProjectFixSettings(agent.projectId)}
-                />
-              </DeferredContent>
+              {isPrivate ? null : (
+                <DeferredContent
+                  placeholder={
+                    <AutomaticFixesPlaceholder readOnly={!canEdit} />
+                  }
+                >
+                  <Repairs
+                    revision={fixesRevision}
+                    projectId={agent.projectId}
+                    request={request}
+                    readOnly={!canEdit}
+                    configure={() => openProjectFixSettings(agent.projectId)}
+                  />
+                </DeferredContent>
+              )}
             </SettingsList>
             <p className="settings-list-note">
               {project
@@ -6148,6 +6156,8 @@ function FindingView({
           fix={
             canVerify &&
             !finding.pullRequest &&
+            // Lux writes no fixes for a private repository yet.
+            !finding.sourceCode?.some(({ text }) => text === undefined) &&
             ["confirmed", "suspected"].includes(finding.status) ? (
               <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
