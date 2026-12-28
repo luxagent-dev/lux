@@ -1,42 +1,47 @@
-// Failures: a page's Markdown and the page disagree; a count on the results
-// page doesn't match its own table; agents can't read a page at its address
+// Failures: a page's Markdown and the page disagree; a post is missing from the
+// list or the feed; an old address is lost; agents can't read a page at its address
 // plus ".md" or find it in llms.txt; search engines can't find it in the
 // sitemap; a page lacks its own address, description, or link preview picture; a
-// replay shows the wrong step, never reaches the fix, or moves when
-// motion is reduced; a picture is missing; a report can't be reached by
-// keyboard; the log-line demo disagrees with the server's rule; the push demo or
+// replay shows the wrong step, plays beside another one or when motion is
+// reduced, forgets a pause, or takes the keys and swipes of the page; a picture is missing; the log-line demo disagrees with the server's rule; the push demo or
 // the guide promises limits the product doesn't have; Copy says it worked when
 // it didn't; Back loses the visitor's place; the top bar moves, reloads or loses its links between the homepage
-// and a guide; or a page breaks the UI policy, logs an error, or scrolls
+// and a post; the text or the footer leaves its place; or a page breaks the UI policy, logs an error, or scrolls
 // sideways.
 //
 //   bun run build && node test/search-pages-browser.ts
 import assert from "node:assert/strict";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import {
-  chromium,
   firefox,
   type BrowserContextOptions,
   type Locator,
   type Page,
 } from "playwright";
 import { parse } from "yaml";
-import { table } from "../app/content.ts";
-import { contentPages, includeHomePricing } from "../app/content-pages.ts";
+import { longDay, readingMinutes, readPost } from "../app/blog.ts";
+import { contentPages } from "../app/content-pages.ts";
 import { startProductionApp } from "./production-app.ts";
+import {
+  desktop,
+  engine,
+  launchSiteBrowser,
+  namedHost,
+  outputFor,
+  phone as phoneMode,
+  TAB,
+} from "./site-browser.ts";
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
 import { PREVIEW_CHECKS_PER_PULL } from "../src/preview-checks.ts";
 import { checkPage } from "./typeface-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 
-const output = "test-results/search-pages";
+const output = outputFor("search-pages");
 await mkdir(output, { recursive: true });
 const app = await startProductionApp();
-const browser = await chromium.launch({
-  ...(process.platform === "darwin" ? { channel: "chrome" } : {}),
-  args: ["--host-resolver-rules=MAP lux.test localhost"],
-});
-// Firefox scrolls and keeps its history in its own way.
-const otherBrowser = await firefox.launch();
+const browser = await launchSiteBrowser();
+// Firefox scrolls and keeps its history in its own way, so a run in Chrome tries it too.
+const otherBrowser = engine === "chrome" ? await firefox.launch() : undefined;
 const shared = JSON.parse(await readFile("ui-policy.json", "utf8"));
 // These pages use the homepage's fonts and sizes, from DESIGN.md. The sizes
 // follow the window, so they have no fixed list here.
@@ -53,15 +58,27 @@ const policy = {
       reason: "Sizes are in rem, and the root size follows the window.",
     },
     {
-      selector: ".landing > .nav *, .landing > footer *",
+      selector: ".bar *, .landing > footer *",
       rules: ["text-contrast"],
       reason:
-        "The bar floats over the page and the footer over a photograph, so the checker cannot measure what is behind their text.",
+        "The bar floats over the page, so the checker cannot measure what is behind its text. The footer isolates its own layer.",
     },
     {
-      selector: ".nav-skip",
+      selector: ".bar-skip",
       rules: ["viewport-bounds"],
       reason: "The skip link waits above the screen until it has focus.",
+    },
+    {
+      selector: '[aria-label^="Replay of"] button[aria-label*="the replay of"]',
+      rules: ["icon-button-tooltip"],
+      reason:
+        "The button covers the whole picture, as in a video player, and shows its sign on it. It has a name for screen readers.",
+    },
+    {
+      selector: ".bar-burger",
+      rules: ["icon-button-tooltip"],
+      reason:
+        "The menu button is only on narrow screens. It has a name for screen readers.",
     },
     {
       selector: "[data-glide]",
@@ -70,19 +87,14 @@ const policy = {
         "The choices of a segmented control touch, so the pointer never leaves it on the way from one to the next.",
     },
     {
-      selector: "details:not([open]) > dl *",
-      rules: ["content-clipping"],
-      reason: "A closed report hides its details.",
-    },
-    {
       selector: ".sr-only",
       rules: ["content-clipping"],
       reason: "Words for screen readers only.",
     },
   ],
 };
-const paths = Object.keys(contentPages);
-const textPages = ["guides", "pricing", "privacy", "terms", "support"];
+const paths = [...Object.keys(contentPages), "blog/bugs-lux-found"];
+const textPages = ["guides", "blog", "privacy", "terms", "support"];
 const checks: string[] = [];
 const read = async (path: string) => (await fetch(app.origin + path)).text();
 const file = (path: string) => readFile(`content/${path}.md`, "utf8");
@@ -119,10 +131,17 @@ async function agentsAndSearch() {
     ["claude-code-and-codex", "dailyo"],
   ]) {
     const source = await file(`guides/${guide}`);
-    assert.ok(source.includes(`](/results#${target})`), guide);
+    assert.ok(source.includes(`](/blog/bugs-lux-found#${target})`), guide);
   }
-  assert.ok(llms.includes("/pricing)"), "The index links to pricing");
-  for (const path of ["home", "guides", "privacy", "terms", "support"]) {
+  assert.ok(llms.includes("/#pricing)"), "The index links to pricing");
+  for (const path of [
+    "home",
+    "guides",
+    "blog",
+    "privacy",
+    "terms",
+    "support",
+  ]) {
     const address = `/${path}.md`;
     assert.ok(llms.includes(address), address);
     const response = await fetch(app.origin + address);
@@ -133,41 +152,27 @@ async function agentsAndSearch() {
         .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
         .replace(/[^\p{L}\p{N}]+/gu, "")
         .toLowerCase();
-    const markdown = plain(await response.text());
+    const text = await response.text();
     const { page, context } = await open(path === "home" ? "" : path);
     try {
       const href = await page
         .locator('link[rel="alternate"][type="text/markdown"]')
         .getAttribute("href");
       assert.equal(new URL(href!, app.origin).pathname, address);
-      // Read the page's own copy in order, excluding the interactive demos.
-      const selector =
-        path === "home"
-          ? [
-              "#top .hero-copy",
-              "main > section:not(#pricing, #replay) > div > div:has(> h2)",
-              "#how-it-works article > div:first-child",
-              "#features article",
-              ...(includeHomePricing ? ["#pricing"] : []),
-            ].join(", ")
-          : "main header, main article";
-      const visible = await page.locator(selector).evaluateAll((blocks) =>
-        blocks
-          .map((block) => {
-            const copy = block.cloneNode(true) as Element;
-            // Step numbers and controls belong to the interactive demo.
-            if (block.closest("#how-it-works")) {
-              copy.querySelector("h3 > span")?.remove();
-              copy.querySelector('a[href="#console"]')?.remove();
-            }
-            return copy.textContent;
-          })
-          .join(" "),
-      );
-      assert.ok(
-        markdown === plain(visible),
-        `${address} differs from the page`,
-      );
+      if (path === "home") {
+        // The page puts pictures between its words, and shows a question another way.
+        const words = plain((await page.locator("main").textContent())!);
+        for (const line of text.split("\n"))
+          assert.ok(words.includes(plain(line)), `${address}: ${line}`);
+      } else {
+        const visible = await page
+          .locator(path === "blog" ? "main" : "main header, main article")
+          .allTextContents();
+        assert.ok(
+          plain(text) === plain(visible.join(" ")),
+          `${address} differs from the page`,
+        );
+      }
     } finally {
       await context.close();
     }
@@ -219,6 +224,30 @@ async function previews() {
     const image = new URL(found(/property="og:image" content="([^"]+)"/));
     const picture = await fetch(app.origin + image.pathname);
     assert.equal(picture.headers.get("content-type"), "image/jpeg", path);
+    const twitter = new URL(found(/name="twitter:image" content="([^"]+)"/));
+    assert.equal(twitter.href, image.href, path);
+    // A post can have its own picture. This one does.
+    const { share, shareAlt } = paths.includes(path.slice(1))
+      ? facts(await file(path.slice(1)))
+      : {};
+    if (path === "/blog/bugs-lux-found") assert.ok(share && shareAlt);
+    if (share) {
+      assert.equal(image.pathname, share);
+      assert.equal(
+        found(/property="og:image:alt" content="([^"]+)"/),
+        shareAlt,
+      );
+      // The size of a JPEG is in its frame header.
+      const bytes = Buffer.from(await picture.arrayBuffer());
+      const frame = bytes.indexOf(Buffer.from([0xff, 0xc2]));
+      assert.ok(frame > 0);
+      assert.deepEqual(
+        [bytes.readUInt16BE(frame + 7), bytes.readUInt16BE(frame + 5)],
+        [1200, 630],
+      );
+      for (const hidden of ["Exif", "http://ns.adobe.com", "Photoshop"])
+        assert.ok(!bytes.includes(hidden), `${share} has hidden data.`);
+    }
   }
   assert.equal(descriptions.size, pages.length, "Two pages share a summary");
   checks.push("Every page names its address and has a link preview");
@@ -235,301 +264,546 @@ async function limits() {
   checks.push("The preview guide's limits are the product's limits");
 }
 
-const plainText = (text: string) =>
-  text.replace(/\s+/g, " ").replaceAll("’", "'").toLowerCase();
-
-// The downloads and structured data say what the page's table says.
-async function downloads(source: string, rows: Record<string, string>[]) {
-  const { published, updated } = facts(source);
-  const json = JSON.parse(await read("/results.json"));
-  const response = await fetch(`${app.origin}/results.csv`);
-  assert.match(response.headers.get("content-type")!, /^text\/csv/);
-  const cells = [
-    ...(await response.text()).matchAll(/"((?:[^"]|"")*)"(?:,|\r\n)/g),
-  ].map(([, text]) => text!.replaceAll('""', '"'));
-  const names = cells.slice(0, 8);
-  assert.equal(cells.length, (rows.length + 1) * names.length);
-  const saved = rows.map((_, index) =>
-    Object.fromEntries(
-      names.map((name, at) => [name, cells[(index + 1) * 8 + at]!]),
-    ),
+// Every post is in the list, the feed and the text list, and the pages that
+// were there before the blog lead to the post that replaced them.
+async function blog() {
+  const post = "/blog/bugs-lux-found";
+  const files = (await readdir("content/blog")).map((name) =>
+    name.slice(0, -3),
   );
-  assert.deepEqual(saved, json.reports, "The CSV and the JSON disagree.");
-  for (const [index, row] of rows.entries()) {
-    const { replay_url, ...report } = saved[index]!;
-    assert.deepEqual(report, {
-      report: row.Report,
-      app: row.App,
-      severity: row.Severity!.toLowerCase(),
-      result: row.Result!.toLowerCase(),
-      replay_showed: row["What the replay showed"],
-      why: row.Why,
-      wrong_detail: row["Wrong detail"],
-    });
-    assert.equal(Boolean(replay_url), Boolean(row.Replay));
-    // A spreadsheet runs a cell that starts like this as a formula.
-    for (const value of Object.values(report))
-      assert.doesNotMatch(value!, /^[=+@\t-]/);
-  }
-  assert.match(json.method, /did not measure the bugs it missed/);
-  const limit =
-    "They could see later fixes, but had to judge from the replay alone.";
-  assert.ok(json.method.includes(limit));
-  assert.ok(source.includes(limit));
-  const html = await read("/results");
-  assert.ok(html.includes(limit));
-  const data = JSON.parse(/ld\+json">(.*?)<\/script>/.exec(html)![1]!);
-  for (const type of ["Article", "Dataset"]) {
-    const entry = data["@graph"].find(
-      (item: Record<string, unknown>) => item["@type"] === type,
-    );
-    assert.equal(entry.datePublished, published);
-    assert.equal(entry.dateModified, updated);
-  }
-  checks.push("The downloads and structured data match the page's table");
-}
-
-async function everyReport() {
-  const { context, page, errors } = await open("results");
-  const source = await file("results");
-  // Every number that can be counted, counted again from the table.
-  const rows = table(source.split("## All 86 reports")[1]!.split("\n## ")[0]!);
-  const total = rows.length;
-  const tally = (name: string, value: string) =>
-    rows.filter((row) => row[name] === value).length;
-  const real = tally("Result", "Real");
-  const arguable = tally("Result", "Arguable");
-  const details = rows.filter((row) => row["Wrong detail"]).length;
-  assert.equal(new Set(rows.map(({ App }) => App)).size, 7);
-  for (const claim of [
-    `reported ${total} bugs in seven apps`,
-    `**${real} real.**`,
-    `**${arguable} arguable.**`,
-    `**${tally("Result", "Wrong")} wrong.**`,
-    `${details} of the ${total} also got a detail wrong`,
-    `${tally("Severity", "Medium")} reports medium and ${tally("Severity", "Low")} low`,
-    `${real} were real, ${arguable} were arguable, none were wrong, and ${details} got a detail wrong`,
-  ])
-    assert.ok(source.includes(claim), claim);
-  await downloads(source, rows);
-
-  // Every report opens by keyboard and says what its replay showed.
-  const list = page.locator("#reports > li:visible");
-  await page.getByRole("button", { name: `Show all ${total}` }).click();
-  assert.equal(await list.count(), total);
-  await page.locator("#reports summary").first().focus();
-  const seen = new Set<string>();
-  for (let index = 0; index < total; index++) {
-    await page.keyboard.press("Enter");
-    const open = page.locator("#reports details[open]");
-    seen.add((await open.last().innerText()).replace(/\s+/g, " "));
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("Tab");
-  }
-  assert.equal(seen.size, total, "Some reports can't be reached.");
-  const texts = plainText([...seen].join(" "));
-  for (const row of rows)
-    for (const name of ["Report", "What the replay showed", "Why"])
-      assert.ok(
-        texts.includes(plainText(row[name]!.replaceAll("`", ""))),
-        row[name],
-      );
-
-  // Each filter shows what the table counts.
-  const result = page.getByRole("group", { name: "Result" });
-  for (const [name, count] of [
-    ["Real", real],
-    ["Arguable", arguable],
-    ["Wrong detail", details],
-  ] as const) {
-    await result.getByRole("button", { name, exact: true }).click();
-    await page.getByText(`${count} reports`, { exact: true }).waitFor();
-    assert.equal(await list.count(), count);
-  }
-  await result.getByRole("button", { name: "All", exact: true }).click();
-  await page.getByRole("button", { name: "All apps" }).click();
-  await page.getByRole("menuitemradio", { name: /^Hexmix/ }).click();
-  assert.equal(await list.count(), tally("App", "Hexmix"));
-  await page.screenshot({ path: `${output}/reports.png` });
-
-  // The two older pages lead here, and a link to one bug still finds it.
-  for (const path of ["/bugs", "/accuracy", "/bugs.md", "/accuracy.md"]) {
-    const moved = await fetch(app.origin + path, { redirect: "manual" });
-    assert.equal(moved.status, 308, path);
-    assert.equal(
-      new URL(moved.headers.get("location")!, app.origin).pathname,
-      path.endsWith(".md") ? "/results.md" : "/results",
-    );
-  }
-  await page.goto(`${app.origin}/accuracy#report-85`);
-  assert.ok(page.url().endsWith("/results#report-85"));
-  const last = page.locator("#report-85 summary");
-  await last.waitFor();
-  assert.ok(
-    (await last.innerText()).includes(rows[85]!.Report!.replaceAll("`", "")),
-  );
-  const atReport = (number: number) =>
-    page.waitForFunction((id) => {
-      const { top } = document
-        .querySelector(`#report-${id} summary`)!
-        .getBoundingClientRect();
-      return top > 0 && top < innerHeight;
-    }, number);
-  await atReport(85);
-  await result.getByRole("button", { name: "Arguable", exact: true }).click();
-  await result.getByRole("button", { name: "All", exact: true }).click();
-  await page.getByText(`${total} reports`, { exact: true }).waitFor();
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
-  assert.ok(
-    await result.evaluate((group) => {
-      const { top, bottom } = group.getBoundingClientRect();
-      return bottom > 0 && top < innerHeight;
+  const { context, page, errors } = await open("blog");
+  const rows = page.locator("main li");
+  const cards = await rows.evaluateAll((cards) =>
+    cards.map((card) => {
+      const box = card.getBoundingClientRect();
+      const link = card.querySelector("a")!;
+      return {
+        links: card.querySelectorAll("a").length,
+        // The corners of a card and its middle all open the post.
+        opens: [
+          [4, 4],
+          [box.width / 2, box.height / 2],
+          [box.width - 4, box.height - 4],
+        ].every(([x, y]) =>
+          link.contains(document.elementFromPoint(box.left + x!, box.top + y!)),
+        ),
+      };
     }),
   );
-  await page.goto(`${app.origin}/results#report-1`);
-  await atReport(1);
-  await page.goBack();
-  await atReport(85);
-  await page.goto(`${app.origin}/bugs#model-release-dates`);
-  assert.ok(page.url().endsWith("/results#model-release-dates"));
+  assert.ok(cards.every(({ links, opens }) => links === 1 && opens));
+  const response = await fetch(`${app.origin}/blog/rss.xml`);
+  assert.match(response.headers.get("content-type")!, /^application\/rss\+xml/);
+  const text = await response.text();
+  const items = await page.evaluate((text) => {
+    const feed = new DOMParser().parseFromString(text, "text/xml");
+    if (feed.querySelector("parsererror")) throw new Error("Not a feed.");
+    return [...feed.querySelectorAll("item")].map((item) =>
+      ["title", "link", "pubDate", "description"].map(
+        (name) => item.querySelector(name)!.textContent,
+      ),
+    );
+  }, text);
+  assert.equal(await rows.count(), files.length);
+  assert.equal(items.length, files.length);
+  const days = items.map(([, , day]) => Date.parse(day!));
+  assert.deepEqual(
+    days,
+    days.toSorted((a, b) => b - a),
+    "The newest post comes first.",
+  );
+  assert.deepEqual(
+    await rows
+      .getByRole("link")
+      .evaluateAll((links) =>
+        links.map((link) => (link as HTMLAnchorElement).pathname),
+      ),
+    items.map(([, link]) => new URL(link!).pathname),
+  );
+  for (const name of files) {
+    const {
+      title,
+      topic,
+      summary,
+      description,
+      author,
+      date,
+      cover,
+      coverAlt,
+    } = facts(await file(`blog/${name}`));
+    const row = rows.filter({
+      has: page.getByRole("link", { name: title, exact: true }),
+    });
+    assert.equal(
+      await row.getByRole("link").getAttribute("href"),
+      `/blog/${name}`,
+    );
+    assert.deepEqual(await row.locator("p").allInnerTexts(), [
+      `${longDay(date)} · ${topic}`,
+      summary ?? description,
+      `${author} · ${readingMinutes(readPost(name))} min read`,
+    ]);
+    // The post says the same about itself.
+    const html = await read(`/blog/${name}`);
+    const same = await row.locator("time, p:last-child").allInnerTexts();
+    const header = await page.evaluate((html) => {
+      const post = new DOMParser().parseFromString(html, "text/html");
+      return post.querySelector("article header")!.textContent;
+    }, html);
+    for (const text of same) assert.ok(header.includes(text), text);
+    if (cover) {
+      const picture = row.getByRole("img", { name: coverAlt, exact: true });
+      assert.equal(await picture.getAttribute("src"), cover);
+      // Sharp at two pixels per point in the widest column.
+      assert.ok(
+        await picture.evaluate(
+          (image: HTMLImageElement) => image.naturalWidth >= 1160,
+        ),
+        cover,
+      );
+    }
+    const item = items.find(([, link]) => link!.endsWith(`/blog/${name}`))!;
+    assert.equal(item[0], title);
+    assert.equal(new Date(item[2]!).toISOString().slice(0, 10), date);
+    assert.equal(item[3], description);
+    assert.ok(html.includes('property="og:type" content="article"'), name);
+    assert.ok(html.includes(`"article:published_time" content="${date}"`));
+    assert.ok(html.includes(`"article:author" content="${author}"`));
+    assert.match(
+      html,
+      /type="application\/rss\+xml" href="[^"]*\/blog\/rss\.xml"/,
+    );
+  }
+
+  // A topic is the same list with fewer posts. Search engines get it once it
+  // differs from the whole blog.
+  const topics = new Map<string, number>();
+  for (const name of files) {
+    const { topic } = facts(await file(`blog/${name}`));
+    topics.set(topic, (topics.get(topic) ?? 0) + 1);
+  }
+  const sitemap = await read("/sitemap.xml");
+  for (const [topic, count] of topics) {
+    const path = `blog/topic/${topic.toLowerCase().replaceAll(" ", "-")}`;
+    await page.goto(`${app.origin}/${path}`);
+    await page.getByRole("heading", { level: 1, name: topic }).waitFor();
+    assert.equal(await rows.count(), count);
+    const alone = count < files.length;
+    assert.equal(sitemap.includes(path), alone);
+    assert.equal(
+      await page.locator('meta[name="robots"][content*="noindex"]').count(),
+      alone ? 0 : 1,
+    );
+    await page.locator("main p a").click();
+    await page.waitForURL(`${app.origin}/blog`);
+  }
+  // Search engines read the same words as people do.
+  const data = async (path: string) => {
+    const html = await read(path);
+    const text = /<script type="application\/ld\+json">(.*?)<\/script>/s.exec(
+      html,
+    )![1]!;
+    assert.ok(!text.includes("<"));
+    const canonical = /rel="canonical" href="([^"]+)"/.exec(html)![1]!;
+    return { ...JSON.parse(text), canonical };
+  };
+  const list = await data("/blog");
+  assert.equal(list["@type"], "Blog");
+  assert.equal(list.url, list.canonical);
+  assert.equal(list.publisher.name, "Lux");
+  assert.equal(list.blogPost.length, files.length);
+  for (const name of files) {
+    const source = facts(await file(`blog/${name}`));
+    const entry = await data(`/blog/${name}`);
+    const origin = new URL(entry.canonical).origin;
+    assert.equal(entry["@type"], "BlogPosting");
+    assert.equal(entry.url, entry.canonical);
+    assert.equal(entry.headline, source.title);
+    assert.equal(entry.description, source.description);
+    assert.equal(entry.datePublished, source.date);
+    assert.equal(entry.dateModified, source.updated ?? source.date);
+    assert.deepEqual(entry.author, { "@type": "Person", name: source.author });
+    assert.equal(entry.publisher.name, "Lux");
+    if (source.share) assert.equal(entry.image, origin + source.share);
+    assert.ok(
+      list.blogPost.some(({ url }: { url: string }) => url === entry.url),
+    );
+  }
+
+  const nowhere = await fetch(`${app.origin}/blog/topic/no-such-topic`);
+  assert.equal(nowhere.status, 404);
+
+  for (const old of ["/results", "/bugs", "/accuracy"])
+    for (const type of ["", ".md"]) {
+      const moved = await fetch(app.origin + old + type, {
+        redirect: "manual",
+      });
+      assert.equal(moved.status, 308, old + type);
+      const { pathname } = new URL(moved.headers.get("location")!, app.origin);
+      assert.equal(pathname, post + type);
+      assert.equal((await fetch(app.origin + pathname)).status, 200);
+    }
+  assert.equal((await fetch(`${app.origin}/blog/no-such-post`)).status, 404);
+  await page.goto(`${app.origin}/results#dailyo`);
+  assert.ok(page.url().endsWith(`${post}#dailyo`));
   await page.waitForFunction(() => {
-    const { top } = document
-      .getElementById("model-release-dates")!
-      .getBoundingClientRect();
+    const { top } = document.getElementById("dailyo")!.getBoundingClientRect();
     return top >= 0 && top < 200;
   });
   assert.deepEqual(errors, []);
   await context.close();
   checks.push(
-    `All ${total} reports open by keyboard, and old links still work`,
+    "The list and the feed have every post, and old links lead there",
   );
 }
 
-// A step of a recording leads to its place in the video, which plays on, and
-// the lit step follows.
-async function followsVideo(bug: Locator, step: Locator) {
-  const video = bug.locator("video:not(.invisible)");
-  await bug.getByRole("button", { name: /^Pause/ }).waitFor();
-  // Watched in the page: on a busy machine a short step can end between two calls.
-  const seen = await step.evaluate(
-    (button, element) =>
-      new Promise<{ sharp: boolean; played: number; time: number }>((done) => {
-        const video = element as HTMLVideoElement;
-        const until = performance.now() + 10_000;
-        let from: number | undefined;
-        let played = 0;
-        requestAnimationFrame(function watch() {
-          const { currentTime: time, paused, seeking, videoWidth } = video;
-          const lit = button.getAttribute("aria-current") === "step";
-          if (lit && !paused && !seeking && videoWidth) {
-            from ??= time;
-            played = Math.max(played, time - from);
-          }
-          if (played > 0.2 || performance.now() > until)
-            done({ sharp: videoWidth >= 2 * 1120, played, time });
-          else requestAnimationFrame(watch);
-        });
-      }),
-    await video.elementHandle(),
-  );
-  assert.ok(seen.sharp, "The video is not sharp.");
-  assert.ok(
-    seen.played > 0.2,
-    `${await step.textContent()}: not lit while it plays, at ${seen.time}`,
-  );
+const REPLAYS = "blog/bugs-lux-found";
+/** One replay of the post, and what it shows. */
+function replayParts(page: Page, index: number) {
+  const replay = page
+    .locator("main section")
+    .nth(index)
+    .getByRole("group", {
+      name: /^Replay of /,
+    });
+  const slider = replay.getByRole("slider");
+  return {
+    replay,
+    slider,
+    picture: replay.getByRole("button", { name: / the replay of / }),
+    take: (name: string) => replay.getByRole("button", { name, exact: true }),
+    step: async () => Number(await slider.getAttribute("aria-valuenow")),
+    playing: () => replay.getByRole("button", { name: /^Pause / }).count(),
+    /** How far each part of the bar is filled, added up. */
+    place: () =>
+      slider
+        .locator("[data-fill]")
+        .evaluateAll((fills) =>
+          fills.reduce(
+            (sum, fill) =>
+              sum + parseFloat((fill as HTMLElement).style.width) / 100,
+            0,
+          ),
+        ),
+    show: () =>
+      replay.evaluate((part) =>
+        part.scrollIntoView({ block: "center", behavior: "instant" }),
+      ),
+  };
 }
 
+// With reduced motion nothing plays until it is asked to, and the keyboard
+// reaches every step.
 async function replays() {
-  const { context, page, errors } = await open("results", {
+  const { context, page, errors } = await open(REPLAYS, {
     reducedMotion: "reduce",
   });
-  const bugs = page.locator("section").filter({
-    has: page.getByRole("button", {
-      name: /^(Pause|Play|Play the fix|Play again):/,
-    }),
-  });
-  const names = await page
-    .getByRole("button", { name: /^Play:/ })
-    .evaluateAll((buttons) => buttons.length);
-  assert.equal(names, 6);
-  for (let index = 0; index < names; index++) {
-    const bug = bugs.nth(index);
-    await bug.scrollIntoViewIfNeeded();
-    for (const take of ["The bug", "After the fix"]) {
-      await bug.getByText(take, { exact: true }).click();
-      const steps = bug.locator("ol button");
-      for (let step = 0; step < (await steps.count()); step++) {
-        await steps.nth(step).click();
-        const shown = bug.locator("img[data-shown]");
+  // Firefox gives the same place a height that differs by 0.00006px from one time to the next.
+  const heights = () =>
+    page
+      .getByRole("group", { name: /^Replay of / })
+      .evaluateAll((all) =>
+        all.map(
+          (replay) =>
+            Math.round(replay.getBoundingClientRect().height * 100) / 100,
+        ),
+      );
+  const before = await heights();
+  assert.equal(before.length, 6);
+  for (let index = 0; index < 6; index++) {
+    const { replay, slider, take, step } = replayParts(page, index);
+    await replay.scrollIntoViewIfNeeded();
+    for (const name of ["The bug", "After the fix"]) {
+      await take(name).focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await take(name).getAttribute("aria-pressed"), "true");
+      const steps = Number(await slider.getAttribute("aria-valuemax"));
+      await slider.focus();
+      for (let at = 1; at <= steps; at++) {
+        assert.equal(await step(), at);
+        assert.equal(
+          await slider.getAttribute("aria-valuetext"),
+          await replay.locator('[aria-current="step"]:visible').innerText(),
+        );
+        const shown = replay.locator("img[data-shown]");
         assert.equal(await shown.count(), 1);
+        assert.ok(await shown.getAttribute("alt"));
         await page.waitForFunction(
           (image) => (image as HTMLImageElement).naturalWidth > 0,
           await shown.elementHandle(),
         );
-        assert.ok(await shown.getAttribute("alt"));
-        await followsVideo(bug, steps.nth(step));
+        assert.equal(
+          await shown.evaluate((image) => getComputedStyle(image).opacity),
+          "1",
+        );
+        await page.keyboard.press("ArrowRight");
       }
+      assert.equal(await step(), 1, "The bar starts again after the end.");
+    }
+  }
+  assert.deepEqual(await heights(), before, "A replay changed its height.");
+  assert.equal(await page.getByRole("button", { name: /^Pause / }).count(), 0);
+  // Asked to, it plays, and pauses and plays again.
+  const first = replayParts(page, 0);
+  await first.show();
+  for (const playing of [1, 0, 1]) {
+    await first.picture.click();
+    await page.waitForTimeout(500);
+    assert.equal(await first.playing(), playing);
+  }
+  assert.deepEqual(errors, []);
+  await context.close();
+  checks.push("The keyboard reaches each step, before and after each fix");
+}
+
+// One replay plays at a time, by itself, and starts again after its last step.
+async function playing(name: string, options: BrowserContextOptions) {
+  const { context, page, errors } = await open(REPLAYS, options);
+  const first = replayParts(page, 1);
+  const second = replayParts(page, 2);
+  const pauses = page.getByRole("button", { name: /^Pause / });
+  const press = async (part: Locator, at?: { x: number; y: number }) =>
+    name === "phone"
+      ? part.tap({ position: at })
+      : part.click({ position: at });
+  assert.equal(await pauses.count(), 0, "Nothing is in view yet.");
+  // Pictures far down the page wait until someone comes near.
+  assert.equal(
+    await page
+      .locator("main section")
+      .nth(5)
+      .locator("img")
+      .first()
+      .evaluate((image: HTMLImageElement) => image.naturalWidth),
+    0,
+  );
+  await first.show();
+  await pauses.waitFor();
+  assert.equal(await first.playing(), 1);
+  await page.waitForFunction(
+    (slider) => slider.getAttribute("aria-valuenow") === "3",
+    await first.slider.elementHandle(),
+    { timeout: 15_000 },
+  );
+  await page.waitForFunction(
+    (slider) => slider.getAttribute("aria-valuenow") === "1",
+    await first.slider.elementHandle(),
+    { timeout: 15_000 },
+  );
+  assert.equal(
+    await first.take("The bug").getAttribute("aria-pressed"),
+    "true",
+  );
+
+  // A pause stays, also after the page was somewhere else.
+  await press(first.picture);
+  assert.equal(await first.playing(), 0);
+  const stopped = await first.place();
+  await second.show();
+  await pauses.waitFor();
+  assert.equal(await second.playing(), 1);
+  assert.equal(await pauses.count(), 1);
+  await first.show();
+  await page.waitForTimeout(700);
+  assert.equal(await first.playing(), 0);
+  assert.equal(await first.place(), stopped);
+
+  // A step, and a place on the bar, are one press away. The pause still holds.
+  const size = (await first.slider.boundingBox())!;
+  const middle = size.y + size.height / 2;
+  await press(first.slider, { x: size.width * 0.5, y: size.height / 2 });
+  assert.equal(await first.step(), 2);
+  if (name === "desktop") {
+    await first.replay.getByRole("button", { name: /^Press Search/ }).click();
+    assert.equal(await first.step(), 3);
+    // The bar follows the pointer both ways.
+    await page.mouse.move(size.x + size.width * 0.1, middle);
+    await page.mouse.down();
+    const places: number[] = [];
+    for (const at of [0.4, 0.9, 0.6, 0.2]) {
+      await page.mouse.move(size.x + size.width * at, middle, { steps: 5 });
+      places.push(await first.place());
+    }
+    await page.mouse.up();
+    const [a, b, c, d] = places as [number, number, number, number];
+    assert.ok(a < b && b > c && c > d, `The bar went ${places.join(", ")}`);
+    await page.mouse.move(size.x + size.width * 0.9, middle);
+    assert.equal(await first.place(), d, "The bar let go.");
+
+    // The button shows under the mouse, and goes when the mouse rests.
+    const button = first.picture.locator("span").first();
+    const shown = () =>
+      button.evaluate((part) => Number(getComputedStyle(part).opacity));
+    await first.picture.click();
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(400);
+    assert.equal(await shown(), 0);
+    await first.picture.hover();
+    await page.waitForTimeout(400);
+    assert.equal(await shown(), 1);
+    await page.waitForTimeout(1800);
+    assert.equal(await shown(), 0);
+
+    // The keys work while the replay has focus, and nowhere else.
+    await first.slider.focus();
+    await page.keyboard.press("Space");
+    assert.equal(await first.playing(), 0);
+    await page.keyboard.press("Home");
+    assert.equal(await first.step(), 1);
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await first.step(), 2);
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await first.step(), 1);
+    const top = await page.evaluate(() => scrollY);
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(700);
+    assert.ok((await page.evaluate(() => scrollY)) > top, "Space scrolls.");
+    assert.equal(await first.playing(), 0);
+  }
+  assert.deepEqual(
+    await first.slider.evaluate((bar) => [
+      getComputedStyle(bar).touchAction,
+      getComputedStyle(bar.parentElement!.querySelector("[aria-label^=P]")!)
+        .touchAction,
+    ]),
+    ["none", "auto"],
+    "The bar keeps a drag to itself, and the picture lets the page scroll.",
+  );
+  assert.deepEqual(errors, []);
+  await context.close();
+  checks.push(`${name}: one replay plays at a time, and does as it is told`);
+}
+
+// The table of contents folds, every section has its own address, and the
+// pointer or the keyboard finds a link to it beside the heading.
+async function postPage(name: string, options: typeof desktop) {
+  const { context, page, errors } = await open(REPLAYS, options);
+  const box = page.getByRole("navigation", { name: "Table of contents" });
+  const button = box.getByRole("button", { name: "Table of contents" });
+  const links = box.getByRole("link");
+  const headings = page.locator("main section h2");
+  assert.deepEqual(await links.allInnerTexts(), await headings.allInnerTexts());
+  const heights = await links.evaluateAll((all) =>
+    all.map((link) => link.getBoundingClientRect().height),
+  );
+  assert.ok(Math.min(...heights) >= 24);
+  // From the title of the box to each link, every line is the same step.
+  const middles = await box.evaluate((box) =>
+    [
+      box.querySelector("button")!.firstChild!,
+      ...box.querySelectorAll("a"),
+    ].map((line) => {
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      const { top, bottom } = range.getBoundingClientRect();
+      return (top + bottom) / 2;
+    }),
+  );
+  for (const [index, middle] of middles.slice(1).entries())
+    assert.ok(Math.abs(middle - middles[index]! - 25) <= 1, middles.join(" "));
+  const row = (await button.boundingBox())!;
+  const whole = (await box.boundingBox())!;
+  assert.ok(whole.width - row.width <= 2, "The whole first row is a button.");
+  await button.focus();
+  for (const [key, open] of [
+    ["Enter", false],
+    ["Space", true],
+    ["Space", false],
+  ] as const) {
+    await page.keyboard.press(key);
+    assert.equal(await button.getAttribute("aria-expanded"), String(open));
+    assert.equal(await links.count(), open ? heights.length : 0);
+  }
+  await page.keyboard.press(TAB);
+  assert.equal(
+    await box.evaluate((box) => box.contains(document.activeElement)),
+    false,
+    "Tab reaches a folded link.",
+  );
+  await button.click();
+
+  // Under the bar, and not far from it.
+  const lands = (id: string) =>
+    page.waitForFunction((id) => {
+      const { top } = document.getElementById(id)!.getBoundingClientRect();
+      const bar = document
+        .querySelector(".bar-box")!
+        .getBoundingClientRect().bottom;
+      return top >= bar && top < bar + 90;
+    }, id);
+  const ids = await headings.evaluateAll((all) => all.map(({ id }) => id));
+  assert.ok(ids.includes("the-right-city-is-marked-wrong"));
+  await links.nth(3).click();
+  await page.waitForURL(`**/${REPLAYS}#${ids[3]}`);
+  await lands(ids[3]!);
+  for (const id of ["dailyo", "model-release-dates", ids[4]!]) {
+    await page.goto("about:blank");
+    await page.goto(`${app.origin}/${REPLAYS}#${id}`);
+    await lands(id);
+  }
+
+  const mark = page.getByRole("link", { name: "Link to this section" });
+  if (name === "phone") assert.equal(await mark.count(), 0);
+  else {
+    const heading = headings.nth(1);
+    const link = page.locator('a[aria-label="Link to this section"]').nth(1);
+    const shown = async () => {
+      await page.waitForTimeout(350);
+      return link.evaluate((link) => getComputedStyle(link).opacity);
+    };
+    await heading.scrollIntoViewIfNeeded();
+    await page.mouse.move(5, 500);
+    assert.equal(await shown(), "0");
+    const before = (await heading.boundingBox())!;
+    await heading.hover();
+    assert.equal(await shown(), "1");
+    assert.deepEqual(await heading.boundingBox(), before);
+    // On the way from the heading to the link it never goes.
+    for (const x of [2, -4, -12, -20]) {
+      await page.mouse.move(before.x + x, before.y + before.height / 2);
+      assert.equal(await shown(), "1", `${x}px`);
+    }
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForURL(`**/${REPLAYS}#${ids[1]}`);
+    await page.mouse.move(5, 500);
+    await page.keyboard.press(TAB);
+    await link.focus();
+    assert.equal(await shown(), "1", "The keyboard finds it too.");
+    const looks = () =>
+      link.evaluate((link) => {
+        const { color, outlineStyle } = getComputedStyle(link);
+        const ink = getComputedStyle(link.parentElement!.querySelector("h2")!);
+        return {
+          light: color === ink.color,
+          outlined: outlineStyle !== "none",
+        };
+      });
+    assert.deepEqual(await looks(), { light: true, outlined: true });
+    await link.blur();
+    await heading.hover();
+    // The page went to the section, so the heading has a new place.
+    const now = (await heading.boundingBox())!;
+    assert.equal(await shown(), "1");
+    assert.equal((await looks()).light, false, "It is gray until pointed at.");
+    await page.mouse.move(now.x - 20, now.y + now.height / 2);
+    await shown();
+    assert.equal((await looks()).light, true);
+
+    // "Blog / Product" stays in view, and ends before the footer.
+    const place = page.getByRole("navigation", { name: "Blog", exact: true });
+    for (const top of [0, 2500, 1e6]) {
+      await page.evaluate((top) => scrollTo({ top, behavior: "instant" }), top);
+      await page.waitForTimeout(100);
+      const at = (await place.boundingBox())!;
+      const end = (await page.getByRole("contentinfo").last().boundingBox())!;
+      assert.ok(at.y > 50 && at.y + at.height < 900, `${top}: ${at.y}`);
+      assert.ok(at.y + at.height < end.y);
     }
   }
   assert.deepEqual(errors, []);
   await context.close();
-
-  // Reduced motion: nothing plays until it is asked to, and no video loads
-  // before its bug is near the screen.
-  const still = await open("results", { reducedMotion: "reduce" });
-  await still.page.setViewportSize({ width: 320, height: 100 });
-  await still.page.reload();
-  await still.page.waitForTimeout(800);
-  const early = await still.page
-    .locator("video")
-    .evaluateAll((videos) =>
-      videos
-        .filter((video) => video.getBoundingClientRect().top > 100 + 600)
-        .map((video) => (video as HTMLVideoElement).readyState),
-    );
-  assert.ok(early.length > 0 && early.every((state) => state === 0));
-  await still.page
-    .locator("video")
-    .first()
-    .evaluate((video) => video.scrollIntoView({ block: "center" }));
-  await still.page.waitForTimeout(1200);
-  assert.equal(
-    await still.page.getByRole("button", { name: /^Pause/ }).count(),
-    0,
-  );
-  assert.ok(
-    await still.page
-      .locator("video")
-      .evaluateAll((all) =>
-        all.every((video) => (video as HTMLVideoElement).paused),
-      ),
-  );
-  assert.deepEqual(still.errors, []);
-  await still.context.close();
-
-  const moving = await open("results");
-  const first = moving.page.locator("main ol").first().locator("button");
-  await moving.page
-    .locator("main section img")
-    .first()
-    .evaluate((image) => image.scrollIntoView({ block: "center" }));
-  await moving.page
-    .getByRole("button", { name: /^Pause:/ })
-    .first()
-    .waitFor();
-  await moving.page.waitForFunction(
-    (last) => last?.getAttribute("aria-current") === "step",
-    await first.last().elementHandle(),
-    { timeout: 30_000 },
-  );
-  await moving.page.screenshot({ path: `${output}/results replayed.png` });
-  await moving.context.close();
-  checks.push("Each bug replays every step, before and after its fix");
+  checks.push(`${name}: the contents of a post fold, and sections have links`);
 }
 
 async function logLine() {
@@ -587,9 +861,21 @@ async function pushes() {
 async function copying() {
   const path = "guides/claude-code-and-codex";
   const { context, page } = await open(path);
-  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
-    origin: app.origin,
-  });
+  // Only Chrome lets a test read the clipboard. Elsewhere, what the browser agreed to write counts.
+  if (engine === "chrome")
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: app.origin,
+    });
+  else
+    await page.evaluate(() => {
+      const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+      let written = "";
+      navigator.clipboard.writeText = async (text) => {
+        await write(text);
+        written = text;
+      };
+      navigator.clipboard.readText = async () => written;
+    });
   const copy = page.getByRole("button", { name: "Copy command" }).first();
   await copy.click();
   await page.getByRole("button", { name: "Copied" }).waitFor();
@@ -623,25 +909,32 @@ const sideways = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 async function looks(name: string, options: BrowserContextOptions) {
   const problems: string[] = [];
-  for (const path of [...paths, ...textPages]) {
+  for (const path of [...paths, ...textPages, "no/such/page"]) {
     const { context, page, errors } = await open(path, {
       ...options,
       reducedMotion: "reduce",
     });
     const file = `${output}/${path.replaceAll("/", " ")} ${name}`;
     await page.screenshot({ path: `${file}.png`, fullPage: true });
-    // A zoomed bug picture reaches past its frame, which clips it. The checker
-    // counts the hidden part as behind the text, so measure it at its own size.
-    await page.addStyleTag({
-      content: `.landing [style*="scale("] { transform: none !important }`,
-    });
     const report = await checkPage(page, policy);
-    await writeFile(`${file}.json`, JSON.stringify(report, null, 2));
+    // The checker can't measure text whose box touches the edge of another. Measure
+    // it where it is read; text that is covered or too faint fails there.
+    const contrastProof = await reviewUnmeasuredContrast(page, report.findings);
+    const measured = new Set(contrastProof.map((proof) => proof.selector));
+    await writeFile(
+      `${file}.json`,
+      JSON.stringify({ ...report, contrastProof }, null, 2),
+    );
     problems.push(
-      ...report.findings.map(
-        ({ rule, message, selector }) =>
-          `${path}: ${rule}: ${message} ${selector}`,
-      ),
+      ...report.findings
+        .filter(
+          ({ rule, selector }) =>
+            rule !== "text-contrast" || !measured.has(selector),
+        )
+        .map(
+          ({ rule, message, selector }) =>
+            `${path}: ${rule}: ${message} ${selector}`,
+        ),
       ...errors.map((error) => `${path}: ${error}`),
     );
     if ((await sideways(page)) > 0) problems.push(`${path} scrolls sideways`);
@@ -660,7 +953,7 @@ async function looks(name: string, options: BrowserContextOptions) {
   checks.push(`Every page follows the UI policy: ${name}`);
 }
 
-// Going from the homepage to a guide and back must feel like one site.
+// Going from the homepage to a post and back must feel like one site.
 async function oneSite(name: string, options: BrowserContextOptions) {
   const { context, page, errors } = await open("", options);
   let fonts = 0;
@@ -670,21 +963,33 @@ async function oneSite(name: string, options: BrowserContextOptions) {
     if (request.isNavigationRequest()) loads++;
   });
   // Where every part of the top bar is, on every frame. Also where the title, the
-  // list and the footer of Guides are, against the first frame that shows them.
+  // list and the footer of the blog are, against the first frame that shows them.
   await page.evaluate(() => {
     const seen = new Set<string>();
-    const shifts: { at: number; value: number; footer: boolean }[] = [];
+    const shifts: {
+      at: number;
+      value: number;
+      footer: boolean;
+      from: string[];
+    }[] = [];
     // From the last frame of one page to the first of the next, where either is so
     // short that its footer is on screen. The footer has another place on the next
     // page, so the browser counts a shift, though nothing moved on either page.
     const swaps: { from: number; to: number }[] = [];
     const visits: { frames: number; parts: number; moved: string[] }[] = [];
-    Object.assign(window, { seen, shifts, swaps, visits });
+    // Where the parts of every page are, from its first frame on. Only Chrome counts shifts itself.
+    const jumps: string[] = [];
+    let parts: number[] | undefined;
+    Object.assign(window, { seen, shifts, swaps, visits, jumps });
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries())
         shifts.push({
           at: entry.startTime,
           value: (entry as any).value,
+          from: (entry as any).sources.map(
+            ({ node, previousRect: a, currentRect: b }: any) =>
+              `${location.pathname} ${node?.nodeName}.${node?.className} ${a.y},${a.height} to ${b.y},${b.height}`,
+          ),
           footer: (entry as any).sources.every(({ node }: { node?: Node }) =>
             document.querySelector("footer")!.contains(node ?? null),
           ),
@@ -708,11 +1013,27 @@ async function oneSite(name: string, options: BrowserContextOptions) {
         if (short || wasShort)
           swaps.push((swap = { from: last, to: Infinity }));
         first = undefined;
-        if (location.pathname === "/guides")
+        parts = undefined;
+        if (location.pathname === "/blog")
           visits.push({ frames: 0, parts: 0, moved: [] });
       }
       last = now;
-      if (location.pathname !== "/guides") return;
+      if (visits.length) {
+        const places = [
+          title!,
+          ...document.querySelectorAll("main > *, main section"),
+          footer,
+        ].map((part) => part.getBoundingClientRect().top + scrollY);
+        parts ??= places;
+        const far = places.findIndex(
+          (top, at) => !(Math.abs(top - parts![at]!) <= 1),
+        );
+        if (far >= 0 || places.length !== parts.length)
+          jumps.push(
+            `${location.pathname}: part ${far} of ${places.length} from ${parts[far]} to ${places[far]}`,
+          );
+      }
+      if (location.pathname !== "/blog") return;
       const tops = [
         title!,
         ...document.querySelectorAll("main li"),
@@ -728,7 +1049,7 @@ async function oneSite(name: string, options: BrowserContextOptions) {
     const look = () => {
       watch();
       seen.add(
-        [...document.querySelectorAll(".nav-bar, .nav-bar a")]
+        [...document.querySelectorAll(".bar, .bar-box, .bar-box a")]
           .map((part) => {
             const { x, y, width, height } = part.getBoundingClientRect();
             return [x, y, width, height].map(Math.round).join(" ");
@@ -741,7 +1062,7 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   });
   // Long enough to see a part that moves after the page appears. A busy machine
   // draws few frames, so the time alone is not enough.
-  const watchGuides = async (visit: number) => {
+  const watchBlog = async (visit: number) => {
     await page.waitForTimeout(800);
     await page.waitForFunction(
       (visit) => (window as any).visits[visit - 1]?.frames > 5,
@@ -753,103 +1074,83 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   await footer.scrollIntoViewIfNeeded();
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await page.waitForTimeout(1200);
-  // At the end of the page the bar is joined. A busy machine takes longer.
-  await page.locator(".nav[data-docked]").waitFor();
-  await page.waitForFunction(
-    () => {
-      const nav = document.querySelector(".nav[data-docked]");
-      if (
-        !nav ||
-        nav
-          .getAnimations({ subtree: true })
-          .some((move) => move.playState !== "finished")
-      )
-        return false;
-      (window as any).look();
-      return true;
-    },
-    undefined,
-    { timeout: 20_000 },
-  );
-  await footer.getByRole("link", { name: "Guides" }).click();
-  await page.getByRole("heading", { level: 1, name: "Guides" }).waitFor();
+  await page.evaluate(() => (window as any).look());
+  await footer.getByRole("link", { name: "Blog" }).click();
+  await page.getByRole("heading", { level: 1, name: "Blog" }).waitFor();
+  const posts = paths.filter((path) => path.startsWith("blog/"));
   const list = page.locator("main li");
-  const guides = paths.filter((path) => path.startsWith("guides/"));
-  assert.equal(await list.count(), guides.length);
+  assert.equal(await list.count(), posts.length);
   assert.equal(
     await list.first().locator("..").getAttribute("role"),
     "list",
-    "Safari doesn't announce the guides as a list.",
+    "Safari doesn't announce the posts as a list.",
   );
-  for (const [index, path] of guides.entries()) {
-    const row = list.nth(index);
-    const { title, summary, description } = facts(await file(path));
-    assert.equal(
-      await row
-        .getByRole("link", { name: title, exact: true })
-        .getAttribute("href"),
-      `/${path}`,
-    );
-    assert.equal(await row.locator("p").innerText(), summary ?? description);
-  }
-  await watchGuides(1);
-  await page.getByRole("link", { name: "How to test an MCP server" }).click();
+  await watchBlog(1);
+  await list
+    .getByRole("link", { name: "Six bugs Lux found in our own apps" })
+    .click();
   await page
-    .getByRole("heading", { level: 1, name: "How to test an MCP server" })
+    .getByRole("heading", {
+      level: 1,
+      name: "Six bugs Lux found in our own apps",
+    })
     .waitFor();
   await page.waitForTimeout(800);
   assert.equal(await page.evaluate(() => scrollY), 0);
-  await page.getByRole("link", { name: "All guides" }).click();
-  await page.waitForURL(`${app.origin}/guides`);
-  await watchGuides(2);
+  await footer.getByRole("link", { name: "Blog" }).click();
+  await page.waitForURL(`${app.origin}/blog`);
+  await watchBlog(2);
   await page.getByRole("link", { name: "Lux home" }).click();
   await page.waitForURL(`${app.origin}/`);
   await page.getByRole("region", { name: "Product" }).waitFor();
   await page.waitForTimeout(800);
-  const { bars, shift, visits } = await page.evaluate(() => {
-    const { seen, shifts, swaps, visits } = window as any;
+  const { bars, moved, visits, jumps } = await page.evaluate(() => {
+    const { seen, shifts, swaps, visits, jumps } = window as any;
     return {
+      jumps: jumps as string[],
       bars: [...(seen as Set<string>)],
       visits: visits as { frames: number; parts: number; moved: string[] }[],
-      shift: (shifts as { at: number; value: number; footer: boolean }[])
-        .filter(
-          ({ at, footer }) =>
-            !footer ||
-            !(swaps as { from: number; to: number }[]).some(
-              ({ from, to }) => at >= from && at < to,
-            ),
-        )
-        .reduce((sum, { value }) => sum + value, 0),
+      moved: (
+        shifts as {
+          at: number;
+          value: number;
+          footer: boolean;
+          from: string[];
+        }[]
+      ).filter(
+        ({ at, footer }) =>
+          !footer ||
+          !(swaps as { from: number; to: number }[]).some(
+            ({ from, to }) => at >= from && at < to,
+          ),
+      ),
     };
   });
   assert.equal(visits.length, 2);
   for (const { parts, moved } of visits) {
-    assert.equal(parts, guides.length + 2);
-    assert.deepEqual(moved.slice(0, 3), [], "Guides moved after it appeared.");
+    assert.equal(parts, posts.length + 2);
+    assert.deepEqual(
+      moved.slice(0, 3),
+      [],
+      "The blog moved after it appeared.",
+    );
   }
   assert.equal(bars.length, 1, `The top bar moved: ${bars.join("\n")}`);
-  assert.ok(shift < 0.01, `The page jumped by ${shift}.`);
+  assert.deepEqual(jumps.slice(0, 3), [], "A page moved after it appeared.");
+  const shift = moved.reduce((sum, { value }) => sum + value, 0);
+  assert.ok(
+    shift < 0.01,
+    `The page jumped by ${shift}: ${JSON.stringify(moved)}`,
+  );
   assert.equal(loads, 0, "A link between public pages reloaded the site.");
   assert.equal(fonts, 0, "The fonts loaded again.");
 
-  const bar = page.getByRole("navigation", { name: "Primary" });
-  await page.goto(`${app.origin}/guides/test-mcp-server`);
-  assert.equal(await bar.getByRole("link", { name: "Dashboard" }).count(), 0);
-  // From any page, the bar's links lead to the homepage's sections.
-  await bar.getByRole("link", { name: "Features" }).click();
-  await page.waitForURL(`${app.origin}/#features`);
-  await page.waitForFunction(
-    () =>
-      Math.abs(
-        document.getElementById("features")!.getBoundingClientRect().top,
-      ) < 150,
-  );
   assert.deepEqual(errors, []);
   await context.close();
   checks.push(`${name}: the top bar stays in place from page to page`);
 }
 
-// What moved the page, so a failure shows it. The two trips to Features stay together.
+// What moved the page, so a failure shows it. The two trips to the console stay together.
 function traceSectionLinks() {
   const events: unknown[] = [];
   const controller = new AbortController();
@@ -919,21 +1220,23 @@ async function goingBack(
 
   const toSection = () =>
     page.evaluate(() =>
-      document.querySelector<HTMLElement>('.nav a[href="#features"]')!.click(),
+      document.querySelector<HTMLElement>('main a[href="#console"]')!.click(),
     );
 
   // A busy browser can report the same position twice mid-scroll. Check that
-  // the Features section has reached its target before recording the position.
+  // the console has reached its target before recording the position.
   const scrollEnd = async () => {
     const position = await page.evaluate(async () => {
       const until = performance.now() + 20_000;
-      const features = document.getElementById("features")!;
-      const atFeatures = () =>
-        Math.abs(
-          features.getBoundingClientRect().top -
-            parseFloat(getComputedStyle(features).scrollMarginTop),
-        ) < 4;
-      for (let last = -1; last !== scrollY || last < 1000 || !atFeatures();) {
+      const box = (part: Element) => part.getBoundingClientRect();
+      const target = document.getElementById("console")!;
+      const bar = document.querySelector(".bar-box")!;
+      // It rests a little under the top bar.
+      const atConsole = () => {
+        const gap = box(target).top - box(bar).bottom;
+        return gap > 0 && gap < 64;
+      };
+      for (let last = -1; last !== scrollY || !atConsole();) {
         if (performance.now() > until) return null;
         last = scrollY;
         await new Promise((resolve) => setTimeout(resolve, 300));
@@ -947,7 +1250,7 @@ async function goingBack(
     return position;
   };
 
-  for (const link of ["See what a test costs", "Privacy", "Terms", "Guides"])
+  for (const link of ["Support", "Privacy", "Terms", "Blog"])
     for (const [round, start] of [
       "end",
       "middle",
@@ -1081,8 +1384,10 @@ async function goingBack(
   await page.goto(`${app.origin}/`);
   await home.waitFor();
   await scrollTop(2500);
+  const menu = page.getByRole("button", { name: "Menu" });
+  if (await menu.isVisible()) await menu.click();
   await page
-    .getByRole("navigation", { name: "Primary" })
+    .getByRole("banner")
     .getByRole("link", { name: "Sign in", exact: true })
     .click();
   await page.waitForURL(`${app.origin}/sign-in`);
@@ -1138,8 +1443,8 @@ async function quickClicks(name: string, engine = browser) {
   const changes = await page.evaluate(async () => {
     const seen = window as { changes?: number };
     const before = seen.changes!;
-    const links = ["#features", "#top"].map((href) =>
-      document.querySelector<HTMLElement>(`.nav a[href="${href}"]`)!,
+    const links = ['main a[href="#console"]', '.bar a[href="#top"]'].map(
+      (link) => document.querySelector<HTMLElement>(link)!,
     );
     for (let click = 0; click < 12; click++) {
       links[click % 2]!.click();
@@ -1162,7 +1467,8 @@ async function quickClicks(name: string, engine = browser) {
 // A self-hosted server can be on plain http, where browsers leave out some
 // features. The pages open there, and also when keeping the place fails.
 async function plainHttp() {
-  const { context, page, errors } = await open("");
+  const host = await namedHost();
+  const { context, page, errors } = await open("", { proxy: host.proxy });
   await page.addInitScript(() => {
     performance.getEntriesByType = () => undefined as never;
     const replace = history.replaceState;
@@ -1196,7 +1502,53 @@ async function plainHttp() {
     }
   assert.deepEqual(errors, []);
   await context.close();
+  host.close();
   checks.push("Pages open on plain http, and when a place can't be kept");
+}
+
+// Until the fonts arrive, stand-ins of the same width hold their place, so the
+// bar and the parts of the page don't move when they do.
+async function lateFonts() {
+  for (const path of ["", "guides/test-mcp-server"]) {
+    // A page that was open before would leave the fonts in the cache.
+    const context = await browser.newContext(desktop);
+    const page = await context.newPage();
+    let send = () => {};
+    const wait = new Promise<void>((resolve) => (send = resolve));
+    let held = 0;
+    await page.route(/\.woff2/, async (route) => {
+      held++;
+      await wait;
+      await route.continue();
+    });
+    await page.goto(`${app.origin}/${path}`, { waitUntil: "commit" });
+    await page.locator("footer").waitFor();
+    await page.waitForTimeout(700);
+    const places = () =>
+      page.evaluate(() =>
+        [
+          ...document.querySelectorAll(".bar-box a, h1, main section, footer"),
+        ].flatMap((part) => {
+          const { x, y, width } = part.getBoundingClientRect();
+          return part.matches(".bar-box a") ? [x, width] : [y];
+        }),
+      );
+    const early = await places();
+    assert.ok(held > 0, "The fonts were not held back.");
+    send();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await page.waitForTimeout(500);
+    const late = await places();
+    assert.equal(late.length, early.length);
+    late.forEach((place, at) =>
+      assert.ok(
+        Math.abs(place - early[at]!) <= 2,
+        `/${path} moved from ${early[at]} to ${place} when the fonts arrived.`,
+      ),
+    );
+    await context.close();
+  }
+  checks.push("Nothing moves when the fonts arrive late");
 }
 
 // "/" is the dashboard for someone who is signed in, so the other public pages
@@ -1212,33 +1564,44 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   );
   // What the bar shows at each paint, from the first one.
   await page.addInitScript(() => {
-    const seen = new Set<string>();
+    const seen = new Map<string, number>();
     Object.assign(window, { seen });
     const look = () => {
-      const bar = document.querySelector(".nav-bar");
-      if (bar && document.readyState !== "loading")
-        seen.add(
-          [...bar.querySelectorAll("a")]
-            .filter((link) => link.getClientRects().length)
-            .map((link) => {
-              const { x, width } = link.getBoundingClientRect();
-              return `${link.textContent} ${Math.round(x)} ${Math.round(width)}`;
-            })
-            .join("; "),
-        );
+      const bar = document.querySelector(".bar-box");
+      if (bar && document.readyState !== "loading") {
+        const now = [...bar.querySelectorAll("a")]
+          .filter((link) => link.getClientRects().length)
+          .map((link) => {
+            const { x, width } = link.getBoundingClientRect();
+            return `${link.textContent} ${Math.round(x)} ${Math.round(width)}`;
+          })
+          .join("; ");
+        if (!seen.has(now)) seen.set(now, performance.now());
+      }
       requestAnimationFrame(look);
     };
     look();
   });
   await page.goto(`${app.origin}/guides/test-mcp-server`);
   await page.waitForTimeout(600);
-  const seen = await page.evaluate(() => [
-    ...((window as any).seen as Set<string>),
+  const all = await page.evaluate(() => [
+    ...((window as any).seen as Map<string, number>),
   ]);
+  // Firefox reads the stand-in fonts from the disk after its first layout, and
+  // shows the system's font for a moment. That is all it may do: lateFonts
+  // checks the stand-ins themselves.
+  const seen = all
+    .filter(
+      ([, from], at) =>
+        engine !== "firefox" || at > 0 || !(all[1] && all[1][1] - from < 150),
+    )
+    .map(([bar]) => bar);
   for (const bar of seen)
     assert.match(
       bar,
-      /^Lux \d+ \d+; Dashboard \d+ \d+$/,
+      name === "phone"
+        ? /^Lux \d+ \d+; Dashboard \d+ \d+$/
+        : /^Lux \d+ \d+; Docs \d+ \d+; Blog \d+ \d+;  \d+ \d+; Dashboard \d+ \d+$/,
       "Another link flashed.",
     );
   // The first text is in a stand-in for the font, up to a pixel wider.
@@ -1269,17 +1632,142 @@ async function signedIn(name: string, options: BrowserContextOptions) {
     .getByRole("link", { name: "Dashboard", exact: true })
     .first()
     .waitFor();
-  await page.getByRole("link", { name: "See the test run" }).click();
+  await page
+    .getByRole("link", { name: "Refuse API keys of removed users" })
+    .click();
   await page.waitForURL((url) => url.hash === "#console");
   assert.equal(new URL(page.url()).pathname, "/home");
   await product
-    .getByText("Open the same link as someone else", { exact: true })
+    .getByRole("heading", {
+      level: 3,
+      name: "Refuse API keys of removed users",
+    })
+    .filter({ visible: true })
     .waitFor();
   await context.close();
   checks.push(`${name}: someone who is signed in gets one Dashboard button`);
 }
 
+// The bar and the footer have the homepage's edges on every page, the text is one
+// column in the middle, and a short page still ends at the bottom of the window.
+async function layout() {
+  const { context, page } = await open("");
+  for (const [width, height] of [
+    [390, 844],
+    [820, 1180],
+    [1100, 800],
+    [1512, 860],
+    [1920, 1080],
+  ]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    const edges = async (path: string) => {
+      await page.goto(`${app.origin}/${path}`);
+      await page.locator("main h1").waitFor();
+      return page.evaluate(() => {
+        const box = (part: string | Element) =>
+          (typeof part === "string"
+            ? document.querySelector(part)!
+            : part
+          ).getBoundingClientRect();
+        const text = (part: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(part);
+          return Math.round(range.getBoundingClientRect().left);
+        };
+        const column = document.querySelector("main .reading-column");
+        const footer = document.querySelector(".footer");
+        return {
+          logo: box(".bar-logo").left,
+          bar: [box(".bar-box").left, box(".bar-box").right].map(Math.round),
+          footer: footer && [
+            Math.round(box(".footer-brand").left),
+            Math.round(box(".footer-columns").right),
+          ],
+          end: footer && Math.round(box(footer).bottom + scrollY),
+          page: document.documentElement.scrollHeight,
+          starts: column && [
+            ...new Set(
+              [...column.querySelectorAll("h1, h2, article p")]
+                .filter((part) => !part.closest("nav, li"))
+                .map(text),
+            ),
+          ],
+          title: Math.round(text(document.querySelector("main h1")!)),
+          middle: column && box(column).left + box(column).width / 2,
+        };
+      });
+    };
+    const home = await edges("");
+    for (const path of [
+      "support",
+      "privacy",
+      "terms",
+      "blog",
+      "blog/bugs-lux-found",
+      "no/such/page",
+      "guides/test-mcp-server",
+    ]) {
+      const what = `/${path} at ${width} px`;
+      const found = await edges(path);
+      assert.deepEqual(found.bar, home.bar, what);
+      assert.deepEqual(found.footer, home.footer, what);
+      assert.equal(found.end, found.page, `${what}: the footer ends the page`);
+      assert.ok(found.page >= height!, what);
+      if (path === "blog")
+        assert.ok(Math.abs(found.title - home.logo) < 1, what);
+      if (path === "blog" || path.startsWith("guides")) continue;
+      const [first, ...others] = found.starts!;
+      assert.ok(
+        others.every((left) => Math.abs(left - first!) <= 1),
+        `${what}: text starts at ${found.starts!.join(", ")}`,
+      );
+      assert.ok(Math.abs(found.middle! - width! / 2) < 1, what);
+    }
+    const account = await edges("sign-in");
+    assert.ok(
+      Math.abs(account.logo - home.logo) < 1,
+      `The logo over the form at ${width} px`,
+    );
+  }
+  await context.close();
+  checks.push("Every page has the homepage's edges and one column of text");
+}
+
 // The old address serves the public homepage but only "/" is advertised.
+async function skipLink() {
+  const { context, page } = await open("");
+  for (const path of ["", ...paths, ...textPages, "no/such/page"]) {
+    await page.goto(`${app.origin}/${path}`);
+    await page.waitForLoadState("networkidle");
+    await page.keyboard.press(TAB);
+    const link = page.getByRole("link", { name: "Skip to content" });
+    assert.ok(
+      await link.evaluate((link) => {
+        const box = link.getBoundingClientRect();
+        return (
+          link === document.activeElement &&
+          box.top >= 0 &&
+          box.left >= 0 &&
+          link.contains(
+            document.elementFromPoint(
+              box.left + box.width / 2,
+              box.top + box.height / 2,
+            ),
+          )
+        );
+      }),
+      `/${path}: the first Tab shows the skip link`,
+    );
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(
+      () => document.activeElement?.id === "content",
+      undefined,
+      { timeout: 5000 },
+    );
+  }
+  await context.close();
+  checks.push("The skip link appears on focus and leads to the page's title");
+}
 async function oneAddress() {
   const home = await fetch(`${app.origin}/home`, { redirect: "manual" });
   assert.equal(home.status, 200);
@@ -1294,15 +1782,21 @@ async function oneAddress() {
   checks.push("Both addresses serve the homepage and only / is advertised");
 }
 
-const phone = { viewport: { width: 390, height: 844 }, hasTouch: true };
-const desktop = { viewport: { width: 1440, height: 900 } };
+const phone =
+  engine === "chrome" ? { ...phoneMode, isMobile: false } : phoneMode;
 try {
   const results = await Promise.allSettled([
     agentsAndSearch(),
     previews(),
     limits(),
-    everyReport(),
+    layout(),
+    skipLink(),
+    blog(),
     replays(),
+    playing("phone", phone),
+    playing("desktop", desktop),
+    postPage("phone", phone),
+    postPage("desktop", desktop),
     logLine(),
     pushes(),
     copying(),
@@ -1312,18 +1806,20 @@ try {
     signedIn("desktop", desktop),
     oneAddress(),
     plainHttp(),
-    quickClicks("Chrome"),
-    quickClicks("Firefox", otherBrowser),
+    lateFonts(),
+    quickClicks(engine),
+    ...(otherBrowser ? [quickClicks("Firefox", otherBrowser)] : []),
     goingBack("phone", phone),
     goingBack("desktop", desktop),
   ]);
   // On their own, so other work doesn't change how far a scroll has come.
-  results.push(
-    ...(await Promise.allSettled([
-      goingBack("phone in Firefox", phone, otherBrowser),
-      goingBack("desktop in Firefox", desktop, otherBrowser),
-    ])),
-  );
+  if (otherBrowser)
+    results.push(
+      ...(await Promise.allSettled([
+        goingBack("phone in Firefox", phone, otherBrowser),
+        goingBack("desktop in Firefox", desktop, otherBrowser),
+      ])),
+    );
   // The pages are dark whatever the visitor prefers.
   for (const colorScheme of ["light", "dark"] as const)
     results.push(
@@ -1342,6 +1838,6 @@ try {
   for (const check of checks) console.log(`Passed: ${check}`);
   if (failed.length) throw new AggregateError(failed, "Some checks failed");
 } finally {
-  await Promise.all([browser.close(), otherBrowser.close()]);
+  await Promise.all([browser.close(), otherBrowser?.close()]);
   app.close();
 }

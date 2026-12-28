@@ -3,6 +3,7 @@ import { Alert } from "../homepage/arc/alert.tsx";
 import { Button } from "../homepage/arc/button.tsx";
 import { look } from "../homepage/account-look.ts";
 import { readRecipientLink } from "../../src/alert-recipients";
+import { identityKind } from "../../src/identity";
 
 export const metadata = {
   title: "Bug alerts from Lux",
@@ -60,6 +61,17 @@ export default async function Page({
       <div>
         <h1 className={look.title}>{title}</h1>
         {link ? <p className={look.note}>{link.email}</p> : null}
+        {link ? null : (
+          <p className={look.note}>
+            Open the link in your newest email from Lux, or{" "}
+            {identityKind() === "local" ? (
+              "ask the person who added you"
+            ) : (
+              <a href="/support">contact support</a>
+            )}
+            .
+          </p>
+        )}
         {link?.state === "expired" ? (
           <p className={look.note}>
             Ask the person who added you to send a new one.

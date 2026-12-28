@@ -12,7 +12,7 @@ On Model release dates, Lux chose DeepSeek in the provider filter. The catalog h
 
 ![The search returned 200 OK and zero rows.](/bugs/deepseek/before-3.webp)
 
-The filter asked for `deepseek-ai`. The catalog used `deepseek`. [Watch the search before and after the fix](/results#model-release-dates).
+The filter asked for `deepseek-ai`. The catalog used `deepseek`. [Watch the search before and after the fix](/blog/bugs-lux-found#model-release-dates).
 
 ## How to check the fix
 

@@ -221,7 +221,7 @@ try {
           page.on("pageerror", (error) => errors.push(error.message));
           await page.goto(app.origin + path);
           await page
-            .getByRole("link", { name: "See the test run", exact: true })
+            .getByRole("link", { name: "See the run", exact: true })
             .waitFor();
           await page.waitForLoadState("networkidle");
           bytes[path] = await page.evaluate(() =>
@@ -241,11 +241,11 @@ try {
           };
           await audit("page");
           await page
-            .getByRole("link", { name: "See the test run", exact: true })
+            .getByRole("link", { name: "See the run", exact: true })
             .click();
           await page
             .getByRole("region", { name: "Product" })
-            .getByText("Open the same link as someone else", { exact: true })
+            .getByText("Another card works after a decline", { exact: true })
             .waitFor();
           await audit("example");
           assert.deepEqual(errors, []);

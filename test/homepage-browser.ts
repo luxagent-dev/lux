@@ -1,55 +1,58 @@
 // Failures: the homepage scrolls sideways, logs errors, or loses its fonts; a
-// link goes nowhere or to the wrong page; the demo console, its menus, or the
+// link goes nowhere or to the wrong page; the demo console, its list, its menus, or the
 // links that open it stop working; the page needs scripts to be read; its
 // styles or fonts reach another page, or the product's reach it; a workspace
 // link stops leading to sign-in; search engines and link previews lose the
 // title, address, structured data, or picture; or an agent that reads the
 // homepage can't find llms.txt, or finds one that lacks the facts it needs; or a
-// section's address comes back after the page is left for "/".
+// section's address comes back after the page is left for "/"; or the drawing
+// behind the headline leaves no picture without WebGL, goes on when nobody can
+// see it or motion is off, moves the page, or catches a click; or an old price
+// link or an unknown address does not end on a page of the site, or an address
+// of the app opens without sign-in.
 //
 // Sign-in and sign-up share the homepage's look. They fail when a font falls
 // back, the page scrolls sideways, a link or the return address is lost, the
 // heading moves between the two, the loading form's buttons are empty, a
-// blocked Clerk script leaves no message, the lighthouse is drawn before the
-// form, or the page breaks the UI policy. The lighthouse also fails when it
-// goes on turning on a computer that can't keep up, or stops on one that can.
+// blocked Clerk script leaves no message, the black hole is missing while the
+// form loads, or the page breaks the UI policy. The black hole of the footer fails if
+// it moves offscreen or with reduced motion, covers a link, or loads on another page.
 //
 //   bun run build && node test/homepage-browser.ts
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, type BrowserContextOptions } from "playwright";
-import { contentPages } from "../app/content-pages.ts";
+import type { BrowserContextOptions, Locator, Page } from "playwright";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
-import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { checkHomepageLayout } from "./homepage-layout.ts";
 import { checkAccountPage } from "./account-page-audit.ts";
 import { startProductionApp } from "./production-app.ts";
+import {
+  desktop,
+  engine,
+  launchSiteBrowser,
+  outputFor,
+  phone,
+  TAB,
+} from "./site-browser.ts";
 
-const output = "test-results/homepage";
+const output = outputFor("homepage");
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 await mkdir(output, { recursive: true });
 const app = await startProductionApp();
-const browser = await chromium.launch(
-  process.platform === "darwin" ? { channel: "chrome" } : {},
-);
+const browser = await launchSiteBrowser();
 const checks: string[] = [];
-const HEADLINE = "Fix everything wrong with your app before you ship";
-const desktop = { viewport: { width: 1440, height: 900 } };
-const phone = {
-  viewport: { width: 390, height: 844 },
-  hasTouch: true,
-  isMobile: true,
-};
+const HEADLINE =
+  "Lux is an autonomous agent that finds and fixes bugs in your codebase.";
 
 // Where each link must lead. Links to a part of the page start with "#".
 const LINKS: Record<string, string> = {
   "Get started": "/sign-up",
-  "See what a test costs": "/pricing",
+  "See what Lux finds": "/sign-up",
+  "View on GitHub": "https://github.com/luxagent-dev/lux",
   "Use your own key": "/sign-up",
   "Sign in": "/sign-in",
-  Website: "/",
-  "For agents": "/llms.txt",
-  Guides: "/guides",
+  Docs: "https://docs.luxagent.dev",
+  Blog: "/blog",
   Support: "/support",
   Privacy: "/privacy",
   Terms: "/terms",
@@ -103,15 +106,12 @@ try {
         ["0px", "20px", "12px", "rgb(255, 0, 0)", 0],
         path,
       );
-      // Agent options and the homepage replay reposition content on transitionend.
-      if (path !== "/sign-in") {
-        const property = path === "/demo" ? "height" : "translate";
-        const ended = await root.evaluate(async (container, property) => {
+      // Agent options reposition content on transitionend.
+      if (path === "/demo") {
+        const ended = await root.evaluate(async (container) => {
           const probe = document.createElement("div");
-          probe.className =
-            property === "height" ? "options-panel" : "transition-transform";
-          probe.style.cssText =
-            "height:1px;translate:0px;transition-duration:1s";
+          probe.className = "options-panel";
+          probe.style.cssText = "height:1px;transition-duration:1s";
           const panel = document.createElement("div");
           panel.dataset.agentOptions = "";
           panel.append(probe);
@@ -121,51 +121,129 @@ try {
             setTimeout(() => resolve("no event"), 1000);
           });
           probe.getBoundingClientRect();
-          probe.style.setProperty(property, "10px");
+          probe.style.height = "10px";
           const result = await end;
           panel.remove();
           return result;
-        }, property);
-        assert.equal(ended, property);
+        });
+        assert.equal(ended, "height");
       }
     } finally {
       await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   }
-  // Choose a step after the replay mounts but before autoplay gets its frame.
-  for (const options of [desktop, phone]) {
-    const page = await browser.newPage(options);
-    try {
-      await page.clock.install();
-      await page.goto(app.origin, { waitUntil: "networkidle" });
-      await page.clock.pauseAt(Date.now() + 60000);
-      await page
-        .locator("#replay")
-        .evaluate((section) => section.scrollIntoView({ behavior: "instant" }));
-      await page
-        .locator('#replay [aria-label="Finding"][data-glide-on]')
-        .waitFor();
-      const step = page.locator("#replay li button").nth(1);
-      await step.press("Enter");
-      await step.and(page.locator('[aria-current="step"]')).waitFor();
-      await page.clock.runFor(32);
-      assert.equal(await step.getAttribute("aria-current"), "step");
-      assert.equal(
-        await page.getByRole("button", { name: "Pause replay" }).count(),
-        0,
-      );
-    } finally {
-      await page.close();
-    }
-  }
+  // The flight behind the headline is decoration: it may stop, fail, or never
+  // start, and the headline and the buttons stay where they are.
+  await Promise.all(
+    Object.entries({ desktop, phone }).map(async ([name, options]) => {
+      const where = (page: Page) =>
+        page.locator("#top").evaluate((hero) =>
+          [hero, ...hero.querySelectorAll("h1, a")].map((part) => {
+            const { x, y, width, height } = part.getBoundingClientRect();
+            return [x, y, width, height].map(Math.round);
+          }),
+        );
+      const background = (page: Page, state: string) =>
+        page.locator(`[data-hero-background="${state}"]`).waitFor();
+      const moves = async (page: Page) => {
+        const drawn = () =>
+          page.evaluate(() => Number(document.body.dataset.heroFrames ?? 0));
+        const before = await drawn();
+        await page.waitForTimeout(400);
+        return (await drawn()) !== before;
+      };
+      const context = await browser.newContext(options);
+      try {
+        const page = await context.newPage();
+        // counts the pictures that the hero draws
+        await page.addInitScript(() => {
+          const gl = WebGL2RenderingContext.prototype;
+          const draw = gl.drawArrays;
+          let frames = 0;
+          gl.drawArrays = function (...how) {
+            draw.apply(this, how);
+            const { canvas } = this;
+            if ("closest" in canvas && canvas.closest("[data-hero-background]"))
+              document.body.dataset.heroFrames = String(++frames);
+          };
+        });
+        await page.goto(app.origin, { waitUntil: "domcontentloaded" });
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        const first = await where(page);
+        await background(page, "drawn");
+        assert.deepEqual(await where(page), first, name);
+        assert.equal(await moves(page), true, `${name}: it plays`);
+        const floor = (await page
+          .locator("[data-hero-background]")
+          .boundingBox())!;
+        assert.equal(
+          await page.evaluate(
+            ([x, y]) =>
+              !!document
+                .elementFromPoint(x!, y!)
+                ?.closest("[data-hero-background]"),
+            [floor.x + floor.width / 2, floor.y + 60],
+          ),
+          false,
+          `${name}: clicks pass through it`,
+        );
+        await page
+          .locator("#pricing")
+          .evaluate((part) => part.scrollIntoView({ behavior: "instant" }));
+        await page.waitForTimeout(200);
+        assert.equal(await moves(page), false, `${name}: off screen it stops`);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.waitForTimeout(200);
+        assert.equal(await moves(page), true, `${name}: and goes on`);
+        // The browser takes the graphics memory away, and gives it back.
+        const lose = await page
+          .locator("[data-hero-background] canvas")
+          .evaluateHandle((canvas: HTMLCanvasElement) =>
+            canvas.getContext("webgl2")!.getExtension("WEBGL_lose_context"),
+          );
+        await lose.evaluate((memory) => memory!.loseContext());
+        await background(page, "plain");
+        await page.locator("[data-hero-still]").waitFor();
+        assert.deepEqual(await where(page), first, name);
+        await lose.evaluate((memory) => memory!.restoreContext());
+        await background(page, "drawn");
+        assert.equal(await page.locator("[data-hero-still]").count(), 0);
+
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await background(page, "drawn");
+        await page.waitForTimeout(500);
+        assert.equal(await moves(page), false, `${name}: reduced motion`);
+
+        const plain = await context.newPage();
+        await plain.addInitScript(() => {
+          const get = HTMLCanvasElement.prototype.getContext;
+          Object.assign(HTMLCanvasElement.prototype, {
+            getContext(this: HTMLCanvasElement, kind: string) {
+              return kind === "webgl2" ? null : get.call(this, kind);
+            },
+          });
+        });
+        await plain.goto(app.origin);
+        await plain.locator("[data-hero-still]").waitFor();
+        assert.deepEqual(await where(plain), first, name);
+      } finally {
+        await context.close();
+      }
+    }),
+  );
+  checks.push("the drawing behind the headline stops, fails and comes back");
+
   for (const [name, options] of Object.entries({ desktop, phone })) {
     const { context, page, errors } = await homepage(options);
     await page.getByRole("heading", { level: 1, name: HEADLINE }).waitFor();
     await page.screenshot({ path: `${output}/${name}.png` });
     await page
       .getByRole("navigation", { name: "Primary" })
-      .getByRole("link", { name: "Sign in", exact: true })
+      .getByRole("link", {
+        name: name === "phone" ? "Get started" : "Sign in",
+        exact: true,
+      })
       .click({ trial: true });
     await checkHomepageLayout(page);
     checks.push(`${name}: fits the screen and loads its three fonts`);
@@ -175,7 +253,7 @@ try {
         await page.setViewportSize({ width, height: 844 });
         assert.equal(
           await page
-            .locator(".nav-track")
+            .locator(".bar-box")
             .evaluate((track) => track.scrollWidth - track.clientWidth),
           0,
           `The top bar must fit at ${width} px.`,
@@ -186,6 +264,61 @@ try {
     // Scrolling loads the code for each demo further down.
     const product = page.getByRole("region", { name: "Product" });
     await product.scrollIntoViewIfNeeded();
+    // Each finding names its state, and all titles start at the same place.
+    const rows = product.locator("[data-inbox] [data-row]");
+    await rows.getByText("In progress", { exact: true }).first().waitFor({
+      state: "attached",
+    });
+    assert.equal(
+      await rows.getByText(/^(Triage|Planned|In progress)$/).count(),
+      await rows.count(),
+    );
+    assert.equal(
+      new Set(
+        await rows.evaluateAll((all) =>
+          all.map((row) =>
+            Math.round(row.firstElementChild!.getBoundingClientRect().x),
+          ),
+        ),
+      ).size,
+      1,
+    );
+    if (name === "phone") {
+      // A long file name must not squeeze the severity squares.
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert.deepEqual(
+          await rows
+            .locator(".severity-grid")
+            .evaluateAll((all) => [
+              ...new Set(all.map((mark) => mark.getBoundingClientRect().width)),
+            ]),
+          [12],
+          `Severity squares must keep their size at ${width} px.`,
+        );
+      }
+    }
+    if (name === "desktop") {
+      // The open finding shows the same marks as its row, and a check that is
+      // still to come shows above it while its saved state stays.
+      const open = product.locator("article").first();
+      const state = product.getByRole("button", { name: /^State: / });
+      const shape = (part: Locator) => part.locator("svg").first().innerHTML();
+      const wrench = await shape(rows.first());
+      assert.equal(await shape(open), wrench);
+      assert.equal(await shape(state), wrench);
+      await product.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Mark fixed" }).click();
+      await open.getByText("Checking fix", { exact: true }).waitFor();
+      assert.equal(
+        await state.getAttribute("aria-label"),
+        "State: In progress",
+      );
+      await page.getByRole("menu").waitFor({ state: "detached" });
+      await product.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Undo mark fixed" }).click();
+      await open.locator("p").first().getByText("In progress").waitFor();
+    }
     await product.getByRole("button", { name: "Filter" }).last().click();
     const menu = page.getByRole("menu", { name: "Filter" });
     await menu.waitFor();
@@ -199,11 +332,25 @@ try {
     );
     await page.screenshot({ path: `${output}/${name}-menu.png` });
     await page.keyboard.press("Escape");
-    await page.getByRole("link", { name: "See the test run" }).click();
-    await product
-      .getByText("Open the same link as someone else", { exact: true })
-      .waitFor();
-    assert.equal(new URL(page.url()).hash, "#console");
+    if (name === "desktop") {
+      await product.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Mark fixed" }).click();
+      await page
+        .getByRole("menu", { name: "More actions" })
+        .waitFor({ state: "detached" });
+    }
+    // The bug and its fix are shown further down. Each one opens in the console.
+    for (const title of [
+      "People you remove can still see every order",
+      "Refuse API keys of removed users",
+    ]) {
+      await page.getByRole("link", { name: title }).click();
+      await product
+        .getByRole("heading", { level: 3, name: title })
+        .filter({ visible: true })
+        .waitFor();
+      assert.equal(new URL(page.url()).hash, "#console");
+    }
     const back = product.getByRole("button", { name: "Back", exact: true });
     if (name === "desktop") {
       await back.hover();
@@ -233,36 +380,6 @@ try {
       ]);
     }
 
-    // The replay becomes interactive when it scrolls into view.
-    const choices = page.getByRole("radiogroup", {
-      name: "Finding",
-      exact: true,
-    });
-    await choices.scrollIntoViewIfNeeded();
-    await choices.and(page.locator("[data-glide-on]")).waitFor();
-    assert.equal(
-      await choices.getByRole("radio", { name: /Slow bank/i }).count(),
-      1,
-    );
-    const step = page.locator("#replay li button").first();
-    await step.press("Enter");
-    await step.and(page.locator('[aria-current="step"]')).waitFor();
-    // Moving focus can cancel the outline transition and start another.
-    // Wait for the current colors to settle before measuring contrast.
-    await page.waitForFunction(
-      (button) => button.getAnimations().length === 0,
-      await step.elementHandle(),
-      { timeout: 5000 },
-    );
-    assert.equal(await step.getAttribute("aria-current"), "step");
-    // The lighting behind the replay prevents an automatic contrast reading.
-    await reviewUnmeasuredContrast(page, [
-      {
-        rule: "text-contrast",
-        status: "unresolved",
-        selector: '#replay button[aria-current="step"] > span:last-child',
-      },
-    ]);
     checks.push(`${name}: the console, its menus, and links into it work`);
     assert.deepEqual(errors, []);
     await context.close();
@@ -281,13 +398,26 @@ try {
         [path],
         label,
       );
-    // The navigation and the footer both move to the pricing section.
+    // Credits come first and carry the only label.
     assert.deepEqual(
       await page
-        .getByRole("link", { name: "Pricing", exact: true })
-        .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
-      ["#pricing", "#pricing"],
+        .locator("#pricing article")
+        .evaluateAll((cards) =>
+          cards.map((card) => [
+            card.querySelector("h3")!.textContent,
+            card.textContent.includes("Recommended"),
+          ]),
+        ),
+      [
+        ["Use Lux credits", true],
+        ["Use your own AI key", false],
+      ],
     );
+    for (const words of [
+      await page.locator("#pricing").innerText(),
+      await (await fetch(`${app.origin}/home.md`)).text(),
+    ])
+      assert.doesNotMatch(words, /%|percent|markup/i);
     const links = await page
       .locator("a")
       .evaluateAll((all) => all.map((link) => link.getAttribute("href")));
@@ -295,37 +425,24 @@ try {
       assert.ok(href && href !== "#", "Every link needs a destination.");
       if (href.startsWith("#"))
         assert.equal(await page.locator(href).count(), 1, `No part ${href}.`);
-      else {
+      else if (href.startsWith("/")) {
         const response = await fetch(new URL(href, app.origin));
         assert.equal(response.status, 200, href);
       }
     }
-    // Search engines find a page through the links to it.
+    // The guides wait for new words, so nothing on the site leads to them.
     assert.deepEqual(
-      await page.locator('footer a[href^="/guides"]').allTextContents(),
-      ["Guides"],
+      links.filter((href) => href!.startsWith("/guides")),
+      [],
     );
-    const index = await context.newPage();
-    await index.goto(`${app.origin}/guides`);
-    const guideLinks = await index
-      .locator("main a")
-      .evaluateAll((all) => all.map((link) => link.getAttribute("href")));
-    await index.close();
-    for (const path of Object.keys(contentPages)) {
-      const source = path.startsWith("guides/") ? guideLinks : links;
-      assert.ok(source.includes(`/${path}`), `Nothing links to /${path}.`);
-    }
     checks.push(`links: all ${links.length} lead to a real page or part`);
 
     const meta = (selector: string, name: string) =>
       page.locator(selector).first().getAttribute(name);
     // A search result says what Lux is; a link preview repeats the headline.
-    assert.match(await page.title(), /^Lux: AI testing agent/);
+    assert.match(await page.title(), /^Lux: Autonomous agent/);
     for (const preview of ['property="og:title"', 'name="twitter:title"'])
-      assert.equal(
-        await meta(`meta[${preview}]`, "content"),
-        `Lux: ${HEADLINE}`,
-      );
+      assert.equal(await meta(`meta[${preview}]`, "content"), HEADLINE);
     const description = await meta('meta[name="description"]', "content");
     assert.ok(description && description.length <= 160);
     assert.equal(
@@ -368,10 +485,6 @@ try {
       app.origin + new URL(String(entry("Organization").logo)).pathname,
     );
     assert.equal(logo.headers.get("content-type"), "image/png");
-    // Everything it says about the product is also on the page.
-    const words = (await page.locator("main").innerText()).replace(/\s+/g, " ");
-    for (const feature of entry("SoftwareApplication").featureList as string[])
-      assert.ok(words.includes(feature), feature);
     // Every entry that points at another one finds it.
     const ids = new Set(entries.map((item) => item["@id"]));
     for (const { publisher } of entries as { publisher?: { "@id": string } }[])
@@ -387,9 +500,10 @@ try {
     });
     for (const text of [
       HEADLINE,
-      "Bank check drops the discount",
-      "You set your own limits",
-      "Use your own AI key",
+      "AI writes your code. Lux finds what it broke.",
+      "People you remove can still see every order",
+      "Refuse API keys of removed users",
+      "Use Lux credits",
     ])
       assert.ok(
         (await page.locator("main").innerText())
@@ -397,6 +511,11 @@ try {
           .includes(text),
         text,
       );
+    // One story, and nothing left of the old one.
+    assert.doesNotMatch(
+      await page.locator("body").innerText(),
+      /replay|swarm|visual|markup|open source|\bdemo\b/i,
+    );
     checks.push("no scripts: the whole page can be read");
     await context.close();
   }
@@ -445,6 +564,13 @@ try {
       // stands in for a button's text would be there with no width.
       const bars = page.getByRole("status").locator("span:empty");
       await bars.first().waitFor();
+      // It stands there while the form loads: the still picture without a graphics card.
+      if (name === "desktop")
+        await page
+          .locator(
+            "[data-black-hole=drawn] canvas, [data-black-hole=plain] img",
+          )
+          .waitFor();
       assert.deepEqual(
         await bars.evaluateAll((all) =>
           all.map((bar) => bar.getBoundingClientRect().width > 0),
@@ -462,22 +588,27 @@ try {
         /display/i,
       );
       assert.equal(
-        await page.getByRole("link", { name: other }).getAttribute("href"),
+        await page
+          .locator("#content")
+          .getByRole("link", { name: other })
+          .getAttribute("href"),
         `${path === "/sign-up" ? "/sign-in" : "/sign-up"}?redirect_url=%2Fadmin`,
       );
       assert.deepEqual(
         await page
-          .getByRole("navigation", { name: "Lux information" })
+          .getByRole("navigation", { name: "Footer" })
           .getByRole("link")
           .allInnerTexts(),
-        ["Privacy", "Terms", "Support"],
+        ["Support", "Privacy", "Terms"],
       );
       assert.equal(
         await page.locator("canvas").isVisible(),
         name === "desktop",
-        "The lighthouse is for wide screens.",
+        "The black hole is for wide screens.",
       );
-      for (const width of name === "phone" ? [320, 390] : [1024, 1440]) {
+      for (const width of name === "phone"
+        ? [320, 390]
+        : [1024, desktop.viewport.width]) {
         await page.setViewportSize({ width, height: 844 });
         assert.equal(
           await page.evaluate(
@@ -486,16 +617,30 @@ try {
           false,
           `${path} must not scroll sideways at ${width} px.`,
         );
+        // Its row starts and ends with the form, and all of its words are on one line.
+        const row = await page.locator("footer").evaluate((footer) => {
+          const box = (node: Node) => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return range.getBoundingClientRect();
+          };
+          const form = document
+            .querySelector("[data-scene-after]")!
+            .getBoundingClientRect();
+          const words = [...footer.querySelectorAll("p, a")].map(box);
+          return {
+            left: words[0]!.left - form.left,
+            right: words.at(-1)!.right - form.right,
+            tops: new Set(words.map((word) => Math.round(word.top))).size,
+          };
+        });
+        assert.ok(Math.abs(row.left) < 1, `${path} at ${width} px`);
+        assert.ok(Math.abs(row.right) < 1, `${path} at ${width} px`);
+        assert.equal(row.tops, 1, `${path} at ${width} px`);
       }
       await page.setViewportSize(options.viewport);
       const failed = page.getByRole("alert").getByText(/didn’t load/);
-      const drawn = page.locator("[data-ready] canvas");
-      const early = await drawn.count();
-      // Read second, so a form that arrives in between can't hide a failure.
-      if ((await failed.count()) === 0)
-        assert.equal(early, 0, "The lighthouse must wait for the form.");
       await failed.waitFor();
-      if (name === "desktop") await drawn.waitFor();
       const { failures } = await checkAccountPage(page, policy);
       assert.deepEqual(failures, [], `${path} on a ${name}`);
       await page.screenshot({ path: `${output}${path}-${name}.png` });
@@ -506,64 +651,343 @@ try {
     await context.close();
   }
 
-  // The same page on a computer that draws at once, on one with a 40 Hz
-  // screen, and on one that needs longer for each picture than there is time
-  // for.
-  for (const [cost, hertz] of [
-    [0, 0],
-    [0, 40],
-    [70, 0],
-  ] as const) {
+  {
     const context = await browser.newContext(desktop);
-    await context.addInitScript(
-      ([cost, hertz]) => {
-        const count = window as unknown as { draws: number };
-        count.draws = 0;
-        const gl = WebGL2RenderingContext.prototype;
-        const draw = gl.drawArrays;
-        gl.drawArrays = function (...args) {
-          if (!(this.canvas as HTMLCanvasElement).closest("footer"))
-            return draw.apply(this, args);
-          count.draws++;
-          const end = performance.now() + cost;
-          while (performance.now() < end);
-        };
-        if (!hertz) return;
-        const beat = 1000 / hertz;
-        window.requestAnimationFrame = (callback) => {
-          const next = (Math.floor(performance.now() / beat) + 1) * beat;
-          return window.setTimeout(
-            () => callback(next),
-            next - performance.now(),
-          );
-        };
-        window.cancelAnimationFrame = (id) => window.clearTimeout(id);
-      },
-      [cost, hertz] as const,
-    );
     const page = await context.newPage();
     await page.goto(app.origin);
-    await page.locator("footer").scrollIntoViewIfNeeded();
-    const draws = () =>
-      page.evaluate(() => (window as unknown as { draws: number }).draws);
-    await page.locator("footer [data-ready]").waitFor();
-    if (cost === 0)
-      await page.waitForFunction(
-        () => (window as unknown as { draws: number }).draws > 100,
+    const footer = page.locator("footer.footer");
+    const hole = footer.locator("[data-black-hole=drawn] canvas");
+    const moves = async () => {
+      const first = await hole.screenshot();
+      await page.waitForTimeout(400);
+      return !first.equals(await hole.screenshot());
+    };
+    await footer.scrollIntoViewIfNeeded();
+    await hole.waitFor();
+    await page.waitForTimeout(900);
+    assert.equal(await moves(), true);
+    const place = await footer.boundingBox();
+    const covered = await footer
+      .getByRole("navigation")
+      .getByRole("link")
+      .evaluateAll((links) =>
+        links.filter((link) => {
+          const { x, y, width, height } = link.getBoundingClientRect();
+          const top = document.elementFromPoint(x + width / 2, y + height / 2);
+          return !link.contains(top);
+        }),
       );
-    else {
-      let before = -1;
-      for (let now = await draws(); now !== before; now = await draws()) {
-        assert.ok(now < 100, "The lighthouse must stop when frames are slow.");
-        before = now;
-        await page.waitForTimeout(1000);
-      }
-      assert.ok(before > 2, "It must try before it stops.");
-      await page.locator("footer [data-ready] canvas").waitFor();
-    }
+    assert.equal(covered.length, 0, "The black hole must not cover a link.");
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForTimeout(900);
+    assert.equal(await moves(), false);
+    assert.deepEqual(await footer.boundingBox(), place);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+
+    // Drawing is the only work it does, so that stops when nobody can see it.
+    await page.evaluate(() => {
+      const draw = WebGL2RenderingContext.prototype.drawArrays;
+      WebGL2RenderingContext.prototype.drawArrays = function (...all) {
+        if ((this.canvas as HTMLElement).closest("footer"))
+          document.body.dataset.draws = String(
+            Number(document.body.dataset.draws ?? 0) + 1,
+          );
+        draw.apply(this, all);
+      };
+    });
+    const draws = () =>
+      page.evaluate(() => Number(document.body.dataset.draws ?? 0));
+    await page.waitForTimeout(500);
+    assert.ok((await draws()) > 0);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(1500);
+    const before = await draws();
+    await page.waitForTimeout(500);
+    assert.equal(await draws(), before);
     await context.close();
   }
-  checks.push("lighthouse: turns where it can, stands still where it can't");
+  checks.push("footer: the black hole follows visibility and reduced motion");
+
+  // The name at the end of one question keeps changing, under the pointer and
+  // with the answer open. Each one is whole, and starts where the last one did.
+  await Promise.all(
+    Object.entries({ desktop, phone }).map(async ([size, options]) => {
+      const { context, page, errors } = await homepage(options);
+      const row = page.locator("#faq summary", {
+        has: page.locator("[data-room]"),
+      });
+      const question = await row.locator(".sr-only").textContent();
+      await row.evaluate((summary) => {
+        summary.scrollIntoView({ block: "center", behavior: "instant" });
+        const box = summary.querySelector("[data-room]")!.parentElement!;
+        const word = box.firstElementChild as HTMLElement;
+        const names: { name: string; from: number; to: number }[] = [];
+        const faults = new Set<string>();
+        const left = word.getBoundingClientRect().left;
+        const width = box.getBoundingClientRect().width;
+        const look = () => {
+          const now = performance.now();
+          // The real text is hidden while its letters move.
+          if (!word.style.opacity) {
+            const name = word.textContent;
+            const range = document.createRange();
+            range.selectNodeContents(word);
+            const text = range.getBoundingClientRect();
+            const room = box.getBoundingClientRect();
+            if (Math.abs(text.left - left) > 0.5) faults.add(`${name} moved`);
+            if (Math.abs(room.width - width) > 0.5)
+              faults.add(`${name} changed the room`);
+            if (text.right > room.right + 0.5 || text.right > innerWidth)
+              faults.add(`${name} is cut`);
+            if (names.at(-1)?.name === name) names.at(-1)!.to = now;
+            else names.push({ name, from: now, to: now });
+          }
+          requestAnimationFrame(look);
+        };
+        look();
+        Object.assign(window, { names, faults });
+      });
+      const seen = () =>
+        page.evaluate(() => {
+          const { names, faults } = window as any;
+          return {
+            names: names as { name: string; from: number; to: number }[],
+            faults: [...(faults as Set<string>)],
+          };
+        });
+      const isOpen = () =>
+        row.evaluate(
+          (summary) => (summary.parentElement as HTMLDetailsElement).open,
+        );
+      // One round is five names of 1.5 seconds each.
+      const round = async (how: string) => {
+        const before = (await seen()).names.length;
+        await page.waitForTimeout(8000);
+        const { names, faults } = await seen();
+        const fresh = names.slice(before);
+        assert.deepEqual(faults, [], `${size}, ${how}`);
+        assert.equal(
+          new Set(fresh.map(({ name }) => name)).size,
+          5,
+          `${size}, ${how}: ${fresh.map(({ name }) => name)}`,
+        );
+        for (const { name, from, to } of fresh.slice(0, -1))
+          assert.ok(to - from > 1000, `${name} stayed ${to - from} ms`);
+      };
+      if (size === "desktop") {
+        await row.hover();
+        await round("under the pointer");
+        await row.click();
+      } else await row.tap();
+      assert.equal(await isOpen(), true);
+      await round("with the answer open");
+      assert.equal(await row.locator(".sr-only").textContent(), question);
+      assert.equal(
+        await row
+          .locator("[data-room]")
+          .first()
+          .evaluate((room) => Boolean(room.closest("[aria-hidden=true]"))),
+        true,
+        "A screen reader hears one question that does not change.",
+      );
+
+      const stands = async (how: string) => {
+        await page.waitForTimeout(500);
+        const before = (await seen()).names.length;
+        await page.waitForTimeout(2500);
+        assert.equal((await seen()).names.length, before, `${size}, ${how}`);
+      };
+      if (size === "desktop") {
+        await page.locator("#faq summary").nth(2).focus();
+        await page.keyboard.press(TAB);
+        assert.equal(
+          await row.evaluate((summary) => summary.matches(":focus-visible")),
+          true,
+        );
+        await stands("with keyboard focus");
+        await row.evaluate((summary) => (summary as HTMLElement).blur());
+      }
+      await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+      await stands("off the screen");
+      await row.scrollIntoViewIfNeeded();
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await stands("with reduced motion");
+      assert.equal((await seen()).names.at(-1)!.name, "Claude Code?");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }),
+  );
+  checks.push(
+    "questions: the name keeps changing, and stands still when asked",
+  );
+
+  // The connections: which ones are only coming, names that line up, no links,
+  // and logos that are gray only where a pointer can bring their color back.
+  await Promise.all(
+    Object.entries({ desktop, phone }).map(async ([size, options]) => {
+      const { context, page, errors } = await homepage(options);
+      const section = page.getByRole("region", { name: "Connections" });
+      const cells = section.getByRole("listitem");
+      const agents = section.locator(".agent-logos");
+      // The logos of the other agents wait until someone comes near.
+      assert.equal(await agents.locator("img").count(), 1);
+      const show = () =>
+        agents.evaluate((box) =>
+          box.scrollIntoView({ block: "center", behavior: "instant" }),
+        );
+      await show();
+      assert.equal(await cells.count(), 12);
+      const names = await section
+        .getByRole("heading", { level: 3 })
+        .allTextContents();
+      assert.deepEqual(
+        names.filter((name) => name.includes("Coming soon")),
+        ["PostHog", "GitLab", "Datadog", "Sentry"].map(
+          (name) => `${name}, Coming soon`,
+        ),
+      );
+      assert.equal(
+        await section.locator("a, button, [tabindex='0']").count(),
+        0,
+      );
+      for (const width of size === "phone" ? [390, 360, 320] : [1512, 1024]) {
+        await page.setViewportSize({ width, height: 860 });
+        const faults = await section.evaluate((section) => {
+          const faults: string[] = [];
+          const rows = new Map<number, number>();
+          for (const cell of section.querySelectorAll("li")) {
+            const name = cell.querySelector("h3")!;
+            const what = name.textContent;
+            const top = Math.round(cell.getBoundingClientRect().top);
+            const at = name.getBoundingClientRect().top;
+            if (Math.abs((rows.get(top) ?? at) - at) > 0.5)
+              faults.push(`${what} is not in line`);
+            rows.set(top, at);
+            const logo = cell.querySelector(".connection-logo")!;
+            const soon = cell.querySelector(".connection-soon");
+            const gap = soon
+              ? soon.getBoundingClientRect().left -
+                logo.getBoundingClientRect().right
+              : 99;
+            if (gap < 6) faults.push(`${what}: ${gap}px beside the logo`);
+            const text = cell.querySelector("p")!;
+            const lines = Math.round(
+              text.getBoundingClientRect().height /
+                parseFloat(getComputedStyle(text).lineHeight),
+            );
+            if (lines > (innerWidth < 360 ? 3 : 2))
+              faults.push(`${what} takes ${lines} lines`);
+          }
+          if (document.documentElement.scrollWidth > innerWidth)
+            faults.push("The page scrolls sideways.");
+          return faults;
+        });
+        assert.deepEqual(faults, [], `${width}px`);
+      }
+      await page.setViewportSize(options.viewport);
+      await show();
+
+      const look = (index: number) =>
+        cells
+          .nth(index)
+          .locator(".connection-logo")
+          .evaluate((logo) => getComputedStyle(logo).filter);
+      if (await page.evaluate(() => matchMedia("(hover: hover)").matches)) {
+        await cells.nth(3).hover();
+        await page.waitForTimeout(400);
+        assert.equal(await look(3), "brightness(1) invert(0)");
+        assert.equal(await look(0), "brightness(0) invert(0.6)");
+        // The agents always have their colors.
+        await cells.nth(7).hover();
+        await page.waitForTimeout(400);
+        assert.equal(await look(7), "none");
+        await cells.nth(3).hover();
+        assert.equal(await look(7), "none");
+      } else {
+        assert.equal(size, "phone");
+        assert.equal(await look(0), "none");
+      }
+
+      // One agent's logo at a time, sharp at rest.
+      const state = () =>
+        agents.evaluate((box) => {
+          const all = [...box.children] as HTMLImageElement[];
+          return {
+            logo: all.findIndex((logo) => logo.style.opacity === "1"),
+            shown: all.filter((logo) => Number(logo.style.opacity) > 0).length,
+            filter: (box as HTMLElement).style.filter,
+            loaded: all.filter((logo) => logo.naturalWidth).length,
+          };
+        });
+      const seen = new Set<number>();
+      let melted = false;
+      for (let i = 0; i < 60; i++) {
+        const now = await state();
+        if (now.shown === 1) {
+          assert.equal(now.filter, "", "A logo at rest is sharp.");
+          seen.add(now.logo);
+        } else {
+          assert.equal(now.shown, 2);
+          assert.equal(now.filter.includes("#melt"), engine !== "webkit");
+          melted = true;
+        }
+        await page.waitForTimeout(100);
+      }
+      assert.ok(melted && seen.size >= 3, `${size}: saw ${[...seen].join()}`);
+      assert.equal((await state()).loaded, 6);
+      const changes = () =>
+        agents.evaluate(async (box) => {
+          let count = 0;
+          const watch = new MutationObserver((all) => (count += all.length));
+          watch.observe(box, { subtree: true, attributes: true });
+          await new Promise((done) => setTimeout(done, 2500));
+          watch.disconnect();
+          return count;
+        });
+      await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+      await page.waitForTimeout(300);
+      assert.equal(await changes(), 0, "It works while nobody can see it.");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await show();
+      await page.waitForTimeout(300);
+      assert.equal(await changes(), 0, "It moves with reduced motion.");
+      assert.equal((await state()).logo, 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }),
+  );
+  const [homeText, index] = await Promise.all(
+    ["/home.md", "/llms.txt"].map(async (path) =>
+      (await fetch(app.origin + path)).text(),
+    ),
+  );
+  for (const name of ["PostHog", "GitLab", "Datadog", "Sentry"]) {
+    assert.ok(homeText!.includes(`- ${name} (coming soon): `), name);
+    assert.ok(!index!.includes(name), `llms.txt names ${name}.`);
+  }
+  checks.push("connections: names in line, true colors, and quiet off screen");
+
+  {
+    const context = await browser.newContext(desktop);
+    const page = await context.newPage();
+    await page.goto(`${app.origin}/privacy`, { waitUntil: "networkidle" });
+    await page.locator("footer.footer").scrollIntoViewIfNeeded();
+    await page.waitForLoadState("networkidle");
+    const scripts = await page.evaluate(() =>
+      Promise.all(
+        performance
+          .getEntriesByType("resource")
+          .filter(({ name }) => name.includes("/_next/static/chunks/"))
+          .map(({ name }) => fetch(name).then((response) => response.text())),
+      ),
+    );
+    assert.ok(scripts.length > 0);
+    assert.equal(await page.locator("[data-black-hole]").count(), 0);
+    assert.ok(!scripts.some((script) => script.includes("data-black-hole")));
+    await context.close();
+    checks.push("footer: other pages do not load the black hole");
+  }
 
   {
     const context = await browser.newContext(desktop);
@@ -584,7 +1008,11 @@ try {
     const { context, page, errors } = await homepage(desktop, "/#console");
     const at = (address: string) =>
       page.waitForURL(app.origin + address, { timeout: 10_000 });
-    await page.locator('footer a[href="/"]').first().click();
+    await page.evaluate(() =>
+      (
+        window as unknown as { next: { router: { push(url: string): void } } }
+      ).next.router.push("/"),
+    );
     await at("/");
     await page.reload();
     await page.waitForLoadState("networkidle");
@@ -612,6 +1040,50 @@ try {
   }
 
   {
+    // Prices moved to the homepage, and old links to them must keep working.
+    for (const path of ["/pricing", "/pricing.md"]) {
+      const response = await fetch(app.origin + path, { redirect: "manual" });
+      assert.equal(response.status, 308, path);
+      assert.equal(response.headers.get("location"), "/#pricing", path);
+    }
+    // An address nobody has gets a page of the site. One that may be a workspace, or that
+    // belongs to the app, still leads to sign-in, and says nothing about what exists.
+    for (const path of ["/acme", "/acme/findings", "/admin"]) {
+      const response = await fetch(app.origin + path, {
+        redirect: "manual",
+        headers: { accept: "text/html", "sec-fetch-dest": "document" },
+      });
+      assert.equal(response.status, 307, path);
+      assert.match(response.headers.get("location")!, /\/sign-in\?/, path);
+    }
+    assert.equal((await fetch(`${app.origin}/dashboard/acme`)).status, 404);
+    const { context, page } = await homepage(phone, "/support");
+    // Support, privacy and terms no longer list each other beside the text.
+    for (const path of ["/support", "/privacy", "/terms"]) {
+      await page.goto(app.origin + path);
+      await page.locator("h1").waitFor();
+      assert.equal(await page.locator("main nav").count(), 0, path);
+    }
+    for (const path of ["/no/such/page", "/No-Such-Page", "/blog/nothing"]) {
+      const response = await page.goto(app.origin + path);
+      assert.equal(response!.status(), 404, path);
+      await page.getByRole("heading", { name: "Page not found" }).waitFor();
+      assert.deepEqual(
+        await page
+          .locator("main a")
+          .evaluateAll((links) =>
+            links.map((link) => link.getAttribute("href")),
+          ),
+        ["/", "https://docs.luxagent.dev"],
+        path,
+      );
+      await checkHomepageLayout(page);
+    }
+    checks.push("old prices, unknown addresses and app addresses lead on");
+    await context.close();
+  }
+
+  {
     // The path an agent takes: read the homepage, then follow its link.
     const response = await fetch(`${app.origin}/llms.txt`);
     assert.equal(response.status, 200);
@@ -632,6 +1104,9 @@ try {
     ])
       assert.ok(text.includes(fact), `llms.txt must include: ${fact}`);
     assert.doesNotMatch(text, /undefined|NaN|\[object/);
+    // Lux chooses where to look, so nothing may ask a person for a topic.
+    const home = await (await fetch(`${app.origin}/home.md`)).text();
+    assert.doesNotMatch(home, /what to look for|public (GitHub )?repositor/i);
     checks.push("agents: llms.txt has the facts");
   }
 } finally {

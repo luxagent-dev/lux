@@ -5,26 +5,15 @@ import {
   SUPPORT_EMAIL,
 } from "../../information";
 import { publicPages } from "../../public-links";
-import { Pricing } from "../../homepage/reading/pricing-page";
 import { LINK, Prose } from "../../homepage/reading/prose";
 import { ReadingPage } from "../../homepage/reading/reading-page";
 import { shareMetadata } from "../../share-metadata";
 
 export const dynamicParams = false;
-// Model rates can change on a set date; rebuild the pages daily.
-export const revalidate = 86400;
 export function generateStaticParams() {
   return Object.keys(publicPages).map((information) => ({ information }));
 }
 
-const GROUP = {
-  label: "Lux information",
-  quiet: true,
-  links: Object.entries(publicPages).map(([path, label]) => ({
-    label,
-    href: `/${path}`,
-  })),
-};
 type PageProps = { params: Promise<{ information: string }> };
 function publicPage(information: string) {
   if (!Object.hasOwn(informationPages, information)) notFound();
@@ -44,17 +33,25 @@ export default async function Page({ params }: PageProps) {
       title={page.title}
       lead={
         information === "support" ? (
-          <a className={LINK} href={`mailto:${SUPPORT_EMAIL}`}>
-            {SUPPORT_EMAIL}
-          </a>
+          <>
+            <p>
+              <a className={LINK} href={`mailto:${SUPPORT_EMAIL}`}>
+                {SUPPORT_EMAIL}
+              </a>
+            </p>
+            <p>
+              Or read{" "}
+              <a className={LINK} href="https://docs.luxagent.dev">
+                the docs
+              </a>
+              .
+            </p>
+          </>
         ) : (
           page.updated
         )
       }
-      // Pricing has its own cards and tables, which need the whole width.
-      group={information === "pricing" ? undefined : GROUP}
     >
-      {information === "pricing" && <Pricing />}
       {page.sections.map((section) => (
         <Prose key={section[0]}>{sectionMarkdown(section)}</Prose>
       ))}

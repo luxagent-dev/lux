@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ComponentProps, ReactNode } from "react";
-import type { LinkTo } from "./content/types.ts";
-import { Icon } from "./icons.tsx";
+import type { BarLink, LinkTo } from "./content/types.ts";
 import { holdStill } from "./kept-place.ts";
+import { Mark } from "./marks.tsx";
 import { isSignedIn } from "./signed-in.ts";
 
 export const VIEW_EVENT = "console:view";
@@ -32,7 +32,7 @@ export const hrefFrom = (atHome: boolean, href: string) =>
 
 /** The public pages share one frame, so moving between them must not reload it. */
 const PUBLIC =
-  /^\/(?:docs|pricing|privacy|terms|support|results|guides(?:\/[\w-]+)?)?(?:#.*)?$/;
+  /^\/(?:docs|privacy|terms|support|blog\/topic\/[\w-]+|(?:blog|guides)(?:\/[\w-]+)?)?(?:#.*)?$/;
 
 let smooth = 0;
 /** Only the way to a section is smooth. Firefox would also smooth its own return to a place. */
@@ -69,6 +69,29 @@ export function PublicLink({ href = "", ...props }: ComponentProps<"a">) {
   );
 }
 
+/** A link of the top bar, which the footer has too. It says so when it opens a new tab. */
+export function SiteLink({
+  to: { label, href, mark, newTab },
+  marked = false,
+  ...props
+}: Omit<ComponentProps<"a">, "href" | "children"> & {
+  to: BarLink;
+  /** Whether its logo stands beside the word. */
+  marked?: boolean;
+}) {
+  return (
+    <PublicLink
+      href={href}
+      {...(newTab && { target: "_blank", rel: "noopener" })}
+      {...props}
+    >
+      {marked && mark && <Mark id={mark} className="bar-mark" />}
+      {label}
+      {newTab && <span className="sr-only"> (opens in a new tab)</span>}
+    </PublicLink>
+  );
+}
+
 /** A page link that can also open a view of the console demo. */
 export function ActionLink({
   to,
@@ -98,21 +121,5 @@ export function ActionLink({
     >
       {children}
     </PublicLink>
-  );
-}
-
-/** The text link of a public page: bright words and an arrow. */
-export function TextLink({ to }: { to: LinkTo }) {
-  return (
-    <ActionLink
-      to={to}
-      className="group inline-flex items-center gap-[0.3125rem] rounded text-[1.125rem] font-medium leading-[1.375rem] text-[#fcfcfa] transition-opacity active:opacity-70"
-    >
-      {to.label}
-      <Icon
-        name="out"
-        className="size-[1.375rem] transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
-      />
-    </ActionLink>
   );
 }

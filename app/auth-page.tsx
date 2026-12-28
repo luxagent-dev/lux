@@ -4,7 +4,6 @@ import type { SignIn } from "@clerk/nextjs";
 import AuthProvider from "./auth-provider";
 import { clerkLook, look } from "./homepage/account-look.ts";
 import { AccountPage } from "./homepage/account-page.tsx";
-import { publicPages } from "./public-links";
 import { identityKind } from "../src/identity.ts";
 
 // Clerk reads these for the parts clerkLook does not name.
@@ -66,10 +65,6 @@ const authCopy: ComponentProps<typeof AuthProvider>["localization"] = {
 
 // Someone making an account needs the policies and a way to get help, not the
 // whole footer of the public pages.
-const informationLinks = (["privacy", "terms", "support"] as const).map(
-  (path) => ({ label: publicPages[path], href: `/${path}` }),
-);
-
 export default function AuthPage({
   children,
   hostedFlow,
@@ -81,7 +76,7 @@ export default function AuthPage({
     <AuthProvider localization={authCopy}>
       <AccountHistory />
       {/* The hosted service's pricing and policies do not apply to a self-hosted server. */}
-      <AccountPage links={identityKind() === "local" ? [] : informationLinks}>
+      <AccountPage footed={identityKind() !== "local"}>
         {hostedFlow ? (
           <>
             <noscript>

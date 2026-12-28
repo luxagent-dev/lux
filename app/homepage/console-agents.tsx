@@ -27,17 +27,20 @@ const LOOK: Record<State, string> = {
   none: "No result yet",
 };
 
-/** An agent stands where its latest run left it. */
+/** An agent has findings to review until the last one is settled, also when a later run finds nothing. */
 function read(agent: Agent, app: ConsoleState) {
   const runs = app.runs.filter((r) => r.agent === agent.id);
-  const last = runs[0];
+  const open = runs.find((r) =>
+    r.findings.some((id) =>
+      app.findings.some((f) => f.id === id && pending(f.status)),
+    ),
+  );
+  const last = runs[0] && app.running(runs[0]) ? runs[0] : (open ?? runs[0]);
   const state: State = !last
     ? "none"
     : app.running(last)
       ? "running"
-      : last.findings.some((id) =>
-            app.findings.some((f) => f.id === id && pending(f.status)),
-          )
+      : open
         ? "review"
         : "passing";
   return { agent, runs, last, state };
@@ -92,7 +95,7 @@ export function AgentsView({
             >
               {last
                 ? outcome(last, app.findings, app.running(last)).text
-                : agent.address}
+                : agent.repo}
             </span>
             <span className={`max-lg:hidden ${small}`}>
               {agent.schedule ?? agent.project}
@@ -114,11 +117,14 @@ export function AgentView({ id, app }: { id: string; app: ConsoleState }) {
     agents.find((a) => a.id === id) as Agent,
     app,
   );
+  // the first part it has not been to yet
+  const next = agent.route.find(
+    ({ part }) => !runs.some((r) => r.title === part),
+  );
   return (
     <Detail
       id="Agent"
       title={agent.name}
-      intro={agent.task}
       actions={
         // the one agent without a run yet
         (state === "none" || runs[0]?.starts) && (
@@ -141,24 +147,29 @@ export function AgentView({ id, app }: { id: string; app: ConsoleState }) {
                 {LOOK[state]}
               </span>,
             ],
-            ["Project", agent.project],
-            [
-              "Address",
-              <span key="a">
-                {agent.address.split(".").map((part, i) => (
-                  <span key={part}>
-                    {i > 0 && "."}
-                    {i > 0 && <wbr />}
-                    {part}
-                  </span>
-                ))}
-              </span>,
-            ],
+            ["Repository", agent.repo],
+            ["Branch", agent.branch],
             ["Schedule", agent.schedule ?? "None"],
           ]}
         />
       }
     >
+      <Part title="Chosen by Lux from the code">
+        <ol className="border-y border-white/[0.06]">
+          {agent.route.map(({ part, why, read }, i) => (
+            <li
+              key={part}
+              className={`grid gap-x-3 py-[0.5625rem] leading-[1.45] sm:grid-cols-[7rem_minmax(0,1fr)_auto] ${i ? "border-t border-white/[0.05]" : ""}`}
+            >
+              <span className="font-medium text-[#ededeb]">{part}</span>
+              <span className="text-[#c4c4c2]">
+                {why} <code className="font-mono text-[#a4a4a2]">{read}</code>
+              </span>
+              {part === next?.part && <span className={small}>Next</span>}
+            </li>
+          ))}
+        </ol>
+      </Part>
       <Part title="Limits for each run">
         <List>
           {limits.map((l) => (

@@ -1,0 +1,173 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useReducedMotion } from "./motion.tsx";
+
+/*
+ * A black hole made of characters, computed on the graphics card (see black-hole-gl.ts). It is
+ * decoration, so it loads when it is nearly on screen, and moves only while someone can see it.
+ */
+
+/** Most of the cost is showing a frame, so there are few. Both 60 and 120 Hz divide by it. */
+const FPS = 20;
+/** The browser is late when it leaves this many milliseconds between two frames of its own. */
+const LATE = 42;
+/** This many milliseconds late in all, and the picture stops where it is. */
+const TOO_LATE = 500;
+/** The moment it starts with, in seconds, which reduced motion keeps. */
+const START = 6;
+
+/** Where WebGL is missing, and without JavaScript. Its ground is black, so `lighten` leaves the page's own. */
+function Still() {
+  return (
+    <img
+      src="/landing/black-hole.webp"
+      alt=""
+      loading="lazy"
+      className="absolute inset-0 size-full mix-blend-lighten"
+    />
+  );
+}
+
+/** As wide as `className` makes it. The whole black hole fits in. */
+export function BlackHole({
+  className = "",
+  besideForm = false,
+}: {
+  className?: string;
+  /** Drawing without a graphics card holds the page back, so a form gets the still picture then. */
+  besideForm?: boolean;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion();
+  const [state, setState] = useState<"waiting" | "drawn" | "plain">("waiting");
+
+  useEffect(() => {
+    const box = host.current!;
+    const canvas = document.createElement("canvas");
+    canvas.className = "absolute inset-0 size-full";
+    let open: typeof import("./black-hole-gl.ts").openHole | null = null;
+    let hole: Awaited<
+      ReturnType<typeof import("./black-hole-gl.ts").openHole>
+    > = null;
+    let closed = false;
+    let raf = 0;
+    let last = 0;
+    let seen = 0;
+    let longest = 0;
+    let clock = START;
+    let late = 0;
+    let visible = false;
+    let stopped = reduced;
+
+    const measure = () => {
+      hole?.measure();
+      hole?.draw(clock);
+    };
+    const tick = (now: number) => {
+      raf = 0;
+      if (!hole || !visible || stopped || document.hidden) return;
+      const took = now - last;
+      // measured between the screen's own frames, as a 40 Hz screen shows every second one after 50 ms
+      longest = Math.max(longest, now - seen);
+      seen = now;
+      if (took >= 1000 / FPS - 2) {
+        // now and then a frame is late; when most are, the last one stays as a still picture
+        late = Math.max(0, late + Math.min(longest, 150) - LATE);
+        longest = 0;
+        if (late > TOO_LATE) {
+          stopped = true;
+          return;
+        }
+        // a pause does not make it jump
+        clock += Math.min(took, 100) / 1000;
+        last = now;
+        hole.draw(clock);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    const go = () => {
+      if (!hole || !visible || stopped || document.hidden || raf) return;
+      last = seen = performance.now();
+      raf = requestAnimationFrame(tick);
+    };
+    const start = async () => {
+      try {
+        const opened = (await open?.(canvas, besideForm)) ?? null;
+        if (closed) return opened?.close();
+        hole = opened;
+        measure();
+      } catch (error) {
+        // decoration must never take the page down
+        console.error(error);
+        hole = null;
+      }
+      if (closed) return;
+      setState(hole ? "drawn" : "plain");
+      go();
+    };
+    const lost = (event: Event) => {
+      event.preventDefault();
+      hole = null;
+      setState("plain");
+    };
+
+    canvas.addEventListener("webglcontextlost", lost);
+    canvas.addEventListener("webglcontextrestored", start);
+    box.prepend(canvas);
+    const resized = new ResizeObserver(measure);
+    resized.observe(box);
+    const near = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry!.isIntersecting) return;
+        near.disconnect();
+        import("./black-hole-gl.ts").then(
+          ({ openHole }) => {
+            if (closed) return;
+            open = openHole;
+            void start();
+          },
+          () => !closed && setState("plain"),
+        );
+      },
+      { rootMargin: "75% 0px" },
+    );
+    near.observe(box);
+    const shown = new IntersectionObserver(([entry]) => {
+      visible = entry!.isIntersecting;
+      go();
+    });
+    shown.observe(box);
+    document.addEventListener("visibilitychange", go);
+    return () => {
+      closed = true;
+      cancelAnimationFrame(raf);
+      near.disconnect();
+      shown.disconnect();
+      resized.disconnect();
+      document.removeEventListener("visibilitychange", go);
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", start);
+      hole?.close();
+      canvas.remove();
+      setState("waiting");
+    };
+  }, [reduced, besideForm]);
+
+  return (
+    <div
+      aria-hidden="true"
+      data-black-hole={state}
+      className={`black-hole pointer-events-none relative select-none ${className}`}
+    >
+      <div
+        ref={host}
+        className={`absolute inset-0 transition-opacity duration-700 ${state === "drawn" ? "" : "opacity-0"}`}
+      />
+      {state === "plain" && <Still />}
+      <noscript>
+        <Still />
+      </noscript>
+    </div>
+  );
+}

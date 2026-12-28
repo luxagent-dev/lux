@@ -86,27 +86,15 @@ function island<P extends object>(
 }
 
 /* The require calls are dropped from the browser bundle, where Static is null. */
+export const FixesDemo = island(
+  () =>
+    (require("./fixes-demo.tsx") as typeof import("./fixes-demo.tsx"))
+      .FixesDemo,
+  () => import("./fixes-demo.tsx").then((m) => m.FixesDemo),
+);
 export const ConsoleDemo = island(
   () =>
     (require("./console-demo.tsx") as typeof import("./console-demo.tsx"))
       .ConsoleDemo,
   () => import("./console-demo.tsx").then((m) => m.ConsoleDemo),
-);
-export const ChangeMap = island(
-  () => (require("./demos.tsx") as typeof import("./demos.tsx")).ChangeMap,
-  () => import("./demos.tsx").then((m) => m.ChangeMap),
-);
-export const Session = island(
-  () => (require("./demos.tsx") as typeof import("./demos.tsx")).Session,
-  () => import("./demos.tsx").then((m) => m.Session),
-);
-export const Proof = island(
-  () => (require("./demos.tsx") as typeof import("./demos.tsx")).Proof,
-  () => import("./demos.tsx").then((m) => m.Proof),
-);
-export const ReplayPlayer = island(
-  () =>
-    (require("./replay-player.tsx") as typeof import("./replay-player.tsx"))
-      .ReplayPlayer,
-  () => import("./replay-player.tsx").then((m) => m.ReplayPlayer),
 );
