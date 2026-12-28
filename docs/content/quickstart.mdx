@@ -1,9 +1,9 @@
 ---
 title: Find your first bug
-description: Choose a public GitHub repository, start a run, and read what Lux finds.
+description: Choose a GitHub repository, start a run, and read what Lux finds.
 ---
 
-Your app doesn't have to be running, and you don't need a pull request. The repository has to be public on GitHub.
+Your app doesn't have to be running, and you don't need a pull request.
 
 ## 1. Create an account
 
@@ -19,15 +19,11 @@ You don't need an account with an AI company.
 
 1. Choose **Usage and billing**, then **Manage credits**.
 2. Enter an amount and select **Buy credits**. You pay on Stripe's page and come back to Lux.
-3. Choose **General**. Under **Default model**, pick a Claude model and select **Save default model**.
-
-Don't skip the last step. Credits only pay for Claude models, and new agents start on a GPT model until you change it.
 
 ### Your own AI key
 
 1. Choose **AI provider keys**.
 2. Pick OpenAI, Anthropic or Google, and save your key. That company bills you for each run.
-3. If the key isn't from OpenAI, choose **General** and set **Default model** to a model from the same company.
 
 In a company workspace, only an administrator can do this step.
 
@@ -42,9 +38,9 @@ Go back to **Findings**.
   height={319}
 />
 
-Enter the address of a public repository and select **Continue**.
+Select **Connect GitHub**, approve access on GitHub, and choose a repository from the list. In a company workspace, only an administrator can connect GitHub.
 
-To pick from a list instead, select **Connect GitHub** and approve access on GitHub. In a company workspace, only an administrator can connect it. The list also shows your private repositories, but Lux can't read those yet.
+For a public repository, you can also enter its address and select **Continue**.
 
 ## 4. Start the run
 
@@ -81,9 +77,7 @@ Open **Findings**. Each row is one bug, with how serious it is and the file it's
 - **Steps to reproduce** give the input, or the order of events, that shows the bug.
 - **Suggested fix** describes a change that fixes the cause.
 
-Lux read this code and didn't run it. Follow the steps yourself before you change anything.
-
-If the code is meant to work that way, select **Triage** at the bottom of the finding, choose **Invalid** and say why. Later runs read your reason and leave it out.
+If the code is meant to work that way, select **Triage** at the bottom of the finding, choose **Invalid** and say why. Later runs read your reason and leave it out. [Findings](/findings) has the rest of what you can do.
 
 ## If there are no findings
 
