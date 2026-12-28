@@ -5,6 +5,8 @@ import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
 import { gh } from "./github-deployments.ts";
+import { projectRepository } from "./repository-address.ts";
+import { savedTestOf, testPlan, testsRepository } from "./repository-tests.ts";
 import type { GithubRequest } from "./github-deployments.ts";
 import { repairSettingsSchema, repairWorkspaceConfig } from "./repair-plan.ts";
 import type { RepairPlan, RepairRequestInput } from "./repair-plan.ts";
@@ -48,6 +50,25 @@ export async function prepareRepair(
     project.repairSettings || { enabled: false },
   );
   ensure(settings.enabled, "Enable draft fixes for this project first.", 409);
+  // A repository project proves its fixes with its own tests, not a recording.
+  const ownRepository = projectRepository(project);
+  if (ownRepository) {
+    ensure(
+      settings.repository?.toLowerCase() === ownRepository.toLowerCase(),
+      `Choose ${ownRepository} in Automatic fixes first.`,
+      409,
+    );
+    ensure(
+      testsRepository(project, source.snapshot.agent.model),
+      "Turn on Run this repository's tests first. Lux fixes a bug only when a test shows it.",
+      409,
+    );
+    ensure(
+      savedTestOf(finding.reproduction),
+      "No test has reproduced this bug yet. Verify the finding first.",
+      409,
+    );
+  }
   const previous = (
     await store.query(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
@@ -151,6 +172,7 @@ export async function prepareRepair(
       repository,
       baseBranch,
       workspace: repairWorkspaceConfig(settings),
+      ...(ownRepository ? { repositoryTest: testPlan(finding) } : {}),
       baseSha: base.object.sha,
       startSha: open?.commit || base.object.sha,
       branch: previous?.repair?.branch || `lux/fix-${finding.id}`,

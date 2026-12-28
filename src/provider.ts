@@ -11,6 +11,7 @@ import { providerFetch } from "./provider-request.ts";
 import OpenAI from "openai";
 import {
   investigationInstructions,
+  repositoryTestInstructions,
   testingInstructions,
 } from "./agent-instructions.ts";
 import * as z from "zod";
@@ -211,6 +212,8 @@ export class AgentsAPI {
       // The agent reads code instead of testing an app.
       investigation?: boolean;
       repairSchema?: Record<string, unknown>;
+      // Lux's runner for the repository's own tests.
+      repositoryTest?: { type: "inline"; path: string; data: string }[];
       browser: NativeBrowserAccess;
     },
   ) {
@@ -229,7 +232,7 @@ export class AgentsAPI {
     return {
       agent: {
         model,
-        instructions: `${(access.investigation ? investigationInstructions : testingInstructions)(userInstructions)}\nReturn the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Use blockers only for access or setup failures that kept you from doing the task, and never report them as findings. If one check was refused or unavailable but you could test the rest, list that check as not tested and keep testing. Use an empty findings array when no bug meets the standard.`,
+        instructions: `${(access.repositoryTest?.length ? repositoryTestInstructions : access.investigation ? investigationInstructions : testingInstructions)(userInstructions)}\nReturn the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Use blockers only for access or setup failures that kept you from doing the task, and never report them as findings. If one check was refused or unavailable but you could test the rest, list that check as not tested and keep testing. Use an empty findings array when no bug meets the standard.`,
         tools: [
           browser.tool,
           ...(access?.mcps ?? []).flatMap((connection): AgentToolParam[] => {
@@ -278,6 +281,7 @@ export class AgentsAPI {
           ...clis.files,
           ...(browser.environment.files || []),
           ...(access.files || []),
+          ...(access.repositoryTest || []),
           ...(access.repairSchema
             ? [
                 {

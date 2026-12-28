@@ -10,7 +10,7 @@ import {
 } from "./artifact-inventory.ts";
 import { retainGeneratedFiles } from "./generated-files.ts";
 import { MAX_RECORDING_BYTES } from "./finding-reproduction.ts";
-import { repairPayloadSchema } from "./repair-plan.ts";
+import { repairPayloadSchema, testRepairPayloadSchema } from "./repair-plan.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { Run } from "./domain.ts";
 import { ensure, redact, secretVariants } from "./domain.ts";
@@ -296,12 +296,17 @@ async function retainArtifactPass(
         artifact.path,
         3_500_000,
       );
-      const raw = repairPayloadSchema.parse(
-        JSON.parse(payload.toString("utf8")),
-      );
+      const raw = (
+        run.repair.repositoryTest
+          ? testRepairPayloadSchema
+          : repairPayloadSchema
+      ).parse(JSON.parse(payload.toString("utf8")));
       const content =
         JSON.stringify(raw) +
-        [...raw.files, raw.media.before, raw.media.after]
+        [
+          ...raw.files,
+          ...("media" in raw ? [raw.media.before, raw.media.after] : []),
+        ]
           .map((file) => Buffer.from(file.content, "base64").toString("utf8"))
           .join("\n");
       ensure(

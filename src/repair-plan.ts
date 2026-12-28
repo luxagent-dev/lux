@@ -2,6 +2,7 @@ import * as z from "zod";
 import { ensure } from "./domain.ts";
 import { REPAIR_WORKSPACE_DEFAULTS as DEFAULTS } from "./repair-defaults.ts";
 import type { AgentToolParam } from "openai/resources/beta/agents/agents";
+import type { RepositoryTestPlan } from "./repository-tests.ts";
 
 const repositoryName = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const scriptName = z
@@ -87,6 +88,8 @@ export type RepairPlan = {
   feedback?: string;
   pullNumber?: number;
   revision: number;
+  // Set for a repository project: its own test replaces the browser recording.
+  repositoryTest?: RepositoryTestPlan;
 };
 export type RepairResult = {
   number: number;
@@ -171,6 +174,29 @@ export const repairPayloadSchema = z
   })
   .strict();
 export type RepairPayload = z.infer<typeof repairPayloadSchema>;
+// A fix of a repository project. The sandbox's test runner writes this file.
+export const testRepairPayloadSchema = z
+  .object({
+    kind: z.literal("test"),
+    summary: repairSubmissionSchema.shape.summary,
+    description: repairSubmissionSchema.shape.description,
+    // A change to the test setup that the fix needs and Lux doesn't make.
+    setupChange: z.string().trim().min(1).max(1000).optional(),
+    files: z
+      .array(file.omit({ mode: true }))
+      .min(2)
+      .max(20),
+    test: z
+      .object({
+        path: z.string().max(240),
+        directory: z.string().max(240),
+        runner: z.string().max(20),
+      })
+      .strict(),
+    checks: repairPayloadSchema.shape.checks,
+  })
+  .strict();
+export type TestRepairPayload = z.infer<typeof testRepairPayloadSchema>;
 export type RepairPhase = "before" | "after";
 export const repairEvidencePath = (
   runId: string,

@@ -167,6 +167,10 @@ import {
   reviewRepositoriesSchema,
 } from "./review-inputs.ts";
 import { repairStatus } from "./repair.ts";
+import {
+  repositoryTestsStatus,
+  saveRepositoryTests,
+} from "./repository-tests.ts";
 import { settleRepairForRetry } from "./repair-settle.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
@@ -1801,6 +1805,15 @@ async function handleHostedAPI(
         verificationProject,
         await jsonBody(request),
       ),
+    );
+  const testsProject = path.match(
+    /^\/api\/projects\/([a-f0-9-]{36})\/repository-tests$/,
+  )?.[1];
+  if (testsProject && method === "GET")
+    return send(await repositoryTestsStatus(store, testsProject));
+  if (testsProject && method === "PUT")
+    return send(
+      await saveRepositoryTests(store, testsProject, await jsonBody(request)),
     );
   const repairProject = path.match(
     /^\/api\/projects\/([a-f0-9-]{36})\/repairs$/,

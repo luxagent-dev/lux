@@ -53,6 +53,7 @@ import {
   agentVerificationDefaultSchema,
 } from "./verification-settings.ts";
 import { verificationSettingsSchema } from "./verification-settings.ts";
+import { repositoryTestsSchema } from "./repository-tests.ts";
 import { agentOrganizationSchema } from "./agent-organization.ts";
 import { githubIssueInputSchema } from "./github-issue-inputs.ts";
 import {
@@ -317,6 +318,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /agents/{id}/verification-defaults": agentVerificationDefaultSchema,
   "PUT /projects/{id}/verification": verificationSettingsSchema,
   "PUT /projects/{id}/repairs": repairSettingsSchema,
+  "PUT /projects/{id}/repository-tests": repositoryTestsSchema,
   "POST /findings/{id}/regression": empty,
   "PUT /regressions/{id}": regressionSettingsSchema,
   "PUT /findings/{id}/group": groupingSchema,

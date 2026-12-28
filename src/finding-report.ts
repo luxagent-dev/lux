@@ -202,6 +202,8 @@ export function findingReportFields(finding: Finding) {
     ...(finding.impact ? { impact: finding.impact } : {}),
     ...(finding.rootCause ? { rootCause: finding.rootCause } : {}),
     ...(finding.sourceCode ? { sourceCode: finding.sourceCode } : {}),
+    ...(finding.reproduction ? { reproduction: finding.reproduction } : {}),
+    ...(finding.fixTest ? { fixTest: finding.fixTest } : {}),
     ...(finding.suggestedFix ? { suggestedFix: finding.suggestedFix } : {}),
     ...(finding.note ? { note: finding.note } : {}),
     evidenceIds: finding.evidenceIds,

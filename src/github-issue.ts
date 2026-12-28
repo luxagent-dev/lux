@@ -1,3 +1,4 @@
+import { reproductionResult } from "./test-result-copy.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { ensure, UserError, type Project } from "./domain.ts";
 import { findingReportFields } from "./finding-report.ts";
@@ -25,6 +26,7 @@ export async function githubIssueReport(
     if (!(error instanceof UserError && error.status === 404)) throw error;
   }
   const safe = findingReportFields(finding);
+  const reproduced = reproductionResult(safe);
   const sourceUrl = `${appOrigin()}/#finding/${finding.id}`;
   const repository = [
     project?.repairSettings?.repository,
@@ -48,6 +50,7 @@ export async function githubIssueReport(
     safe.sourceCode
       ? `### Code\n\n${safe.sourceCode.map(({ url }) => url).join("\n\n")}`
       : "",
+    reproduced ? `### Test\n\n${reproduced.text}` : "",
     safe.suggestedFix ? `### Suggested fix\n\n${safe.suggestedFix}` : "",
     safe.note ? `### Team note\n\n${safe.note}` : "",
     `Verification: ${safe.verification || "Independently reproduced by Lux."}`,
