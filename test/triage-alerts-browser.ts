@@ -25,8 +25,7 @@ import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { execFileSync } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { chromium, type Page } from "playwright";
 import { findingFeatureFixture } from "./finding-feature-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
@@ -455,20 +454,7 @@ try {
   await journey.close();
   assert.deepEqual(errors, []);
   const video = await page.video()!.path();
-  execFileSync("ffmpeg", [
-    "-y",
-    "-loglevel",
-    "error",
-    "-i",
-    video,
-    "-c:v",
-    "libx264",
-    "-pix_fmt",
-    "yuv420p",
-    "-movflags",
-    "+faststart",
-    `${output}/journey.mp4`,
-  ]);
+  await copyFile(video, `${output}/journey.webm`);
   checks.push(
     "Browser journey: edit note, not a bug, inbox note, CSV download, email on and test, Jira connect, Jira issue.",
   );
