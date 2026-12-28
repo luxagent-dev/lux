@@ -4,7 +4,7 @@ import { ensure } from "./domain.ts";
 import { stripe } from "./billing.ts";
 import { isOperator, changeAllowance } from "./account-allowances.ts";
 import { digest } from "./secrets.ts";
-import { jsonBody } from "./hosted-api.ts";
+import { jsonBody } from "./request-body.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import {
   billingBindingInput,
