@@ -14,6 +14,7 @@ import { Pool } from "pg";
 import { S3Client } from "@aws-sdk/client-s3";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
+import { AnthropicAgentsAPI } from "../src/anthropic-provider.ts";
 import { dispatch } from "../src/dispatch.ts";
 import type { WorkerHost } from "../src/worker-host.ts";
 
@@ -193,6 +194,50 @@ test(
         "INSERT INTO lux_reservations(run_id,owner,attempt_id,month,reserved_minutes,charged_minutes,settled_at,worker_nanos_per_second,worker_estimated_usd_micros) VALUES($1,$2,$3,date_trunc('month',now()),1,1,now(),0,0)",
         [runId, store.owner, attempt],
       );
+      // A pending resource must not delay cancellation of the next session.
+      const first = randomUUID();
+      const { billing } = await store.get("run", runId);
+      await store.update("run", runId, {
+        sessionId: first,
+        billing: undefined,
+      });
+      const api = new AnthropicAgentsAPI("synthetic");
+      const cancelled: string[] = [];
+      const removed: string[] = [];
+      t.mock.method(api, "cancel", async (id: string) => {
+        cancelled.push(id);
+        if (id === sessionId) throw new Error("Still stopping");
+      });
+      t.mock.method(api, "retrieve", async () => ({
+        id: first,
+        status: "idle",
+      }));
+      api.delete = async (id) => {
+        removed.push(id);
+      };
+      api.resources = {
+        remember: async () => {},
+        pending: async () => [],
+        closed: async () => {},
+      };
+      let attempts = 0;
+      api.cleanupAttempt = async () => {
+        attempts++;
+        if (attempts === 1) throw new Error("Cleanup pending");
+      };
+      await dispatch(host, api, false);
+      assert.deepEqual(cancelled, [first, sessionId]);
+      assert.deepEqual(removed, []);
+      assert.equal(attempts, 1);
+      await dispatch(host, api, false);
+      assert.equal(attempts, 2);
+      const retired = await store.query(
+        "DELETE FROM lux_sessions WHERE run_id=$1 AND session_id=$2 RETURNING closed",
+        [runId, first],
+      );
+      assert.equal(retired.rows[0]?.closed, true);
+      await store.update("run", runId, { sessionId, billing });
+
       const failures = [];
       for (const failure of [
         "missing",

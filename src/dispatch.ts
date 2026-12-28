@@ -35,6 +35,7 @@ import { withDatabaseClient } from "./database-client.ts";
 import { workerHost } from "./worker-host.ts";
 import { ConnectorHost } from "./connector-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
+import { AnthropicAgentsAPI } from "./anthropic-provider.ts";
 import { AgentsAPI } from "./provider.ts";
 import { enqueueScheduled } from "./hosted-runs.ts";
 import { processRunAdmissions } from "./run-admission.ts";
@@ -794,8 +795,14 @@ async function dispatchCurrent(
               stopped = error instanceof APIError && error.status === 404;
               if (!stopped) stopFailure = error;
             }
-            if (stopped && run.billing?.usageVersion && api?.resources)
-              await api.cleanupAttempt();
+            if (stopped && api instanceof AnthropicAgentsAPI && api.resources) {
+              try {
+                await api.cleanupAttempt();
+              } catch (error) {
+                stopped = false;
+                stopFailure = error;
+              }
+            }
             if (stopped)
               await store.query(
                 "INSERT INTO lux_sessions(session_id,run_id,owner,closed) VALUES($1,$2,$3,true) ON CONFLICT(session_id) DO UPDATE SET closed=true WHERE lux_sessions.run_id=EXCLUDED.run_id AND lux_sessions.owner=EXCLUDED.owner",
