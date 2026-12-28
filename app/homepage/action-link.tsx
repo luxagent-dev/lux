@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ComponentProps, ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import type { BarLink, LinkTo } from "./content/types.ts";
 import { holdStill } from "./kept-place.ts";
 import { Mark } from "./marks.tsx";
@@ -44,9 +49,21 @@ function smoothly() {
   smooth = window.setTimeout(done, 1600);
 }
 
+const Apart = createContext(false);
+
+/**
+ * Around an account form, whose links load the next page anew. Otherwise Next.js fetches "/"
+ * ahead of time, as the homepage of a visitor, and shows that after signing in and not the
+ * dashboard.
+ */
+export const LoadsAnew = ({ children }: { children: ReactNode }) => (
+  <Apart value={true}>{children}</Apart>
+);
+
 /** Every link on a public page. Between public pages only the middle of the page changes. */
 export function PublicLink({ href = "", ...props }: ComponentProps<"a">) {
-  return PUBLIC.test(href) ? (
+  const apart = useContext(Apart);
+  return PUBLIC.test(href) && !apart ? (
     <Link
       href={href}
       {...props}

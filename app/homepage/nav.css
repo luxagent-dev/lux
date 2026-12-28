@@ -6,6 +6,10 @@
     z-index: 50;
     font-family: var(--font-ui);
   }
+  /* Without a background it must not lie over what scrolls. */
+  .bar[data-still] {
+    position: absolute;
+  }
   /* On a layer of its own, so it fades and nothing changes size. */
   .bar::before {
     content: "";
@@ -192,6 +196,21 @@
     top: 0.5rem;
   }
 
+  /* A rem is the text size chosen in the browser here. At twice the usual size a phone has room
+     for the logo and the menu, and the menu has the button. */
+  @media (width < 19rem) {
+    .bar-box {
+      gap: 1rem;
+    }
+    .bar .bar-box .bar-start {
+      display: none;
+    }
+  }
+  @media (width >= 19rem) {
+    .bar .bar-list .bar-more {
+      display: none;
+    }
+  }
   @media (max-width: 359px) {
     .bar-start {
       padding: 0 0.75rem;

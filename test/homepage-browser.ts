@@ -153,11 +153,27 @@ try {
         await page.waitForTimeout(400);
         return (await drawn()) !== before;
       };
+      const plays = async (page: Page, wanted: boolean, what: string) => {
+        const until = Date.now() + 10_000;
+        while ((await moves(page)) !== wanted)
+          assert.ok(Date.now() < until, `${name}: ${what}`);
+      };
       const context = await browser.newContext(options);
       try {
         const page = await context.newPage();
         // counts the pictures that the hero draws
         await page.addInitScript(() => {
+          // A machine without a graphics card is so slow that the hero stands still there, as it
+          // should. Every frame counts as one of 60 a second here, to see when it plays.
+          const request = window.requestAnimationFrame.bind(window);
+          let real = 0;
+          let steady = performance.now();
+          window.requestAnimationFrame = (run) =>
+            request((now) => {
+              if (now !== real) steady += 1000 / 60;
+              real = now;
+              run(steady);
+            });
           const gl = WebGL2RenderingContext.prototype;
           const draw = gl.drawArrays;
           let frames = 0;
@@ -173,7 +189,7 @@ try {
         const first = await where(page);
         await background(page, "drawn");
         assert.deepEqual(await where(page), first, name);
-        assert.equal(await moves(page), true, `${name}: it plays`);
+        await plays(page, true, "it plays");
         const floor = (await page
           .locator("[data-hero-background]")
           .boundingBox())!;
@@ -191,11 +207,9 @@ try {
         await page
           .locator("#pricing")
           .evaluate((part) => part.scrollIntoView({ behavior: "instant" }));
-        await page.waitForTimeout(200);
-        assert.equal(await moves(page), false, `${name}: off screen it stops`);
+        await plays(page, false, "off screen it stops");
         await page.evaluate(() => window.scrollTo(0, 0));
-        await page.waitForTimeout(200);
-        assert.equal(await moves(page), true, `${name}: and goes on`);
+        await plays(page, true, "and goes on");
         // The browser takes the graphics memory away, and gives it back.
         const lose = await page
           .locator("[data-hero-background] canvas")
@@ -554,6 +568,10 @@ try {
     const context = await browser.newContext(options);
     await context.route(/\/npm\/@clerk\//, (route) => route.abort());
     const page = await context.newPage();
+    const ahead: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("_rsc=")) ahead.push(request.url());
+    });
     const headings: number[] = [];
     for (const [path, title, other] of [
       ["/sign-up", "Create your account", "Sign in"],
@@ -601,11 +619,30 @@ try {
           .allInnerTexts(),
         ["Support", "Privacy", "Terms"],
       );
+      // The bar and its menu keep the way back too, as an invitation needs it.
+      const barLinks = () =>
+        page
+          .locator("header a")
+          .evaluateAll((links) => [
+            ...new Set(
+              links
+                .map((link) => link.getAttribute("href")!)
+                .filter((href) => href.startsWith("/sign-")),
+            ),
+          ]);
+      assert.deepEqual(await barLinks(), [
+        "/sign-in?redirect_url=%2Fadmin",
+        "/sign-up?redirect_url=%2Fadmin",
+      ]);
       assert.equal(
         await page.locator("canvas").isVisible(),
         name === "desktop",
         "The black hole is for wide screens.",
       );
+      // The homepage of a visitor, fetched ahead of time, would show after signing in and not the
+      // dashboard.
+      await page.waitForLoadState("networkidle");
+      assert.deepEqual(ahead, [], `${path} fetches other pages.`);
       for (const width of name === "phone"
         ? [320, 390]
         : [1024, desktop.viewport.width]) {
@@ -646,6 +683,27 @@ try {
       await page.screenshot({ path: `${output}${path}-${name}.png` });
     }
     assert.equal(headings[0], headings[1], "The heading must not move.");
+    for (const [asked, kept] of [
+      ["/?workspaceInvite=abc", "/?workspaceInvite=abc"],
+      ["https://outside.test/", "/"],
+      ["//outside.test", "/"],
+    ] as const) {
+      await page.goto(
+        `${app.origin}/sign-up?redirect_url=${encodeURIComponent(asked)}`,
+      );
+      const links = await page
+        .locator('header a[href^="/sign-"], #content a[href^="/sign-"]')
+        .evaluateAll((links) =>
+          links.map((link) =>
+            new URL((link as HTMLAnchorElement).href).searchParams.get(
+              "redirect_url",
+            ),
+          ),
+        );
+      // Two in the bar, two in its menu, and the form's own.
+      assert.ok(links.length >= 5);
+      assert.deepEqual([...new Set(links)], [kept], asked);
+    }
     checks.push(`${name}: sign-in and sign-up match the homepage`);
     await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();

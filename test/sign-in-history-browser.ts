@@ -14,6 +14,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { digest } from "../src/secrets.ts";
 import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { homepageSignIn } from "./homepage-sign-in.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
 
@@ -679,10 +680,7 @@ try {
             });
             await logout();
             await page.waitForURL(origin + "/");
-            await page
-              .getByRole("link", { name: "Sign in", exact: true })
-              .first()
-              .waitFor();
+            await homepageSignIn(page);
             continue;
           }
           const returnTo = new URL(page.url());
@@ -774,10 +772,7 @@ try {
             window.dispatchEvent(new Event("finish-logout")),
           );
           await page.waitForURL(origin + "/");
-          await page
-            .getByRole("link", { name: "Sign in", exact: true })
-            .first()
-            .waitFor();
+          await homepageSignIn(page);
         } finally {
           clearTimeout(deadline);
           await context.close();

@@ -10,7 +10,7 @@ export function AccountFooter() {
       <p className="whitespace-nowrap">{footer.copyright}</p>
       {/* the last word ends at the edge of the form, and its link goes on past it */}
       <nav aria-label="Footer" className="-mr-2 max-[359px]:-mr-[5px] sm:-mr-3">
-        <ul className="flex">
+        <ul className="flex flex-wrap">
           {footer.account.map((link) => (
             <li key={link.href}>
               <SiteLink

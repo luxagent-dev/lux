@@ -68,15 +68,19 @@ const authCopy: ComponentProps<typeof AuthProvider>["localization"] = {
 export default function AuthPage({
   children,
   hostedFlow,
+  redirectUrl,
 }: {
   children: ReactNode;
   hostedFlow?: "sign-in" | "sign-up";
+  /** Where someone goes after signing in, once safeAuthRedirect has checked it. */
+  redirectUrl?: string;
 }) {
+  const hosted = identityKind() !== "local";
   return (
     <AuthProvider localization={authCopy}>
       <AccountHistory />
-      {/* The hosted service's pricing and policies do not apply to a self-hosted server. */}
-      <AccountPage footed={identityKind() !== "local"}>
+      {/* The hosted service's site and policies do not apply to a self-hosted server. */}
+      <AccountPage hosted={hosted} redirectUrl={redirectUrl}>
         {hostedFlow ? (
           <>
             <noscript>

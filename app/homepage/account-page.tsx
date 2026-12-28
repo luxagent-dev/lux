@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import "./landing.css";
+import { LoadsAnew } from "./action-link.tsx";
 import { BlackHole } from "./black-hole.tsx";
 import { AccountFooter } from "./footer.tsx";
-import { SiteBar } from "./site-bar.tsx";
+import { LogoBar, SiteBar } from "./site-bar.tsx";
 import { typefaces } from "./typefaces.ts";
 
 /**
@@ -11,16 +12,21 @@ import { typefaces } from "./typefaces.ts";
  * does not move the heading.
  */
 export function AccountPage({
-  footed,
+  hosted,
+  redirectUrl,
   children,
 }: {
-  /** Whether the copyright and the policies are under the form. */
-  footed: boolean;
+  /** A self-hosted server has only the logo in the bar, and no footer. */
+  hosted: boolean;
+  /** The bar's links to the other form keep it, as the form's own link does. */
+  redirectUrl?: string;
   children: ReactNode;
 }) {
   return (
     <div className={`landing ${typefaces}`} data-mode="dark">
-      <SiteBar />
+      <LoadsAnew>
+        {hosted ? <SiteBar redirectUrl={redirectUrl} /> : <LogoBar />}
+      </LoadsAnew>
       <main
         id="content"
         data-account=""
@@ -33,7 +39,11 @@ export function AccountPage({
           >
             {children}
           </div>
-          {footed && <AccountFooter />}
+          {hosted && (
+            <LoadsAnew>
+              <AccountFooter />
+            </LoadsAnew>
+          )}
         </div>
         <div className="p-4 pl-0 pt-16 max-lg:hidden">
           <div className="sticky top-16 isolate flex h-[calc(100svh-5rem)] items-center justify-center overflow-hidden rounded-[1.25rem] border border-line-strong bg-page">

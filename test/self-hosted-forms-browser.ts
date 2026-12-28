@@ -213,6 +213,17 @@ try {
   // Browsers ask the page's own policy before telling a site where someone
   // came from. Follow a link and load a picture from each page with a token.
   const leaving = await browser.newPage();
+  for (const url of [signUp, `${origin}/sign-in`, resetPage]) {
+    await leaving.goto(url);
+    // Nothing leads to the hosted service's site from here.
+    assert.deepEqual(
+      await leaving
+        .locator("header a, footer a")
+        .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
+      ["#content", "/"],
+      url,
+    );
+  }
   for (const url of [signUp, resetPage]) {
     const before = referers.length;
     await leaving.goto(url);
@@ -225,7 +236,8 @@ try {
       const link = document.createElement("a");
       link.href = address;
       link.textContent = "Leave";
-      document.body.prepend(link);
+      // The bar of the page covers its top.
+      document.body.append(link);
     }, other);
     await leaving.getByRole("link", { name: "Leave" }).click();
     await leaving.getByRole("heading", { name: "Elsewhere" }).waitFor();
@@ -253,7 +265,10 @@ try {
       assert.equal(await page.getByLabel("New password").count(), 0);
       assert.equal(await page.getByText(/Ask the server owner/).count(), 0);
       assert.equal(
-        await page.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+        await page
+          .getByRole("main")
+          .getByRole("link", { name: "Sign in" })
+          .getAttribute("href"),
         "/sign-in",
       );
     }
