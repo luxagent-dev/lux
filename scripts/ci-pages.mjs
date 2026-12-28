@@ -59,7 +59,11 @@ export async function pageSelector() {
     if (
       both ||
       changed.some(
-        (path) => repository.has(path) || path === "scripts/ci-repository.mjs",
+        (path) =>
+          repository.has(path) ||
+          /^(test\/offline-openai\.ts|scripts\/(ci-repository|build-native-browser)\.mjs)$/.test(
+            path,
+          ),
       )
     )
       checks.push("ci:repository");

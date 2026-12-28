@@ -41,6 +41,8 @@ test("only affected page checks run", async () => {
     "test/repository-investigation.test.ts",
     "test/enterprise-fixture.ts",
     "scripts/ci-repository.mjs",
+    "scripts/build-native-browser.mjs",
+    "test/offline-openai.ts",
   ])
     assert.deepEqual(select([path]), ["ci:repository"], path);
   for (const path of [
