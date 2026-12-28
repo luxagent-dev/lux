@@ -19,9 +19,8 @@ const owner = (await f.call(user, "/workspaces", "POST", { name: "Acme" })).data
   .owner;
 const call = (path: string, method = "GET", body?: unknown) =>
   f.call(user, path, method, body, owner);
-const project = (
-  await call("/projects", "POST", { origin: "https://shop.example.test" })
-).data;
+const project = (await call("/projects", "POST", { origin: "https://a.test" }))
+  .data;
 const agent = (
   await call("/agents", "POST", {
     projectId: project.id,
@@ -69,7 +68,7 @@ try {
   );
   const personal = (
     await f.call(user, "/projects", "POST", {
-      origin: "https://personal.example.test",
+      origin: "https://b.test",
     })
   ).data;
   const personalAgent = (
@@ -105,7 +104,10 @@ try {
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       );
-      await app.audit(page, `${label}-${width}-light-agent`);
+      assert.deepEqual(
+        (await app.audit(page, `${label}-${width}-light-agent`)).findings,
+        [],
+      );
       await context.close();
     }
   }
@@ -123,7 +125,10 @@ try {
     await carbon.focus();
     await carbon.evaluate((row) => row.scrollIntoView({ block: "center" }));
     assert(await carbon.isChecked());
-    await app.audit(page, `${width}-light-policy`);
+    assert.deepEqual(
+      (await app.audit(page, `${width}-light-policy`)).findings,
+      [],
+    );
     await context.close();
 
     const personalView = await app.page(user, `clerk:${user}`, width, "light");
@@ -143,7 +148,17 @@ try {
       await settings.getByRole("option", { name: /Argon/ }).count(),
       0,
     );
-    await app.audit(settings, `${width}-light-models`);
+    // Capture the popup before auditing. Contrast checks scroll each label
+    // into view, which moves other options under the measurement point.
+    await settings.screenshot({
+      path: `${app.output}/${width}-light-models.png`,
+    });
+    await settings.keyboard.press("Escape");
+    await option.waitFor({ state: "hidden" });
+    assert.deepEqual(
+      (await app.audit(settings, `${width}-light-settings`)).findings,
+      [],
+    );
     await personalView.context.close();
   }
   const { page, context } = await app.page(user, owner, 1440, "dark");
@@ -166,7 +181,7 @@ try {
   );
   assert(!(await model.innerText()).includes("Argon"));
   await model.scrollIntoViewIfNeeded();
-  await app.audit(page, "1440-dark-form");
+  assert.deepEqual((await app.audit(page, "1440-dark-form")).findings, []);
   await page.getByLabel("Agent name").fill("Checkout");
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
@@ -193,9 +208,31 @@ try {
     await model
       .first()
       .evaluate((row) => row.scrollIntoView({ block: "center" }));
-    await app.audit(view.page, `${width}-${theme}-run`);
+    assert.deepEqual(
+      (await app.audit(view.page, `${width}-${theme}-run`)).findings,
+      [],
+    );
     await view.context.close();
   }
+  // An old, completed run still shows the model in its export.
+  await f.pool.query(
+    "UPDATE lux_records SET data=data || jsonb_build_object('model','gemini-4-argon'::text,'state','completed'::text,'completedAt',now()) WHERE owner=$1 AND kind='run' AND id=$2",
+    [owner, run.data.id],
+  );
+  const history = await app.page(user, owner, 1440, "light");
+  await history.page.goto(
+    new URL(`#run/${run.data.id}`, history.page.url()).toString(),
+  );
+  await history.page.getByRole("button", { name: "Run details" }).click();
+  await history.page
+    .getByText("gemini-4-argon", { exact: true })
+    .first()
+    .waitFor({ timeout: 15000 });
+  assert.equal(
+    await history.page.getByText("Gemini 4 Carbon", { exact: true }).count(),
+    0,
+  );
+  await history.context.close();
 } finally {
   globalThis.fetch = realFetch;
   await app.close();
