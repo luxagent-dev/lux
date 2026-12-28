@@ -6,7 +6,9 @@
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { keptPageScript } from "../web/kept-page.ts";
 import { publicRoots } from "../src/page-address.ts";
+import { messageLink } from "../src/message-links.ts";
 import { chromium } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
@@ -24,6 +26,42 @@ try {
     return { LUX_RUNTIME: "local" };
   });
   const { origin, pool } = app;
+  // Hold Search in its placeholder, then substitute the failed view. No
+  // field ever takes focus, so the early shortcut must release the keys.
+  const loading = await browser.newPage();
+  await loading.route(origin + "/loading", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: '<div class="lux-workspace"><main class="app-main" aria-busy="true"></main></div>',
+    }),
+  );
+  await loading.goto(origin + "/loading");
+  await loading.addScriptTag({ content: keptPageScript });
+  await loading.keyboard.press("/");
+  const burst = await loading.evaluate(async () => {
+    const replace = History.prototype.replaceState;
+    let writes = 0;
+    History.prototype.replaceState = function (...args) {
+      writes++;
+      return replace.apply(this, args);
+    };
+    const press = (key: string) =>
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    for (let i = 0; i < 150; i++) press("a");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const main = document.querySelector("main")!;
+    main.removeAttribute("aria-busy");
+    main.innerHTML = '<div id="content"><div role="alert"></div></div>';
+    const released = [" ", "[", "x"].map(press);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return { writes, released, hash: location.hash };
+  });
+  assert.deepEqual(burst.released, [true, true, true]);
+  assert.equal(burst.hash, "#search?q=" + "a".repeat(150));
+  assert.ok(burst.writes < 10);
+  await loading.close();
   const user = `user_token_email_${randomUUID()}`;
   const owner = `clerk:${user}`;
   const headers = { origin, cookie: app.headers(user).cookie };
@@ -200,6 +238,34 @@ try {
   const expired = app.headers(member, {
     exp: Math.floor(Date.now() / 1000) - 300,
   });
+  // Older search links open at their current address, also when the session has expired.
+  for (const [old, clean] of [
+    [
+      "/northwind/findings?search=cart&severity=high",
+      "/northwind/findings?severity=high#?search=cart",
+    ],
+    [
+      "/northwind/project/1/shop?search=cart&mode=dark",
+      "/northwind/project/1?mode=dark#?search=cart",
+    ],
+    ["/northwind/search?q=cart", "/northwind/search#search?q=cart"],
+    ["/search?q=cart", "/search#search?q=cart"],
+  ] as const) {
+    const response = await fetch(origin + old, {
+      headers: {
+        ...expired,
+        "sec-fetch-dest": "document",
+        accept: "text/html",
+      },
+      redirect: "manual",
+    });
+    assert.equal(response.status, 307, old);
+    assert.equal(
+      new URL(response.headers.get("location")!, origin).href,
+      origin + clean,
+    );
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  }
   for (const path of ["/pricing", "/terms"]) {
     const publicPage = await fetch(origin + path);
     const returning = await fetch(origin + path, {
@@ -315,6 +381,26 @@ try {
     });
     try {
       await context.route(clerk.issuer + "/**", (route) => route.abort());
+      const { id, run } = (
+        await pool.query(
+          "SELECT id,data->>'runId' AS run FROM lux_records WHERE owner=$1 AND kind='finding'",
+          [company],
+        )
+      ).rows[0];
+      const page = await context.newPage();
+      await page.goto(
+        await messageLink(
+          "email",
+          new PostgresStore(company),
+          origin,
+          "finding",
+          id,
+        ),
+      );
+      const login = new URL(page.url());
+      assert.equal(login.pathname, "/sign-in");
+      const back = login.searchParams.get("redirect_url");
+      assert.equal(back, destination);
       await context.addCookies([
         {
           name: "__client_uat",
@@ -323,15 +409,12 @@ try {
         },
         { name: "__session", value: app.token(member), url: origin },
       ]);
-      const page = await context.newPage();
       const title = page.locator("[data-finding-title]");
-      const { id, run } = (
-        await pool.query(
-          "SELECT id,data->>'runId' AS run FROM lux_records WHERE owner=$1 AND kind='finding'",
-          [company],
-        )
-      ).rows[0];
-      for (const path of [destination + "/earlier-title", "/#finding/" + id]) {
+      for (const path of [
+        back,
+        destination + "/earlier-title",
+        "/#finding/" + id,
+      ]) {
         await page.goto(origin + path);
         await title.waitFor();
         await page.waitForURL(origin + titled);
