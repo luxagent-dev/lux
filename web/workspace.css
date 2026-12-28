@@ -1441,29 +1441,6 @@ label[for="contract-file"] {
   margin: 0;
   color: var(--color-kumo-subtle);
 }
-.finding-severity {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--severity-color);
-  --severity-color: var(--color-severity-low);
-}
-.finding-severity::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-xs);
-  background: var(--severity-color);
-}
-.finding-severity[data-severity="medium"] {
-  --severity-color: var(--color-severity-medium);
-}
-.finding-severity[data-severity="high"] {
-  --severity-color: var(--color-severity-high);
-}
-.finding-severity[data-severity="critical"] {
-  --severity-color: var(--color-severity-critical);
-}
 .finding-report-heading h3 {
   margin: 0;
   overflow-wrap: anywhere;

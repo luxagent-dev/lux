@@ -10,7 +10,7 @@ import { failureSurface } from "../src/finding-reading.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { date, type FindingQueue, type FindingQueueItem } from "./model.ts";
 
-const checkingFix = (item: FindingQueueItem) =>
+const checkingFix = (item: Pick<FindingQueueItem, "fixRequest">) =>
   !!item.fixRequest && !item.fixRequest.settledAt;
 
 // "2h", "3d", "5w": enough to compare rows. The exact time is in the tooltip.
@@ -38,7 +38,7 @@ export function findingArea(surface: string) {
 
 /** The workflow state a row shows, with a fix that is being checked as its own. */
 export const findingState = (
-  item: FindingQueueItem,
+  item: Pick<FindingQueueItem, "queueState" | "fixRequest">,
   workflow: FindingQueue["workflow"],
 ) =>
   checkingFix(item)
