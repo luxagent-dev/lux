@@ -8,6 +8,7 @@ import {
   projectRepository,
   repositoryAt,
   repositoryUrl,
+  sameProjectOrigin,
 } from "./repository-address.ts";
 export { httpUrl } from "./http-url.ts";
 import type { VerificationSettings } from "./verification-settings.ts";
@@ -212,7 +213,7 @@ export function prepareProject(
 ) {
   requireRepositoryProject(project);
   ensure(
-    !existing.some(({ origin }) => origin === project.origin),
+    !existing.some(({ origin }) => sameProjectOrigin(origin, project.origin)),
     `A project already exists for this ${projectRepository(project) ? "repository" : "application URL"}.`,
     409,
   );
@@ -310,6 +311,14 @@ export const runStartSchema = z
     "A key revision requires its key alias.",
   );
 
+// Git's own rules for a branch name, without the rarer characters.
+export const branchName = z
+  .string()
+  .max(200)
+  .regex(
+    /^(?![/.-])(?!.*(?:\.\.|\/[/.]|\.lock(?:\/|$)))[A-Za-z0-9._/#+@-]+(?<![/.])$/,
+    "Use a branch name, such as main.",
+  );
 const agentFields = {
   automationId: z
     .uuid()
@@ -370,14 +379,7 @@ const agentFields = {
     .default(DEFAULT_TEST.task),
   systemPrompt: z.string().trim().max(12000).optional(),
   role: short.default("Customer"),
-  branch: z
-    .string()
-    .max(200)
-    // Git's own rules for a branch name, without the rarer characters.
-    .regex(
-      /^(?![/.-])(?!.*(?:\.\.|\/[/.]|\.lock(?:\/|$)))[A-Za-z0-9._/#+@-]+(?<![/.])$/,
-      "Use a branch name, such as main.",
-    )
+  branch: branchName
     .nullable()
     .optional()
     .describe(

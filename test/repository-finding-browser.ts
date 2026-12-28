@@ -76,9 +76,10 @@ async function seed(user: string, workspace?: string) {
     },
     400,
   );
-  const ids: Record<"repository" | "app", string> = {
+  const ids: Record<"repository" | "app" | "branched", string> = {
     repository: randomUUID(),
     app: randomUUID(),
+    branched: "",
   };
   for (const kind of ["app", "repository"] as const) {
     const read = kind === "repository";
@@ -101,6 +102,55 @@ async function seed(user: string, workspace?: string) {
       projectId: project.id,
       name: read ? "Invoice code" : "Shop tests",
     });
+    if (read) {
+      await call(
+        "/projects",
+        { origin: "https://github.com/Northwind/Invoices" },
+        409,
+      );
+      const edit = async (id: string, projectId: string) =>
+        (
+          await f.call(
+            user,
+            `/agents/${id}`,
+            "PUT",
+            { projectId, name: "Release code" },
+            workspace,
+          )
+        ).data;
+      const branched = await call("/agents", {
+        projectId: project.id,
+        name: "Release code",
+        branch: "release/2.x",
+      });
+      const kept = await edit(branched.id, project.id);
+      assert.equal(kept.branch, "release/2.x", "a form save keeps the branch");
+      const other = await call("/projects", {
+        origin: "https://github.com/northwind/other",
+      });
+      const left = await edit(branched.id, other.id);
+      assert.equal(
+        left.branch,
+        undefined,
+        "another repository, other branches",
+      );
+      ids.branched = (
+        await call("/agents", {
+          projectId: project.id,
+          name: "Release code",
+          branch: "release/2.x",
+        })
+      ).id;
+      for (const [method, path] of [
+        ["DELETE", `/agents/${branched.id}`],
+        ["DELETE", `/projects/${other.id}`],
+      ] as const)
+        assert.equal(
+          (await f.call(user, path, method, undefined, workspace)).status,
+          200,
+          path,
+        );
+    }
     const time = new Date(Date.now() - 3600_000).toISOString();
     const put = (
       type: string,
@@ -307,17 +357,32 @@ try {
       await page.locator("#new-agent").click();
       await page
         .getByLabel("What should Lux test?")
-        .fill(`${REPOSITORY} Check how tax is rounded.`);
+        .fill(`${REPOSITORY}/tree/next Check how tax is rounded.`);
       await page.getByRole("button", { name: "Prepare test" }).click();
       const plan = page.getByRole("dialog", { name: "Review test plan" });
       await plan.getByText("northwind/invoices", { exact: true }).waitFor();
       await plan.getByText("Check how tax is rounded.").waitFor();
       await plan.getByText("The code, without running it").waitFor();
+      await plan.getByText("Branch next", { exact: true }).waitFor();
       assert.doesNotMatch(await plan.innerText(), /Browser|Stays on/);
       if (scheme === "dark")
         await page.screenshot({
           path: `${app.output}/plan-${who}-${width}.png`,
         });
+      if (scheme === "dark") {
+        await plan.getByRole("button", { name: "Cancel" }).click();
+        await page.evaluate((hash) => {
+          location.hash = hash;
+        }, `#agent/${ids.branched}`);
+        await page.getByRole("button", { name: "Copy agent" }).click();
+        const copied = page.waitForResponse(
+          (response) =>
+            response.url().endsWith("/api/agents") &&
+            response.request().method() === "POST",
+        );
+        await page.getByRole("button", { name: "Create copy" }).click();
+        assert.equal((await (await copied).json()).branch, "release/2.x");
+      }
       assert.deepEqual(errors, []);
       await context.close();
     }

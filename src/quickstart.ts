@@ -1,4 +1,10 @@
-import { ensure, projectSchema, agentDraftSchema } from "./domain.ts";
+import {
+  agentDraftSchema,
+  branchName,
+  ensure,
+  projectSchema,
+} from "./domain.ts";
+import { githubIssueRepository } from "./github-issue-draft.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { projectRepository } from "./repository-address.ts";
 import { INVESTIGATION_TASK } from "./test-defaults.ts";
@@ -25,6 +31,20 @@ export function referenceUrls(prompt: string) {
   ].slice(0, 5);
 }
 
+// The branch that a link such as github.com/owner/name/tree/next opens. A longer
+// path could be a branch with a slash or a folder, so it names no branch here.
+function linkedBranch(link: string) {
+  const name =
+    /^https:\/\/github\.com\/+[^/]+\/[^/]+\/tree\/([^/?#]+)\/?$/i.exec(
+      link,
+    )?.[1];
+  return name &&
+    !/^[a-f0-9]{40}$/i.test(name) &&
+    branchName.safeParse(name).success
+    ? name
+    : undefined;
+}
+
 export async function planQuickstart(_store: PostgresStore, input: unknown) {
   return quickstartDraft(input);
 }
@@ -43,14 +63,21 @@ export function quickstartDraft(input: unknown) {
   const lead = references[0]!;
   const bare = new URL(lead).href === new URL(project.origin).href;
   const repository = projectRepository(project);
+  const branch = repository && linkedBranch(lead);
+  // Any other page of a repository stays in the task: it says what to look at.
+  const covered =
+    bare ||
+    !!branch ||
+    (!!repository && githubIssueRepository(lead) === repository);
   const task =
-    (bare || repository) && prompt.startsWith(lead)
+    covered && prompt.startsWith(lead)
       ? prompt.slice(lead.length).trim()
       : prompt;
   const agent = agentDraftSchema.parse({
     // Name a new agent after its site; the review step lets people rename it.
     name: repository ?? new URL(project.origin).host,
-    ...(task && task !== lead
+    ...(branch ? { branch } : {}),
+    ...(task && (task !== lead || (repository && !covered))
       ? { task }
       : repository
         ? { task: INVESTIGATION_TASK }

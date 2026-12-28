@@ -27,6 +27,7 @@ type Proposal = {
       effect: string;
     }[];
     software?: SoftwarePlan;
+    branch?: string | null;
     mode: "first";
     maxFindings: number;
     maxMinutes: number;
@@ -187,6 +188,13 @@ function useTestPlan({
             <div>
               <dt>{repository ? "Reads" : "Stays on"}</dt>
               <dd>{siteLabel(proposal.project.origin)}</dd>
+              {repository ? (
+                <dd className="quickstart-fact-note">
+                  {proposal.agent.branch
+                    ? `Branch ${proposal.agent.branch}`
+                    : "Default branch"}
+                </dd>
+              ) : null}
               {proposal.project.references.length > 1 ? (
                 <dd className="quickstart-fact-note">
                   Reads {proposal.project.references.length - 1} more{" "}

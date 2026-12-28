@@ -22,6 +22,16 @@ export function projectRepository(project: { origin: string }) {
     : undefined;
 }
 
+/** GitHub ignores capitals in a repository's address, so one project covers them. */
+export function sameProjectOrigin(a: string, b: string) {
+  return (
+    a === b ||
+    (!!projectRepository({ origin: a }) &&
+      !!projectRepository({ origin: b }) &&
+      a.toLowerCase() === b.toLowerCase())
+  );
+}
+
 export const codeUrl = (
   repository: string,
   revision: string,

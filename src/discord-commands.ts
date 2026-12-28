@@ -1,3 +1,4 @@
+import { sameProjectOrigin } from "./repository-address.ts";
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { centsText } from "./pricing.ts";
 import { publicReasons } from "./public-reason.ts";
@@ -721,7 +722,7 @@ export async function executeDiscordCommand(
       : createInput(argument);
     const projects = await api.request<Project[]>("/projects");
     const project =
-      projects.find((p) => p.origin === origin) ||
+      projects.find((p) => sameProjectOrigin(p.origin, origin)) ||
       (await api.request<Project>(
         "/projects",
         "POST",
