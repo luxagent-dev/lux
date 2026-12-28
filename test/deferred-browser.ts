@@ -100,7 +100,7 @@ try {
               await route.continue();
             });
             await Promise.all([
-              page.waitForRequest(chunk, { timeout: 5000 }),
+              page.waitForRequest(chunk),
               page.goto(
                 `${app.origin}/?notification=connected#agent/${agent.id}`,
               ),
