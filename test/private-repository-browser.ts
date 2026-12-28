@@ -109,12 +109,21 @@ async function saveFinding(store: PostgresStore, projectId: string) {
   return finding;
 }
 
-const sideways = (page: Page) =>
-  page.evaluate(
-    () =>
-      document.documentElement.scrollWidth -
-      document.documentElement.clientWidth,
-  );
+/** How far the page scrolls sideways. A phone is measured at 320px too. */
+async function sideways(page: Page) {
+  const measure = () =>
+    page.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    );
+  const size = page.viewportSize()!;
+  if (size.width > 390) return measure();
+  await page.setViewportSize({ ...size, width: 320 });
+  const narrow = await measure();
+  await page.setViewportSize(size);
+  return Math.max(narrow, await measure());
+}
 const dialog = (page: Page) =>
   page.getByRole("dialog", { name: "New investigation" });
 const left = (page: Page, selector: string) =>
