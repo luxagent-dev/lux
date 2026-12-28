@@ -92,7 +92,7 @@ export function AgentsView({
             >
               {last
                 ? outcome(last, app.findings, app.running(last)).text
-                : agent.address}
+                : agent.repo}
             </span>
             <span className={`max-lg:hidden ${small}`}>
               {agent.schedule ?? agent.project}
@@ -142,18 +142,8 @@ export function AgentView({ id, app }: { id: string; app: ConsoleState }) {
               </span>,
             ],
             ["Project", agent.project],
-            [
-              "Address",
-              <span key="a">
-                {agent.address.split(".").map((part, i) => (
-                  <span key={part}>
-                    {i > 0 && "."}
-                    {i > 0 && <wbr />}
-                    {part}
-                  </span>
-                ))}
-              </span>,
-            ],
+            ["Repository", agent.repo],
+            ["Branch", agent.branch],
             ["Schedule", agent.schedule ?? "None"],
           ]}
         />

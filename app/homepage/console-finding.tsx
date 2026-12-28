@@ -94,6 +94,39 @@ export function Shot({
   );
 }
 
+/** The lines a bug is in, with the wrong one marked. */
+export function Excerpt({ code }: { code: NonNullable<Finding["code"]> }) {
+  return (
+    <figure className="overflow-hidden rounded-[0.625rem] border border-white/[0.1] bg-card">
+      <figcaption className="border-b border-white/[0.05] px-3 py-[0.4375rem] text-[#858585]">
+        {code.path}
+      </figcaption>
+      <pre className="py-2 font-mono text-[max(0.8125rem,12px)] leading-[1.6]">
+        {code.lines.map((line, i) => {
+          const at = code.from + i;
+          const wrong = at === code.marked;
+          return (
+            <code
+              key={at}
+              className={`grid grid-cols-[1.75em_minmax(0,1fr)] gap-x-[1em] px-3 ${wrong ? "bg-danger/[0.1] text-[#ededeb]" : "text-[#a4a4a2]"}`}
+            >
+              <span className="text-right text-[#858585]">{at}</span>
+              <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {line}
+              </span>
+              {wrong && (
+                <span className="col-start-2 whitespace-pre-wrap font-ui font-medium text-danger">
+                  {code.mark}
+                </span>
+              )}
+            </code>
+          );
+        })}
+      </pre>
+    </figure>
+  );
+}
+
 function Head({ children, note }: { children: ReactNode; note?: ReactNode }) {
   return (
     <h4 className="mb-1 flex items-center justify-between gap-3 font-ui font-medium text-[#ededeb]">
@@ -109,17 +142,17 @@ const title =
 const actions =
   "sticky bottom-0 z-10 -mx-4 mt-6 border-t border-line bg-card px-4 py-[0.6875rem] lg:-mx-7 lg:px-7";
 
-function BeforeAndNow({ finding: f }: { finding: Finding }) {
+function BeforeAndNow({ shot: s }: { shot: NonNullable<Finding["shot"]> }) {
   return (
     <div className="mt-6 grid gap-x-3 gap-y-5 sm:grid-cols-2">
       {[
-        { name: "Before", blocks: f.shot.blocks },
-        { name: "After", blocks: f.shot.fixed, good: true },
+        { name: "Before", blocks: s.blocks },
+        { name: "After", blocks: s.fixed, good: true },
       ].map(({ name, ...shot }) => (
         <section key={name} className="flex flex-col">
           <Head>{name}</Head>
           <div className="mt-1 grow">
-            <Shot address={f.shot.address} phone={f.shot.phone} {...shot} />
+            <Shot address={s.address} phone={s.phone} {...shot} />
           </div>
         </section>
       ))}
@@ -206,20 +239,15 @@ export function FindingPane({
         </p>
       )}
 
-      {f.closed ? (
-        <BeforeAndNow finding={f} />
-      ) : (
+      {f.code && (
         <section className="mt-6">
-          <Head>Screenshot</Head>
+          <Head>Code</Head>
           <div className="mt-1">
-            <Shot
-              address={f.shot.address}
-              phone={f.shot.phone}
-              blocks={f.shot.blocks}
-            />
+            <Excerpt code={f.code} />
           </div>
         </section>
       )}
+      {f.shot && <BeforeAndNow shot={f.shot} />}
 
       <section className="mt-7">
         <Head>Evidence</Head>
@@ -259,7 +287,7 @@ export function FindingPane({
   );
 }
 
-/** A draft fix, as its pull request shows it: the cause, before and after, every changed line, what was checked. */
+/** A draft fix, as its pull request shows it: the cause, what was checked, every changed line. */
 export function FixPane({
   finding: f,
   app,
@@ -288,8 +316,6 @@ export function FixPane({
       <p className="mt-3 max-w-[44rem] leading-[1.5] text-[#b4b4b2]">
         {f.fix.cause}
       </p>
-
-      <BeforeAndNow finding={f} />
 
       <section className="mt-7">
         <Head>Checked before you see it</Head>

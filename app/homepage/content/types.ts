@@ -15,7 +15,7 @@ export type Heading = {
 export type SectionId =
   | "product"
   | "how-it-works"
-  | "replay"
+  | "walkthrough"
   | "features"
   | "pricing";
 
@@ -31,8 +31,8 @@ export type Severity = "Critical" | "High" | "Medium" | "Low";
 /** Where the pull request of a draft fix stands. */
 export type FixState = "draft" | "revising" | "ready" | "merged" | "closed";
 
-/** What Lux records while it tests. Every kind can end up as a finding. */
-export type EventKind = "click" | "request" | "measure";
+/** What Lux records while it works. Every kind can end up as a finding. */
+export type EventKind = "read" | "test" | "click" | "request" | "measure";
 
 export type LogRow = {
   time: string;
@@ -75,7 +75,16 @@ export type Finding = {
   checked?: boolean;
   /** Why it is closed. */
   closed?: string;
-  shot: {
+  /** The lines the bug is in. `marked` is the line number that is wrong, and `mark` says why. */
+  code?: {
+    path: string;
+    from: number;
+    lines: string[];
+    marked: number;
+    mark: string;
+  };
+  /** For a bug that was found on a page of a pull request's preview. */
+  shot?: {
     address: string;
     phone?: boolean;
     blocks: ShotBlock[];
@@ -140,7 +149,8 @@ export type Agent = {
   id: string;
   name: string;
   project: string;
-  address: string;
+  repo: string;
+  branch: string;
   task: string;
   schedule?: string;
 };
@@ -158,47 +168,8 @@ export type FeatureCell = {
       lead: string;
       rows: { name: string; value: string; bad?: boolean }[];
     }
-  | { kind: "covered"; message: string; button: string }
   | { kind: "list"; items: { icon: IconName; text: string }[] }
 );
 
-export type ReplayStep = {
-  /** Seconds from the start. */
-  at: number;
-  kind: EventKind;
-  /** What changes on the screen, if anything. */
-  does?:
-    | "apply"
-    | "pay"
-    | "approve"
-    | "return"
-    | "result"
-    | "again"
-    | "expiry"
-    | "send"
-    | "measure"
-    | "leave";
-  text: string;
-  /** What the same step says with the fix. */
-  fixed?: string;
-  /** What kind of event it is then, when that differs. */
-  fixedKind?: EventKind;
-  /** The step that shows the finding. */
-  fails?: boolean;
-};
-
-export type ReplayRun = {
-  id: string;
-  /** The finding it shows. */
-  finding: string;
-  /** Its name in the list of three. */
-  tab: string;
-  title: string;
-  device: "Laptop" | "Phone";
-  steps: ReplayStep[];
-  end: string;
-  fixed: string;
-};
-
-/** An app Lux tests. */
+/** A repository Lux investigates. */
 export type Project = { name: string; repo: string };

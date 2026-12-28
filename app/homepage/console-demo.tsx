@@ -90,14 +90,16 @@ const isWide = () => window.matchMedia("(min-width: 1024px)").matches;
 function dateOf(run: Run, now: number) {
   const date = new Date(now);
   const n = parseInt(run.when) || 0;
-  if (run.when.endsWith("d")) date.setDate(date.getDate() - n);
-  else if (!run.at)
-    date.setMinutes(date.getMinutes() - n * (run.when.endsWith("h") ? 60 : 1));
+  const days = run.when.endsWith("d") ? n : 0;
+  // days are counted back from the last time the clock started a run
+  if (run.kind !== "scheduled") date.setDate(date.getDate() - days);
   if (run.at) {
     const [h, m] = run.at.split(":").map(Number);
     date.setHours(h!, m);
     if (date.getTime() > now) date.setDate(date.getDate() - 1);
-  }
+  } else if (!days)
+    date.setMinutes(date.getMinutes() - n * (run.when.endsWith("h") ? 60 : 1));
+  if (run.kind === "scheduled") date.setDate(date.getDate() - days);
   return date;
 }
 function dayOf(date: Date, now: number) {
@@ -303,8 +305,8 @@ export function ConsoleDemo() {
   }, [started]);
 
   const runs = RUNS.filter((r) => !r.starts || started !== "no").map((r) =>
-    // the nightly run is always at the same hour, so how long ago it was depends on the time now
-    r.kind === "scheduled"
+    // the last nightly run is always at the same hour, so how long ago it was depends on the time now
+    r.kind === "scheduled" && r.when.endsWith("h")
       ? {
           ...r,
           when: `${Math.max(1, Math.round((now - dateOf(r, now).getTime()) / 36e5))}h`,
@@ -671,8 +673,8 @@ export function ConsoleDemo() {
     <div className="px-4 py-5 leading-[1.5]">
       <p className="font-medium text-[#ededeb]">No runs yet</p>
       <p className="text-[#9a9a98]">
-        The first one starts with the next pull request in{" "}
-        {projects.find((p) => p.name === name)?.repo}.
+        Run an agent on {projects.find((p) => p.name === name)?.repo}, or give
+        one a schedule.
       </p>
     </div>
   );
