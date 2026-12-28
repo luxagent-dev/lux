@@ -5,10 +5,13 @@ import {
   projectSchema,
   UserError,
 } from "./domain.ts";
-import { githubIssueRepository } from "./github-issue-draft.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { newestCommit } from "./github-source.ts";
-import { projectRepository, repositoryAt } from "./repository-address.ts";
+import {
+  opensRepository,
+  projectRepository,
+  repositoryAt,
+} from "./repository-address.ts";
 import { INVESTIGATION_TASK } from "./test-defaults.ts";
 import { quickstartInput } from "./quickstart-inputs.ts";
 
@@ -39,7 +42,7 @@ export function referenceUrls(prompt: string) {
 async function linkedBranch(link = "") {
   const repository = repositoryAt(link);
   const path =
-    /^https:\/\/[^/]+\/+[^/]+\/[^/]+\/tree\/([^?#]+?)\/?(?:[?#].*)?$/.exec(
+    /^https?:\/\/[^/]+\/+[^/]+\/[^/]+\/tree\/([^?#]+?)\/?(?:[?#].*)?$/.exec(
       link,
     );
   const branch = branchName.safeParse(path?.[1]);
@@ -51,7 +54,8 @@ async function linkedBranch(link = "") {
       // Without an answer the plan could name the wrong code.
       throw new UserError(
         "GitHub did not answer, so Lux can't tell which branch this link opens. Try again.",
-        503,
+        // The API hides the text of an error with status 500 or higher.
+        409,
       );
     },
   );
@@ -78,10 +82,7 @@ export function quickstartDraft(input: unknown, branch?: string) {
   const bare = new URL(lead).href === new URL(project.origin).href;
   const repository = projectRepository(project);
   // Any other page of a repository stays in the task: it says what to look at.
-  const covered =
-    bare ||
-    !!branch ||
-    (!!repository && githubIssueRepository(lead) === repository);
+  const covered = bare || !!branch || opensRepository(lead);
   const task =
     covered && prompt.startsWith(lead)
       ? prompt.slice(lead.length).trim()

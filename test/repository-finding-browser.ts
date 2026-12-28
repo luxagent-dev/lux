@@ -275,11 +275,13 @@ async function seed(user: string, workspace?: string) {
 }
 
 // GitHub, with one branch. No request leaves this computer for it.
+let down = false;
 const transport = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
   if (new URL(request.url).hostname !== "github.com")
     return transport(input, init);
+  if (down) return new Response("", { status: 503 });
   const line = `${COMMIT} refs/heads/next\n`;
   return new Response(
     `${(line.length + 4).toString(16).padStart(4, "0")}${line}0000`,
@@ -405,6 +407,10 @@ try {
       await page
         .getByLabel("What should Lux test?")
         .fill(`${REPOSITORY}/tree/next Check how tax is rounded.`);
+      down = true;
+      await page.getByRole("button", { name: "Prepare test" }).click();
+      await page.getByText("GitHub did not answer").waitFor();
+      down = false;
       await page.getByRole("button", { name: "Prepare test" }).click();
       const plan = page.getByRole("dialog", { name: "Review test plan" });
       await plan.getByText("northwind/invoices", { exact: true }).waitFor();

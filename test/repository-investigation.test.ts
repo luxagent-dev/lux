@@ -201,6 +201,8 @@ test("a repository address is a project of its own", () => {
     "https://github.com/acme/shop.git",
     "https://github.com/acme/shop/",
     "https://github.com/acme/shop/tree/main/src?tab=readme#start",
+    "http://github.com/acme/shop",
+    "https://www.github.com/acme/shop",
   ]) {
     const project = projectSchema.parse({ origin: address });
     assert.equal(project.origin, "https://github.com/acme/shop");
@@ -310,6 +312,23 @@ test("a repository address is a project of its own", () => {
     () => parseAdvancedCommand("launch https://github.com/acme/shop/tree/next"),
     /own address/,
   );
+  for (const address of [
+    "http://github.com/acme/shop",
+    "https://www.github.com/acme/shop/",
+    "http://www.github.com/acme/shop.git",
+  ]) {
+    const { body } = parseAdvancedCommand(`launch ${address}`)!;
+    assert.deepEqual((body as { project: unknown }).project, {
+      origin: "https://github.com/acme/shop",
+    });
+    assert.equal(createInput(`${address} | Code | Look`).origin, chat.origin);
+    const { agent } = quickstartDraft({ prompt: `${address} Look.` });
+    assert.equal(agent.task, "Look.");
+    assert.throws(
+      () => parseAdvancedCommand(`launch ${address}/tree/next`),
+      /own address/,
+    );
+  }
   assert.equal(targetName("https://github.com/acme/shop"), "acme/shop");
   assert.equal(targetName("https://shop.example:8443"), "shop.example:8443");
   assert.throws(
@@ -337,6 +356,10 @@ test("a link into a repository keeps what it points at", async () => {
     assert.deepEqual(
       await plan(`${at}/tree/next?tab=readme-ov-file#tax Look.`),
       ["next", "Look."],
+    );
+    assert.deepEqual(
+      await plan("http://www.github.com/acme/shop/tree/next Go."),
+      ["next", "Go."],
     );
     for (const branch of ["next", "release/2.x"])
       assert.deepEqual(await plan(`${at}/tree/${branch} Look here.`), [

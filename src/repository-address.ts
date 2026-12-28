@@ -9,7 +9,9 @@ export const repositoryUrl = (repository: string) =>
 /** The repository a web address belongs to, also for a page inside it. */
 export function repositoryAt(address: string) {
   const [owner, name] =
-    /^https:\/\/github\.com\/+([^?#]+)/i.exec(address)?.[1]!.split("/") ?? [];
+    /^https?:\/\/(?:www\.)?github\.com\/+([^?#]+)/i
+      .exec(address)?.[1]!
+      .split("/") ?? [];
   return owner && name
     ? githubIssueRepository(repositoryUrl(`${owner}/${name}`))
     : undefined;
@@ -23,6 +25,12 @@ export function projectRepository(project: { origin: string }) {
     : undefined;
 }
 
+/** Whether an address opens the repository itself and not a page inside it. */
+export const opensRepository = (address: string) =>
+  /^\/+[^/]+\/[^/]+\/?$/.test(new URL(address).pathname) &&
+  !/[?#]/.test(address) &&
+  !!repositoryAt(address);
+
 /** A repository's owner and name, or an app's host. */
 export const targetName = (origin: string) =>
   projectRepository({ origin }) ?? new URL(origin).host;
@@ -35,7 +43,7 @@ export const wholeRepositoryMessage =
 export function commandTarget(url: URL) {
   const repository = repositoryAt(url.href);
   if (!repository) return { origin: url.origin, name: url.hostname };
-  return githubIssueRepository(url.href)
+  return opensRepository(url.href)
     ? {
         origin: repositoryUrl(repository),
         name: repository,
