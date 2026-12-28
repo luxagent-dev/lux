@@ -171,9 +171,9 @@ export async function verifyNamedKeys({
     .getByLabel("Billing account", { exact: true })
     .selectOption("acme");
   await audit("create-agent");
-  const setup = page.waitForResponse(
+  const saved = page.waitForResponse(
     (response) =>
-      response.url() === origin + "/api/setup" &&
+      response.url() === origin + "/api/agents" &&
       response.request().method() === "POST",
   );
   await page.locator("#save-editor").click();
@@ -187,7 +187,7 @@ export async function verifyNamedKeys({
   await page
     .getByRole("heading", { name: "Connections", exact: true })
     .waitFor({ state: "hidden" });
-  const { agent: created } = await (await setup).json();
+  const created = await (await saved).json();
   const { slug } = (
     await pool.query("SELECT lux_workspace_slug($1) AS slug", [owner])
   ).rows[0];
