@@ -1091,7 +1091,6 @@ export class GoogleAgentsAPI extends AgentsAPI {
       await stopManagedBrowser(r.browser.name);
       await this.resources?.closed(r.browser.name);
     }
-    await this.cleanupAttempt();
     r.phase = "closed";
     await this.journal.save(r);
   }

@@ -48,6 +48,7 @@
   --space-14: 56px;
   --space-16: 64px;
   --radius-xs: 2px;
+  --radius-severity-cell: 1px;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 8px;
@@ -167,6 +168,7 @@
   --console-mark-ink: light-dark(#ffffff, #0a0a0a);
   --console-danger: light-dark(#c42a34, #f0565f);
   --console-success: light-dark(#1f7a45, #4cb862);
+  --console-workflow-active: light-dark(#946000, #edc26b);
   --console-focus: light-dark(#1d76ab, #5fb4e3);
   --console-shadow: 0 12px 32px light-dark(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.45));
   /* Service marks use each company's published colors. */

@@ -15,6 +15,7 @@ import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
+import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
 
 const f = await enterpriseFixture("connect-repository");
 const github = publicGithub({
@@ -205,7 +206,7 @@ try {
         .waitFor();
       assert.equal(await typed.inputValue(), "github.com/northwind/secret");
 
-      // One form: branch, what to look for, limits and time.
+      // One form: branch, limits and time. Lux decides what to look for.
       await form.getByRole("button", { name: "northwind/invoices" }).click();
       const branch = form.getByLabel("Branch");
       await branch.waitFor();
@@ -215,9 +216,7 @@ try {
         "release/2.x",
       ]);
       await branch.selectOption("release/2.x");
-      await form
-        .getByLabel("What to look for (optional)")
-        .fill("Check how tax is rounded.");
+      assert.equal(await form.locator("textarea").count(), 0);
       await form.getByLabel("Cost limit (USD)").fill("1.50");
       await form.getByLabel("Time limit (minutes)").fill("45");
       assert.equal(await sideways(page), 0);
@@ -247,7 +246,9 @@ try {
         "https://github.com/northwind/invoices",
       );
       assert.equal(saved.agent.branch, "release/2.x");
-      assert.equal(saved.agent.task, "Check how tax is rounded.");
+      // Nobody was asked for a task or a name.
+      assert.equal(saved.agent.task, INVESTIGATION_TASK);
+      assert.equal(saved.agent.name, "northwind/invoices (release/2.x)");
       assert.equal(saved.agent.maxCostCents, 150);
       assert.equal(saved.agent.maxMinutes, 45);
       assert.equal(saved.agent.cronExpression, "30 7 * * *");
@@ -255,10 +256,7 @@ try {
       await page.getByRole("button", { name: /^Running app/ }).waitFor();
       // The page says each thing once.
       const details = page.locator(".agent-detail-view");
-      assert.equal(
-        await details.locator(".agent-target").innerText(),
-        "northwind/invoices",
-      );
+      assert.equal(await details.locator(".agent-target").count(), 0);
       assert.equal(await details.locator(".agent-assignment").count(), 0);
       if (width === 390) {
         // Edit and Run now are a pair of the same size.
@@ -296,14 +294,44 @@ try {
       const second = await (await again).json();
       assert.equal(second.project.id, saved.project.id);
       assert.equal(second.agent.branch, "next");
+      assert.equal(second.agent.name, "northwind/invoices (next)");
       assert.equal(second.agent.cronExpression, undefined);
       await form.waitFor({ state: "detached" });
 
+      // Settings ask for no task either. One that came from the API is shown.
+      const editor = page.locator("#editor");
+      for (const task of [undefined, "Look at the invoices."]) {
+        if (task)
+          assert.equal(
+            (
+              await f.call(
+                user,
+                `/agents/${saved.agent.id}`,
+                "PATCH",
+                { task },
+                workspace || undefined,
+              )
+            ).status,
+            200,
+          );
+        await page.reload();
+        await page.evaluate((hash) => {
+          location.hash = hash;
+        }, `#agent/${saved.agent.id}`);
+        await page.getByRole("button", { name: "Edit agent settings" }).click();
+        await editor.getByLabel("Branch").waitFor();
+        assert.equal(await editor.locator("#f-task").count(), task ? 1 : 0);
+        // A long project name must not push its box out of the window.
+        const project = (await editor
+          .getByRole("combobox", { name: "Project" })
+          .boundingBox())!;
+        assert(project.x + project.width <= width);
+        if (!task) await shot("settings");
+        await page.keyboard.press("Escape");
+        await editor.waitFor({ state: "detached" });
+      }
+
       // A running app is a setting of the repository.
-      await page.reload();
-      await page.evaluate((hash) => {
-        location.hash = hash;
-      }, `#agent/${saved.agent.id}`);
       await page.getByRole("button", { name: /^Running app/ }).click();
       const running = page.getByRole("dialog", { name: "Running app" });
       await running.getByLabel("App address").fill("staging.example.com");
@@ -332,6 +360,7 @@ try {
       const live = await (await tested).json();
       assert.equal(live.project.origin, "https://staging.example.com");
       assert.equal(live.project.sourceRepository, "northwind/invoices");
+      assert.equal(live.agent.name, "northwind/invoices (staging.example.com)");
       await form.waitFor({ state: "detached" });
 
       await page.reload();

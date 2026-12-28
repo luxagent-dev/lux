@@ -1153,7 +1153,7 @@ export function FindingInbox({
   return (
     <section
       ref={inbox}
-      className="finding-inbox"
+      className="finding-inbox finding-queue"
       aria-label="Findings"
       data-inbox-ready={queue ? true : undefined}
     >

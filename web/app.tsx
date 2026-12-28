@@ -190,6 +190,7 @@ import {
   projectRepository,
   runningApps,
   targetName,
+  writtenTask,
 } from "../src/repository-address.ts";
 import type { Confirmation } from "./dialogs.tsx";
 import type { EditorState } from "./editor.tsx";
@@ -260,7 +261,7 @@ import {
   findingListHref,
 } from "./finding-view-memory.ts";
 import { FindingCrumbs } from "./finding-crumbs.tsx";
-import { findingAge } from "./finding-list.tsx";
+import { findingAge, findingState } from "./finding-list.tsx";
 import { pageKey } from "./page-keys.ts";
 import { lastSearchHref } from "./last-search.ts";
 import type { LinearActions } from "./linear.tsx";
@@ -4666,10 +4667,11 @@ function AgentView({
       <div className="agent-detail-top">
         <div>
           {/* The name above can already be the repository or the task. */}
-          {target && target !== agent.name ? (
+          {target && !agent.name.startsWith(target) ? (
             <p className="agent-target">{target}</p>
           ) : null}
-          {agent.task.trim() !== agent.name ? (
+          {agent.task.trim() !== agent.name &&
+          writtenTask(agent.task, project) ? (
             <p className="agent-assignment">{agent.task}</p>
           ) : null}
           <div className="agent-run-limits">
@@ -5924,6 +5926,7 @@ function FindingView({
   const current = workflow.find(
     (item) => item.key === (finding.queueState || "triage"),
   );
+  const displayedState = findingState(finding, workflow);
   const focusActions = () =>
     requestAnimationFrame(() => actionsTrigger.current?.focus());
   // A settled check can be followed by another fix attempt.
@@ -5994,8 +5997,8 @@ function FindingView({
               <>
                 <SeverityMark level={finding.severity} />
                 <span className="finding-status">
-                  <FindingStateMark state={current} workflow={workflow} />
-                  {current?.name || finding.queueState || "Triage"}
+                  <FindingStateMark state={displayedState} />
+                  {displayedState?.name || finding.queueState || "Triage"}
                 </span>
                 <FindingCheck finding={finding} />
                 <FindingResolutionBadge finding={finding} />
@@ -6290,7 +6293,7 @@ function FindingView({
               <ArcSelect
                 aria-label="State"
                 className="finding-state-select"
-                icon={<FindingStateMark state={current} workflow={workflow} />}
+                icon={<FindingStateMark state={current} />}
                 value={finding.queueState || "triage"}
                 items={Object.fromEntries(
                   workflow.map((item) => [item.key, item.name]),
@@ -7513,8 +7516,12 @@ function RunDetails({ detail }: { detail: Detail }) {
             ["Started", date(run.createdAt)],
           ]}
         />
-        <h3>Task</h3>
-        <p>{run.snapshot.agent.task}</p>
+        {writtenTask(run.snapshot.agent.task, run.snapshot.project) ? (
+          <>
+            <h3>Task</h3>
+            <p>{run.snapshot.agent.task}</p>
+          </>
+        ) : null}
         {run.snapshot.project.notes ? (
           <>
             <h3>Expected behavior</h3>
@@ -8212,10 +8219,7 @@ function FindingReport({
     <article className="finding-report" data-finding-id={finding.id}>
       <header className="finding-report-heading">
         <p className="finding-report-meta">
-          <span className="finding-severity" data-severity={finding.severity}>
-            {finding.severity.charAt(0).toUpperCase() +
-              finding.severity.slice(1)}
-          </span>
+          <SeverityMark level={finding.severity} />
           <FindingCheck finding={finding} />
         </p>
         <h3>
@@ -8266,7 +8270,7 @@ function FindingSummaryCard({
           <Link href={findingHref(finding.id)}>{finding.title}</Link>
         </h3>
         <span className="finding-summary-badges">
-          <StatusBadge value={finding.severity} />
+          <SeverityMark level={finding.severity} />
           <FindingCheck finding={finding} />
         </span>
       </div>
