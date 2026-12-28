@@ -18,7 +18,7 @@ import {
   targetName,
 } from "../src/repository-address.ts";
 import {
-  COST_LIMIT_FIELD,
+  COST_LIMIT_SHORT_FIELD,
   COST_LIMIT_NOTICE,
   TIME_LIMIT_FIELD,
 } from "../src/run-cost-copy.ts";
@@ -141,9 +141,7 @@ export function InvestigationDialog({
     event.preventDefault();
     if (!chosen || saving) return;
     if (!costPattern.test(cost.trim()) || Number(cost) <= 0)
-      return setError(
-        "Enter a projected cost limit above $0 with at most two decimals.",
-      );
+      return setError("Enter a cost limit above $0 with at most two decimals.");
     setSaving(true);
     setError("");
     // GitHub ignores capitals, so a known repository keeps its saved name.
@@ -344,7 +342,7 @@ export function InvestigationDialog({
             <div className="field-row align-start">
               <Input
                 id="investigation-cost"
-                label={COST_LIMIT_FIELD}
+                label={COST_LIMIT_SHORT_FIELD}
                 type="number"
                 min={0.01}
                 max={1000}

@@ -4650,6 +4650,7 @@ function AgentView({
     Boolean(startProgress) || runs.some((run) => !terminalRun(run.state));
   const project = state.projects.find((item) => item.id === agent.projectId);
   const repository = project && projectRepository(project);
+  const target = repository ?? project?.origin;
   const remove = async () => {
     if (
       !(await confirmChoice(
@@ -4669,12 +4670,15 @@ function AgentView({
     <div className="agent-detail-view">
       <div className="agent-detail-top">
         <div>
-          {project ? <p className="agent-target">{project.origin}</p> : null}
-          <p className="agent-assignment">{agent.task}</p>
+          {/* The name above can already be the repository or the task. */}
+          {target && target !== agent.name ? (
+            <p className="agent-target">{target}</p>
+          ) : null}
+          {agent.task.trim() !== agent.name ? (
+            <p className="agent-assignment">{agent.task}</p>
+          ) : null}
           <div className="agent-run-limits">
-            <span>
-              ${(agent.maxCostCents / 100).toFixed(2)} projected cost limit
-            </span>
+            <span>${(agent.maxCostCents / 100).toFixed(2)} cost limit</span>
             <span>{scheduleSummary(agent)}</span>
           </div>
         </div>
