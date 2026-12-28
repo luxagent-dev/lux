@@ -25,6 +25,10 @@ export const openedFindingQueue = () =>
     ? queues.get(routeKey())
     : undefined;
 
+// A list fragment adds words to the resolved path, never a new route.
+export const hasPageHash = () =>
+  !!location.hash && !location.hash.startsWith("#?search=");
+
 function routeKey(path: string = location.pathname + location.search) {
   if (!path.includes("?")) return path;
   const url = new URL(path, location.origin);
@@ -39,7 +43,8 @@ export function installPage(page: OpenPage & { requested: string }) {
     routes.set(routeKey(page.path), page.address);
     if (page.address.startsWith("#finding/"))
       queues.set(routeKey(page.path), page.queue ?? page.owner);
-    if (!location.hash && here !== page.path) replaceAddress(page.path);
+    if (!hasPageHash() && here !== page.path)
+      replaceAddress(page.path + location.hash);
   }
   return clearPagePaths;
 }
@@ -49,7 +54,27 @@ export function clearPagePaths() {
   queues.clear();
 }
 export function dashboardAddress() {
-  const address = location.hash || routes.get(routeKey()) || "";
+  const address = hasPageHash() ? location.hash : routes.get(routeKey()) || "";
+  if (
+    !hasPageHash() &&
+    (address === "#findings" || address.startsWith("#findings?"))
+  ) {
+    const words = new URLSearchParams(location.hash.slice(1)).get("search");
+    const query = new URLSearchParams(address.split("?")[1]);
+    if (query.get("search") !== words) {
+      if (words) {
+        if (!query.size) {
+          query.set("snooze", "active");
+          query.set("feedStatus", "needs_review");
+        }
+        query.set("search", words);
+      } else {
+        query.delete("search");
+        if (!query.size) query.set("snooze", "all");
+      }
+      return query.size ? "#findings?" + query : "#findings";
+    }
+  }
   return address.replace(/^#feed(?=\?|$)/, "#findings");
 }
 export const dashboardHash = () =>
@@ -62,7 +87,7 @@ export function showPath(path: string, address: string, queue?: string) {
   if (mode === "light" || mode === "dark") {
     const target = new URL(path, location.origin);
     target.searchParams.set("mode", mode);
-    path = target.pathname + target.search;
+    path = target.pathname + target.search + target.hash;
   }
   routes.set(routeKey(path), address);
   if (queue) queues.set(routeKey(path), queue);
