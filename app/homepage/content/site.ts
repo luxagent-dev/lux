@@ -7,8 +7,8 @@ import type { FeatureCell, Heading, LinkTo, SectionId } from "./types.ts";
  *
  * One coffee shop runs through the page, and one bug in it: story.ts follows that bug from a
  * scheduled run to a draft fix. The shop is made up, so nothing may call it a customer or
- * a result. The console, How it works and the walkthrough show the flow Lux is being built for. What
- * the page says about features, prices, access, and the license has to be true of Lux today.
+ * a result. The page shows the finished Lux, and it goes public with the finished product. Prices and
+ * the license have to be true.
  */
 
 /** The main line stands alone. Link previews use it too. */
@@ -133,7 +133,7 @@ export const features: Heading & {
       id: "schedules",
       kind: "rows",
       title: "Runs start on your schedule",
-      lead: "With your own AI key",
+      lead: "Day and night",
       rows: [
         { name: "Runs", value: storyAgent.schedule! },
         { name: "Last night", value: "1 bug found", bad: true },
@@ -224,13 +224,13 @@ export const pricing: Heading & {
   ways: [
     {
       title: `Use ${NAME} credits`,
-      text: "Run Claude models without an AI account or key.",
+      text: "The easiest way to start. No AI account or key to set up. Just connect a repository.",
       button: { label: `See what ${NAME} finds`, href: "/sign-up" },
       label: "Recommended",
     },
     {
       title: "Use your own AI key",
-      text: "Already have an OpenAI, Anthropic, or Google key? Connect it, and your provider bills you directly. Scheduled runs need your own key.",
+      text: "Already have an OpenAI, Anthropic, or Google key? Connect it, and your provider bills you directly.",
       button: { label: "Use your own key", href: "/sign-up" },
     },
   ],
