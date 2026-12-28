@@ -5892,7 +5892,7 @@ function FindingView({
               <>
                 <SeverityMark level={finding.severity} />
                 <span className="finding-status">
-                  <FindingStateMark state={current} workflow={workflow} />
+                  <FindingStateMark state={current} />
                   {current?.name || finding.queueState || "Triage"}
                 </span>
                 <FindingCheck finding={finding} />
@@ -6184,7 +6184,7 @@ function FindingView({
               <ArcSelect
                 aria-label="State"
                 className="finding-state-select"
-                icon={<FindingStateMark state={current} workflow={workflow} />}
+                icon={<FindingStateMark state={current} />}
                 value={finding.queueState || "triage"}
                 items={Object.fromEntries(
                   workflow.map((item) => [item.key, item.name]),

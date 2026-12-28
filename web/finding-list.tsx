@@ -1,12 +1,7 @@
 import type { MouseEvent, ReactNode } from "react";
 import { Button } from "./arc/button.tsx";
 import { Menu } from "./arc/menu.tsx";
-import {
-  CHECKING_FIX,
-  FindingStateMark,
-  InboxFindingStateMark,
-  inboxStateTone,
-} from "./finding-state-mark.tsx";
+import { CHECKING_FIX, FindingStateMark } from "./finding-state-mark.tsx";
 import { CheckIcon, EditIcon, MoreIcon, UserPlusIcon } from "./icons.tsx";
 import { ControlTooltip } from "./ui.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
@@ -58,7 +53,6 @@ export function FindingList({
   selected,
   open,
   unreadMarks = true,
-  inboxPresentation = false,
   match,
   selection,
   actions,
@@ -73,8 +67,6 @@ export function FindingList({
   open?: string;
   /** Off for people whose role cannot save what they have read. */
   unreadMarks?: boolean;
-  /** The approved inbox list presentation does not affect Search. */
-  inboxPresentation?: boolean;
   /** Search highlights the visible text and quotes matches elsewhere. */
   match?: {
     mark: (text: string) => ReactNode;
@@ -97,11 +89,7 @@ export function FindingList({
   };
 }) {
   return (
-    <ul
-      className="finding-list"
-      data-inbox-presentation={inboxPresentation || undefined}
-      data-selecting={!!selection || undefined}
-    >
+    <ul className="finding-list" data-selecting={!!selection || undefined}>
       {items.map((item) => {
         const state = findingState(item, workflow);
         const area = isFindingSnoozed(item)
@@ -166,34 +154,28 @@ export function FindingList({
               </a>
             </span>
             <span className="finding-list-state">
-              {selection?.(item) ??
-                (inboxPresentation ? (
-                  <ControlTooltip label={state?.name ?? "Unknown state"} portal>
+              {selection?.(item) ?? (
+                <ControlTooltip label={state?.name ?? "Unknown state"} portal>
+                  <span
+                    className="finding-workflow-label"
+                    role="img"
+                    aria-label={state?.name ?? "Unknown state"}
+                    tabIndex={0}
+                    data-finding-status
+                  >
+                    <FindingStateMark state={state} />
                     <span
-                      className="finding-workflow-mark"
-                      role="img"
-                      aria-label={state?.name ?? "Unknown state"}
-                      tabIndex={0}
-                      data-finding-status
-                      data-tone={inboxStateTone(state)}
+                      className="finding-workflow-touch-label"
+                      aria-hidden="true"
                     >
-                      <InboxFindingStateMark state={state} />
-                      <span
-                        className="finding-workflow-touch-label"
-                        aria-hidden="true"
-                      >
-                        {state?.name ?? "Unknown state"}
-                      </span>
+                      {state?.name ?? "Unknown state"}
                     </span>
-                  </ControlTooltip>
-                ) : (
-                  <span role="img" aria-label={state?.name} title={state?.name}>
-                    <FindingStateMark state={state} workflow={workflow} />
                   </span>
-                ))}
+                </ControlTooltip>
+              )}
             </span>
             <span className="finding-list-facts">
-              <SeverityMark level={item.severity} grid={inboxPresentation} />
+              <SeverityMark level={item.severity} />
               <span className="finding-list-area" title={item.surface}>
                 {match ? match.mark(area) : area}
               </span>

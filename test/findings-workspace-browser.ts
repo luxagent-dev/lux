@@ -208,8 +208,7 @@ try {
     const { edge } = await checkRowEdges(page);
     // D3a: the inbox has its own presentation, without changing row navigation.
     const list = page.locator(".finding-inbox ul.finding-list");
-    assert.equal(await list.getAttribute("data-inbox-presentation"), "true");
-    const marks = list.locator(".finding-workflow-mark");
+    const marks = list.locator("[data-finding-status]");
     assert.equal(await marks.count(), 50);
     assert.equal(await list.locator(".severity-grid").count(), 50);
     const firstMark = marks.first();

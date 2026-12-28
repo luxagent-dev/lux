@@ -11273,29 +11273,6 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--console-fact);
   white-space: nowrap;
 }
-.severity-bars {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: calc(var(--em) * 0.125);
-}
-.severity-bars > span {
-  width: 0.1875em;
-  height: 0.3em;
-  border-radius: var(--radius-xs);
-  background: var(--console-bar-off);
-}
-.severity-bars > :nth-child(2) {
-  height: 0.47em;
-}
-.severity-bars > :nth-child(3) {
-  height: 0.64em;
-}
-.severity-bars > :nth-child(4) {
-  height: 0.81em;
-}
-.severity-bars > [data-on] {
-  background: currentColor;
-}
 .finding-state-mark {
   display: block;
   flex: none;
@@ -11795,12 +11772,17 @@ input[type="search"]::-webkit-search-cancel-button {
 .severity-grid > [data-on] {
   background: currentColor;
 }
-.finding-inbox .finding-list-state {
+.finding-list-row[data-finding-id] .finding-list-state {
   height: auto;
   min-height: var(--space-5);
   align-self: start;
 }
 .finding-workflow-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--console-nav);
+}
+.finding-workflow-label {
   display: inline-flex;
   min-width: var(--space-5);
   min-height: var(--space-5);
@@ -11835,7 +11817,7 @@ input[type="search"]::-webkit-search-cancel-button {
   border-radius: var(--radius-full);
   animation: check-spin 1s linear infinite;
 }
-.finding-workflow-mark:focus-visible {
+.finding-workflow-label:focus-visible {
   outline: 2px solid var(--console-focus);
   outline-offset: 1px;
   border-radius: var(--radius-xs);
@@ -11856,13 +11838,13 @@ input[type="search"]::-webkit-search-cancel-button {
   padding-inline-start: var(--space-6);
 }
 @media (hover: none) {
-  .finding-inbox .finding-list:not([data-selecting]) .finding-list-row {
+  .finding-list:not([data-selecting]) .finding-list-row[data-finding-id] {
     grid-template-columns: var(--space-2) minmax(0, 1fr) minmax(
         var(--space-8),
         calc(var(--space-16) + var(--space-8))
       );
   }
-  .finding-workflow-mark {
+  .finding-workflow-label {
     text-align: end;
   }
   .finding-workflow-touch-label {

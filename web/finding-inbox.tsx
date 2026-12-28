@@ -1439,7 +1439,6 @@ export function FindingInbox({
             onSelect={(item) => setCursor(item.id)}
             open={openId}
             unreadMarks={!readOnly}
-            inboxPresentation
             onOpen={(item, event) => {
               // Remembered before the page changes, for the way back.
               selectedRow.current = item.id;

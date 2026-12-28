@@ -19,28 +19,19 @@ export const CHECKING_FIX = {
   category: "open" as const,
 };
 
-/** A workflow state as one small mark. The later half of the open states
-    counts as work under way. */
-export function FindingStateMark({
-  state,
-  workflow,
-}: {
-  state?: WorkflowState;
-  workflow: FindingQueue["workflow"];
-}) {
-  if (state?.key === CHECKING_FIX.key) return <StateIcon state="checking" />;
-  if (state?.category === "done") return <StateIcon state="done" />;
-  if (state?.category === "canceled") return <StateIcon state="closed" />;
-  const open = workflow.filter((item) => item.category === "open");
-  const index = open.findIndex((item) => item.key === state?.key);
+export function FindingStateMark({ state }: { state?: WorkflowState }) {
   return (
-    <StateIcon state={index > (open.length - 1) / 2 ? "started" : "open"} />
+    <span
+      className="finding-workflow-mark"
+      data-tone={stateTone(state)}
+      aria-hidden="true"
+    >
+      <StateGlyph state={state} />
+    </span>
   );
 }
 
-/** Only the inbox uses semantic marks. Custom workflow categories retain their
-    meaning without assigning an icon from the spelling of an arbitrary name. */
-export function InboxFindingStateMark({ state }: { state?: WorkflowState }) {
+function StateGlyph({ state }: { state?: WorkflowState }) {
   if (state?.key === CHECKING_FIX.key)
     return <span className="finding-workflow-checking" aria-hidden="true" />;
   if (state?.category === "done") return <CheckIcon />;
@@ -55,7 +46,7 @@ export function InboxFindingStateMark({ state }: { state?: WorkflowState }) {
   return <StateIcon state="open" />;
 }
 
-export function inboxStateTone(state?: WorkflowState) {
+function stateTone(state?: WorkflowState) {
   if (
     state?.key === CHECKING_FIX.key ||
     (state?.key === "in_progress" && state.category === "open")

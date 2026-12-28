@@ -103,7 +103,6 @@ export function Palette({
               state={queue!.workflow.find(
                 (state) => state.key === (item.queueState || "triage"),
               )}
-              workflow={queue!.workflow}
             />
           ),
           open: () => {
