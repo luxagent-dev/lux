@@ -1,5 +1,9 @@
 import { githubIssueRepository } from "./github-issue-draft.ts";
-import { INVESTIGATION_TASK } from "./test-defaults.ts";
+import {
+  DEFAULT_AGENT_NAME,
+  DEFAULT_TEST,
+  INVESTIGATION_TASK,
+} from "./test-defaults.ts";
 
 // A project investigates either a running app or a GitHub repository. Its
 // origin says which: a repository's origin keeps the owner and name.
@@ -57,6 +61,54 @@ export function commandTarget(url: URL) {
       }
     : undefined;
 }
+
+/** The name, or the name with the next free number when it is taken. */
+export function freeName(name: string, taken: readonly string[]) {
+  const used = new Set(taken.map((value) => value.toLowerCase()));
+  for (let number = 1; ; number++) {
+    const next =
+      number === 1 ? name.slice(0, 200) : `${name.slice(0, 190)} ${number}`;
+    if (!used.has(next.toLowerCase())) return next;
+  }
+}
+
+const automaticName = (name: string, repository: string) =>
+  name === DEFAULT_AGENT_NAME ||
+  name.toLowerCase() === repository.toLowerCase();
+
+/** A repository's new agent needs no task and no name from a person. Lux decides
+ * where to look, and the name says which repository and branch it reads. */
+export function repositoryAgent<
+  T extends { name: string; task: string; branch?: string | null },
+>(
+  agent: T,
+  project: { id?: string; origin: string },
+  agents: readonly { name: string; projectId: string }[],
+): T {
+  const repository = projectRepository(project);
+  if (!repository) return agent;
+  return {
+    ...agent,
+    task: agent.task === DEFAULT_TEST.task ? INVESTIGATION_TASK : agent.task,
+    name: automaticName(agent.name, repository)
+      ? freeName(
+          agent.branch ? `${repository} (${agent.branch})` : repository,
+          agents
+            .filter((item) => item.projectId === project.id)
+            .map((item) => item.name),
+        )
+      : agent.name,
+  };
+}
+
+/** What a person asked an agent to do. A repository's agent often has no such
+ * task: then it holds one that Lux wrote, which is not worth showing. */
+export const writtenTask = (task: string, project?: { origin: string }) =>
+  project &&
+  projectRepository(project) &&
+  [INVESTIGATION_TASK, DEFAULT_TEST.task].includes(task.trim())
+    ? undefined
+    : task;
 
 /** GitHub ignores capitals in a repository's address, so one project covers them. */
 export function sameProjectOrigin(a: string, b: string) {

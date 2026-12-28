@@ -196,11 +196,11 @@ export function createAgentModal(options?: CreateAgentOptions) {
       discordField("url", "GitHub repository or app address", "", 500),
       discordField(
         "instructions",
-        "What to look for",
+        "What to test in an app",
         "",
         4000,
         false,
-        "Optional. Leave blank to look for any bug.",
+        "Optional. Leave blank for a repository. Lux decides what to look for.",
       ),
       select("model", "Model", models.choices, [models.selected]),
       select("key", "Billing key", keys, ["default"]),

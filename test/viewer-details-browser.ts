@@ -288,9 +288,7 @@ try {
       name: "Checkout",
       projectId: project.id,
     });
-    await check("findings", ".finding-inbox[data-inbox-ready]", [
-      "Run Checkout",
-    ]);
+    await check("findings", ".finding-inbox[data-inbox-ready]", ["Run now"]);
     const agentPath = "agent/" + agent.id;
     await check(agentPath, ".agent-detail-view", [
       "Edit agent settings",
