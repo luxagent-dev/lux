@@ -1274,7 +1274,7 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   await page.waitForURL((url) => url.hash === "#console");
   assert.equal(new URL(page.url()).pathname, "/home");
   await product
-    .getByText("Open the same link as someone else", { exact: true })
+    .getByText("Another card works after a decline", { exact: true })
     .waitFor();
   await context.close();
   checks.push(`${name}: someone who is signed in gets one Dashboard button`);
