@@ -82,7 +82,7 @@ Set `sourceRepository` on the project to its public GitHub repository, as `owner
 node scripts/lux.mjs api PATCH /projects/<project-id> '{"sourceRepository":"owner/repository"}'
 ```
 
-Lux reads the default branch and lists what could go wrong. It then tries each suspect in the running app, and reports the ones that fail there.
+Lux reads the default branch and lists what could go wrong. It then tries each suspect in the running app, and reports the ones that fail there. Only hosted runs read the code, not local workers or the `lux` command line tool.
 
 ### Restrict paths
 
