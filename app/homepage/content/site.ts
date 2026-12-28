@@ -65,8 +65,7 @@ export const dashboard: LinkTo = { label: "Dashboard", href: "/" };
 
 export const product: Heading = {
   label: "Product",
-  title: `${NAME} looks for bugs while nobody is pushing code`,
-  text: "Open a finding to see the code behind it, then review the draft fix.",
+  title: "See the bug, the cause, and the fix",
 };
 
 /** One bug from start to finish. `you` is the part that is left to the reader. */

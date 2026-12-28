@@ -11,7 +11,7 @@ export function Console() {
       label={product.label}
       className="isolate scroll-mt-10 overflow-x-clip border-t-0 pt-10 lg:scroll-mt-12 lg:pt-[4.5rem]"
     >
-      <SectionHeading heading={product} layout="split" id="content" />
+      <SectionHeading heading={product} layout="left" id="content" />
       <div className="lit">
         <ConsoleDemo />
       </div>
