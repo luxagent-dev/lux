@@ -15,6 +15,7 @@ const HOMEPAGE = /^app\/homepage\//;
 // Pictures made of code. Their colors belong to the drawing.
 const DRAWINGS = new Set([
   "app/homepage/code-background.tsx",
+  "app/homepage/code-gl.ts",
   "app/homepage/photo-scene.tsx",
   "app/homepage/marks.tsx",
 ]);
@@ -62,6 +63,7 @@ const APPROVED = {
     "#edc26b",
   ],
   size: [
+    "calc(62.6 * var(--u))",
     "2.625rem",
     "3.75rem",
     "2.375rem",

@@ -108,7 +108,6 @@
     "size 1.5rem": 3,
     "size 1.75rem": 1,
     "size calc(18 * var(--u))": 1,
-    "size calc(74.6 * var(--u))": 1,
     "size clamp(81.25%,40.625% + min(0.5556vw,0.78125svh),150%)": 1,
     "size max(0.6875rem,11px)": 1,
     "size max(0.875rem,13px)": 2,
@@ -335,7 +334,6 @@
     "size 0.8125rem": 1,
     "size 1.1875rem": 1,
     "size calc(18 * var(--u))": 1,
-    "size calc(74.6 * var(--u))": 1,
     "size clamp(81.25%,40.625% + min(0.5556vw,0.78125svh),150%)": 1,
     "size min(2.25rem,17.75cqi)": 1
   },

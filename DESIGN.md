@@ -54,13 +54,13 @@ File names below are in `app/homepage` unless they have a path.
 | Merged pull request                      | `#ab7df8` | `merged`  |
 | Needs a look, not broken                 | `#e08f35` | `warning` |
 
-**C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for one small highlight in a section, such as a label on one card. Neither may show a status, a severity, or a chart series.
+**C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for the hero, and for one small highlight in a section, such as a label on one card. In the hero, gold is code with a bug and blue is its fix. Neither may show a status, a severity, or a chart series.
 
 **C6.** Severity must stay gray: four bars and a word. Copy `SeverityMark` in `console-parts.tsx`.
 
 **C7.** Color must never be the only signal. Put a word, an icon, or a sign (+ or −) beside it.
 
-**C8.** You must not use gradients or colored glows as decoration. The only two lights are the gray one behind a section's main panel (`.lit` in `landing.css`) and `Glow` in `motion.tsx`, used in `how-it-works.tsx`.
+**C8.** You must not use gradients or colored glows as decoration. The only lights are the hero's (`code-background.tsx`), the gray one behind a section's main panel (`.lit` in `landing.css`), and `Glow` in `motion.tsx`, used in `how-it-works.tsx`.
 
 ## Type
 
@@ -76,22 +76,22 @@ Monospace is only for code and commands.
 
 **T2.** Text must use one of these sizes. "Then" marks a step up on a wider screen. A `rem` shrinks on small laptops, so anything under `0.9375rem` must have a floor, as in `text-[max(0.875rem,12px)]`.
 
-| Use                          | Size / line height                                  | Copy from                         |
-| ---------------------------- | --------------------------------------------------- | --------------------------------- |
-| Hero                         | 2.625, then 3.75rem / 1.02                          | `hero.tsx`                        |
-| Section heading              | 2.375, 3, then 3.5rem / 1.06                        | `SectionHeading` in `ui.tsx`      |
-| Large card heading           | 2, then 2.25 or 2.5rem / 1.1                        | `how-it-works.tsx`, `pricing.tsx` |
-| Small card heading           | 1.875rem / 1.12                                     | `bento.tsx`                       |
-| One big value                | 2.25, then 3rem / 1.1                               | `FindingPane`                     |
-| Text under a section heading | 1.125rem / 1.75rem, then 1.25rem / 1.875rem, medium | `SectionHeading`                  |
-| Text in a card, links        | 1.125rem / 1.75rem, medium                          | `how-it-works.tsx`                |
-| Rows on a page               | 1.0625rem / 1.5rem                                  | `Rows` in `bento.tsx`             |
-| Footer labels                | 1rem / 1.5rem, medium                               | `footer.tsx`                      |
-| Title of an open item        | 1.625rem / 2rem, weight 650                         | `title` in `console-finding.tsx`  |
-| Console and control text     | `max(0.9375rem,13px)` / 1.45                        | `console-demo.tsx`                |
-| Menus                        | `max(0.8125rem,13px)`                               | `console-menu.tsx`                |
-| Labels and times             | 0.875, 0.8125 or 0.75rem, each `max(…,12px)`        | `walkthrough-player.tsx`          |
-| Fields on a phone            | 16px, so iPhones don't zoom in                      | `console-details.tsx`             |
+| Use                          | Size / line height                                                                       | Copy from                         |
+| ---------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------- |
+| Hero                         | 2.25, then 3.75rem / 1.02. From 1024px, 62.6px in a 1440 x 900 window, and in proportion | `hero.tsx`, `landing.css`         |
+| Section heading              | 2.375, 3, then 3.5rem / 1.06                                                             | `SectionHeading` in `ui.tsx`      |
+| Large card heading           | 2, then 2.25 or 2.5rem / 1.1                                                             | `how-it-works.tsx`, `pricing.tsx` |
+| Small card heading           | 1.875rem / 1.12                                                                          | `bento.tsx`                       |
+| One big value                | 2.25, then 3rem / 1.1                                                                    | `FindingPane`                     |
+| Text under a section heading | 1.125rem / 1.75rem, then 1.25rem / 1.875rem, medium                                      | `SectionHeading`                  |
+| Text in a card, links        | 1.125rem / 1.75rem, medium                                                               | `how-it-works.tsx`                |
+| Rows on a page               | 1.0625rem / 1.5rem                                                                       | `Rows` in `bento.tsx`             |
+| Footer labels                | 1rem / 1.5rem, medium                                                                    | `footer.tsx`                      |
+| Title of an open item        | 1.625rem / 2rem, weight 650                                                              | `title` in `console-finding.tsx`  |
+| Console and control text     | `max(0.9375rem,13px)` / 1.45                                                             | `console-demo.tsx`                |
+| Menus                        | `max(0.8125rem,13px)`                                                                    | `console-menu.tsx`                |
+| Labels and times             | 0.875, 0.8125 or 0.75rem, each `max(…,12px)`                                             | `walkthrough-player.tsx`          |
+| Fields on a phone            | 16px, so iPhones don't zoom in                                                           | `console-details.tsx`             |
 
 **T3.** Weights must be 400, 500, or 650. Use 400 for the serif, 500 for titles and page text, and 650 for a conclusion or an open item's title.
 
@@ -167,25 +167,25 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 
 **P1.** Reuse these. You must not make a second version of one.
 
-| Need                   | Copy                                            | Notes                                                                 |
-| ---------------------- | ----------------------------------------------- | --------------------------------------------------------------------- |
-| Button on a page       | `PillButton` in `ui.tsx`                        | `3.75rem` high. Cream for the main action, dark for the other         |
-| Button in the console  | `Button` in `console-parts.tsx`                 | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream             |
-| Icon button            | `Filter` in `console-filter.tsx`                | Needs `aria-label` and `data-tip`                                     |
-| Text link on a page    | `TextLink` in `action-link.tsx`                 | Bright text and an arrow                                              |
-| Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                     |
-| Choose one of a few    | `Segmented` in `segmented.tsx`                  | The chosen one slides into place                                      |
-| Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                       |
-| List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard, the status ring is at the right end of the row (D3) |
-| Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                      |
-| Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                       |
-| Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px     |
-| Recording of a bug     | `BugRecording` in `results/bug-recording.tsx`   | The real app, never drawn or edited. The steps follow the video       |
-| Long list that opens   | `ReportList` in `results/report-list.tsx`       | Titles first. A row opens in place                                    |
-| Steps of a walkthrough | The step list in `walkthrough-player.tsx`       | The failing step is red                                               |
-| Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                        |
-| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Open is a ring, in progress a half ring, fixed a green check          |
-| Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                         |
+| Need                   | Copy                                            | Notes                                                                                  |
+| ---------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Button on a page       | `PillButton` in `ui.tsx`                        | `3.75rem` high. Cream for the main action, dark for the other, `outline` over the hero |
+| Button in the console  | `Button` in `console-parts.tsx`                 | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream                              |
+| Icon button            | `Filter` in `console-filter.tsx`                | Needs `aria-label` and `data-tip`                                                      |
+| Text link on a page    | `TextLink` in `action-link.tsx`                 | Bright text and an arrow                                                               |
+| Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                                      |
+| Choose one of a few    | `Segmented` in `segmented.tsx`                  | The chosen one slides into place                                                       |
+| Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                                        |
+| List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard, the status ring is at the right end of the row (D3)                  |
+| Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                                       |
+| Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                                        |
+| Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px                      |
+| Recording of a bug     | `BugRecording` in `results/bug-recording.tsx`   | The real app, never drawn or edited. The steps follow the video                        |
+| Long list that opens   | `ReportList` in `results/report-list.tsx`       | Titles first. A row opens in place                                                     |
+| Steps of a walkthrough | The step list in `walkthrough-player.tsx`       | The failing step is red                                                                |
+| Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                                         |
+| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Open is a ring, in progress a half ring, fixed a green check                           |
+| Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                                          |
 
 **P2.** A view must have at most one cream button.
 
