@@ -1,3 +1,4 @@
+import { modelInput } from "./model-input.ts";
 import { base64Bytes, LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import { normalizeTotpSecret } from "./totp.ts";
 import { bugAlertEvents } from "./bug-alerts.ts";
@@ -29,7 +30,6 @@ import { softwarePlanSchema } from "./software-plan.ts";
 import { validateSchedule } from "./schedule.ts";
 import { DEFAULT_TEST } from "./test-defaults.ts";
 
-import { MODEL_IDS } from "./models.ts";
 import { EXECUTION_IDS } from "./execution.ts";
 import { UserError } from "./user-error.ts";
 export { DEFAULT_MODEL as MODEL } from "./models.ts";
@@ -323,8 +323,7 @@ const agentFields = {
     .describe(
       "Private connector ID for local_worker execution. Omit for a local Lux worker.",
     ),
-  model: z
-    .enum(MODEL_IDS)
+  model: modelInput
     .optional()
     .describe(
       "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or gpt-6.2-sol. Existing runs keep their saved model and prices.",

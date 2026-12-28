@@ -1,12 +1,12 @@
+import { modelInput } from "./model-input.ts";
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { centsText } from "./pricing.ts";
 import { publicReasons } from "./public-reason.ts";
 import { modelCommandResult } from "./model-command.ts";
-import { DEFAULT_MODEL } from "./models.ts";
 import { discordModelSelectionSchema } from "./discord-model-selection.ts";
 import { resolveAdvancedCommand } from "./advanced-command.ts";
-import { MODEL_IDS, PROVIDERS, modelProvider } from "./models.ts";
-import type { ProviderId } from "./models.ts";
+import { PROVIDERS, modelProvider, runModel } from "./models.ts";
+import type { ModelId, ProviderId } from "./models.ts";
 import { providerKeyIdSchema } from "./provider-key-inputs.ts";
 import { scheduleEnabled, previewSchedule } from "./schedule.ts";
 import {
@@ -429,7 +429,7 @@ export async function executeDiscordCommand(
           text: safeText(text),
           card: {
             kind: "default-model",
-            model: (result as { model?: string }).model || DEFAULT_MODEL,
+            model: runModel((result as { model?: ModelId }).model),
           },
         };
       if (text) return { text: safeText(text) };
@@ -621,7 +621,7 @@ export async function executeDiscordCommand(
       .object({
         url: z.string(),
         instructions: z.string().max(4000).default(""),
-        model: z.union([z.literal("default"), z.enum(MODEL_IDS)]),
+        model: z.union([z.literal("default"), modelInput]),
         key: z.union([
           z.literal("default"),
           z

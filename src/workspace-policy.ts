@@ -6,9 +6,9 @@ import {
 } from "./workspace-policy-inputs.ts";
 import type { WorkspacePolicy } from "./workspace-policy-inputs.ts";
 import type { WorkspaceRole } from "./workspace-roles.ts";
-import { ensure, MODEL } from "./domain.ts";
+import { ensure } from "./domain.ts";
 import type { Agent, Project } from "./domain.ts";
-import { modelProvider } from "./models.ts";
+import { modelProvider, runModel } from "./models.ts";
 import { workspacePermission } from "./workspace-permissions.ts";
 type Store = Pick<PostgresStore, "owner" | "query">;
 export async function workspacePolicy(store: Store): Promise<WorkspacePolicy> {
@@ -66,7 +66,7 @@ export async function requireWorkspaceRunPolicy(
 ) {
   if (!store.owner.startsWith("workspace:")) return;
   const value = await workspacePolicy(store);
-  const model = agent.model || MODEL;
+  const model = runModel(agent.model);
   ensure(
     !value.providers || value.providers.includes(modelProvider(model)),
     "Workspace policy does not allow this model provider.",
