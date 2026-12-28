@@ -1,3 +1,4 @@
+import { repositoryAgent } from "../src/repository-address.ts";
 import { prepareVerification } from "../src/verification.ts";
 import {
   agentVerificationDefault,
@@ -734,7 +735,10 @@ export async function createLux(
                   "project",
                   prepareProject(input.project, store.list("project")),
                 );
-              const agentInput = { ...input.agent, projectId: project.id };
+              const agentInput = {
+                ...repositoryAgent(input.agent, project, store.list("agent")),
+                projectId: project.id,
+              };
               validateAgentProject(agentInput, project);
               return { project, agent: store.insert("agent", agentInput) };
             }),
@@ -756,7 +760,10 @@ export async function createLux(
                   "project",
                   prepareProject(input.project, store.list("project")),
                 );
-              const agentInput = { ...input.agent, projectId: project.id };
+              const agentInput = {
+                ...repositoryAgent(input.agent, project, store.list("agent")),
+                projectId: project.id,
+              };
               validateSchedule(agentInput);
               ensure(
                 !scheduleEnabled(agentInput) || initialScheduleTime(agentInput),

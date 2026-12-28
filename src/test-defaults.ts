@@ -5,6 +5,9 @@ export const DEFAULT_TEST = {
   maxFindings: 10,
 } as const;
 
-// The task for a repository when nobody wrote one.
+// The task for a repository. Lux decides where to look, so nobody has to write one.
 export const INVESTIGATION_TASK =
-  "Find bugs in this codebase that are worth fixing. Start with the code that matters most.";
+  "Find bugs in this codebase that are worth fixing. Decide for yourself where to look.";
+
+// The name of an agent that was saved without one.
+export const DEFAULT_AGENT_NAME = "Find any bug";
