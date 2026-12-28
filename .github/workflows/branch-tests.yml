@@ -1,0 +1,26 @@
+name: Branch source checks
+on:
+  push:
+    branches: [ci/tests-source-app-1683d]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_RELEASE_TESTS: "true"
+      CANDIDATE: 4b7eaa34215262fd12fbab954967f5159a605067
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4b7eaa34215262fd12fbab954967f5159a605067
+          persist-credentials: false
+          fetch-depth: 2
+      - run: test "$(git rev-parse HEAD)" = 4b7eaa34215262fd12fbab954967f5159a605067
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: pages
+      - run: bun run --parallel --no-exit-on-error lint format:check check
