@@ -26,6 +26,17 @@ export function repositoryPage(address: string) {
   return repository ? { repository, page: page.join("/") } : undefined;
 }
 
+/** What a page such as tree/next opens: a branch, a tag or a commit, and perhaps
+ * a folder in it. */
+export function treePath(page = "") {
+  const path = /^tree\/(.+)$/.exec(page)?.[1];
+  try {
+    return path && decodeURIComponent(path);
+  } catch {
+    return undefined;
+  }
+}
+
 export const repositoryAt = (address: string) =>
   repositoryPage(address)?.repository;
 

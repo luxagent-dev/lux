@@ -153,7 +153,13 @@ import { displayActivity } from "./activity.ts";
 import { logFailure, observe, recordRequestFailure } from "./observability.ts";
 import { receiveBrowserDiagnostic } from "./browser-diagnostics.ts";
 import { readRunDiagnostics } from "./run-diagnostics.ts";
-import { MODELS, MODEL_IDS, DEFAULT_MODEL, modelPrice } from "./models.ts";
+import {
+  DEFAULT_MODEL,
+  MODELS,
+  MODEL_IDS,
+  modelPrice,
+  runModel,
+} from "./models.ts";
 import {
   reviewGithub,
   listReviews,
@@ -2788,7 +2794,7 @@ async function handleHostedAPI(
       try {
         await checkModelAccess(
           store,
-          result.agent.model || MODEL,
+          runModel(result.agent.model),
           paymentMethod,
           openaiKey.id,
           openaiKey.revision,
@@ -2809,7 +2815,7 @@ async function handleHostedAPI(
       detail:
         modelError ||
         (openaiKey.configured && openaiKey.validated
-          ? `${MODELS[result.agent.model || MODEL].name} is ready.`
+          ? `${MODELS[runModel(result.agent.model)].name} is ready.`
           : creditReason
             ? creditReason
             : `${PROVIDERS[selectedProvider]} billing key "${openaiKey.id}" is unavailable. Choose a saved, validated key in account settings.`),
@@ -2880,7 +2886,7 @@ async function handleHostedAPI(
     return send({
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
-      model: result.agent.model || MODEL,
+      model: runModel(result.agent.model),
       billingAccount: {
         id: openaiKey.id,
         revision: openaiKey.revision,

@@ -68,6 +68,7 @@ import {
 } from "./schedule-form.ts";
 import { SimpleScheduleFields } from "./schedule-fields.tsx";
 import {
+  currentModel,
   DEFAULT_MODEL,
   MODEL_IDS,
   MODELS,
@@ -196,7 +197,7 @@ function draftFor(editor: EditorState, state: State): Draft {
   );
   return {
     // A new agent omits its model so the account default applies.
-    model: source?.model,
+    model: currentModel(source?.model),
     providerKeyId: source?.providerKeyId,
     execution: source?.execution,
     connectorId: source?.connectorId ?? "",
