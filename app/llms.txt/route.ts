@@ -83,7 +83,7 @@ Read the [API guide](${siteOrigin}/api/v1) with \`GET\` and the header \`Authori
 ## Main features
 
 - Runs without a pull request: start one yourself, or set an interval or cron schedule with run and budget caps. Scheduled runs need the user's own AI key.
-- Source code: Lux reads a public GitHub repository, then tries what it suspects in the running software.
+- Source code: Lux reads a public GitHub repository, then tries what it suspects in the running software. Hosted runs only.
 - Checked findings: a finding needs a failing assertion on observed evidence. A separate session can check that it happens again.
 - Draft fixes: for a bug in a public GitHub repository, Lux can open a draft pull request with a fix and a regression check. Draft fixes do not support private repositories yet.
 - Findings inbox: triage, grouping of repeat reports, fix checks, and saved regression tests.
