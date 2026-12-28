@@ -1,0 +1,38 @@
+---
+title: Run on a schedule
+description: Let Lux look for bugs every hour, day or week, and tell you what it finds.
+---
+
+A schedule starts a run on the newest commit at the times you choose. Each run starts with the parts of the code that the last one didn't reach.
+
+Scheduled runs use [your own AI key](/payment#your-own-ai-key).
+
+## Set one up
+
+When you start a **New investigation**, set **When** to **On a schedule**. For an agent you already have, open its page and select **Schedule**.
+
+Choose **Hourly**, **Daily** or **Weekly**, then the days, the time and the time zone. The form shows when the next run starts, and the most the schedule can cost.
+
+For other times, open the agent's settings, choose **Custom** and write a cron expression with five fields. `0 9 * * 1-5` runs at 9:00 on weekdays.
+
+## When it ends
+
+Under **End date and limits**, a schedule can end:
+
+- on a date
+- after a number of runs
+- when it has used an amount of money
+- after it finds a bug, with **Stop after an issue report**
+
+## When a run doesn't start
+
+- If another run is reading the same branch, the scheduled run waits for it, until its next time.
+- If all your run slots are taken, it waits for up to an hour.
+- If the key is missing or was refused, it is skipped. The agent's page says so.
+- If a [spending limit](/limits) is reached, the schedule turns off and the agent's page says why.
+
+A run that is skipped isn't made up for later.
+
+## Get told
+
+Choose where new bugs go in [Slack or Discord](/slack-and-discord), or by [email or webhook](/webhooks-and-email). In the agent's settings, **Send notifications for** can add failed runs and the end of a schedule.

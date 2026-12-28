@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -97,16 +97,23 @@ if (
       process.env.GITHUB_OUTPUT,
       "checks=" + checks.join(" ") + "\n",
     );
-  } else if (checks.length) {
-    // The backup runner prepares the browser locally.
-    execFileSync("bash", ["scripts/ci-browser-tools.sh", "browser"], {
+  } else {
+    // The backup runner has no step of its own for the docs.
+    const docs = spawnSync("node", ["scripts/ci-docs.mjs", "--base", base], {
       stdio: "inherit",
     });
-    execFileSync("bun", ["scripts/build-web.mjs"], { stdio: "inherit" });
-    execFileSync(
-      "bun",
-      ["run", "--parallel", "--no-exit-on-error", ...checks],
-      { stdio: "inherit" },
-    );
+    if (docs.status !== 0) process.exitCode = 1;
+    if (checks.length) {
+      // The backup runner prepares the browser locally.
+      execFileSync("bash", ["scripts/ci-browser-tools.sh", "browser"], {
+        stdio: "inherit",
+      });
+      execFileSync("bun", ["scripts/build-web.mjs"], { stdio: "inherit" });
+      execFileSync(
+        "bun",
+        ["run", "--parallel", "--no-exit-on-error", ...checks],
+        { stdio: "inherit" },
+      );
+    }
   }
 }
