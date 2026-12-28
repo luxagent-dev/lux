@@ -220,21 +220,10 @@ export const footer = {
     {
       title: "Resources",
       links: [
-        { label: "Accuracy", href: "/accuracy" },
-        { label: "Bugs found", href: "/bugs" },
+        { label: "Guides", href: "/guides" },
+        { label: "Results", href: "/results" },
         { label: "Website", href: "/" },
         { label: "For agents", href: "/llms.txt" },
-      ],
-    },
-    {
-      title: "Guides",
-      links: [
-        { label: "Test an MCP server", href: "/guides/test-mcp-server" },
-        { label: "Test pull requests", href: "/guides/preview-deployments" },
-        {
-          label: "Claude Code and Codex",
-          href: "/guides/claude-code-and-codex",
-        },
       ],
     },
     {

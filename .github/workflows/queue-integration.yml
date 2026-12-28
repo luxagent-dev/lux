@@ -343,11 +343,7 @@ jobs:
       - *a3
       - uses: ./.github/actions/browser-tools
         with:
-          mode: browser
-      # The design checks measure text, so install the fonts the Mac mini has.
-      - name: Install the browser's fonts
-        if: runner.environment == 'github-hosted'
-        run: node node_modules/playwright/cli.js install-deps chromium
+          mode: pages
       - run: bun scripts/ci-partitions.mjs plan
       - run: bun run --parallel --no-exit-on-error lint format:check check
         if: matrix.shard == 1
@@ -430,6 +426,7 @@ jobs:
         with:
           name: queue-acceptance-checks-${{ matrix.shard }}-${{ inputs.candidate }}
           path: |-
+            artifacts/reviews/lintapple.json
             test-results/suite-browser.json
             test-results/failures-browser.json
             test-results/durations-browser.json

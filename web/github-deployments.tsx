@@ -1,11 +1,13 @@
 "use client";
 
+import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { Agent, Project } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
 import { Disclosure } from "./ui.tsx";
+import { workspaceApi } from "./workspace-api.ts";
 import { leaveFor } from "./leave.ts";
 import type { ReportSummary } from "./connection-summary.ts";
 
@@ -46,7 +48,7 @@ export function GitHubDeployments({
 }) {
   const [settings, setSettings] = useState<Settings>();
   const [installation, setInstallation] = useState("");
-  const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [repositories, setRepositories] = useState<Repository[]>();
   const [repository, setRepository] = useState("");
   const [agent, setAgent] = useState("");
   const [dailyLimit, setDailyLimit] = useState("1");
@@ -54,23 +56,7 @@ export function GitHubDeployments({
   const [hasMore, setHasMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
-    const on = settings?.rules.filter((rule) => rule.enabled).length ?? 0;
-    onSummary(
-      !settings
-        ? error
-          ? { state: "unavailable" }
-          : { state: "loading" }
-        : !settings.configured
-          ? { state: "off", detail: "Not available" }
-          : on
-            ? {
-                state: "connected",
-                detail: on === 1 ? "1 repository" : `${on} repositories`,
-              }
-            : { state: "off", detail: "Not set up" },
-    );
-  }, [settings, error, onSummary]);
+
   const refresh = useCallback(async () => {
     const { rules, ...connection } = await request<Settings>(
       "/api/deployments/github",
@@ -89,15 +75,25 @@ export function GitHubDeployments({
         : String(next.installations[0]?.installation_id || ""),
     );
   }, [request]);
+  const readError = useRead(refresh, "Could not load GitHub deployments.");
+  const unavailable = !!readError;
   useEffect(() => {
-    void refresh().catch((cause) =>
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not load GitHub deployments.",
-      ),
+    const on = settings?.rules.filter((rule) => rule.enabled).length ?? 0;
+    onSummary(
+      !settings
+        ? unavailable
+          ? { state: "unavailable" }
+          : { state: "loading" }
+        : !settings.configured
+          ? { state: "off", detail: "Not available" }
+          : on
+            ? {
+                state: "connected",
+                detail: on === 1 ? "1 repository" : `${on} repositories`,
+              }
+            : { state: "off", detail: "Not set up" },
     );
-  }, [refresh]);
+  }, [settings, unavailable, onSummary]);
   useEffect(() => {
     setAgent((current) =>
       agents.some((item) => item.id === current)
@@ -106,33 +102,30 @@ export function GitHubDeployments({
           (agents.length === 1 ? agents[0]?.id || "" : ""),
     );
   }, [agentId, agents]);
-  useEffect(() => {
-    if (!installation) return;
-    let current = true;
-    setRepositories([]);
-    setRepository("");
-    setPage(1);
-    void request<{ repositories: Repository[]; hasMore: boolean }>(
-      `/api/deployments/github/repositories?installationId=${installation}&page=1`,
-    )
-      .then((result) => {
-        if (!current) return;
-        setRepositories(result.repositories);
-        setRepository(String(result.repositories[0]?.id || ""));
-        setHasMore(result.hasMore);
-      })
-      .catch((cause) => {
-        if (current)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Could not load repositories.",
-          );
-      });
-    return () => {
-      current = false;
-    };
-  }, [installation, request]);
+  const readRepositories = useCallback(
+    async (signal: AbortSignal) => {
+      setRepositories(undefined);
+      setRepository("");
+      setPage(1);
+      setHasMore(false);
+      if (!installation) return;
+      const result = await request<{
+        repositories: Repository[];
+        hasMore: boolean;
+      }>(
+        `/api/deployments/github/repositories?installationId=${installation}&page=1`,
+      );
+      if (signal.aborted) return;
+      setRepositories(result.repositories);
+      setRepository(String(result.repositories[0]?.id || ""));
+      setHasMore(result.hasMore);
+    },
+    [installation, request],
+  );
+  const repositoryError = useRead(
+    readRepositories,
+    "Could not load repositories.",
+  );
   const selectedAgent = agents.find((item) => item.id === agent);
   const selectedProject = projects.find(
     (item) => item.id === selectedAgent?.projectId,
@@ -155,7 +148,7 @@ export function GitHubDeployments({
   };
   const save = (event: FormEvent) => {
     event.preventDefault();
-    const selectedRepository = repositories.find(
+    const selectedRepository = repositories?.find(
       (item) => String(item.id) === repository,
     );
     if (!selectedRepository) return;
@@ -173,7 +166,9 @@ export function GitHubDeployments({
   };
   const connect = () =>
     leaveFor(
-      `/api/integrations/github/start${agent ? `?agentId=${encodeURIComponent(agent)}` : ""}`,
+      workspaceApi(
+        `/api/integrations/github/start${agent ? `?agentId=${encodeURIComponent(agent)}` : ""}`,
+      ),
     );
   return (
     <section className="connection-panel-body deployment-settings">
@@ -213,9 +208,9 @@ export function GitHubDeployments({
                   )}
                 />
               ) : null}
-              {repositories.length === 1 && !hasMore ? (
+              {repositories?.length === 1 && !hasMore ? (
                 <p>Repository: {repositories[0]?.full_name}</p>
-              ) : repositories.length ? (
+              ) : repositories?.length ? (
                 <Select
                   label="Repository"
                   value={repository}
@@ -228,7 +223,7 @@ export function GitHubDeployments({
                   )}
                 />
               ) : null}
-              {!repositories.length ? (
+              {repositories?.length === 0 ? (
                 <p className="hint">
                   No repositories are available for this GitHub account.
                 </p>
@@ -247,7 +242,7 @@ export function GitHubDeployments({
                         `/api/deployments/github/repositories?installationId=${installation}&page=${page + 1}`,
                       );
                       setRepositories((current) => [
-                        ...current,
+                        ...(current ?? []),
                         ...next.repositories,
                       ]);
                       setPage(page + 1);
@@ -392,6 +387,8 @@ export function GitHubDeployments({
           ) : null}
         </>
       ) : null}
+      {readError && <ReadError {...readError} />}
+      {repositoryError && <ReadError {...repositoryError} />}
       {error ? (
         <p className="form-error" role="alert">
           {error}

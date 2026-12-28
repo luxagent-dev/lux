@@ -1,6 +1,8 @@
+import { isSearchPath } from "../src/page-address.ts";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,6 +11,7 @@ import {
 } from "react";
 import type { RunOutcome } from "../src/agent-status.ts";
 import type { Agent, Project } from "../src/domain.ts";
+import { searchPath } from "./workspace-api.ts";
 import { replaceAddress } from "./address.ts";
 import { Button } from "./arc/button.tsx";
 import { EmptyState } from "./arc/empty-state.tsx";
@@ -90,7 +93,7 @@ let lastResult:
 function onSearchPage() {
   return (
     /^#search(\?|$)/.test(location.hash) ||
-    (location.pathname === "/search" && !location.hash)
+    (isSearchPath(location.pathname) && !location.hash)
   );
 }
 
@@ -125,12 +128,24 @@ export function SearchPage({
   const asked = useMemo(() => readSearch(href), [href]);
   const { query, type, filters } = asked;
   const filtered = Object.keys(filters).length > 0;
-  const { names, failed: unnamed, load } = useFilterNames(request, filters);
+  const {
+    names,
+    failure: filterError,
+    pending: loadingFilters,
+    load,
+  } = useFilterNames(request, filters);
   const delay = useTypingDelay(query, 200);
   const settled = results?.href === href;
   const slow = useSlow(!!query && !settled);
 
-  useEffect(() => field.current?.focus({ preventScroll: true }), []);
+  useLayoutEffect(() => {
+    // Keys can arrive between the first render and the field taking focus.
+    const current = readSearch(window.location.hash);
+    setSearch((initial) =>
+      initial.query === current.query ? initial : current,
+    );
+    field.current?.focus({ preventScroll: true });
+  }, []);
   useEffect(() => {
     const read = () => {
       if (!onSearchPage()) return;
@@ -147,7 +162,7 @@ export function SearchPage({
     if (lastResult?.href !== href) lastResult = undefined;
     rememberSearch(href);
     // Keep the words in the fragment, including on a reload.
-    const address = href === "#search" ? "/search" : "/search" + href;
+    const address = searchPath() + (href === "#search" ? "" : href);
     if (
       onSearchPage() &&
       window.location.pathname + window.location.hash !== address
@@ -442,7 +457,8 @@ export function SearchPage({
             search={search}
             change={change}
             names={names}
-            failed={unnamed}
+            failure={filterError}
+            pending={loadingFilters}
             load={load}
             trigger={filterTrigger}
           />

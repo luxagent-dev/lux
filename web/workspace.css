@@ -2526,6 +2526,9 @@ p.leading-snug,
   font-size: var(--text-xs);
   font-weight: var(--font-weight-normal);
 }
+.connections-error {
+  padding: var(--space-2) var(--space-2) 0;
+}
 .connections-group ul {
   display: grid;
   gap: var(--space-half);
@@ -3409,8 +3412,13 @@ textarea,
   *::before,
   *::after {
     scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
     animation: none !important;
+  }
+  /* Agent options waits for height to settle before centering an invalid field. */
+  [data-agent-options] .options-panel {
+    transition-property: height !important;
+    transition-duration: 0.01ms !important;
   }
   svg[role="status"] circle:has(animate) {
     visibility: hidden;
@@ -3827,6 +3835,13 @@ textarea,
   display: none;
 }
 
+/* Firefox can drop touch events on text inside a display:contents span.
+   Pass taps through the label to the button or link. */
+[data-kumo-component="Button"] .contents,
+[data-kumo-component="LinkButton"] .contents {
+  pointer-events: none;
+}
+
 /* Kumo wraps button children in a display:contents span. Rules below give
    that span a box, which makes it the flex container for the icon and label.
    Keep the button's own spacing and alignment inside it. */
@@ -3900,33 +3915,33 @@ ol.reproduction-steps li {
 }
 .review-source {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
   margin-bottom: var(--space-4);
 }
-.review-source:has(.review-empty) {
-  flex-wrap: wrap;
-}
 .review-source > .review-empty {
   flex-basis: 100%;
 }
-.review-source h1 {
-  margin: 0;
-  font-size: var(--text-xl);
-}
-.review-source-heading > [role="status"] {
+.review-source > [role="status"] {
   margin: var(--space-2) 0 0;
   color: var(--color-kumo-default);
 }
-.review-connection-error {
+.read-error {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-2);
 }
-.review-connection-error > p {
-  margin: 0;
+.read-error-message {
+  color: var(--console-danger);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1023px) {
+  .read-error > button {
+    min-height: calc(var(--u) * 2.5);
+  }
 }
 .review-source-trigger {
   min-width: 0;
@@ -4110,6 +4125,29 @@ ol.reproduction-steps li {
   min-height: 36px;
   font-size: var(--text-base);
   gap: var(--space-2);
+}
+@media (pointer: coarse) {
+  .review-workspace .review-source-trigger,
+  .review-workspace .review-header button[aria-label="Toggle review queue"],
+  .review-workspace .review-header button[aria-label="More review actions"],
+  .review-workspace .review-navigation button,
+  .review-workspace .primary-actions button,
+  .review-workspace .comparison-heading button[aria-label="Description"],
+  .review-workspace .comparison-toolbar button,
+  .review-workspace .comparison-view [role="tab"],
+  .review-more-menu [role="menuitem"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .review-workspace .comparison-view [role="tablist"] {
+    height: 44px;
+  }
+  .review-workspace .comparison-view [role="tab"] {
+    margin-block: 0;
+  }
+  .review-workspace .primary-actions {
+    flex-wrap: wrap;
+  }
 }
 .review-workspace button svg,
 .review-playback-menu svg {
@@ -4701,7 +4739,7 @@ ol.reproduction-steps li {
 }
 @media (max-width: 760px) {
   .review-page .page-shell {
-    padding: var(--space-4) var(--space-4) calc(var(--space-4) * 6);
+    padding: var(--space-6) var(--space-4) calc(var(--space-4) * 6);
   }
   .review-source {
     gap: var(--space-2);
@@ -6997,7 +7035,10 @@ g[data-partial][data-dim] > .overview-bar {
   font: inherit;
   text-align: left;
 }
-.settings-row + .settings-row::before {
+.settings-row-error {
+  padding: 0 var(--space-2) var(--space-2);
+}
+:is(.settings-row, .settings-row-error) + .settings-row::before {
   content: "";
   position: absolute;
   top: calc(var(--space-1) * -1);
@@ -7088,6 +7129,24 @@ g[data-partial][data-dim] > .overview-bar {
     transition: none;
   }
 }
+.schedule-key {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.schedule-key > p {
+  margin: 0;
+}
+.schedule-key > button {
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .schedule-key {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
 .settings-list-note {
   margin: 0;
   color: var(--color-subtle);
@@ -7105,7 +7164,9 @@ g[data-partial][data-dim] > .overview-bar {
   overflow-wrap: anywhere;
 }
 /* Project fix settings: grouped rows, with build details on their own page. */
-#project-fix-settings .dialog-body > .form-error {
+#project-fix-settings
+  .dialog-body
+  > :is(.form-error, .read-error):not(:last-child) {
   margin-bottom: var(--space-4);
 }
 .fix-settings {
@@ -9195,6 +9256,12 @@ body:has(.agent-list-resizer[data-dragging]) {
   .lux-workspace:has(.mobile-topbar) .app-main {
     padding-top: var(--mobile-topbar-height);
   }
+  .review-page .page-shell {
+    padding-bottom: calc(
+      var(--mobile-menu-height) + var(--space-4) + env(safe-area-inset-bottom)
+    );
+  }
+  .review-page .review-queue-entry,
   .search-page .finding-list-row {
     scroll-margin-bottom: calc(
       var(--mobile-menu-height) + env(safe-area-inset-bottom)
@@ -9539,12 +9606,27 @@ body:has(.agent-list-resizer[data-dragging]) {
   border-top: 1px solid var(--color-kumo-line);
 }
 .member-row {
+  --action-size: 36px;
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 160px 36px;
+  grid-template-columns: 28px minmax(0, 1fr) 160px var(--action-size);
   min-height: 56px;
   align-items: center;
   gap: var(--space-3);
   border-bottom: 1px solid var(--color-kumo-line);
+}
+@media (pointer: coarse) {
+  .member-row {
+    --action-size: 44px;
+  }
+  .member-actions button {
+    min-width: var(--action-size);
+  }
+  .workspace-settings-picker select,
+  .workspace-members .settings-heading-row button,
+  .workspace-members .member-row button,
+  .workspace-members .member-row [role="combobox"] {
+    min-height: 44px;
+  }
 }
 .member-avatar {
   display: inline-grid;
@@ -9594,7 +9676,7 @@ body:has(.agent-list-resizer[data-dragging]) {
 }
 @media (max-width: 640px) {
   .member-row {
-    grid-template-columns: 28px minmax(0, 1fr) 36px;
+    grid-template-columns: 28px minmax(0, 1fr) var(--action-size);
     grid-template-areas:
       "avatar name actions"
       "avatar role actions";
@@ -10063,8 +10145,8 @@ code.run-log-address {
   margin: 0;
 }
 /* Reviews: pull request tests. Setup and results share one page. */
-.review-source-heading:has(.lux-filter-pills),
-.checks-heading {
+.review-source-heading {
+  min-height: 36px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -10074,10 +10156,9 @@ code.run-log-address {
   max-width: 1000px;
 }
 .checks-heading {
-  min-height: 36px;
   margin-bottom: var(--space-6);
 }
-.checks-heading h1 {
+.review-source-heading h1 {
   margin: 0;
 }
 .checks h2 {
@@ -10158,6 +10239,11 @@ code.run-log-address {
   white-space: nowrap;
 }
 .checks-title strong {
+  display: -webkit-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   color: var(--color-strong);
   font-size: var(--text-md);
 }
@@ -10229,6 +10315,8 @@ code.run-log-address {
   white-space: nowrap;
 }
 .check-header p > strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--color-strong);
   font-size: var(--text-md);
 }
@@ -10689,11 +10777,6 @@ code.run-log-address {
   }
   .checks-pulls time {
     min-width: 0;
-  }
-  .review-source-heading:has(.lux-filter-pills) {
-    flex-shrink: 0;
-    flex-wrap: nowrap;
-    gap: var(--space-2);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -11157,6 +11240,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 /* The console's shapes on the controls the other pages use. */
+.lux-workspace .review-source-heading h1,
 .lux-workspace .page-top h1 {
   font-family: var(--font-title);
   font-size: var(--text-page);

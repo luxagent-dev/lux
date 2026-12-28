@@ -1,3 +1,4 @@
+import { nextReady } from "./next-ready.ts";
 import {
   openSetting as openSettingOn,
   openSettingsMenu,
@@ -21,7 +22,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { chromium, type Locator } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { defaultScope } from "../src/scope.ts";
 import { DEFAULT_MODEL, MODELS, modelRates } from "../src/models.ts";
@@ -42,7 +43,7 @@ assert(
 const pool = new Pool({ connectionString: url });
 await migrate(pool);
 const secret = randomBytes(32).toString("hex"),
-  port = await freePort(),
+  port = await testPort(),
   origin = `http://localhost:${port}`,
   userId = `user_${randomUUID()}`,
   owner = `clerk:${userId}`;
@@ -77,7 +78,7 @@ const encryptionKey = randomBytes(32).toString("base64");
 process.env.LUX_ENCRYPTION_KEY = encryptionKey;
 // The API token journey serves a synthetic provider on this port. The server's
 // own hosted run checks reach it through test/openai-fixture.ts.
-const providerPort = await freePort();
+const providerPort = await testPort();
 const child = spawn(
   process.execPath,
   [
@@ -121,9 +122,11 @@ const child = spawn(
       CRON_SECRET: randomBytes(32).toString("hex"),
       GITHUB_APP_WEBHOOK_SECRET: "local-github-webhook-test",
     },
-    stdio: ["ignore", "ignore", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   },
 );
+// Browser launch and server startup run together. Check both inside cleanup.
+const startup = nextReady(child, origin).catch((error: Error) => error);
 // Next binds the first Node-resolved localhost address. Pin Chromium to that
 // same address so DNS cache failures cannot interrupt a local navigation.
 const loopback = (await lookup("localhost")).address;
@@ -137,25 +140,8 @@ const externalSDK = new Promise<void>((resolve) => {
   releaseSDK = resolve;
 });
 async function verify() {
-  let ready = false;
-  for (let i = 0; i < 100; i++) {
-    try {
-      if (
-        (
-          await fetch(`${origin}/api/state`, {
-            signal: AbortSignal.timeout(2000),
-          })
-        ).status === 401
-      ) {
-        ready = true;
-        break;
-      }
-    } catch {
-      // Not ready yet; poll again.
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  assert(ready, "Next server did not start.");
+  const failure = await startup;
+  if (failure instanceof Error) throw failure;
   // This test checks Clerk's real server verifier with a local signing key.
   // Hold the external browser SDK: real Clerk sign-in, renewal and sign-out
   // require a configured Clerk instance and a separate live acceptance check.
@@ -435,8 +421,10 @@ async function verify() {
   assert(await page.locator("#usage-warning").isHidden());
   await page.unroute(stateEndpoint);
   // The server-rendered controls can be visible before routing mounts.
-  // Its default hash is an observable readiness boundary for this interaction.
-  await page.waitForURL(`${origin}/#findings`, {
+  const { slug } = (
+    await pool.query("SELECT lux_workspace_slug($1) AS slug", [owner])
+  ).rows[0];
+  await page.waitForURL(`${origin}/${slug}/findings`, {
     waitUntil: "domcontentloaded",
   });
   await page.locator("#agents-nav").click();
@@ -832,21 +820,26 @@ async function verify() {
     "INSERT INTO lux_limits(owner,monthly_cents) VALUES($1,250) ON CONFLICT(owner) DO UPDATE SET monthly_cents=250",
     [owner],
   );
-  const editorSaved = page.waitForRequest(
-    (r) => r.url().endsWith("/api/agents") && r.method() === "POST",
+  const editorSaved = page.waitForResponse(
+    (r) => r.url().endsWith("/api/agents") && r.request().method() === "POST",
   );
   await page.locator("#save-editor").click();
   await page
     .getByRole("button", { name: "Schedule agent", exact: true })
     .click();
-  const editorRequest = (await editorSaved).postDataJSON();
+  const saved = await editorSaved;
+  const editorRequest = saved.request().postDataJSON();
+  const { id: agentId } = await saved.json();
+  assert.match(agentId, /^[0-9a-f-]{36}$/);
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page
     .getByText(
       "Your agent is ready. Choose where new bugs from your agents go.",
     )
     .waitFor();
-  assert.match(new URL(page.url()).hash, /^#agent\/[0-9a-f-]{36}$/);
+  await page.waitForURL(`${origin}/${slug}/agent/2/hosted-login`, {
+    waitUntil: "domcontentloaded",
+  });
   await page
     .getByRole("button", { name: "Close Connections", exact: true })
     .click();
@@ -856,7 +849,7 @@ async function verify() {
     (
       await pool.query(
         "SELECT data->>'model' AS model FROM lux_records WHERE owner=$1 AND kind='agent' AND id=$2",
-        [owner, new URL(page.url()).hash.slice("#agent/".length)],
+        [owner, agentId],
       )
     ).rows[0]?.model,
     "gpt-6.2-sol",
@@ -898,11 +891,9 @@ async function verify() {
   ]);
   // Hosted runs reject the scope rule saved above, and Lux now checks a run as
   // soon as it starts. Clear the rule so the run below stays active.
-  await new PostgresStore(owner, pool).update(
-    "agent",
-    new URL(page.url()).hash.slice("#agent/".length),
-    { rules: defaultScope() },
-  );
+  await new PostgresStore(owner, pool).update("agent", agentId, {
+    rules: defaultScope(),
+  });
   await page.reload({ waitUntil: "domcontentloaded" });
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
@@ -970,7 +961,8 @@ async function verify() {
       .then((items) => items.join(" ")),
     /Actions used\s*0/,
   );
-  const stoppingRunUrl = page.url();
+  const stoppingRunUrl = `${origin}/${slug}/run/1`;
+  await page.waitForURL(stoppingRunUrl, { waitUntil: "domcontentloaded" });
   let releaseUsage!: () => void, usageRequested!: () => void;
   const usageHeld = new Promise<void>((resolve) => {
     releaseUsage = resolve;
@@ -1011,18 +1003,13 @@ async function verify() {
   await usageStarted;
   const refreshedRun = page.waitForResponse(
     (response) =>
-      response
-        .url()
-        .endsWith(`/api/runs/${new URL(stoppingRunUrl).hash.split("/")[1]}`) &&
+      response.url().endsWith(`/api/runs/${admitted.id}`) &&
       response.request().method() === "GET",
   );
-  await page.goto(stoppingRunUrl, { waitUntil: "domcontentloaded" });
-  // A completed Usage refresh may already have removed the cached run. Let
-  // that navigation load; otherwise retain the menu across the delayed read.
-  if (!(await page.getByText("Stopping", { exact: true }).isVisible())) {
-    releaseUsage();
-    await (await refreshedRun).finished();
-  }
+  // Keep the pending Usage read alive until the run menu is open.
+  await page.evaluate((id) => {
+    location.hash = "#run/" + id;
+  }, admitted.id);
   await page.getByText("Stopping", { exact: true }).waitFor();
   await page.getByRole("button", { name: "More", exact: true }).click();
   assert(

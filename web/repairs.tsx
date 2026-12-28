@@ -58,9 +58,12 @@ export function Repairs({
   onChange,
   configure,
   readOnly = false,
+  revision,
 }: {
   /** The person's role may read fixes but not start one. */
   readOnly?: boolean;
+  /** Refresh the settings without replacing the button that opened them. */
+  revision?: number;
   projectId: string;
   findingId?: string;
   request: RequestFn;
@@ -74,6 +77,18 @@ export function Repairs({
   const [busy, setBusy] = useState(false);
   const [pollError, setPollError] = useState("");
   const [observedAt, setObservedAt] = useState(Date.now);
+  // The setup and settings buttons trade places when fixes are switched
+  // on or off. Only follow the replacement if focus was still here.
+  const restoreSettings = useRef(false);
+  const settingsButton = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    if (restoreSettings.current && document.activeElement === document.body)
+      button.focus();
+    restoreSettings.current = false;
+    return () => {
+      restoreSettings.current = document.activeElement === button;
+    };
+  }, []);
   const generation = useRef(0);
   const loadVersion = useRef(0);
   const loads = useRef(0);
@@ -100,25 +115,35 @@ export function Repairs({
   useEffect(() => {
     let current = true;
     generation.current++;
-    setStatus(undefined);
-    setBusy(false);
+    // A finding is keyed by its id. Keep its opener mounted during the
+    // refresh, but don't start a fix with the previous settings.
+    if (!findingId) {
+      setStatus(undefined);
+      setSettings(undefined);
+    }
+    setBusy(Boolean(findingId));
     mutating.current = false;
-    setSettings(undefined);
     setError("");
     setPollError("");
-    void load().catch((cause) => {
-      if (current)
+    void load()
+      .catch((cause) => {
+        if (!current) return;
+        setStatus(undefined);
+        setSettings(undefined);
         setError(
           cause instanceof Error
             ? cause.message
             : "Could not load fix settings.",
         );
-    });
+      })
+      .finally(() => {
+        if (current) setBusy(false);
+      });
     return () => {
       current = false;
       generation.current++;
     };
-  }, [projectId, request, load]);
+  }, [projectId, findingId, request, load, revision]);
   const act = async (fn: () => Promise<unknown>) => {
     let reading = false;
     const scope = generation.current;
@@ -293,6 +318,7 @@ export function Repairs({
                   <Button
                     variant="ghost"
                     className="fix-settings-trigger"
+                    ref={settingsButton}
                     onClick={configure}
                   >
                     Project settings
@@ -338,6 +364,7 @@ export function Repairs({
                   <Button
                     variant="secondary"
                     className="fix-primary"
+                    ref={settingsButton}
                     onClick={configure}
                   >
                     <Sparkles size={16} aria-hidden="true" />
@@ -423,6 +450,7 @@ export function Repairs({
           <Button
             variant="secondary"
             disabled={busy}
+            ref={settingsButton}
             onClick={() => void act(async () => {})}
           >
             Retry status

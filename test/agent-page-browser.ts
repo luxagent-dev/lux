@@ -138,6 +138,87 @@ try {
           },
         }),
       );
+      if (colorScheme === "light") {
+        await page.route(
+          "**/api/projects/*/verification",
+          (route) =>
+            route.fulfill({
+              status: 503,
+              json: { error: "Verification unavailable." },
+            }),
+          { times: 1 },
+        );
+        await page.goto(`${app.origin}/#agent/${agent.id}`);
+        const rows = page.getByRole("group", { name: "After it finds a bug" });
+        const message = rows.getByText("Verification unavailable.");
+        await message.waitFor();
+        const label = rows.getByText("Verification", { exact: true });
+        const retry = rows.getByRole("button", { name: "Try again" });
+        const fixes = rows.getByRole("button", { name: /^Automatic fixes/ });
+        await fixes.waitFor();
+        const left = (await label.boundingBox())!.x;
+        assert.equal((await message.boundingBox())!.x, left);
+        assert.equal((await retry.boundingBox())!.x, left);
+        assert.equal(
+          await fixes.evaluate(
+            (row) => getComputedStyle(row, "::before").height,
+          ),
+          "1px",
+        );
+        await retry.click();
+        await rows.locator(".verification-settings:enabled").waitFor();
+        assert.equal((await label.boundingBox())!.x, left);
+        assert.equal(await message.count(), 0);
+        // The row and dialog both read repairs. Fail only the dialog requests.
+        await rows
+          .getByRole("button", { name: /^Automatic fixes\s*Off$/ })
+          .waitFor();
+        await page.route(
+          "**/api/deployments/github",
+          (route) =>
+            route.fulfill({
+              json: { configured: true, installations: [], rules: [] },
+            }),
+          { times: 1 },
+        );
+        for (const url of [
+          "**/api/projects/*/repairs",
+          "**/api/deployments/github",
+        ]) {
+          await page.route(
+            url,
+            (route) =>
+              route.fulfill({
+                status: 503,
+                json: { error: "Temporarily unavailable." },
+              }),
+            { times: 1 },
+          );
+        }
+        const reads = (status: number) =>
+          Promise.all(
+            ["/repairs", "/deployments/github"].map((path) =>
+              page.waitForResponse(
+                (response) =>
+                  response.url().endsWith(path) && response.status() === status,
+              ),
+            ),
+          );
+        const failed = reads(503);
+        await fixes.click();
+        await failed;
+        const dialog = page.getByRole("dialog", { name: "Automatic fixes" });
+        const unavailable = dialog.getByText("Temporarily unavailable.");
+        await unavailable.waitFor();
+        const tryAgain = dialog.getByRole("button", { name: "Try again" });
+        const recovered = reads(200);
+        await tryAgain.press("Enter");
+        await recovered;
+        await unavailable.waitFor({ state: "detached" });
+        await dialog.getByRole("link", { name: "Connect GitHub" }).waitFor();
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+      }
       // Assignment details describe the request scope in words, not codes.
       if (width === 1440 && colorScheme === "light") {
         const details = page.locator(".agent-scope-details");

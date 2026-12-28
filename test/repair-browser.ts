@@ -45,9 +45,18 @@ const finding = app.store.insert("finding", {
   fingerprint: "fixture",
   assertion: { field: "body", operator: "contains", value: "green" },
 });
+let holdRefresh: Promise<void> | undefined;
+const repairs = `/api/projects/${project.id}/repairs`;
+const result = `/api/runs/${source.id}`;
 const original = app.server.listeners("request")[0] as any;
 app.server.removeAllListeners("request");
 app.server.on("request", async (req, res) => {
+  if (
+    holdRefresh &&
+    req.method === "GET" &&
+    (req.url === repairs || req.url === result)
+  )
+    await holdRefresh;
   if (
     req.url === `/api/findings/${finding.id}/repair` &&
     req.method === "POST"
@@ -66,7 +75,7 @@ app.server.on("request", async (req, res) => {
     res.end(JSON.stringify({ id: source.id }));
     return;
   }
-  if (req.url?.startsWith(`/api/projects/${project.id}/repairs`)) {
+  if (req.url?.startsWith(repairs)) {
     if (req.method === "GET") {
       statusReads++;
       if (failStatus) {
@@ -143,8 +152,9 @@ try {
       const page = await context.newPage();
       await page.goto(app.origin + `/#agent/${agent.id}`);
       const dialog = page.getByRole("dialog");
+      const fixes = page.getByRole("button", { name: /^Automatic fixes/ });
       const openSettings = async () => {
-        await page.getByRole("button", { name: /^Automatic fixes/ }).click();
+        await fixes.press("Enter");
         await dialog
           .getByRole("heading", { name: "Automatic fixes", exact: true })
           .waitFor();
@@ -157,11 +167,45 @@ try {
             new URL(response.url()).pathname ===
               `/api/projects/${project.id}/repairs`,
         );
-        await dialog.getByRole("button", { name: "Save", exact: true }).click();
+        await dialog
+          .getByRole("button", { name: "Save", exact: true })
+          .press("Enter");
         return saved;
       };
-      await openSettings();
+      await fixes.filter({ hasText: /Off|On/ }).waitFor();
+      // The latest result loads above the settings and can move the row.
+      await page.getByRole("link", { name: "View result" }).waitFor();
       await page.waitForLoadState("networkidle");
+      await fixes.scrollIntoViewIfNeeded();
+      const layout = () =>
+        page.evaluate(() => {
+          const rowTop = document
+            .querySelector(".agent-fix-summary")
+            ?.getBoundingClientRect().top;
+          const sections = [
+            ...document.querySelectorAll(
+              ".agent-detail-top, .agent-detail-banner, .agent-detail-view section, .verification-settings",
+            ),
+          ].flatMap((section) => {
+            const { top, height } = section.getBoundingClientRect();
+            if (!height || (rowTop !== undefined && top >= rowTop)) return [];
+            const name =
+              section.querySelector("h2")?.textContent ||
+              section.getAttribute("aria-label") ||
+              section.className;
+            return [{ name, top, height }];
+          });
+          return {
+            scrollX,
+            scrollY,
+            height: document.documentElement.scrollHeight,
+            rowTop,
+            sections,
+          };
+        });
+      const before = await layout();
+      const position = await fixes.boundingBox();
+      await openSettings();
       const audit = async (state: string) => {
         // Tall enough for the whole report, so its action bar covers none of it.
         if (state.startsWith("finding-"))
@@ -179,14 +223,17 @@ try {
           `${output}/${width}-${theme}-${state}.json`,
           JSON.stringify({ ...report, contrastProof }, null, 2),
         );
-        await page.screenshot({
-          path: `${output}/${width}-${theme}-${state}.png`,
-          fullPage: true,
-        });
-        if (await page.getByRole("dialog").isVisible())
-          await page.getByRole("dialog").screenshot({
-            path: `${output}/${width}-${theme}-${state}-dialog.png`,
-          });
+        // Full-page captures can briefly shorten the document in Chrome
+        // and clamp the page scroll behind a fixed dialog.
+        const clip = (await dialog.isVisible())
+          ? await dialog.boundingBox()
+          : null;
+        const path = `${output}/${width}-${theme}-${state}`;
+        await page.screenshot({ path: `${path}.png`, fullPage: !clip });
+        if (clip) {
+          await page.screenshot({ path: `${path}-dialog.png`, clip });
+          assert.deepEqual(await layout(), before, state);
+        }
         assert.deepEqual(
           report.findings.filter((finding) => !measured.has(finding.selector)),
           [],
@@ -219,6 +266,15 @@ try {
       await dialog.getByRole("button", { name: "Add check" }).click();
       await dialog.getByRole("textbox", { name: "Check 2" }).fill("typecheck");
       await audit("build-and-checks");
+      // The first Remove button stays mounted but becomes disabled.
+      const addFolder = dialog.getByRole("button", { name: "Add folder" });
+      await addFolder.press("Enter");
+      await dialog.getByRole("textbox", { name: "Folder 2" }).fill("lib");
+      await dialog.getByRole("button", { name: "Remove src" }).press("Enter");
+      await addFolder.and(page.locator(":focus")).waitFor();
+      const folder = dialog.getByRole("textbox", { name: "Folder 1" });
+      assert.equal(await folder.inputValue(), "lib");
+      await folder.fill("src");
       // Removing a row by keyboard goes on to the row that adds one. A second
       // Enter must not remove another row or close the window.
       await dialog.getByRole("button", { name: "Add check" }).click();
@@ -250,8 +306,35 @@ try {
           .click();
       await dialog.getByText("5 min", { exact: true }).waitFor();
       await dialog.getByText("$0.50", { exact: true }).waitFor();
-      assert.equal((await save()).status(), 200);
-      await dialog.waitFor({ state: "hidden" });
+      // Hold the first settings read after Save. A tab returning to the
+      // foreground can refresh the latest result at the same time.
+      let release!: () => void;
+      holdRefresh = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const read = (path: string) =>
+        page.waitForRequest(
+          (request) =>
+            request.method() === "GET" &&
+            new URL(request.url()).pathname === path,
+        );
+      const pending = read(repairs);
+      try {
+        assert.equal((await save()).status(), 200);
+        await dialog.waitFor({ state: "hidden" });
+        await pending;
+        assert.deepEqual(await layout(), before);
+        app.store.update("run", source.id, { state: "completed" });
+        const latest = read(result);
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        );
+        await latest;
+        assert.deepEqual(await layout(), before);
+      } finally {
+        release();
+        holdRefresh = undefined;
+      }
       assert.equal(settings.enabled, true);
       assert.equal(settings.repository, "acme/shop");
       assert.equal(settings.installationId, 42);
@@ -259,10 +342,19 @@ try {
       assert.deepEqual(settings.sourcePaths, ["src"]);
       assert.equal(settings.maxMinutes, 5);
       assert.equal(settings.maxCostCents, 50);
-      await page
-        .getByRole("button", { name: /^Automatic fixes/ })
+      await fixes
         .filter({ hasText: "On · acme/shop" })
+        .and(page.locator(":focus"))
         .waitFor();
+      try {
+        assert.deepEqual(await fixes.boundingBox(), position);
+      } catch (error) {
+        console.error(
+          "Automatic fixes moved after Save",
+          JSON.stringify({ before, after: await layout() }),
+        );
+        throw error;
+      }
       await openSettings();
       assert.equal(
         await dialog
@@ -294,14 +386,36 @@ try {
         .waitFor();
       await dialog
         .getByRole("button", { name: "Save", exact: true })
-        .and(page.locator(":enabled"))
+        .and(page.locator(":enabled:focus"))
         .waitFor();
       await audit("access-error");
       fail = false;
+      // At the maximum, Tab in either direction continues from the stepper.
+      const increase = dialog.getByRole("button", {
+        name: "Increase time limit",
+      });
+      const decrease = dialog.getByRole("button", {
+        name: "Decrease time limit",
+      });
+      await increase.focus();
+      for (let minute = 5; minute < 20; minute++)
+        await page.keyboard.press("Enter");
+      await dialog.getByText("20 min", { exact: true }).waitFor();
+      assert.ok(await increase.isDisabled());
+      await page.keyboard.press("Tab");
+      await dialog
+        .getByRole("button", { name: "Decrease cost limit" })
+        .and(page.locator(":focus"))
+        .waitFor();
+      await decrease.press("Enter");
+      await increase.press("Enter");
+      await page.keyboard.press("Shift+Tab");
+      await decrease.and(page.locator(":focus")).waitFor();
       // Cancel discards the unsaved change.
-      await dialog.getByRole("button", { name: "Increase time limit" }).click();
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
+      await fixes.and(page.locator(":focus")).waitFor();
+      assert.deepEqual(await fixes.boundingBox(), position);
       assert.equal(settings.maxMinutes, 5);
       await page.goto(app.origin + `/#finding/${finding.id}`);
       const panel = page.locator(".finding-fix-panel");
@@ -315,13 +429,24 @@ try {
       await create.waitFor();
       assert.equal(await create.locator('svg[aria-hidden="true"]').count(), 1);
       await audit("finding-ready");
-      await panel
-        .getByRole("button", { name: "Project settings", exact: true })
-        .click();
+      const projectSettings = panel.getByRole("button", {
+        name: "Project settings",
+        exact: true,
+      });
+      await projectSettings.press("Enter");
       await dialog.getByRole("button", { name: "Increase cost limit" }).click();
       assert.equal((await save()).status(), 200);
       await dialog.waitFor({ state: "hidden" });
       await panel.getByText("$0.75", { exact: true }).waitFor();
+      await projectSettings.and(page.locator(":focus")).waitFor();
+      const setup = panel.getByRole("button", { name: "Set up draft fixes" });
+      for (const next of [setup, projectSettings]) {
+        await page.keyboard.press("Enter");
+        await dialog.getByRole("switch", { name: "Draft fixes" }).click();
+        assert.equal((await save()).status(), 200);
+        await dialog.waitFor({ state: "hidden" });
+        await next.and(page.locator(":focus")).waitFor();
+      }
       assert.equal(await panel.locator("form").count(), 0);
       await page.clock.install();
       await create.click();

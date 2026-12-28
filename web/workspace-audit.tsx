@@ -1,3 +1,5 @@
+import { ReadError, useRead } from "./read-error.tsx";
+import { workspaceApi } from "./workspace-api.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -58,10 +60,14 @@ export function WorkspaceAuditDialog({
       setDelivery(await request<Delivery>("/api/workspace/audit/stream")),
     [request],
   );
+  const deliveryError = useRead(
+    refreshDelivery,
+    "Could not load audit history.",
+  );
   useEffect(() => {
     let active = true;
     setPhase("loading");
-    void Promise.all([load(), refreshDelivery()])
+    void load()
       .catch(
         (cause) =>
           active &&
@@ -78,7 +84,7 @@ export function WorkspaceAuditDialog({
       active = false;
       loadAttempt.current++;
     };
-  }, [load, refreshDelivery]);
+  }, [load]);
   const act = async (work: () => Promise<void>) => {
     if (phase !== "ready") return;
     setPhase("saving");
@@ -112,7 +118,9 @@ export function WorkspaceAuditDialog({
         <Button
           onClick={() =>
             location.assign(
-              "/api/workspace/audit/export?direction=backward&limit=100",
+              workspaceApi(
+                "/api/workspace/audit/export?direction=backward&limit=100",
+              ),
             )
           }
         >
@@ -150,83 +158,96 @@ export function WorkspaceAuditDialog({
       </details>
       <details>
         <summary>Audit delivery</summary>
-        <p>
-          {delivery?.configured
-            ? `${delivery.destinationHost} · ${delivery.state === "paused" ? "Paused" : delivery.state === "delivering" ? "Delivering" : "Ready"}`
-            : "No destination configured. Lux keeps audit history for 400 days."}
-        </p>
-        {delivery?.lastError ? <p role="status">{delivery.lastError}</p> : null}
-        <form
-          className="workspace-management"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void act(async () => {
-              await request("/api/workspace/audit/stream", "PUT", {
-                url,
-                secret,
-              });
-              setSecret("");
-              await load();
-              await refreshDelivery();
-            });
-          }}
-        >
-          <Input
-            label="Audit destination URL"
-            type="url"
-            value={url}
-            onValueChange={setUrl}
-            required
-            disabled={phase !== "ready"}
-          />
-          <Input
-            label="Audit signing key"
-            type="password"
-            value={secret}
-            onValueChange={setSecret}
-            minLength={32}
-            required
-            disabled={phase !== "ready"}
-          />
-          <div className="actions">
-            <Button type="submit" disabled={phase !== "ready"}>
-              Save audit delivery
-            </Button>
-            <Button
-              disabled={phase !== "ready"}
-              onClick={() =>
-                setSecret(
-                  btoa(
-                    String.fromCharCode(
-                      ...crypto.getRandomValues(new Uint8Array(32)),
-                    ),
-                  ),
-                )
-              }
-            >
-              Generate signing key
-            </Button>
-            {delivery?.configured ? (
-              <Button
-                disabled={phase !== "ready"}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Disconnect audit delivery? Lux keeps audit history for 400 days.",
-                    )
-                  )
-                    void act(async () => {
-                      await request("/api/workspace/audit/stream", "DELETE");
-                      await refreshDelivery();
-                      await load();
-                    });
-                }}
-              >
-                Disconnect audit delivery
-              </Button>
+        {deliveryError ? (
+          <ReadError {...deliveryError} />
+        ) : delivery ? (
+          <>
+            <p>
+              {delivery?.configured
+                ? `${delivery.destinationHost} · ${delivery.state === "paused" ? "Paused" : delivery.state === "delivering" ? "Delivering" : "Ready"}`
+                : "No destination configured. Lux keeps audit history for 400 days."}
+            </p>
+            {delivery?.lastError ? (
+              <p role="status">{delivery.lastError}</p>
             ) : null}
-          </div>
-        </form>
+            <form
+              className="workspace-management"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void act(async () => {
+                  await request("/api/workspace/audit/stream", "PUT", {
+                    url,
+                    secret,
+                  });
+                  setSecret("");
+                  await load();
+                  await refreshDelivery();
+                });
+              }}
+            >
+              <Input
+                label="Audit destination URL"
+                type="url"
+                value={url}
+                onValueChange={setUrl}
+                required
+                disabled={phase !== "ready"}
+              />
+              <Input
+                label="Audit signing key"
+                type="password"
+                value={secret}
+                onValueChange={setSecret}
+                minLength={32}
+                required
+                disabled={phase !== "ready"}
+              />
+              <div className="actions">
+                <Button type="submit" disabled={phase !== "ready"}>
+                  Save audit delivery
+                </Button>
+                <Button
+                  disabled={phase !== "ready"}
+                  onClick={() =>
+                    setSecret(
+                      btoa(
+                        String.fromCharCode(
+                          ...crypto.getRandomValues(new Uint8Array(32)),
+                        ),
+                      ),
+                    )
+                  }
+                >
+                  Generate signing key
+                </Button>
+                {delivery?.configured ? (
+                  <Button
+                    disabled={phase !== "ready"}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Disconnect audit delivery? Lux keeps audit history for 400 days.",
+                        )
+                      )
+                        void act(async () => {
+                          await request(
+                            "/api/workspace/audit/stream",
+                            "DELETE",
+                          );
+                          await refreshDelivery();
+                          await load();
+                        });
+                    }}
+                  >
+                    Disconnect audit delivery
+                  </Button>
+                ) : null}
+              </div>
+            </form>
+          </>
+        ) : (
+          <p role="status">Loading…</p>
+        )}
       </details>
       {phase === "loading" ? <p role="status">Loading audit history…</p> : null}
       <ol className="record-list audit-events">

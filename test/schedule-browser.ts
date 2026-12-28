@@ -1,8 +1,10 @@
+import { saveElementPicture } from "./element-picture.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, type Locator, type Page } from "playwright";
+import { modelProvider } from "../src/models.ts";
 import { createLux } from "./local-server.ts";
 import { openManualAgentEditor } from "./agent-actions.ts";
 import { checkPage } from "./ui-audit.ts";
@@ -16,7 +18,9 @@ const output = "test-results/schedule-browser";
 await mkdir(output, { recursive: true });
 process.env.OPENAI_API_KEY = "offline-test-not-real";
 const app = await createLux({ directory, port: 0, worker: false });
-const browser = await chromium.launch();
+const browser = await chromium.launch(
+  process.platform === "darwin" ? { channel: "chrome" } : {},
+);
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const receipt: Record<string, unknown> = { origin: "local createLux" };
 const frequency = (page: Page) =>
@@ -37,6 +41,173 @@ async function openSettings(page: Page, id: string) {
   await page.locator("#editor").waitFor();
   const more = page.getByRole("button", { name: "More options", exact: true });
   if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
+}
+
+async function checkKeySpacing(action: Locator, width: number) {
+  const gap = await action.evaluate((button) => {
+    const text = button.previousElementSibling!.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    return { rows: rect.top - text.bottom, columns: rect.left - text.right };
+  });
+  if (width === 390) assert.equal(Math.round(gap.rows), 12);
+  else assert(gap.rows < 0 && gap.columns >= 12);
+}
+
+// A member can edit a schedule without permission to manage the workspace's keys.
+async function scheduleHelp(id: string, width: number, member: boolean) {
+  const page = await browser.newPage({
+    viewport: { width, height: width === 390 ? 844 : 960 },
+    reducedMotion: "reduce",
+  });
+  try {
+    let saved: boolean | undefined;
+    let updatedAt: string | null = null;
+    app.store.update("agent", id, {
+      lastScheduleSkipReason: "Scheduled tests need your own AI key.",
+      skippedScheduledRuns: 1,
+    });
+    await page.route("**/api/state*", async (route) => {
+      const response = await route.fetch();
+      const state = await response.json();
+      const agent = state.agents.find((item: { id: string }) => item.id === id);
+      const billingKeys =
+        saved === undefined
+          ? []
+          : [
+              {
+                id: "default",
+                provider: modelProvider(agent?.model),
+                configured: true,
+                validated: saved,
+                isDefault: true,
+                name: "Default",
+                updatedAt,
+              },
+            ];
+      await route.fulfill({
+        response,
+        json: {
+          ...state,
+          hosted: true,
+          keyPresent: false,
+          billingKeys,
+          ...(member
+            ? { role: "member", permissions: ["read", "write", "run"] }
+            : {}),
+        },
+      });
+    });
+    await page.route("**/api/account/provider-keys", (route) =>
+      route.fulfill({ json: { keys: [] } }),
+    );
+    await page.goto(`${app.origin}/#agent/${id}`);
+    await page
+      .getByText(
+        /The last test was skipped. Scheduled tests need your own AI key/,
+      )
+      .waitFor();
+    const keys = page.getByRole("button", {
+      name: "Add a key",
+      exact: true,
+    });
+    assert.equal(await keys.count(), member ? 0 : 1);
+    if (!member) {
+      await checkKeySpacing(keys, width);
+      await keys.click();
+      await page.locator("#openai-form").waitFor();
+      await page.keyboard.press("Escape");
+      await page.locator("#openai-form").waitFor({ state: "hidden" });
+    }
+    await openSettings(page, id);
+    const editor = page.locator("#editor");
+    const open = editor.getByRole("button", {
+      name: "Add a key",
+      exact: true,
+    });
+    const warning = editor.getByText(
+      member
+        ? /Ask an admin to add an AI key/
+        : /Scheduled tests need your own AI key/,
+    );
+    await warning.waitFor();
+    assert.equal(await open.count(), member ? 0 : 1);
+    if (!member) {
+      await checkKeySpacing(open, width);
+      const name = editor.locator("#f-name");
+      await name.fill("Keep this edit");
+      await open.click();
+      const dialog = page.getByRole("dialog", { name: "AI provider keys" });
+      await dialog.locator("#openai-form").waitFor();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      await warning.waitFor();
+      assert.equal(await name.inputValue(), "Keep this edit");
+    }
+    await frequency(page).getByRole("button", { name: "Off" }).click();
+    await warning.waitFor({ state: "hidden" });
+    assert.equal(await open.count(), 0);
+
+    app.store.update("agent", id, {
+      lastScheduleSkipReason: "Your AI key was refused.",
+    });
+    saved = false;
+    await page.goto(`${app.origin}/#agent/${id}`);
+    await page.reload();
+    await page
+      .getByText("The last test was skipped. Your AI key was refused.")
+      .waitFor();
+    await openSettings(page, id);
+    await editor
+      .getByText("Your AI key was refused.", { exact: true })
+      .waitFor();
+    assert.equal(
+      await editor.getByRole("button", { name: "Check your key" }).count(),
+      member ? 0 : 1,
+    );
+
+    const { cronExpression, intervalMinutes } = app.store.get("agent", id);
+    app.store.update("agent", id, {
+      cronExpression: undefined,
+      intervalMinutes: 0,
+    });
+    await page.reload();
+    await page.getByRole("heading", { name: "When it runs" }).waitFor();
+    assert.equal(await page.locator(".schedule-key").count(), 0);
+    app.store.update("agent", id, { cronExpression, intervalMinutes });
+
+    saved = true;
+    await page.reload();
+    await page
+      .getByText("The last test was skipped. Your AI key was refused.")
+      .waitFor();
+    assert.equal(
+      await page.getByRole("button", { name: "Check your key" }).count(),
+      member ? 0 : 1,
+    );
+
+    updatedAt = new Date(
+      Date.parse(app.store.get("agent", id).updatedAt!) + 1000,
+    ).toISOString();
+    await page.reload();
+    await page.getByRole("heading", { name: "When it runs" }).waitFor();
+    assert.equal(await page.locator(".schedule-key").count(), 0);
+    saved = false;
+    await page.reload();
+    await page
+      .getByText("The last test was skipped. Your AI key was refused.")
+      .waitFor();
+
+    saved = true;
+    app.store.update("agent", id, { lastScheduleSkipReason: undefined });
+    await page.reload();
+    await page.getByRole("heading", { name: "When it runs" }).waitFor();
+    assert.equal(await page.locator(".schedule-key").count(), 0);
+    await openSettings(page, id);
+    await frequency(page).waitFor();
+    assert.equal(await editor.locator(".schedule-key").count(), 0);
+  } finally {
+    await page.close();
+  }
 }
 
 try {
@@ -89,9 +260,10 @@ try {
     .getByText("Every weekday at 9:30 AM", { exact: false })
     .waitFor();
 
-  await page.locator("#editor").screenshot({
-    path: `${output}/schedule-desktop-dark.png`,
-  });
+  await saveElementPicture(
+    page.locator("#editor"),
+    `${output}/schedule-desktop-dark.png`,
+  );
   const desktopAudit = await checkPage(page, policy);
 
   await page.locator("#save-editor").click();
@@ -228,6 +400,10 @@ try {
   } finally {
     await pacific.close();
   }
+
+  for (const width of [390, 1440])
+    for (const member of [false, true])
+      await scheduleHelp(saved.id, width, member);
 
   // Turning the schedule off saves a manual agent.
   await openSettings(page, saved.id);

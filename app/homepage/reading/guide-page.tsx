@@ -1,11 +1,26 @@
 import type { ReactNode } from "react";
-import type { ContentPath } from "../../content-pages.ts";
+import {
+  contentPages,
+  guidePaths,
+  type ContentPath,
+} from "../../content-pages.ts";
 import type { ContentPage } from "../../content.ts";
-import { footer } from "../content/site.ts";
 import { Prose } from "./prose.tsx";
 import { ReadingPage } from "./reading-page.tsx";
 
-const guides = footer.columns.find(({ title }) => title === "Guides")!;
+const shortLabels: Partial<Record<ContentPath, string>> = {
+  "guides/preview-deployments": "Test pull requests",
+  "guides/beyond-code-review": "Beyond code review",
+  "guides/claude-code-and-codex": "Claude Code and Codex",
+};
+
+const guides = [
+  { label: "All guides", href: "/guides" },
+  ...guidePaths.map((path) => ({
+    label: shortLabels[path] ?? contentPages[path],
+    href: `/${path}`,
+  })),
+];
 
 // A guide reads in the order of its Markdown file. `demos` replaces a section's
 // text with something to use, under the same heading.
@@ -26,7 +41,7 @@ export function GuidePage({
       path={path}
       title={page.title}
       lead={<Prose className="[&>p]:mt-0">{page.intro}</Prose>}
-      group={{ label: guides.title, links: guides.links }}
+      group={{ label: "Guides", links: guides }}
     >
       {page.sections.map(({ title, body }) =>
         title in demos ? (

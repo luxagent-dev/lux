@@ -1,3 +1,5 @@
+import { ReadError, useRead } from "./read-error.tsx";
+import { workspaceApi } from "./workspace-api.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Select } from "@cloudflare/kumo/components/select";
@@ -8,7 +10,13 @@ import { ServiceLogo } from "./icons.tsx";
 import { leaveFor } from "./leave.ts";
 import { navigate, relativeDate, type RequestFn } from "./model.ts";
 import { PlaceholderRows, Waiting } from "./loading.tsx";
-import { EmptyState, FilterTabs, SettingsSwitch, Stepper } from "./ui.tsx";
+import {
+  EmptyState,
+  FilterTabs,
+  focusAfterKey,
+  SettingsSwitch,
+  Stepper,
+} from "./ui.tsx";
 
 type Rule = {
   id: string;
@@ -34,20 +42,33 @@ const failure = (cause: unknown) =>
   cause instanceof Error ? cause.message : "Cannot reach Lux.";
 
 // The two halves of Reviews: tests of pull requests, and Lux's own fixes.
-export function ReviewTabs({ current }: { current: "tests" | "fixes" }) {
+export function ReviewHeading({ current }: { current: "tests" | "fixes" }) {
+  const heading = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body)
+      focusAfterKey(
+        heading.current?.querySelector<HTMLButtonElement>(
+          'button[aria-pressed="true"]',
+        ),
+      );
+  }, [current]);
   return (
-    <FilterTabs
-      label="Reviews"
-      variant="pills"
-      value={current}
-      options={[
-        ["tests", "Tests"],
-        ["fixes", "Fixes"],
-      ]}
-      onChange={(next) => {
-        if (next !== current) navigate(next === "tests" ? "checks" : "reviews");
-      }}
-    />
+    <div ref={heading} className="review-source-heading">
+      <h1>Reviews</h1>
+      <FilterTabs
+        label="Reviews"
+        variant="pills"
+        value={current}
+        options={[
+          ["tests", "Tests"],
+          ["fixes", "Fixes"],
+        ]}
+        onChange={(next) => {
+          if (next !== current)
+            navigate(next === "tests" ? "checks" : "reviews");
+        }}
+      />
+    </div>
   );
 }
 
@@ -76,8 +97,7 @@ export function CheckList({
   return (
     <section className="checks" aria-label="Pull request tests">
       <header className="checks-heading">
-        <h1>Reviews</h1>
-        <ReviewTabs current="tests" />
+        <ReviewHeading current="tests" />
       </header>
       <CheckSetup agents={agents} request={request} canEdit={canEdit} />
       {pulls ? (
@@ -163,7 +183,6 @@ function CheckSetup({
   const [pages, setPages] = useState<Record<number, number>>({});
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const read = useCallback(async () => {
     const next = await request<Settings>("/api/deployments/github");
@@ -205,42 +224,28 @@ function CheckSetup({
     },
     [request],
   );
-  const start = useCallback(() => {
-    setLoadError("");
-    void read()
-      .then(({ installations }) =>
-        readRepositories(
-          Object.fromEntries(
-            installations.map((item) => [item.installation_id, 1]),
-          ),
-        ),
-      )
-      .catch((cause: unknown) => setLoadError(failure(cause)));
+  const start = useCallback(async () => {
+    const { installations } = await read();
+    await readRepositories(
+      Object.fromEntries(
+        installations.map((item) => [item.installation_id, 1]),
+      ),
+    );
   }, [read, readRepositories]);
-  useEffect(start, [start]);
-
-  const retry = loadError && (
-    <div className="review-connection-error">
-      <p className="error-text" role="alert">
-        {loadError}
-      </p>
-      <Button variant="secondary" onClick={start}>
-        Try again
-      </Button>
-    </div>
-  );
+  const loadError = useRead(start);
+  const retry = loadError && <ReadError key="retry" {...loadError} />;
   if (!settings)
-    return (
-      retry || (
-        <PlaceholderRows
-          label="Loading repositories"
-          widths={[
-            ["32%", "0"],
-            ["40%", "0"],
-            ["28%", "0"],
-          ]}
-        />
-      )
+    return retry ? (
+      <section className="checks-setup">{retry}</section>
+    ) : (
+      <PlaceholderRows
+        label="Loading repositories"
+        widths={[
+          ["32%", "0"],
+          ["40%", "0"],
+          ["28%", "0"],
+        ]}
+      />
     );
   if (!settings.configured) return null;
   if (!settings.installations.length)
@@ -253,7 +258,11 @@ function CheckSetup({
               variant="primary"
               icon={<ServiceLogo service="github" />}
               onClick={() =>
-                leaveFor("/api/integrations/github/start?returnTo=checks")
+                leaveFor(
+                  workspaceApi(
+                    "/api/integrations/github/start?returnTo=checks",
+                  ),
+                )
               }
             >
               Connect GitHub
