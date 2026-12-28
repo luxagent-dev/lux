@@ -64,7 +64,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     let saved: boolean | undefined;
     let updatedAt: string | null = null;
     app.store.update("agent", id, {
-      lastScheduleSkipReason: "Scheduled tests need your own AI key.",
+      lastScheduleSkipReason: "Scheduled runs need your own AI key.",
       skippedScheduledRuns: 1,
     });
     await page.route("**/api/state*", async (route) => {
@@ -104,7 +104,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     await page.goto(`${app.origin}/#agent/${id}`);
     await page
       .getByText(
-        /The last test was skipped. Scheduled tests need your own AI key/,
+        /The last run was skipped. Scheduled runs need your own AI key/,
       )
       .waitFor();
     const keys = page.getByRole("button", {
@@ -128,7 +128,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     const warning = editor.getByText(
       member
         ? /Ask an admin to add an AI key/
-        : /Scheduled tests need your own AI key/,
+        : /Scheduled runs need your own AI key/,
     );
     await warning.waitFor();
     assert.equal(await open.count(), member ? 0 : 1);
@@ -155,7 +155,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     await page.goto(`${app.origin}/#agent/${id}`);
     await page.reload();
     await page
-      .getByText("The last test was skipped. Your AI key was refused.")
+      .getByText("The last run was skipped. Your AI key was refused.")
       .waitFor();
     await openSettings(page, id);
     await editor
@@ -179,7 +179,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     saved = true;
     await page.reload();
     await page
-      .getByText("The last test was skipped. Your AI key was refused.")
+      .getByText("The last run was skipped. Your AI key was refused.")
       .waitFor();
     assert.equal(
       await page.getByRole("button", { name: "Check your key" }).count(),
@@ -195,7 +195,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     saved = false;
     await page.reload();
     await page
-      .getByText("The last test was skipped. Your AI key was refused.")
+      .getByText("The last run was skipped. Your AI key was refused.")
       .waitFor();
 
     saved = true;

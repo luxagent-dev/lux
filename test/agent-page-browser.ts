@@ -300,8 +300,17 @@ try {
         .getByRole("button", { name: "Run now" })
         .boundingBox();
       assert(runBox && runBox.y + runBox.height < (width === 390 ? 844 : 1000));
-      if (width === 390)
-        assert(runBox.width > 300, "Run spans the phone width.");
+      if (width === 390) {
+        const editBox = (await header
+          .getByRole("button", { name: "Edit agent settings" })
+          .boundingBox())!;
+        assert.equal(editBox.y, runBox.y);
+        assert(Math.abs(editBox.width - runBox.width) <= 1);
+        assert(
+          runBox.x + runBox.width - editBox.x > 300,
+          "Edit and Run span the phone width.",
+        );
+      }
       assert.deepEqual(
         await settings
           .getByRole("group", { name: "Agent actions" })

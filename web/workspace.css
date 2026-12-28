@@ -7247,30 +7247,19 @@ g[data-partial][data-dim] > .overview-bar {
     gap: var(--space-4);
   }
   .agent-primary-controls {
-    justify-content: space-between;
     width: 100%;
   }
+  /* Two buttons share a row. A third one gets its own. */
   .agent-primary-controls > * {
-    flex: 1;
+    display: flex;
+    flex: 1 1 40%;
   }
-  .agent-primary-controls > .control-tooltip:has(.icon-label-button) {
-    flex: none;
-    margin-inline-start: calc(var(--space-4) * -1);
+  .agent-primary-controls button {
+    justify-content: center;
+    width: 100%;
   }
   .agent-primary-controls .icon-label-button {
-    width: 44px;
-    padding: 0;
-  }
-  .agent-primary-controls .icon-label-button:focus-visible {
-    box-shadow: none;
-    outline: 2px solid var(--color-kumo-focus);
-    outline-offset: -2px;
-  }
-  .agent-primary-controls .icon-label-button-icon {
-    display: inline-flex;
-  }
-  .agent-primary-controls .icon-label-button-label {
-    display: none;
+    border: 1px solid var(--color-kumo-line);
   }
   .agent-primary-controls button,
   .agent-configuration button,

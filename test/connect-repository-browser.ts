@@ -218,7 +218,7 @@ try {
       await form
         .getByLabel("What to look for (optional)")
         .fill("Check how tax is rounded.");
-      await form.getByLabel("Projected cost limit (USD)").fill("1.50");
+      await form.getByLabel("Cost limit (USD)").fill("1.50");
       await form.getByLabel("Time limit (minutes)").fill("45");
       assert.equal(await sideways(page), 0);
       await shot("form");
@@ -253,6 +253,27 @@ try {
       assert.equal(saved.agent.cronExpression, "30 7 * * *");
       await form.waitFor({ state: "detached" });
       await page.getByRole("button", { name: /^Running app/ }).waitFor();
+      // The page says each thing once.
+      const details = page.locator(".agent-detail-view");
+      assert.equal(
+        await details.locator(".agent-target").innerText(),
+        "northwind/invoices",
+      );
+      assert.equal(await details.locator(".agent-assignment").count(), 0);
+      if (width === 390) {
+        // Edit and Run now are a pair of the same size.
+        const [edit, run] = await Promise.all(
+          ["Edit agent settings", "Run now"].map(
+            async (name) =>
+              (await details
+                .getByRole("button", { name, exact: true })
+                .boundingBox())!,
+          ),
+        );
+        assert.equal(edit!.y, run!.y);
+        assert(Math.abs(edit!.width - run!.width) <= 1);
+        assert(edit!.height >= 44);
+      }
       await shot("saved");
 
       // A link to a branch chooses it. A known repository keeps one project.
