@@ -12,6 +12,7 @@
     "test/connections-browser.ts": 14481,
     "test/credit-start-browser.ts": 35034,
     "test/dashboard-requests-browser.ts": 18479,
+    "test/deferred-browser.ts": 20070,
     "test/demo-page-browser.ts": 3739,
     "test/design-explorer-browser.ts": 148186,
     "test/design-explorer-browser.ts#width=1440,theme=dark": 33517,
@@ -27,6 +28,7 @@
     "test/idle-polling-browser.ts": 35804,
     "test/integration-screens-browser.ts": 23257,
     "test/loading-browser.ts": 85226,
+    "test/model-brand-icons-browser.ts": 45840,
     "test/phone-navigation-browser.ts": 17480,
     "test/portrait-browser.ts": 23570,
     "test/portrait-browser.ts#width=1440,theme=dark": 8151,
@@ -141,6 +143,7 @@
     "test/next-address-browser.ts": 188290,
     "test/operational-health-http.ts": 4785,
     "test/page-crash-logs-http.ts": 4267,
+    "test/performance-hydration.ts": 12390,
     "test/performance-render.ts": 94318,
     "test/preview-checks-browser.ts": 84874,
     "test/request-alerts-http.ts": 5044,
@@ -158,6 +161,7 @@
     "test/sign-in-page-browser.ts#journey=recovery": 70961,
     "test/signed-out-browser-errors-http.ts": 5748,
     "test/synthetics-report-http.ts": 16955,
+    "test/triage-alerts-browser.ts": 29230,
     "test/workspace-invitation-email-http.ts": 14547
   },
   "unit": {
