@@ -4,6 +4,8 @@ Lux runs software test agents with a specific assignment against a web app, HTTP
 
 You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, Discord, or the command line.
 
+[Contribute to Lux](CONTRIBUTING.md) · [Find your way around the code](CONTRIBUTING.md#architecture)
+
 ## Features
 
 - **Scoped agents.** Set an assignment, role, method/path scope, stop rule, and limits on cost, time, actions, and findings.
@@ -140,18 +142,7 @@ See [DEPLOYMENT.md](DEPLOYMENT.md). Installing or building Lux creates no cloud 
 
 ## Development
 
-```sh
-bun run check          # typecheck (needs Bun 1.5.0+)
-bun run lint
-bun run test           # unit tests
-bun run test:browser   # browser checks
-bun run test:local     # offline local infrastructure checks
-bun run demo           # a sample target with a deliberate login bug on :3200
-```
-
-`bun run test:live` runs paid model checks and needs `LUX_LOCAL_API_TOKEN` in `.env.local`. The other tests need no API key.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. Report security issues as described in [SECURITY.md](SECURITY.md).
+See [contributor setup and checks](CONTRIBUTING.md#setup). To run one unit test file through the normal test harness, use `bun run test:unit test/schedule-form.test.ts`. Report security issues as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

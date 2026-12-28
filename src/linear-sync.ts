@@ -1,3 +1,4 @@
+import { messageLink } from "./message-links.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import * as z from "zod";
 import { isPersonRemoved } from "./account-status.ts";
@@ -174,7 +175,13 @@ export async function reportFixCheckToLinear(
       { id: link.id, stateId: target.id },
     );
   }
-  const run = `${appOrigin()}/#run/${status.runId}`;
+  const run = await messageLink(
+    "linear",
+    store,
+    appOrigin(),
+    "run",
+    status.runId,
+  );
   await graphQL(
     token,
     "mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }",
