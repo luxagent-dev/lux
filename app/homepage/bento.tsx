@@ -1,6 +1,6 @@
 import { features } from "./content/site.ts";
 import type { FeatureCell } from "./content/types.ts";
-import { ActionLink } from "./action-link.tsx";
+import { ActionLink, TextLink } from "./action-link.tsx";
 import { Icon } from "./icons.tsx";
 import { Section, SectionHeading } from "./ui.tsx";
 
@@ -58,20 +58,6 @@ function Case({ cell }: { cell: FeatureCell }) {
           ))}
         </ul>
       );
-    case "covered":
-      return (
-        <div className="relative mb-4 overflow-hidden rounded-[0.75rem] border border-line-strong bg-[#101010] px-4 pt-4">
-          <p className="text-[1.0625rem] leading-6 text-danger">
-            {cell.message}
-          </p>
-          {/* pulled up over the message, as in the finding */}
-          <p className="relative -mx-4 -mt-[0.6875rem] border-t border-white/[0.1] bg-[#171717] p-3">
-            <span className="flex h-11 items-center justify-center rounded-full bg-cream text-[1.0625rem] font-medium text-[#141414]">
-              {cell.button}
-            </span>
-          </p>
-        </div>
-      );
   }
 }
 
@@ -120,6 +106,12 @@ export function Bento() {
             </article>
           ))}
         </div>
+      </div>
+      <div className="mt-8 flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="max-w-[38rem] text-[1.125rem] font-medium leading-[1.75rem] text-[#a4a4a2]">
+          {features.source.text}
+        </p>
+        <TextLink to={features.source.link} />
       </div>
     </Section>
   );

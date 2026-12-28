@@ -42,11 +42,11 @@ export function homeMarkdown() {
               cell.lead,
               ...cell.rows.map(({ name, value }) => `- ${name}: ${value}`),
             ]
-          : cell.kind === "list"
-            ? cell.items.map(({ text }) => `- ${text}`)
-            : [cell.message, cell.button]),
+          : cell.items.map(({ text }) => `- ${text}`)),
         cell.end.text,
       ]),
+      features.source.text,
+      link(features.source.link),
       ...(includeHomePricing
         ? [
             ...heading(pricing),

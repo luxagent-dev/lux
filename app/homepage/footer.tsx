@@ -1,5 +1,5 @@
 import { footer, site } from "./content/site.ts";
-import { ActionLink } from "./action-link.tsx";
+import { ActionLink, TextLink } from "./action-link.tsx";
 import { PhotoScene } from "./photo-scene.tsx";
 import { grain, southStack } from "./south-stack.ts";
 import { Container, LogoMark } from "./ui.tsx";
@@ -42,6 +42,9 @@ export function Footer({
               <p className="mt-[1.125rem] max-w-[19.375rem] text-[1.125rem] font-medium leading-[1.625rem] text-[#a6a6a4]">
                 {footer.text}
               </p>
+              <div className="mt-5">
+                <TextLink to={footer.source} />
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-x-6 gap-y-9 sm:grid-cols-[repeat(4,auto)] lg:gap-x-14">
               {columns.map(({ title, links }) => (

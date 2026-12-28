@@ -1,7 +1,8 @@
+import { TextLink } from "./action-link.tsx";
 import { pricing } from "./content/site.ts";
 import { PillButton, Section, SectionHeading } from "./ui.tsx";
 
-/** Who bills you, and how you limit it, as two equal cards. */
+/** The two ways to pay, as two equal cards. */
 export function Pricing() {
   const { ways } = pricing;
   return (
@@ -29,6 +30,9 @@ export function Pricing() {
             </PillButton>
           </article>
         ))}
+      </div>
+      <div className="mt-8">
+        <TextLink to={pricing.prices} />
       </div>
     </Section>
   );
