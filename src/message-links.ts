@@ -1,5 +1,5 @@
 import type { PostgresStore } from "./postgres.ts";
-import type { PageKind } from "./page-address.ts";
+import { stableRecordPath, type PageKind } from "./record-path.ts";
 
 type Destination =
   | "slack"
@@ -49,7 +49,9 @@ export async function messageLinks(
   const paths = (kind: PageKind, id: string) => {
     const key = keys.get(kind + "/" + id);
     return [
-      ...(key ? names.map((name) => `/${name}/${kind}/${key}`) : []),
+      ...(key
+        ? names.map((name) => stableRecordPath(name, { kind, key }))
+        : []),
       "/#" + kind + "/" + id,
     ];
   };
