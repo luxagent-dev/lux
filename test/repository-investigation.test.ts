@@ -30,6 +30,7 @@ import type { Agent, Project, Run } from "../src/domain.ts";
 import { findQuote } from "../src/code-evidence.ts";
 import { githubIssueReport } from "../src/github-issue.ts";
 import { newestCommit } from "../src/github-source.ts";
+import { preflight } from "../src/preflight.ts";
 import { quickstartDraft } from "../src/quickstart.ts";
 import { projectRepository } from "../src/repository-address.ts";
 import { AgentsAPI } from "../src/provider.ts";
@@ -483,7 +484,7 @@ test(
       );
       const issue = await githubIssueReport(store, saved[0]!.id);
       assert.equal(issue.repository, "acme/shop");
-      assert(issue.body.includes(saved[0]!.sourceCode![0]!.url));
+      assert(issue.body.includes(saved[0]!.sourceCode[0]!.url));
 
       // Later runs know the bug, read the newest commit and link a repeat.
       const again = await investigate(
@@ -555,6 +556,25 @@ test(
         assert.equal(refused.sessions, 0);
       }
       await assert.rejects(newestCommit("acme/shop", "nex"), /no branch/);
+
+      // The check before a run says the same.
+      for (const [name, status, detail] of [
+        [undefined, "pass", /acme\/shop, branch main, at commit aaaaaaa/],
+        ["gone", "fail", /no branch named gone/],
+      ] as const) {
+        const { checks } = await preflight(
+          store,
+          (await makeAgent(shop, name)).id,
+          async () => true,
+          { hostedServer: true },
+        );
+        const access = checks.find(
+          (item) => item.label === "Repository access",
+        );
+        assert.equal(access?.status, status);
+        assert.match(access.detail, detail);
+        assert(!checks.some((item) => item.label === "Target access"));
+      }
 
       // An outage passes: the run waits, then starts.
       const waiting = await makeRun(shop, agent);
