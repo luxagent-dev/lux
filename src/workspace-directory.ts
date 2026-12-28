@@ -14,7 +14,7 @@ import {
   cancelInvitationsTo,
   endAdministratorAccess,
 } from "./administrator-access.ts";
-import { jsonBody } from "./hosted-api.ts";
+import { jsonBody } from "./request-body.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import {
   forgetIdentityChecks,
