@@ -215,7 +215,7 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 
 **W2.** Page text for the homepage is in `content/site.ts`. Everything it says must be true of Lux today.
 
-**W3.** Lux finds and fixes bugs in a codebase. You must not call it visual QA, a tester of UI or UX, or a swarm. Until a person can connect a repository and run an investigation, no guide or doc may give steps for it. Say "source-available" or "View source on GitHub", not "open source". Name Lux credits before a person's own key.
+**W3.** Lux finds and fixes bugs in a codebase. You must not call it visual QA, a tester of UI or UX, or a swarm. Lead with investigating a repository. Say that it must be a public GitHub repository, and that Lux reads the code and does not run it. Call testing a running app a way to check bugs. Say "source-available" or "View source on GitHub", not "open source". Name Lux credits before a person's own key.
 
 ## Dashboard
 
