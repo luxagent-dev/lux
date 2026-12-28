@@ -1,13 +1,10 @@
-import { ensure, UserError } from "./domain.ts";
+import { UserError } from "./user-error.ts";
 
 export async function jsonBody(request: Request, limit = 128000) {
-  ensure(
-    request.headers.get("content-type")?.startsWith("application/json"),
-    "Use JSON requests.",
-    415,
-  );
+  if (!request.headers.get("content-type")?.startsWith("application/json"))
+    throw new UserError("Use JSON requests.", 415);
   const reader = request.body?.getReader();
-  ensure(reader, "Request body is required.");
+  if (!reader) throw new UserError("Request body is required.");
   let size = 0;
   const chunks: Uint8Array[] = [];
   try {
@@ -15,7 +12,7 @@ export async function jsonBody(request: Request, limit = 128000) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.length;
-      ensure(size <= limit, "Request body too large.", 413);
+      if (!(size <= limit)) throw new UserError("Request body too large.", 413);
       chunks.push(value);
     }
   } finally {
