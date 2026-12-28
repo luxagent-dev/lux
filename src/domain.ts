@@ -26,7 +26,7 @@ import type { AttachmentSelection } from "./finding-report.ts";
 import * as z from "zod";
 import { createHash } from "node:crypto";
 import { softwarePlanSchema } from "./software-plan.ts";
-import { validateSchedule } from "./schedule.ts";
+import { validateSchedule } from "./schedule-validation.ts";
 import { DEFAULT_TEST } from "./test-defaults.ts";
 
 import { MODEL_IDS } from "./models.ts";
