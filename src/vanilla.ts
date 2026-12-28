@@ -93,6 +93,13 @@ import { settleReservation } from "./account-allowances.ts";
 
 const BROWSER_STARTUP_EXPIRED = "Browser startup exceeded three minutes";
 
+// Keeps the first time, so later cleanup adds nothing to the sandbox's cost.
+const recordSandboxEnd = (store: PostgresStore, run: Run, at?: string) =>
+  store.query(
+    "UPDATE lux_reservations SET machine_stopped_at=COALESCE(machine_stopped_at,GREATEST(machine_started_at,COALESCE($3::timestamptz,now()))) WHERE owner=$1 AND attempt_id=$2 AND worker_region IN ('openai','anthropic','google') AND machine_started_at IS NOT NULL",
+    [store.owner, run.sessionAttempt, at ?? null],
+  );
+
 async function complete(
   store: PostgresStore,
   run: Run,
@@ -111,10 +118,7 @@ async function complete(
         "UPDATE lux_sessions SET closed=true WHERE owner=$1 AND run_id=$2 AND session_id=$3",
         [store.owner, run.id, run.sessionId],
       );
-    await store.query(
-      "UPDATE lux_reservations SET machine_stopped_at=COALESCE(machine_stopped_at,now()) WHERE owner=$1 AND attempt_id=$2 AND worker_region IN ('openai','anthropic','google') AND machine_started_at IS NOT NULL",
-      [store.owner, run.sessionAttempt],
-    );
+    await recordSandboxEnd(store, run);
     await store.update("run", run.id, {
       state,
       sessionCreating: false,
@@ -552,6 +556,8 @@ async function finish(
       }
       if (!absenceConfirmed) return;
     }
+    // The provider lists no session, so nothing ran after the stop.
+    await recordSandboxEnd(store, run, run.stoppingAt);
     await api.cleanupAttempt();
     if (!(await deleteRunVault(store, run, api, absenceConfirmed))) return;
     if (run.sessionCreating && run.stopReason === BROWSER_STARTUP_EXPIRED)
@@ -639,6 +645,7 @@ async function finish(
       if (!(error instanceof APIError) || error.status !== 404) throw error;
     }
   }
+  await recordSandboxEnd(store, run);
   await api.cleanupAttempt();
   if (!(await deleteRunVault(store, run, api))) return;
   const outstanding = (await store.forRun("resource", run.id)).filter(

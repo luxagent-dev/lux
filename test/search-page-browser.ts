@@ -609,7 +609,15 @@ try {
       await settled(page, "slow");
       assert.equal(await page.locator("[data-search-row]").count(), 5);
       assert.equal(
-        await page.locator("[data-finding-id] .finding-list-state").count(),
+        await page
+          .locator(
+            "[data-finding-id] .finding-list-state .finding-workflow-mark",
+          )
+          .count(),
+        5,
+      );
+      assert.equal(
+        await page.locator("[data-finding-id] .severity-grid").count(),
         5,
       );
       assert.equal(
