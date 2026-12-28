@@ -2,7 +2,7 @@
 
 import { agents } from "./content/demo.ts";
 import { limits } from "./content/settings.ts";
-import type { Agent } from "./content/types.ts";
+import type { Agent, Run } from "./content/types.ts";
 import { Detail, Facts, Part } from "./console-details.tsx";
 import {
   Button,
@@ -30,11 +30,11 @@ const LOOK: Record<State, string> = {
 /** An agent has findings to review until the last one is settled, also when a later run finds nothing. */
 function read(agent: Agent, app: ConsoleState) {
   const runs = app.runs.filter((r) => r.agent === agent.id);
-  const open = runs.find((r) =>
-    r.findings.some((id) =>
-      app.findings.some((f) => f.id === id && pending(f.status)),
-    ),
-  );
+  const waiting = (r: Run) =>
+    r.findings
+      .map((id) => app.findings.find((f) => f.id === id))
+      .find((f) => f && pending(f.status));
+  const open = runs.find(waiting);
   const last = runs[0] && app.running(runs[0]) ? runs[0] : (open ?? runs[0]);
   const state: State = !last
     ? "none"
@@ -43,7 +43,15 @@ function read(agent: Agent, app: ConsoleState) {
       : open
         ? "review"
         : "passing";
-  return { agent, runs, last, state };
+  // A run keeps what it found. The agent names only what is still open.
+  const text = !last
+    ? agent.repo
+    : state === "review"
+      ? waiting(last)!.title
+      : state === "passing" && last.findings.length
+        ? "No open bugs"
+        : outcome(last, app.findings, state === "running").text;
+  return { agent, runs, last, state, text };
 }
 
 function StateMark({ state }: { state: State }) {
@@ -80,7 +88,7 @@ export function AgentsView({
     if (!some.length) return null;
     return (
       <Group key={state} title={LOOK[state]} count={some.length}>
-        {some.map(({ agent, last }) => (
+        {some.map(({ agent, last, text }) => (
           <button
             key={agent.id}
             type="button"
@@ -93,9 +101,7 @@ export function AgentsView({
             <span
               className={`max-lg:col-start-2 max-lg:col-end-4 max-lg:row-start-2 lg:truncate ${state === "review" ? "text-[#e6e6e4]" : small}`}
             >
-              {last
-                ? outcome(last, app.findings, app.running(last)).text
-                : agent.repo}
+              {text}
             </span>
             <span className={`max-lg:hidden ${small}`}>
               {agent.schedule ?? agent.project}

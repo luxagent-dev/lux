@@ -957,6 +957,55 @@ try {
       await context.close();
     }),
   );
+  // An agent names a bug that is still open, never one that was closed.
+  await Promise.all(
+    Object.entries({ desktop, phone }).map(async ([size, options]) => {
+      const { context, page, errors } = await homepage(options, "/#console");
+      const product = page.getByRole("region", { name: "Product" });
+      const tab = (name: string) =>
+        product
+          .getByRole("button", { name: new RegExp(`^${name}( \\d+)?$`) })
+          .filter({ visible: true })
+          .first()
+          .click();
+      const shop = product.locator('[data-row="shop"]');
+      const close = async (title: string) => {
+        await tab("Findings");
+        await product
+          .locator("[data-row]")
+          .filter({ hasText: title, visible: true })
+          .first()
+          .click();
+        const state = product
+          .getByRole("button", { name: /^State: / })
+          .filter({ visible: true });
+        await state.click();
+        await page
+          .getByRole("menu")
+          .getByRole("menuitemradio", { name: "Invalid", exact: true })
+          .click();
+      };
+      const bugs = [
+        "A slow payment charges the customer twice",
+        "Discounts vanish at the bank check",
+        "A slow payment looks like a failed one",
+        "Two people can buy the last bag",
+      ];
+      await tab("Agents");
+      await shop.getByText(bugs[0]!, { exact: true }).waitFor();
+      for (const [index, bug] of bugs.entries()) {
+        await close(bug);
+        await tab("Agents");
+        await shop
+          .getByText(bugs[index + 1] ?? "No open bugs", { exact: true })
+          .waitFor();
+      }
+      assert.deepEqual(errors, [], size);
+      await context.close();
+    }),
+  );
+  checks.push("console: an agent names only bugs that are still open");
+
   const [homeText, index] = await Promise.all(
     ["/home.md", "/llms.txt"].map(async (path) =>
       (await fetch(app.origin + path)).text(),
