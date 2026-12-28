@@ -19,7 +19,7 @@ Lux can read your code before it tests. It lists what could go wrong, tries each
 Connect Lux to [Claude Code or Codex](/guides/claude-code-and-codex), then send this.
 
 ```text
-Use Lux to find bugs in <your app's address>. Save <owner>/<repository> as the project's source repository, so Lux reads the code first. Run it every day at 2:00 AM with a cost limit of $2 a run. Show me the settings before you save them.
+Use Lux to find bugs in <your app's address>. Save <owner>/<repository> as the project's source repository, so Lux reads the code first. Run it every day at 2:00 AM in my time zone, up to 31 runs a month, with a cost limit of $2 a run. Show me the settings before you save them.
 ```
 
 Lux credits pay for runs you start yourself. Scheduled runs need your own OpenAI, Anthropic, or Google key.
