@@ -97,6 +97,10 @@ async function savedBy({ input, before }: Unanswered, request: RequestFn) {
   );
 }
 
+// The form scrolls, so its message can be below the part that is visible.
+const showError = (element: HTMLElement | null) =>
+  element?.scrollIntoView({ block: "nearest" });
+
 /** The one form for a new investigation: which code to read, for how long, and when. */
 export function InvestigationDialog({
   initial,
@@ -552,7 +556,7 @@ export function InvestigationDialog({
               </>
             ) : null}
             {error ? (
-              <p className="form-error" role="alert">
+              <p ref={showError} className="form-error" role="alert">
                 {error}
               </p>
             ) : null}

@@ -119,9 +119,9 @@ export function FirstInvestigation({
       </form>
       {testApp ? (
         <Button
+          id="first-test-app"
           type="button"
-          variant="ghost"
-          className="investigation-app"
+          variant="secondary"
           onClick={testApp}
         >
           Test an app

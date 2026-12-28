@@ -81,7 +81,7 @@ try {
           .locator(selector)
           .evaluate((element) => element.getBoundingClientRect().left);
       assert.equal(
-        await edge(".first-investigation > .investigation-app"),
+        await edge("#first-test-app"),
         await edge("#first-repository"),
       );
       await shot("first-screen-app");
@@ -216,6 +216,12 @@ try {
         "Lux saved this investigation when you tried before, without your later changes. It runs on its schedule. Close this window to see it, or save again to add another.",
       );
       await shot("later-change");
+      const alert = await form.getByRole("alert").boundingBox();
+      const button = await save.boundingBox();
+      assert(
+        alert && button && alert.y + alert.height <= button.y,
+        "The message is above the buttons, not behind them.",
+      );
       assert.equal((await agents()).length, 4);
       await form.getByRole("button", { name: "Cancel" }).click();
 
