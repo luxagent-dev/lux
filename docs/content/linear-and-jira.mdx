@@ -1,0 +1,28 @@
+---
+title: Linear and Jira
+description: Turn a finding into an issue, with the steps, the cause and a link back to Lux.
+---
+
+An administrator connects each of these once, for the whole workspace.
+
+## Linear
+
+Open **Connections**, choose **Linear**, and select **Connect Linear**.
+
+Then open a finding and select **Create Linear issue**. Choose a team, and keep it as the default for the project if you like. You can also link an issue that already exists.
+
+Lux and Linear stay in step:
+
+- When you move the issue to done, Lux marks the finding fixed and [checks it](/check-fixes).
+- If the bug is gone, Lux says so on the issue.
+- If it's still there, Lux moves the issue back to started and adds a comment.
+
+## Jira
+
+You need Jira Cloud and an API token from your Atlassian account.
+
+1. Open **Connections**, then **Jira**.
+2. Enter your site, such as `https://your-team.atlassian.net`, your Atlassian email, the token, and the key of the project that gets the issues, such as `WEB`.
+3. Select **Save Jira**.
+
+Then open a finding, open **More actions**, and select **Jira issue**. Lux files it as a bug if the project has that type. The finding shows the issue's status from then on.
