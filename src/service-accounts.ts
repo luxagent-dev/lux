@@ -6,7 +6,7 @@ import { cancelInvitationsFrom } from "./invitation-access.ts";
 import type { Agent } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { CustomerAccess } from "./customer-access.ts";
-import { jsonBody } from "./hosted-api.ts";
+import { jsonBody } from "./request-body.ts";
 import { digest } from "./secrets.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { rolePermissions } from "./workspace-roles.ts";
