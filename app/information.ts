@@ -2,7 +2,7 @@
 export const SUPPORT_EMAIL = "support@luxagent.dev";
 
 // The day the Privacy and Terms text on the site last changed.
-const POLICIES_UPDATED = "Last updated December 28, 2026";
+const POLICIES_UPDATED = "Last updated December 29, 2026";
 
 export type PublicPage = {
   title: string;
@@ -79,9 +79,11 @@ export const informationPages: Record<string, PublicPage> = {
         "Retention and requests",
         [
           "Evidence is kept for 30 days after a run ends by default. Account settings can change this to between 1 and 365 days.",
+          "For Gemini runs, Lux also keeps an encrypted copy of the agent's session until the run or the account is deleted.",
           "Evidence removal does not remove run records, activity, or findings. Code that a finding quotes stays with the finding.",
           "An admin of a company workspace can delete a run's activity, evidence, and findings. Usage, payment, and security records stay.",
           "When an account is deleted, Lux stops its runs and deletes its saved keys, credentials, files, and connections. Its projects, agents, runs, findings, and payment records stay, and so do company workspaces. Evidence is deleted when its period ends.",
+          "A GitHub connection you made in a company workspace stays until someone disconnects it there or you revoke Lux on GitHub.",
           "Deleted evidence and records can stay in backups for a limited time.",
           "When a hosted run ends, Lux asks the model provider to delete its session. Provider records can have separate retention periods.",
           "Contact support for account or data requests.",
