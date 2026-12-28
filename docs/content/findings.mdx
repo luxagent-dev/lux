@@ -25,7 +25,7 @@ description: Read a finding, decide what happens to it, and keep the list short.
 The menu at the bottom shows the state of the finding. A new one is in **Triage**. Move it to **Planned** or **In progress**, or close it:
 
 - **Fixed** when the bug is gone. Lux moves it there itself after it has [checked the fix](/check-fixes).
-- **Invalid** when the software is meant to work that way. Say why. Later runs read your reason and don't report it again.
+- **Invalid** when the software is meant to work that way. Say why. Later runs read your reason and don't report it again. **Not a bug**, under **More actions**, does the same.
 - **Duplicate** when another finding covers it.
 
 If your team uses other states, open **Filter and view** above the list, then **Queue settings**.
@@ -33,6 +33,13 @@ If your team uses other states, open **Filter and view** above the list, then **
 ## Hand it on
 
 **More actions**, next to the state, has the rest:
+
+<Picture
+  name="finding-actions"
+  alt="The open More actions menu, next to the Triage button at the bottom of a finding. It has Mark fixed, Priority, assignee and tags, Add note, Snooze finding, Not a bug, copying and downloading the report, and issues for Linear, GitHub and Jira."
+  width={540}
+  height={528}
+/>
 
 - **Priority, assignee and tags** gives it to someone in the workspace.
 - **Add note** leaves something for the team to read.
