@@ -192,7 +192,8 @@ export function uid() {
 }
 // Links to the demo hold these numbers. A record that joins the sample data later
 // takes its own from another range, so the older ones keep theirs.
-let added = 0xa00000;
+const FIRST_ADDED = 0xa00000;
+let added = FIRST_ADDED;
 export function addedRecords<T>(create: () => T): T {
   const kept = counter;
   counter = added;
@@ -272,6 +273,10 @@ export function agentRecord(
 }
 
 export function createDb(): Db {
+  // Every new demo starts from the same numbers, so a link opens the same record
+  // however often the sample data is made.
+  counter = 0;
+  added = FIRST_ADDED;
   const shop = project(
     "Storefront",
     "https://shop.example.com",

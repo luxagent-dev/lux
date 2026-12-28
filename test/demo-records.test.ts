@@ -1,6 +1,7 @@
 // Failure cases: a record that joins the demo's sample data moves the numbers of
-// the older ones, so a saved link opens something else; a run that finds the
-// same bugs again says that it found none.
+// the older ones, so a saved link opens something else; the numbers depend on the
+// visitor's date or time zone, or on a demo that was made before; a run that
+// finds the same bugs again says that it found none.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -36,14 +37,45 @@ const sample = () => {
   return db;
 };
 
+const records = (db: ReturnType<typeof sample>) => [
+  ...db.projects.map((item) => [item.id, item.name] as const),
+  ...db.agents.map((item) => [item.id, item.name] as const),
+  ...db.runs.map((item) => [item.id, item.snapshot.agent.name] as const),
+  ...db.findings.map((item) => [item.id, item.title] as const),
+];
+
+test("the numbers are the same everywhere, on any day, every time", (t) => {
+  const first = records(sample());
+  const zone = process.env.TZ;
+  t.after(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+  t.mock.timers.enable({ apis: ["Date"] });
+  for (const place of [
+    "UTC",
+    "Asia/Kolkata",
+    "America/Los_Angeles",
+    "Pacific/Kiritimati",
+  ]) {
+    process.env.TZ = place;
+    for (const date of [
+      "2026-12-28T12:27:04Z",
+      "2026-12-31T23:59:59Z",
+      "2027-01-01T00:00:00Z",
+      "2027-02-28T18:30:00Z",
+      "2027-03-14T10:00:00Z",
+      "2028-02-29T05:00:00Z",
+    ]) {
+      t.mock.timers.setTime(Date.parse(date));
+      assert.deepEqual(records(sample()), first, `${place} ${date}`);
+    }
+  }
+});
+
 test("old links to the demo open the same records", () => {
   const db = sample();
-  const names = new Map<string, string>([
-    ...db.projects.map((item) => [item.id, item.name] as const),
-    ...db.agents.map((item) => [item.id, item.name] as const),
-    ...db.runs.map((item) => [item.id, item.snapshot.agent.name] as const),
-    ...db.findings.map((item) => [item.id, item.title] as const),
-  ]);
+  const names = new Map<string, string>(records(db));
   for (const [number, name] of PINS)
     assert.equal(
       names.get(`d3000000-0000-4000-8000-${number.padStart(12, "0")}`),
