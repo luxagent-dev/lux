@@ -20,7 +20,7 @@ export const customerGuide = {
   administration:
     "Platform admins use /admin after signing in with their normal Clerk account. An administrator explicitly grants access by stable Clerk user ID. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. Read /operator/health for stage backlogs and successful reconciliation times. POST /operator/cleanup/acknowledge requires an operator with observe and cleanup scopes, a deleted customer account, closed compute and sessions, and independent confirmation of target cleanup. Reuse the same idempotency key and body after a lost response. The same operator authorization applies to every request.",
   about:
-    "Lux finds bugs in running software and can draft fixes. Each run needs a web app, HTTP API, MCP server, or CLI to test. If the code is in a public GitHub repository, set the project's sourceRepository so agents read it first. Only hosted runs read it, not local workers. Lux can't investigate a repository with nothing running yet. If the user asks for that, say so and ask where the software runs.",
+    "Lux finds bugs in code and in running software, and can draft fixes. To investigate a public GitHub repository, with nothing running, use its address as a project's origin; see repositories. Lux reads that code and does not run it. Private repositories are not supported. A run can also test a web app, HTTP API, MCP server, or CLI. If that software's code is in a public GitHub repository, set the project's sourceRepository so agents read it first. Only hosted runs read code, not local workers. Scheduled runs need the customer's own provider key.",
   basePath: "/api/v1",
   model: MODEL,
   models: MODELS,
@@ -527,7 +527,7 @@ export const customerGuide = {
       "POST",
       "/quickstart/plan",
       "read",
-      "Turn a prompt with the app or documentation URL into a draft project and agent: {prompt}. Saves nothing. Review the draft, then save it with /quickstart/approve.",
+      "Turn a prompt with the app, GitHub repository, or documentation URL into a draft project and agent: {prompt}. Saves nothing. Review the draft, then save it with /quickstart/approve.",
     ],
     [
       "POST",
