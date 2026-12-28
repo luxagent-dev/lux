@@ -1,5 +1,5 @@
 // The sandbox runner in a real Linux container, with real test runners and
-// packages from the npm registry. Needs Docker and the network, so it is not
+// packages from the npm registry. Needs Podman and the network, so it is not
 // part of CI: run it after changing src/repository-test-runner.ts.
 //
 //   node test/repository-test-sandbox.ts
@@ -11,22 +11,26 @@
 // elsewhere; the runner carries on in a sandbox that can't separate anything.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { build } from "esbuild";
 import { failureMarker } from "../src/repository-test-rules.ts";
 
 const run = promisify(execFile);
+// Another engine with the same commands works too.
+const ENGINE = process.env.LUX_CONTAINER_ENGINE || "podman";
 const IMAGE = "lux-runner-test";
 const marker = failureMarker("The total leaves out the first item");
 const root = await mkdtemp(join(tmpdir(), "lux-sandbox-"));
-await run("docker", [
+await run(ENGINE, [
   "build",
   "-q",
   "-t",
   IMAGE,
+  "-f",
+  "test/repository-test-sandbox/Containerfile",
   "test/repository-test-sandbox",
 ]);
 await build({
@@ -47,9 +51,11 @@ type Setup = {
   packages?: Record<string, string>;
   manager?: "npm" | "pnpm";
   lock?: string;
-  test?: { path: string; runner: string; content: string };
   scripts?: Record<string, string>;
   separate?: boolean;
+  /** Files of an earlier version of the fix, and the test it was saved with. */
+  earlierFix?: Files;
+  saved?: { path: string; content: string };
 };
 type Answer = {
   status: string;
@@ -85,7 +91,7 @@ async function sandbox(setup: Setup) {
     await writeFile(join(repository, path), content);
   }
   const id = (
-    await run("docker", [
+    await run(ENGINE, [
       "run",
       "-d",
       "--rm",
@@ -112,11 +118,14 @@ async function sandbox(setup: Setup) {
     ])
   ).stdout.trim();
   const exec = async (script: string) => {
-    const ran = await run("docker", ["exec", id, "sh", "-c", script], {
+    const ran = await run(ENGINE, ["exec", id, "sh", "-c", script], {
       maxBuffer: 10_000_000,
     }).catch((error: { stdout: string; stderr: string }) => error);
     return ran.stdout + ran.stderr;
   };
+  // A shared folder can show a new file before all of it is there.
+  const put = (from: string, to: string) =>
+    run(ENGINE, ["cp", from, `${id}:${to}`]);
   if (setup.lock)
     await writeFile(
       join(repository, setup.lock.split("\n")[0]!),
@@ -137,7 +146,18 @@ async function sandbox(setup: Setup) {
     )
   ).trim();
   assert.match(commit, /^[a-f0-9]{40}$/, `${setup.name}: ${commit}`);
-  await cp(join(root, "run.cjs"), join(folder, "run.cjs"));
+  let from: string | undefined;
+  if (setup.earlierFix) {
+    for (const [path, content] of Object.entries(setup.earlierFix)) {
+      await mkdir(dirname(join(repository, path)), { recursive: true });
+      await writeFile(join(repository, path), content);
+    }
+    from = (
+      await exec(
+        `cd /fixtures/acme/shop.git && git add -Af && git -c user.name=t -c user.email=t@t.test commit -qm two && git rev-parse HEAD`,
+      )
+    ).trim();
+  }
   await writeFile(
     join(folder, "config.json"),
     JSON.stringify({
@@ -145,23 +165,27 @@ async function sandbox(setup: Setup) {
       repository: "acme/shop",
       commit,
       marker,
-      fix: { sourcePaths: ["src"], checkScripts: ["test"] },
+      fix: { sourcePaths: ["src"], checkScripts: ["test"], from },
+      ...(setup.saved
+        ? { test: { ...setup.saved, directory: ".", runner: "node" } }
+        : {}),
     }),
   );
-  await exec(
-    `mkdir -p /workspace/lux-tests && cp /fixtures/run.cjs /fixtures/config.json /workspace/lux-tests/`,
-  );
+  await exec("mkdir -p /workspace/lux-tests");
+  await put(join(root, "run.cjs"), "/workspace/lux-tests/run.cjs");
+  await put(join(folder, "config.json"), "/workspace/lux-tests/config.json");
   const lux = (command: string) =>
     exec(`node /workspace/lux-tests/run.cjs ${command}`);
-  const answer = async () =>
-    JSON.parse(
-      await exec("cat /workspace/outputs/repository-test.json"),
-    ) as Answer;
+  const answer = async (printed: string) => {
+    const saved = await exec("cat /workspace/outputs/repository-test.json");
+    assert(saved.startsWith("{"), `No result. The runner said: ${printed}`);
+    return JSON.parse(saved) as Answer;
+  };
   const edit = async (path: string, content: string) => {
     await writeFile(join(folder, "edit"), content);
-    await exec(
-      `mkdir -p "$(dirname /workspace/repository/${path})" && cp /fixtures/edit /workspace/repository/${path}`,
-    );
+    const target = `/workspace/repository/${path}`;
+    await exec(`mkdir -p "$(dirname ${target})"`);
+    await put(join(folder, "edit"), target);
   };
   return {
     exec,
@@ -170,18 +194,18 @@ async function sandbox(setup: Setup) {
     edit,
     prepare: async () => {
       const printed = await lux("prepare");
-      return { printed, ...(await answer()) };
+      return { printed, ...(await answer(printed)) };
     },
     reproduce: async (path: string, runner: string, content: string) => {
       await edit(path, content);
       const printed = await lux(`reproduce ${path} --runner ${runner}`);
-      return { printed, ...(await answer()) };
+      return { printed, ...(await answer(printed)) };
     },
     after: async () => {
       const printed = await lux("after");
-      return { printed, ...(await answer()).fix! };
+      return { printed, ...(await answer(printed)).fix! };
     },
-    end: () => run("docker", ["kill", id]).catch(() => {}),
+    end: () => run(ENGINE, ["kill", id]).catch(() => {}),
   };
 }
 
@@ -351,6 +375,41 @@ cases["a fix can't change what decides the test"] = async () => {
   }
 };
 
+cases["a later version of a fix continues from the earlier one"] = async () => {
+  const saved = { path: "test/total.test.js", content: tests.node };
+  const box = await sandbox({
+    name: "later",
+    files: {},
+    saved,
+    earlierFix: {
+      "src/total.js": fixed,
+      "src/extra.js": "export const extra = 1;\n",
+      [saved.path]: saved.content,
+    },
+  });
+  try {
+    // The saved test runs on the code without any fix.
+    const ready = await box.prepare();
+    assert.equal(ready.status, "reproduced", ready.printed);
+    assert.equal(
+      await box.exec("cat /workspace/repository/src/total.js"),
+      fixed,
+    );
+    assert.match(
+      await box.lux(`reproduce ${saved.path} --runner node`),
+      /already saved/,
+    );
+    await box.edit("src/extra.js", "export const extra = 2;\n");
+    const after = await box.after();
+    assert.equal(after.status, "passes", after.printed);
+    await box.edit("src/total.js", source);
+    const undone = await box.after();
+    assert.equal(undone.status, "fails", undone.printed);
+  } finally {
+    await box.end();
+  }
+};
+
 cases["repository code is alone"] = async () => {
   const box = await sandbox({ name: "alone", files: {} });
   try {
@@ -387,7 +446,9 @@ console.log("\\u001b[31mghp_abcdefghijklmnop0123456789 password=hunter22\\u0007"
       network: [false, false, false],
     });
     assert(
-      !/ghp_|hunter22|\u001b|\u0007/.test(look.output! + look.printed),
+      ["ghp_", "hunter22", "\u001b", "\u0007"].every(
+        (part) => !(look.output! + look.printed).includes(part),
+      ),
       look.output,
     );
     // A process that outlives its test is ended with it.

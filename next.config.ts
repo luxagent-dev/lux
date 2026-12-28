@@ -21,7 +21,7 @@ const config: NextConfig = {
     ignoreBuildErrors: true,
   },
   outputFileTracingIncludes: {
-    "/*": ["./dist/native-browser.cjs"],
+    "/*": ["./dist/native-browser.cjs", "./dist/repository-test-runner.cjs"],
     "/api/release/migrate": ["./migrations/*.sql"],
   },
   outputFileTracingExcludes: { "/*": ["./.env*", "./test-results/**"] },

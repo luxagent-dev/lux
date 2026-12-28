@@ -52,7 +52,8 @@ type Config = {
   commit: string;
   marker: string;
   test?: Test;
-  fix?: { sourcePaths: string[]; checkScripts: string[] };
+  // `from` is the commit of an earlier version of this fix.
+  fix?: { sourcePaths: string[]; checkScripts: string[]; from?: string };
 };
 type Ran = { code: number; output: string; timedOut: boolean };
 
@@ -85,6 +86,7 @@ type State = {
   uid?: number;
   gid?: number;
   frozen?: Test;
+  carried?: string[];
 };
 const statePath = join(STATE, "state.json");
 const state = (): State =>
@@ -97,6 +99,8 @@ type Result = {
   runId: string;
   commit: string;
   status: "reproduced" | "not_reproduced" | "not_run";
+  /** The test passed every time. */
+  passes?: boolean;
   reason?: string;
   test?: Test;
   output?: string;
@@ -112,16 +116,18 @@ function save(change: Partial<Result>) {
   const before = existsSync(RESULT)
     ? (JSON.parse(read(RESULT)) as Result)
     : undefined;
-  const result = {
+  const result: Result = {
     version: 1,
     status: "not_run",
     ...before,
     // Keeping an old reason beside a new status would explain the wrong thing.
-    ...(change.status ? { reason: undefined, output: undefined } : {}),
+    ...(change.status
+      ? { reason: undefined, output: undefined, passes: undefined }
+      : {}),
     ...change,
     runId,
     commit,
-  } as Result;
+  };
   mkdirSync(OUTPUTS, { recursive: true });
   writeFileSync(RESULT, JSON.stringify(result));
   return result;
@@ -405,7 +411,7 @@ async function prepare() {
   });
   await proveIsolation();
 
-  const { repository, commit, test } = config();
+  const { repository, commit, test, fix } = config();
   rmSync(CLEAN, { recursive: true, force: true });
   rmSync(GIT, { recursive: true, force: true });
   mkdirSync(CLEAN, { recursive: true });
@@ -419,7 +425,27 @@ async function prepare() {
   );
   git("checkout", "-q", "--detach", commit);
   await install();
+  if (fix?.from) continueFix(fix.from, fix.sourcePaths);
   if (test) await reproduce(test);
+}
+
+// Puts the source files of an earlier version of the fix in the agent's folder.
+function continueFix(from: string, sourcePaths: string[]) {
+  const { repository, commit } = config();
+  git("fetch", "-q", "--depth=1", `https://github.com/${repository}.git`, from);
+  const carried = git(
+    "diff",
+    "--name-only",
+    "--diff-filter=AM",
+    "--no-renames",
+    "-z",
+    commit,
+    from,
+  )
+    .split("\0")
+    .filter((path) => path && !fixPathProblem(path, sourcePaths));
+  for (const path of carried) put(EDIT, path, git("show", `${from}:${path}`));
+  saveState({ carried });
 }
 
 // Nothing runs unless the user and the network are really separate.
@@ -615,6 +641,7 @@ async function reproduce(test: Test) {
   }
   return save({
     status: "not_reproduced",
+    passes: !failures,
     reason: failures
       ? "The test passed in some runs and failed in others."
       : "The test passes, so it doesn't show this bug.",
@@ -653,7 +680,7 @@ function edits() {
         ),
     );
   const changed = new Map<string, Buffer>();
-  for (const path of names) {
+  for (const path of new Set([...names, ...(state().carried ?? [])])) {
     const problem = fixPathProblem(path, fix!.sourcePaths);
     if (problem) throw new Stop(problem);
     const file = plainPath(EDIT, path);

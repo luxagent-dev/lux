@@ -213,23 +213,22 @@ const SECRETS = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?/g,
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
 ];
+/* oxlint-disable no-control-regex -- Repository code can print any byte. */
+const COLORS =
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|.)/g;
+// Control characters, and invisible ones that reorder or hide text.
+const HIDDEN =
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+/* oxlint-enable no-control-regex */
 /**
  * Text that repository code printed, made safe to show: no colors or control
  * characters, nothing that looks like a secret, and only its start and end.
  */
 export function safeOutput(raw: string, limit = TEST_OUTPUT_LIMIT) {
   let text = raw
-    // oxlint-disable-next-line no-control-regex -- Repository code can print any byte.
-    .replace(
-      /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|.)/g,
-      "",
-    )
+    .replace(COLORS, "")
     .replace(/\r\n?/g, "\n")
-    // oxlint-disable-next-line no-control-regex -- As above.
-    .replace(
-      /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
-      "",
-    );
+    .replace(HIDDEN, "");
   for (const pattern of SECRETS) text = text.replace(pattern, "[redacted]");
   text = text
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[redacted]@")
