@@ -35,6 +35,7 @@ import { withDatabaseClient } from "./database-client.ts";
 import { workerHost } from "./worker-host.ts";
 import { ConnectorHost } from "./connector-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
+import { modelProvider } from "./models.ts";
 import { AgentsAPI } from "./provider.ts";
 import { enqueueScheduled } from "./hosted-runs.ts";
 import { processRunAdmissions } from "./run-admission.ts";
@@ -720,6 +721,7 @@ async function dispatchCurrent(
             );
           // Resolve the owner's key only after compute removal. Missing keys
           // must never prevent worker destruction or select a platform key.
+          const claude = modelProvider(run.model) === "anthropic";
           let api: AgentsAPI | undefined = injectedAPI;
           let providerStopped = true;
           let stopFailure: unknown;
@@ -789,7 +791,8 @@ async function dispatchCurrent(
                 );
               stopped = ["idle", "failed"].includes(session.status);
               if (stopped) await api.observe?.(session, true);
-              if (stopped && run.billing?.usageVersion) await api.delete(id);
+              if (stopped && (claude || run.billing?.usageVersion))
+                await api.delete(id);
             } catch (error) {
               stopped = error instanceof APIError && error.status === 404;
               if (!stopped) stopFailure = error;
@@ -824,6 +827,21 @@ async function dispatchCurrent(
               502,
               { cause: stopFailure },
             );
+          // Each Claude session can own a different attempt. Only release
+          // their resources once every session is gone, including on retries.
+          if (claude) {
+            const attempts = await store.query(
+              "SELECT DISTINCT attempt_id FROM lux_provider_resources WHERE owner=$1 AND run_id=$2 AND NOT closed",
+              [store.owner, run.id],
+            );
+            for (const { attempt_id } of attempts.rows) {
+              const provider = await accountProvider(store, true, {
+                ...run,
+                sessionAttempt: attempt_id,
+              });
+              await provider.cleanupAttempt();
+            }
+          }
           await store.transaction(async () => {
             const workerError = retirementError(run.state, job.error, machine);
             const changed = await store.query(

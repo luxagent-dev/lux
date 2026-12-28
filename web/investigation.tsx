@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -47,18 +48,12 @@ type Branches = {
   defaultBranch: string | null;
   branches: string[];
   more: boolean;
+  /** The branch that the link opened, or null when it opened none. */
+  linked?: string | null;
 };
 
 const WEEKDAYS = [1, 2, 3, 4, 5];
 const costPattern = /^\d{1,4}(?:\.\d{1,2})?$/;
-
-/** The longest branch that a link inside the repository can mean. */
-const linkedBranch = (branches: string[], link?: string) =>
-  link
-    ? branches
-        .filter((name) => link === name || link.startsWith(`${name}/`))
-        .toSorted((a, b) => b.length - a.length)[0]
-    : undefined;
 
 /** The one form for a new investigation: which code to read, for how long, and when. */
 export function InvestigationDialog({
@@ -103,6 +98,12 @@ export function InvestigationDialog({
   const [app, setApp] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // What the link named when that is no branch of the repository.
+  const [missing, setMissing] = useState("");
+  // One key for the whole form: a save whose answer was lost is not repeated.
+  const key = useRef("");
+  const names = useRef<Record<string, string>>({});
+  const repositoryName = useRef<HTMLDivElement>(null);
 
   const choose = useCallback(
     async (choice: RepositoryChoice) => {
@@ -111,10 +112,14 @@ export function InvestigationDialog({
       setApp("");
       try {
         const found = await request<Branches>(
-          `/api/repositories/branches?repository=${encodeURIComponent(choice.repository)}`,
+          `/api/repositories/branches?${new URLSearchParams({
+            repository: choice.repository,
+            ...(choice.branch ? { link: choice.branch } : {}),
+          })}`,
         );
-        const linked = linkedBranch(found.branches, choice.branch);
+        const { linked } = found;
         setBranch(linked && linked !== found.defaultBranch ? linked : "");
+        setMissing(choice.branch && !linked ? choice.branch : "");
         setChosen(found);
       } catch (cause) {
         setError(
@@ -131,6 +136,10 @@ export function InvestigationDialog({
   useEffect(() => {
     if (initial) void choose(initial);
   }, [initial, choose]);
+  // The form replaces the field or row that had the focus.
+  useEffect(() => {
+    if (chosen) repositoryName.current?.focus();
+  }, [chosen]);
 
   const apps = chosen ? runningApps(state.projects, chosen.repository) : [];
   const scheduled = when === "schedule";
@@ -147,48 +156,60 @@ export function InvestigationDialog({
     const known = state.projects
       .flatMap((project) => projectRepository(project) ?? [])
       .find((name) => name.toLowerCase() === chosen.repository.toLowerCase());
+    key.current ||= crypto.randomUUID();
+    // The first attempt may have saved this name, so a second one must not see
+    // it as taken.
+    if (app)
+      names.current[app] ??= freeName(
+        `${known ?? chosen.repository} (${targetName(app)})`,
+        state.agents.map((agent) => agent.name),
+      );
+    const input = {
+      project: { origin: app || repositoryUrl(chosen.repository) },
+      reuseProject: true,
+      agent: {
+        // Lux names the agent of a repository after it, and decides where to look.
+        ...(app ? { name: names.current[app] } : {}),
+        ...(branch.trim() && !app ? { branch: branch.trim() } : {}),
+        maxFindings: DEFAULT_TEST.maxFindings,
+        maxMinutes: Number(minutes),
+        maxCostCents: Math.round(Number(cost) * 100),
+        ...(scheduled
+          ? {
+              cronExpression: cronFor(schedule),
+              scheduleTimeZone: zone,
+              scheduleWindow: {
+                days: [...EVERY_DAY],
+                start: "00:00",
+                end: "24:00",
+                maxRunsPerMonth: runsPerMonth,
+              },
+            }
+          : {}),
+      },
+    };
     try {
-      const { agent } = await request<{ agent: Agent }>("/api/setup", "POST", {
-        project: { origin: app || repositoryUrl(chosen.repository) },
-        reuseProject: true,
-        agent: {
-          // Lux names the agent of a repository after it, and decides where to look.
-          ...(app
-            ? {
-                name: freeName(
-                  `${known ?? chosen.repository} (${targetName(app)})`,
-                  state.agents.map((agent) => agent.name),
-                ),
-              }
-            : {}),
-          ...(branch.trim() && !app ? { branch: branch.trim() } : {}),
-          maxFindings: DEFAULT_TEST.maxFindings,
-          maxMinutes: Number(minutes),
-          maxCostCents: Math.round(Number(cost) * 100),
-          ...(scheduled
-            ? {
-                cronExpression: cronFor(schedule),
-                scheduleTimeZone: zone,
-                scheduleWindow: {
-                  days: [...EVERY_DAY],
-                  start: "00:00",
-                  end: "24:00",
-                  maxRunsPerMonth: runsPerMonth,
-                },
-              }
-            : {}),
-        },
-      });
+      const { agent } = await request<{ agent: Agent }>(
+        "/api/setup",
+        "POST",
+        input,
+        { "Idempotency-Key": key.current },
+      );
       await refresh();
       close();
       window.location.hash = `agent/${agent.id}`;
       if (!scheduled) start(agent.id);
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Lux could not save this investigation.",
-      );
+      const message = cause instanceof Error ? cause.message : "";
+      // The browser's own words for a lost connection help nobody.
+      if (!message || cause instanceof TypeError)
+        setError("Lux did not answer. Try again.");
+      else if (/Idempotency-Key was already used/.test(message)) {
+        setError(
+          "Lux already saved this investigation when you tried before. Close this window to see it.",
+        );
+        void refresh();
+      } else setError(message);
     } finally {
       setSaving(false);
     }
@@ -267,7 +288,7 @@ export function InvestigationDialog({
             onSubmit={save}
           >
             <div className="investigation-repository">
-              <div>
+              <div ref={repositoryName} tabIndex={-1}>
                 <span>Repository</span>
                 <strong>{chosen.repository}</strong>
               </div>
@@ -278,6 +299,7 @@ export function InvestigationDialog({
                 disabled={saving}
                 onClick={() => {
                   setChosen(undefined);
+                  setMissing("");
                   setError("");
                 }}
               >
@@ -291,16 +313,24 @@ export function InvestigationDialog({
                 autoCapitalize="none"
                 spellCheck={false}
                 placeholder={chosen.defaultBranch ?? "Default branch"}
+                aria-describedby={missing ? "missing-branch" : undefined}
                 value={branch}
-                onValueChange={setBranch}
+                onValueChange={(value) => {
+                  setBranch(value);
+                  setMissing("");
+                }}
               />
             ) : (
               <label className="model-choice">
                 Branch
                 <NativeSelect
                   id="investigation-branch"
+                  aria-describedby={missing ? "missing-branch" : undefined}
                   value={branch}
-                  onChange={(event) => setBranch(event.target.value)}
+                  onChange={(event) => {
+                    setBranch(event.target.value);
+                    setMissing("");
+                  }}
                 >
                   <option value="">
                     {chosen.defaultBranch
@@ -317,6 +347,11 @@ export function InvestigationDialog({
                 </NativeSelect>
               </label>
             )}
+            {missing && !app ? (
+              <p id="missing-branch" className="form-error" role="alert">
+                {`${chosen.repository} has no branch named ${missing}. Lux will read ${chosen.defaultBranch ?? "the default branch"} unless you choose another.`}
+              </p>
+            ) : null}
             {apps.length ? (
               <Checkbox.Group
                 legend="Running app"

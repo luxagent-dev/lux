@@ -44,8 +44,11 @@ import {
 import { DEFAULT_TEST, INVESTIGATION_TASK } from "../src/test-defaults.ts";
 import { planQuickstart, quickstartDraft } from "../src/quickstart.ts";
 import { projectRepository } from "../src/repository-address.ts";
+import { investigationTask } from "../src/agent-instructions.ts";
+import { publicReasons } from "../src/public-reason.ts";
+import { discordRunOutcome } from "../src/discord-run-outcome.ts";
 import { useAfterResponse } from "../src/after-response.ts";
-import { enqueue } from "../src/hosted-runs.ts";
+import { enqueue, enqueueScheduled } from "../src/hosted-runs.ts";
 import { saveLogin } from "../src/login-credentials.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { seal } from "../src/secrets.ts";
@@ -109,7 +112,9 @@ function githubStandIn() {
                 `${LATER} refs/heads/next-year\n`,
                 `${github.commit} refs/heads/next\n`,
               ]
-            : wanted === "refs/heads/release/2.x"
+            : ["release/2.x", "fix(core)", "issue-#12"]
+                  .map((name) => `refs/heads/${name}`)
+                  .includes(wanted)
               ? [`${github.commit} ${wanted}\n`]
               : [];
       return new Response(lines.map(pkt).join("") + "0000");
@@ -280,9 +285,42 @@ test("a repository address is a project of its own", () => {
     "main/",
     "a/.b",
     "x.lock",
-    "$(id)",
+    "x.lock/y",
+    "a//b",
+    "a.",
+    "@",
+    "a@{1}",
+    "\u2028..",
+    ...[..."~^:?*[\\\t\x7f"].map((character) => `a${character}b`),
   ])
     assert(!agentSchema.safeParse({ projectId: "p", branch }).success, branch);
+  // Every other name that Git accepts, and none of them can end the sentence
+  // that names it for the agent.
+  for (const branch of [
+    "fix(core)",
+    "a,b",
+    "$(id)",
+    "it's",
+    'say"stop"',
+    "100%",
+    "issue-#12",
+    "日本語/🚀",
+    "a\u2028b",
+    "@/x",
+  ]) {
+    assert.equal(
+      agentSchema.parse({ projectId: "p", branch }).branch,
+      branch,
+      branch,
+    );
+    const [said, command] = investigationTask({
+      repository: "acme/shop",
+      branch,
+      commit: FIRST,
+    }).split(/[\n\u2028]/);
+    assert(said!.includes(`, commit ${FIRST}. This command clones`), said);
+    assert(!command!.includes(branch), command);
+  }
 
   // The tools for running apps must refuse every address, GitHub included.
   for (const url of [
@@ -346,6 +384,28 @@ test("a repository address is a project of its own", () => {
       /own address/,
     );
   }
+  // The dashboard's short form works in a chat too. Anything else says what to
+  // write instead of "Invalid URL".
+  for (const address of ["acme/shop", "github.com/acme/shop"]) {
+    assert.equal(createAgentInput(address).origin, chat.origin);
+    assert.equal(createInput(`${address} | Code | Look`).origin, chat.origin);
+    const { body } = parseAdvancedCommand(`launch ${address}`)!;
+    assert.deepEqual((body as { project: unknown }).project, {
+      origin: chat.origin,
+    });
+  }
+  assert.equal(
+    createAgentInput("staging.example.com").origin,
+    "https://staging.example.com",
+  );
+  assert.equal(
+    createAgentInput("http://localhost:3000").origin,
+    "http://localhost:3000",
+  );
+  for (const address of ["shop", "", "acme shop"]) {
+    assert.throws(() => createAgentInput(address), /owner\/repository/);
+  }
+  assert.throws(() => createAgentInput("ftp://shop.example"), /HTTP\(S\)/);
   for (const address of [
     "https://github.com.evil.example/acme/shop",
     "https://github.com:8443/acme/shop",
@@ -422,7 +482,20 @@ test("a link into a repository keeps what it points at", async () => {
         "Look here.",
       ]);
     // An issue, a file, a tag, a commit and a folder.
+    for (const [link, branch] of [
+      ["fix(core)", "fix(core)"],
+      ["issue-%2312", "issue-#12"],
+    ])
+      assert.deepEqual(await plan(`${at}/tree/${link} Look here.`), [
+        branch,
+        "Look here.",
+      ]);
+    assert.deepEqual(await plan(`${at} (or ${at}/tree/next).`), [
+      undefined,
+      `(or ${at}/tree/next).`,
+    ]);
     for (const path of [
+      "/tree/%E0%A4%A",
       "/issues/5",
       "/blob/main/src/total.js",
       "/tree/v5.0.0",
@@ -443,10 +516,22 @@ test("a link into a repository keeps what it points at", async () => {
 // repository, an empty one or an outage looks like one without branches; a very
 // long list is cut off without saying so.
 test("the branches of a public repository", async (t) => {
-  const many = Array.from({ length: 501 }, (_, index) => `b${index}`);
+  const many = [
+    ...Array.from({ length: 501 }, (_, index) => `b${index}`),
+    "feature/tax",
+    "zeta",
+  ];
   const github = publicGithub({
     "acme/shop": ["main", "next", "release/2.x"],
     "acme/busy": many,
+    "acme/huge": [
+      "main",
+      "team",
+      ...Array.from({ length: 25_000 }, (_, index) =>
+        `team-${index}`.padEnd(40, "x"),
+      ),
+      "zeta",
+    ],
     "acme/empty": [],
   });
   t.after(github.restore);
@@ -458,6 +543,27 @@ test("the branches of a public repository", async (t) => {
   });
   const busy = await repositoryBranches("acme/busy");
   assert.deepEqual([busy.branches.length, busy.more], [500, true]);
+  // A link names its branch wherever that is in the list, and a branch that is
+  // gone, a tag or a commit is not one.
+  const linked = async (repository: string, link: string) =>
+    (await repositoryBranches(repository, link)).linked;
+  assert.equal(await linked("acme/busy", "zeta"), "zeta");
+  assert.equal(
+    await linked("acme/busy", "feature/tax/src/total.js"),
+    "feature/tax",
+  );
+  assert.equal(await linked("acme/busy", "gone"), null);
+  assert.equal(await linked("acme/shop", "next/src"), "next");
+  assert.equal(await linked("acme/shop", "nex"), null);
+  assert.equal(await linked("acme/shop", "a b"), null);
+  // Longer than Lux reads: the start of the list, and any branch by its name.
+  const huge = await repositoryBranches("acme/huge", "zeta/src");
+  assert.deepEqual(
+    [huge.defaultBranch, huge.branches.length, huge.more, huge.linked],
+    ["main", 500, true, "zeta"],
+  );
+  assert.equal(await linked("acme/huge", "gone"), null);
+  assert.equal((await newestCommit("acme/huge", "team")).branch, "team");
   await assert.rejects(repositoryBranches("acme/empty"), /has no commits/);
   await assert.rejects(repositoryBranches("acme/secret"), {
     message:
@@ -467,6 +573,11 @@ test("the branches of a public repository", async (t) => {
   github.down = true;
   await assert.rejects(repositoryBranches("acme/shop"), {
     message: "GitHub did not answer. Try again.",
+    status: 409,
+  });
+  github.limited = 700;
+  await assert.rejects(repositoryBranches("acme/shop"), {
+    message: "GitHub is limiting requests from Lux. Try again in 12 minutes.",
     status: 409,
   });
 });
@@ -758,6 +869,61 @@ test(
         assert.match(access.detail, detail);
         assert(!checks.some((item) => item.label === "Target access"));
       }
+
+      // Reading that is blocked says so in its own words, also outside Lux.
+      const stuck = await investigate({
+        ...report(),
+        blockers: ["The repository could not be cloned."],
+        blockersStoppedTesting: true,
+      });
+      assert.equal(stuck.run.state, "blocked");
+      assert.equal(stuck.run.stopReason, "Investigation blocked");
+      assert.equal(
+        publicReasons(stuck.run).stopReason,
+        "Investigation blocked",
+      );
+      assert.equal(discordRunOutcome(stuck.run), "The run couldn’t finish");
+      assert(
+        (await store.forRun("event", stuck.run.id)).some((event) =>
+          event.message.startsWith("The investigation was blocked."),
+        ),
+      );
+      // A run saved before that keeps its reason.
+      assert.equal(
+        publicReasons({ stopReason: "Testing blocked" }).stopReason,
+        "Testing blocked",
+      );
+
+      // Two schedules on one repository are due at the same time every day.
+      const daily = [await makeAgent(shop), await makeAgent(shop, "next")];
+      const started = async (id: string) =>
+        (await store.list("run")).filter((run) => run.agentId === id);
+      for (let day = 1; day <= 4; day++) {
+        for (const { id } of daily)
+          await store.update("agent", id, {
+            intervalMinutes: 1440,
+            nextRunAt: Date.now() - 1000,
+            lastScheduledRunAt: undefined,
+          });
+        for (const { id } of daily) await enqueueScheduled(store, id);
+        for (const { id } of daily) {
+          const runs = await started(id);
+          assert.equal(runs.length, day);
+          await finish(runs[0]!.id, new ReportingAPI(report()));
+        }
+      }
+      // Two agents that act on one app still take turns.
+      const site = await makeProject("https://turns.example");
+      const turns = [await makeAgent(site), await makeAgent(site)];
+      for (const { id } of turns)
+        await store.update("agent", id, {
+          intervalMinutes: 1440,
+          nextRunAt: Date.now() - 1000,
+        });
+      for (const { id } of turns) await enqueueScheduled(store, id);
+      const [acting] = await started(turns[0]!.id);
+      assert.equal((await started(turns[1]!.id)).length, 0);
+      await finish(acting!.id, new ReportingAPI(report()));
 
       // An outage passes: the run waits, then starts.
       const waiting = await makeRun(agent);

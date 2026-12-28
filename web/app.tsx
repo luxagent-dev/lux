@@ -57,8 +57,9 @@ import { mergeRunDetail, newestRunRecord } from "../src/run-detail-updates.ts";
 import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
 
 import {
-  DEFAULT_MODEL,
   MODELS,
+  PROVIDERS,
+  runModel,
   modelProvider,
   type ProviderId,
 } from "../src/models.ts";
@@ -1231,6 +1232,14 @@ export function Dashboard({
       setInvestigation({});
       replaceAddress(window.location.pathname + window.location.hash);
     }
+    if (["cancelled", "failed"].includes(callbackParams.get("github") ?? "")) {
+      setNotice(
+        callbackParams.get("github") === "cancelled"
+          ? "GitHub is not connected, because the request was cancelled."
+          : "Could not connect GitHub. Try again.",
+      );
+      replaceAddress(window.location.pathname + window.location.hash);
+    }
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
     let syncedPath = window.location.pathname;
@@ -1460,7 +1469,18 @@ export function Dashboard({
       );
     }
   };
+  // A link can open the form for someone who may only look.
+  const refused = !!investigation && !!state && !allowed(state, "write");
+  useEffect(() => {
+    if (!refused) return;
+    setInvestigation(undefined);
+    setNotice("Ask an admin or an operator to start an investigation.");
+  }, [refused, setNotice]);
   const openProviderKeys: OpenProviderKeys = (provider) => {
+    if (state && !allowed(state, "credentials"))
+      return setNotice(
+        `Ask an admin to add a key for ${PROVIDERS[provider]}, then run this agent.`,
+      );
     setKeyProvider(provider);
     setDialog("openai");
   };
@@ -2293,7 +2313,7 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
-      {investigation ? (
+      {investigation && !refused ? (
         <DeferredContent
           title="New investigation"
           close={() => setInvestigation(undefined)}
@@ -2342,9 +2362,20 @@ export function Dashboard({
             .map((project) => project.origin)}
           start={start}
           close={() => setQuickStartOpen(false)}
-          manual={() => {
+          manual={({ task, origin }) => {
             setQuickStartOpen(false);
-            openEditor({ type: "agent" });
+            const apps = state.projects.filter(
+              (project) => !projectRepository(project),
+            );
+            openEditor({
+              type: "agent",
+              draft: {
+                task,
+                projectId: (
+                  apps.find((project) => project.origin === origin) ?? apps[0]
+                )?.id,
+              },
+            });
           }}
         />
       ) : null}
@@ -4611,6 +4642,24 @@ function AgentRow({
   );
 }
 
+const ASSERTION_FIELDS = {
+  status: "Response status",
+  body: "Response body",
+  url: "URL",
+  clipboard: "Clipboard",
+};
+const ASSERTION_OPERATORS = {
+  equals: "Equals",
+  contains: "Contains",
+  not_contains: "Does not contain",
+};
+const assertionSentence = ({
+  field,
+  operator,
+  value,
+}: NonNullable<Run["fixCheck"]>["assertion"]) =>
+  `${ASSERTION_FIELDS[field]} ${ASSERTION_OPERATORS[operator].toLowerCase()} ${value}`;
+
 function allowed(state: State, permission: string) {
   return state.permissions?.includes(permission) ?? true;
 }
@@ -4868,7 +4917,7 @@ function AgentView({
               ) : null}
               <SettingsRow
                 label="Model"
-                value={MODELS[agent.model || DEFAULT_MODEL].name}
+                value={MODELS[runModel(agent.model)].name}
               />
               <SettingsRow
                 label="Billing"
@@ -6937,9 +6986,13 @@ function RunView(
       ? run.snapshot.agent.regression
         ? `Regression ${regressionOutcome(run)}`
         : run.fixResult?.status === "fixed"
-          ? "Not reproduced"
+          ? projectRepository(run.snapshot.project)
+            ? "Bug gone from the code"
+            : "Not reproduced"
           : run.fixResult?.status === "still_failing"
-            ? "Bug still reproduces"
+            ? projectRepository(run.snapshot.project)
+              ? "Bug still in the code"
+              : "Bug still reproduces"
             : run.state === "failed"
               ? "Verification inconclusive"
               : run.state === "blocked"
@@ -7591,7 +7644,12 @@ function RunDetails({ detail }: { detail: Detail }) {
         <h3>Technical details</h3>
         <Facts
           items={[
-            ["Model", run.model || "Not recorded"],
+            [
+              "Model",
+              run.model === "gemini-4-carbon"
+                ? MODELS["gemini-4-carbon"].name
+                : run.model || "Not recorded",
+            ],
             ...(run.providerKeyName
               ? [["Billing account", run.providerKeyName] as [string, string]]
               : []),
@@ -7674,7 +7732,8 @@ function RunOverview({
           }
         />
         <p>
-          {run.nativeCheck?.expected || JSON.stringify(run.fixCheck!.assertion)}
+          {run.nativeCheck?.expected ||
+            assertionSentence(run.fixCheck!.assertion)}
         </p>
         <BackLink href={`#run/${source.sourceRunId}`}>Original run</BackLink>
       </LayerCard>
@@ -7709,23 +7768,8 @@ function RunOverview({
         <h3>Assertion result</h3>
         <Facts
           items={[
-            [
-              "Field",
-              {
-                status: "Response status",
-                body: "Response body",
-                url: "URL",
-                clipboard: "Clipboard",
-              }[run.fixCheck.assertion.field],
-            ],
-            [
-              "Check",
-              {
-                equals: "Equals",
-                contains: "Contains",
-                not_contains: "Does not contain",
-              }[run.fixCheck.assertion.operator],
-            ],
+            ["Field", ASSERTION_FIELDS[run.fixCheck.assertion.field]],
+            ["Check", ASSERTION_OPERATORS[run.fixCheck.assertion.operator]],
             [
               "Expected",
               comparison?.expected ?? String(run.fixCheck.assertion.value),
