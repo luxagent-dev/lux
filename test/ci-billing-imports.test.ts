@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
+import {
+  connectorHeartbeatInput,
+  connectorInput,
+} from "../src/connector-inputs.ts";
 import { jsonBody } from "../src/request-body.ts";
 import { UserError } from "../src/user-error.ts";
+import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 import { billingProfileUpdateInput } from "../src/workspace-billing-inputs.ts";
 
-test("workspace billing loads without the hosted API entry point", () => {
+test("workspace billing and connectors load without the hosted API entry point", () => {
   const billing = "./src/workspace-billing.ts";
+  const connector = "./src/connector-api.ts";
   const hosted = "./src/hosted-api.ts";
   execFileSync(
     process.execPath,
@@ -20,10 +26,11 @@ test("workspace billing loads without the hosted API entry point", () => {
        registerHooks({ resolve(specifier, context, next) {
          const resolved = next(specifier, context);
          if (resolved.url === hostedAPI)
-           throw new Error("Workspace billing must not load hosted-api.ts. Import jsonBody from request-body.ts instead. Requested by " + context.parentURL);
+           throw new Error("Import jsonBody from request-body.ts instead of hosted-api.ts. Requested by " + context.parentURL);
          return resolved;
        }});
-       await import(${JSON.stringify(billing)});`,
+       await import(${JSON.stringify(billing)});
+       await import(${JSON.stringify(connector)});`,
     ],
     { cwd: new URL("..", import.meta.url), stdio: "pipe" },
   );
@@ -68,4 +75,43 @@ test("billing JSON retains its input and request errors", async () => {
         error.message === message,
     );
   }
+});
+
+test("connector JSON preserves settings, heartbeat defaults and the smaller cap", async () => {
+  const request = (body: string) =>
+    new Request("https://lux.example/api/connector", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+  const settings = {
+    name: "Staging",
+    origins: ["https://staging.example"],
+    image: "sha256:" + "a".repeat(64),
+  };
+  assert.deepEqual(
+    connectorInput.parse(await jsonBody(request(JSON.stringify(settings)))),
+    { ...settings, capacity: 1 },
+  );
+  const heartbeat = {
+    installationId: "00000000-0000-4000-8000-000000000001",
+    leaseId: "00000000-0000-4000-8000-000000000002",
+    image: settings.image,
+    protocol: WORKER_PROTOCOL,
+    machines: [],
+  };
+  const body = JSON.stringify(heartbeat);
+  assert.deepEqual(
+    connectorHeartbeatInput.parse(
+      await jsonBody(request(body.padEnd(16000)), 16000),
+    ),
+    { ...heartbeat, acceptWork: true },
+  );
+  await assert.rejects(
+    jsonBody(request(body.padEnd(16001)), 16000),
+    (error: unknown) =>
+      error instanceof UserError &&
+      error.status === 413 &&
+      error.message === "Request body too large.",
+  );
 });
