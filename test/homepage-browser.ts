@@ -19,7 +19,6 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, type BrowserContextOptions } from "playwright";
 import { contentPages } from "../app/content-pages.ts";
-import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { checkHomepageLayout } from "./homepage-layout.ts";
@@ -625,7 +624,7 @@ try {
       "## What to set up first",
       `${DEFAULT_TEST.maxMinutes} minutes`,
       `$${(DEFAULT_TEST.maxCostCents / 100).toFixed(2)}`,
-      `usage plus ${HOSTED_MARKUP_PERCENT}%`,
+      "- Buy Lux credits, from $1 to $500",
       "/mcp",
       "/demo): the Lux dashboard",
       "- Pull request checks:",
