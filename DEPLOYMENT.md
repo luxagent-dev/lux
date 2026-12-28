@@ -39,6 +39,14 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 - To investigate repositories, the server must reach `github.com` and `raw.githubusercontent.com` over HTTPS. It needs no GitHub token for public repositories. The dashboard offers **Connect GitHub** only when the server has a GitHub App. Without one, people enter a repository's address.
 - Hosted targets cannot use private or metadata network addresses. Enter only targets that you are authorized to test.
 
+## Run repository tests
+
+People can let Lux run a repository's own tests, but only with model providers that you list in `LUX_REPOSITORY_TEST_PROVIDERS`, separated by commas: `openai`, `anthropic` or `google`. The list is empty by default, and the setting is then unavailable.
+
+The provider's sandbox must let Lux run code as a separate user and in a separate network. Lux checks both before it installs anything, and runs nothing when a check fails. List a provider only after a finding of a test project shows that a test ran there.
+
+`node test/repository-test-sandbox.ts` checks Lux's side in a local Podman container.
+
 ## Repository checks
 
 ```sh

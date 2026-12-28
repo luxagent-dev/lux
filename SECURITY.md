@@ -24,5 +24,6 @@ Areas of particular interest:
 - worker credentials that grant more than run-scoped access
 - draft-fix runs reaching saved secrets: they run repository scripts and must receive none
 - repository runs reaching saved secrets: they read text that anyone may have written and must receive none
+- a repository's own tests reaching the network, the agent's files or a secret from inside the sandbox
 
 Only test against your own deployment or local instance. Do not test the hosted service in ways that affect other users.
