@@ -2462,6 +2462,10 @@ async function handleHostedAPI(
               maxScheduledCostCents: undefined,
             }
           : {}),
+        // A branch belongs to the repository that the agent leaves.
+        ...(patch.projectId && patch.projectId !== source.projectId
+          ? { branch: undefined }
+          : {}),
         ...patch,
       });
       const url = new URL(request.url);

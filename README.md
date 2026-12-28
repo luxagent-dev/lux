@@ -92,7 +92,7 @@ Every browser request needs a matching scope rule, including scripts, styles, an
 
 ## Investigate a repository
 
-Use a public GitHub repository, such as `https://github.com/owner/repository`, as a project's address. Its agents read the code instead of testing an app. They take the same limits and schedules as other agents. An agent reads the default branch unless you paste a branch link, such as `https://github.com/owner/repository/tree/next`, or set its `branch` through the API or MCP.
+Use a public GitHub repository, such as `https://github.com/owner/repository`, as a project's address. Its agents read the code instead of testing an app. They take the same limits and schedules as other agents. An agent reads the default branch unless you paste a branch link, such as `https://github.com/owner/repository/tree/next`, when you create it in the dashboard, or set its `branch` through the API or MCP.
 
 When a run starts, Lux saves the newest commit of the branch, and the agent reads that commit. It does not install or run the code. Every finding quotes the lines that are wrong. Lux reads those lines from GitHub at the same commit and leaves out a finding when they are not there. The finding shows the code, the root cause, steps to reproduce and a suggested fix.
 

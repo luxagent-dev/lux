@@ -1,4 +1,10 @@
-import { sameProjectOrigin } from "./repository-address.ts";
+import { githubIssueRepository } from "./github-issue-draft.ts";
+import {
+  repositoryAt,
+  repositoryUrl,
+  sameProjectOrigin,
+} from "./repository-address.ts";
+import { INVESTIGATION_TASK } from "./test-defaults.ts";
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { centsText } from "./pricing.ts";
 import { publicReasons } from "./public-reason.ts";
@@ -209,13 +215,28 @@ export function createAgentInput(
       !url.hash,
     "Use an HTTP(S) URL without credentials, query, or fragment.",
   );
+  const repository = repositoryAt(url.href);
+  ensure(
+    !repository || githubIssueRepository(url.href),
+    "Use the repository's own address, such as https://github.com/owner/repository.",
+  );
   const agent = agentDraftSchema.parse({
-    name: rawName === undefined ? url.hostname.slice(0, 200) : rawName.trim(),
-    ...(rawTask === undefined ? {} : { task: rawTask.trim() }),
+    name:
+      rawName === undefined
+        ? (repository ?? url.hostname).slice(0, 200)
+        : rawName.trim(),
+    ...(rawTask !== undefined
+      ? { task: rawTask.trim() }
+      : repository
+        ? { task: INVESTIGATION_TASK }
+        : {}),
     rules: rule ? [rule] : [],
     intervalMinutes: 0,
   });
-  return { origin: url.origin, agent };
+  return {
+    origin: repository ? repositoryUrl(repository) : url.origin,
+    agent,
+  };
 }
 export type RunReport = {
   events?: Activity[];

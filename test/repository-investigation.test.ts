@@ -33,7 +33,8 @@ import { newestCommit } from "../src/github-source.ts";
 import { preflight } from "../src/preflight.ts";
 import { jiraIssueSections } from "../src/jira.ts";
 import { linearIssueText } from "../src/linear.ts";
-import { quickstartDraft } from "../src/quickstart.ts";
+import { createInput } from "../src/discord-commands.ts";
+import { planQuickstart, quickstartDraft } from "../src/quickstart.ts";
 import { projectRepository } from "../src/repository-address.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { seal } from "../src/secrets.ts";
@@ -93,7 +94,9 @@ function githubStandIn() {
                 `${LATER} refs/heads/next-year\n`,
                 `${github.commit} refs/heads/next\n`,
               ]
-            : [];
+            : wanted === "refs/heads/release/2.x"
+              ? [`${github.commit} ${wanted}\n`]
+              : [];
       return new Response(lines.map(pkt).join("") + "0000");
     }
     return url.pathname === `/acme/shop/${FIRST}/src/total.js`
@@ -280,28 +283,14 @@ test("a repository address is a project of its own", () => {
     quickstartDraft({ prompt: "https://github.com/acme/shop.git" }).agent.task,
     /codebase/,
   );
-  // A link into the repository keeps what it points at.
-  const linked = (path: string) => {
-    const { agent } = quickstartDraft({
-      prompt: `https://github.com/acme/shop${path} Look here.`,
-    });
-    return [agent.branch, agent.task];
-  };
-  assert.deepEqual(linked("/tree/next"), ["next", "Look here."]);
-  for (const path of [
-    "/issues/5",
-    "/blob/main/src/total.js",
-    "/tree/release/2.x",
-    `/tree/${"a".repeat(40)}`,
-  ])
-    assert.deepEqual(linked(path), [
-      undefined,
-      `https://github.com/acme/shop${path} Look here.`,
-    ]);
-  assert.equal(
-    quickstartDraft({ prompt: "https://github.com/acme/shop/issues/5" }).agent
-      .task,
-    "https://github.com/acme/shop/issues/5",
+  // Chat makes the same project, and does not lose part of a longer link.
+  const chat = createInput(
+    "https://github.com/acme/shop | Shop code | Find bugs",
+  );
+  assert.equal(chat.origin, "https://github.com/acme/shop");
+  assert.throws(
+    () => createInput("https://github.com/acme/shop/tree/next | Code | Look"),
+    /own address/,
   );
   assert.throws(
     () =>
@@ -315,6 +304,39 @@ test("a repository address is a project of its own", () => {
     quickstartDraft({ prompt: "https://shop.example Pay" }).agent.name,
     "shop.example",
   );
+});
+
+test("a link into a repository keeps what it points at", async () => {
+  const github = githubStandIn();
+  try {
+    const plan = async (prompt: string) => {
+      const { agent } = await planQuickstart({} as PostgresStore, { prompt });
+      return [agent.branch, agent.task];
+    };
+    const at = "https://github.com/acme/shop";
+    for (const branch of ["next", "release/2.x"])
+      assert.deepEqual(await plan(`${at}/tree/${branch} Look here.`), [
+        branch,
+        "Look here.",
+      ]);
+    // An issue, a file, a tag, a commit and a folder.
+    for (const path of [
+      "/issues/5",
+      "/blob/main/src/total.js",
+      "/tree/v5.0.0",
+      `/tree/${FIRST}`,
+      "/tree/main/src",
+    ])
+      for (const prompt of [`${at}${path} Look here.`, `${at}${path}`])
+        assert.deepEqual(await plan(prompt), [undefined, prompt]);
+    github.down = true;
+    assert.deepEqual(await plan(`${at}/tree/next`), [
+      undefined,
+      `${at}/tree/next`,
+    ]);
+  } finally {
+    github.restore();
+  }
 });
 
 test("Lux finds the quoted lines itself", () => {

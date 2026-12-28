@@ -6,7 +6,8 @@ import {
 } from "./domain.ts";
 import { githubIssueRepository } from "./github-issue-draft.ts";
 import type { PostgresStore } from "./postgres.ts";
-import { projectRepository } from "./repository-address.ts";
+import { newestCommit } from "./github-source.ts";
+import { projectRepository, repositoryAt } from "./repository-address.ts";
 import { INVESTIGATION_TASK } from "./test-defaults.ts";
 import { quickstartInput } from "./quickstart-inputs.ts";
 
@@ -31,26 +32,30 @@ export function referenceUrls(prompt: string) {
   ].slice(0, 5);
 }
 
-// The branch that a link such as github.com/owner/name/tree/next opens. A longer
-// path could be a branch with a slash or a folder, so it names no branch here.
-function linkedBranch(link: string) {
-  const name =
-    /^https:\/\/github\.com\/+[^/]+\/[^/]+\/tree\/([^/?#]+)\/?$/i.exec(
-      link,
-    )?.[1];
-  return name &&
-    !/^[a-f0-9]{40}$/i.test(name) &&
-    branchName.safeParse(name).success
-    ? name
-    : undefined;
+// A link such as github.com/owner/name/tree/next can open a branch, a tag, a
+// commit or a folder. Only GitHub knows which, so a link it can't settle stays
+// in the task.
+async function linkedBranch(link = "") {
+  const repository = repositoryAt(link);
+  const path = /^https:\/\/[^/]+\/+[^/]+\/[^/]+\/tree\/([^?#]+?)\/?$/.exec(
+    link,
+  );
+  const branch = branchName.safeParse(path?.[1]);
+  if (!repository || !branch.success) return undefined;
+  return newestCommit(repository, branch.data).then(
+    () => branch.data,
+    () => undefined,
+  );
 }
 
 export async function planQuickstart(_store: PostgresStore, input: unknown) {
-  return quickstartDraft(input);
+  const { prompt } = quickstartInput.parse(input);
+  return quickstartDraft(input, await linkedBranch(referenceUrls(prompt)[0]));
 }
 
-// The draft project and agent for a prompt. Saves nothing.
-export function quickstartDraft(input: unknown) {
+// The draft project and agent for a prompt. Saves nothing. The branch is the one
+// that the prompt's first link opens.
+export function quickstartDraft(input: unknown, branch?: string) {
   const { prompt } = quickstartInput.parse(input);
   const references = referenceUrls(prompt);
   ensure(
@@ -63,7 +68,6 @@ export function quickstartDraft(input: unknown) {
   const lead = references[0]!;
   const bare = new URL(lead).href === new URL(project.origin).href;
   const repository = projectRepository(project);
-  const branch = repository && linkedBranch(lead);
   // Any other page of a repository stays in the task: it says what to look at.
   const covered =
     bare ||

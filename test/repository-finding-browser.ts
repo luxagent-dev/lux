@@ -134,6 +134,42 @@ async function seed(user: string, workspace?: string) {
         undefined,
         "another repository, other branches",
       );
+      for (const [method, path] of [
+        ["PATCH", `/agents/${branched.id}`],
+        ["POST", `/agents/${branched.id}/copy`],
+      ] as const) {
+        await f.call(
+          user,
+          `/agents/${branched.id}`,
+          "PATCH",
+          { projectId: project.id, branch: "release/2.x" },
+          workspace,
+        );
+        const same = await f.call(
+          user,
+          path,
+          method,
+          { name: "Release" },
+          workspace,
+        );
+        assert.equal(same.data.branch, "release/2.x", method);
+        const moved = await f.call(
+          user,
+          path,
+          method,
+          { projectId: other.id },
+          workspace,
+        );
+        assert.equal(
+          moved.data.projectId,
+          other.id,
+          JSON.stringify(moved.data),
+        );
+        assert.equal(moved.data.branch, undefined, method);
+        for (const { id } of [same.data, moved.data])
+          if (id !== branched.id)
+            await f.call(user, `/agents/${id}`, "DELETE", undefined, workspace);
+      }
       ids.branched = (
         await call("/agents", {
           projectId: project.id,
@@ -238,6 +274,17 @@ async function seed(user: string, workspace?: string) {
   return ids;
 }
 
+// GitHub, with one branch. No request leaves this computer for it.
+const transport = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const request = new Request(input, init);
+  if (new URL(request.url).hostname !== "github.com")
+    return transport(input, init);
+  const line = `${COMMIT} refs/heads/next\n`;
+  return new Response(
+    `${(line.length + 4).toString(16).padStart(4, "0")}${line}0000`,
+  );
+};
 const personal = await seed(owner);
 const shared = await seed(operator, company);
 const app = await enterpriseBrowser(f, "repository-finding");
