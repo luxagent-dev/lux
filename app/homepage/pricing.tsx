@@ -1,8 +1,7 @@
-import { TextLink } from "./action-link.tsx";
 import { pricing } from "./content/site.ts";
 import { PillButton, Section, SectionHeading } from "./ui.tsx";
 
-/** The two ways to pay, as two equal cards. */
+/** The two ways to pay, with credits first. */
 export function Pricing() {
   const { ways } = pricing;
   return (
@@ -12,8 +11,13 @@ export function Pricing() {
         {ways.map((way, i) => (
           <article
             key={way.title}
-            className="flex flex-col items-start rounded-[1.25rem] border border-line-strong bg-card p-6 transition-colors duration-300 hover:border-[#333] sm:p-8 lg:p-10"
+            className="relative flex flex-col items-start rounded-[1.25rem] border border-line-strong bg-card p-6 transition-colors duration-300 hover:border-[#333] sm:p-8 lg:p-10"
           >
+            {way.label && (
+              <p className="absolute -top-3 right-6 rounded-[0.375rem] bg-highlight px-2 text-[max(0.875rem,12px)] font-medium leading-6 text-[#141414] sm:right-8 lg:right-10">
+                {way.label}
+              </p>
+            )}
             <h3 className="serif text-[2rem] leading-[1.1] text-ink lg:text-[2.5rem]">
               {way.title}
             </h3>
@@ -30,9 +34,6 @@ export function Pricing() {
             </PillButton>
           </article>
         ))}
-      </div>
-      <div className="mt-8">
-        <TextLink to={pricing.prices} />
       </div>
     </Section>
   );

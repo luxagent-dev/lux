@@ -215,8 +215,7 @@ export const features: Heading & {
 
 /** Facts from /pricing and /llms.txt. */
 export const pricing: Heading & {
-  ways: { title: string; text: string; button: LinkTo }[];
-  prices: LinkTo;
+  ways: { title: string; text: string; button: LinkTo; label?: string }[];
 } = {
   label: "Pricing",
   title: "Pay for what you use",
@@ -225,15 +224,15 @@ export const pricing: Heading & {
     {
       title: `Use ${NAME} credits`,
       text: "Run Claude models without an AI account or key.",
-      button: { label: "Get started", href: "/sign-up" },
+      button: { label: `See what ${NAME} finds`, href: "/sign-up" },
+      label: "Recommended",
     },
     {
       title: "Use your own AI key",
-      text: "Connect an OpenAI, Anthropic, or Google key, and your provider bills you directly. Scheduled runs need your own key.",
+      text: "Already have an OpenAI, Anthropic, or Google key? Connect it, and your provider bills you directly. Scheduled runs need your own key.",
       button: { label: "Use your own key", href: "/sign-up" },
     },
   ],
-  prices: { label: "See what a run costs", href: "/pricing" },
 };
 
 export const footer = {

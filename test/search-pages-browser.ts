@@ -948,7 +948,7 @@ async function goingBack(
     return position;
   };
 
-  for (const link of ["See what a run costs", "Privacy", "Terms", "Guides"])
+  for (const link of ["Support", "Privacy", "Terms", "Guides"])
     for (const [round, start] of [
       "end",
       "middle",

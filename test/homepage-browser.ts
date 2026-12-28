@@ -53,7 +53,7 @@ const phone = {
 // Where each link must lead. Links to a part of the page start with "#".
 const LINKS: Record<string, string> = {
   "Get started": "/sign-up",
-  "See what a run costs": "/pricing",
+  "See what Lux finds": "/sign-up",
   "Real bugs Lux found, fixed by people": "/results",
   "View source on GitHub": "https://github.com/luxagent-dev/lux",
   "View on GitHub": "https://github.com/luxagent-dev",
@@ -455,6 +455,26 @@ try {
         [path],
         label,
       );
+    // Credits come first and carry the only label.
+    assert.deepEqual(
+      await page
+        .locator("#pricing article")
+        .evaluateAll((cards) =>
+          cards.map((card) => [
+            card.querySelector("h3")!.textContent,
+            card.textContent.includes("Recommended"),
+          ]),
+        ),
+      [
+        ["Use Lux credits", true],
+        ["Use your own AI key", false],
+      ],
+    );
+    for (const words of [
+      await page.locator("#pricing").innerText(),
+      await (await fetch(`${app.origin}/home.md`)).text(),
+    ])
+      assert.doesNotMatch(words, /%|percent|markup/i);
     // The navigation and the footer both move to the pricing section.
     assert.deepEqual(
       await page
