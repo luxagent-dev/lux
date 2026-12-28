@@ -10,10 +10,11 @@ import { UserError } from "../src/user-error.ts";
 import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 import { billingProfileUpdateInput } from "../src/workspace-billing-inputs.ts";
 
-test("workspace billing and connectors load without the hosted API entry point", () => {
-  const billing = "./src/workspace-billing.ts";
-  const connector = "./src/connector-api.ts";
-  const hosted = "./src/hosted-api.ts";
+test("request handlers do not import the hosted API directly for parsing", () => {
+  const dataHandlers = [
+    "./src/workspace-data-api.ts",
+    "./src/customer-lifecycle.ts",
+  ];
   execFileSync(
     process.execPath,
     [
@@ -22,15 +23,21 @@ test("workspace billing and connectors load without the hosted API entry point",
       `import { registerHooks } from "node:module";
        import { pathToFileURL } from "node:url";
        const root = pathToFileURL(process.cwd() + "/");
-       const hostedAPI = new URL(${JSON.stringify(hosted)}, root).href;
+       const hostedAPI = new URL("./src/hosted-api.ts", root).href;
+       const dataHandlers = ${JSON.stringify(dataHandlers)};
+       const dataURLs = new Set(dataHandlers.map((path) => new URL(path, root).href));
+       let checkTransitive = true;
        registerHooks({ resolve(specifier, context, next) {
          const resolved = next(specifier, context);
-         if (resolved.url === hostedAPI)
+         if (resolved.url === hostedAPI && (checkTransitive || dataURLs.has(context.parentURL)))
            throw new Error("Import jsonBody from request-body.ts instead of hosted-api.ts. Requested by " + context.parentURL);
          return resolved;
        }});
-       await import(${JSON.stringify(billing)});
-       await import(${JSON.stringify(connector)});`,
+       await import("./src/workspace-billing.ts");
+       await import("./src/connector-api.ts");
+       // Data handlers still reach the router through other services.
+       checkTransitive = false;
+       for (const handler of dataHandlers) await import(handler);`,
     ],
     { cwd: new URL("..", import.meta.url), stdio: "pipe" },
   );
