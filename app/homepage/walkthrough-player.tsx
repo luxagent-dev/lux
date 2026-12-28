@@ -79,7 +79,7 @@ function Panel({ panel }: { panel: WalkPanel }) {
             {story.title}
           </Title>
           <p className="leading-6 text-[#c4c4c2]">{story.impact}</p>
-          <dl className="mt-5 grid grid-cols-2 gap-x-6">
+          <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-4 max-[359px]:grid-cols-1">
             {["Expected", "Happened"].map((name, i) => (
               <div key={name}>
                 <dt className="text-[#a4a4a2]">{name}</dt>
