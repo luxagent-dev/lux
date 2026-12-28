@@ -509,6 +509,32 @@ test(
       assert.equal((await store.forRun("finding", run.id)).length, 1);
     });
 
+    await t.test("a second check reads the code the same way", async () => {
+      const store = await personal();
+      const { agent } = await setup(store);
+      const { run } = await investigate(store, agent);
+      const [finding] = await store.forRun("finding", run.id);
+      const api = new ReadingAPI({
+        status: "still_failing",
+        expected: finding!.expected,
+        actual: `The loop is the same: ${QUOTE}`,
+        steps: "Read `src/total.ts`.",
+        evidence: CODE,
+        blockers: [],
+      });
+      const { id } = await enqueue(store, agent.id, false, finding!.id, "api");
+      const check = await finish(store, id, api);
+      assert.equal(check.fixResult?.status, "still_failing", check.error);
+      assert.deepEqual(api.request!.environment.network, {
+        access: "disabled",
+      });
+      const saved = await store.query(
+        "SELECT 1 FROM lux_records WHERE owner=$1 AND data::text LIKE $2",
+        [store.owner, `%${MARKER}%`],
+      );
+      assert.equal(saved.rowCount, 0);
+    });
+
     await t.test("a report that can't be read is not kept", async () => {
       const store = await personal();
       const { agent } = await setup(store);
