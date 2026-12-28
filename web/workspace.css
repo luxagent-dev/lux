@@ -11538,7 +11538,7 @@ input[type="search"]::-webkit-search-cancel-button {
    on the right. */
 .finding-inbox-empty,
 .finding-inbox-list > .empty-card {
-  padding-inline: calc(var(--u) * 1.625);
+  padding-inline: var(--space-6);
 }
 .finding-inbox-empty {
   container: finding-empty / inline-size;
@@ -11808,8 +11808,6 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-queue .finding-list-row > .control-tooltip {
   bottom: calc(var(--space-3) + var(--space-2) - var(--space-px));
 }
-.finding-queue .finding-inbox-empty,
-.finding-queue .finding-inbox-list > .empty-card,
 .finding-queue .inbox-feedback,
 .finding-queue .locked-feature.finding-locked {
   padding-inline-start: var(--space-6);
