@@ -35,7 +35,7 @@ import { jiraIssueSections } from "../src/jira.ts";
 import { linearIssueText } from "../src/linear.ts";
 import { createAgentInput, createInput } from "../src/discord-commands.ts";
 import { parseAdvancedCommand } from "../src/advanced-command.ts";
-import { targetName } from "../src/repository-address.ts";
+import { repositoryAt, targetName } from "../src/repository-address.ts";
 import { planQuickstart, quickstartDraft } from "../src/quickstart.ts";
 import { projectRepository } from "../src/repository-address.ts";
 import { AgentsAPI } from "../src/provider.ts";
@@ -203,6 +203,8 @@ test("a repository address is a project of its own", () => {
     "https://github.com/acme/shop/tree/main/src?tab=readme#start",
     "http://github.com/acme/shop",
     "https://www.github.com/acme/shop",
+    "https://github.com//acme//shop",
+    "https://github.com:443/acme/shop",
   ]) {
     const project = projectSchema.parse({ origin: address });
     assert.equal(project.origin, "https://github.com/acme/shop");
@@ -316,6 +318,8 @@ test("a repository address is a project of its own", () => {
     "http://github.com/acme/shop",
     "https://www.github.com/acme/shop/",
     "http://www.github.com/acme/shop.git",
+    "https://github.com/acme//shop",
+    "https://github.com:443/acme/shop",
   ]) {
     const { body } = parseAdvancedCommand(`launch ${address}`)!;
     assert.deepEqual((body as { project: unknown }).project, {
@@ -329,6 +333,13 @@ test("a repository address is a project of its own", () => {
       /own address/,
     );
   }
+  for (const address of [
+    "https://github.com.evil.example/acme/shop",
+    "https://github.com:8443/acme/shop",
+    "https://gist.github.com/acme/shop",
+    "https://github.com/acme",
+  ])
+    assert.equal(repositoryAt(address), undefined, address);
   assert.equal(targetName("https://github.com/acme/shop"), "acme/shop");
   assert.equal(targetName("https://shop.example:8443"), "shop.example:8443");
   assert.throws(

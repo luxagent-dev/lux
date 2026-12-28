@@ -10,7 +10,7 @@ import { newestCommit } from "./github-source.ts";
 import {
   opensRepository,
   projectRepository,
-  repositoryAt,
+  repositoryPage,
 } from "./repository-address.ts";
 import { INVESTIGATION_TASK } from "./test-defaults.ts";
 import { quickstartInput } from "./quickstart-inputs.ts";
@@ -40,12 +40,8 @@ export function referenceUrls(prompt: string) {
 // commit or a folder. Only GitHub knows which, so a link it can't settle stays
 // in the task.
 async function linkedBranch(link = "") {
-  const repository = repositoryAt(link);
-  const path =
-    /^https?:\/\/[^/]+\/+[^/]+\/[^/]+\/tree\/([^?#]+?)\/?(?:[?#].*)?$/.exec(
-      link,
-    );
-  const branch = branchName.safeParse(path?.[1]);
+  const { repository, page } = repositoryPage(link) ?? {};
+  const branch = branchName.safeParse(/^tree\/(.+)$/.exec(page ?? "")?.[1]);
   if (!repository || !branch.success) return undefined;
   return newestCommit(repository, branch.data).then(
     () => branch.data,

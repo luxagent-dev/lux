@@ -6,16 +6,24 @@ import { INVESTIGATION_TASK } from "./test-defaults.ts";
 export const repositoryUrl = (repository: string) =>
   `https://github.com/${repository}`;
 
-/** The repository a web address belongs to, also for a page inside it. */
-export function repositoryAt(address: string) {
-  const [owner, name] =
-    /^https?:\/\/(?:www\.)?github\.com\/+([^?#]+)/i
-      .exec(address)?.[1]!
-      .split("/") ?? [];
-  return owner && name
-    ? githubIssueRepository(repositoryUrl(`${owner}/${name}`))
-    : undefined;
+/** The repository a web address belongs to, and the path of the page inside it. */
+export function repositoryPage(address: string) {
+  if (!URL.canParse(address)) return undefined;
+  const url = new URL(address);
+  if (
+    !/^https?:$/.test(url.protocol) ||
+    !/^(?:www\.)?github\.com$/.test(url.hostname) ||
+    url.port
+  )
+    return undefined;
+  const [owner, name, ...page] = url.pathname.split("/").filter(Boolean);
+  const repository =
+    owner && name && githubIssueRepository(repositoryUrl(`${owner}/${name}`));
+  return repository ? { repository, page: page.join("/") } : undefined;
 }
+
+export const repositoryAt = (address: string) =>
+  repositoryPage(address)?.repository;
 
 /** The repository this project investigates, or nothing for a running app. */
 export function projectRepository(project: { origin: string }) {
@@ -27,9 +35,7 @@ export function projectRepository(project: { origin: string }) {
 
 /** Whether an address opens the repository itself and not a page inside it. */
 export const opensRepository = (address: string) =>
-  /^\/+[^/]+\/[^/]+\/?$/.test(new URL(address).pathname) &&
-  !/[?#]/.test(address) &&
-  !!repositoryAt(address);
+  repositoryPage(address)?.page === "" && !/[?#]/.test(address);
 
 /** A repository's owner and name, or an app's host. */
 export const targetName = (origin: string) =>
