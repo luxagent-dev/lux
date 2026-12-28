@@ -49,6 +49,18 @@ const makeAgent = () =>
 // The loading placeholder has the same label as the button that replaces it.
 const fixesOff = /^Automatic fixes\s*Off$/;
 
+async function stubRepairsOff(page: Page) {
+  await page.route("**/api/projects/*/repairs", (route) =>
+    route.fulfill({
+      json: {
+        settings: repairSettingsSchema.parse({ enabled: false }),
+        attempts: [],
+        reviewUrl: null,
+      },
+    }),
+  );
+}
+
 async function openAgent(page: Page, id: string) {
   await page.goto(`${app.origin}/#agent/${id}`);
   await page
@@ -135,15 +147,7 @@ try {
       });
       const pageErrors: string[] = [];
       page.on("pageerror", (error) => pageErrors.push(error.message));
-      await page.route("**/api/projects/*/repairs", (route) =>
-        route.fulfill({
-          json: {
-            settings: repairSettingsSchema.parse({ enabled: false }),
-            attempts: [],
-            reviewUrl: null,
-          },
-        }),
-      );
+      await stubRepairsOff(page);
       if (colorScheme === "light") {
         await page.route(
           "**/api/projects/*/verification",
@@ -467,6 +471,7 @@ try {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 1000 },
     });
+    await stubRepairsOff(page);
     await page.route("**/api/state*", async (route) => {
       const response = await route.fetch();
       await route.fulfill({
