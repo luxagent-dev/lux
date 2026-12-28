@@ -107,17 +107,17 @@ export const informationPages: Record<string, PublicPage> = {
     title: "Support",
     intro: "",
     description:
-      "How to prepare a first Lux test, which targets it supports, what a test costs, and how to report a problem.",
+      "How to start a first Lux run, what Lux can check, what a run costs, and how to report a problem.",
     sections: [
       [
         "Prepare a first run",
-        "Choose a public HTTP(S) app you own or are allowed to test. Add its URL, save a key for the model provider you choose, and add a test login if required. Instructions are optional.",
-        "Run preflight, start one test, then inspect its report, evidence, and cleanup status.",
+        "[Choose a public GitHub repository](/guides/investigate-a-repository), what to look for, and your limits. Pay with Lux credits or your own OpenAI, Anthropic, or Google key. Then start one run and review its findings.",
+        "To check a running app, add the address of one you own or are allowed to test, and a test login if it needs one.",
       ],
       [
-        "Supported targets",
-        "Lux tests running web apps, HTTP APIs, MCP servers, and CLIs. If the code is in a public GitHub repository, Lux can read it first. It can't check a repository with nothing running yet.",
-        "Hosted tests use Chromium. Password logins can use saved test credentials. Private networks and sign-in challenges that need human help are outside the hosted pilot.",
+        "What Lux can check",
+        "Lux reads the code in public GitHub repositories. It doesn't run the code, and it can't read private repositories yet. It can also test running web apps, HTTP APIs, MCP servers, and CLIs.",
+        "Tests of a running app use Chromium. Password logins can use saved test credentials. Private networks and sign-in challenges that need human help are outside the hosted pilot.",
       ],
       [
         "Costs and limits",
@@ -125,11 +125,11 @@ export const informationPages: Record<string, PublicPage> = {
       ],
       [
         "Review a result",
-        "The agent reproduces a bug before it reports it. If a second agent has checked the bug too, the finding says what it saw. Use the evidence to reproduce the issue before accepting a fix. A finished test does not establish complete coverage.",
+        "A bug from code shows its root cause and the lines that are wrong. Lux has read it, not reproduced it. In a running app, the agent reproduces a bug before it reports it. If a second agent has checked the bug too, the finding says what it saw. Reproduce the bug before you accept a fix. A finished run does not mean that everything was covered.",
       ],
       [
         "Draft fixes",
-        "Automatic draft fixes open draft PRs in the public GitHub repository you choose for each project. Review changes and their checks before merging.",
+        "Automatic draft fixes open draft PRs in the public GitHub repository you choose for each project. The repository must hold a web app, because Lux tests the fix in a browser. Review changes and their checks before merging.",
       ],
       [
         "Report a problem",

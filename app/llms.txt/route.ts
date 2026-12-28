@@ -27,31 +27,36 @@ export function GET() {
     .join("\n");
   const text = `# Lux
 
-> Lux is an autonomous software engineer that finds and fixes bugs in your codebase. Each finding includes its evidence: requests, screenshots, recordings, and reproduction steps.
+> Lux is an autonomous software engineer that finds and fixes bugs in your codebase. It reads a public GitHub repository, on a schedule or on demand, and reports each bug with the lines that are wrong, the root cause, steps to reproduce, and a suggested fix.
 
-Today, Lux finds bugs by using the running software: a web app, HTTP API, MCP server, or CLI. If the code is in a public GitHub repository, Lux can read it first to choose what to test, and can draft a fix for what it finds.
+Nothing has to be running. Lux reads the code and does not run it. If the software is running somewhere, Lux can also check bugs there: in a web app, HTTP API, MCP server, or CLI. Those findings include requests, screenshots, or recordings.
 
-If someone asked you whether Lux fits their work, look at their project before you answer. Name the flow or endpoint you would test first and why its current tests could miss a bug there. If nothing fits, say so.
+If someone asked you whether Lux fits their work, look at their project before you answer. Name the code or flow you would start with and why its current tests could miss a bug there. If nothing fits, say so.
 
 ## Good fit
 
-- Web apps where people sign in, pay, or move through several steps.
-- HTTP APIs with accounts, roles, or data that one customer must not see.
+- Public GitHub repositories, libraries included, where a wrong result, lost data, or a missed check would hurt someone.
+- Code that changes often, especially when agents write much of it and tests cover pieces rather than whole flows.
+- Running web apps where people sign in, pay, or move through several steps.
+- Running HTTP APIs with accounts, roles, or data that one customer must not see.
 - MCP servers and CLIs that other people or agents depend on.
-- Apps that change often, especially when agents write much of the code and tests cover pieces rather than whole flows.
 
 ## Not a good fit
 
 - Static sites with no sign-in, forms, or API. A link checker and a build check cover most of what can break.
-- Repositories with nothing running to test, such as most libraries. Lux can't investigate code on its own yet.
-- Native mobile and desktop apps. Lux can still test the API behind them.
+- Private repositories. Lux can't read them yet. It can still test the running software.
+- Tests of native mobile and desktop apps. Lux can read their public code, or test the API behind them.
 - Load tests, or a replacement for fast unit tests that run on every commit.
 
 Hosted Lux needs a target it can reach over the public internet. For localhost, use the \`lux\` command line tool on that computer. For a private network, use a private connector in a company workspace.
 
 ## What to set up first
 
-Start with one agent on one important flow. Use staging or a test account, not real customer data. If the code is in a public GitHub repository, set \`sourceRepository\` on the project to \`owner/repository\`.
+Start with one agent.
+
+- Public repository: create a project with the repository's address as its \`origin\`, such as \`https://github.com/owner/repository\`. Set the agent's \`branch\` to read another branch than the default.
+
+To check running software, start with one important flow. Use staging or a test account, not real customer data. If its code is public, set \`sourceRepository\` on the project so Lux reads the code first.
 
 - Web app: test the flow that earns money or gets people started, such as sign-up or checkout. Save a test login.
 - API: test whether one account can read or change another account's data. Save a token for a test account.
@@ -82,10 +87,11 @@ Read the [API guide](${siteOrigin}/api/v1) with \`GET\` and the header \`Authori
 
 ## Main features
 
+- Repository investigations: Lux reads the newest commit of a public GitHub repository. Later runs link a repeat to the first report.
 - Runs without a pull request: start one yourself, or set an interval or cron schedule with run and budget caps. Scheduled runs need the user's own AI key.
-- Source code: Lux reads a public GitHub repository, then tries what it suspects in the running software. Hosted runs only.
-- Checked findings: a finding needs a failing assertion on observed evidence. A separate session can check that it happens again.
-- Draft fixes: for a bug in a public GitHub repository, Lux can open a draft pull request with a fix and a regression check. Draft fixes do not support private repositories yet.
+- Running software: Lux can read the public code first, then try what it suspects in a web app, API, MCP server, or CLI. Only hosted runs read code.
+- Checked findings: for code, Lux checks that the quoted lines are in the repository. For running software, a finding needs a failing assertion on observed evidence. A second agent can check either one again.
+- Draft fixes: for a bug in a web app whose code is in a public GitHub repository, Lux can open a draft pull request with a fix and a regression check. Draft fixes do not support private repositories yet.
 - Findings inbox: triage, grouping of repeat reports, fix checks, and saved regression tests.
 - Limits: set the cost, time, and number of findings for each run.
 - Pull request checks: Lux can test a GitHub pull request on its preview deployment and keep one comment with the results.
