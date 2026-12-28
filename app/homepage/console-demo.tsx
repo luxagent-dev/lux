@@ -774,7 +774,7 @@ export function ConsoleDemo() {
                       checking={waiting.includes(f.id)}
                     />
                     <span className="flex min-w-0 items-center gap-2 text-[max(0.75rem,12px)] leading-4 text-[#858585]">
-                      <SeverityMark level={f.severity} squares />
+                      <SeverityMark level={f.severity} />
                       <span className="truncate">{f.page}</span>
                     </span>
                     <span className="text-right text-[max(0.75rem,12px)] leading-4 tabular-nums text-[#858585]">

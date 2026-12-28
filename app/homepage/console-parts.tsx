@@ -61,61 +61,7 @@ export const STATUS: Record<FindingStatus, string> = {
 export const pending = (s: FindingStatus) =>
   s === "triage" || s === "planned" || s === "progress";
 
-/** An open ring, a half ring for work under way, a filled check, a crossed ring. */
-export function StatusMark({ status }: { status: FindingStatus }) {
-  const color =
-    status === "fixed"
-      ? "text-success"
-      : pending(status)
-        ? "text-[#a4a4a2]"
-        : "text-[#6f6f6f]";
-  return (
-    <svg
-      viewBox="0 0 14 14"
-      className={`size-[0.9375rem] shrink-0 ${color}`}
-      aria-hidden="true"
-    >
-      {status === "fixed" ? (
-        <>
-          <circle cx="7" cy="7" r="7" fill="currentColor" />
-          <path
-            d="M4 7.2 6.2 9.3 10 5"
-            fill="none"
-            stroke="#0a0a0a"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </>
-      ) : (
-        <>
-          <circle
-            cx="7"
-            cy="7"
-            r="6"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          />
-          {status === "progress" && (
-            <path d="M7 3.5a3.5 3.5 0 0 1 0 7Z" fill="currentColor" />
-          )}
-          {!pending(status) && (
-            <path
-              d="M4.5 7h5"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          )}
-        </>
-      )}
-    </svg>
-  );
-}
-
-/** In the list of findings each state has its own shape. Gold is for work under way. */
-const LIST_MARK: Record<FindingStatus, { icon: IconName; color: string }> = {
+const STATUS_LOOK: Record<FindingStatus, { icon: IconName; color: string }> = {
   triage: { icon: "inbox", color: "text-[#a4a4a2]" },
   planned: { icon: "scheduled", color: "text-[#a4a4a2]" },
   progress: { icon: "wrench", color: "text-highlight" },
@@ -124,30 +70,43 @@ const LIST_MARK: Record<FindingStatus, { icon: IconName; color: string }> = {
   duplicate: { icon: "link", color: "text-[#a4a4a2]" },
 };
 
-/** Its name shows on hover, and is always there on a phone or a touch screen. */
-export function ListMark({
+/** Each state has its own shape. Gold is for work under way. */
+export function StatusMark({
   status,
   checking,
 }: {
   status: FindingStatus;
   /** Marked fixed, and Lux has not checked it yet. */
+  checking?: boolean;
+}) {
+  if (checking)
+    return (
+      <span
+        aria-hidden="true"
+        className="spin size-4 shrink-0 rounded-full border-2 border-white/[0.16] border-r-highlight"
+      />
+    );
+  const { icon, color } = STATUS_LOOK[status];
+  return <Icon name={icon} className={`size-4 shrink-0 ${color}`} />;
+}
+export const statusName = (status: FindingStatus, checking: boolean) =>
+  checking ? "Checking fix" : STATUS[status];
+
+/** The mark in the list. Its name shows on hover, and is always there on a phone or a touch screen. */
+export function ListMark({
+  status,
+  checking,
+}: {
+  status: FindingStatus;
   checking: boolean;
 }) {
-  const { icon, color } = LIST_MARK[status];
-  const name = checking ? "Checking fix" : STATUS[status];
+  const name = statusName(status, checking);
   return (
     <span
       data-tip={name}
       className="relative flex h-5 items-center justify-end gap-1 whitespace-nowrap"
     >
-      {checking ? (
-        <span
-          aria-hidden="true"
-          className="spin size-4 shrink-0 rounded-full border-2 border-white/[0.16] border-r-highlight"
-        />
-      ) : (
-        <Icon name={icon} className={`size-4 shrink-0 ${color}`} />
-      )}
+      <StatusMark status={status} checking={checking} />
       <span className="text-[max(0.75rem,12px)] text-[#a4a4a2] lg:[@media(hover:hover)]:sr-only">
         {name}
       </span>
@@ -157,38 +116,16 @@ export function ListMark({
 
 const LEVELS: Severity[] = ["Low", "Medium", "High", "Critical"];
 
-/** Quiet on purpose: red is for something failing, not for a word. The list of findings has squares, which fill from the bottom left. */
-export function SeverityMark({
-  level,
-  squares,
-}: {
-  level: Severity;
-  squares?: boolean;
-}) {
+/** Quiet on purpose: red is for something failing, not for a word. The squares fill from the bottom left. */
+export function SeverityMark({ level }: { level: Severity }) {
   const at = LEVELS.indexOf(level);
-  if (squares)
-    return (
-      <span className="inline-flex items-center gap-2 whitespace-nowrap">
-        <span aria-hidden="true" className="grid grid-cols-2 gap-[0.125rem]">
-          {[2, 3, 0, 1].map((i) => (
-            <span
-              key={i}
-              className={`size-[0.3125rem] ${i <= at ? "bg-[#a4a4a2]" : "bg-white/[0.16]"}`}
-            />
-          ))}
-        </span>
-        {level}
-        <span className="sr-only"> severity</span>
-      </span>
-    );
   return (
-    <span className="inline-flex items-center gap-[0.45em] whitespace-nowrap text-[#a8a8a6]">
-      <span aria-hidden="true" className="flex items-end gap-[0.125em]">
-        {LEVELS.map((x, i) => (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+      <span aria-hidden="true" className="grid grid-cols-2 gap-[0.125rem]">
+        {[2, 3, 0, 1].map((i) => (
           <span
-            key={x}
-            className={`w-[0.1875em] rounded-[0.0625em] ${i <= at ? "bg-current" : "bg-white/[0.16]"}`}
-            style={{ height: `${0.3 + i * 0.17}em` }}
+            key={i}
+            className={`size-[0.3125rem] ${i <= at ? "bg-[#a4a4a2]" : "bg-white/[0.16]"}`}
           />
         ))}
       </span>

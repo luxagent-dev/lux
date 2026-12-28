@@ -54,9 +54,9 @@ File names below are in `app/homepage` unless they have a path.
 | Merged pull request                      | `#ab7df8` | `merged`  |
 | Needs a look, not broken                 | `#e08f35` | `warning` |
 
-**C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for the hero, and for one small highlight in a section, such as a label on one card. In the hero, gold is code with a bug and blue is its fix. Neither may show a status, a severity, or a chart series, except gold for work under way in the list of findings (C6).
+**C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for the hero, and for one small highlight in a section, such as a label on one card. In the hero, gold is code with a bug and blue is its fix. Neither may show a status, a severity, or a chart series, except gold for a finding with work under way (C6).
 
-**C6.** Severity must stay gray: four bars and a word. Copy `SeverityMark` in `console-parts.tsx`. In the list of findings, four squares replace the bars, and each state has its own icon (`ListMark`): gold for work under way, green for fixed, red for invalid, gray for the rest.
+**C6.** Severity must stay gray: four squares and a word. Copy `SeverityMark` in `console-parts.tsx`. Each state of a finding has its own icon (`StatusMark`): gold for work under way, green for fixed, red for invalid, gray for the rest.
 
 **C7.** Color must never be the only signal. Put a word, an icon, or a sign (+ or −) beside it.
 
@@ -184,7 +184,7 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 | Long list that opens   | `ReportList` in `results/report-list.tsx`       | Titles first. A row opens in place                                                     |
 | Steps of a walkthrough | The step list in `walkthrough-player.tsx`       | The failing step is red                                                                |
 | Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                                         |
-| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Open is a ring, in progress a half ring, fixed a green check                           |
+| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | In progress is a gold wrench, fixed a green check, triage a tray                       |
 | Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                                          |
 
 **P2.** A view must have at most one cream button.

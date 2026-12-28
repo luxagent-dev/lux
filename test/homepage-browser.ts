@@ -19,7 +19,12 @@
 //   bun run build && node test/homepage-browser.ts
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, type BrowserContextOptions, type Page } from "playwright";
+import {
+  chromium,
+  type BrowserContextOptions,
+  type Locator,
+  type Page,
+} from "playwright";
 import { contentPages } from "../app/content-pages.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
@@ -334,6 +339,27 @@ try {
       ).size,
       1,
     );
+    if (name === "desktop") {
+      // The open finding shows the same marks as its row, and a check that is
+      // still to come shows above it while its saved state stays.
+      const open = product.locator("article").first();
+      const state = product.getByRole("button", { name: /^State: / });
+      const shape = (part: Locator) => part.locator("svg").first().innerHTML();
+      const wrench = await shape(rows.first());
+      assert.equal(await shape(open), wrench);
+      assert.equal(await shape(state), wrench);
+      await product.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Mark fixed" }).click();
+      await open.getByText("Checking fix", { exact: true }).waitFor();
+      assert.equal(
+        await state.getAttribute("aria-label"),
+        "State: In progress",
+      );
+      await page.getByRole("menu").waitFor({ state: "detached" });
+      await product.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Undo mark fixed" }).click();
+      await open.locator("p").first().getByText("In progress").waitFor();
+    }
     await product.getByRole("button", { name: "Filter" }).last().click();
     const menu = page.getByRole("menu", { name: "Filter" });
     await menu.waitFor();

@@ -7,8 +7,8 @@ import {
   Log,
   pending,
   SeverityMark,
-  STATUS,
   StatusMark,
+  statusName,
   sum,
   type ConsoleState,
 } from "./console-parts.tsx";
@@ -171,7 +171,8 @@ export function FindingPane({
   const run = app.runs.find((r) => r.id === f.run) as Run;
   const [expected, happened] = f.versus;
   const later = app.runs.find((r) => r.checks === f.id);
-  const says = app.waiting.includes(f.id)
+  const checking = app.waiting.includes(f.id);
+  const says = checking
     ? "Waiting for deploy. Lux checks the fix after the next production deploy."
     : (f.closed ??
       (run.pr && pending(f.status)
@@ -185,8 +186,8 @@ export function FindingPane({
       <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[#a8a8a6]">
         <SeverityMark level={f.severity} />
         <span className="inline-flex items-center gap-[0.4375rem]">
-          <StatusMark status={f.status} />
-          {STATUS[f.status]}
+          <StatusMark status={f.status} checking={checking} />
+          {statusName(f.status, checking)}
         </span>
         {f.checked && <span>Reproduced by a second agent</span>}
       </p>
