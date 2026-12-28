@@ -1,4 +1,5 @@
 import { openSetting } from "./settings-page.ts";
+import { openManualAgentEditor } from "./agent-actions.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 // Real browser -> Next/Clerk -> customer API -> PostgreSQL; only vendor HTTP is
 // synthetic. Exercises named-key management, agent choice and a temporary run choice.
@@ -157,11 +158,13 @@ export async function verifyNamedKeys({
     name: "Personal",
     apiKey: "sk-test-named-personal",
   });
+  // A new account starts with a repository. To test an app, it adds the app first.
+  await openSetting(page, "Add a running app");
+  await page.getByLabel("Application URL").fill("https://example.com");
+  await page.locator("#save-editor").click();
+  await page.locator("#editor").waitFor({ state: "hidden" });
   await page.goto(origin + "/#agents", { waitUntil: "domcontentloaded" });
-  await page
-    .getByRole("button", { name: "Set up manually", exact: true })
-    .click();
-  await page.locator("#f-projectOrigin").fill("https://example.com");
+  await openManualAgentEditor(page);
   await page.locator("#f-task").fill("Checkout tests");
   await page.getByLabel("Model", { exact: true }).selectOption(model);
   await page
