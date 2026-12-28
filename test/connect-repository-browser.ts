@@ -654,9 +654,7 @@ try {
       .getByRole("button", { name: "Start investigation" })
       .click();
     await page
-      .getByText(
-        "Ask an admin to add a key for OpenAI, then run this agent.",
-      )
+      .getByText("Ask an admin to add a key for OpenAI, then run this agent.")
       .waitFor();
     await page.screenshot({ path: `${app.output}/operator-key-390.png` });
     await context.close();
