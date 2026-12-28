@@ -31,6 +31,8 @@ import { findQuote } from "../src/code-evidence.ts";
 import { githubIssueReport } from "../src/github-issue.ts";
 import { newestCommit } from "../src/github-source.ts";
 import { preflight } from "../src/preflight.ts";
+import { jiraIssueSections } from "../src/jira.ts";
+import { linearIssueText } from "../src/linear.ts";
 import { quickstartDraft } from "../src/quickstart.ts";
 import { projectRepository } from "../src/repository-address.ts";
 import { AgentsAPI } from "../src/provider.ts";
@@ -278,6 +280,37 @@ test("a repository address is a project of its own", () => {
     quickstartDraft({ prompt: "https://github.com/acme/shop.git" }).agent.task,
     /codebase/,
   );
+  // A link into the repository keeps what it points at.
+  const linked = (path: string) => {
+    const { agent } = quickstartDraft({
+      prompt: `https://github.com/acme/shop${path} Look here.`,
+    });
+    return [agent.branch, agent.task];
+  };
+  assert.deepEqual(linked("/tree/next"), ["next", "Look here."]);
+  for (const path of [
+    "/issues/5",
+    "/blob/main/src/total.js",
+    "/tree/release/2.x",
+    `/tree/${"a".repeat(40)}`,
+  ])
+    assert.deepEqual(linked(path), [
+      undefined,
+      `https://github.com/acme/shop${path} Look here.`,
+    ]);
+  assert.equal(
+    quickstartDraft({ prompt: "https://github.com/acme/shop/issues/5" }).agent
+      .task,
+    "https://github.com/acme/shop/issues/5",
+  );
+  assert.throws(
+    () =>
+      prepareProject(
+        projectSchema.parse({ origin: "https://github.com/Acme/Shop" }),
+        [{ name: "acme/shop", origin: "https://github.com/acme/shop" }],
+      ),
+    /already exists for this repository/,
+  );
   assert.equal(
     quickstartDraft({ prompt: "https://shop.example Pay" }).agent.name,
     "shop.example",
@@ -487,7 +520,14 @@ test(
       );
       const issue = await githubIssueReport(store, saved[0]!.id);
       assert.equal(issue.repository, "acme/shop");
-      assert(issue.body.includes(saved[0]!.sourceCode[0]!.url));
+      for (const text of [
+        issue.body,
+        linearIssueText(saved[0]!, "marker"),
+        JSON.stringify(jiraIssueSections(saved[0]!)),
+      ]) {
+        assert(text.includes(saved[0]!.sourceCode[0]!.url));
+        assert.match(text, /Root cause/);
+      }
 
       // Later runs know the bug, read the newest commit and link a repeat.
       const again = await investigate(
