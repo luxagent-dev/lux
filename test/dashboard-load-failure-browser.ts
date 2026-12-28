@@ -65,6 +65,9 @@ try {
       await page.goto(origin);
       const retry = page.getByRole("button", { name: "Try again" });
       await retry.waitFor();
+      await page.addStyleTag({
+        content: ".load-failure { gap: 0 !important }",
+      });
       const spacing = await retry.evaluate((retryButton) => {
         const failure = retryButton.closest(".load-failure")!;
         const panel = failure.closest("main")!.getBoundingClientRect();
