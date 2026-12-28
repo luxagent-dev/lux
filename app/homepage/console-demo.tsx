@@ -1055,10 +1055,7 @@ export function ConsoleDemo() {
               {started === "no" ? "Pick an agent to run" : "Already started"}
             </p>
             <MenuItem icon="bolt" onSelect={() => app.start()}>
-              {newRun.title}
-              <span className="ml-auto pl-4 text-[#858585]">
-                {newRun.project}
-              </span>
+              {newRun.project}
             </MenuItem>
           </Menu>
         </div>

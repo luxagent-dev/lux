@@ -24,7 +24,7 @@ function useCount(
   return [n, setN] as const;
 }
 
-/** Card 1: what Lux is told before the first run. */
+/** Card 1: all that a person sets. */
 export function Setup() {
   return (
     <div className="w-full font-ui text-[max(0.9375rem,12px)]">

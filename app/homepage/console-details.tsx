@@ -134,9 +134,9 @@ export function RunView({ run: r, app }: { run: Run; app: ConsoleState }) {
                       ? `${found.length} ${found.length === 1 ? "bug" : "bugs"}`
                       : "No bugs found",
             ],
-            ["Project", r.project],
             ...((r.pr
               ? [
+                  ["Project", r.project],
                   [
                     "Change",
                     <span key="c" className="flex items-center gap-2">
@@ -284,7 +284,7 @@ export function Palette({
       key: `a${a.id}`,
       icon: "bolt" as const,
       title: a.name,
-      note: `Agent, ${a.project}`,
+      note: `Agent, ${a.repo}`,
       to: `agents/${a.id}`,
     })),
     ...app.findings.flatMap((f) =>

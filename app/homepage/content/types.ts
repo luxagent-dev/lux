@@ -129,7 +129,7 @@ export type Run = {
   at?: string;
   /** Why it did not finish. */
   stopped?: string;
-  /** What the pull request changes, or what the agent was asked to test. */
+  /** What the pull request changes, or why Lux chose this part of the code. */
   change: string;
   when: string;
   minutes: number;
@@ -144,14 +144,15 @@ export type Run = {
   starts?: boolean;
 };
 
-/** An assignment that runs again and again. */
+/** Lux at work on one repository. People set when it runs and its limits, and it chooses where to look. */
 export type Agent = {
   id: string;
   name: string;
   project: string;
   repo: string;
   branch: string;
-  task: string;
+  /** The parts it chose, in order, and what in the code led it there. The second is next. */
+  route: { part: string; why: string; read: string }[];
   schedule?: string;
 };
 

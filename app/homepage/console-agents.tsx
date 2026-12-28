@@ -118,7 +118,6 @@ export function AgentView({ id, app }: { id: string; app: ConsoleState }) {
     <Detail
       id="Agent"
       title={agent.name}
-      intro={agent.task}
       actions={
         // the one agent without a run yet
         (state === "none" || runs[0]?.starts) && (
@@ -141,7 +140,6 @@ export function AgentView({ id, app }: { id: string; app: ConsoleState }) {
                 {LOOK[state]}
               </span>,
             ],
-            ["Project", agent.project],
             ["Repository", agent.repo],
             ["Branch", agent.branch],
             ["Schedule", agent.schedule ?? "None"],
@@ -149,6 +147,22 @@ export function AgentView({ id, app }: { id: string; app: ConsoleState }) {
         />
       }
     >
+      <Part title="Chosen by Lux from the code">
+        <ol className="border-y border-white/[0.06]">
+          {agent.route.map(({ part, why, read }, i) => (
+            <li
+              key={part}
+              className={`grid gap-x-3 py-[0.5625rem] leading-[1.45] sm:grid-cols-[7rem_minmax(0,1fr)_auto] ${i ? "border-t border-white/[0.05]" : ""}`}
+            >
+              <span className="font-medium text-[#ededeb]">{part}</span>
+              <span className="text-[#c4c4c2]">
+                {why} <code className="font-mono text-[#a4a4a2]">{read}</code>
+              </span>
+              {i === 1 && <span className={small}>Next</span>}
+            </li>
+          ))}
+        </ol>
+      </Part>
       <Part title="Limits for each run">
         <List>
           {limits.map((l) => (

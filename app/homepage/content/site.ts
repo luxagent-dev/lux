@@ -16,7 +16,7 @@ const HEADLINE = [
   `${NAME} is an autonomous software engineer`,
   "that finds and fixes bugs in your codebase.",
 ];
-const DESCRIPTION = `${NAME} finds bugs on a schedule or on demand. It shows the evidence and drafts tested fixes for public GitHub repositories.`;
+const DESCRIPTION = `${NAME} finds bugs on a schedule or on demand. It shows the evidence and drafts tested fixes for you to review.`;
 /** The license does not allow commercial use, so this is not open source. */
 const SOURCE: LinkTo = {
   label: "View source on GitHub",
@@ -84,12 +84,12 @@ export const how: Heading & {
     {
       id: "connect",
       title: "Connect a repository",
-      text: "Choose a public GitHub repository, what to look for, and when. Pay with Lux credits or your own AI key.",
+      text: `${NAME} reads the code and works out where to look. You set when it runs and what it may spend.`,
     },
     {
       id: "test",
       title: `${NAME} investigates on a schedule or on demand`,
-      text: `At 2:00 AM, ${NAME} reads the payment code. A retry looks like a new payment, so ${NAME} tests one, and the card is charged twice.`,
+      text: `At 2:00 AM, ${NAME} sees that the checkout sends a payment again when the bank is slow. It tries that, and the card is charged twice.`,
       link: {
         label: "See the run",
         href: "#console",
@@ -144,15 +144,16 @@ export const features: Heading & {
     },
     {
       id: "code",
-      kind: "list",
-      title: `${NAME} can read your code before it tests`,
-      items: [
-        { icon: "search", text: "Looks for cases the code misses" },
-        { icon: "click", text: "Tries them in your running app" },
-        { icon: "bug", text: "Reports the ones that fail" },
+      kind: "rows",
+      title: `${NAME} chooses where to look`,
+      lead: "From reading the code",
+      rows: [
+        { name: "Last night", value: storyAgent.route[0]!.part },
+        { name: "Next", value: storyAgent.route[1]!.part },
       ],
-      end: { text: "For public repositories, set up through the API" },
-      href: "/guides/claude-code-and-codex",
+      end: { text: storyAgent.route[1]!.why },
+      href: "#console",
+      view: `agents/${storyAgent.id}`,
     },
     {
       id: "evidence",
@@ -184,7 +185,7 @@ export const features: Heading & {
       id: "fix-checks",
       kind: "rows",
       title: "Draft fixes are tested before you see them",
-      lead: "For public GitHub repositories with npm or pnpm",
+      lead: "Paying again after a timeout",
       rows: [
         { name: "Charges before", value: before.was, bad: true },
         { name: "With the fix", value: before.now },

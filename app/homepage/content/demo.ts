@@ -25,28 +25,42 @@ export const consoleDemo = {
 export const agents: Agent[] = [
   storyAgent,
   {
-    id: "cart",
-    name: "Cart",
-    project: "Sundry shop",
-    repo: "sundry/shop",
-    branch: "main",
-    task: "Look for ways a cart can change between two visits.",
-  },
-  {
-    id: "help-search",
-    name: "Help search",
-    project: "Help center",
-    repo: "sundry/help",
-    branch: "main",
-    task: "Look for searches in English and German that miss a guide.",
-  },
-  {
-    id: "guest-limits",
-    name: "Guest limits",
+    id: "api",
+    name: "Sundry API",
     project: "Sundry API",
     repo: "sundry/api",
     branch: "main",
-    task: "Check that guests cannot read orders or go past 100 requests a minute.",
+    route: [
+      {
+        part: "Guest access",
+        why: "Orders and guests share one endpoint.",
+        read: "routes/orders.ts",
+      },
+      {
+        part: "Export",
+        why: "Pages are counted while new orders come in.",
+        read: "routes/export.ts",
+      },
+    ],
+  },
+  {
+    id: "help",
+    name: "Help center",
+    project: "Help center",
+    repo: "sundry/help",
+    branch: "main",
+    route: [
+      {
+        part: "Search",
+        why: "The index and the query go through different steps.",
+        read: "lib/search.ts",
+      },
+      {
+        part: "Uploads",
+        why: "A guide can be a PDF, and each reader writes text its own way.",
+        read: "lib/upload.ts",
+      },
+    ],
   },
 ];
 
@@ -356,10 +370,11 @@ export const runs: Run[] = [
   {
     id: "R-50",
     project: "Sundry shop",
-    agent: "cart",
+    agent: storyAgent.id,
     title: "Cart",
     kind: "manual",
-    change: "Look for ways a cart can change between two visits.",
+    change:
+      "The cart is saved in the browser and in the database, so Lux checked that they agree.",
     when: "now",
     tested: "Cart",
     actions: 21,
@@ -391,13 +406,13 @@ export const runs: Run[] = [
   {
     id: "R-49",
     project: "Sundry API",
-    agent: "guest-limits",
-    title: "Guest limits",
+    agent: "api",
+    title: "Guest access",
     kind: "manual",
     change:
-      "Check that guests cannot read orders or go past 100 requests a minute.",
+      "Orders and guests share one endpoint, so Lux checked what a guest can reach.",
     when: "now",
-    tested: "Guest limits",
+    tested: "Guest access",
     actions: 14,
     minutes: 3,
     cost: "$0.21",
@@ -462,9 +477,10 @@ export const runs: Run[] = [
     id: "R-48",
     project: "Sundry shop",
     agent: storyAgent.id,
-    title: storyAgent.name,
+    title: "Payments",
     kind: "scheduled",
-    change: storyAgent.task,
+    change:
+      "The bank answers after the page has moved on, so Lux followed a payment through both.",
     when: "1d",
     at: "2:00",
     tested: "Payments",
@@ -537,12 +553,13 @@ export const runs: Run[] = [
   {
     id: "R-44",
     project: "Help center",
-    agent: "help-search",
-    title: "Help search",
+    agent: "help",
+    title: "Search",
     kind: "manual",
-    change: "Look for searches in English and German that miss a guide.",
+    change:
+      "The index and the query go through different steps, so Lux searched for the same word in both.",
     when: "3d",
-    tested: "Help search",
+    tested: "Search",
     actions: 18,
     minutes: 4,
     cost: "$0.28",
@@ -662,13 +679,13 @@ export const runs: Run[] = [
   {
     id: "R-42",
     project: "Sundry API",
-    agent: "guest-limits",
-    title: "Guest limits",
+    agent: "api",
+    title: "Guest access",
     kind: "manual",
     change:
-      "Check that guests cannot read orders or go past 100 requests a minute.",
+      "Orders and guests share one endpoint, so Lux checked what a guest can reach.",
     when: "4d",
-    tested: "Guest limits",
+    tested: "Guest access",
     actions: 22,
     minutes: 3,
     cost: "$0.24",

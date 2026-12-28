@@ -852,6 +852,10 @@ try {
     ])
       assert.ok(text.includes(fact), `llms.txt must include: ${fact}`);
     assert.doesNotMatch(text, /undefined|NaN|\[object/);
+    // Lux chooses where to look, so nothing may ask a person for a topic.
+    const home = await (await fetch(`${app.origin}/home.md`)).text();
+    assert.match(home, /works out where to look/);
+    assert.doesNotMatch(home, /what to look for|public (GitHub )?repositor/i);
     checks.push("agents: llms.txt has the facts");
   }
 } finally {

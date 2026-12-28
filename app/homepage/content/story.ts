@@ -1,5 +1,5 @@
 import type { IconName } from "../icons.tsx";
-import type { Agent, EventKind, Finding, Run } from "./types.ts";
+import type { Agent, EventKind, Finding, LogRow, Run } from "./types.ts";
 
 /*
  * The one bug the page follows, from the scheduled run that finds it to the draft fix. The console
@@ -8,12 +8,28 @@ import type { Agent, EventKind, Finding, Run } from "./types.ts";
  */
 
 export const storyAgent: Agent = {
-  id: "payments",
-  name: "Payments",
+  id: "shop",
+  name: "Sundry shop",
   project: "Sundry shop",
   repo: "sundry/shop",
   branch: "main",
-  task: "Look for ways a customer can be charged twice, or pay the wrong amount.",
+  route: [
+    {
+      part: "Payments",
+      why: "A payment is sent again when the bank is slow.",
+      read: "components/pay.tsx",
+    },
+    {
+      part: "Cart",
+      why: "The cart is saved in the browser and in the database.",
+      read: "lib/cart.ts",
+    },
+    {
+      part: "Refunds",
+      why: "They use the same payment code.",
+      read: "api/refunds.ts",
+    },
+  ],
   schedule: "Every day at 2:00 AM",
 };
 
@@ -108,9 +124,10 @@ export const storyRun: Run = {
   id: "R-51",
   project: story.project,
   agent: storyAgent.id,
-  title: storyAgent.name,
+  title: "Payments",
   kind: "scheduled",
-  change: storyAgent.task,
+  change:
+    "The checkout sends a payment again when the bank is slow, so Lux started there.",
   when: "9h",
   tested: "Payments",
   actions: 88,
@@ -146,21 +163,29 @@ export const storyRun: Run = {
   ],
 };
 
-const lookFor = "Double charges and wrong amounts";
-
-/** How it works, card 1: what Lux is told before the first run. */
+/** How it works, card 1: all that a person sets. */
 export const setup = {
-  title: "New investigation",
+  title: storyAgent.name,
   rows: [
     { icon: "folder", name: "Repository", value: storyAgent.repo },
     { icon: "flow", name: "Branch", value: storyAgent.branch },
-    { icon: "search", name: "Look for", value: lookFor },
     { icon: "scheduled", name: "Schedule", value: storyAgent.schedule! },
+    { icon: "card", name: "Cost limit", value: "$2.50 a run" },
   ] satisfies { icon: IconName; name: string; value: string }[],
 };
 
 /** Card 2: what was recorded on the way to the finding. */
-export const session = { title: storyRun.tested, rows: story.log };
+export const session: { title: string; rows: LogRow[] } = {
+  title: storyRun.tested,
+  rows: [
+    {
+      time: "0:12",
+      kind: "read",
+      text: "Chooses payments: a slow bank means a second try",
+    },
+    ...story.log,
+  ],
+};
 
 /** Card 3: the same steps, with the draft fix and without it. */
 export const proof = {
@@ -217,13 +242,15 @@ export const walkthrough: {
     {
       icon: "scheduled",
       name: "Schedule",
-      text: "The 2:00 AM run starts",
+      text: "The 2:00 AM run starts, and Lux chooses payments",
       panel: {
         kind: "facts",
         rows: [
           { name: "Repository", value: storyAgent.repo },
           { name: "Branch", value: storyAgent.branch },
-          { name: "Look for", value: lookFor },
+          { name: "Starts with", value: storyAgent.route[0]!.read },
+          { name: "Why", value: storyAgent.route[0]!.why },
+          { name: "Next", value: "Cart, then refunds" },
         ],
       },
     },

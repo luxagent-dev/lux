@@ -17,7 +17,7 @@ import { KINDS } from "./events.ts";
 import { Icon, type IconName } from "./icons.tsx";
 import { levelOf } from "./severity-level.ts";
 
-/** Where the console is: "findings", "findings/SUN-66", "agents/cart", "reviews", "reviews/SUN-58", "runs/R-48", "settings/usage". */
+/** Where the console is: "findings", "findings/SUN-66", "agents/shop", "reviews", "reviews/SUN-58", "runs/R-48", "settings/usage". */
 export type Place = string;
 export type Go = (place: Place) => void;
 
