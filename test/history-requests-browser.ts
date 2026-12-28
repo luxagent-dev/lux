@@ -138,10 +138,17 @@ try {
       await page.getByText("Checkout", { exact: true }).first().waitFor();
       await page.waitForLoadState("networkidle");
       calls.length = 0;
+      // Checkout is already visible before the search starts.
+      const searched = page.waitForResponse((response) => {
+        if (new URL(response.url()).pathname !== "/api/history/search")
+          return false;
+        const query = response.request().postDataJSON();
+        return query.kind === "agent" && query.search === "Checkout";
+      });
       await page
         .getByRole("searchbox", { name: "Search", exact: true })
         .pressSequentially("Checkout", { delay: 20 });
-      await page.waitForTimeout(250);
+      await searched;
       await page.waitForLoadState("networkidle");
       receipts.push({
         case: "typing",
@@ -158,6 +165,113 @@ try {
       assert.deepEqual(report.findings, []);
       await page.close();
     }
+  // A later change recovers the visible page after a failed background read.
+  {
+    const runs = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+    });
+    await runs.goto(`${app.origin}/#runs`);
+    const firstPage = runs.getByText("Page 1", { exact: true });
+    await firstPage.waitFor();
+    const refresh = () =>
+      runs.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+    await runs.route(
+      "**/api/history/search",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Page unavailable." },
+        }),
+      { times: 1 },
+    );
+    app.store.update("project", project.id, { name: "Updated shop" });
+    await refresh();
+    const error = runs.getByText("Page unavailable.", { exact: true });
+    await error.waitFor({ timeout: 5000 });
+    assert(await firstPage.isVisible());
+    const newest = app.store.insert("run", completed);
+    const recovered = runs.waitForResponse("**/api/history/search", {
+      timeout: 5000,
+    });
+    await refresh();
+    assert((await recovered).ok());
+    await runs
+      .locator(`.run-row[href*="${newest.id}"]`)
+      .waitFor({ timeout: 5000 });
+    assert(await firstPage.isVisible());
+    assert.equal(await error.count(), 0);
+    await runs.close();
+  }
+  // A failed Next read keeps its error and cursor, even if the workspace
+  // changed while the request or its replacement was pending.
+  for (const replace of [false, true]) {
+    const runs = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+    });
+    await runs.clock.install();
+    await runs.goto(`${app.origin}/#runs`);
+    const next = runs.getByRole("button", { name: "Next runs", exact: true });
+    await next.waitFor();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const cursors: string[] = [];
+    let fail = true;
+    await runs.route("**/api/history/search", async (route) => {
+      cursors.push(route.request().postDataJSON().cursor);
+      if (!fail) return route.continue();
+      await held;
+      await route.fulfill({
+        status: 503,
+        json: { error: "Page unavailable." },
+      });
+    });
+    try {
+      const read = () =>
+        runs.waitForRequest("**/api/history/search", { timeout: 5000 });
+      await Promise.all([read(), next.click()]);
+      if (replace) {
+        await runs.clock.runFor(8500);
+        await Promise.all([
+          read(),
+          runs.getByRole("button", { name: "Try again", exact: true }).click(),
+        ]);
+      }
+      const name = replace ? "Newer shop" : "New shop";
+      app.store.update("project", project.id, { name });
+      await runs.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await runs
+        .locator(".sidebar-projects")
+        .getByText(name, { exact: true })
+        .waitFor();
+      const failed = runs.waitForResponse("**/api/history/search", {
+        timeout: 5000,
+      });
+      release();
+      assert.equal((await failed).status(), 503);
+      const retryPage = runs.getByRole("button", { name: "Retry history" });
+      await retryPage.waitFor({ timeout: 5000 });
+      await runs.clock.runFor(32);
+      assert.equal(cursors.length, replace ? 2 : 1);
+      fail = false;
+      await retryPage.click();
+      await runs.getByText("Page 2", { exact: true }).waitFor();
+      // Count through the successful render, including any read that started
+      // after the error first appeared but before the retry finished.
+      await runs.clock.runFor(32);
+      assert.equal(cursors.length, replace ? 3 : 2);
+      assert(cursors[0] && cursors.every((cursor) => cursor === cursors[0]));
+    } finally {
+      release();
+      await runs.unrouteAll({ behavior: "wait" });
+      await runs.close();
+    }
+  }
   await writeFile(`${output}/receipt.json`, JSON.stringify(receipts, null, 2));
   for (const receipt of receipts)
     if (receipt.case === "typing")

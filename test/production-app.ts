@@ -1,10 +1,14 @@
+import { nextReady } from "./next-ready.ts";
 import { spawn } from "node:child_process";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 
 // Starts the app built in a checkout without a database. The homepage and demo
 // need none.
-export async function startProductionApp(directory = ".") {
-  const port = await freePort();
+export async function startProductionApp(
+  directory = ".",
+  settings: Record<string, string> = {},
+) {
+  const port = await testPort();
   const origin = `http://localhost:${port}`;
   const child = spawn(
     process.execPath,
@@ -27,21 +31,11 @@ export async function startProductionApp(directory = ".") {
         DATABASE_URL: "postgres://unused@127.0.0.1:1/unused",
         LUX_CSRF_SECRET: "local-demo-csrf-secret",
         LUX_ENCRYPTION_KEY: Buffer.alloc(32, 8).toString("base64"),
+        ...settings,
       },
-      stdio: ["ignore", "ignore", "inherit"],
+      stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  for (let attempt = 0; ; attempt++) {
-    try {
-      if ((await fetch(`${origin}/demo`)).ok) break;
-    } catch {
-      // Not listening yet.
-    }
-    if (attempt === 200) {
-      child.kill();
-      throw new Error("The production app did not start. Run `bun run build`.");
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+  await nextReady(child, origin, "/demo");
   return { origin, close: () => child.kill() };
 }

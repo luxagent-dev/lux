@@ -218,6 +218,87 @@ try {
         },
       );
 
+      if (width === 1440) {
+        for (const surface of [
+          "workspace menu",
+          "preferences submenu",
+          "project select",
+        ])
+          await check(
+            `${at}: the ${surface} stays when a scrolled page gets shorter`,
+            async () => {
+              await list(page);
+              const select = surface === "project select";
+              if (select) {
+                await pickInFindingsMenu(page, "More filters");
+                await page
+                  .getByRole("combobox", { name: "Filter by project" })
+                  .waitFor();
+              }
+              const top = await page.evaluate(() => {
+                const spacer = document
+                  .querySelector(".app-main")!
+                  .appendChild(document.createElement("div"));
+                spacer.id = "extra-rows";
+                spacer.style.height = "3000px";
+                window.scrollTo(0, 900);
+                return window.scrollY;
+              });
+              assert(top > 0, "The page scrolled");
+              let item: Locator;
+              if (select) {
+                await page
+                  .getByRole("combobox", { name: "Filter by project" })
+                  .click();
+                item = page.getByRole("option", { name: "Shop", exact: true });
+              } else {
+                await page.locator(".lux-sidebar .workspace-switcher").click();
+                item = page
+                  .locator(
+                    ".workspace-switcher-menu[data-open] [role=menuitem]",
+                  )
+                  .first();
+                if (surface === "preferences submenu") {
+                  await page
+                    .getByRole("menuitem", { name: "Preferences" })
+                    .press("ArrowRight");
+                  item = page.getByRole("menuitemradio", {
+                    name: "System",
+                    exact: true,
+                  });
+                }
+              }
+              await item.waitFor();
+              await onScreen(page, item, surface);
+              const moved = await item.evaluate((row) => {
+                const before = row.getBoundingClientRect();
+                // Hit-test before the menu has a frame to reposition itself.
+                const scroll = window.scrollY;
+                document.getElementById("extra-rows")!.remove();
+                const hit = document.elementFromPoint(
+                  before.x + before.width / 2,
+                  before.y + before.height / 2,
+                );
+                return {
+                  scroll,
+                  by: row.getBoundingClientRect().top - before.top,
+                  scrolled: window.scrollY,
+                  landed: row.contains(hit),
+                };
+              });
+              await page.keyboard.press("Escape");
+              if (surface !== "workspace menu")
+                await page.keyboard.press("Escape");
+              assert(moved.scroll > 0, "The page was still scrolled");
+              assert.equal(moved.scrolled, 0);
+              assert(
+                Math.abs(moved.by) <= 1,
+                `The ${surface} moved by ${moved.by}px`,
+              );
+              assert(moved.landed, "The click still lands on the same item");
+            },
+          );
+      }
       await check(`${at}: every menu stays when the page changes`, async () => {
         await list(page);
         await staysOnScreen(page, "Filter", async () => {

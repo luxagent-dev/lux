@@ -1,3 +1,5 @@
+import { isSearchPath } from "../src/page-address.ts";
+import { dashboardAddress, replaceAddress, pushAddress } from "./address.ts";
 import type { Execution } from "../src/execution.ts";
 import { runFinished } from "../src/run-transitions.ts";
 import { repeatBugFinding } from "../src/bug-suggestions.ts";
@@ -237,6 +239,7 @@ export type FindingQueueItem = Finding & {
   observationCount?: number;
 };
 export type FindingQueue = {
+  matchingSelectedIds?: string[];
   items: FindingQueueItem[];
   page: number;
   pageSize: number;
@@ -263,6 +266,7 @@ export type FindingQueueHistoryItem = Pick<
   | "duplicateReason"
 >;
 export type FindingWorkspace = {
+  slug?: string;
   owner: string;
   role: "owner" | "admin" | "member";
   name: string;
@@ -417,7 +421,7 @@ export const workspaceSections = [
 export type WorkspaceSection = (typeof workspaceSections)[number];
 
 export type Route =
-  | { name: "agents" | "runs" | "findings" | "usage" | "checks" }
+  | { name: "agents" | "runs" | "findings" | "usage" | "checks" | "search" }
   | { name: "new-workspace"; step: "name" | "invite" }
   | { name: "workspace"; section: WorkspaceSection }
   | ({ name: "reviews" } & ReviewLocation)
@@ -433,6 +437,7 @@ const pages = [
   "reviews",
   "checks",
   "usage",
+  "search",
 ] as const;
 
 const workspaceAnchors = new Set<string>([
@@ -509,14 +514,23 @@ export function waitingRuns(state: Pick<State, "runs" | "agents">) {
 export const routeFromLocation = (
   location: Pick<Location, "pathname" | "hash">,
 ): Route => {
-  const review = reviewLocation(location.pathname);
-  return !location.hash && review
+  if (!location.hash && isSearchPath(location.pathname))
+    return { name: "search" };
+  const address =
+    location === globalThis.window?.location
+      ? dashboardAddress()
+      : location.hash;
+  const review = reviewLocation(
+    address.startsWith("/") ? address : location.pathname,
+  );
+  return !address.startsWith("#") && review
     ? { name: "reviews", ...review }
-    : routeFromHash(location.hash);
+    : routeFromHash(address);
 };
 
 export const navigate = (route: string, replace = false) => {
   if (!route.startsWith("/") && route !== "reviews") {
+    if (dashboardAddress() === "#" + route) return;
     window.location.hash = route;
     return;
   }
@@ -526,7 +540,8 @@ export const navigate = (route: string, replace = false) => {
     url
   )
     return;
-  window.history[replace ? "replaceState" : "pushState"](null, "", url);
+  if (dashboardAddress() === url) return;
+  (replace ? replaceAddress : pushAddress)(url);
   window.dispatchEvent(new PopStateEvent("popstate"));
 };
 

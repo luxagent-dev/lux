@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { ReadError, useRead } from "./read-error.tsx";
+import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
@@ -20,7 +21,7 @@ export function ServiceAccountsDialog({
   request: RequestFn;
   close: () => void;
 }) {
-  const [accounts, setAccounts] = useState<ServiceAccountSummary[]>([]);
+  const [accounts, setAccounts] = useState<ServiceAccountSummary[]>();
   const [editing, setEditing] = useState<ServiceAccountSummary | "new">();
   const [tokens, setTokens] = useState<ServiceAccountSummary>();
   const [name, setName] = useState("");
@@ -38,15 +39,7 @@ export function ServiceAccountsDialog({
       ),
     [request],
   );
-  useEffect(() => {
-    void load().catch((cause) =>
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not load service accounts.",
-      ),
-    );
-  }, [load]);
+  const readError = useRead(load);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -63,6 +56,20 @@ export function ServiceAccountsDialog({
       setBusy(false);
     }
   };
+  if (!accounts)
+    return (
+      <SettingsSurface
+        id="service-accounts-dialog"
+        title="Service accounts"
+        close={close}
+      >
+        {readError ? (
+          <ReadError {...readError} />
+        ) : (
+          <p role="status">Loading service accounts…</p>
+        )}
+      </SettingsSurface>
+    );
   if (tokens)
     return (
       <TokenDialog

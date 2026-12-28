@@ -1,6 +1,8 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useClerk } from "@clerk/nextjs";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Alert } from "./homepage/arc/alert.tsx";
 import { Button } from "./homepage/arc/button.tsx";
 import { Pending, SLOW_AFTER_MS, useSlow } from "../web/loading.tsx";
@@ -42,6 +44,8 @@ function Card({
       <p className={look.footer}>
         {text.switchText} <a href={switchUrl}>{text.switchLabel}</a>
       </p>
+      {/* Reserve the line Clerk adds below the account link. */}
+      <div aria-hidden="true" className={look.clerkFooterSpace} />
     </div>
   );
 }
@@ -55,7 +59,54 @@ function Field({ label }: { label: string }) {
   );
 }
 
-export function AuthCardPending({
+export function AuthCard({
+  flow,
+  switchUrl,
+  children,
+}: {
+  flow: Flow;
+  switchUrl: string;
+  children: ReactNode;
+}) {
+  const { status } = useClerk();
+  const [mounted, setMounted] = useState(false);
+  const [drawn, setDrawn] = useState(false);
+  const host = useRef<HTMLDivElement>(null);
+  // Match the server even when Clerk is ready before hydration.
+  useLayoutEffect(() => setMounted(true), []);
+  const failed = mounted && status === "error";
+  const ready = mounted && !failed && status !== "loading";
+  useLayoutEffect(() => {
+    if (!ready) {
+      setDrawn(false);
+      return;
+    }
+    // Clerk's fallback hides the mounting form, so its password field
+    // cannot take focus. Keep the server card until the form takes up
+    // space, without relying on Clerk's markup.
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry?.contentRect.height) return;
+      observer.disconnect();
+      // Remove the card before the browser paints both together.
+      flushSync(() => setDrawn(true));
+    });
+    observer.observe(host.current!);
+    return () => observer.disconnect();
+  }, [ready]);
+  return (
+    <>
+      {/* Mount at the final position so autofocus cannot scroll past the card. */}
+      <div ref={host}>{ready && children}</div>
+      {failed ? (
+        <AuthCardFailed flow={flow} switchUrl={switchUrl} />
+      ) : (
+        !drawn && <AuthCardPending flow={flow} switchUrl={switchUrl} />
+      )}
+    </>
+  );
+}
+
+function AuthCardPending({
   flow,
   switchUrl,
 }: {
@@ -84,7 +135,7 @@ export function AuthCardPending({
   );
 }
 
-export function AuthCardFailed({
+function AuthCardFailed({
   flow,
   switchUrl,
 }: {

@@ -1,7 +1,8 @@
+import { AccountHistory } from "./account-history";
 import type { ComponentProps, ReactNode } from "react";
 import type { SignIn } from "@clerk/nextjs";
 import AuthProvider from "./auth-provider";
-import { clerkLook } from "./homepage/account-look.ts";
+import { clerkLook, look } from "./homepage/account-look.ts";
 import { AccountPage } from "./homepage/account-page.tsx";
 import { publicPages } from "./public-links";
 import { identityKind } from "../src/identity.ts";
@@ -63,18 +64,44 @@ const authCopy: ComponentProps<typeof AuthProvider>["localization"] = {
   },
 };
 
-// Someone making an account needs the policies and a way to get help. The
-// public pages keep the full list in public-links.tsx.
+// Someone making an account needs the policies and a way to get help, not the
+// whole footer of the public pages.
 const informationLinks = (["privacy", "terms", "support"] as const).map(
   (path) => ({ label: publicPages[path], href: `/${path}` }),
 );
 
-export default function AuthPage({ children }: { children: ReactNode }) {
+export default function AuthPage({
+  children,
+  hostedFlow,
+}: {
+  children: ReactNode;
+  hostedFlow?: "sign-in" | "sign-up";
+}) {
   return (
     <AuthProvider localization={authCopy}>
+      <AccountHistory />
       {/* The hosted service's pricing and policies do not apply to a self-hosted server. */}
       <AccountPage links={identityKind() === "local" ? [] : informationLinks}>
-        {children}
+        {hostedFlow ? (
+          <>
+            <noscript>
+              <h1 className={look.title}>
+                {hostedFlow === "sign-in"
+                  ? "Sign in to Lux"
+                  : "Create your account"}
+              </h1>
+              <p className={look.note}>
+                {hostedFlow === "sign-in"
+                  ? "Turn on JavaScript to sign in."
+                  : "Turn on JavaScript to sign up."}{" "}
+                <a href="/support">Support</a>
+              </p>
+            </noscript>
+            <div className={look.scripted}>{children}</div>
+          </>
+        ) : (
+          children
+        )}
       </AccountPage>
     </AuthProvider>
   );

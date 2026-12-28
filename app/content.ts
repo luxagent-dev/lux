@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import type { ContentPath } from "./content-pages.ts";
+import { guidePaths, type ContentPath } from "./content-pages.ts";
 import { shareMetadata } from "./share-metadata.ts";
 
 export type Section = { title: string; body: string };
@@ -12,6 +12,17 @@ export type ContentPage = {
   intro: string;
   sections: Section[];
 };
+
+export function readGuides() {
+  return guidePaths.map((path) => {
+    const { title, description, data } = readPage(path);
+    return {
+      href: `/${path}`,
+      title,
+      summary: typeof data.summary === "string" ? data.summary : description,
+    };
+  });
+}
 
 export function readMarkdown(path: ContentPath) {
   return readFileSync(join(process.cwd(), "content", `${path}.md`), "utf8");

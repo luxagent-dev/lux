@@ -27,6 +27,7 @@ export function PauseButton({ onClick }: { onClick: () => void }) {
 }
 
 export function RunBudgetRecovery({
+  readOnly,
   run,
   cost,
   request,
@@ -34,6 +35,7 @@ export function RunBudgetRecovery({
   control,
   startNew,
 }: {
+  readOnly?: boolean;
   run: Run;
   cost?: CostReport;
   request: RequestFn;
@@ -78,7 +80,7 @@ export function RunBudgetRecovery({
             )}
           </div>
           <div className="budget-recovery-action">
-            {running ? (
+            {readOnly ? null : running ? (
               run.state === "running" || run.state === "verifying" ? (
                 <PauseButton onClick={() => void control("pause")} />
               ) : null
@@ -121,7 +123,7 @@ export function RunBudgetRecovery({
           </p>
           <div>
             Total budget <span>{dollars(limit)}</span>
-            {live && !pending ? (
+            {!readOnly && live && !pending ? (
               <Button variant="ghost" onClick={() => setDialog("edit")}>
                 Change
               </Button>
@@ -148,7 +150,7 @@ export function RunBudgetRecovery({
           </p>
         ) : null}
       </section>
-      {dialog ? (
+      {!readOnly && dialog ? (
         <RunBudgetDialog
           run={run}
           cost={cost}
@@ -241,6 +243,7 @@ function RunBudgetDialog({
               className="primary-action"
               type="submit"
               form="run-budget-form"
+              aria-busy={busy}
               disabled={busy || !valid}
             >
               {busy
@@ -284,7 +287,7 @@ function RunBudgetDialog({
             value={value}
             required
             autoFocus
-            disabled={busy}
+            readOnly={busy}
             onValueChange={(next) => {
               setValue(next);
               setRequestId(crypto.randomUUID());

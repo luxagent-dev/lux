@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { ReadError, RetryButton, useRead } from "./read-error.tsx";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -97,12 +98,14 @@ export function CreateWorkspace({
   const [error, setError] = useState("");
   const [workspace, setWorkspace] = useState<WorkspaceDetails>();
   const [created, setCreated] = useState<CreatedInvitation[]>([]);
-  useEffect(() => {
-    if (step !== "invite") return;
-    void request<WorkspaceDetails>("/api/workspace")
-      .then(setWorkspace)
-      .catch((cause) => setError(cause.message));
-  }, [request, step]);
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const details = await request<WorkspaceDetails>("/api/workspace");
+      if (!signal.aborted) setWorkspace(details);
+    },
+    [request],
+  );
+  const readError = useRead(step === "invite" ? load : undefined);
   const open = () => navigate("findings");
   if (step === "invite")
     return (
@@ -112,10 +115,13 @@ export function CreateWorkspace({
         ) : workspace ? (
           <h1>Invite people to {workspace.name}</h1>
         ) : null}
-        {error ? <Banner variant="error">{error}</Banner> : null}
+        {readError && <ReadError {...readError} />}
         {created.length ? (
           <>
-            <InvitationLinks invitations={created} />
+            <InvitationLinks
+              invitations={created}
+              needsAccount={workspace?.inviteesNeedAccount ?? false}
+            />
             <div className="onboarding-actions stack">
               <Button className="primary-action" onClick={open}>
                 Open {workspace?.name}
@@ -139,6 +145,7 @@ export function CreateWorkspace({
               request={request}
               workspaceName={workspace.name}
               emails={workspace.emailsInvitations}
+              needsAccount={workspace.inviteesNeedAccount}
               onCreated={setCreated}
               secondary={
                 <Button variant="ghost" onClick={open}>
@@ -147,7 +154,7 @@ export function CreateWorkspace({
               }
             />
           )
-        ) : !error ? (
+        ) : !readError ? (
           <p role="status">Loading…</p>
         ) : null}
       </OnboardingFrame>
@@ -219,23 +226,50 @@ export function JoinWorkspace({
   signOut?: () => void;
 }) {
   const [preview, setPreview] = useState<WorkspaceInvitationPreview>();
+  const [failure, setFailure] = useState<"gone" | "retry" | "checking">();
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
+    let current = true;
     void request<WorkspaceInvitationPreview>(
       "/api/workspace/invitations/preview",
       "POST",
       { token },
     )
-      .then(setPreview)
-      .catch((cause) => setError(cause.message));
-  }, [request, token]);
+      .then((result) => {
+        if (!current) return;
+        if (
+          typeof result?.workspaceName !== "string" ||
+          typeof result.email !== "string" ||
+          typeof result.emailMatches !== "boolean" ||
+          (result.invitedBy !== null && typeof result.invitedBy !== "string") ||
+          !["pending", "joined", "expired", "accepted"].includes(
+            result.status,
+          ) ||
+          !Object.hasOwn(workspaceRoleLabels, result.role)
+        ) {
+          setFailure("retry");
+          return;
+        }
+        setPreview(result);
+      })
+      .catch((cause) => {
+        if (!current) return;
+        const status = cause?.status;
+        setFailure(status === 400 || status === 404 ? "gone" : "retry");
+      });
+    return () => {
+      current = false;
+    };
+  }, [request, token, attempt]);
   const notNow = () => location.assign("/#findings");
   const role = preview?.role as WorkspaceRole | undefined;
   const roleName = role ? workspaceRoleLabels[role].toLowerCase() : "";
+  const progress = preview?.status === "joined" ? "Opening…" : "Joining…";
   const join = () => {
+    if (busy) return;
     setBusy(true);
-    setError("");
     void request<{ owner: string }>(
       "/api/workspace/invitations/accept",
       "POST",
@@ -253,7 +287,7 @@ export function JoinWorkspace({
     <OnboardingFrame label="Join a workspace">
       <div className="join">
         {!preview ? (
-          error ? (
+          failure === "gone" ? (
             <>
               <h1>This invitation isn’t available</h1>
               <p className="onboarding-text">
@@ -266,11 +300,32 @@ export function JoinWorkspace({
                 </Button>
               </div>
             </>
+          ) : failure ? (
+            <>
+              <h1>Could not load the invitation</h1>
+              <div className="onboarding-actions stack">
+                <RetryButton
+                  className="primary-action"
+                  checking="Checking…"
+                  pending={failure === "checking"}
+                  retry={() => {
+                    setFailure("checking");
+                    setAttempt((value) => value + 1);
+                  }}
+                />
+                <Button variant="ghost" onClick={notNow}>
+                  Go to Lux
+                </Button>
+              </div>
+            </>
           ) : (
             <p role="status">Loading invitation…</p>
           )
         ) : (
           <>
+            <span className="sr-only" role="status">
+              {busy ? progress : ""}
+            </span>
             <WorkspaceTile name={preview.workspaceName} size="large" />
             <h1>
               {preview.status === "joined"
@@ -316,21 +371,19 @@ export function JoinWorkspace({
               </div>
             ) : null}
             <div className="onboarding-actions stack">
-              {preview.status === "joined" ? (
+              {preview.status === "joined" ||
+              (preview.status === "pending" && preview.emailMatches) ? (
                 <Button
                   className="primary-action"
                   onClick={join}
-                  disabled={busy}
+                  aria-disabled={busy}
+                  aria-busy={busy}
                 >
-                  Open {preview.workspaceName}
-                </Button>
-              ) : preview.status === "pending" && preview.emailMatches ? (
-                <Button
-                  className="primary-action"
-                  onClick={join}
-                  disabled={busy}
-                >
-                  Join {preview.workspaceName}
+                  <span className="join-label">
+                    {busy
+                      ? progress
+                      : `${preview.status === "joined" ? "Open" : "Join"} ${preview.workspaceName}`}
+                  </span>
                 </Button>
               ) : null}
               <Button variant="ghost" onClick={notNow} disabled={busy}>

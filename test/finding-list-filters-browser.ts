@@ -283,6 +283,28 @@ try {
     };
     const found = ["All findings", "“cart”"];
 
+    if (entries) {
+      const { slug } = (
+        await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+          workspace || owner,
+        ])
+      ).rows[0];
+      const filtered = `${origin}/${slug}/findings?severity=high&snooze=all`;
+      const expired = "q".repeat(43);
+      const refused = first.waitForResponse(
+        "**/api/findings/team/invites/accept",
+      );
+      await first.goto(filtered + "&findingInvite=" + expired);
+      const response = await refused;
+      assert.equal(response.request().postDataJSON().token, expired);
+      assert.equal(response.status(), 404);
+      await first.waitForURL(filtered);
+      await shows("keep filters after an expired invitation", [
+        "High",
+        "All findings",
+      ]);
+    }
+
     // From list to list, and back through all of them.
     await fresh();
     await shows("open the app", []);
@@ -381,6 +403,8 @@ try {
       await first.locator("[data-finding-title]").waitFor();
       await first.goBack();
       await shows("Back past Runs and the finding keeps it", [hand.chip]);
+      await first.reload();
+      await shows("reload after both Back steps keeps it", [hand.chip]);
     }
 
     // The address of a list left behind still names the project whose filter
@@ -389,6 +413,12 @@ try {
       await fresh();
       await openProject(shop);
       await shows("a project, to change beside a finding", [shop]);
+      const firstProject = first.url();
+      assert.match(
+        new URL(firstProject).pathname,
+        /^\/[^/]+\/project\/1\//,
+        at,
+      );
       await open(`${shop} page is blank`);
       await first
         .getByRole("button", { name: `Remove project filter: ${shop}` })
@@ -403,11 +433,11 @@ try {
       await list.waitFor({ state: "detached" });
       for (let step = 0; step < 6; step++) {
         await first.goBack();
-        const { hash } = new URL(first.url());
-        if (hash.includes(mine.projects[shop]!)) break;
+        if (first.url() === firstProject) break;
       }
-      assert(
-        new URL(first.url()).hash.includes(mine.projects[shop]!),
+      assert.equal(
+        first.url(),
+        firstProject,
         `${at}: Back never reached the first project`,
       );
       await shows("Back to the list whose filter was removed", []);
@@ -495,7 +525,64 @@ try {
     await shows("second tab, no filters", [], { page: second });
     await second.close();
 
-    if (!workspace) {
+    if (workspace) {
+      // A company viewer cannot open another person's personal queue.
+      await fresh(
+        `#findings?workspaceOwner=${encodeURIComponent(owner)}&projectId=${queues.personal.projects["My Shop"]}&${usual}`,
+      );
+      await first.getByText("Can't load findings").first().waitFor();
+      if (entries) {
+        const invitation = await call(
+          "user_token_email_" + randomUUID(),
+          "POST",
+          "/findings/team/invites",
+          {
+            email: as.slice("user_token_email_".length) + "@example.test",
+            role: "member",
+          },
+        );
+        const code = new URL(invitation.inviteUrl).searchParams.get("token")!;
+        const row = mine.findings[0]!;
+        const { slug, number } = (
+          await pool.query(
+            "SELECT lux_workspace_slug(owner) AS slug, data->>'code' AS number FROM lux_records WHERE owner=$1 AND kind='finding' AND id=$2",
+            [workspace, row.id],
+          )
+        ).rows[0];
+        const destination = `${origin}/${slug}/finding/${number}/our-shop-cart-is-empty`;
+        const accept = "**/api/findings/team/invites/accept";
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await first.route(accept, async (route) => {
+          await held;
+          await route.continue();
+        });
+        try {
+          const joined = first.waitForResponse(accept);
+          await first.goto(`${origin}/${slug}/findings?findingInvite=${code}`);
+          await first.getByText("Joining the findings queue").first().waitFor();
+          await first
+            .locator(".finding-list-title a", { hasText: row.title })
+            .click();
+          await first.waitForURL(destination);
+          release();
+          assert.equal((await joined).status(), 200);
+          await first.getByText("You joined the finding queue.").waitFor();
+          assert.equal(first.url(), destination);
+          assert.equal(
+            (await context.cookies()).find(
+              (cookie) => cookie.name === "lux_workspace",
+            )?.value,
+            company,
+          );
+        } finally {
+          release();
+          await first.unroute(accept);
+        }
+      }
+    } else {
       await fresh();
       await shows("before a saved view", []);
       await pickInFindingsMenu(first, "Saved views");
@@ -564,15 +651,27 @@ try {
           queue: queues.company,
         });
         await first.goBack();
-        await shows("Back in the other workspace", [], {
+        await shows("Back to the personal list", []);
+        await first.goForward();
+        await shows("Forward to the company list", [], {
           queue: queues.company,
         });
+        await first.goBack();
+        await shows("Back leaves the saved workspace alone", []);
+        const home = await context.newPage();
+        await home.goto(origin);
+        await shows("the saved company in a new tab", [], {
+          page: home,
+          queue: queues.company,
+        });
+        await home.close();
         await switchTo(/^Personal/);
-        await shows("and back again", []);
+        await shows("choose the already open personal workspace", []);
 
-        // An address of one workspace under another says that it can't open.
+        // History keeps the workspace that owned the project, even after
+        // choosing a different default for new tabs.
         await fresh();
-        await shows("start, before a project", []);
+        await shows("the saved personal workspace at the root", []);
         await openProject(shop);
         await shows("a project, to switch workspace", [shop]);
         await go("runs");
@@ -583,9 +682,16 @@ try {
           .filter({ hasText: "Northwind" })
           .waitFor();
         await first.goBack();
-        await first.getByText("Can't load findings").first().waitFor();
+        await shows("Back to the personal project", [shop]);
         await first.goBack();
-        await shows("Back to the start in the other workspace", [], {
+        await shows("Back to the personal list before the project", []);
+        await first.goForward();
+        await shows("Forward to the personal project", [shop]);
+        await first.goForward();
+        await first.waitForURL("**/northwind/runs");
+        await first.getByRole("heading", { name: "Runs", level: 1 }).waitFor();
+        await go("findings");
+        await shows("the company list after Forward", [], {
           queue: queues.company,
         });
 
@@ -620,6 +726,7 @@ try {
         await shows("personal, after a shared queue", []);
       }
     }
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   };
   // One person after the other, since reading a finding changes their list.

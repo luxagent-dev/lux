@@ -10,7 +10,9 @@
 // Sign-in and sign-up share the homepage's look. They fail when a font falls
 // back, the page scrolls sideways, a link or the return address is lost, the
 // heading moves between the two, the loading form's buttons are empty, a
-// blocked Clerk script leaves no message, or the page breaks the UI policy.
+// blocked Clerk script leaves no message, the lighthouse is drawn before the
+// form, or the page breaks the UI policy. The lighthouse also fails when it
+// goes on turning on a computer that can't keep up, or stops on one that can.
 //
 //   bun run build && node test/homepage-browser.ts
 import assert from "node:assert/strict";
@@ -19,6 +21,8 @@ import { chromium, type BrowserContextOptions } from "playwright";
 import { contentPages } from "../app/content-pages.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
+import { checkHomepageLayout } from "./homepage-layout.ts";
 import { checkAccountPage } from "./account-page-audit.ts";
 import { startProductionApp } from "./production-app.ts";
 
@@ -46,9 +50,7 @@ const LINKS: Record<string, string> = {
   "Sign in": "/sign-in",
   Website: "/",
   "For agents": "/llms.txt",
-  "Test an MCP server": "/guides/test-mcp-server",
-  "Test pull requests": "/guides/preview-deployments",
-  "Claude Code and Codex": "/guides/claude-code-and-codex",
+  Guides: "/guides",
   Support: "/support",
   Privacy: "/privacy",
   Terms: "/terms",
@@ -69,6 +71,95 @@ async function homepage(options: BrowserContextOptions, path = "/") {
 }
 
 try {
+  // A tiny transition on every element still shows the previous frame after
+  // a resize. Read the new geometry in the same task that changed it.
+  for (const path of ["/demo", "/sign-in", "/"]) {
+    const context = await browser.newContext({ reducedMotion: "reduce" });
+    try {
+      await context.route(/\/npm\/@clerk\//, (route) => route.abort());
+      const page = await context.newPage();
+      await page.goto(app.origin + path, { waitUntil: "domcontentloaded" });
+      const root = page
+        .locator(path === "/demo" ? ".lux-workspace" : ".landing")
+        .first();
+      const frame = await root.evaluate((container) => {
+        const probe = document.createElement("div");
+        container.append(probe);
+        probe.style.cssText = "position:fixed;top:0;padding:0;color:black";
+        const style = getComputedStyle(probe);
+        const before = style.top;
+        probe.style.cssText = "position:fixed;top:20px;padding:12px;color:red";
+        const result = [
+          before,
+          style.top,
+          style.paddingLeft,
+          style.color,
+          probe.getAnimations().length,
+        ];
+        probe.remove();
+        return result;
+      });
+      assert.deepEqual(
+        frame,
+        ["0px", "20px", "12px", "rgb(255, 0, 0)", 0],
+        path,
+      );
+      // Agent options and the homepage replay reposition content on transitionend.
+      if (path !== "/sign-in") {
+        const property = path === "/demo" ? "height" : "translate";
+        const ended = await root.evaluate(async (container, property) => {
+          const probe = document.createElement("div");
+          probe.className =
+            property === "height" ? "options-panel" : "transition-transform";
+          probe.style.cssText =
+            "height:1px;translate:0px;transition-duration:1s";
+          const panel = document.createElement("div");
+          panel.dataset.agentOptions = "";
+          panel.append(probe);
+          container.append(panel);
+          const end = new Promise<string>((resolve) => {
+            probe.ontransitionend = (event) => resolve(event.propertyName);
+            setTimeout(() => resolve("no event"), 1000);
+          });
+          probe.getBoundingClientRect();
+          probe.style.setProperty(property, "10px");
+          const result = await end;
+          panel.remove();
+          return result;
+        }, property);
+        assert.equal(ended, property);
+      }
+    } finally {
+      await context.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
+  }
+  // Choose a step after the replay mounts but before autoplay gets its frame.
+  for (const options of [desktop, phone]) {
+    const page = await browser.newPage(options);
+    try {
+      await page.clock.install();
+      await page.goto(app.origin, { waitUntil: "networkidle" });
+      await page.clock.pauseAt(Date.now() + 60000);
+      await page
+        .locator("#replay")
+        .evaluate((section) => section.scrollIntoView({ behavior: "instant" }));
+      await page
+        .locator('#replay [aria-label="Finding"][data-glide-on]')
+        .waitFor();
+      const step = page.locator("#replay li button").nth(1);
+      await step.press("Enter");
+      await step.and(page.locator('[aria-current="step"]')).waitFor();
+      await page.clock.runFor(32);
+      assert.equal(await step.getAttribute("aria-current"), "step");
+      assert.equal(
+        await page.getByRole("button", { name: "Pause replay" }).count(),
+        0,
+      );
+    } finally {
+      await page.close();
+    }
+  }
   for (const [name, options] of Object.entries({ desktop, phone })) {
     const { context, page, errors } = await homepage(options);
     await page.getByRole("heading", { level: 1, name: HEADLINE }).waitFor();
@@ -77,31 +168,7 @@ try {
       .getByRole("navigation", { name: "Primary" })
       .getByRole("link", { name: "Sign in", exact: true })
       .click({ trial: true });
-    assert.equal(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth > innerWidth,
-      ),
-      false,
-      "The page must not scroll sideways.",
-    );
-    // An unloaded font falls back in silence, so ask which files arrived.
-    const fonts = await page.evaluate(async () => {
-      await document.fonts.ready;
-      const root = document.querySelector(".landing")!;
-      const family = (element: Element) =>
-        getComputedStyle(element).fontFamily.split(",")[0]!;
-      const loaded = [...document.fonts]
-        .filter((font) => font.status === "loaded")
-        .map((font) => font.family);
-      return [root, root.querySelector("h1")!, root.querySelector(".nav-link")!]
-        .map(family)
-        .map((used) => [used, loaded.includes(used)] as const);
-    });
-    assert.equal(new Set(fonts.map(([used]) => used)).size, 3);
-    assert.ok(
-      fonts.every(([, loaded]) => loaded),
-      JSON.stringify(fonts),
-    );
+    await checkHomepageLayout(page);
     checks.push(`${name}: fits the screen and loads its three fonts`);
 
     if (name === "phone") {
@@ -138,6 +205,65 @@ try {
       .getByText("Open the same link as someone else", { exact: true })
       .waitFor();
     assert.equal(new URL(page.url()).hash, "#console");
+    const back = product.getByRole("button", { name: "Back", exact: true });
+    if (name === "desktop") {
+      await back.hover();
+      const tip = await page.waitForFunction(
+        (button) => {
+          const style = getComputedStyle(button, "::after");
+          if (
+            button
+              .getAnimations({ subtree: true })
+              .some((move) => move.playState !== "finished")
+          )
+            return false;
+          return [
+            style.content,
+            style.visibility,
+            style.opacity,
+            style.transitionDelay,
+          ];
+        },
+        await back.elementHandle(),
+      );
+      assert.deepEqual(await tip.jsonValue(), [
+        '"Back"',
+        "visible",
+        "1",
+        "0.5s",
+      ]);
+    }
+
+    // The replay becomes interactive when it scrolls into view.
+    const choices = page.getByRole("radiogroup", {
+      name: "Finding",
+      exact: true,
+    });
+    await choices.scrollIntoViewIfNeeded();
+    await choices.and(page.locator("[data-glide-on]")).waitFor();
+    assert.equal(
+      await choices.getByRole("radio", { name: /Slow bank/i }).count(),
+      1,
+    );
+    const step = page.locator("#replay li button").first();
+    await step.press("Enter");
+    await step.and(page.locator('[aria-current="step"]')).waitFor();
+    // Moving focus can cancel the outline transition and start another.
+    // Wait for the current colors to settle before measuring contrast.
+    await page.waitForFunction(
+      (button) => button.getAnimations().length === 0,
+      await step.elementHandle(),
+      { timeout: 5000 },
+    );
+    assert.equal(await step.getAttribute("aria-current"), "step");
+    // The lighting behind the replay prevents an automatic contrast reading.
+    await reviewUnmeasuredContrast(page, [
+      {
+        rule: "text-contrast",
+        status: "unresolved",
+        selector: '#replay button[aria-current="step"] > span:last-child',
+      },
+    ]);
     checks.push(`${name}: the console, its menus, and links into it work`);
     assert.deepEqual(errors, []);
     await context.close();
@@ -156,12 +282,12 @@ try {
         [path],
         label,
       );
-    // The navigation moves to the pricing section; the footer opens the page.
+    // The navigation and the footer both move to the pricing section.
     assert.deepEqual(
       await page
         .getByRole("link", { name: "Pricing", exact: true })
         .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
-      ["#pricing", "/pricing"],
+      ["#pricing", "#pricing"],
     );
     const links = await page
       .locator("a")
@@ -176,8 +302,20 @@ try {
       }
     }
     // Search engines find a page through the links to it.
-    for (const path of Object.keys(contentPages))
-      assert.ok(links.includes(`/${path}`), `Nothing links to /${path}.`);
+    assert.deepEqual(
+      await page.locator('footer a[href^="/guides"]').allTextContents(),
+      ["Guides"],
+    );
+    const index = await context.newPage();
+    await index.goto(`${app.origin}/guides`);
+    const guideLinks = await index
+      .locator("main a")
+      .evaluateAll((all) => all.map((link) => link.getAttribute("href")));
+    await index.close();
+    for (const path of Object.keys(contentPages)) {
+      const source = path.startsWith("guides/") ? guideLinks : links;
+      assert.ok(source.includes(`/${path}`), `Nothing links to /${path}.`);
+    }
     checks.push(`links: all ${links.length} lead to a real page or part`);
 
     const meta = (selector: string, name: string) =>
@@ -265,10 +403,10 @@ try {
   }
 
   {
-    // Other pages must look the same whether or not the homepage exists.
+    // The public and account pages share the homepage's look. Nothing else may.
     const context = await browser.newContext(desktop);
     const page = await context.newPage();
-    for (const path of ["/pricing", "/terms", "/demo"]) {
+    for (const path of ["/demo"]) {
       const response = await page.goto(app.origin + path);
       assert.doesNotMatch(
         (await response!.text()).replace(/<body[\s\S]*/, ""),
@@ -351,18 +489,82 @@ try {
         );
       }
       await page.setViewportSize(options.viewport);
-      await page
-        .getByRole("alert")
-        .getByText(/didn’t load/)
-        .waitFor();
+      const failed = page.getByRole("alert").getByText(/didn’t load/);
+      const drawn = page.locator("[data-ready] canvas");
+      const early = await drawn.count();
+      // Read second, so a form that arrives in between can't hide a failure.
+      if ((await failed.count()) === 0)
+        assert.equal(early, 0, "The lighthouse must wait for the form.");
+      await failed.waitFor();
+      if (name === "desktop") await drawn.waitFor();
       const { failures } = await checkAccountPage(page, policy);
       assert.deepEqual(failures, [], `${path} on a ${name}`);
       await page.screenshot({ path: `${output}${path}-${name}.png` });
     }
     assert.equal(headings[0], headings[1], "The heading must not move.");
     checks.push(`${name}: sign-in and sign-up match the homepage`);
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   }
+
+  // The same page on a computer that draws at once, on one with a 40 Hz
+  // screen, and on one that needs longer for each picture than there is time
+  // for.
+  for (const [cost, hertz] of [
+    [0, 0],
+    [0, 40],
+    [70, 0],
+  ] as const) {
+    const context = await browser.newContext(desktop);
+    await context.addInitScript(
+      ([cost, hertz]) => {
+        const count = window as unknown as { draws: number };
+        count.draws = 0;
+        const gl = WebGL2RenderingContext.prototype;
+        const draw = gl.drawArrays;
+        gl.drawArrays = function (...args) {
+          if (!(this.canvas as HTMLCanvasElement).closest("footer"))
+            return draw.apply(this, args);
+          count.draws++;
+          const end = performance.now() + cost;
+          while (performance.now() < end);
+        };
+        if (!hertz) return;
+        const beat = 1000 / hertz;
+        window.requestAnimationFrame = (callback) => {
+          const next = (Math.floor(performance.now() / beat) + 1) * beat;
+          return window.setTimeout(
+            () => callback(next),
+            next - performance.now(),
+          );
+        };
+        window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+      },
+      [cost, hertz] as const,
+    );
+    const page = await context.newPage();
+    await page.goto(app.origin);
+    await page.locator("footer").scrollIntoViewIfNeeded();
+    const draws = () =>
+      page.evaluate(() => (window as unknown as { draws: number }).draws);
+    await page.locator("footer [data-ready]").waitFor();
+    if (cost === 0)
+      await page.waitForFunction(
+        () => (window as unknown as { draws: number }).draws > 100,
+      );
+    else {
+      let before = -1;
+      for (let now = await draws(); now !== before; now = await draws()) {
+        assert.ok(now < 100, "The lighthouse must stop when frames are slow.");
+        before = now;
+        await page.waitForTimeout(1000);
+      }
+      assert.ok(before > 2, "It must try before it stops.");
+      await page.locator("footer [data-ready] canvas").waitFor();
+    }
+    await context.close();
+  }
+  checks.push("lighthouse: turns where it can, stands still where it can't");
 
   {
     const context = await browser.newContext(desktop);

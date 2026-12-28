@@ -1,6 +1,14 @@
 "use client";
 
-import { useActionState, useId, type ReactNode } from "react";
+import {
+  useActionState,
+  useEffect,
+  useId,
+  useState,
+  useTransition,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Alert } from "./homepage/arc/alert.tsx";
 import { Button } from "./homepage/arc/button.tsx";
 import { FormField } from "./homepage/arc/form-field.tsx";
@@ -11,14 +19,15 @@ import type { FormResult } from "./local-session";
 export interface LocalAuthField {
   label: string;
   name: string;
-  type: "email" | "password";
+  type: "email" | "password" | "text";
   autoComplete: string;
   // Shown and submitted but not editable, such as an invited address.
   value?: string;
 }
 
 // A sign-in, account or password form for a server that keeps its own
-// accounts. Each form posts to one server action.
+// accounts. Each form posts to one server action. Pass that action itself, not
+// a function around it, so the form also works before its scripts load.
 export default function LocalAuthForm({
   title,
   subtitle,
@@ -29,6 +38,7 @@ export default function LocalAuthForm({
   hidden = {},
   lead,
   footer,
+  done,
 }: {
   title: string;
   subtitle?: string;
@@ -40,12 +50,52 @@ export default function LocalAuthForm({
   // Shown above the fields, such as another way to sign in.
   lead?: ReactNode;
   footer?: ReactNode;
+  // Replaces the form once it succeeds, for an action that does not redirect.
+  done?: ReactNode;
 }) {
-  const [result, run, pending] = useActionState(action, {});
+  const [posted, run, posting] = useActionState(action, {});
+  const [submitted, setSubmitted] = useState<FormResult>();
+  const [sending, start] = useTransition();
+  const result = submitted ?? posted;
+  const pending = posting || sending || !!result.destination;
+
+  // A page restored from the back-forward cache can still show a pending
+  // submission. Read the current session and form state from the server.
+  useEffect(() => {
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) window.location.reload();
+    }
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, []);
+
+  function submitForm(event: FormEvent<HTMLFormElement>) {
+    if (done) return;
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    data.set("navigation", "document");
+    start(async () => {
+      const next = await action(result, data);
+      setSubmitted(next);
+      // The browser carries a dashboard fragment to sign-in. Keep it local
+      // and leave explicit return addresses alone.
+      if (next.destination)
+        window.location.assign(
+          next.destination === "/" && hidden.redirect_url === "/"
+            ? "/" + window.location.hash
+            : next.destination,
+        );
+    });
+  }
+
   const id = useId();
+  useEffect(() => {
+    if (result.field) document.getElementById(`${id}-${result.field}`)?.focus();
+  }, [id, result]);
+  if (result.done && done) return done;
   const firstEditable = fields.findIndex((field) => field.value === undefined);
   return (
-    <form action={run}>
+    <form action={run} onSubmit={submitForm}>
       <h1 className={look.title}>{title}</h1>
       {subtitle ? <p className={look.subtitle}>{subtitle}</p> : null}
       <div className={look.message}>
@@ -64,17 +114,21 @@ export default function LocalAuthForm({
       ))}
       {fields.map((field, index) => {
         const { label, value, type, ...names } = field;
+        const invalid =
+          result.error &&
+          (result.field ? result.field === field.name : value === undefined);
         const control = {
           ...names,
           id: `${id}-${field.name}`,
           className: look.input,
           required: true,
           readOnly: value !== undefined,
-          defaultValue: value,
-          autoFocus: index === firstEditable,
-          "aria-invalid":
-            result.error && value === undefined ? true : undefined,
-          "aria-describedby": result.error ? "local-auth-error" : undefined,
+          defaultValue: value ?? result.kept?.[field.name],
+          autoFocus: result.field
+            ? result.field === field.name
+            : index === firstEditable,
+          "aria-invalid": invalid ? true : undefined,
+          "aria-describedby": invalid ? "local-auth-error" : undefined,
         };
         return (
           <FormField

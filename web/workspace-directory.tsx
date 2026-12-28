@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { ReadError, useRead } from "./read-error.tsx";
+import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
@@ -26,11 +27,10 @@ export function WorkspaceDirectorySettings({
     [error, setError] = useState("");
   const [offset, setOffset] = useState<number | null>(0);
   const [synced, setSynced] = useState<number>();
-  useEffect(() => {
-    let live = true;
-    void request<Status>("/api/workspace/directory")
-      .then((value) => {
-        if (live) {
+  const load = useCallback(
+    (signal: AbortSignal) =>
+      request<Status>("/api/workspace/directory").then((value) => {
+        if (!signal.aborted) {
           setStatus(value);
           setRows(
             Object.entries(value.roles).map(([native, role]) => ({
@@ -40,14 +40,10 @@ export function WorkspaceDirectorySettings({
             })),
           );
         }
-      })
-      .catch((cause) => {
-        if (live) setError(cause.message);
-      });
-    return () => {
-      live = false;
-    };
-  }, [request]);
+      }),
+    [request],
+  );
+  const readError = useRead(load);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -69,7 +65,9 @@ export function WorkspaceDirectorySettings({
       <summary>Directory provisioning</summary>
       <div className="directory-content">
         {error ? <Banner variant="error">{error}</Banner> : null}
-        {status?.configured ? (
+        {readError ? (
+          <ReadError {...readError} />
+        ) : status?.configured ? (
           <>
             <p>
               {status.enabled

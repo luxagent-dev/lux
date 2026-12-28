@@ -1,3 +1,4 @@
+import { saveElementPicture } from "./element-picture.ts";
 import { openSetting } from "./settings-page.ts";
 import { prepareVerification } from "../src/verification.ts";
 import { saveNativeCheck } from "../src/native-execution.ts";
@@ -14,6 +15,7 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 import { repairSettingsSchema } from "../src/repair-plan.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
+import { evenText } from "./window-text.ts";
 const output = "test-results/finding-verification";
 await mkdir(output, { recursive: true });
 const directory = await mkdtemp(join(tmpdir(), "lux-verify-browser-"));
@@ -132,9 +134,10 @@ try {
                 ? page.locator(".agent-configuration .verification-advanced")
                 : null;
         if (subject)
-          await subject.screenshot({
-            path: `${output}/${width}-${colorScheme}-${state}-detail.png`,
-          });
+          await saveElementPicture(
+            subject,
+            `${output}/${width}-${colorScheme}-${state}-detail.png`,
+          );
       };
       await page.goto(`${app.origin}/#agent/${agent.id}`);
       await openSetting(page, "Workspace settings");
@@ -278,6 +281,7 @@ try {
           name: "Total automatic verification budget ($)",
         })
         .fill("1.00");
+      await evenText(page, "verification-settings");
       await audit("settings");
       await settings
         .getByRole("button", { name: "Save verification", exact: true })

@@ -1,19 +1,27 @@
 // Enforce the Lux design system in source. The tokens live in the :root block
 // of web/style.css; brand pages declare theirs in the first rule of their CSS
 // module. Everything else must use those tokens and the shared components.
+// design-values.mjs checks the values and page parts that DESIGN.md approves.
 // Rendered checks (contrast, sizes, both themes) run in test/design-system-browser.ts.
 import { readFileSync, readdirSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
+import { checkValues } from "./design-values.mjs";
 
-const root = new URL("..", import.meta.url).pathname;
+const shrink = process.argv.includes("--shrink");
+// Tests check a copy of the source in another folder.
+const root = resolve(
+  process.argv.slice(2).find((value) => !value.startsWith("--")) ??
+    new URL("..", import.meta.url).pathname,
+);
 const TOKEN_FILE = "web/style.css";
 // Only these files may import an icon package.
 const ICON_MODULE = "web/icons.tsx";
 // Only these files may render native form controls without a reason.
 const COMPONENT_MODULE = "web/ui.tsx";
-// The marketing homepage keeps its own art direction: its styles, controls,
-// icons, and drawings. landing.css scopes every rule to that page, and
-// test/homepage-browser.ts checks that none of them reach another one.
+// The homepage has its own controls, icons, and Tailwind classes, so
+// design-values.mjs checks it against DESIGN.md instead. landing.css scopes
+// every rule to that page, and test/homepage-browser.ts checks that none of
+// them reach another one.
 const OWN_DESIGN = /^app\/homepage\//;
 // Illustrations and charts, not icons, may draw their own SVG.
 const ILLUSTRATIONS = new Set([
@@ -33,6 +41,59 @@ function files(directory, pattern) {
   })
     .filter((entry) => entry.isFile() && pattern.test(entry.name))
     .map((entry) => relative(root, join(entry.parentPath, entry.name)));
+}
+
+// The windows of the dashboard, by the id they give DialogFrame.
+const WINDOWS = files("web", /\.tsx$/).flatMap((file) =>
+  [
+    ...readFileSync(join(root, file), "utf8").matchAll(
+      /<(?:DialogFrame|SettingsSurface)\s[^>]*?\bid="([\w-]+)"/g,
+    ),
+  ].map((match) => match[1]),
+);
+// Two windows draw their own heading: search has only its field, and the
+// Settings sheet on phones closes with a word.
+const OWN_HEADING =
+  /^<Dialog className="(?:palette|mobile-settings-dialog)">|^<Dialog\.Close\s+aria-label="Close Settings"/;
+const SIZE =
+  /(?:^|[\s;])(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding(?:-[a-z-]+)?|border-radius)\s*:/;
+
+// Split a selector list at its own commas, not at those inside :is().
+function selectors(list) {
+  let depth = 0;
+  const parts = [""];
+  for (const character of list) {
+    if (character === "(") depth++;
+    if (character === ")") depth--;
+    if (character === "," && !depth) parts.push("");
+    else parts[parts.length - 1] += character;
+  }
+  return parts.map((part) => part.trim());
+}
+
+// A rule for every button of a window once made its close button a 44px
+// square on phones, and 28 by 44px in two others.
+function sizesCloseButton(selector) {
+  if (!/(?:^|[\s>+~])button(?::[\w-]+(?:\([^)]*\))?)*$/.test(selector))
+    return false;
+  if (/:not\([^)]*\.dialog-close/.test(selector)) return false;
+  // It sits in its own wrapper, never right under the heading.
+  if (/>\s*button[^\s>+~]*$/.test(selector)) return false;
+  // The nearest class or id must be the window or its heading. Any other part
+  // of a window, such as its body or a row of tabs, never holds the button.
+  // .control-tooltip is the button's own wrapper.
+  const holder = selector
+    .split(/[\s>+~]+(?![^(]*\))/)
+    .slice(0, -1)
+    .findLast(
+      (part) =>
+        /[.#]|^form\b/.test(part) && !part.startsWith(".control-tooltip"),
+    );
+  return (
+    !!holder &&
+    (/\.(?:lux-dialog|dialog-frame|dialog-heading)\b/.test(holder) ||
+      WINDOWS.some((id) => new RegExp(`#${id}(?![\\w-])`).test(holder)))
+  );
 }
 
 const problems = [];
@@ -125,6 +186,15 @@ function checkCss(file) {
       ? first
       : file === TOKEN_FILE && selector === ":root";
     first = false;
+    if (SIZE.test(rule[2]))
+      for (const part of selectors(selector))
+        if (sizesCloseButton(part))
+          report(
+            file,
+            source,
+            rule.index + rule[1].indexOf(part),
+            `${part}: add :not(.dialog-close), so the close button of the window keeps its size.`,
+          );
     const bodyStart = rule.index + rule[1].length + 1;
     for (const declaration of rule[2].matchAll(/([\w-]+)\s*:\s*([^;]+)/g)) {
       const property = declaration[1];
@@ -173,6 +243,34 @@ function checkTsx(file) {
       );
   if (file === COMPONENT_MODULE) return;
   for (const match of source.matchAll(
+    /["\s](dialog-heading|dialog-close)["\s]|<\w+\s(?:[^<]*?\s)?role="(dialog)"/g,
+  ))
+    report(
+      file,
+      source,
+      match.index,
+      `${match[1] ?? match[2]}: use DialogFrame from web/ui.tsx, which has the title and the close button.`,
+    );
+  const kumo =
+    /import\s*\{([^}]*)\}\s*from\s+"@cloudflare\/kumo(?:\/components\/dialog)?"/;
+  const renamed = kumo.exec(source)?.[1].match(/\bDialog\s+as\s+\w+/);
+  if (renamed)
+    report(
+      file,
+      source,
+      source.indexOf(renamed[0]),
+      `${renamed[0]}: import Dialog by its own name, so this check can find it.`,
+    );
+  if (kumo.test(source))
+    for (const match of source.matchAll(/<Dialog(?:\.Close)?(?=[\s>])/g))
+      if (!OWN_HEADING.test(source.slice(match.index)))
+        report(
+          file,
+          source,
+          match.index,
+          `${match[0]}: use DialogFrame from web/ui.tsx, which has the title and the close button.`,
+        );
+  for (const match of source.matchAll(
     /<(button|input|select|textarea)\b([^>]*)/g,
   )) {
     if (match[1] === "input" && /type="hidden"/.test(match[2])) continue;
@@ -207,8 +305,15 @@ for (const file of [...files("web", /\.css$/), ...files("app", /\.css$/)])
 for (const file of [...files("web", /\.tsx$/), ...files("app", /\.tsx$/)])
   if (!OWN_DESIGN.test(file)) checkTsx(file);
 
+const values = checkValues(root, shrink);
+problems.push(...values);
+
 if (problems.length) {
   console.error(problems.join("\n"));
+  if (values.length)
+    console.error(
+      "For a new value, get the owner’s approval, then add it to DESIGN.md and scripts/design-values.mjs.",
+    );
   console.error(`\n${problems.length} design-system problems.`);
   process.exit(1);
 }

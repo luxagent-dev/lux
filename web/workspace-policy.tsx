@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { ReadError, useRead } from "./read-error.tsx";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
@@ -36,25 +37,17 @@ export function WorkspacePolicyDialog({
   const [phase, setPhase] = useState<"loading" | "ready" | "saving">("loading");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
-  useEffect(() => {
-    let live = true;
-    void request<WorkspacePolicyView>("/api/workspace/policy")
-      .then((value) => {
-        if (live) {
-          setPolicy(value);
-          setOrigins(value.origins?.join("\n") || "");
-        }
-      })
-      .catch((cause) => {
-        if (live) setError(cause.message);
-      })
-      .finally(() => {
-        if (live) setPhase("ready");
-      });
-    return () => {
-      live = false;
-    };
-  }, [request]);
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const value = await request<WorkspacePolicyView>("/api/workspace/policy");
+      if (signal.aborted) return;
+      setPolicy(value);
+      setOrigins(value.origins?.join("\n") || "");
+      setPhase("ready");
+    },
+    [request],
+  );
+  const readError = useRead(load);
   const edit = (changes: Partial<WorkspacePolicy>) => {
     if (policy) {
       setPolicy({ ...policy, ...changes });
@@ -76,6 +69,7 @@ export function WorkspacePolicyDialog({
           <Banner variant="error">{error}</Banner>
         </div>
       ) : null}
+      {readError && <ReadError {...readError} />}
       {error.includes("Workspace policies changed") ? (
         <Button
           disabled={busy}
@@ -272,13 +266,9 @@ export function WorkspacePolicyDialog({
             {saved ? <p role="status">Security policies saved.</p> : null}
           </div>
         </form>
-      ) : (
-        <p role="status">
-          {phase === "loading"
-            ? "Loading security policies…"
-            : "Security policies are unavailable."}
-        </p>
-      )}
+      ) : !readError && phase === "loading" ? (
+        <p role="status">Loading security policies…</p>
+      ) : null}
     </SettingsSurface>
   );
 }

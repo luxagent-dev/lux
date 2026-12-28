@@ -33,7 +33,22 @@ try {
       const settled = () =>
         page.locator("button:enabled", { hasText: "Add connector" }).waitFor();
       const name = `Staging ${width} ${theme}`;
+      await page.route(
+        "**/api/workspace/connectors",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Temporarily unavailable." },
+          }),
+        { times: 1 },
+      );
       await app.openSettings(page, width, "Private connectors");
+      await page.getByText("Temporarily unavailable.").waitFor();
+      assert.equal(await page.getByText("No private connectors.").count(), 0);
+      await page.getByRole("button", { name: "Try again" }).click();
+      await page
+        .getByText("Temporarily unavailable.")
+        .waitFor({ state: "detached" });
       await page
         .getByRole("button", { name: "Add connector", exact: true })
         .click();
@@ -87,9 +102,6 @@ try {
       ).data.find((item: { name: string }) => item.name === name);
       assert.equal(connector.capacity, 2);
       await page.goto(new URL(`#agent/${agent.id}`, page.url()).toString());
-      // The button moves down when the list of runs arrives, and a click at that
-      // moment is lost. This wait goes when the button stays in place.
-      await page.getByText("No runs yet.", { exact: true }).waitFor();
       await page
         .getByRole("button", { name: "Edit agent settings", exact: true })
         .click();

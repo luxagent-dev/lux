@@ -22,6 +22,7 @@ import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { sessionEndedUrl } from "../app/auth-redirect";
 import { Button } from "@cloudflare/kumo/components/button";
+import { Button as ArcButton } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Loader } from "@cloudflare/kumo/components/loader";
@@ -255,6 +256,7 @@ export function ControlTooltip({
   children,
   portal = false,
   placement = "side",
+  onlyWhenClipped = false,
 }: {
   label: string;
   children: ReactElement<{
@@ -262,6 +264,7 @@ export function ControlTooltip({
     "aria-describedby"?: string;
   }>;
   portal?: boolean;
+  onlyWhenClipped?: boolean;
   /** Portal only. "below" keeps the help off the controls beside this one. */
   placement?: "side" | "below";
 }) {
@@ -287,6 +290,16 @@ export function ControlTooltip({
           anchor.current.querySelector(
             `[data-ui-tooltip="${CSS.escape(id)}"]`,
           ) || anchor.current;
+        if (onlyWhenClipped) {
+          const text = control.querySelector("[data-tooltip-label]");
+          const clipped =
+            text &&
+            text.clientWidth > 0 &&
+            (text.scrollWidth > text.clientWidth ||
+              text.scrollHeight > text.clientHeight);
+          element.style.display = clipped ? "block" : "none";
+          if (!clipped) return;
+        }
         const rect = control.getBoundingClientRect();
         const width = element.offsetWidth;
         const height = element.offsetHeight;
@@ -344,15 +357,23 @@ export function ControlTooltip({
     }
     // A fixed tooltip must follow its control through dialog and sidebar
     // animations, scrolling, and resizing. It only runs while visible.
+    const observer = onlyWhenClipped
+      ? new IntersectionObserver((entries) => {
+          // One delivery can include both the initial position and a scroll.
+          if (entries.at(-1)?.isIntersecting === false) setDismissed(true);
+        })
+      : undefined;
+    if (anchor.current) observer?.observe(anchor.current);
     let frame = requestAnimationFrame(function follow() {
       position();
       frame = requestAnimationFrame(follow);
     });
     return () => {
+      observer?.disconnect();
       cancelAnimationFrame(frame);
       document.removeEventListener("keydown", dismiss);
     };
-  }, [visible, label, portal, placement, mounted, id]);
+  }, [visible, label, portal, placement, mounted, id, onlyWhenClipped]);
   const content = (
     <span
       ref={tooltip}
@@ -377,7 +398,17 @@ export function ControlTooltip({
       }}
       onPointerLeave={() => setHovered(false)}
       // Pressing the control ends its help, so it never covers a menu it opens.
-      onPointerDown={() => setDismissed(true)}
+      onPointerDown={(event) => {
+        // Holding a clipped name on touch reveals all of it until release.
+        if (onlyWhenClipped && event.pointerType === "touch") {
+          setHovered(true);
+          setDismissed(false);
+        } else setDismissed(true);
+      }}
+      onPointerUp={(event) => {
+        if (onlyWhenClipped && event.pointerType === "touch") setHovered(false);
+      }}
+      onPointerCancel={() => setHovered(false)}
       onFocus={(event) => {
         // Dialogs focus their first control on open; only keyboard focus shows help.
         const keyboard = event.target.matches(":focus-visible");
@@ -389,9 +420,11 @@ export function ControlTooltip({
     >
       {cloneElement(children, {
         "data-ui-tooltip": id,
-        ...(portal ? { "aria-describedby": id } : {}),
+        ...(portal && !onlyWhenClipped ? { "aria-describedby": id } : {}),
       })}
-      {portal && mounted ? createPortal(content, document.body) : content}
+      {portal && mounted
+        ? createPortal(content, document.fullscreenElement ?? document.body)
+        : content}
     </span>
   );
 }
@@ -515,7 +548,31 @@ export function useInertBackground(frame: HTMLElement | null) {
   }, [frame]);
 }
 
-export function containTabFocus(event: KeyboardEvent<HTMLElement>) {
+let lastInputWasKey = false;
+if (typeof window !== "undefined") {
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      // Leaving the browser with Command and Tab sends only the first key.
+      if (!["Alt", "Control", "Meta", "Shift"].includes(event.key))
+        lastInputWasKey = true;
+    },
+    true,
+  );
+  window.addEventListener("pointerdown", () => (lastInputWasKey = false), true);
+}
+
+// For a step that takes the pressed button away. Someone who uses the keyboard
+// goes on from the given control. After a tap, the focus stays, so no phone
+// keyboard opens. A second Enter must do no harm there: never give it a control
+// that removes, closes or sends something.
+export function focusAfterKey(control: HTMLElement | null | undefined) {
+  if (lastInputWasKey) control?.focus();
+}
+
+export function containTabFocus(
+  event: KeyboardEvent<HTMLElement> | globalThis.KeyboardEvent,
+) {
   if (
     event.key !== "Tab" ||
     event.defaultPrevented ||
@@ -524,8 +581,9 @@ export function containTabFocus(event: KeyboardEvent<HTMLElement>) {
     event.altKey
   )
     return;
+  const frame = event.currentTarget as HTMLElement;
   const controls = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
+    ...frame.querySelectorAll<HTMLElement>(
       "button, input, select, textarea, a[href], [tabindex]",
     ),
   ].filter(
@@ -535,7 +593,10 @@ export function containTabFocus(event: KeyboardEvent<HTMLElement>) {
       element.checkVisibility(),
   );
   const edge = event.shiftKey ? controls[0] : controls.at(-1);
-  if (edge && document.activeElement === edge) {
+  const active = document.activeElement;
+  // Before the first Tab, focus is on the window itself.
+  const before = event.shiftKey && active === frame;
+  if (edge && (active === edge || before)) {
     event.preventDefault();
     (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
   }
@@ -579,20 +640,7 @@ export function SettingsSurface({
   );
 }
 
-export function DialogFrame({
-  id,
-  title,
-  headingIcon,
-  headingAction,
-  description,
-  children,
-  footer,
-  onClose,
-  wide = false,
-  closeDisabled = false,
-  showCloseLabel = false,
-  container,
-}: {
+type DialogFrameProps = {
   id: string;
   title: string;
   headingIcon?: ReactNode;
@@ -605,62 +653,142 @@ export function DialogFrame({
   closeDisabled?: boolean;
   showCloseLabel?: boolean;
   container?: HTMLElement | null;
-}) {
-  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-  useInertBackground(frame);
+};
+
+export function DialogFrame({ wide, container, ...frame }: DialogFrameProps) {
   return (
     <Dialog
       size={wide ? "xl" : "lg"}
       className="lux-dialog"
       container={container}
     >
-      <div
-        ref={setFrame}
-        id={id}
-        className="dialog-frame"
-        onKeyDown={containTabFocus}
-      >
-        <div className="dialog-heading">
-          <div>
-            <Dialog.Title
-              className={headingIcon ? "dialog-title-with-icon" : undefined}
-            >
-              {headingIcon}
-              {title}
-            </Dialog.Title>
-            {description ? (
-              <Dialog.Description>{description}</Dialog.Description>
-            ) : null}
-          </div>
-          {headingAction}
-          {showCloseLabel ? (
-            <Button
-              type="button"
-              variant="ghost"
+      <OpenDialogFrame {...frame} />
+    </Dialog>
+  );
+}
+
+/** The small X of every window and panel. Name what it closes in aria-label. */
+export const CloseButton = forwardRef<
+  HTMLButtonElement,
+  Omit<ComponentProps<typeof ArcButton>, "ref" | "className" | "children">
+>(function CloseButton(props, ref) {
+  return (
+    <ArcButton
+      {...props}
+      ref={ref}
+      variant="ghost"
+      shape="square"
+      className="dialog-close"
+      icon={<XIcon />}
+    />
+  );
+});
+
+// Some windows stay on the page while they are closed. Kumo draws what is
+// inside Dialog only while it is open, so this starts anew on each opening.
+function OpenDialogFrame({
+  id,
+  title,
+  headingIcon,
+  headingAction,
+  description,
+  children,
+  footer,
+  onClose,
+  closeDisabled = false,
+  showCloseLabel = false,
+}: Omit<DialogFrameProps, "wide" | "container">) {
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+  // A dialog focuses its first tab stop when it opens. Without a keyboard that
+  // is this frame, which hands the focus to the dialog, so a screen reader
+  // reads the title and the close button shows no outline or help.
+  const [takesFocus, setTakesFocus] = useState(() => !lastInputWasKey);
+  useInertBackground(frame);
+  useEffect(() => {
+    const dialog = frame?.closest<HTMLElement>(".lux-dialog");
+    if (!dialog) return;
+    const contain = (event: globalThis.KeyboardEvent) => {
+      if (event.target === dialog) containTabFocus(event);
+    };
+    // Only hold focus while a button is busy. At a limit, the browser
+    // needs the disabled button's position for the next Tab.
+    const pending = new MutationObserver(() => {
+      if (!button || button.disabled) return;
+      pending.disconnect();
+      if (document.activeElement === dialog) button.focus();
+    });
+    let button: HTMLButtonElement | undefined;
+    const holdFocus = (event: FocusEvent) => {
+      if (
+        !(event.target instanceof HTMLButtonElement) ||
+        !event.target.disabled ||
+        event.target.getAttribute("aria-busy") !== "true"
+      )
+        return;
+      button = event.target;
+      pending.disconnect();
+      pending.observe(button, { attributeFilter: ["disabled"] });
+      dialog.focus({ preventScroll: true });
+    };
+    dialog.addEventListener("focusout", holdFocus);
+    dialog.addEventListener("keydown", contain);
+    return () => {
+      pending.disconnect();
+      dialog.removeEventListener("focusout", holdFocus);
+      dialog.removeEventListener("keydown", contain);
+    };
+  }, [frame]);
+  return (
+    <div
+      ref={setFrame}
+      id={id}
+      className="dialog-frame"
+      tabIndex={takesFocus ? 0 : undefined}
+      onFocus={(event) => {
+        setTakesFocus(false);
+        if (event.target === event.currentTarget)
+          event.currentTarget
+            .closest<HTMLElement>(".lux-dialog")
+            ?.focus({ preventScroll: true });
+      }}
+      onKeyDown={containTabFocus}
+    >
+      <div className="dialog-heading">
+        <div>
+          <Dialog.Title
+            className={headingIcon ? "dialog-title-with-icon" : undefined}
+          >
+            {headingIcon}
+            {title}
+          </Dialog.Title>
+          {description ? (
+            <Dialog.Description>{description}</Dialog.Description>
+          ) : null}
+        </div>
+        {headingAction}
+        {showCloseLabel ? (
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label={`Close ${title}`}
+            disabled={closeDisabled}
+            onClick={onClose}
+          >
+            Close
+          </Button>
+        ) : (
+          <ControlTooltip label="Close" portal>
+            <CloseButton
               aria-label={`Close ${title}`}
               disabled={closeDisabled}
               onClick={onClose}
-            >
-              Close
-            </Button>
-          ) : (
-            <ControlTooltip label="Close" portal>
-              <Button
-                type="button"
-                variant="ghost"
-                shape="square"
-                icon={<XIcon />}
-                aria-label={`Close ${title}`}
-                disabled={closeDisabled}
-                onClick={onClose}
-              />
-            </ControlTooltip>
-          )}
-        </div>
-        {children ? <div className="dialog-body">{children}</div> : null}
-        {footer ? <div className="dialog-footer">{footer}</div> : null}
+            />
+          </ControlTooltip>
+        )}
       </div>
-    </Dialog>
+      {children ? <div className="dialog-body">{children}</div> : null}
+      {footer ? <div className="dialog-footer">{footer}</div> : null}
+    </div>
   );
 }
 

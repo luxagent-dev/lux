@@ -15,7 +15,6 @@ import {
   openFindingsMenu,
   openFindingsSubmenu,
 } from "./findings-page.ts";
-import { newTab } from "./new-tab.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
@@ -375,13 +374,11 @@ try {
     // A new tab leaves the list as it is.
     const link = page.locator(".finding-list-title a").first();
     const opened = new URL((await link.getAttribute("href"))!, page.url()).href;
-    await newTab(
-      page,
-      () => link.click({ modifiers: ["ControlOrMeta"] }),
-      (address) => address === opened,
-    );
-    const tab = await context.newPage();
-    await tab.goto(opened);
+    const [tab] = await Promise.all([
+      context.waitForEvent("page"),
+      link.click({ modifiers: ["ControlOrMeta"] }),
+    ]);
+    await tab.waitForURL((url) => url.href === opened);
     await tab.locator(".finding-page h1").waitFor();
     await tab.close();
     assert.equal(page.url(), listAddress);

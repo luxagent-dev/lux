@@ -1,4 +1,7 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { ReadError, useRead } from "./read-error.tsx";
+import { useCallback, useState, type FormEvent, type ReactNode } from "react";
+import { workspaceApi } from "./workspace-api.ts";
+import { flushSync } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -8,6 +11,7 @@ import { REPAIR_WORKSPACE_DEFAULTS as DEFAULTS } from "../src/repair-defaults.ts
 import {
   ControlTooltip,
   DialogFrame,
+  focusAfterKey,
   NativeSelect,
   SettingsList,
   SettingsRow,
@@ -91,7 +95,16 @@ function NameList({
                 icon={<CloseIcon />}
                 aria-label={removeLabel}
                 disabled={items.length <= min}
-                onClick={() => onChange(items.filter((_, at) => at !== index))}
+                onClick={(event) => {
+                  const list = event.currentTarget.closest(".settings-list");
+                  // From a full list, the row that adds one comes back first.
+                  flushSync(() =>
+                    onChange(items.filter((_, at) => at !== index)),
+                  );
+                  focusAfterKey(
+                    list?.querySelector<HTMLElement>(".fix-add-row"),
+                  );
+                }}
               />
             </ControlTooltip>
           </div>
@@ -110,12 +123,14 @@ function NameList({
 }
 
 export function FixSettingsDialog({
+  readOnly,
   projectId,
   projectName,
   request,
   onSaved,
   onClose,
 }: {
+  readOnly?: boolean;
   projectId: string;
   projectName?: string;
   request: RequestFn;
@@ -131,57 +146,55 @@ export function FixSettingsDialog({
   const installationId =
     settings?.installationId || installations?.[0]?.installation_id;
 
-  useEffect(() => {
-    let current = true;
-    request<{ settings: RepairSettings }>(`/api/projects/${projectId}/repairs`)
-      .then((value) => {
-        if (current) setSettings(value.settings);
-      })
-      .catch((cause) => {
-        if (current)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Could not load fix settings.",
-          );
-      });
-    request<{ installations: Installation[] }>("/api/deployments/github")
-      .then((value) => {
-        if (current) setInstallations(value.installations);
-      })
-      .catch(() => {
-        if (current) setInstallations([]);
-      });
-    return () => {
-      current = false;
-    };
-  }, [projectId, request]);
+  const readSettings = useCallback(
+    async (signal: AbortSignal) => {
+      const value = await request<{ settings: RepairSettings }>(
+        `/api/projects/${projectId}/repairs`,
+      );
+      if (!signal.aborted) setSettings(value.settings);
+    },
+    [projectId, request],
+  );
+  const settingsError = useRead(readSettings, "Could not load fix settings.");
+  const readInstallations = useCallback(
+    async (signal: AbortSignal) => {
+      const value = await request<{ installations: Installation[] }>(
+        "/api/deployments/github",
+      );
+      if (!signal.aborted) setInstallations(value.installations);
+    },
+    [request],
+  );
+  const installationError = useRead(readOnly ? undefined : readInstallations);
+  const readRepositories = useCallback(
+    async (signal: AbortSignal) => {
+      setRepositories([]);
+      if (!installationId) return;
+      const value = await request<{ repositories: { full_name: string }[] }>(
+        "/api/reviews/repositories",
+        "POST",
+        { installationId, page: 1 },
+      );
+      if (!signal.aborted)
+        setRepositories(value.repositories.map((r) => r.full_name));
+    },
+    [installationId, request],
+  );
+  const repositoryError = useRead(readOnly ? undefined : readRepositories);
 
-  useEffect(() => {
-    let current = true;
-    setRepositories([]);
-    if (!installationId) return;
-    request<{ repositories: { full_name: string }[] }>(
-      "/api/reviews/repositories",
-      "POST",
-      { installationId, page: 1 },
-    )
-      .then((value) => {
-        if (current)
-          setRepositories(value.repositories.map((r) => r.full_name));
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [installationId, request]);
+  // All three reads supply the same form. Retry the failed ones together.
+  const failures = [settingsError, installationError, repositoryError].filter(
+    (failure) => failure !== null,
+  );
+  const firstFailure =
+    failures.find((failure) => failure.status !== 403) ?? failures[0];
 
   const update = (change: Partial<RepairSettings>) =>
     setSettings((current) => current && { ...current, ...change });
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!settings || saving) return;
+    if (readOnly || !settings || saving) return;
     const names = (items: string[]) =>
       items.map((item) => item.trim()).filter(Boolean);
     setSaving(true);
@@ -225,20 +238,23 @@ export function FixSettingsDialog({
         description={`For every agent in ${projectName || "this project"}.`}
         onClose={onClose}
         footer={
-          <>
-            <Button type="button" variant="secondary" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              form="fix-settings-form"
-              variant="secondary"
-              className="primary-action"
-              disabled={!settings || saving}
-            >
-              {saving ? "Saving…" : "Save"}
-            </Button>
-          </>
+          readOnly ? undefined : (
+            <>
+              <Button type="button" variant="secondary" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                form="fix-settings-form"
+                variant="secondary"
+                className="primary-action"
+                aria-busy={saving}
+                disabled={!settings || saving}
+              >
+                {saving ? "Saving…" : "Save"}
+              </Button>
+            </>
+          )
         }
       >
         {error ? (
@@ -246,10 +262,35 @@ export function FixSettingsDialog({
             {error}
           </p>
         ) : null}
+        {firstFailure && (
+          <ReadError
+            {...firstFailure}
+            pending={failures.some((failure) => failure.pending)}
+            retry={() => {
+              for (const failure of failures)
+                if (failure.status !== 403) failure.retry();
+            }}
+          />
+        )}
         {!settings ? (
-          error ? null : (
+          settingsError || error ? null : (
             <p role="status">Loading fix settings…</p>
           )
+        ) : readOnly ? (
+          <SettingsList label="Automatic fixes">
+            <SettingsRow
+              label="Repository"
+              value={settings.repository || "None"}
+            />
+            <SettingsRow
+              label="Time limit"
+              value={settings.maxMinutes + " min"}
+            />
+            <SettingsRow
+              label="Cost limit"
+              value={`$${(settings.maxCostCents / 100).toFixed(2)}`}
+            />
+          </SettingsList>
         ) : (
           <form
             id="fix-settings-form"
@@ -298,7 +339,9 @@ export function FixSettingsDialog({
                     ) : null}
                     <ControlRow label="Repository">
                       {installations && !installations.length ? (
-                        <a href="/api/integrations/github/start">
+                        <a
+                          href={workspaceApi("/api/integrations/github/start")}
+                        >
                           Connect GitHub
                         </a>
                       ) : (

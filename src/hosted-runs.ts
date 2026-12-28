@@ -5,11 +5,15 @@ import { requireRunNotDeleting } from "./workspace-data.ts";
 import { requireWorkspaceRunPolicy } from "./workspace-policy.ts";
 import { requireAgentExecution } from "./connectors.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
+import { isPersonRemoved } from "./account-status.ts";
 import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { prepareVerification } from "./verification.ts";
 import { launchDefaults } from "./launch-defaults.ts";
-import { selectedProviderKey } from "./provider-key-storage.ts";
+import {
+  ProviderKeyRequiredError,
+  selectedProviderKey,
+} from "./provider-key-storage.ts";
 import { modelProvider } from "./models.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import { runApiTokens } from "./api-credentials.ts";
@@ -62,7 +66,11 @@ import type {
   UsageLedger,
   PaymentMethod,
 } from "./domain.ts";
-import { accountProvider, checkModelAccess } from "./account-openai.ts";
+import {
+  accountProvider,
+  checkModelAccess,
+  OpenAIKeyError,
+} from "./account-openai.ts";
 import {
   reservePrepaid,
   selectedPaymentMethod,
@@ -73,6 +81,9 @@ import {
   nextEligibleScheduleTime,
   nextScheduleTime,
   scheduleDue,
+  scheduleKeyRequired,
+  scheduleKeyRefused,
+  scheduleStartFailed,
   scheduleEnabled,
   scheduleStopReason,
 } from "./schedule.ts";
@@ -143,6 +154,19 @@ function scheduleRetry(agent: Agent, now: number) {
     ? { nextRunAt: retry, scheduleWaitingSince: since }
     : undefined;
 }
+// Keep internal errors out of the schedule history.
+function scheduleFailure(error: unknown) {
+  if (error instanceof AdmissionCapacityError)
+    return "No run slot opened in time.";
+  if (error instanceof ProviderKeyRequiredError)
+    return error.refused ? scheduleKeyRefused : scheduleKeyRequired;
+  if (error instanceof OpenAIKeyError && error.code.endsWith("_key_invalid"))
+    return scheduleKeyRefused;
+  return error instanceof UserError
+    ? redact(error.message)
+    : scheduleStartFailed;
+}
+
 export async function enqueueScheduled(store: PostgresStore, agentId: string) {
   return store.transaction(async () => {
     const agent = await store.get("agent", agentId);
@@ -287,13 +311,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
           nextRunAt: undefined,
           scheduleDisabledReason: error.message,
         });
-      else
-        await advance(
-          Date.now(),
-          full
-            ? "No run slot opened in time."
-            : "Admission failed; the scheduled time was skipped.",
-        );
+      else await advance(Date.now(), scheduleFailure(error));
     }
   });
 }
@@ -426,6 +444,8 @@ export async function enqueue(
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
   return store.transaction(async () => {
+    // The account may have changed since the request arrived.
+    ensure(!(await isPersonRemoved(store)), "Account access is disabled.", 403);
     const fix = repairRequest
       ? await prepareRepair(store, repairRequest)
       : findingId
@@ -778,6 +798,7 @@ export async function continueRun(
   const fingerprint = digest(JSON.stringify([runId, data]));
   return store.transaction(async () => {
     await requireRunNotDeleting(store, runId);
+    ensure(!(await isPersonRemoved(store)), "Account access is disabled.", 403);
     const receipt = (
       await store.query(
         "SELECT fingerprint,response FROM lux_customer_requests WHERE owner=$1 AND request_key=$2",

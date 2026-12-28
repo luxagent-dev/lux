@@ -1,5 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Starts a browser, and installs its system libraries once if they are missing.
+check_browser() {
+  local browser=$1
+  local smoke="import {$browser} from \"playwright\"; const browser = await $browser.launch(); await browser.close();"
+  log="$(mktemp)"
+  trap 'rm -- "$log"' EXIT
+  if node --input-type=module -e "$smoke" 2>"$log"; then
+    return
+  fi
+  cat "$log" >&2
+  # Hosted runners already launch both browsers. Keep Playwright's missing
+  # library names in the log and leave local and mini repair unchanged.
+  if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+    exit 1
+  fi
+  if ! grep -Eq 'Host system is missing dependencies|error while loading shared libraries|Missing libraries:' "$log"; then
+    exit 1
+  fi
+  node node_modules/playwright/cli.js install-deps "$browser"
+  node --input-type=module -e "$smoke"
+}
+# Only the tests that use Firefox need it, so test-suite.mjs asks for it.
+if [[ "${1:-full}" == firefox ]]; then
+  node node_modules/playwright/cli.js install firefox
+  check_browser firefox
+  exit 0
+fi
 if [[ "$(uname -s)" == Darwin ]]; then
   command -v ffmpeg >/dev/null
   command -v podman >/dev/null
@@ -16,7 +43,7 @@ fi
 if [[ "${1:-full}" == full ]]; then
   tools+=(ffmpeg:ffmpeg)
 fi
-if [[ "${1:-full}" != browser ]]; then
+if [[ "${1:-full}" != browser && "${1:-full}" != pages ]]; then
   tools+=(podman:podman pasta:passt slirp4netns:slirp4netns)
 fi
 for tool in "${tools[@]-}"; do
@@ -25,12 +52,25 @@ for tool in "${tools[@]-}"; do
     missing+=("${tool#*:}")
   fi
 done
-apt=(sudo apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
-if [[ -n "${LUX_APT_CACHE:-}" ]]; then
-  mkdir -p "$LUX_APT_CACHE/partial"
-  apt+=(-o "Dir::Cache::archives=$LUX_APT_CACHE" -o APT::Keep-Downloaded-Packages=true)
-fi
-if [[ ${#missing[@]} -gt 0 ]]; then
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  if [[ "${1:-full}" == pages ]]; then
+    # Keep the Playwright font set for checks that measure text. Liberation
+    # ships on x64 but not arm64. APT pulls in xfonts-utils and encodings.
+    for font in fonts-{freefont-ttf,ipafont-gothic,liberation,noto-color-emoji,tlwg-loma-otf,unifont,wqy-zenhei} xfonts-{cyrillic,scalable}; do
+      if [[ "$(dpkg-query -W -f='${Status}' "$font" 2>/dev/null)" != "install ok installed" ]]; then
+        missing+=("$font")
+      fi
+    done
+  fi
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    bash .github/actions/browser-tools/packages.sh "${missing[@]}"
+  fi
+elif [[ ${#missing[@]} -gt 0 ]]; then
+  apt=(sudo apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+  if [[ -n "${LUX_APT_CACHE:-}" ]]; then
+    mkdir -p "$LUX_APT_CACHE/partial"
+    apt+=(-o "Dir::Cache::archives=$LUX_APT_CACHE" -o APT::Keep-Downloaded-Packages=true)
+  fi
   "${apt[@]}" update
   "${apt[@]}" install --no-install-recommends -y "${missing[@]}"
 fi
@@ -40,15 +80,4 @@ if [[ "${1:-full}" == container ]]; then
 fi
 node node_modules/playwright/cli.js install --only-shell chromium
 sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-smoke='import {chromium} from "playwright"; const browser = await chromium.launch(); await browser.close();'
-log="$(mktemp)"
-trap 'rm -- "$log"' EXIT
-if node --input-type=module -e "$smoke" 2>"$log"; then
-  exit 0
-fi
-cat "$log" >&2
-if ! grep -Eq 'Host system is missing dependencies|error while loading shared libraries|Missing libraries:' "$log"; then
-  exit 1
-fi
-node node_modules/playwright/cli.js install-deps chromium
-node --input-type=module -e "$smoke"
+check_browser chromium

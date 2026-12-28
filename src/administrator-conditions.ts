@@ -5,6 +5,10 @@
 export const removedPerson = (id: string) =>
   `EXISTS(SELECT 1 FROM lux_local_people p WHERE p.id::text=${id} AND p.removed_at IS NOT NULL)`;
 
+// The same for the owner of that person's own workspace.
+export const removedOwner = (owner: string) =>
+  `EXISTS(SELECT 1 FROM lux_local_people p WHERE 'local:'||p.id=${owner} AND p.removed_at IS NOT NULL)`;
+
 // SQL condition on member m.
 export const activeAdministrator = `m.role='admin' AND m.revoked_at IS NULL
   AND NOT ${removedPerson("split_part(m.actor,':',2)")}`;
@@ -14,14 +18,16 @@ export const activeAdministrator = `m.role='admin' AND m.revoked_at IS NULL
 // do the tokens created with it.
 
 // Each service token starts its issuance key with a fingerprint of its creator.
+// A token created with another one ends it with a fingerprint of the person who
+// began the chain, once Lux knows who that is, and then only they count.
 export const creator = (token: string) =>
-  `COALESCE(split_part(${token}.issuance_key,':',1),'')`;
+  `COALESCE(NULLIF(split_part(${token}.issuance_key,':',3),''),split_part(${token}.issuance_key,':',1),'')`;
 export const fingerprint = (actor: string) =>
   `encode(sha256(convert_to(${actor},'UTF8')),'hex')`;
 
 // Whether token p could have created something at this time. A service account
 // can have several tokens, so each one usable at that time counts.
-const usableAt = (time: string) =>
+export const usableAt = (time: string) =>
   `'admin'=ANY(p.scopes) AND p.created_at<=${time} AND ${time}<=LEAST(COALESCE(p.revoked_at,'infinity'),p.expires_at)`;
 
 // SQL condition on token t: it has no admin permission, or everyone it can be

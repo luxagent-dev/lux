@@ -6,6 +6,7 @@ Read this before you change anything people see. It covers public pages and the 
 - If nothing fits, use the closest component here and say so in the pull request. You must not invent a style, a color, or a size.
 - If the homepage and the console disagree, the homepage wins except where this guide specifies a dashboard rule.
 - The goal is precision, not novelty. A new visual element must solve a concrete reading or interaction problem. Prefer improving the spacing, alignment, typography and hierarchy of existing elements before adding one.
+- `bun run lint` fails on a new color, font, size, weight, corner, shadow, or page frame that isn't here. Older ones are listed in [scripts/old-styles.json](scripts/old-styles.json), and that list can only get shorter.
 
 File names below are in `app/homepage` unless they have a path.
 
@@ -45,7 +46,7 @@ File names below are in `app/homepage` unless they have a path.
 | Labels, ages, counts, icons at rest  | `#858585` | `text-[#858585]` |
 | Text on cream                        | `#141414` | `text-[#141414]` |
 
-**C4.** Color must carry its standard meaning, and must not decorate:
+**C4.** Color must carry its standard meaning, and must not decorate. In dashboard findings, the red danger token also marks Invalid with an X (D3a): a finding was determined not to be valid. Duplicate remains neutral.
 
 | Meaning                                  | Value     | Token     |
 | ---------------------------------------- | --------- | --------- |
@@ -54,9 +55,9 @@ File names below are in `app/homepage` unless they have a path.
 | Merged pull request                      | `#ab7df8` | `merged`  |
 | Needs a look, not broken                 | `#e08f35` | `warning` |
 
-**C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for one small highlight in a section, such as the pointer in `replay-player.tsx`. Neither may show a status, a severity, or a chart series, except gold may identify active work and fix verification in the Findings inbox (D3a). Use a semantic token for that purpose with a contrast-safe light-theme value; do not reuse the brand token elsewhere.
+**C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for one small highlight in a section, such as the pointer in `replay-player.tsx`. Neither may show a status, a severity, or a chart series, except gold may identify active work and fix verification in dashboard findings (D3a). Use a semantic token for that purpose with a contrast-safe light-theme value; do not reuse the brand token elsewhere.
 
-**C6.** Severity must stay neutral gray and have a word. Outside the Findings inbox, copy `SeverityMark` in `console-parts.tsx`. In the inbox use the four-cell severity grid (D3a); do not color its cells or use it to represent workflow state.
+**C6.** Severity must stay neutral gray and have a word. Outside dashboard findings, copy `SeverityMark` in `console-parts.tsx`. For dashboard findings use the four-cell severity grid (D3a); do not color its cells or use it to represent workflow state.
 
 **C7.** Color must never be the only signal. Put a word, an icon, or a sign (+ or −) beside it.
 
@@ -103,7 +104,7 @@ Monospace is only for code and commands.
 
 ## Layout
 
-**L1.** A public page must sit in `.landing` with `Nav` and `Footer`. Its parts must use `Section`, `Container` and `SectionHeading` from [ui.tsx](app/homepage/ui.tsx). Put its components in `app/homepage`: `landing.css` only builds classes used there.
+**L1.** A public page must be in `app/(public)`, whose layout adds the shared `Nav` and `Footer`. Its parts must use `Section`, `Container` and `SectionHeading` from [ui.tsx](app/homepage/ui.tsx). Put its components in `app/homepage`: `landing.css` only builds classes used there.
 
 **L2.** Content must be at most `78rem` wide, with `1.25rem` side padding on phones and `1.5rem` from 640px. Running text must stop at `44rem`.
 
@@ -118,6 +119,37 @@ Monospace is only for code and commands.
 **L7.** Use a consistent spacing scale. For dense dashboard layouts, use a 4px reference increment (4, 8, 12, 16, 20, 24, 32, 40, 64 at the reference scale), expressed through the existing dashboard units and tokens. Define one column template for each repeating list or table. Align headings, titles and content edges, then align secondary text and numbers to fixed baseline and trailing-edge guides. Optical corrections to icon centers or glyph strokes are allowed; do not introduce arbitrary layout gaps. Adapt deliberately to narrow screens and larger text; never force a fixed height that clips meaningful content.
 
 **L8.** Make a screen calm by removing anything that does not communicate information or afford an action. No ornamental rails, redundant indicator dots, gratuitous chips, decorative outlines, inset cards or motion that merely draws attention. Use the existing neutral row hover and selection surfaces, typography, separators, and meaningful state marks. A selected row should not gain a new visual language.
+
+## Reading pages
+
+For guides, docs, policies, and any other page people read. Values marked **new** have no example on the homepage, so the owner should judge them by eye.
+
+**R1.** Use `ReadingPage` in [reading-page.tsx](app/homepage/reading/reading-page.tsx), or `GuidePage` for a guide. The shared [layout](<app/(public)/layout.tsx>) adds the header and footer. You must not render them in a page.
+
+**R2.** Text must use `Prose` in [prose.tsx](app/homepage/reading/prose.tsx):
+
+| Part                 | Value                                                             | From                                |
+| -------------------- | ----------------------------------------------------------------- | ----------------------------------- |
+| Page title           | The sizes of a section heading                                    | `SectionHeading`                    |
+| Text under the title | The sizes of text under a section heading, at most `38rem` wide   | `SectionHeading`                    |
+| `h2`                 | `serif`, 1.875rem / 1.12, with 3.5 then 4rem above                | `bento.tsx`                         |
+| `h3`                 | 1.125rem / 1.5rem, weight 650, with 2.5rem above                  | `demos.tsx`                         |
+| Body                 | 1.125rem / 1.75rem, `#c4c4c2`. Weight 400 is **new** at this size | `how-it-works.tsx`                  |
+| Width of a line      | At most `40rem`, about 75 characters                              | `SectionHeading`                    |
+| Space between blocks | 1rem. **New**                                                     |                                     |
+| Lists                | Discs or numbers in `#858585`, 0.5rem apart                       | Steps in `console-finding.tsx`      |
+| Links                | Medium, `#ededeb`, always underlined                              | `Jump`                              |
+| Code in a sentence   | Monospace, 0.95em. The tint behind it, white at 7%, is **new**    | `Command` in `console-settings.tsx` |
+
+**R3.** Code must use `CodeBlock`: a `bg-card` box with a `0.625rem` corner, and a Copy button for commands and prompts. Long lines must scroll inside the box, and wrap below 640px. Mark a wrong or right line with `DIFF_LOOK`.
+
+**R4.** Tables must use [table.tsx](app/homepage/reading/table.tsx): one card, a line between rows, numbers on the right. A table that doesn't fit a phone must scroll inside its card. The homepage has no table, so the card's row spacing is **new**.
+
+**R5.** Pictures must fill the column, with a `0.625rem` corner and a 1px edge. If a picture needs a caption, put it in a bar above, as `Shot` does in `console-finding.tsx`.
+
+**R6.** Pages that belong together must list each other: beside the text from 1024px, and after it below that. The current page is bright. Guides must list Docs first. This list is **new**, in the footer's type.
+
+**R7.** Links between public pages must use `PublicLink` or `ActionLink` from [action-link.tsx](app/homepage/action-link.tsx), so the header stays in place and nothing reloads.
 
 ## Surfaces
 
@@ -147,17 +179,19 @@ Monospace is only for code and commands.
 | Button on a page       | `PillButton` in `ui.tsx`                        | `3.75rem` high. Cream for the main action, dark for the other         |
 | Button in the console  | `Button` in `console-parts.tsx`                 | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream             |
 | Icon button            | `Filter` in `console-filter.tsx`                | Needs `aria-label` and `data-tip`                                     |
-| Text link on a page    | The link in `how-it-works.tsx`                  | Bright text and an arrow                                              |
+| Text link on a page    | `TextLink` in `action-link.tsx`                 | Bright text and an arrow                                              |
 | Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                     |
-| Choose one of a few    | The segmented controls in `replay-player.tsx`   | Radix `ToggleGroup` with `.glide`                                     |
+| Choose one of a few    | `Segmented` in `segmented.tsx`                  | The chosen one slides into place                                      |
 | Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                       |
 | List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard inbox, the workflow mark is at the right end of the row (D3a) |
 | Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                      |
 | Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                       |
 | Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px     |
+| Recording of a bug     | `BugRecording` in `results/bug-recording.tsx`   | The real app, never drawn or edited. The steps follow the video       |
+| Long list that opens   | `ReportList` in `results/report-list.tsx`       | Titles first. A row opens in place                                    |
 | Steps of a replay      | The step list in `replay-player.tsx`            | The failing step is red                                               |
 | Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                        |
-| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Open is a ring, in progress a half ring, fixed a green check          |
+| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Outside dashboard findings (D3a): open is a ring, in progress a half ring, fixed a green check |
 | Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                         |
 
 **P2.** A view must have at most one cream button.
@@ -200,24 +234,28 @@ Monospace is only for code and commands.
 
 - **Severity:** a 12px square, 2×2 cells (5px each with a 2px gap at the reference). Fill bottom-left for low, both bottom cells for medium, those plus top-left for high, and all four for critical. Empty cells remain visibly muted, filled cells neutral, and the readable severity word always follows. Severity is not workflow progress.
 - **Workflow:** align a single mark in the trailing column. Triage: neutral inbox/tray. Planned: neutral calendar. In progress: gold wrench, static (a person is working). Checking fix: gold verification spinner only while a fix check is pending. Fixed: green check. Invalid: red X. Duplicate: neutral chain link, never overlapping copy squares. Icons are semantic and subtle; use the shared dashboard icon set and avoid inventing new symbols for custom workflows. Custom states must retain their actual names and use the workflow category's neutral or completed/canceled fallback instead of inferring meaning from the name. Respect reduced motion by rendering the spinner static.
-- **Labels:** the status mark must expose its exact workflow name on hover and keyboard focus, and to screen readers. A tooltip contains the name only, not a duplicate dot, glyph, explanatory badge, or colored background. On touch, make the text available without hover. Never change row selection or the status merely for reading a label. Preserve unread marks and existing keyboard and bulk-selection behavior.
-- **Reference review:** compare the resulting pane to the approved geometry, then verify light/dark themes, narrow widths, long titles, status customizations, accessibility and reduced-motion behavior before considering the design shipped. Do not retrofit this inbox-only workflow mark or severity grid into unrelated surfaces without a separate review.
+- **Labels:** the status mark must expose its exact workflow name on hover and keyboard focus, and to screen readers. The inbox workflow mark is independently keyboard-focusable; a focus on the mark reveals only its label, without opening or selecting the finding. A tooltip contains the name only, not a duplicate dot, glyph, explanatory badge, or colored background. On touch, make the text available without hover. Never change row selection or the status merely for reading a label. Preserve unread marks and existing keyboard and bulk-selection behavior.
+- **Reference review:** compare the resulting pane to the approved geometry, then verify light/dark themes, narrow widths, long titles, status customizations, accessibility and reduced-motion behavior before considering the design shipped. Reuse the same marks in finding headers and search results. Keep the state name visible next to the mark in headers.
 
 **D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. Projects are a group that folds. The main content must sit in a rounded panel on a darker frame (`--console-backdrop`). Phones have no frame, and a tab bar instead of the sidebar.
 
-**D5.** Search will be its own page, with type filters across the top.
+**D5.** Search must be its own page, opened by the round search button and by `/`. Its field is one line across the top of the panel, without a box. Under it are the type filters, and one filter menu on the right, as in Findings (D3). Results are grouped by type in the rows of the findings list, with the matching words marked. Before anyone types, there is nothing under the filters. The text cursor shows focus in the field. When someone gets there with a key, the line under it is also the 2px blue of A1.
 
 **D6.** Lengths in the dashboard are multiples of `--u`, the size the homepage gives one `rem` in the same window. Text uses `--text-console`, `--text-menu`, `--text-title`, `--text-page` or `--text-answer`, and `--text-xs` for a label. Corners use the `--radius-*` tokens. Buttons, menus, selects and inputs come from `web/arc`, and icons from [web/icons.tsx](web/icons.tsx).
 
+**D7.** Every window in the dashboard must use `DialogFrame` from [web/ui.tsx](web/ui.tsx), which has the title and the close button. Two windows are exceptions: search ([web/palette.tsx](web/palette.tsx)), which has only its field, and the Settings sheet on phones ([web/app.tsx](web/app.tsx)), which closes with the word "Close". The close button's square must be `2.125 × --u`, or `1.75 × --u` up to 900px, and its X must sit on the window's right padding, level with the title. Below 1024px and on touch screens, the button must answer to 44px around the square, which meets A3, and the extra room must not be drawn. A window opened without the keyboard must show no focus outline on the close button and no "Close" label. Opened with the keyboard, it must show both, unless the window starts in a field. A panel that closes with an X, as in Reviews, must use the same button, `CloseButton`.
+
+**D8.** A window's own padding is the only space above and below what it shows: its first and last items must add none. A title too long for the window must break. Help text under a field must be `.hint` or the `description` of a Kumo field, which look the same. Field labels must use `--font-weight-medium`.
+
 ## Do and don't
 
-| Do                                                                           | Don't                                                                                           |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `text-danger` on "Charged twice", because it failed (`bento.tsx`)            | Color 86 squares blue and gold and explain them in a legend (`app/report-eye.tsx`)              |
-| List findings by title, with severity and page under it (`console-demo.tsx`) | Make people hover over a shape to learn what it is (`app/report-eye.tsx`)                       |
-| Use `Section` and `SectionHeading` on a new page (`replay.tsx`)              | Start a CSS module with its own colors (`app/evidence.module.css`, `app/site-frame.module.css`) |
-| `text-[max(0.875rem,12px)]` for a small label (`replay-player.tsx`)          | `text-[0.875rem]` alone, which is 11.4px on a small laptop                                      |
-| One title edge, with a column for the unread dot (`finding-list.tsx`)        | Push an unread title over to make room for its dot                                              |
+| Do                                                                           | Don't                                                       |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `text-danger` on "Charged twice", because it failed (`bento.tsx`)            | Color 86 squares blue and gold and explain them in a legend |
+| List findings by title, with severity and page under it (`console-demo.tsx`) | Make people hover over a shape to learn what it is, except for accessible inbox marks (D3a) |
+| Use `Section` and `SectionHeading` on a new page (`replay.tsx`)              | Start a CSS module with its own colors                      |
+| `text-[max(0.875rem,12px)]` for a small label (`replay-player.tsx`)          | `text-[0.875rem]` alone, which is 11.4px on a small laptop  |
+| One title edge, with a column for the unread dot (`finding-list.tsx`)        | Push an unread title over to make room for its dot          |
 
 ## Where today's code differs
 
@@ -228,7 +266,6 @@ Don't copy these. Fix them when you next work on the file.
 - The second half of the replay heading is `#6e6e6e`. That passes for large text only, so keep it to `SectionHeading`.
 - `replay-player.tsx` has one 0.875rem corner, a shadow under the page it shows, and a Before and After control that is 2rem high on phones.
 - The focus outline on the cards in `bento.tsx` is cream. Every other one is blue.
-- Guides, pricing, privacy, terms, support, `/bugs` and `/accuracy` still use the older style in `app/site-frame.module.css`.
 
 ## Checklist
 

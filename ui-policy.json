@@ -20,7 +20,7 @@
       "sizes": [14]
     },
     {
-      "selector": ".review-source h1, .check-layout[data-pictures] h1",
+      "selector": ".check-layout[data-pictures] h1",
       "sizes": [18]
     },
     {
@@ -30,6 +30,10 @@
     {
       "selector": ".finding-inbox h1",
       "sizes": [14]
+    },
+    {
+      "selector": ".search-group h2",
+      "sizes": [13]
     },
     {
       "selector": ".mobile-topbar .workspace-switcher-name",
@@ -86,6 +90,11 @@
   ],
   "exceptions": [
     {
+      "selector": ".checks-pulls .checks-title > strong",
+      "rules": ["content-clipping"],
+      "reason": "Pull request titles in the list use an ellipsis after two lines. Opening a row shows its full title in the check header. Browser tests measure both views."
+    },
+    {
       "selector": ".lux-sidebar .workspace-switcher-name",
       "rules": ["content-clipping"],
       "reason": "Long workspace names use an ellipsis so the switcher stays one nav-height row and keeps its layout while the sidebar opens and closes. The collapsed sidebar clips the faded name. The button's accessible name and the workspace menu keep the full name. The sidebar motion browser test checks both with a long name."
@@ -119,6 +128,11 @@
       "selector": ".finding-list-area, .finding-crumb-area, .finding-crumb-area a",
       "rules": ["content-clipping"],
       "reason": "The page a finding was seen on stays one line. The tooltip holds the full address, which is also the link."
+    },
+    {
+      "selector": ".search-page > .sr-only",
+      "rules": ["content-clipping"],
+      "reason": "This line tells screen readers how many results are shown. It is never on screen, where the rows say the same."
     },
     {
       "selector": ".workspace-settings-more > button",

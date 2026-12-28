@@ -1,3 +1,4 @@
+import { markdownPages } from "./content-pages.ts";
 import type { Metadata } from "next";
 
 /** The picture in link previews of the homepage and every other public page. */
@@ -17,7 +18,12 @@ export function shareMetadata(
   return {
     title: `${title} · Lux`,
     description,
-    alternates: { canonical: `/${path}` },
+    alternates: {
+      canonical: `/${path}`,
+      types: markdownPages.includes(path)
+        ? { "text/markdown": `/${path}.md` }
+        : undefined,
+    },
     openGraph: {
       type: "website",
       siteName: "Lux",

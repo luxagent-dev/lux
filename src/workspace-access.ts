@@ -44,7 +44,8 @@ export function workspaceAccess(
 // It acts for the exact deployment through production release GitHub OIDC;
 // no workspace or workspace policy applies.
 
-// Slack and Discord OAuth start/callback act in the selected workspace:
+// GitHub, Linear, Slack and Discord connection starts, setup and callbacks
+// act in the workspace selected when starting the connection:
 // administrators only, subject to the credentials policy. Connected chat
 // operations use the corresponding workspace role and policy below, bounded
 // by chat and automation scopes.
@@ -371,7 +372,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "POST /findings/team": { roles: ["admin", "operator", "viewer"] },
   "POST /findings/workflow": { roles: ["admin", "operator", "viewer"] },
   "POST /findings/team/invites": { roles: ["admin", "operator"] },
-  "POST /findings/team/invites/accept": { roles: ["admin", "operator"] },
+  "POST /findings/team/invites/accept": "person",
   "DELETE /findings/team/invites/{id}": { roles: ["admin", "operator"] },
   "DELETE /findings/team/members/{userId}": { roles: ["admin", "operator"] },
   "POST /findings/team/leave": { roles: ["admin", "operator"] },

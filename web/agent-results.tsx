@@ -22,6 +22,7 @@ type Result =
   | { phase: "ready"; detail: Detail };
 
 export function AgentLatestResult({
+  canRun,
   agentId,
   revision,
   request,
@@ -29,6 +30,7 @@ export function AgentLatestResult({
   findings,
   runs,
 }: {
+  canRun: boolean;
   agentId: string;
   revision?: string;
   request: RequestFn;
@@ -41,8 +43,14 @@ export function AgentLatestResult({
   const requestPage = useHistoryRequest(request, revision);
   useEffect(() => {
     let current = true;
-    // A new identity/retry loads; only this attempt may publish a response.
-    setResult({ phase: "loading" });
+    // The agent is keyed by id. Keep its result in place while a workspace
+    // refresh reads the same run, including when history supplies the id.
+    setResult((previous) =>
+      previous.phase === "ready" &&
+      (latestRunId === undefined || previous.detail.run.id === latestRunId)
+        ? previous
+        : { phase: "loading" },
+    );
     const load = async () => {
       const items =
         latestRunId === undefined
@@ -77,6 +85,7 @@ export function AgentLatestResult({
       current = false;
     };
   }, [agentId, latestRunId, requestPage, request, attempt]);
+  if (!canRun && result.phase === "empty") return null;
   const detail = result.phase === "ready" ? result.detail : undefined;
   const regression =
     detail &&

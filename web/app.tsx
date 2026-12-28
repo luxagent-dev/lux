@@ -1,4 +1,13 @@
 "use client";
+import { ScheduleKey, type OpenProviderKeys } from "./schedule-key.tsx";
+import { openWorkspace, searchPath, workspaceApi } from "./workspace-api.ts";
+import {
+  isSearchPath,
+  pagePath,
+  sharedFindingPath,
+} from "../src/page-address.ts";
+import { followPagePaths } from "./page-paths.ts";
+import { dashboardAddress, dashboardHash, replaceAddress } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
 import {
@@ -21,7 +30,11 @@ import { reportBrowserError } from "./browser-diagnostics.ts";
 import { renewSession } from "./session-renewal.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 
-import { scheduleEnabled } from "../src/schedule-limits.ts";
+import {
+  scheduleEnabled,
+  scheduleKeyRequired,
+  scheduleKeyRefused,
+} from "../src/schedule-limits.ts";
 import {
   agentListGroup,
   agentListGroups,
@@ -66,7 +79,12 @@ import {
   FindingLog,
   findingEvidenceItem,
 } from "./finding-evidence.tsx";
-import { FindingListPlaceholder } from "./finding-list-placeholder.tsx";
+import { TYPES as searchOptions } from "./search-types.ts";
+import { FilterIcon } from "./icons.tsx";
+import {
+  FindingListPlaceholder,
+  FindingRowsPlaceholder,
+} from "./finding-list-placeholder.tsx";
 import {
   FindingPlaceholder,
   ScreenshotPlaceholder,
@@ -91,7 +109,9 @@ import {
   type ComponentProps,
   type ReactNode,
   type ReactElement,
+  type RefObject,
   type ReactPromise,
+  useSyncExternalStore,
   type MouseEvent,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
@@ -233,6 +253,7 @@ import {
 import { FindingCrumbs } from "./finding-crumbs.tsx";
 import { findingAge } from "./finding-list.tsx";
 import { pageKey } from "./page-keys.ts";
+import { lastSearchHref } from "./last-search.ts";
 import type { LinearActions } from "./linear.tsx";
 import { FindingStateMark } from "./finding-state-mark.tsx";
 import { LockedFeature } from "./locked-feature.tsx";
@@ -373,6 +394,10 @@ const Palette = lazy(() =>
 const ActivityDialog = lazy(() =>
   import("./activity.tsx").then((m) => ({ default: m.ActivityDialog })),
 );
+const loadSearch = () => import("./search-page.tsx");
+const SearchPage = lazy(() =>
+  loadSearch().then((m) => ({ default: m.SearchPage })),
+);
 const loadFindingInbox = () => import("./finding-inbox.tsx");
 const FindingInbox = lazy(() =>
   loadFindingInbox().then((m) => ({ default: m.FindingInbox })),
@@ -498,8 +523,11 @@ const openSection = (path: (typeof navigationItems)[number]["path"]) => {
 };
 // The same page as a link. It works before the page's code has started, and
 // opens in a new tab.
-const sectionHref = (path: (typeof navigationItems)[number]["path"]) =>
-  path === "reviews" ? "/reviews" : `/#${path}`;
+const sectionHref = (
+  path: (typeof navigationItems)[number]["path"],
+  slug?: string,
+) =>
+  slug ? pagePath(slug, path) : path === "reviews" ? "/reviews" : `/#${path}`;
 /** Opens a link's page here, unless a new tab or window was asked for. */
 const follow = (open: () => void) => (event: MouseEvent) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -542,18 +570,29 @@ function useRoute() {
 let focusedLink = "";
 
 export function Dashboard({
+  resolveAddress,
+  selectedOwner,
+  selectedSlug,
+  projectNumbers,
   accountAction,
   accountEmail,
   signOut,
+  signingOut,
   initialState,
   initialError,
 }: {
+  resolveAddress?: Parameters<typeof followPagePaths>[1];
+  selectedOwner?: string;
+  selectedSlug?: string;
+  projectNumbers?: Record<string, string>;
   accountAction?: ReactElement;
   accountEmail?: string;
   signOut?: () => void;
+  signingOut?: RefObject<boolean>;
   initialState?: State;
   initialError?: string;
 }) {
+  const client = useClientReady();
   const colorScheme = useColorScheme();
   const [state, setState] = useState<State | undefined>(initialState);
   const stateRef = useRef(state);
@@ -583,8 +622,11 @@ export function Dashboard({
     variant: "error" as "error" | "default",
   });
   const setNotice = useCallback(
-    (message: string) => setNoticeState({ message, variant: "error" }),
-    [],
+    (message: string) => {
+      if (signingOut?.current && message === "Sign in to continue.") return;
+      setNoticeState({ message, variant: "error" });
+    },
+    [signingOut],
   );
   const notifiedAt = useRef(0);
   const notify = useCallback((message: string) => {
@@ -640,10 +682,26 @@ export function Dashboard({
           return;
         event.preventDefault();
         setDialog("search");
+      } else if (
+        event.key === "/" &&
+        stateRef.current?.role !== "billing" &&
+        pageKey(event)
+      ) {
+        event.preventDefault();
+        openSearch();
       }
     };
     document.addEventListener("keydown", open);
     return () => document.removeEventListener("keydown", open);
+  }, []);
+  useEffect(() => {
+    // An early search page kept what was searched for. Nothing shows it now.
+    try {
+      for (const key of Object.keys(localStorage))
+        if (key.startsWith("lux-searches:")) localStorage.removeItem(key);
+    } catch {
+      // Blocked storage holds nothing.
+    }
   }, []);
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -652,7 +710,7 @@ export function Dashboard({
       setDialog("billing");
       url.searchParams.delete("billing");
       url.hash = "usage";
-      window.history.replaceState(null, "", url);
+      replaceAddress(url);
     }
   }, []);
   const [alertAgentId, setAlertAgentId] = useState<string>();
@@ -728,6 +786,7 @@ export function Dashboard({
           method,
           headers: {
             "Content-Type": "application/json",
+            ...(selectedOwner ? { "X-Lux-Workspace": selectedOwner } : {}),
             ...(csrf.current ? { "X-Lux-Csrf": csrf.current } : {}),
             ...headers,
           },
@@ -736,7 +795,12 @@ export function Dashboard({
       let response: Response;
       try {
         response = await send();
-        if (response.status === 401 && (await renewSession())) {
+        if (
+          response.status === 401 &&
+          !signingOut?.current &&
+          (await renewSession()) &&
+          !signingOut?.current
+        ) {
           requireSession();
           response = await send();
         }
@@ -745,6 +809,8 @@ export function Dashboard({
         throw error;
       }
       if (response.status === 401) {
+        // Logout may start during either fetch or while Clerk renews.
+        if (signingOut?.current) throw new Error("Sign in to continue.");
         sessionRef.current = "expired";
         setSession("expired");
         setDialog(undefined);
@@ -784,9 +850,25 @@ export function Dashboard({
         );
       return result;
     },
-    [],
+    [selectedOwner, signingOut],
   );
-  const workspaces = useWorkspaceList(request, !!state?.hosted);
+  const { list: workspaces, error: workspaceError } = useWorkspaceList(
+    request,
+    !!state?.hosted,
+    state?.csrf,
+  );
+  useEffect(() => {
+    if (!resolveAddress) return;
+    // Back can arrive before the switcher loads. The server already named
+    // the open workspace, so its list and filters can be restored at once.
+    if (workspaces) return followPagePaths(workspaces, resolveAddress, request);
+    if (selectedOwner && selectedSlug)
+      return followPagePaths(
+        { current: selectedOwner, slug: selectedSlug },
+        resolveAddress,
+        request,
+      );
+  }, [workspaces, resolveAddress, request, selectedOwner, selectedSlug]);
 
   // Resting the pointer on a run link, or moving keyboard focus to one, starts
   // reading that run so it opens without waiting. A read is used once, within
@@ -1001,12 +1083,26 @@ export function Dashboard({
     [request, route],
   );
 
-  useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get(
-      "findingInvite",
-    );
+  const [queueJoin, setQueueJoin] = useState<"pending" | "retry">();
+  // Search and Reviews replace the address while a join is in progress.
+  const retryInvite = useRef("");
+  const inCompany = !!state?.permissions;
+  const joinQueue = useCallback(() => {
+    const token =
+      retryInvite.current ||
+      new URLSearchParams(window.location.search).get("findingInvite");
     if (!token || !state?.csrf || acceptedInvite.current === token) return;
     acceptedInvite.current = token;
+    retryInvite.current = token;
+    const removeInvite = () => {
+      const here = new URL(window.location.href);
+      if (here.searchParams.get("findingInvite") === token) {
+        here.searchParams.delete("findingInvite");
+        replaceAddress(here);
+        window.dispatchEvent(new Event("lux:address"));
+      }
+    };
+    setQueueJoin("pending");
     void request<{ joined: boolean; workspaceOwner: string }>(
       "/api/findings/team/invites/accept",
       "POST",
@@ -1017,28 +1113,58 @@ export function Dashboard({
         // The address names the queue, so their own list, which may be on screen
         // by now, gives way to it. Someone who opened another page stays there.
         const waiting = routeFromLocation(window.location).name === "findings";
-        window.history.replaceState(
-          null,
-          "",
-          window.location.pathname +
-            (waiting
-              ? `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}`
-              : window.location.hash),
-        );
-        // Told here and not by the browser, so that only one address is written.
-        if (waiting) window.dispatchEvent(new HashChangeEvent("hashchange"));
+        if (waiting) {
+          const hash =
+            `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}` as const;
+          // A queue shared with the person opens in their personal workspace.
+          if (inCompany) {
+            try {
+              sessionStorage.setItem("lux-joined-queue", hash);
+            } catch {
+              // The queue still opens if the confirmation cannot be saved.
+            }
+            return selectWorkspace("", true, hash);
+          }
+          replaceAddress(window.location.pathname + hash);
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+        } else removeInvite();
         window.dispatchEvent(new Event("lux:finding-workspace"));
+        retryInvite.current = "";
+        setQueueJoin(undefined);
         notify("You joined the finding queue.");
       })
       .catch((cause) => {
         acceptedInvite.current = "";
+        const status = cause?.status;
+        if (!status || status === 408 || status === 429 || status >= 500) {
+          setQueueJoin("retry");
+          return;
+        }
+        retryInvite.current = "";
+        setQueueJoin(undefined);
+        // A finished invitation must not be sent again on reload. Keep a
+        // page chosen while the request was in flight.
+        removeInvite();
         setNotice(
           cause instanceof Error
             ? cause.message
             : "Could not accept invitation.",
         );
       });
-  }, [request, state?.csrf]);
+  }, [request, state?.csrf, inCompany, notify, setNotice]);
+  useEffect(joinQueue, [joinQueue]);
+  useEffect(() => {
+    if (!state?.csrf) return;
+    try {
+      const joined = sessionStorage.getItem("lux-joined-queue");
+      if (!joined) return;
+      sessionStorage.removeItem("lux-joined-queue");
+      if (joined === dashboardHash() && !inCompany)
+        notify("You joined the finding queue.");
+    } catch {
+      // Session storage is unavailable.
+    }
+  }, [state?.csrf, inCompany, notify]);
 
   useEffect(() => {
     const notification = new URLSearchParams(window.location.search).get(
@@ -1058,11 +1184,7 @@ export function Dashboard({
       else if (notification === "cancelled")
         setNotice("Channel connection was cancelled.");
       else setNotice("Could not connect the channel. Try again.");
-      window.history.replaceState(
-        null,
-        "",
-        window.location.pathname + window.location.hash,
-      );
+      replaceAddress(window.location.pathname + window.location.hash);
     }
     const callbackParams = new URLSearchParams(window.location.search);
     if (callbackParams.get("linear") === "connected") {
@@ -1070,38 +1192,28 @@ export function Dashboard({
       if (findingId) setResumeLinearFindingId(findingId);
       else setDialog("integrations");
       notify("Linear connected.");
-      window.history.replaceState(
-        null,
-        "",
-        window.location.pathname + window.location.hash,
-      );
+      replaceAddress(window.location.pathname + window.location.hash);
     }
     if (callbackParams.get("github") === "connected") {
       const agentId = callbackParams.get("agentId");
       if (agentId) setDeploymentAgentId(agentId);
       setDialog("integrations");
       notify("GitHub connected. Review the deployment rule.");
-      window.history.replaceState(
-        null,
-        "",
-        window.location.pathname + window.location.hash,
-      );
+      replaceAddress(window.location.pathname + window.location.hash);
     }
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
     let syncedPath = window.location.pathname;
-    const currentPage = () => window.location.hash.split("?")[0];
+    const currentPage = () => dashboardAddress().split("?")[0];
     let syncedPage = currentPage();
     const syncRoute = () => {
       if (
         window.location.hash &&
-        window.location.pathname.startsWith("/reviews")
+        (window.location.pathname.startsWith("/reviews") ||
+          (isSearchPath(window.location.pathname) &&
+            !/^#search(\?|$)/.test(window.location.hash)))
       )
-        window.history.replaceState(
-          null,
-          "",
-          "/" + window.location.search + window.location.hash,
-        );
+        replaceAddress("/" + window.location.search + window.location.hash);
       syncedPath = window.location.pathname;
       // A success message belongs to the page it appeared on. Some actions show
       // one and then open the page it is about, so a new message stays.
@@ -1127,8 +1239,12 @@ export function Dashboard({
       // Create agent belongs to the Agents page; leaving the page closes it.
       if (next.name !== "agents") setQuickStartOpen(false);
     };
-    if (!window.location.hash && window.location.pathname === "/")
-      window.location.hash = "findings";
+    if (!window.location.hash && window.location.pathname === "/") {
+      // The first list belongs to the entry that sign-in opened. Otherwise
+      // Forward stops on a blank address before reaching the chosen filters.
+      replaceAddress("#findings");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    }
     // A change of hash alone also fires hashchange, which syncs it.
     const syncPathRoute = () => {
       if (!window.location.hash || window.location.pathname !== syncedPath)
@@ -1311,6 +1427,10 @@ export function Dashboard({
       );
     }
   };
+  const openProviderKeys: OpenProviderKeys = (provider) => {
+    setKeyProvider(provider);
+    setDialog("openai");
+  };
   const openEditor = (next: EditorState) => {
     void openEditorWithSettings(next);
   };
@@ -1391,8 +1511,7 @@ export function Dashboard({
         ? ready.configured && ready.validated
         : provider === "openai" && state.keyPresent);
     if (missingKey && !creditsOffered) {
-      setKeyProvider(provider);
-      setDialog("openai");
+      openProviderKeys(provider);
     } else if (!preflightRef.current) {
       preflightRef.current = agentId;
       setNotice("");
@@ -1453,6 +1572,14 @@ export function Dashboard({
     overlays?: ReactNode,
   ) => (
     <WorkspaceFrame
+      slug={
+        selectedSlug ??
+        (resolveAddress
+          ? workspaces?.workspaces.find(
+              (item) => item.owner === workspaces.current,
+            )?.slug
+          : undefined)
+      }
       starting={starting}
       csrf={state?.csrf}
       session={session}
@@ -1464,9 +1591,22 @@ export function Dashboard({
           ? {
               items: state.projects,
               selected: section === "findings" ? projectFilter : "",
-              href: (id) => projectHref(id, workspaces?.current),
+              href: (id) => {
+                const key = projectNumbers?.[id];
+                return selectedSlug && key
+                  ? pagePath(selectedSlug, "project", undefined, {
+                      kind: "project",
+                      key,
+                    })
+                  : projectHref(id, selectedOwner ?? workspaces?.current);
+              },
               open: (id) =>
-                navigate(openFindingsRoute({ id, owner: workspaces?.current })),
+                navigate(
+                  openFindingsRoute({
+                    id,
+                    owner: selectedOwner ?? workspaces?.current,
+                  }),
+                ),
               add:
                 !state.permissions || state.permissions.includes("write")
                   ? () => openEditor({ type: "project" })
@@ -1480,7 +1620,8 @@ export function Dashboard({
       }}
       switcher={
         <WorkspaceMenu
-          list={state?.hosted ? workspaces : undefined}
+          list={workspaces}
+          error={workspaceError}
           accountEmail={accountEmail}
           settings={
             !state
@@ -1505,11 +1646,7 @@ export function Dashboard({
           signOut={signOut}
         />
       }
-      search={
-        state && state.role !== "billing"
-          ? () => setDialog("search")
-          : undefined
-      }
+      search={state && state.role !== "billing" ? openSearch : undefined}
       newRun={
         state && state.role !== "billing" ? (
           <NewRunMenu
@@ -1536,9 +1673,15 @@ export function Dashboard({
     </WorkspaceFrame>
   );
 
+  if (inviteToken && state && session === "expired")
+    return (
+      <main className="onboarding-body">
+        <SessionNotice />
+      </main>
+    );
   if (inviteToken && state)
     return (
-      <DeferredContent>
+      <DeferredContent placeholder={<OnboardingPlaceholder />}>
         <JoinWorkspace
           request={request}
           token={inviteToken}
@@ -1549,7 +1692,7 @@ export function Dashboard({
     );
   if (route.name === "new-workspace" && state?.hosted)
     return (
-      <DeferredContent>
+      <DeferredContent placeholder={<OnboardingPlaceholder />}>
         <CreateWorkspace request={request} step={route.step} />
       </DeferredContent>
     );
@@ -1569,7 +1712,9 @@ export function Dashboard({
           <div className="load-failure">
             <Banner title={notice.message} variant="error" />
             <Button
-              onClick={() => {
+              data-startup-reload={client ? undefined : ""}
+              onClick={(event) => {
+                event.preventDefault();
                 setNotice("");
                 void refresh();
               }}
@@ -1577,11 +1722,7 @@ export function Dashboard({
               Try again
             </Button>
             {notice.message.includes("SSO") ? accountAction : null}
-            {document.cookie.includes("lux_workspace=") ? (
-              <Button onClick={() => selectWorkspace("", true)}>
-                Open personal workspace
-              </Button>
-            ) : null}
+            <OpenPersonalWorkspace />
           </div>
         ) : (
           <WorkspaceBoot
@@ -1609,9 +1750,7 @@ export function Dashboard({
     route.name === "finding" && queueFinding?.finding.id === route.id
       ? queueFinding.finding
       : undefined;
-  const canCreate = ["agents", "runs"].includes(route.name);
-  const can = (permission: string) =>
-    !state.permissions || state.permissions.includes(permission);
+  const can = (permission: string) => allowed(state, permission);
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
   settings.push(
     ...(can("read") && state.role !== "billing"
@@ -1644,8 +1783,24 @@ export function Dashboard({
   const currentWorkspace = workspaces?.workspaces.find(
     (workspace) => workspace.owner === workspaces.current,
   );
+  const providerKeyDialog =
+    dialog === "openai" ? (
+      <DeferredContent
+        title="AI provider keys"
+        close={() => setDialog(undefined)}
+      >
+        <OpenAISettingsDialog
+          initialProvider={keyProvider}
+          model={state.model}
+          request={request}
+          close={() => setDialog(undefined)}
+          refresh={refresh}
+        />
+      </DeferredContent>
+    ) : null;
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     route,
+    workspaceOwner: workspaces?.current,
     returnFindingId,
     returnDisclosures,
     state,
@@ -1681,6 +1836,7 @@ export function Dashboard({
     findingRead,
     refreshSlot,
     openEditor,
+    openProviderKeys,
     editorOpen: Boolean(editor),
     start,
     startProgress: preflightAgent
@@ -1696,7 +1852,9 @@ export function Dashboard({
         .then((settings) => {
           if (settings.configured && !settings.installations.length) {
             leaveFor(
-              `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+              workspaceApi(
+                `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+              ),
             );
           } else {
             setDeploymentAgentId(id);
@@ -1726,6 +1884,23 @@ export function Dashboard({
       <SessionNotice />
     ) : notice.message ? (
       <Banner id="notice" variant={notice.variant} title={notice.message} />
+    ) : queueJoin ? (
+      <Banner
+        id="notice"
+        className="session-notice"
+        role={queueJoin === "pending" ? "status" : "alert"}
+        variant={queueJoin === "pending" ? "default" : "error"}
+        title={
+          queueJoin === "pending"
+            ? "Joining the findings queue…"
+            : "Couldn’t join the queue."
+        }
+        action={
+          queueJoin === "retry" && (
+            <Banner.Action onClick={joinQueue}>Try again</Banner.Action>
+          )
+        }
+      />
     ) : null;
   const settingsPage =
     route.name === "workspace" ? (
@@ -1932,7 +2107,9 @@ export function Dashboard({
           ) : null}
           <div className="page-shell">
             {noticeBanner}
-            {!["reviews", "checks", "check", "findings"].includes(route.name) &&
+            {!["reviews", "checks", "check", "findings", "search"].includes(
+              route.name,
+            ) &&
             // A finding shows its own title, unless it could not be read.
             (route.name !== "finding" ||
               (detailError?.id === route.id &&
@@ -1945,20 +2122,14 @@ export function Dashboard({
                     <Placeholder width={280} size="title" />
                   )}
                 </div>
-                {canCreate &&
-                route.name !== "runs" &&
-                !(route.name === "agents" && !state.agents.length) ? (
+                {route.name === "agents" &&
+                can("write") &&
+                state.agents.length > 0 ? (
                   <Button
                     id="new-agent"
                     className="primary-action"
                     icon={<PlusIcon />}
-                    onClick={() =>
-                      route.name === "agents"
-                        ? setQuickStartOpen(true)
-                        : openEditor({
-                            type: state.projects.length ? "agent" : "setup",
-                          })
-                    }
+                    onClick={() => setQuickStartOpen(true)}
                   >
                     Create agent
                   </Button>
@@ -1968,7 +2139,7 @@ export function Dashboard({
             {route.name === "agents" ? (
               <LockedFeature name="Agent swarm" className="mobile-locked" />
             ) : null}
-            {route.name === "agents" && session === "ready" ? (
+            {route.name === "agents" && session === "ready" && can("write") ? (
               <QuickStart
                 request={request}
                 refresh={refresh}
@@ -2118,6 +2289,8 @@ export function Dashboard({
           <EditorDialog
             key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : editor.rerun ? "rerun" : "edit"}`}
             editor={editor}
+            openProviderKeys={openProviderKeys}
+            providerKeyDialog={providerKeyDialog}
             state={state}
             request={request}
             close={() => setEditor(undefined)}
@@ -2220,20 +2393,7 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
-      {dialog === "openai" ? (
-        <DeferredContent
-          title="AI provider keys"
-          close={() => setDialog(undefined)}
-        >
-          <OpenAISettingsDialog
-            initialProvider={keyProvider}
-            model={state.model}
-            request={request}
-            close={() => setDialog(undefined)}
-            refresh={refresh}
-          />
-        </DeferredContent>
-      ) : null}
+      {!editor && providerKeyDialog}
       {dialog === "billing" ? (
         <DeferredContent
           title="Credits"
@@ -2256,6 +2416,7 @@ export function Dashboard({
         <DeferredContent title="Connections" close={closeConnections}>
           <ConnectionsDialog
             request={request}
+            canManageEmail={allowed(state, "admin")}
             agents={state?.agents || []}
             projects={state?.projects || []}
             hosted={!!state?.hosted}
@@ -2272,6 +2433,7 @@ export function Dashboard({
           close={() => setDialog(undefined)}
         >
           <FixSettingsDialog
+            readOnly={!allowed(state, "admin")}
             projectId={fixProjectId}
             projectName={
               state.projects.find((project) => project.id === fixProjectId)
@@ -2328,6 +2490,15 @@ export function Dashboard({
   );
 }
 
+// The search page, with its field ready to type in.
+function openSearch() {
+  const field = document.querySelector<HTMLInputElement>(".search-page input");
+  if (field) {
+    field.focus();
+    field.select();
+  } else navigate(searchPath());
+}
+
 function sectionFor(route: Route) {
   return route.name === "run" || route.name === "logs"
     ? "runs"
@@ -2380,6 +2551,7 @@ function useRemembered(key: string) {
 // Navigation and settings. Identical while loading and after, so the frame
 // never moves when data arrives.
 function WorkspaceFrame({
+  slug,
   starting,
   csrf,
   session,
@@ -2393,6 +2565,7 @@ function WorkspaceFrame({
   newRun,
   children,
 }: {
+  slug?: string;
   /** The page in the address is not known yet. */
   starting: boolean;
   csrf?: string;
@@ -2429,9 +2602,14 @@ function WorkspaceFrame({
             shape="square"
             className="frame-action"
             aria-label="Search"
-            aria-keyshortcuts="Meta+K Control+K"
+            aria-keyshortcuts="/"
+            aria-current={section === "search" ? "page" : undefined}
+            onPointerEnter={() => void loadSearch().catch(() => undefined)}
             icon={<SearchIcon size={17} />}
-            onClick={search}
+            onClick={() => {
+              setDrawer(false);
+              search();
+            }}
           />
         </ControlTooltip>
       ) : null}
@@ -2454,21 +2632,35 @@ function WorkspaceFrame({
         }}
       >
         <WorkspaceSidebar
+          slug={slug}
           starting={starting}
           section={section}
           projects={projects}
           counts={counts}
           header={header}
+          search={search}
         />
         <header className="mobile-topbar">{header}</header>
         <MobileNavigation
+          slug={slug}
           starting={starting}
           section={section}
           actions={actions}
           accountAction={accountAction}
         />
         {children}
-        {starting ? <StartingPage /> : null}
+        {starting ? (
+          <>
+            <StartingPage />
+            {/* The browser can still reveal this if the app never starts. */}
+            <div className="slow-notice startup-notice" role="status">
+              <span>This is taking longer than usual.</span>
+              <a data-startup-reload="" href="">
+                Reload
+              </a>
+            </div>
+          </>
+        ) : null}
       </Sidebar.Provider>
     </HistoryProvider>
   );
@@ -2490,8 +2682,40 @@ function StartingPage() {
   );
 }
 
+function OnboardingPlaceholder() {
+  return (
+    <div className="onboarding">
+      <div className="onboarding-top" />
+      <main className="onboarding-body">
+        <Pending label="Loading">
+          <Placeholder width="64%" />
+          <Placeholder width="42%" />
+        </Pending>
+      </main>
+    </div>
+  );
+}
+
 function mainClassFor(route: Route) {
-  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
+  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${["findings", "search"].includes(route.name) ? " findings-inbox-page" : ""}`;
+}
+
+// Only the browser reads the cookie. This also renders on the server, when the
+// first load fails there.
+const noSubscription = () => () => {};
+function OpenPersonalWorkspace() {
+  const inCompany = useSyncExternalStore(
+    noSubscription,
+    () =>
+      openWorkspace()?.startsWith("workspace:") ??
+      document.cookie.includes("lux_workspace="),
+    () => false,
+  );
+  return inCompany ? (
+    <Button onClick={() => selectWorkspace("", true)}>
+      Open personal workspace
+    </Button>
+  ) : null;
 }
 
 /**
@@ -2564,7 +2788,10 @@ function BootPage({
       </main>
     );
   return (
-    <main className={mainClassFor(route)} aria-busy="true">
+    <main
+      className={loading ? mainClassFor(route) : "app-main"}
+      aria-busy="true"
+    >
       <FindingPane shown={route.name === "finding"}>
         {route.name === "finding" ? (
           <div className="finding-bar" />
@@ -2578,7 +2805,7 @@ function BootPage({
 }
 
 /** The workspace frame while the server is still loading workspace data. */
-export function WorkspaceLoading() {
+export function WorkspaceLoading({ slug }: { slug?: string } = {}) {
   const [route, setRoute, starting] = useRoute();
   useEffect(() => {
     const read = () => setRoute(routeFromLocation(window.location));
@@ -2598,16 +2825,25 @@ export function WorkspaceLoading() {
       const bar = [".mobile-menu-bar", ".lux-sidebar"].find((selector) =>
         link?.closest(selector),
       );
-      const href = link?.getAttribute("href");
-      focusedLink = bar && href ? `${bar} a[href="${CSS.escape(href)}"]` : "";
+      // The workspace name arrives with the data, changing the link's href.
+      focusedLink = bar && link?.id ? `#${CSS.escape(link.id)}` : "";
     },
     [],
   );
   // Another page can open while this one still waits.
-  useLayoutEffect(() => handOver, [route.name]);
+  const shownRoute = useRef(route.name);
+  shownRoute.current = route.name;
+  useLayoutEffect(
+    () => () => {
+      // Not when the frame itself goes: its placeholders may never have shown.
+      if (shownRoute.current !== route.name) handOver();
+    },
+    [route.name],
+  );
   const slow = useSlow(true);
   return (
     <WorkspaceFrame
+      slug={slug}
       starting={starting}
       section={sectionFor(route)}
       // Not loaded yet, but the Findings row gives way to an open one.
@@ -2655,6 +2891,7 @@ function pageCopy(
     return {
       title: "Runs",
     };
+  if (route.name === "search") return { title: "Search" };
   if (route.name === "workspace") return { title: "Settings" };
   if (route.name === "logs")
     return {
@@ -2694,6 +2931,7 @@ function SidebarProjects({
   open: openProject,
   add,
 }: SidebarProjectsProps) {
+  const { isMobile, setOpenMobile } = useSidebar();
   const [shown, setShown] = useRemembered("lux-projects-open");
   if (!items.length && !add) return null;
   return (
@@ -2722,17 +2960,24 @@ function SidebarProjects({
       {shown ? (
         <Sidebar.Menu>
           {items.map((project) => (
-            <Sidebar.MenuButton
-              key={project.id}
-              icon={FolderIcon}
-              active={selected === project.id}
-              aria-current={selected === project.id ? "page" : undefined}
-              tooltip={project.name}
-              href={href(project.id)}
-              onClick={follow(() => openProject(project.id))}
-            >
-              {project.name}
-            </Sidebar.MenuButton>
+            <Sidebar.MenuItem key={project.id}>
+              <ControlTooltip label={project.name} portal onlyWhenClipped>
+                <Sidebar.MenuButton
+                  icon={FolderIcon}
+                  active={selected === project.id}
+                  aria-current={selected === project.id ? "page" : undefined}
+                  href={href(project.id)}
+                  onClick={follow(() => {
+                    openProject(project.id);
+                    if (isMobile) setOpenMobile(false);
+                  })}
+                >
+                  <span className="project-name" data-tooltip-label="">
+                    {project.name}
+                  </span>
+                </Sidebar.MenuButton>
+              </ControlTooltip>
+            </Sidebar.MenuItem>
           ))}
         </Sidebar.Menu>
       ) : null}
@@ -2741,32 +2986,60 @@ function SidebarProjects({
 }
 
 function WorkspaceSidebar({
+  slug,
   starting,
   section,
   projects,
   counts,
   header,
+  search,
 }: {
+  slug?: string;
   starting: boolean;
   section: string;
   projects?: SidebarProjectsProps;
   counts?: { findings: number; runs: number };
   header: ReactNode;
+  search?: () => void;
 }) {
-  const { isMobile, setOpenMobile, open, toggleSidebar } = useSidebar();
+  const { isMobile, openMobile, setOpenMobile, open, toggleSidebar } =
+    useSidebar();
+  useEffect(() => {
+    if (!isMobile || !openMobile) return;
+    // The drawer focuses its first button on the next frame. Return focus
+    // after React has finished restoring the selection on close.
+    const opener = document.activeElement;
+    const address = window.location.href;
+    return () => {
+      // Search owns focus, including when its field is already on screen.
+      if (document.activeElement?.closest(".search-page")) return;
+      if (address !== window.location.href) {
+        document
+          .querySelector<HTMLElement>(".mobile-topbar .workspace-switcher")
+          ?.focus();
+      } else if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus();
+      }
+    };
+  }, [isMobile, openMobile]);
   const go = (path: (typeof navigationItems)[number]["path"]) => {
     openSection(path);
     if (isMobile) setOpenMobile(false);
   };
   useEffect(() => {
     const toggle = (event: KeyboardEvent) => {
-      if (event.key !== "[" || !pageKey(event)) return;
+      if (event.key !== "[" && event.key !== "/") return;
+      if (!pageKey(event)) return;
+      if (event.key === "/") {
+        if (isMobile && search) setOpenMobile(false);
+        return;
+      }
       event.preventDefault();
       toggleSidebar();
     };
-    document.addEventListener("keydown", toggle);
-    return () => document.removeEventListener("keydown", toggle);
-  }, [toggleSidebar]);
+    document.addEventListener("keydown", toggle, true);
+    return () => document.removeEventListener("keydown", toggle, true);
+  }, [toggleSidebar, isMobile, setOpenMobile, search]);
   // What the number beside a page counts.
   const counted: Partial<
     Record<(typeof navigationItems)[number]["path"], [number, string]>
@@ -2775,7 +3048,10 @@ function WorkspaceSidebar({
     runs: [counts?.runs ?? 0, "waiting on you"],
   };
   return (
-    <Sidebar className="lux-sidebar">
+    <Sidebar
+      className="lux-sidebar"
+      onKeyDown={isMobile && openMobile ? containTabFocus : undefined}
+    >
       <Sidebar.Header>{header}</Sidebar.Header>
       <Sidebar.Content>
         <Sidebar.Group>
@@ -2796,7 +3072,7 @@ function WorkspaceSidebar({
                   aria-description={count ? `${count} ${noun}` : undefined}
                   onPointerEnter={() => prefetchSection(item.path)}
                   onFocus={() => prefetchSection(item.path)}
-                  href={sectionHref(item.path)}
+                  href={sectionHref(item.path, slug)}
                   onClick={follow(() => go(item.path))}
                 >
                   {item.label}
@@ -2942,11 +3218,13 @@ function workspaceSettingsActions(
 }
 
 function MobileNavigation({
+  slug,
   starting,
   section,
   actions,
   accountAction,
 }: {
+  slug?: string;
   starting: boolean;
   section: string;
   actions: SettingsAction[];
@@ -2983,7 +3261,8 @@ function MobileNavigation({
             {navigationItems.map((item) => (
               <a
                 key={item.path}
-                href={sectionHref(item.path)}
+                id={`mobile-${item.path}-nav`}
+                href={sectionHref(item.path, slug)}
                 data-active={section === item.path || undefined}
                 aria-current={
                   section === item.path && !starting ? "page" : undefined
@@ -3088,6 +3367,7 @@ function WorkspaceView(props: {
   findingChanged?: () => void;
   findingRead?: (id: string) => void;
   refreshSlot?: HTMLElement | null;
+  openProviderKeys: OpenProviderKeys;
   openEditor: (editor: EditorState) => void;
   editorOpen: boolean;
   start: (id: string, review?: boolean) => void;
@@ -3104,9 +3384,19 @@ function WorkspaceView(props: {
   fixesRevision: number;
   resumeLinearFindingId?: string;
   clearResumeLinearFinding: () => void;
+  /** The open workspace, for links that name it. */
+  workspaceOwner?: string;
 }) {
   if (props.route.name === "reviews")
-    return <Reviews request={props.request} location={props.route} />;
+    return (
+      <Reviews
+        request={props.request}
+        location={props.route}
+        canDecide={
+          !props.state.permissions || props.state.permissions.includes("admin")
+        }
+      />
+    );
   const canEdit =
     !props.state.permissions || props.state.permissions.includes("run");
   if (props.route.name === "checks")
@@ -3192,6 +3482,7 @@ function WorkspaceView(props: {
       </Waiting>
     );
   if (props.route.name === "findings") return <FindingsView {...props} />;
+  if (props.route.name === "search") return <SearchView {...props} />;
   if (props.route.name === "runs") return <RunsView {...props} />;
   return <AgentsView {...props} />;
 }
@@ -3287,6 +3578,7 @@ const STATIC_TITLES: Partial<Record<Route["name"], string>> = {
   reviews: "Reviews",
   checks: "Reviews",
   usage: "Usage and billing",
+  search: "Search",
 };
 
 /** A page's title while the page loads. It shows at once, unlike the rows. */
@@ -3316,7 +3608,7 @@ function WorkspaceBoot({
   return (
     <>
       {/* Findings and a finding have their titles in their own layout. */}
-      {["findings", "finding"].includes(route.name) ? null : (
+      {["findings", "finding", "search"].includes(route.name) ? null : (
         <BootTitle title={title} width={240} />
       )}
       {slow ? <SlowNotice retry={retry} /> : null}
@@ -3328,6 +3620,8 @@ function WorkspaceBoot({
 function RoutePlaceholder({ route }: { route: Route }) {
   return route.name === "findings" ? (
     <FindingListPlaceholder label="Loading your workspace" />
+  ) : route.name === "search" ? (
+    <SearchPlaceholder />
   ) : route.name === "run" ? (
     <RunPlaceholder />
   ) : route.name === "finding" ? (
@@ -3336,6 +3630,42 @@ function RoutePlaceholder({ route }: { route: Route }) {
     <AgentPlaceholder />
   ) : (
     <PlaceholderRows label="Loading your workspace" />
+  );
+}
+
+// The search page's field, before its code is here to type in.
+function SearchPlaceholder() {
+  const params = new URLSearchParams(window.location.hash.split("?")[1]);
+  const query = params.get("q")?.trim();
+  const type =
+    searchOptions.find(([key]) => key === params.get("type"))?.[0] ?? "all";
+  const element = useRef<HTMLDivElement>(null);
+  useHandover(element);
+  return (
+    <div className="finding-inbox search-page" ref={element}>
+      <h1 className="sr-only">Search</h1>
+      <div className="search-page-top" role="status" aria-label="Loading">
+        <div className="arc-search">
+          <SearchIcon />
+          <span className="finding-list-area">
+            {query || "Search this workspace"}
+          </span>
+        </div>
+        <div className="search-page-filters" inert>
+          <FilterTabs
+            label="Show"
+            variant="pills"
+            value={type}
+            options={searchOptions}
+            onChange={() => {}}
+          />
+          <span className="frame-action" aria-hidden="true">
+            <FilterIcon size={17} />
+          </span>
+        </div>
+      </div>
+      {query ? <FindingRowsPlaceholder label="Searching" /> : null}
+    </div>
   );
 }
 
@@ -3704,7 +4034,10 @@ function AgentsView({
   const [phone] = useState(
     () => window.matchMedia("(max-width: 640px)").matches,
   );
-  if (!state.agents.length) return null;
+  if (!state.agents.length)
+    return !allowed(state, "write") ? (
+      <EmptyState title="No agents yet" />
+    ) : null;
   const grouped = agentSort === "status";
   const sort = grouped ? "custom" : agentSort;
   const organize = async (agent: Agent, action: AgentOrganizationAction) => {
@@ -3865,6 +4198,7 @@ function AgentsView({
       {state.bounded ? (
         <PagedHistory<AgentListItem>
           kind="agent"
+          placeholder={<PlaceholderRows label="Loading agents" />}
           compactControls
           refreshTarget={compact ? null : refreshSlot}
           resetOnRevision
@@ -3981,6 +4315,9 @@ function agentRowSummary(agent: AgentListItem, state: State) {
     detail = ["Archived", detail].filter(Boolean).join(" · ");
     action = action === "review" || action === "open" ? action : undefined;
   }
+  if ((action === "run" || action === "retry") && !allowed(state, "run"))
+    action = action === "retry" ? "open" : undefined;
+  if (action === "edit" && !allowed(state, "write")) action = undefined;
   return { run, recent, label, tone, detail, action };
 }
 
@@ -4090,108 +4427,117 @@ function AgentRow({
           </Button>
         ) : null}
       </div>
-      <DropdownMenu
-        onOpenChange={(open, details) => {
-          if (!open && details.reason === "escape-key")
-            requestAnimationFrame(() => trigger.current?.focus());
-        }}
-      >
-        <ControlTooltip label="Agent actions" portal>
-          <DropdownMenu.Trigger
-            render={
-              <Button
-                ref={trigger}
-                variant="ghost"
-                shape="square"
-                className="agent-actions-trigger"
-                aria-label={`Actions for ${agent.name}`}
-                disabled={organizationBusy}
-              >
-                <MoreIcon />
-              </Button>
-            }
-          />
-        </ControlTooltip>
-        <DropdownMenu.Content align="end" className="agent-actions-menu">
-          <DropdownMenu.Group ref={setMenu}>
-            {agent.archivedAt ? null : active ? (
-              <DropdownMenu.Item
-                aria-label="Open run"
-                onClick={() => navigate(`run/${run.id}`)}
-              >
-                <OpenIcon />
-                <span>Open run</span>
-              </DropdownMenu.Item>
-            ) : (
-              <DropdownMenu.Item
-                aria-label="Run now"
-                disabled={Boolean(startProgress)}
-                onClick={() => start(agent.id)}
-              >
-                <PlayIcon />
-                <span>Run now</span>
-              </DropdownMenu.Item>
-            )}
-            <DropdownMenu.Item
-              aria-label="Edit"
-              onClick={() => openEditor({ type: "agent", id: agent.id })}
-            >
-              <EditIcon />
-              <span>Edit</span>
-            </DropdownMenu.Item>
-            {reorder && !agent.archivedAt ? (
-              <>
-                <DropdownMenu.Item
-                  aria-label="Move up"
-                  disabled={!canMoveUp}
-                  onClick={() => organize("up")}
+      {allowed(state, "write") ? (
+        <DropdownMenu
+          onOpenChange={(open, details) => {
+            if (!open && details.reason === "escape-key")
+              requestAnimationFrame(() => trigger.current?.focus());
+          }}
+        >
+          <ControlTooltip label="Agent actions" portal>
+            <DropdownMenu.Trigger
+              render={
+                <Button
+                  ref={trigger}
+                  variant="ghost"
+                  shape="square"
+                  className="agent-actions-trigger"
+                  aria-label={`Actions for ${agent.name}`}
+                  disabled={organizationBusy}
                 >
-                  <MoveUpIcon />
-                  <span>Move up</span>
-                </DropdownMenu.Item>
+                  <MoreIcon />
+                </Button>
+              }
+            />
+          </ControlTooltip>
+          <DropdownMenu.Content align="end" className="agent-actions-menu">
+            <DropdownMenu.Group ref={setMenu}>
+              {agent.archivedAt ? null : active ? (
                 <DropdownMenu.Item
-                  aria-label="Move down"
-                  disabled={!canMoveDown}
-                  onClick={() => organize("down")}
+                  aria-label="Open run"
+                  onClick={() => navigate(`run/${run.id}`)}
                 >
-                  <MoveDownIcon />
-                  <span>Move down</span>
+                  <OpenIcon />
+                  <span>Open run</span>
                 </DropdownMenu.Item>
-              </>
-            ) : null}
-            <DropdownMenu.Separator />
-            <DropdownMenu.Item
-              aria-label={agent.archivedAt ? "Restore" : "Archive"}
-              disabled={Boolean(active)}
-              onClick={() => organize(agent.archivedAt ? "restore" : "archive")}
-            >
-              {agent.archivedAt ? <RestoreIcon /> : <ArchiveIcon />}
-              <span>
-                {agent.archivedAt
-                  ? scheduleEnabled({ ...agent, archivedAt: undefined })
-                    ? "Restore and resume schedule"
-                    : "Restore"
-                  : "Archive"}
-              </span>
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              aria-label="Delete"
-              disabled={Boolean(active)}
-              onClick={() => organize("delete")}
-            >
-              <TrashIcon />
-              <span>Delete</span>
-            </DropdownMenu.Item>
-          </DropdownMenu.Group>
-        </DropdownMenu.Content>
-      </DropdownMenu>
+              ) : (
+                <DropdownMenu.Item
+                  aria-label="Run now"
+                  disabled={Boolean(startProgress)}
+                  onClick={() => start(agent.id)}
+                >
+                  <PlayIcon />
+                  <span>Run now</span>
+                </DropdownMenu.Item>
+              )}
+              <DropdownMenu.Item
+                aria-label="Edit"
+                onClick={() => openEditor({ type: "agent", id: agent.id })}
+              >
+                <EditIcon />
+                <span>Edit</span>
+              </DropdownMenu.Item>
+              {reorder && !agent.archivedAt ? (
+                <>
+                  <DropdownMenu.Item
+                    aria-label="Move up"
+                    disabled={!canMoveUp}
+                    onClick={() => organize("up")}
+                  >
+                    <MoveUpIcon />
+                    <span>Move up</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    aria-label="Move down"
+                    disabled={!canMoveDown}
+                    onClick={() => organize("down")}
+                  >
+                    <MoveDownIcon />
+                    <span>Move down</span>
+                  </DropdownMenu.Item>
+                </>
+              ) : null}
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item
+                aria-label={agent.archivedAt ? "Restore" : "Archive"}
+                disabled={Boolean(active)}
+                onClick={() =>
+                  organize(agent.archivedAt ? "restore" : "archive")
+                }
+              >
+                {agent.archivedAt ? <RestoreIcon /> : <ArchiveIcon />}
+                <span>
+                  {agent.archivedAt
+                    ? scheduleEnabled({ ...agent, archivedAt: undefined })
+                      ? "Restore and resume schedule"
+                      : "Restore"
+                    : "Archive"}
+                </span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                aria-label="Delete"
+                disabled={Boolean(active)}
+                onClick={() => organize("delete")}
+              >
+                <TrashIcon />
+                <span>Delete</span>
+              </DropdownMenu.Item>
+            </DropdownMenu.Group>
+          </DropdownMenu.Content>
+        </DropdownMenu>
+      ) : null}
     </li>
   );
+}
+
+function allowed(state: State, permission: string) {
+  return state.permissions?.includes(permission) ?? true;
 }
 
 function AgentView({
   id,
   state,
+  openProviderKeys,
   openEditor,
   start,
   request,
@@ -4212,6 +4558,8 @@ function AgentView({
       </Waiting>
     );
   const runs = state.runs.filter((run) => run.agentId === id);
+  const canEdit = allowed(state, "write");
+  const canRun = allowed(state, "run");
   const settingsDisabled =
     Boolean(startProgress) || runs.some((run) => !terminalRun(run.state));
   const project = state.projects.find((item) => item.id === agent.projectId);
@@ -4243,48 +4591,64 @@ function AgentView({
             <span>{scheduleSummary(agent)}</span>
           </div>
         </div>
-        <div className="agent-primary-controls">
-          {state.hosted &&
-          (state.billingKeys?.filter(
-            (key) => key.provider === modelProvider(agent.model),
-          ).length || 0) > 1 ? (
-            <Button
-              variant="secondary"
-              disabled={
-                editorOpen || settingsDisabled || Boolean(agent.archivedAt)
-              }
-              onClick={() => start(id, true)}
-            >
-              Run with another key
-            </Button>
-          ) : null}
-          <RunButton
-            agentId={id}
-            disabled={editorOpen || Boolean(agent.archivedAt)}
-            progress={startProgress}
-            onClick={() => start(id)}
-          />
-        </div>
+        {canEdit || canRun ? (
+          <div className="agent-primary-controls">
+            {canEdit && !(agent.regression || agent.nativeRegression) ? (
+              <IconLabelButton
+                icon={<EditIcon />}
+                label="Edit"
+                tooltip="Edit agent settings"
+                aria-label="Edit agent settings"
+                onClick={() => openEditor({ type: "agent", id })}
+              />
+            ) : null}
+            {canRun &&
+            state.hosted &&
+            (state.billingKeys?.filter(
+              (key) => key.provider === modelProvider(agent.model),
+            ).length || 0) > 1 ? (
+              <Button
+                variant="secondary"
+                disabled={
+                  editorOpen || settingsDisabled || Boolean(agent.archivedAt)
+                }
+                onClick={() => start(id, true)}
+              >
+                Run with another key
+              </Button>
+            ) : null}
+            {canRun ? (
+              <RunButton
+                agentId={id}
+                disabled={editorOpen || Boolean(agent.archivedAt)}
+                progress={startProgress}
+                onClick={() => start(id)}
+              />
+            ) : null}
+          </div>
+        ) : null}
       </div>
       {agent.archivedAt ? (
         <Banner
           className="agent-detail-banner"
           title="This agent is archived"
           action={
-            <Button
-              variant="secondary"
-              onClick={() =>
-                void act(() =>
-                  request(`/api/agents/${id}/organization`, "POST", {
-                    action: "restore",
-                  }),
-                )
-              }
-            >
-              {scheduleEnabled({ ...agent, archivedAt: undefined })
-                ? "Restore and resume schedule"
-                : "Restore"}
-            </Button>
+            canEdit ? (
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  void act(() =>
+                    request(`/api/agents/${id}/organization`, "POST", {
+                      action: "restore",
+                    }),
+                  )
+                }
+              >
+                {scheduleEnabled({ ...agent, archivedAt: undefined })
+                  ? "Restore and resume schedule"
+                  : "Restore"}
+              </Button>
+            ) : undefined
           }
         />
       ) : null}
@@ -4295,16 +4659,18 @@ function AgentView({
           title={admissionWait(agent.queuedStart)}
           description={admissionDescription(agent.queuedStart)}
           action={
-            <Button
-              variant="secondary"
-              onClick={() =>
-                void act(() =>
-                  request(`/api/agents/${id}/queued-start`, "DELETE"),
-                )
-              }
-            >
-              Cancel
-            </Button>
+            canRun ? (
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  void act(() =>
+                    request(`/api/agents/${id}/queued-start`, "DELETE"),
+                  )
+                }
+              >
+                Cancel
+              </Button>
+            ) : undefined
           }
         />
       ) : agent.queuedStartError ? (
@@ -4324,6 +4690,7 @@ function AgentView({
       <div className="agent-detail-grid">
         <div className="agent-results-column">
           <AgentLatestResult
+            canRun={canRun}
             key={id}
             agentId={id}
             request={request}
@@ -4365,18 +4732,19 @@ function AgentView({
           <section aria-labelledby="agent-settings-heading">
             <div className="agent-section-heading">
               <h2 id="agent-settings-heading">This agent</h2>
-              {!(agent.regression || agent.nativeRegression) ? (
-                <IconLabelButton
-                  icon={<EditIcon />}
-                  label="Edit"
-                  tooltip="Edit agent settings"
-                  aria-label="Edit agent settings"
-                  onClick={() => openEditor({ type: "agent", id })}
-                />
-              ) : null}
             </div>
             <SettingsList label="This agent">
               <SettingsRow label="Role" value={agent.role} />
+              {!canEdit ? (
+                <SettingsRow
+                  label="Verification time limit"
+                  value={
+                    agent.verificationMaxMinutes
+                      ? runDuration(agent.verificationMaxMinutes)
+                      : "Default"
+                  }
+                />
+              ) : null}
               <SettingsRow
                 label="Stops at"
                 value={
@@ -4416,7 +4784,7 @@ function AgentView({
                 value={EXECUTIONS[agent.execution || "openai_hosted"]}
               />
             </SettingsList>
-            {agent.regression || agent.nativeRegression ? (
+            {canEdit && (agent.regression || agent.nativeRegression) ? (
               <Button
                 variant="secondary"
                 onClick={() => openEditor({ type: "agent", id })}
@@ -4472,11 +4840,13 @@ function AgentView({
                 <ContractGoals expectations={agent.expectations} />
               </Disclosure>
             ) : null}
-            <VerificationTimeDefault
-              key={agent.id}
-              agentId={agent.id}
-              request={request}
-            />
+            {canEdit ? (
+              <VerificationTimeDefault
+                key={agent.id}
+                agentId={agent.id}
+                request={request}
+              />
+            ) : null}
           </section>
           <section aria-labelledby="agent-schedule-heading">
             <h2 id="agent-schedule-heading">When it runs</h2>
@@ -4484,30 +4854,50 @@ function AgentView({
               <SettingsRow
                 label="Schedule"
                 value={scheduleText(agent)}
-                onClick={() => openEditor({ type: "agent", id })}
+                onClick={
+                  canEdit ? () => openEditor({ type: "agent", id }) : undefined
+                }
               />
               {state.hosted ? (
                 <DeploymentRow
                   agentId={id}
                   request={request}
                   revision={state.revision}
-                  open={() => openDeploymentConnection(id)}
+                  open={
+                    canEdit ? () => openDeploymentConnection(id) : undefined
+                  }
                 />
               ) : null}
             </SettingsList>
+            {scheduleEnabled(agent) &&
+            (agent.lastScheduleSkipReason === scheduleKeyRequired ||
+              agent.lastScheduleSkipReason === scheduleKeyRefused) ? (
+              <ScheduleKey
+                state={state}
+                model={agent.model}
+                selected={agent.providerKeyId}
+                open={openProviderKeys}
+                skipped={agent.lastScheduleSkipReason}
+                agentUpdatedAt={agent.updatedAt}
+              />
+            ) : null}
           </section>
           <section aria-labelledby="agent-bug-heading">
             <h2 id="agent-bug-heading">After it finds a bug</h2>
             <SettingsList label="After it finds a bug">
               <VerificationSettings
+                readOnly={!canEdit}
                 projectId={agent.projectId}
                 request={request}
               />
-              <DeferredContent placeholder={<AutomaticFixesPlaceholder />}>
+              <DeferredContent
+                placeholder={<AutomaticFixesPlaceholder readOnly={!canEdit} />}
+              >
                 <Repairs
-                  key={fixesRevision}
+                  revision={fixesRevision}
                   projectId={agent.projectId}
                   request={request}
+                  readOnly={!canEdit}
                   configure={() => openProjectFixSettings(agent.projectId)}
                 />
               </DeferredContent>
@@ -4518,21 +4908,23 @@ function AgentView({
                 : "Applies to every agent in this project."}
             </p>
           </section>
-          <SettingsList label="Agent actions">
-            {!(agent.regression || agent.nativeRegression) ? (
+          {canEdit ? (
+            <SettingsList label="Agent actions">
+              {!(agent.regression || agent.nativeRegression) ? (
+                <SettingsRow
+                  icon={<CopyIcon />}
+                  label="Copy agent"
+                  onClick={() => openEditor({ type: "agent", id, copy: true })}
+                />
+              ) : null}
               <SettingsRow
-                icon={<CopyIcon />}
-                label="Copy agent"
-                onClick={() => openEditor({ type: "agent", id, copy: true })}
+                icon={<TrashIcon />}
+                tone="danger"
+                label="Delete agent"
+                onClick={() => void remove()}
               />
-            ) : null}
-            <SettingsRow
-              icon={<TrashIcon />}
-              tone="danger"
-              label="Delete agent"
-              onClick={() => void remove()}
-            />
-          </SettingsList>
+            </SettingsList>
+          ) : null}
         </aside>
       </div>
     </div>
@@ -4645,7 +5037,9 @@ function scheduleText(agent: Agent) {
     agent.maxScheduledCostCents
       ? `$${((agent.scheduledCostCapacityCents ?? 0) / 100).toFixed(2)} of $${(agent.maxScheduledCostCents / 100).toFixed(2)} cost capacity`
       : "",
-    agent.lastScheduleSkipReason
+    agent.lastScheduleSkipReason &&
+    agent.lastScheduleSkipReason !== scheduleKeyRequired &&
+    agent.lastScheduleSkipReason !== scheduleKeyRefused
       ? `last skipped: ${agent.lastScheduleSkipReason}`
       : "",
   ]
@@ -4657,6 +5051,7 @@ function scheduleText(agent: Agent) {
 function RunsEmpty(props: Parameters<typeof WorkspaceView>[0]) {
   if (props.search || props.projectFilter)
     return <EmptyState title="No matching runs" />;
+  if (!allowed(props.state, "run")) return <EmptyState title="No runs yet" />;
   if (!props.state.agents.length)
     return (
       <EmptyState title="No runs yet">
@@ -4687,7 +5082,7 @@ function DeploymentRow({
   agentId: string;
   request: RequestFn;
   revision?: string;
-  open: () => void;
+  open?: () => void;
 }) {
   const [value, setValue] = useState<string>();
   useEffect(() => {
@@ -4757,6 +5152,7 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
         {tabs}
         <PagedHistory<RunSummary>
           kind="run"
+          placeholder={<PlaceholderRows label="Loading runs" />}
           compactControls
           refreshTarget={props.refreshSlot}
           revision={props.state.revision}
@@ -5101,6 +5497,7 @@ function FindingsView({
       projectId={props.projectFilter}
       setProjectId={props.setProjectFilter}
       empty={
+        !allowed(props.state, "write") ||
         props.state.agents.length ||
         props.state.runs.some((run) => !terminalRun(run.state)) ? (
           <BugFeedEmpty {...props} />
@@ -5115,9 +5512,31 @@ function FindingsView({
       hasFindings={props.state.findings.length > 0}
       companyName={props.companyName}
       changed={props.findingChanged}
-      readOnly={
-        !!props.state.permissions && !props.state.permissions.includes("write")
-      }
+      readOnly={!allowed(props.state, "write")}
+    />
+  );
+}
+
+function SearchView(props: Parameters<typeof WorkspaceView>[0]) {
+  const titles = useMemo(
+    () => findingTitles(props.state.findings),
+    [props.state.findings],
+  );
+  return (
+    <SearchPage
+      key={props.state.csrf}
+      unreadMarks={props.state.permissions?.includes("write") ?? true}
+      request={props.request}
+      owner={props.workspaceOwner}
+      describeRun={(run) => {
+        const facts = {
+          ...run,
+          newBugs: run.newBugs ?? 0,
+          repeatBugs: run.repeatBugs ?? 0,
+        };
+        const outcome = listRunOutcome(facts);
+        return { outcome, text: runOutcome(facts, titles, outcome) };
+      }}
     />
   );
 }
@@ -5147,17 +5566,20 @@ function BugFeedEmpty({
     stopped: "No bugs found yet.",
     failed: "The last run could not finish.",
   };
-  const title = active
-    ? activeTitles[active.state]
-    : !agent
-      ? "Find your first bug."
-      : !latest
-        ? "Ready to test your app."
-        : failed
-          ? "The last run could not finish."
-          : latest.state === "completed"
-            ? "No bugs found in the last run."
-            : "No bugs found yet.";
+  const title =
+    !active && !failed && (!latest || !agent) && !allowed(state, "run")
+      ? "No bugs found yet."
+      : active
+        ? activeTitles[active.state]
+        : !agent
+          ? "Find your first bug."
+          : !latest
+            ? "Ready to test your app."
+            : failed
+              ? "The last run could not finish."
+              : latest.state === "completed"
+                ? "No bugs found in the last run."
+                : "No bugs found yet.";
   return (
     <div data-bug-feed-empty>
       <ArcEmptyState
@@ -5171,7 +5593,7 @@ function BugFeedEmpty({
             >
               View run
             </ArcButton>
-          ) : agent ? (
+          ) : !allowed(state, "run") ? null : agent ? (
             <RunButton
               agentId={agent.id}
               progress={startProgress}
@@ -5312,7 +5734,8 @@ function FindingView({
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [githubIssueOpen, setGithubIssueOpen] = useState(false);
   const [jiraOpen, setJiraOpen] = useState(false);
-  const [noteOpen, setNoteOpen] = useState(false);
+  const editNote = useRef<HTMLButtonElement>(null);
+  const [noteOpen, setNoteOpen] = useState<"add" | "edit">();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
@@ -5528,7 +5951,8 @@ function FindingView({
                 <ArcButton
                   variant="ghost"
                   size="sm"
-                  onClick={() => setNoteOpen(true)}
+                  ref={editNote}
+                  onClick={() => setNoteOpen("edit")}
                 >
                   Edit note
                 </ArcButton>
@@ -5598,7 +6022,8 @@ function FindingView({
             ["confirmed", "suspected"].includes(finding.status) ? (
               <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
-                  key={`${finding.id}-${fixesRevision}`}
+                  key={finding.id}
+                  revision={fixesRevision}
                   configure={
                     !state.permissions || state.permissions.includes("admin")
                       ? () => openProjectFixSettings(finding.projectId)
@@ -5642,7 +6067,7 @@ function FindingView({
         {noteOpen ? (
           <DeferredContent
             title={finding.note ? "Edit note" : "Add note"}
-            close={() => setNoteOpen(false)}
+            close={() => setNoteOpen(undefined)}
           >
             <FindingNoteDialog
               id={finding.id}
@@ -5650,8 +6075,11 @@ function FindingView({
               request={request}
               saved={changed}
               close={() => {
-                setNoteOpen(false);
-                focusActions();
+                setNoteOpen(undefined);
+                requestAnimationFrame(() => {
+                  const opener = noteOpen === "edit" && editNote.current;
+                  (opener || actionsTrigger.current)?.focus();
+                });
               }}
             />
           </DeferredContent>
@@ -5816,7 +6244,7 @@ function FindingView({
                 {canEdit && !finding.note ? (
                   <Menu.Item
                     icon={<EditIcon />}
-                    onClick={() => setNoteOpen(true)}
+                    onClick={() => setNoteOpen("add")}
                   >
                     Add note
                   </Menu.Item>
@@ -5850,8 +6278,14 @@ function FindingView({
                   onClick={() =>
                     void navigator.clipboard
                       .writeText(
-                        new URL(findingHref(finding.id), window.location.href)
-                          .href,
+                        new URL(
+                          sharedFindingPath(
+                            location.pathname,
+                            location.hash,
+                            finding.id,
+                          ),
+                          location.origin,
+                        ).href,
                       )
                       .then(
                         () => notify("Link copied."),
@@ -5882,7 +6316,11 @@ function FindingView({
                 </Menu.Item>
                 <Menu.Item
                   icon={<DownloadIcon />}
-                  render={<a href={`/api/findings/${finding.id}/report`} />}
+                  render={
+                    <a
+                      href={workspaceApi(`/api/findings/${finding.id}/report`)}
+                    />
+                  }
                 >
                   Download report
                 </Menu.Item>
@@ -6362,6 +6800,8 @@ function RunView(
     startProgress,
   } = props;
   const { run } = detail;
+  const canRun = allowed(state, "run");
+  const canEdit = allowed(state, "write");
   const [showContinue, setShowContinue] = useState(false);
   const [selectedFindingId, setSelectedFindingId] = useState(
     props.returnFindingId || "",
@@ -6485,7 +6925,8 @@ function RunView(
           >
             Run details
           </Button>
-          {(["completed", "failed"].includes(run.state) ||
+          {canRun &&
+          (["completed", "failed"].includes(run.state) ||
             (run.state === "blocked" && terminal)) &&
           !run.fixCheck &&
           !run.nativeCheck &&
@@ -6502,7 +6943,8 @@ function RunView(
               </RunButton>
             </>
           ) : null}
-          {["stopped", "blocked"].includes(run.state) &&
+          {canRun &&
+          ["stopped", "blocked"].includes(run.state) &&
           !run.fixCheck &&
           !run.nativeCheck &&
           !hasFixedRunBudget(run) &&
@@ -6526,12 +6968,16 @@ function RunView(
           ) : null}
           {["stopped", "blocked"].includes(run.state) &&
           detail.evidenceExpired ? (
-            <p className="hint">Evidence expired. Start a new run.</p>
+            <p className="hint">
+              {canRun
+                ? "Evidence expired. Start a new run."
+                : "Evidence expired."}
+            </p>
           ) : null}
-          {canPause && !showBudgetRecovery ? (
+          {canRun && canPause && !showBudgetRecovery ? (
             <PauseButton onClick={() => void control("pause")} />
           ) : null}
-          {canResume && !run.budgetPause ? (
+          {canRun && canResume && !run.budgetPause ? (
             <Button
               variant="secondary"
               disabled={Boolean(resumeBlocker)}
@@ -6540,7 +6986,9 @@ function RunView(
               Resume
             </Button>
           ) : null}
-          {!terminal && !["stopping", "cleaning"].includes(run.state) ? (
+          {canRun &&
+          !terminal &&
+          !["stopping", "cleaning"].includes(run.state) ? (
             <Button
               variant="secondary"
               icon={<StopIcon />}
@@ -6554,7 +7002,9 @@ function RunView(
               render={<Button variant="secondary">More</Button>}
             />
             <DropdownMenu.Content align="end">
-              {["completed", "failed"].includes(run.state) &&
+              {canEdit &&
+              canRun &&
+              ["completed", "failed"].includes(run.state) &&
               !run.fixCheck &&
               !run.nativeCheck &&
               state.agents.some((agent) => agent.id === run.agentId) ? (
@@ -6571,11 +7021,15 @@ function RunView(
                   Edit and rerun
                 </DropdownMenu.Item>
               ) : null}
-              <DropdownMenu.Item href={`/api/runs/${run.id}/export`}>
+              <DropdownMenu.Item
+                href={workspaceApi(`/api/runs/${run.id}/export`)}
+              >
                 Export
               </DropdownMenu.Item>
 
-              {detail.worker?.state === "retired" && run.state === "blocked" ? (
+              {canRun &&
+              detail.worker?.state === "retired" &&
+              run.state === "blocked" ? (
                 <DropdownMenu.Item onClick={() => void control("close")}>
                   Close after manual review
                 </DropdownMenu.Item>
@@ -6616,7 +7070,7 @@ function RunView(
           {resumeBlocker && resumeBlocker !== run.error ? (
             <p>{resumeBlocker}</p>
           ) : null}
-          {state.agents.some((agent) => agent.id === run.agentId) ? (
+          {canEdit && state.agents.some((agent) => agent.id === run.agentId) ? (
             <div className="actions">
               <Button
                 variant="secondary"
@@ -6669,6 +7123,7 @@ function RunView(
       ) : null}
       {showBudgetRecovery ? (
         <RunBudgetRecovery
+          readOnly={!canRun}
           run={run}
           cost={detail.cost}
           request={request}
@@ -6744,7 +7199,8 @@ function RunView(
             ) : null}
             {runTab === "details" ? <RunDetails detail={detail} /> : null}
           </div>
-          {!run.fixCheck &&
+          {canRun &&
+          !run.fixCheck &&
           !run.nativeCheck &&
           ["running", "verifying"].includes(run.state) ? (
             <MessageForm
@@ -7563,7 +8019,7 @@ function FindingAttachments({
               />
               {kind === "screenshot" ? (
                 <Link
-                  href={`/api/evidence/${item.id}/screenshot`}
+                  href={workspaceApi(`/api/evidence/${item.id}/screenshot`)}
                   target="_blank"
                   rel="noopener"
                 >
@@ -7610,7 +8066,7 @@ function RepeatBugCard({
     <Link className="repeat-bug" href={findingHref(finding.id)}>
       {screenshot ? (
         <img
-          src={`/api/evidence/${item.id}/screenshot`}
+          src={workspaceApi(`/api/evidence/${item.id}/screenshot`)}
           alt=""
           loading="lazy"
         />
@@ -7745,7 +8201,7 @@ function RunProgress({ detail }: { detail: Detail }) {
       {shot ? (
         <a
           className="run-progress-page"
-          href={`/api/evidence/${shot.id}/screenshot`}
+          href={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
           target="_blank"
           rel="noopener"
           aria-label="Open the latest screenshot"
@@ -7755,7 +8211,7 @@ function RunProgress({ detail }: { detail: Detail }) {
           </span>
           <img
             key={shot.id}
-            src={`/api/evidence/${shot.id}/screenshot`}
+            src={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
             alt="The page the agent saw last"
           />
         </a>
@@ -7991,13 +8447,13 @@ function ActivityGroup({
             return (
               <a
                 key={shot.id}
-                href={`/api/evidence/${shot.id}/screenshot`}
+                href={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
                 target="_blank"
                 rel="noopener"
                 aria-label={`Open screenshot of ${page}`}
               >
                 <img
-                  src={`/api/evidence/${shot.id}/screenshot`}
+                  src={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
                   alt=""
                   loading="lazy"
                 />
@@ -8346,6 +8802,8 @@ function findingReturn(origin?: Route) {
   if (origin?.name === "agent")
     return { href: `#agent/${origin.id}`, label: "Agent" };
   if (origin?.name === "runs") return { href: "#runs", label: "Runs" };
+  if (origin?.name === "search")
+    return { href: lastSearchHref(), label: "Search" };
   // The list as it was left, after a reload too.
   return {
     href: findingListHref(),

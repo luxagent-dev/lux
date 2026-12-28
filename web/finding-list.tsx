@@ -59,6 +59,7 @@ export function FindingList({
   open,
   unreadMarks = true,
   inboxPresentation = false,
+  match,
   selection,
   actions,
   onOpen,
@@ -74,6 +75,11 @@ export function FindingList({
   unreadMarks?: boolean;
   /** The approved inbox list presentation does not affect Search. */
   inboxPresentation?: boolean;
+  /** Search highlights the visible text and quotes matches elsewhere. */
+  match?: {
+    mark: (text: string) => ReactNode;
+    detail: (item: FindingQueueItem, area: string) => ReactNode;
+  };
   /** While findings are being picked: the row's checkbox. */
   selection?: (item: FindingQueueItem) => ReactNode;
   onOpen?: (
@@ -98,7 +104,9 @@ export function FindingList({
     >
       {items.map((item) => {
         const state = findingState(item, workflow);
-        const area = findingArea(item.surface);
+        const area = isFindingSnoozed(item)
+          ? `Until ${date(item.snoozedUntil!)}`
+          : findingArea(item.surface);
         const closed = !!state && state.category !== "open";
         const unread = unreadMarks && !item.readAt;
         return (
@@ -145,6 +153,7 @@ export function FindingList({
             </span>
             <span className="finding-list-title">
               <a
+                data-search-row={match ? true : undefined}
                 title={item.title}
                 href={findingHref(item.id)}
                 aria-current={open === item.id || undefined}
@@ -152,7 +161,8 @@ export function FindingList({
                 onFocus={() => onSelect?.(item)}
                 onClick={onOpen ? (event) => onOpen(item, event) : undefined}
               >
-                {item.title}
+                {match ? match.mark(item.title) : item.title}
+                {match?.detail(item, area)}
               </a>
             </span>
             <span className="finding-list-state">
@@ -185,9 +195,7 @@ export function FindingList({
             <span className="finding-list-facts">
               <SeverityMark level={item.severity} grid={inboxPresentation} />
               <span className="finding-list-area" title={item.surface}>
-                {isFindingSnoozed(item)
-                  ? `Until ${date(item.snoozedUntil!)}`
-                  : area}
+                {match ? match.mark(area) : area}
               </span>
             </span>
             <time

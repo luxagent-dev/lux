@@ -765,8 +765,16 @@ try {
         lintapple: "no findings",
         screenshot: `${output}/hosted-${label}-${scheme}.png`,
       });
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
+
+  // The first agent has ten runs. Wait past the temporary fragment for
+  // the address of that agent or its latest run.
+  const { slug } = (
+    await hosted.pool.query("SELECT lux_workspace_slug($1) AS slug", [owner])
+  ).rows[0];
+  const workspace = `${hosted.origin}/${slug}`;
 
   // Collapse, sort change and reorder menu on the hosted desktop list.
   {
@@ -814,7 +822,7 @@ try {
     await page
       .getByRole("button", { name: "Review for Checkout and refunds" })
       .click();
-    await page.waitForURL(/#run\//);
+    await page.waitForURL(`${workspace}/run/10`);
     assert.deepEqual(errors, []);
     (receipt.checks as unknown[]).push({
       check: "hosted interactions",
@@ -825,6 +833,7 @@ try {
         "Review opens the latest run",
       ],
     });
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   }
 
@@ -837,7 +846,7 @@ try {
       .filter({ hasText: "Checkout and refunds" })
       .locator(".row-link")
       .click();
-    await page.waitForURL(/#agent\//);
+    await page.waitForURL(`${workspace}/agent/1/checkout-and-refunds`);
     const navigator = page.getByRole("navigation", { name: "Agents" });
     await navigator.locator(".agent-groups").waitFor();
     const rows = await navigator
@@ -874,6 +883,7 @@ try {
       contrastProof,
       screenshot: `${output}/hosted-agent-with-list.png`,
     });
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   }
 
@@ -944,6 +954,7 @@ try {
         contrastProof,
         screenshot: `${output}/hosted-runs-${label}-${scheme}.png`,
       });
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
 

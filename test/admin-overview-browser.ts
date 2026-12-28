@@ -1,3 +1,4 @@
+import { nextReady } from "./next-ready.ts";
 // Real Next production server, Clerk verifier, PostgreSQL and Chromium.
 // Axiom is the only stand-in (test/axiom-fixture.ts): no paid or external calls.
 // Leaves screenshots and a receipt in test-results/admin-overview/.
@@ -16,7 +17,7 @@ import { resolve } from "node:path";
 import { Pool } from "pg";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 
 const clerk = clerkBuildFixture();
 const url = process.env.LUX_TEST_DATABASE_URL;
@@ -80,7 +81,7 @@ const reconciled = () =>
 await reconciled();
 
 const secret = randomBytes(32).toString("hex");
-const port = await freePort();
+const port = await testPort();
 const origin = `http://localhost:${port}`;
 const { publicKey, privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -146,9 +147,11 @@ const child = spawn(
       LUX_ENCRYPTION_KEY: encryptionKey,
       CRON_SECRET: randomBytes(32).toString("hex"),
     },
-    stdio: ["ignore", "ignore", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   },
 );
+// Browser launch and server startup run together. Check both inside cleanup.
+const startup = nextReady(child, origin).catch((error: Error) => error);
 const loopback = (await lookup("localhost")).address;
 const browser = await chromium.launch({
   headless: true,
@@ -225,20 +228,8 @@ async function shot(page: Page, name: string, fullPage = false) {
 const headline = (page: Page) => page.locator(".overview-status h1");
 
 try {
-  let ready = false;
-  for (let i = 0; i < 150 && !ready; i++) {
-    try {
-      ready =
-        (
-          await fetch(`${origin}/api/state`, {
-            signal: AbortSignal.timeout(2000),
-          })
-        ).status === 401;
-    } catch {
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  }
-  assert(ready, "Next server did not start.");
+  const failure = await startup;
+  if (failure instanceof Error) throw failure;
 
   // Operator access is enforced on the server.
   const denied = await fetch(`${origin}/api/operator/overview`, {
@@ -471,6 +462,7 @@ try {
   await page.waitForTimeout(900);
   await shot(page, "desktop-dark-failing", true);
   passed("failure appears live", (await headline(page).textContent())!);
+  await desktop.unrouteAll({ behavior: "ignoreErrors" });
   await desktop.close();
 
   // Light scheme and a phone, both healthy.
@@ -497,6 +489,7 @@ try {
   await lightPage.waitForTimeout(800);
   await shot(lightPage, "desktop-light");
   passed("desktop light", "6 hour window");
+  await light.unrouteAll({ behavior: "ignoreErrors" });
   await light.close();
 
   const phone = await context(adminId, {
@@ -550,6 +543,7 @@ try {
   await phonePage.waitForTimeout(800);
   await shot(phonePage, "phone-dark-failed-runs");
   passed("failed runs headline", (await headline(phonePage).textContent())!);
+  await phone.unrouteAll({ behavior: "ignoreErrors" });
   await phone.close();
 
   assert.deepEqual(errors, [], errors.join("\n"));

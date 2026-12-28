@@ -1,3 +1,4 @@
+import { workspaceApi } from "./workspace-api.ts";
 import {
   useEffect,
   useRef,
@@ -18,7 +19,7 @@ import {
 } from "./icons.tsx";
 
 const url = (picture: Picture) =>
-  `/api/evidence/${picture.evidenceId}/screenshot`;
+  workspaceApi(`/api/evidence/${picture.evidenceId}/screenshot`);
 const STEP_MS = 1500;
 // Frames stay close to a desktop window, so a phone screenshot sits inside
 // one instead of making the page very tall.

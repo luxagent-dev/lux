@@ -9,6 +9,7 @@ import {
   memberId,
   personOwner,
   identityKind,
+  personIdPattern,
   requireClerkOrganizations,
 } from "./identity.ts";
 import { centsText } from "./pricing.ts";
@@ -43,6 +44,7 @@ import { auditWorkspaceExport } from "./workspace-audit-events.ts";
 import { serviceAccountAPI } from "./service-accounts.ts";
 import { workspacePermission } from "./workspace-permissions.ts";
 import {
+  operationQuery,
   withWorkspaceRequest,
   currentWorkspaceRequest,
   requireWorkspaceGrant,
@@ -336,6 +338,8 @@ import {
   requireFindingWorkspace,
   saveFindingWorkflow,
   storeForFindingMember,
+  asQueueAdmin,
+  asQueueMember,
   updateFindingQueue,
 } from "./finding-queue.ts";
 import {
@@ -779,20 +783,10 @@ async function handleHostedAPI(
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
   if (path === "/api/operator/runs" && method === "GET")
-    return send(
-      await listOperatorRuns(
-        store,
-        Object.fromEntries(new URL(request.url).searchParams),
-        access,
-      ),
-    );
+    return send(await listOperatorRuns(store, operationQuery(request), access));
   if (path === "/api/operator/accounts" && method === "GET")
     return send(
-      await listOperatorAccounts(
-        store,
-        Object.fromEntries(new URL(request.url).searchParams),
-        access,
-      ),
+      await listOperatorAccounts(store, operationQuery(request), access),
     );
   if (path === "/api/operator/shared-runs" && method === "GET")
     return send(await listSharedRuns(store, access));
@@ -803,7 +797,7 @@ async function handleHostedAPI(
     return readSharedRun(
       store,
       sharedRun,
-      Object.fromEntries(new URL(request.url).searchParams),
+      operationQuery(request),
       access,
       (target, readPath) =>
         handleHostedAPI(
@@ -833,11 +827,7 @@ async function handleHostedAPI(
   }
   if (path === "/api/operator/overview" && method === "GET")
     return send(
-      await readOperatorOverview(
-        store,
-        Object.fromEntries(new URL(request.url).searchParams),
-        access,
-      ),
+      await readOperatorOverview(store, operationQuery(request), access),
     );
   const operatorAccount = path.match(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
@@ -1085,6 +1075,7 @@ async function handleHostedAPI(
         await listReviews(api, input),
         input.installationId,
         access ? "/api/v1" : "/api",
+        access ? undefined : store.owner,
       ),
     );
   }
@@ -1109,8 +1100,7 @@ async function handleHostedAPI(
       return send(
         await listPreviewChecks(
           store,
-          previewChecksQuerySchema.parse(Object.fromEntries(url.searchParams))
-            .limit,
+          previewChecksQuerySchema.parse(operationQuery(request)).limit,
         ),
       );
     const checkId = path.match(
@@ -1316,7 +1306,12 @@ async function handleHostedAPI(
       access,
     );
     await requireFindingTeamAdmin(workspace, userId);
-    return send(await saveFindingWorkflow(workspace, await jsonBody(request)));
+    const states = await jsonBody(request);
+    return send(
+      await asQueueAdmin(workspace, userId, () =>
+        saveFindingWorkflow(workspace, states),
+      ),
+    );
   }
   if (path === "/api/findings/notifications" && method === "GET") {
     return send(await findingNotifications(store, userId));
@@ -1425,12 +1420,20 @@ async function handleHostedAPI(
       access,
     );
     await requireFindingTeamAdmin(workspace, userId);
-    return send(await cancelFindingTeamInvite(workspace, inviteDelete));
+    return send(
+      await asQueueAdmin(workspace, userId, () =>
+        cancelFindingTeamInvite(workspace, inviteDelete),
+      ),
+    );
   }
   const memberDelete = path.match(
-    /^\/api\/findings\/team\/members\/(user_[A-Za-z0-9_-]+)$/,
+    /^\/api\/findings\/team\/members\/([A-Za-z0-9_-]+)$/,
   )?.[1];
-  if (memberDelete && method === "DELETE") {
+  if (
+    memberDelete &&
+    personIdPattern().test(memberDelete) &&
+    method === "DELETE"
+  ) {
     const workspace = await requireFindingWorkspace(
       store,
       owner,
@@ -1627,14 +1630,14 @@ async function handleHostedAPI(
     );
     if (method === "GET")
       return send(await findingJira(workspace, jiraFinding));
-    if (method === "POST")
+    if (method === "POST") {
+      const input = await jsonBody(request, 256);
       return send(
-        await createJiraIssue(
-          workspace,
-          jiraFinding,
-          await jsonBody(request, 256),
+        await asQueueMember(workspace, userId, () =>
+          createJiraIssue(workspace, jiraFinding, input),
         ),
       );
+    }
     ensure(false, "Method not allowed.", 405);
   }
   const linearProject = path.match(
@@ -1695,8 +1698,12 @@ async function handleHostedAPI(
       );
       return send(
         "issueId" in input
-          ? await linkLinearIssue(workspace, id, input, allowedTeamId)
-          : await createLinearIssue(workspace, id, input, allowedTeamId),
+          ? await asQueueMember(workspace, userId, () =>
+              linkLinearIssue(workspace, id, input, allowedTeamId),
+            )
+          : await createLinearIssue(workspace, id, input, allowedTeamId, () =>
+              asQueueMember(workspace, userId, async () => {}),
+            ),
         201,
       );
     }
@@ -1885,12 +1892,7 @@ async function handleHostedAPI(
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
   if (path === "/api/summary" && method === "GET")
-    return send(
-      await workspaceSummary(
-        store,
-        Object.fromEntries(new URL(request.url).searchParams),
-      ),
-    );
+    return send(await workspaceSummary(store, operationQuery(request)));
   if (path === "/api/history/search" && method === "POST") {
     const input = await jsonBody(request);
     const selectedOwner =
@@ -2872,14 +2874,20 @@ async function handleHostedAPI(
   const groupingId = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/group$/,
   )?.[1];
-  if (groupingId && method === "PUT")
+  if (groupingId && method === "PUT") {
+    const workspace = await storeForFindingMember(
+      store,
+      owner,
+      userId,
+      groupingId,
+    );
+    const input = groupingSchema.parse(await jsonBody(request));
     return send(
-      await groupFinding(
-        await storeForFindingMember(store, owner, userId, groupingId),
-        groupingId,
-        groupingSchema.parse(await jsonBody(request)),
+      await asQueueMember(workspace, userId, () =>
+        groupFinding(workspace, groupingId, input),
       ),
     );
+  }
   const findingMatch = path.match(
     /^\/api\/findings\/([a-f0-9-]+)\/(attachments|report)$/,
   );
@@ -2926,9 +2934,7 @@ async function handleHostedAPI(
     // Parse before reading, so a bad cursor costs no record reads.
     const after =
       !runMatch[2] && method === "GET"
-        ? runDetailQuery.parse(
-            Object.fromEntries(new URL(request.url).searchParams),
-          ).after
+        ? runDetailQuery.parse(operationQuery(request)).after
         : undefined;
     const run = await store.get("run", id);
     if (runMatch[2] === "diagnostics" && method === "GET")
@@ -2939,13 +2945,7 @@ async function handleHostedAPI(
         store.forRun("evidence", id, false),
         store.forRun("finding", id),
       ]);
-      return send(
-        runLogPage(
-          evidence,
-          findings,
-          Object.fromEntries(new URL(request.url).searchParams),
-        ),
-      );
+      return send(runLogPage(evidence, findings, operationQuery(request)));
     }
     if (runMatch[2] === "trace" && method === "GET") {
       const { traceExport } = await import("./traces.ts");

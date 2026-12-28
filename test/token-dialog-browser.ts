@@ -1,3 +1,4 @@
+import { saveElementPicture } from "./element-picture.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -161,6 +162,33 @@ try {
           })
           .waitFor();
       };
+      // New token goes away when it is pressed. The focus stays in the window,
+      // and shows where it is only to someone who uses the keyboard.
+      const focusAfterPress = async (keyboard: boolean) => {
+        await page.waitForFunction(
+          () => !!document.activeElement?.closest(".lux-dialog"),
+        );
+        // The dialog takes the focus after the button is gone.
+        await page.evaluate(
+          () =>
+            new Promise((done) =>
+              requestAnimationFrame(() => requestAnimationFrame(done)),
+            ),
+        );
+        assert.deepEqual(
+          await page.evaluate(() => ({
+            focus:
+              document.activeElement!.getAttribute("role") ||
+              document.activeElement!.id,
+            outline: getComputedStyle(
+              document.querySelector("#token-editor .dialog-close")!,
+            ).outlineStyle,
+          })),
+          keyboard
+            ? { focus: "token-name", outline: "none" }
+            : { focus: "dialog", outline: "none" },
+        );
+      };
       const inspect = async (state: string) => {
         const report = await checkPage(page, policy);
         const contrastProof = await reviewUnmeasuredContrast(
@@ -288,9 +316,10 @@ try {
         );
       }
       await inspect("list");
-      await page
-        .locator("[role=dialog]")
-        .screenshot({ path: `${output}/${width}-${theme}-list-dialog.png` });
+      await saveElementPicture(
+        page.locator("[role=dialog]"),
+        `${output}/${width}-${theme}-list-dialog.png`,
+      );
       await activate(ended);
       // An expired token cannot be used, so it must not look active.
       const expired = page
@@ -310,6 +339,20 @@ try {
       await page
         .getByRole("heading", { name: "New token", exact: true })
         .waitFor();
+      await focusAfterPress(false);
+      await activate(page.getByRole("button", { name: "Cancel", exact: true }));
+      await page
+        .getByRole("button", { name: "New token", exact: true })
+        .focus();
+      await page.keyboard.press("Enter");
+      await page
+        .getByRole("heading", { name: "New token", exact: true })
+        .waitFor();
+      await focusAfterPress(true);
+      // A second Enter, as from a held key, must not close the window.
+      await page.keyboard.press("Enter");
+      await focusAfterPress(true);
+      assert.equal(posts, 0);
       await page
         .getByLabel("Token name", { exact: true })
         .fill("Phone automation");
@@ -356,6 +399,22 @@ try {
           .evaluate((el) => el === document.activeElement),
         true,
       );
+      // The name is kept. With the keyboard, a second Enter must not create the
+      // token.
+      await page.keyboard.press("Enter");
+      await page
+        .getByRole("heading", { name: "New token", exact: true })
+        .waitFor();
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+      );
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(300);
+      assert.equal(posts, 0, "A second Enter must not create the token.");
+      await activate(page.getByRole("button", { name: "Cancel", exact: true }));
       await activate(
         page.getByRole("button", { name: "New token", exact: true }),
       );

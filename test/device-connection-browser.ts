@@ -128,6 +128,34 @@ try {
           },
         }),
       );
+      // Hold the ten-second poll without stopping rendering or page checks.
+      await page.addInitScript(() => {
+        const start = window.setTimeout;
+        const cancel = window.clearTimeout;
+        const held = new Map<number, () => void>();
+        let id = 0;
+        window.setTimeout = ((
+          run: () => void,
+          ms?: number,
+          ...args: unknown[]
+        ) => {
+          if (ms !== 10_000) return start(run, ms, ...args);
+          // Native timer IDs are positive.
+          held.set(--id, run);
+          return id;
+        }) as typeof setTimeout;
+        window.clearTimeout = ((timer?: number) => {
+          if (timer !== undefined && held.delete(timer)) return;
+          cancel(timer);
+        }) as typeof clearTimeout;
+        Object.assign(window, {
+          poll() {
+            for (const [timer, run] of held) {
+              if (held.delete(timer)) run();
+            }
+          },
+        });
+      });
       await page.goto(app.origin);
       await page.evaluate((value) => {
         document.documentElement.dataset.mode = value;
@@ -142,6 +170,38 @@ try {
       );
       assert(await page.getByText(/Last used/).isVisible());
       await capture("initial");
+      await page
+        .getByRole("button", { name: "Close Agent access", exact: true })
+        .click();
+      // The owner changed the administrator to an operator with Settings open.
+      await page.route(
+        "**/api/connections",
+        (route) =>
+          route.fulfill({
+            status: 403,
+            json: {
+              error: "Your workspace role does not permit this operation.",
+            },
+          }),
+        { times: 1 },
+      );
+      await openSetting(page, "Agent access");
+      await page.getByText("Ask your Lux administrator for access.").waitFor();
+      assert.equal(
+        await page.getByRole("button", { name: "Try again" }).count(),
+        0,
+      );
+      await page
+        .getByRole("button", { name: "Close Agent access", exact: true })
+        .click();
+      await page.route(
+        "**/api/connections",
+        (route) => route.fulfill({ json: [] }),
+        { times: 1 },
+      );
+      await openSetting(page, "Agent access");
+      const empty = page.getByText("No agent applications are connected.");
+      await empty.waitFor();
       await page.getByLabel("Device name", { exact: true }).fill("Mac mini");
       const connectButton = page.getByRole("button", {
         name: "Connect this device",
@@ -163,26 +223,51 @@ try {
         .getByRole("button", { name: "Connect this device", exact: true })
         .focus();
       await page.keyboard.press("Enter");
-      await page
-        .getByRole("button", { name: "Check connection", exact: true })
-        .waitFor();
+      const check = page.getByRole("button", {
+        name: "Check connection",
+        exact: true,
+      });
+      await check.waitFor();
       await capture("waiting");
       assert.equal(
         await page.getByText("Ready on this device", { exact: true }).count(),
         0,
       );
-      await page
-        .getByRole("button", { name: "Check connection", exact: true })
-        .click();
+      const nextStatus = () =>
+        page
+          .waitForResponse(`**/api/connection-requests/${attempt.id}`)
+          .then((response) => response.json());
+      const waiting = nextStatus();
+      await check.click();
+      assert.equal((await waiting).status, "waiting");
+      await check.waitFor();
       assert.equal(
         await page.getByText("Ready on this device", { exact: true }).count(),
         0,
+      );
+      await page.route(
+        "**/api/connections",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Applications unavailable." },
+          }),
+        { times: 1 },
       );
       proofStatus = "ready";
       await page
         .getByRole("button", { name: "Check connection", exact: true })
         .click();
       await page.getByText("Ready on this device", { exact: true }).waitFor();
+      await page.getByText("Applications unavailable.").waitFor();
+      assert.equal(await empty.count(), 0);
+      await page
+        .locator(".connection-applications")
+        .getByRole("button", { name: "Try again" })
+        .click();
+      await page
+        .getByRole("heading", { name: "Codex · Laptop", exact: true })
+        .waitFor();
       await capture("ready");
       await page
         .getByRole("button", { name: "Disconnect", exact: true })
@@ -223,6 +308,19 @@ try {
         .click();
       await page.getByText("Setup request expired.", { exact: true }).waitFor();
       await capture("expired");
+
+      // A fresh request should become ready without a button press.
+      await page
+        .getByRole("button", { name: "Try again", exact: true })
+        .click();
+      proofStatus = "waiting";
+      await connectButton.click();
+      await check.waitFor();
+      proofStatus = "ready";
+      const poll = nextStatus();
+      await page.evaluate("poll()");
+      assert.equal((await poll).status, "ready");
+      await page.getByText("Ready on this device", { exact: true }).waitFor();
       assert.deepEqual(failures, []);
       reports.push({
         width,

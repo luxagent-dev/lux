@@ -314,6 +314,7 @@ export function hostedReviewMedia(
   feed: ReviewFeed,
   installationId: number,
   basePath: "/api" | "/api/v1" = "/api",
+  workspace?: string,
 ) {
   const media = (src: string, sha: string) => {
     if (new URL(src).hostname !== "raw.githubusercontent.com") return src;
@@ -322,7 +323,7 @@ export function hostedReviewMedia(
     } catch {
       return src;
     }
-    return `${basePath}/reviews/media?${new URLSearchParams({ installationId: String(installationId), repository: feed.repository, sha, src })}`;
+    return `${basePath}/reviews/media?${new URLSearchParams({ installationId: String(installationId), repository: feed.repository, sha, src, ...(workspace ? { workspace } : {}) })}`;
   };
   return {
     ...feed,

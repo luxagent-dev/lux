@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { performanceNext } from "./performance-next.ts";
-import { checkPage, expectUI, uiPolicy } from "./ui-audit.mjs";
+import { checkHomepageLayout } from "./homepage-layout.ts";
 
 const app = await performanceNext(".");
 const browser = await chromium
@@ -31,7 +30,8 @@ try {
     const context = await browser.newContext({
       viewport: { width, height: 900 },
     });
-    await context.route("**/_next/static/**/*.js", (route) => route.abort());
+    const scripts = "**/_next/static/**/*.js*";
+    await context.route(scripts, (route) => route.abort());
     await context.route(`${app.clerkIssuer}/**`, (route) => route.abort());
     await context.addCookies([
       {
@@ -47,6 +47,66 @@ try {
     const response = await page.goto(app.origin);
     assert.equal(response?.status(), 200);
     const html = await response.text();
+    const frame = async () => {
+      await page
+        .getByRole("heading", { name: "Findings", exact: true })
+        .waitFor();
+      await page
+        .locator(".finding-list.pending .finding-list-row")
+        .first()
+        .waitFor();
+      assert.equal(await page.locator("[data-inbox-ready]").count(), 0);
+    };
+    await frame();
+    // Streaming can replace the loading frame between finding a visible
+    // element and reading its box. Measure the whole layout in one turn.
+    const layout = await page.evaluate(() => {
+      const boxes = (selector: string) =>
+        [...document.querySelectorAll(selector)].flatMap((element) => {
+          const { x, width, height } = element.getBoundingClientRect();
+          return width > 0 &&
+            height > 0 &&
+            getComputedStyle(element).visibility === "visible"
+            ? [{ x, width }]
+            : [];
+        });
+      return {
+        loadingFixes: document.body.innerText.includes("Loading fixes"),
+        sidebars: boxes(".lux-sidebar"),
+        mains: boxes("main"),
+        viewport: innerWidth,
+        clientWidth: document.documentElement.clientWidth,
+        pageWidth: document.documentElement.scrollWidth,
+        scrollX,
+        scrollY,
+      };
+    });
+    const details = JSON.stringify(layout);
+    assert(!layout.loadingFixes, details);
+    assert(layout.pageWidth <= layout.viewport, details);
+    assert.equal(layout.sidebars.length, width > 900 ? 1 : 0, details);
+    assert.equal(layout.mains.length, 1, details);
+    const [main] = layout.mains;
+    assert(main, details);
+    if (width <= 900) {
+      assert(main.x === 0 && main.width >= width - 1, details);
+    } else {
+      const [sidebar] = layout.sidebars;
+      assert(sidebar, details);
+      assert.equal(main.x, sidebar.x + sidebar.width, details);
+      const right = main.x + main.width;
+      assert(right <= layout.viewport, details);
+      assert(Math.abs(layout.clientWidth - right) <= 12, details);
+    }
+    assert(html.includes("Current account project"));
+    assert(!html.includes("Other account private project"));
+    assert(/private|no-store/.test(response.headers()["cache-control"] || ""));
+    await page.screenshot({
+      path: `artifacts/performance/server-render-${width}.png`,
+    });
+    // The queue is fetched by the browser. Check both sides of that handoff.
+    await context.unroute(scripts);
+    await page.reload();
     await page
       .getByRole("heading", {
         name: "Lux finds bugs on your app while you sleep",
@@ -56,18 +116,6 @@ try {
     await page
       .getByRole("button", { name: "Start testing", exact: true })
       .waitFor();
-    assert(!(await page.locator("body").innerText()).includes("Loading fixes"));
-    assert.equal(await page.locator(".lux-sidebar").isVisible(), width > 900);
-    if (width <= 900) {
-      const main = await page.locator("main").boundingBox();
-      assert(main?.x === 0 && main.width >= width - 1);
-    }
-    assert(html.includes("Current account project"));
-    assert(!html.includes("Other account private project"));
-    assert(/private|no-store/.test(response.headers()["cache-control"] || ""));
-    await page.screenshot({
-      path: `artifacts/performance/server-render-${width}.png`,
-    });
     const store = new PostgresStore("clerk:user_performance", app.pool);
     const project = (await store.list("project"))[0]!;
     const agent = await store.insert(
@@ -88,19 +136,17 @@ try {
       cleanPasses: 0,
       discoveryVersion: 0,
     });
-    // The feed reads evidence references, not private evidence blobs.
-    const evidence = {
-      id: randomUUID(),
-      createdAt: new Date().toISOString(),
+    const evidence = await store.insert("evidence", {
       runId: run.id,
       phase: "explore",
       kind: "agent_report",
       contextId: run.id,
-    };
-    await app.pool.query(
-      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'evidence',$2,$3)",
-      ["clerk:user_performance", evidence.id, JSON.stringify(evidence)],
-    );
+      action: { action: "Agent reproduction" },
+      observation: {
+        url: "https://example.test/addresses",
+        body: "The apartment field is empty after reload.",
+      },
+    });
     const finding = await store.insert("finding", {
       projectId: project.id,
       runId: run.id,
@@ -117,10 +163,21 @@ try {
       status: "suspected",
       fingerprint: "apartment",
     });
+    await context.route(scripts, (route) => route.abort());
     await page.reload();
+    await frame();
+    await context.unroute(scripts);
+    await page.reload();
+    const title = page.getByRole("link", { name: finding.title, exact: true });
+    await title.waitFor();
+    assert.equal(await page.locator(".finding-bar:visible").count(), 0);
+    await title.click();
+
     await page
       .getByRole("heading", { name: finding.title, exact: true })
       .waitFor();
+    // The heading is known before the report arrives.
+    await page.locator("[data-finding-title]").waitFor();
     assert(await page.getByText(finding.impact!, { exact: true }).isVisible());
     assert(
       await page.getByText(finding.suggestedFix!, { exact: true }).isVisible(),
@@ -128,6 +185,8 @@ try {
     await page.screenshot({
       path: `artifacts/performance/server-findings-${width}.png`,
     });
+    await context.unrouteAll({ behavior: "ignoreErrors" });
+    await context.close();
     await app.pool.query(
       "DELETE FROM lux_records WHERE owner=$1 AND kind IN ('agent','run','evidence','finding')",
       ["clerk:user_performance"],
@@ -135,12 +194,12 @@ try {
     results.push({
       width,
       populatedFeedVisible: true,
+      feedLoadedAfterScriptsEnabled: true,
       appJavaScriptBlocked: true,
       workspaceVisible: true,
       accountIsolation: true,
       privateResponse: true,
     });
-    await context.close();
   }
   await writeFile(
     "artifacts/performance/server-render.json",
@@ -164,7 +223,7 @@ try {
           page.on("pageerror", (error) => errors.push(error.message));
           await page.goto(app.origin + path);
           await page
-            .getByRole("button", { name: "Run example", exact: true })
+            .getByRole("link", { name: "See the test run", exact: true })
             .waitFor();
           await page.waitForLoadState("networkidle");
           bytes[path] = await page.evaluate(() =>
@@ -179,30 +238,21 @@ try {
           );
           const audit = async (state: string) => {
             const name = `artifacts/performance/public-${width}-${colorScheme}-${path === "/" ? "root" : "home"}-${state}`;
-            const report = await checkPage(page, uiPolicy);
-            await writeFile(`${name}.json`, JSON.stringify(report, null, 2));
+            await checkHomepageLayout(page);
             await page.screenshot({ path: `${name}.png`, fullPage: true });
-            await expectUI(
-              page,
-              {
-                attach: async (_name: string, attachment: { body: string }) =>
-                  writeFile(`${name}-attachment.json`, attachment.body),
-              },
-              uiPolicy,
-            );
           };
           await audit("page");
           await page
-            .getByRole("button", { name: "Run example", exact: true })
+            .getByRole("link", { name: "See the test run", exact: true })
             .click();
           await page
-            .getByRole("heading", {
-              name: "Webhook guide links to a missing page",
-            })
+            .getByRole("region", { name: "Product" })
+            .getByText("Open the same link as someone else", { exact: true })
             .waitFor();
           await audit("example");
           assert.deepEqual(errors, []);
         } finally {
+          await context.unrouteAll({ behavior: "ignoreErrors" });
           await context.close();
         }
       }

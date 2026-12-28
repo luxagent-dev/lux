@@ -19,9 +19,27 @@ try {
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"] as const) {
       const { page, context } = await app.page(user, workspace, width, theme);
+      await page.route(
+        "**/api/workspace/audit/stream",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Temporarily unavailable." },
+          }),
+        { times: 1 },
+      );
       await app.openSettings(page, width, "Audit log");
       await page.getByText("POST /projects", { exact: true }).waitFor();
       await page.getByText("Audit delivery", { exact: true }).click();
+      await page.getByText("Temporarily unavailable.").waitFor();
+      assert.equal(
+        await page.getByText(/No destination configured/).count(),
+        0,
+      );
+      await page.getByRole("button", { name: "Try again" }).click();
+      await page
+        .getByText(/No destination configured|logs.example.test · Ready/)
+        .waitFor();
       await page
         .getByLabel("Audit destination URL", { exact: true })
         .fill("https://logs.example.test/lux");

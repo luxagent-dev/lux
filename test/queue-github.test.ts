@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { GithubQueue } from "../scripts/queue-github.mjs";
+import { Queue } from "../scripts/queue-core.mjs";
 
 // Failure cases: a pinned release exceeds 300 files; a truncated list hides
 // sensitive paths; a non-batch PR or forged batch name escapes its existing cap.
@@ -96,6 +97,53 @@ test("unchanged queue state avoids writes while retaining the commit guard", asy
   current = "someone-elses-commit";
   await assert.rejects(cloud.save(state), /Queue state changed/);
   assert.equal(writes.length, 3);
+});
+
+test("release notifications finish while the ref still shows the previous commit", async () => {
+  const cloud = new GithubQueue();
+  cloud.parent = "old";
+  const entries = [1, 2, 3].map((number) => ({
+    number,
+    head: String(number),
+    checkId: number,
+  }));
+  const state = {
+    entries,
+    release: { owner: "1", prs: [1, 2, 3], heads: ["1", "2", "3"] },
+  };
+  const checks: string[] = [];
+  cloud.api = async (path, method = "GET") => {
+    if (path === "/git/ref/heads/lux-queue-state")
+      return { object: { sha: "old" } };
+    if (path === "/git/commits/old") return { tree: { sha: "tree" } };
+    if (path === "/git/trees") return { sha: "next-tree" };
+    if (path === "/git/commits") return { sha: "next" };
+    if (path === "/git/refs/heads/lux-queue-state") return {};
+    if (method === "PATCH" && path.startsWith("/check-runs/")) {
+      checks.push(path);
+      return {};
+    }
+    throw Error(path);
+  };
+  await new Queue(cloud, state).finishRelease("1", true, true);
+  assert.equal(cloud.parent, "next");
+  assert.deepEqual(checks, ["/check-runs/1", "/check-runs/2", "/check-runs/3"]);
+});
+
+test("a new check ID is saved before the controller returns", async () => {
+  const cloud = new GithubQueue();
+  cloud.api = async () => ({ id: 123 });
+  let saved;
+  cloud.save = async (state) => {
+    saved = state.entries[0].checkId;
+  };
+  const entry = { number: 1, head: "head" };
+  await new Queue(cloud, { entries: [entry] }).notify(
+    entry,
+    "queued",
+    "Waiting",
+  );
+  assert.equal(saved, 123);
 });
 
 test("the queue authenticates as its app with repository-scoped permissions", async () => {

@@ -28,7 +28,10 @@ plugin({
   setup(build) {
     const own = root.replaceAll(/[.\\/]/g, String.raw`\$&`);
     for (const filter of [
-      new RegExp(`^${own}\\/(src|test|scripts|app)\\/.*\\.[cm]?[jt]s$`),
+      // The second folder is the copy that test/published-playwright.ts makes.
+      new RegExp(
+        `^${own}\\/(\\.cache\\/published-playwright\\/[^/]+\\/)?(src|test|scripts|app)\\/.*\\.[cm]?[jt]s$`,
+      ),
       /node_modules\/(@vercel\/(drives|sandbox)\/dist|discord\.js\/src|@discordjs\/[^/]+\/dist)\/.*\.[cm]?js$/,
     ])
       build.onLoad({ filter }, ({ path }) => ({
@@ -56,6 +59,9 @@ plugin({
 // Tests start the command line app, the worker and scripts as child processes.
 // Those run on Node in production, so they run on Node here.
 process.execPath = process.env.LUX_TEST_NODE;
+// In a single-file run Bun keeps this flag in execArgv. fork() would pass it
+// to Node, which exits before the child can send a message.
+process.execArgv = process.execArgv.filter((arg) => arg !== "--no-env-file");
 
 await import("../test/offline-openai.ts");
 const shared = process.env.LUX_TEST_DATABASE_URL;

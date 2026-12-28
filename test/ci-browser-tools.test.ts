@@ -1,6 +1,7 @@
 // Failure cases: warm runners reinstall packages; stale indexes loop; missing
 // libraries are never repaired; unrelated Chromium failures trigger apt work;
-// a failed repair is reported as success.
+// a failed repair is reported as success; a machine without a Firefox test
+// downloads Firefox.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -107,6 +108,10 @@ async function run(
     repairFails?: boolean;
     browserOnly?: boolean;
     containerOnly?: boolean;
+    firefoxOnly?: boolean;
+    hosted?: boolean;
+    pages?: boolean;
+    missingFont?: string;
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "lux-ci-tools-"));
@@ -126,6 +131,11 @@ async function run(
       mode: 0o755,
     });
   await stub("uname", "echo Linux");
+  await stub(
+    "dpkg-query",
+    'if [[ "$3" == "$FONT" ]]; then exit 1; fi; echo "install ok installed"',
+  );
+  await stub("bash", 'echo "bash $*" >> "$LOG"');
   for (const name of [
     "certutil",
     "podman",
@@ -151,17 +161,23 @@ async function run(
       "/bin/bash",
       [
         resolve("scripts/ci-browser-tools.sh"),
-        ...(options.browserOnly
-          ? ["browser"]
-          : options.containerOnly
-            ? ["container"]
-            : []),
+        ...(options.pages
+          ? ["pages"]
+          : options.browserOnly
+            ? ["browser"]
+            : options.containerOnly
+              ? ["container"]
+              : options.firefoxOnly
+                ? ["firefox"]
+                : []),
       ],
       {
         env: {
           ...process.env,
           PATH: bin,
           STATE: root,
+          RUNNER_ENVIRONMENT: options.hosted ? "github-hosted" : "self-hosted",
+          FONT: options.missingFont ?? "",
           LOG: log,
           STALE: options.stale ? "1" : "",
           BROWSER: options.browser || "",
@@ -220,4 +236,108 @@ test("container-only setup preserves required tools without installing Chromium"
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.calls, /install.*passt/);
   assert.doesNotMatch(result.calls, /playwright|browser|sysctl/);
+});
+
+test("only a request for Firefox installs it, and installs nothing else", async () => {
+  assert.doesNotMatch((await run()).calls, /firefox/);
+  const result = await run({ missing: true, firefoxOnly: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    result.calls,
+    "playwright node_modules/playwright/cli.js install firefox\nbrowser\n",
+  );
+  const repaired = await run({
+    firefoxOnly: true,
+    browser: "Host system is missing dependencies",
+  });
+  assert.equal(repaired.status, 0, repaired.stderr);
+  assert.match(repaired.calls, /install-deps firefox/);
+});
+
+test("hosted page checks install only missing fonts and never repair a failed launch", async () => {
+  const options = { hosted: true, pages: true, missing: true };
+  const warm = await run(options);
+  assert.equal(warm.status, 0, warm.stderr);
+  assert.doesNotMatch(warm.calls, /packages.sh|apt-get|install-deps/);
+  const cold = await run({ ...options, missingFont: "fonts-liberation" });
+  assert.equal(cold.status, 0, cold.stderr);
+  assert.match(
+    cold.calls,
+    /^bash .github\/actions\/browser-tools\/packages.sh fonts-liberation$/m,
+  );
+  const full = await run({ hosted: true, missing: true });
+  assert.equal(full.status, 0, full.stderr);
+  assert.match(full.calls, /packages.sh passt$/m);
+  for (const firefoxOnly of [true, false]) {
+    const failed = await run({
+      hosted: true,
+      firefoxOnly,
+      browser: "Missing libraries: libx11.so",
+    });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /libx11.so/);
+    assert.doesNotMatch(failed.calls, /install-deps|packages.sh|apt-get/);
+    assert.equal(failed.calls.match(/^browser$/gm)?.length, 1);
+  }
+});
+
+// A slow response may keep an idle timeout alive. Only downloads can switch
+// mirrors. A failed download must never start dpkg.
+test("hosted downloads have a deadline and install offline once", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "lux-apt-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const stub = async (name: string, script: string) =>
+    writeFile(join(root, name), "#!/bin/bash\nset -eu\n" + script + "\n", {
+      mode: 0o755,
+    });
+  await stub("dpkg", 'echo "$ARCH"');
+  await stub("mktemp", 'echo "$RUNNER_TEMP/test.list"');
+  await stub(
+    "sudo",
+    `
+echo "$*"
+if [[ "$*" == *--download-only* ]]; then
+  if [[ ! -e "$RUNNER_TEMP/test.list" ]]; then exit 124; fi
+  cat "$RUNNER_TEMP/test.list"
+  exit "$RESULT"
+fi`,
+  );
+  for (const [arch, mirror] of [
+    ["amd64", "archive.ubuntu.com/ubuntu"],
+    ["arm64", "mirrors.ocf.berkeley.edu/ubuntu-ports"],
+  ] as const) {
+    for (const code of [0, 100]) {
+      const result = spawnSync(
+        "/bin/bash",
+        [".github/actions/browser-tools/packages.sh", "ffmpeg"],
+        {
+          env: {
+            ...process.env,
+            PATH: root + ":" + process.env.PATH,
+            ARCH: arch,
+            RUNNER_TEMP: root,
+            LUX_APT_CACHE: join(root, "cache"),
+            RESULT: String(code),
+          },
+          encoding: "utf8",
+          timeout: 10000,
+        },
+      );
+      assert.equal(result.status, code, result.stderr);
+      const commands = result.stdout
+        .split("\n")
+        .filter((line) => line.includes("apt-get"));
+      assert.equal(commands.length, code ? 3 : 4);
+      for (const command of commands.slice(0, 3))
+        assert.match(command, /^timeout -k 2s \d+s apt-get/);
+      assert.match(commands[0]!, /--download-only install .*ffmpeg/);
+      assert.match(commands[1]!, /update --error-on=any/);
+      assert.match(commands[2]!, /--download-only install .*ffmpeg/);
+      assert.ok(
+        result.stdout.includes("https://" + mirror + " noble main universe"),
+      );
+      if (!code)
+        assert.match(commands[3]!, /^apt-get .*--no-download install .*ffmpeg/);
+    }
+  }
 });
