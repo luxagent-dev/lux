@@ -185,7 +185,7 @@ import type {
   Finding,
   Run,
 } from "../src/domain.ts";
-import { projectRepository } from "../src/repository-address.ts";
+import { projectRepository, targetName } from "../src/repository-address.ts";
 import type { Confirmation } from "./dialogs.tsx";
 import type { EditorState } from "./editor.tsx";
 import {
@@ -241,7 +241,9 @@ import {
   type RunStartProgress,
 } from "./ui.tsx";
 
-import { FirstTest, QuickStart } from "./quickstart.tsx";
+import { QuickStart } from "./quickstart.tsx";
+import { FirstInvestigation } from "./first-investigation.tsx";
+import type { RepositoryChoice } from "./repository-picker.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
 import { editorTitle } from "./editor-title.ts";
@@ -482,6 +484,16 @@ const ConnectionsDialog = lazy(() =>
     default: module.ConnectionsDialog,
   })),
 );
+const InvestigationDialog = lazy(() =>
+  import("./investigation.tsx").then((module) => ({
+    default: module.InvestigationDialog,
+  })),
+);
+const RunningAppDialog = lazy(() =>
+  import("./running-app.tsx").then((module) => ({
+    default: module.RunningAppDialog,
+  })),
+);
 const EditorDialog = lazy(() =>
   import("./editor.tsx").then((module) => ({ default: module.EditorDialog })),
 );
@@ -674,6 +686,11 @@ export function Dashboard({
   const [regressionEditorId, setRegressionEditorId] = useState<string>();
   const [editor, setEditor] = useState<EditorState>();
   const [quickStartOpen, setQuickStartOpen] = useState(false);
+  // The new investigation form, and the repository it starts with.
+  const [investigation, setInvestigation] = useState<{
+    initial?: RepositoryChoice;
+  }>();
+  const [runningAppFor, setRunningAppFor] = useState<string>();
   const [dialog, setDialog] = useState<DialogName>();
   const [keyProvider, setKeyProvider] = useState<ProviderId>("openai");
   useEffect(() => {
@@ -1203,6 +1220,10 @@ export function Dashboard({
       notify("GitHub connected. Review the deployment rule.");
       replaceAddress(window.location.pathname + window.location.hash);
     }
+    if (callbackParams.get("github") === "repositories") {
+      setInvestigation({});
+      replaceAddress(window.location.pathname + window.location.hash);
+    }
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
     let syncedPath = window.location.pathname;
@@ -1239,7 +1260,6 @@ export function Dashboard({
       setRunPage(1);
       setRunTab(saved?.tab || "overview");
       // Create agent belongs to the Agents page; leaving the page closes it.
-      if (next.name !== "agents") setQuickStartOpen(false);
     };
     if (!window.location.hash && window.location.pathname === "/") {
       // The first list belongs to the entry that sign-in opened. Otherwise
@@ -1436,6 +1456,8 @@ export function Dashboard({
   const openEditor = (next: EditorState) => {
     void openEditorWithSettings(next);
   };
+  const newInvestigation = (initial?: RepositoryChoice) =>
+    setInvestigation({ initial });
   const openEditorWithSettings = async (next: EditorState) => {
     if (state?.bounded && next.id) {
       try {
@@ -1611,7 +1633,7 @@ export function Dashboard({
                 ),
               add:
                 !state.permissions || state.permissions.includes("write")
-                  ? () => openEditor({ type: "project" })
+                  ? () => newInvestigation()
                   : undefined,
             }
           : undefined
@@ -1660,10 +1682,7 @@ export function Dashboard({
             start={start}
             create={
               !state.permissions || state.permissions.includes("write")
-                ? () =>
-                    openEditor({
-                      type: state.projects.length ? "agent" : "setup",
-                    })
+                ? () => newInvestigation()
                 : undefined
             }
           />
@@ -1753,7 +1772,9 @@ export function Dashboard({
       ? queueFinding.finding
       : undefined;
   const can = (permission: string) => allowed(state, permission);
-  const settings = workspaceSettingsActions(state, setDialog, openEditor);
+  const settings = workspaceSettingsActions(state, setDialog, openEditor, () =>
+    newInvestigation(),
+  );
   settings.push(
     ...(can("read") && state.role !== "billing"
       ? [
@@ -1838,6 +1859,8 @@ export function Dashboard({
     findingRead,
     refreshSlot,
     openEditor,
+    newInvestigation,
+    openRunningApp: setRunningAppFor,
     openProviderKeys,
     editorOpen: Boolean(editor),
     start,
@@ -2131,9 +2154,9 @@ export function Dashboard({
                     id="new-agent"
                     className="primary-action"
                     icon={<PlusIcon />}
-                    onClick={() => setQuickStartOpen(true)}
+                    onClick={() => newInvestigation()}
                   >
-                    Create agent
+                    New investigation
                   </Button>
                 ) : null}
               </section>
@@ -2141,32 +2164,11 @@ export function Dashboard({
             {route.name === "agents" ? (
               <LockedFeature name="Agent swarm" className="mobile-locked" />
             ) : null}
-            {route.name === "agents" && session === "ready" && can("write") ? (
-              <QuickStart
+            {route.name === "agents" && !state.agents.length && can("write") ? (
+              <FirstInvestigation
                 request={request}
-                refresh={refresh}
-                sites={state.projects.map((project) => project.origin)}
-                start={start}
-                modal={
-                  state.agents.length
-                    ? {
-                        open: quickStartOpen,
-                        onOpenChange: (open) => {
-                          setQuickStartOpen(open);
-                          if (!open)
-                            requestAnimationFrame(() =>
-                              document.getElementById("new-agent")?.focus(),
-                            );
-                        },
-                      }
-                    : undefined
-                }
-                manual={() => {
-                  setQuickStartOpen(false);
-                  openEditor({
-                    type: state.projects.length ? "agent" : "setup",
-                  });
-                }}
+                open={newInvestigation}
+                canConnect={can("credentials")}
               />
             ) : null}
             {(route.name === "agents" && state.agents.length > 0) ||
@@ -2282,6 +2284,61 @@ export function Dashboard({
             close={() => setRegressionEditorId(undefined)}
           />
         </DeferredContent>
+      ) : null}
+      {investigation ? (
+        <DeferredContent
+          title="New investigation"
+          close={() => setInvestigation(undefined)}
+        >
+          <InvestigationDialog
+            initial={investigation.initial}
+            state={state}
+            request={request}
+            refresh={refresh}
+            start={start}
+            close={() => setInvestigation(undefined)}
+            testApp={
+              state.projects.some((project) => !projectRepository(project))
+                ? () => {
+                    setInvestigation(undefined);
+                    setQuickStartOpen(true);
+                  }
+                : undefined
+            }
+            openProviderKeys={openProviderKeys}
+            providerKeyDialog={providerKeyDialog}
+          />
+        </DeferredContent>
+      ) : null}
+      {runningAppFor ? (
+        <DeferredContent
+          title="Running app"
+          close={() => setRunningAppFor(undefined)}
+        >
+          <RunningAppDialog
+            repository={runningAppFor}
+            projects={state.projects}
+            request={request}
+            refresh={refresh}
+            notify={notify}
+            close={() => setRunningAppFor(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {quickStartOpen ? (
+        <QuickStart
+          request={request}
+          refresh={refresh}
+          sites={state.projects
+            .filter((project) => !projectRepository(project))
+            .map((project) => project.origin)}
+          start={start}
+          close={() => setQuickStartOpen(false)}
+          manual={() => {
+            setQuickStartOpen(false);
+            openEditor({ type: "agent" });
+          }}
+        />
       ) : null}
       {editor ? (
         <DeferredContent
@@ -2948,11 +3005,11 @@ function SidebarProjects({
           <FoldIcon />
         </ArcButton>
         {add ? (
-          <ControlTooltip label="Add project" portal>
+          <ControlTooltip label="Add repository" portal>
             <ArcButton
               variant="ghost"
               shape="square"
-              aria-label="Add project"
+              aria-label="Add repository"
               icon={<PlusIcon size={17} />}
               onClick={add}
             />
@@ -3127,6 +3184,7 @@ function workspaceSettingsActions(
   state: State,
   setDialog: (name: DialogName) => void,
   openEditor: (editor: EditorState) => void,
+  newInvestigation: () => void,
 ): SettingsAction[] {
   return [
     ...(state.operator
@@ -3194,10 +3252,10 @@ function workspaceSettingsActions(
         ]
       : []),
     {
-      label: "Add project",
+      label: "Add repository",
       icon: <PlusIcon />,
       separator: true,
-      select: () => openEditor({ type: "project" }),
+      select: newInvestigation,
     },
   ].filter((action) => {
     const permissions: Record<string, string | undefined> = {
@@ -3208,7 +3266,7 @@ function workspaceSettingsActions(
       "AI provider keys": "credentials",
       Credentials: "credentials",
       Connections: "credentials",
-      "Add project": "write",
+      "Add repository": "write",
     };
     const permission = permissions[action.label];
     return (
@@ -3371,6 +3429,9 @@ function WorkspaceView(props: {
   refreshSlot?: HTMLElement | null;
   openProviderKeys: OpenProviderKeys;
   openEditor: (editor: EditorState) => void;
+  newInvestigation: (initial?: RepositoryChoice) => void;
+  /** Opens the running app settings of a repository. */
+  openRunningApp: (repository: string) => void;
   editorOpen: boolean;
   start: (id: string, review?: boolean) => void;
   startProgress?: RunStartProgress;
@@ -4554,6 +4615,7 @@ function AgentView({
   openDeploymentConnection,
   editorOpen,
   openProjectFixSettings,
+  openRunningApp,
   fixesRevision,
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
   const [refreshRuns, setRefreshRuns] = useState<HTMLElement | null>(null);
@@ -4570,6 +4632,7 @@ function AgentView({
   const settingsDisabled =
     Boolean(startProgress) || runs.some((run) => !terminalRun(run.state));
   const project = state.projects.find((item) => item.id === agent.projectId);
+  const repository = project && projectRepository(project);
   const remove = async () => {
     if (
       !(await confirmChoice(
@@ -4741,7 +4804,22 @@ function AgentView({
               <h2 id="agent-settings-heading">This agent</h2>
             </div>
             <SettingsList label="This agent">
-              <SettingsRow label="Role" value={agent.role} />
+              {repository ? (
+                <SettingsRow
+                  label="Running app"
+                  value={
+                    state.projects
+                      .filter((item) => item.sourceRepository === repository)
+                      .map((item) => targetName(item.origin))
+                      .join(", ") || "None"
+                  }
+                  onClick={
+                    canEdit ? () => openRunningApp(repository) : undefined
+                  }
+                />
+              ) : (
+                <SettingsRow label="Role" value={agent.role} />
+              )}
               {!canEdit ? (
                 <SettingsRow
                   label="Verification time limit"
@@ -5509,10 +5587,10 @@ function FindingsView({
         props.state.runs.some((run) => !terminalRun(run.state)) ? (
           <BugFeedEmpty {...props} />
         ) : (
-          <FirstTest
+          <FirstInvestigation
             request={props.request}
-            refresh={() => props.refresh()}
-            start={(id) => props.start(id)}
+            open={props.newInvestigation}
+            canConnect={allowed(props.state, "credentials")}
           />
         )
       }
@@ -5550,7 +5628,7 @@ function SearchView(props: Parameters<typeof WorkspaceView>[0]) {
 
 function BugFeedEmpty({
   state,
-  openEditor,
+  newInvestigation,
   start,
   startProgress,
 }: Parameters<typeof WorkspaceView>[0]) {
@@ -5612,11 +5690,9 @@ function BugFeedEmpty({
             <ArcButton
               id="start-testing"
               variant="primary"
-              onClick={() =>
-                openEditor({ type: state.projects.length ? "agent" : "setup" })
-              }
+              onClick={() => newInvestigation()}
             >
-              Start testing
+              New investigation
             </ArcButton>
           )
         }

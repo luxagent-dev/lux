@@ -629,23 +629,10 @@ span.frame-action {
   color: var(--color-kumo-subtle);
   font-size: var(--text-base);
 }
-.quickstart-card {
-  max-width: 760px;
-  padding: var(--space-4);
-  border: 1px solid var(--color-kumo-line);
-  border-radius: var(--radius-md);
-  background: var(--color-kumo-base);
-}
-.quickstart-card form,
 .quickstart-dialog-content form,
 .quickstart-plan {
   display: grid;
   gap: var(--space-4);
-}
-.quickstart-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
 }
 .quickstart-plan p,
 .quickstart-plan ul {
@@ -714,7 +701,8 @@ span.frame-action {
   color: var(--color-kumo-contrast);
   background: var(--color-kumo-fill-hover);
 }
-#quickstart-create .dialog-footer .quickstart-manual {
+#quickstart-create .dialog-footer .quickstart-manual,
+#new-investigation .dialog-footer .investigation-app {
   margin-right: auto;
 }
 .quickstart-plan li,
@@ -2383,7 +2371,7 @@ label[for="contract-file"] {
 /* Create agent changes height as Examples come and go, and the plan review
    follows it. Anchor their tops so the field being typed in stays still and
    the next step opens in the same place. */
-.lux-dialog:has(#quickstart-create, #first-test-ask, #quickstart-review) {
+.lux-dialog:has(#quickstart-create, #quickstart-review) {
   top: max(24px, 12dvh);
   translate: -50% 0;
 }
@@ -8872,22 +8860,21 @@ body:has(.agent-list-resizer[data-dragging]) {
   width: 100%;
 }
 
-/* A new account sees the first-test setup, not empty list controls. */
-.finding-inbox:has([data-first-test])
+/* A new account sees the first investigation, not empty list controls. */
+.finding-inbox:has([data-first-investigation])
   > :is(.finding-inbox-toolbar, .finding-inbox-tabs, .finding-inbox-active),
-.finding-inbox:has([data-first-test])
+.finding-inbox:has([data-first-investigation])
   :is(.finding-inbox-heading-actions, .finding-locked) {
   display: none;
 }
-.first-test {
+.first-investigation {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-6);
+  max-width: 600px;
   padding-top: var(--space-8);
 }
-.first-test-intro,
-.first-test-form,
-.first-test-example {
-  max-width: 600px;
-}
-.first-test-intro h2 {
+.first-investigation h2 {
   margin: 0;
   font-size: var(--text-xl);
   line-height: 24px;
@@ -8895,301 +8882,119 @@ body:has(.agent-list-resizer[data-dragging]) {
   color: var(--color-strong);
   text-wrap: balance;
 }
-.first-test-intro p {
+.first-investigation :is(p, ol) {
   margin: var(--space-2) 0 0;
   font-size: var(--text-md);
   line-height: 21px;
-  color: var(--color-default);
-  text-wrap: pretty;
 }
-.first-test-intro ol {
-  margin: var(--space-2) 0 0;
-  list-style: decimal;
+.first-investigation ol {
   padding-left: var(--space-5);
-  font-size: var(--text-md);
-  line-height: 21px;
-  color: var(--color-default);
+  list-style: decimal;
 }
-.first-test-form {
-  margin-top: var(--space-6);
-}
-.first-test-field {
-  display: flex;
-  align-items: center;
+.first-investigation form {
+  display: grid;
   gap: var(--space-2);
-  height: 44px;
-  padding: 0 var(--space-1) 0 var(--space-3);
-  background: var(--color-kumo-base);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  transition: border-color 160ms var(--ease-out);
+  width: 100%;
 }
-.first-test-field:focus-within {
-  border-color: var(--color-kumo-focus);
+.first-investigation label {
+  font-weight: var(--font-weight-medium);
 }
-.first-test-field[data-invalid] {
-  border-color: var(--color-kumo-danger);
+.first-investigation-field {
+  display: flex;
+  gap: var(--space-2);
 }
-.first-test-globe {
-  color: var(--color-subtle);
-}
-.first-test-field input {
+.first-investigation-field input {
   flex: 1;
   min-width: 0;
-  height: 100%;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--color-strong);
-  font: inherit;
-  font-size: var(--text-base);
 }
-.first-test-field input::placeholder {
-  color: var(--text-color-kumo-placeholder);
-}
-.first-test-field .primary-action[data-kumo-component="Button"] {
-  gap: var(--space-2);
-}
-.first-test-form .form-error {
-  margin: var(--space-2) 0 0;
-}
-.first-test-example {
-  margin-top: var(--space-9);
-}
-.first-test-example h3 {
-  margin: 0 0 var(--space-3);
-  font-size: var(--text-md);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-strong);
-}
-.first-test-example h3 span {
-  color: var(--color-subtle);
-  font-weight: var(--font-weight-normal);
-}
-/* Clicking the example card shows this label over it. */
-.first-test-example-note {
+.first-investigation .form-error {
   margin: 0;
-}
-.first-test-example-note span {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  translate: -50% -50%;
-  width: max-content;
-  max-width: calc(100% - var(--space-8));
-  pointer-events: none;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-strong);
-  color: var(--color-kumo-base);
-  font-size: var(--text-md);
-  line-height: 21px;
-  text-align: center;
-  animation: first-test-note var(--duration-reveal) var(--ease-out);
-}
-@keyframes first-test-note {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
-.first-test-card {
-  position: relative;
-  cursor: default;
-  display: grid;
-  grid-template-columns: 160px minmax(0, 1fr);
-  gap: var(--space-4);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  background: var(--color-kumo-base);
-}
-/* A small drawing of a recorded page with its changed element outlined. */
-.first-test-shot {
-  position: relative;
-  aspect-ratio: 16 / 10;
-  overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-kumo-elevated);
-}
-.first-test-shot-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 14px;
-  padding: 0 var(--space-2);
-  background: var(--color-kumo-recessed);
-}
-.first-test-shot-bar i {
-  width: 4px;
-  height: 4px;
-  border-radius: var(--radius-full);
-  background: var(--color-kumo-fill);
-}
-.first-test-shot-bar b {
-  flex: 1;
-  height: 6px;
-  margin-left: var(--space-2);
-  border-radius: var(--radius-full);
-  background: var(--color-kumo-base);
-}
-.first-test-shot-body {
-  padding: var(--space-2) var(--space-3);
-}
-.first-test-shot-query {
-  height: 15px;
-  padding: var(--space-1);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-sm);
-}
-.first-test-shot-query::before {
-  content: "";
-  display: block;
-  width: 32%;
-  height: 3px;
-  border-radius: var(--radius-full);
-  background: var(--color-subtle);
-}
-.first-test-shot-change {
-  margin: var(--space-3) var(--space-4) 0 calc(var(--space-1) * -1);
-  padding: var(--space-1);
-  border-radius: var(--radius-sm);
-  outline: 1.5px solid var(--color-change-outline);
-}
-.first-test-shot-change::before {
-  content: "";
-  display: block;
-  width: 70%;
-  height: 4px;
-  border-radius: var(--radius-full);
-  background: var(--color-strong);
-}
-.first-test-shot-body > i {
-  display: block;
-  height: 4px;
-  margin-top: var(--space-2);
-  border-radius: var(--radius-full);
-  background: var(--color-kumo-fill);
-}
-.first-test-shot-play {
-  position: absolute;
-  right: var(--space-2);
-  bottom: var(--space-2);
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-full);
-  background: var(--color-kumo-brand);
-}
-.first-test-shot-play::after {
-  content: "";
-  position: absolute;
-  top: 6px;
-  left: 8px;
-  border-style: solid;
-  border-width: 4px 0 4px 6px;
-  border-color: transparent;
-  border-left-color: var(--text-color-kumo-inverse);
-}
-.first-test-card-copy p {
-  margin: var(--space-1) 0 0;
-  color: var(--color-default);
-}
-.first-test-card-copy .first-test-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-subtle);
-}
-.first-test-severity {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-default);
-}
-.first-test-severity::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background: currentColor;
-}
-.first-test-card h4 {
-  margin: var(--space-2) 0 0;
-  font-size: var(--text-lg);
-  line-height: 22px;
-  font-weight: var(--font-weight-medium);
-  color: var(--color-strong);
-}
-.first-test-card-copy .first-test-pr {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border);
-}
-.first-test-pr .lux-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--color-subtle);
 }
 /* Narrow on a phone, and in the list beside an open finding. */
 @container finding-empty (max-width: 548px) {
-  .first-test {
+  .first-investigation {
     padding-top: var(--space-4);
   }
-  .first-test-field {
-    flex-wrap: wrap;
-    height: auto;
-    padding: 0;
-    border: 0;
-    background: none;
-  }
-  .first-test-globe {
-    display: none;
-  }
-  .first-test-field input {
-    flex-basis: 100%;
-    height: 44px;
-    padding: 0 var(--space-3);
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-lg);
-    background: var(--color-kumo-base);
-  }
-  .first-test-field input:focus {
-    border-color: var(--color-kumo-focus);
-  }
-  .first-test-field[data-invalid] input {
-    border-color: var(--color-kumo-danger);
-  }
-  .first-test-field .primary-action[data-kumo-component="Button"] {
-    flex-basis: 100%;
-    height: 44px;
+}
+@media (max-width: 640px) {
+  .first-investigation > button,
+  .first-investigation-field > button {
     justify-content: center;
+    width: 100%;
+    min-height: 44px;
   }
-  .first-test-example {
-    margin-top: var(--space-8);
+  .first-investigation-field {
+    flex-direction: column;
   }
-  .first-test-card {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
-  }
-  .first-test-shot {
-    aspect-ratio: 16 / 7;
+  .first-investigation-field input {
+    flex: none;
+    height: 44px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .first-test-example-note span {
-    animation: none;
-  }
-  .first-test-field {
-    transition: none;
-  }
+.investigation-form,
+.repository-picker,
+.repository-picker section {
+  display: grid;
+  gap: var(--space-4);
+}
+.repository-picker section {
+  justify-items: start;
+  gap: var(--space-2);
+}
+.repository-picker h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-medium);
+}
+.repository-picker-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+.repository-picker ul {
+  width: 100%;
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.repository-picker li {
+  border-top: 1px solid var(--color-kumo-line);
+}
+.repository-picker .repository-row {
+  justify-content: space-between;
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding-inline: 0;
+  text-align: left;
+}
+.repository-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.repository-picker :is(p, .form-error) {
+  margin: 0;
+}
+.investigation-repository {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.investigation-repository > div {
+  display: grid;
+  gap: var(--space-1);
+}
+.investigation-repository span,
+.investigation-repository strong {
+  font-weight: var(--font-weight-medium);
+}
+.investigation-repository strong {
+  color: var(--color-strong);
+  overflow-wrap: anywhere;
 }
 /* Striped series keep their stripes in the legend. */
 .overview-swatch:is(.overview-clientErrors, .overview-automated) {
