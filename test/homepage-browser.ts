@@ -339,6 +339,21 @@ try {
       ).size,
       1,
     );
+    if (name === "phone") {
+      // A long file name must not squeeze the severity squares.
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert.deepEqual(
+          await rows
+            .locator(".severity-grid")
+            .evaluateAll((all) => [
+              ...new Set(all.map((mark) => mark.getBoundingClientRect().width)),
+            ]),
+          [12],
+          `Severity squares must keep their size at ${width} px.`,
+        );
+      }
+    }
     if (name === "desktop") {
       // The open finding shows the same marks as its row, and a check that is
       // still to come shows above it while its saved state stays.
@@ -373,10 +388,18 @@ try {
     );
     await page.screenshot({ path: `${output}/${name}-menu.png` });
     await page.keyboard.press("Escape");
+    if (name === "desktop") {
+      await product.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Mark fixed" }).click();
+      await page.getByRole("menu").waitFor({ state: "detached" });
+    }
     await page.getByRole("link", { name: "See the run" }).click();
     await product
       .getByText("Another card works after a decline", { exact: true })
       .waitFor();
+    // The run shows a fix being checked with the same mark as the list.
+    if (name === "desktop")
+      await product.locator(".finding-workflow-checking").waitFor();
     assert.equal(new URL(page.url()).hash, "#console");
     const back = product.getByRole("button", { name: "Back", exact: true });
     if (name === "desktop") {

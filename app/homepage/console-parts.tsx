@@ -1,4 +1,9 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentProps, ComponentType, ReactNode } from "react";
+import {
+  CHECKING_FIX,
+  FindingStateMark,
+} from "../../web/finding-state-mark.tsx";
+import { SeverityMark } from "../../web/severity-mark.tsx";
 import type {
   Finding,
   FindingStatus,
@@ -7,10 +12,10 @@ import type {
   LogRow,
   Project,
   Run,
-  Severity,
 } from "./content/types.ts";
 import { KINDS } from "./events.ts";
 import { Icon, type IconName } from "./icons.tsx";
+import { levelOf } from "./severity-level.ts";
 
 /** Where the console is: "findings", "findings/SUN-66", "agents/cart", "reviews", "reviews/SUN-58", "runs/R-48", "settings/usage". */
 export type Place = string;
@@ -50,47 +55,22 @@ export type ConsoleState = {
   setValue: (id: string, value: number) => void;
 };
 
-export const STATUS: Record<FindingStatus, string> = {
-  triage: "Triage",
-  planned: "Planned",
-  progress: "In progress",
-  fixed: "Fixed",
-  invalid: "Invalid",
-  duplicate: "Duplicate",
+type WorkflowState = ComponentProps<typeof FindingStateMark>["state"] & {};
+/** The states a workspace starts with. src/finding-workflow.ts has them too, but brings its schemas along. */
+const STATES: Record<FindingStatus, WorkflowState> = {
+  triage: { key: "triage", name: "Triage", category: "open" },
+  planned: { key: "planned", name: "Planned", category: "open" },
+  progress: { key: "in_progress", name: "In progress", category: "open" },
+  fixed: { key: "fixed", name: "Fixed", category: "done" },
+  invalid: { key: "invalid", name: "Invalid", category: "canceled" },
+  duplicate: { key: "duplicate", name: "Duplicate", category: "canceled" },
 };
+/** A fix that is still to be checked shows as a state of its own. */
+export const stateOf = (status: FindingStatus, checking = false) =>
+  checking ? CHECKING_FIX : STATES[status];
+export const STATUSES = Object.keys(STATES) as FindingStatus[];
 export const pending = (s: FindingStatus) =>
   s === "triage" || s === "planned" || s === "progress";
-
-const STATUS_LOOK: Record<FindingStatus, { icon: IconName; color: string }> = {
-  triage: { icon: "inbox", color: "text-[#a4a4a2]" },
-  planned: { icon: "scheduled", color: "text-[#a4a4a2]" },
-  progress: { icon: "wrench", color: "text-highlight" },
-  fixed: { icon: "check", color: "text-success" },
-  invalid: { icon: "close", color: "text-danger" },
-  duplicate: { icon: "link", color: "text-[#a4a4a2]" },
-};
-
-/** Each state has its own shape. Gold is for work under way. */
-export function StatusMark({
-  status,
-  checking,
-}: {
-  status: FindingStatus;
-  /** Marked fixed, and Lux has not checked it yet. */
-  checking?: boolean;
-}) {
-  if (checking)
-    return (
-      <span
-        aria-hidden="true"
-        className="spin size-4 shrink-0 rounded-full border-2 border-white/[0.16] border-r-highlight"
-      />
-    );
-  const { icon, color } = STATUS_LOOK[status];
-  return <Icon name={icon} className={`size-4 shrink-0 ${color}`} />;
-}
-export const statusName = (status: FindingStatus, checking: boolean) =>
-  checking ? "Checking fix" : STATUS[status];
 
 /** The mark in the list. Its name shows on hover, and is always there on a phone or a touch screen. */
 export function ListMark({
@@ -100,37 +80,16 @@ export function ListMark({
   status: FindingStatus;
   checking: boolean;
 }) {
-  const name = statusName(status, checking);
+  const state = stateOf(status, checking);
   return (
     <span
-      data-tip={name}
+      data-tip={state.name}
       className="relative flex h-5 items-center justify-end gap-1 whitespace-nowrap"
     >
-      <StatusMark status={status} checking={checking} />
+      <FindingStateMark state={state} />
       <span className="text-[max(0.75rem,12px)] text-[#a4a4a2] lg:[@media(hover:hover)]:sr-only">
-        {name}
+        {state.name}
       </span>
-    </span>
-  );
-}
-
-const LEVELS: Severity[] = ["Low", "Medium", "High", "Critical"];
-
-/** Quiet on purpose: red is for something failing, not for a word. The squares fill from the bottom left. */
-export function SeverityMark({ level }: { level: Severity }) {
-  const at = LEVELS.indexOf(level);
-  return (
-    <span className="inline-flex items-center gap-2 whitespace-nowrap">
-      <span aria-hidden="true" className="grid grid-cols-2 gap-[0.125rem]">
-        {[2, 3, 0, 1].map((i) => (
-          <span
-            key={i}
-            className={`size-[0.3125rem] ${i <= at ? "bg-[#a4a4a2]" : "bg-white/[0.16]"}`}
-          />
-        ))}
-      </span>
-      {level}
-      <span className="sr-only"> severity</span>
     </span>
   );
 }
@@ -488,7 +447,7 @@ export function Log({
             </span>
             {found ? (
               <span className="flex items-center gap-2 whitespace-nowrap">
-                <SeverityMark level={found.severity} />
+                <SeverityMark level={levelOf(found.severity)} />
                 <Icon name="chevron" className="size-4 text-[#858585]" />
               </span>
             ) : (

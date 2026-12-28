@@ -1,4 +1,7 @@
 import type { ReactNode } from "react";
+import { FindingStateMark } from "../../web/finding-state-mark.tsx";
+import { SeverityMark } from "../../web/severity-mark.tsx";
+import { levelOf } from "./severity-level.ts";
 import type { Finding, Fixed, Run, ShotBlock } from "./content/types.ts";
 import {
   Counts,
@@ -6,9 +9,7 @@ import {
   fixName,
   Log,
   pending,
-  SeverityMark,
-  StatusMark,
-  statusName,
+  stateOf,
   sum,
   type ConsoleState,
 } from "./console-parts.tsx";
@@ -184,10 +185,10 @@ export function FindingPane({
         {f.title}
       </h3>
       <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[#a8a8a6]">
-        <SeverityMark level={f.severity} />
+        <SeverityMark level={levelOf(f.severity)} />
         <span className="inline-flex items-center gap-[0.4375rem]">
-          <StatusMark status={f.status} checking={checking} />
-          {statusName(f.status, checking)}
+          <FindingStateMark state={stateOf(f.status, checking)} />
+          {stateOf(f.status, checking).name}
         </span>
         {f.checked && <span>Reproduced by a second agent</span>}
       </p>

@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import type { Report } from "../../results-data.ts";
 import { PublicLink } from "../action-link.tsx";
-import { SeverityMark } from "../console-parts.tsx";
+import { SeverityMark } from "../../../web/severity-mark.tsx";
+import { levelOf } from "../severity-level.ts";
 import { Menu, MenuChoices } from "../console-menu.tsx";
 import { Icon } from "../icons.tsx";
 import { LINK } from "../reading/prose.tsx";
@@ -169,7 +170,7 @@ function Row({ report }: { report: Report }) {
           <span className={result === "Real" ? "text-[#c4c4c2]" : ""}>
             {result}
           </span>
-          <SeverityMark level={severity} />
+          <SeverityMark level={levelOf(severity)} />
           <span>{app}</span>
           {wrongDetail && <span>Wrong detail</span>}
         </span>

@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { SeverityMark } from "../../web/severity-mark.tsx";
+import { levelOf } from "./severity-level.ts";
 import { ActionLink } from "./action-link.tsx";
 import { DiffLines } from "./console-diff.tsx";
 import { Excerpt } from "./console-finding.tsx";
-import { Counts, SeverityMark } from "./console-parts.tsx";
+import { Counts } from "./console-parts.tsx";
 import { diffs } from "./content/fixes.ts";
 import { story, walkthrough, type WalkPanel } from "./content/story.ts";
 import { Icon, type IconName } from "./icons.tsx";
@@ -75,7 +77,7 @@ function Panel({ panel }: { panel: WalkPanel }) {
     case "report":
       return (
         <>
-          <Title note={<SeverityMark level={story.severity} />}>
+          <Title note={<SeverityMark level={levelOf(story.severity)} />}>
             {story.title}
           </Title>
           <p className="leading-6 text-[#c4c4c2]">{story.impact}</p>

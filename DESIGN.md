@@ -57,7 +57,7 @@ File names below are in `app/homepage` unless they have a path.
 
 **C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for the hero, and for one small highlight in a section, such as a label on one card. In the hero, gold is code with a bug and blue is its fix. Neither may show a status, a severity, or a chart series, except gold may identify active work and fix verification in dashboard findings (D3a). Use a semantic token for that purpose with a contrast-safe light-theme value; do not reuse the brand token elsewhere.
 
-**C6.** Severity must stay neutral gray and have a word. Outside dashboard findings, copy `SeverityMark` in `console-parts.tsx`. For dashboard findings use the four-cell severity grid (D3a); do not color its cells or use it to represent workflow state.
+**C6.** Severity must stay neutral gray and have a word. Use the four-cell severity grid (D3a), `SeverityMark` in [web/severity-mark.tsx](web/severity-mark.tsx), on public pages too; do not color its cells or use it to represent workflow state.
 
 **C7.** Color must never be the only signal. Put a word, an icon, or a sign (+ or −) beside it.
 
@@ -174,25 +174,25 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 
 **P1.** Reuse these. You must not make a second version of one.
 
-| Need                   | Copy                                            | Notes                                                                                          |
-| ---------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Button on a page       | `PillButton` in `ui.tsx`                        | `3.75rem` high. Cream for the main action, dark for the other, `outline` over the hero         |
-| Button in the console  | `Button` in `console-parts.tsx`                 | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream                                      |
-| Icon button            | `Filter` in `console-filter.tsx`                | Needs `aria-label` and `data-tip`                                                              |
-| Text link on a page    | `TextLink` in `action-link.tsx`                 | Bright text and an arrow                                                                       |
-| Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                                              |
-| Choose one of a few    | `Segmented` in `segmented.tsx`                  | The chosen one slides into place                                                               |
-| Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                                                |
-| List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard inbox, the workflow mark is at the right end of the row (D3a)                 |
-| Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                                               |
-| Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                                                |
-| Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px                              |
-| Recording of a bug     | `BugRecording` in `results/bug-recording.tsx`   | The real app, never drawn or edited. The steps follow the video                                |
-| Long list that opens   | `ReportList` in `results/report-list.tsx`       | Titles first. A row opens in place                                                             |
-| Steps of a walkthrough | The step list in `walkthrough-player.tsx`       | The failing step is red                                                                        |
-| Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                                                 |
-| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Outside dashboard findings (D3a): open is a ring, in progress a half ring, fixed a green check |
-| Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                                                  |
+| Need                   | Copy                                                                                  | Notes                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Button on a page       | `PillButton` in `ui.tsx`                                                              | `3.75rem` high. Cream for the main action, dark for the other, `outline` over the hero |
+| Button in the console  | `Button` in `console-parts.tsx`                                                       | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream                              |
+| Icon button            | `Filter` in `console-filter.tsx`                                                      | Needs `aria-label` and `data-tip`                                                      |
+| Text link on a page    | `TextLink` in `action-link.tsx`                                                       | Bright text and an arrow                                                               |
+| Link inside a sentence | `Jump` in `console-finding.tsx`                                                       | Always underlined                                                                      |
+| Choose one of a few    | `Segmented` in `segmented.tsx`                                                        | The chosen one slides into place                                                       |
+| Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`                                              | Chosen filters show as `Chips` under the header                                        |
+| List of findings       | The finding rows in `console-demo.tsx`                                                | In the dashboard inbox, the workflow mark is at the right end of the row (D3a)         |
+| Name and value         | `Rows` in `bento.tsx`                                                                 | A `dl`, with values on the right                                                       |
+| Settings               | `Block`, `List`, `Row` in `console-rows.tsx`                                          |                                                                                        |
+| Table of items         | `RunRow`, `Group` in `console-parts.tsx`                                              | One column template for every row. Two lines per row below 1024px                      |
+| Recording of a bug     | `BugRecording` in `results/bug-recording.tsx`                                         | The real app, never drawn or edited. The steps follow the video                        |
+| Long list that opens   | `ReportList` in `results/report-list.tsx`                                             | Titles first. A row opens in place                                                     |
+| Steps of a walkthrough | The step list in `walkthrough-player.tsx`                                             | The failing step is red                                                                |
+| Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx`                                       | A sign and a tint on each line                                                         |
+| Status                 | `FindingStateMark` in `web/finding-state-mark.tsx`, `PullMark` in `console-parts.tsx` | For a finding, the workflow marks of D3a, on public pages too                          |
+| Nothing to show        | `nothing` and `empty` in `console-demo.tsx`                                           | Says what is missing, and gives one next step                                          |
 
 **P2.** A view must have at most one cream button.
 

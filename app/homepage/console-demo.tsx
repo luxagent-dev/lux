@@ -9,6 +9,8 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { SeverityMark } from "../../web/severity-mark.tsx";
+import { levelOf } from "./severity-level.ts";
 import {
   consoleDemo,
   findings as FINDINGS,
@@ -36,8 +38,7 @@ import {
   pending,
   RunRow,
   ListMark,
-  SeverityMark,
-  STATUS,
+  stateOf,
   type ConsoleState,
   type Place,
 } from "./console-parts.tsx";
@@ -406,7 +407,7 @@ export function ConsoleDemo() {
       if (status[fid] === to) return;
       setStatuses((all) => ({ ...all, [fid]: to }));
       setWaiting((all) => all.filter((x) => x !== fid));
-      say(`Moved to ${STATUS[to]}`);
+      say(`Moved to ${stateOf(to).name}`);
       if (!pending(to)) leave(fid);
       catchFocus();
     },
@@ -774,7 +775,7 @@ export function ConsoleDemo() {
                       checking={waiting.includes(f.id)}
                     />
                     <span className="flex min-w-0 items-center gap-2 text-[max(0.75rem,12px)] leading-4 text-[#858585]">
-                      <SeverityMark level={f.severity} />
+                      <SeverityMark level={levelOf(f.severity)} />
                       <span className="truncate">{f.page}</span>
                     </span>
                     <span className="text-right text-[max(0.75rem,12px)] leading-4 tabular-nums text-[#858585]">

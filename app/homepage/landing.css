@@ -12,6 +12,8 @@
  *   (.landing.landing).
  */
 @import "tailwindcss/theme" theme(reference inline);
+/* The marks of a finding are the dashboard's own. */
+@import "../../web/finding-marks.css";
 
 /*
  * What text shows in until its own font loads (typefaces.ts), scaled to the same width, so
@@ -639,6 +641,17 @@ html .landing .nav:not(:has(.nav-links)) {
 
   .live-dot {
     animation: landing-live-dot 2s ease-in-out infinite;
+  }
+
+  /* The dashboard's marks, sized in rem like everything else here. */
+  .severity-mark,
+  .finding-workflow-mark {
+    --space-half: 0.125rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+  }
+  .severity-mark {
+    gap: 0.5rem;
   }
 
   .spin {
