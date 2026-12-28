@@ -321,6 +321,11 @@ try {
         await page.getByRole("button", { name: "Edit agent settings" }).click();
         await editor.getByLabel("Branch").waitFor();
         assert.equal(await editor.locator("#f-task").count(), task ? 1 : 0);
+        // A long project name must not push its box out of the window.
+        const project = (await editor
+          .getByRole("combobox", { name: "Project" })
+          .boundingBox())!;
+        assert(project.x + project.width <= width);
         if (!task) await shot("settings");
         await page.keyboard.press("Escape");
         await editor.waitFor({ state: "detached" });
