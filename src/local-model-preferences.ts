@@ -1,13 +1,14 @@
+import { modelInput } from "./model-input.ts";
 import * as z from "zod";
 import {
   readCliConfig,
   removeCliConfig,
   writeCliConfig,
 } from "./cli-config.ts";
-import { MODEL_IDS, DEFAULT_MODEL, modelProvider } from "./models.ts";
+import { DEFAULT_MODEL, modelProvider } from "./models.ts";
 import { acceptedModel } from "./model-command.ts";
 
-const schema = z.object({ model: z.enum(MODEL_IDS).optional() }).strict();
+const schema = z.object({ model: modelInput.optional() }).strict();
 const FILE = "models.json";
 export async function localModelPreferences() {
   return (await readCliConfig(FILE, schema)) || {};

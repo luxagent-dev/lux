@@ -1,6 +1,6 @@
 import * as z from "zod";
 import { httpUrl } from "./http-url.ts";
-import { MODEL_IDS, PROVIDERS, modelProvider } from "./models.ts";
+import { MODEL_IDS, currentModel, PROVIDERS, modelProvider } from "./models.ts";
 import { EXECUTION_IDS } from "./execution.ts";
 import { workspaceRoles, policyCapabilityRoles } from "./workspace-roles.ts";
 const unique = <T>(items: T[]) => new Set(items).size === items.length;
@@ -33,10 +33,18 @@ export const workspacePolicyInput = z
       .nullable()
       .default(null),
     models: z
-      .array(z.enum(MODEL_IDS))
-      .min(1)
-      .max(MODEL_IDS.length)
-      .refine(unique)
+      .preprocess(
+        (values) => {
+          if (
+            !Array.isArray(values) ||
+            values.length > MODEL_IDS.length + 1 ||
+            !unique(values)
+          )
+            return values;
+          return [...new Set(values.map(currentModel))];
+        },
+        z.array(z.enum(MODEL_IDS)).min(1).max(MODEL_IDS.length).refine(unique),
+      )
       .nullable()
       .default(null),
     executions: z

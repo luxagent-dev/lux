@@ -137,7 +137,7 @@ export function AgentLatestResult({
           {regression
             ? `Regression ${regression} on ${date(detail.run.createdAt)}`
             : !terminalRun(detail.run.state)
-              ? `Testing now, started ${date(detail.run.createdAt)}`
+              ? `Running now, started ${date(detail.run.createdAt)}`
               : detail.run.state === "completed"
                 ? `Last checked ${date(detail.run.createdAt)}`
                 : `The last run did not finish${

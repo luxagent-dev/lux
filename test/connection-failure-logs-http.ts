@@ -107,7 +107,7 @@ try {
       reason: /Sign in to connect Linear/,
     },
   ];
-  const receipt = [];
+  const receipt: { name: string; status: number; reason?: string }[] = [];
   for (const item of cases) {
     const response: Response = await fetch(app.origin + item.path, {
       ...item.init,
@@ -130,6 +130,33 @@ try {
       name: item.name,
       status: response.status,
       reason: found[0]!.error.message,
+    });
+  }
+  // Someone who says no on GitHub, or whose request ran out, is back in Lux on
+  // the page that asked, and can try again.
+  for (const [path, outcome] of [
+    ["callback?error=access_denied", "cancelled"],
+    [`callback?code=${secret}&state=${secret}`, "failed"],
+    [`setup?installation_id=7&state=${secret}`, "failed"],
+  ]) {
+    const signedIn = app.headers(app.operatorUserId);
+    const response: Response = await fetch(
+      `${app.origin}/api/integrations/github/${path}`,
+      {
+        redirect: "manual",
+        headers: {
+          ...signedIn,
+          cookie: `${signedIn.cookie}; lux_github_return=repositories`,
+        },
+      },
+    );
+    assert.equal(response.status, 307, `${path}: ${await response.text()}`);
+    const target = new URL(response.headers.get("location")!);
+    assert.equal(target.searchParams.get("github"), outcome);
+    assert.match(target.pathname, /\/findings$/);
+    receipt.push({
+      name: `GitHub ${path!.split("?")[0]} ${outcome}`,
+      status: 307,
     });
   }
   assert(!JSON.stringify(lines).includes(secret), "No sent value is logged.");

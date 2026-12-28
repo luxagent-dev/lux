@@ -11,6 +11,7 @@ import {
   opensRepository,
   projectRepository,
   repositoryPage,
+  treePath,
 } from "./repository-address.ts";
 import { INVESTIGATION_TASK } from "./test-defaults.ts";
 import { quickstartInput } from "./quickstart-inputs.ts";
@@ -19,7 +20,13 @@ export function referenceUrls(prompt: string) {
   return [
     ...new Set(
       (prompt.match(/https?:\/\/[^\s<>"']+/g) || [])
-        .map((value) => value.replace(/[.,;!?)}\]]+$/, ""))
+        .map((value) => {
+          const link = value.replace(/[.,;!?)}\]]+$/, "");
+          // A bracket that opens inside the address belongs to it.
+          return /\([^()]*$/.test(link) && value.startsWith(`${link})`)
+            ? `${link})`
+            : link;
+        })
         .filter((value) => {
           try {
             const url = new URL(value);
@@ -41,7 +48,7 @@ export function referenceUrls(prompt: string) {
 // in the task.
 async function linkedBranch(link = "") {
   const { repository, page } = repositoryPage(link) ?? {};
-  const branch = branchName.safeParse(/^tree\/(.+)$/.exec(page ?? "")?.[1]);
+  const branch = branchName.safeParse(treePath(page));
   if (!repository || !branch.success) return undefined;
   return newestCommit(repository, branch.data).then(
     () => branch.data,

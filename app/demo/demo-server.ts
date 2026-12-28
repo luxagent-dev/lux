@@ -30,7 +30,12 @@ import {
 import { initialScheduleTime } from "../../src/schedule.ts";
 import { siteOrigins } from "../../src/site.ts";
 import { verificationSettingsSchema } from "../../src/verification-settings.ts";
-import { MODELS, MODEL_IDS, modelProvider } from "../../src/models.ts";
+import {
+  MODELS,
+  MODEL_IDS,
+  currentModel,
+  modelProvider,
+} from "../../src/models.ts";
 import { runFinished } from "../../src/run-transitions.ts";
 import { runLogPage } from "../../src/run-logs.ts";
 import { newBugFinding, repeatBugFinding } from "../../src/bug-suggestions.ts";
@@ -1294,10 +1299,11 @@ export function createServer(db: Db, onChange: () => void) {
         projectId,
         name,
         task,
-        model:
+        model: currentModel(
           (input.model as Agent["model"]) ||
-          current?.model ||
-          db.launchDefaults.model,
+            current?.model ||
+            db.launchDefaults.model,
+        ),
       },
       current?.createdAt,
     );
@@ -2398,8 +2404,9 @@ export function createServer(db: Db, onChange: () => void) {
     if (path === "/api/account/launch-defaults") {
       if (method === "PATCH" || method === "PUT") {
         if (typeof input.model === "string")
-          db.launchDefaults.model =
-            input.model as typeof db.launchDefaults.model;
+          db.launchDefaults.model = currentModel(
+            input.model as typeof db.launchDefaults.model,
+          );
         if (typeof input.verificationMaxMinutes === "number")
           db.launchDefaults.verificationMaxMinutes =
             input.verificationMaxMinutes;

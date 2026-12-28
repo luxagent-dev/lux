@@ -57,8 +57,9 @@ import { mergeRunDetail, newestRunRecord } from "../src/run-detail-updates.ts";
 import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
 
 import {
-  DEFAULT_MODEL,
   MODELS,
+  PROVIDERS,
+  runModel,
   modelProvider,
   type ProviderId,
 } from "../src/models.ts";
@@ -1231,6 +1232,14 @@ export function Dashboard({
       setInvestigation({});
       replaceAddress(window.location.pathname + window.location.hash);
     }
+    if (["cancelled", "failed"].includes(callbackParams.get("github") ?? "")) {
+      setNotice(
+        callbackParams.get("github") === "cancelled"
+          ? "GitHub is not connected, because the request was cancelled."
+          : "Could not connect GitHub. Try again.",
+      );
+      replaceAddress(window.location.pathname + window.location.hash);
+    }
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
     let syncedPath = window.location.pathname;
@@ -1460,7 +1469,18 @@ export function Dashboard({
       );
     }
   };
+  // A link can open the form for someone who may only look.
+  const refused = !!investigation && !!state && !allowed(state, "write");
+  useEffect(() => {
+    if (!refused) return;
+    setInvestigation(undefined);
+    setNotice("Ask an admin or an operator to start an investigation.");
+  }, [refused, setNotice]);
   const openProviderKeys: OpenProviderKeys = (provider) => {
+    if (state && !allowed(state, "credentials"))
+      return setNotice(
+        `Ask an admin to add a key for ${PROVIDERS[provider]}, then run this agent.`,
+      );
     setKeyProvider(provider);
     setDialog("openai");
   };
@@ -2293,7 +2313,7 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
-      {investigation ? (
+      {investigation && !refused ? (
         <DeferredContent
           title="New investigation"
           close={() => setInvestigation(undefined)}
@@ -2342,9 +2362,20 @@ export function Dashboard({
             .map((project) => project.origin)}
           start={start}
           close={() => setQuickStartOpen(false)}
-          manual={() => {
+          manual={({ task, origin }) => {
             setQuickStartOpen(false);
-            openEditor({ type: "agent" });
+            const apps = state.projects.filter(
+              (project) => !projectRepository(project),
+            );
+            openEditor({
+              type: "agent",
+              draft: {
+                task,
+                projectId: (
+                  apps.find((project) => project.origin === origin) ?? apps[0]
+                )?.id,
+              },
+            });
           }}
         />
       ) : null}
@@ -4868,7 +4899,7 @@ function AgentView({
               ) : null}
               <SettingsRow
                 label="Model"
-                value={MODELS[agent.model || DEFAULT_MODEL].name}
+                value={MODELS[runModel(agent.model)].name}
               />
               <SettingsRow
                 label="Billing"
@@ -7591,7 +7622,12 @@ function RunDetails({ detail }: { detail: Detail }) {
         <h3>Technical details</h3>
         <Facts
           items={[
-            ["Model", run.model || "Not recorded"],
+            [
+              "Model",
+              run.model === "gemini-4-carbon"
+                ? MODELS["gemini-4-carbon"].name
+                : run.model || "Not recorded",
+            ],
             ...(run.providerKeyName
               ? [["Billing account", run.providerKeyName] as [string, string]]
               : []),
