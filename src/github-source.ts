@@ -18,7 +18,7 @@ function packets(body: Buffer) {
     // Sizes below 4 are separators without text.
     if (!(size > 4)) at += 4;
     else {
-      lines.push(body.toString("utf8", at + 4, at + size).trimEnd());
+      lines.push(body.toString("utf8", at + 4, at + size).replace(/\n$/, ""));
       at += size;
     }
   }

@@ -311,12 +311,14 @@ export const runStartSchema = z
     "A key revision requires its key alias.",
   );
 
-// Git's own rules for a branch name, without the rarer characters.
+// Git's own rules for a branch name (git check-ref-format). GitHub allows 255
+// characters. A name may hold quotes, $ and line separators, so never put one
+// in a command, and encode it in an address.
 export const branchName = z
   .string()
-  .max(200)
+  .max(255)
   .regex(
-    /^(?![/.-])(?!.*(?:\.\.|\/[/.]|\.lock(?:\/|$)))[A-Za-z0-9._/#+@-]+(?<![/.])$/,
+    /^(?![/.-]|@$)(?![^]*(?:\.\.|\/[/.]|@\{|\.lock(?:\/|$)))[^\0-\x20\x7f~^:?*[\\]+(?<![/.])$/,
     "Use a branch name, such as main.",
   );
 const agentFields = {
@@ -1358,6 +1360,9 @@ export function sameEndpoint(
   return a.origin === b.origin && a.pathname === b.pathname;
 }
 export function scopeOverlap(a: Snapshot, b: Snapshot): boolean {
+  // Runs that only read a repository can't disturb each other.
+  if (projectRepository(a.project) && projectRepository(b.project))
+    return false;
   return (
     targetOrigins(a).some((origin) => targetOrigins(b).includes(origin)) &&
     overlap(a.agent, { ...b.agent, projectId: a.agent.projectId })

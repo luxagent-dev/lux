@@ -70,7 +70,13 @@ export function investigationTask({
   branch: string;
   commit: string;
 }) {
-  return `Repository: https://github.com/${repository}, branch ${branch}, commit ${commit}. This command clones that commit into a new temporary folder and prints the folder:
+  // Quoted, because a branch name can hold words and line separators.
+  const name = JSON.stringify(branch).replace(
+    /[\x80-\x9f\u2028\u2029]/g,
+    (character) =>
+      `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  return `Repository: https://github.com/${repository}, branch ${name}, commit ${commit}. This command clones that commit into a new temporary folder and prints the folder:
 ${cloneCommand(repository, commit)}
 It leaves out pictures, sound, video, fonts, PDF and ZIP files to save time. A file that git ls-files lists but the folder does not have was left out; it is not a missing file. If you cannot clone it, report that as a blocker and stop.`;
 }
