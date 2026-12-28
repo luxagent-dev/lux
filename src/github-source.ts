@@ -1,4 +1,4 @@
-import { ensure } from "./domain.ts";
+import { ensure, UserError } from "./domain.ts";
 import { repositoryUrl } from "./repository-address.ts";
 
 // Reads public repositories the way Git does. These addresses need no token,
@@ -6,6 +6,8 @@ import { repositoryUrl } from "./repository-address.ts";
 
 const TIMEOUT_MS = 10000;
 const MAX_FILE_BYTES = 2_000_000;
+const MAX_BRANCHES = 500;
+const BRANCHES = "refs/heads/";
 
 // One line of Git's wire format: its length in hex, then the text.
 const packet = (text: string) =>
@@ -43,12 +45,8 @@ async function boundedBody(response: Response) {
   return Buffer.concat(chunks);
 }
 
-/** The branch to read, or the default one, and its newest commit. */
-export async function newestCommit(
-  repository: string,
-  branch?: string | null,
-): Promise<{ branch: string; commit: string }> {
-  const wanted = branch ? `refs/heads/${branch}` : "HEAD";
+// The commit, name and attributes of each ref that starts with a prefix.
+async function listRefs(repository: string, prefixes: string[]) {
   const response = await fetch(
     `${repositoryUrl(repository)}.git/git-upload-pack`,
     {
@@ -58,7 +56,7 @@ export async function newestCommit(
         accept: "application/x-git-upload-pack-result",
         "git-protocol": "version=2",
       },
-      body: `${packet("command=ls-refs\n")}0001${packet("symrefs\n")}${packet(`ref-prefix ${wanted}\n`)}0000`,
+      body: `${packet("command=ls-refs\n")}0001${packet("symrefs\n")}${prefixes.map((prefix) => packet(`ref-prefix ${prefix}\n`)).join("")}0000`,
       redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     },
@@ -74,14 +72,27 @@ export async function newestCommit(
   );
   const body = await boundedBody(response);
   if (!body) throw new Error("GitHub sent an unexpectedly long answer.");
-  for (const line of packets(body)) {
-    const [commit, name, ...attributes] = line.split(" ");
-    if (name !== wanted || !/^[a-f0-9]{40}$/.test(commit!)) continue;
+  return packets(body).flatMap((line) => {
+    const [commit = "", name = "", ...attributes] = line.split(" ");
+    if (!/^[a-f0-9]{40}$/.test(commit)) return [];
     const target = attributes
-      .find((item) => item.startsWith("symref-target:refs/heads/"))
-      ?.slice("symref-target:refs/heads/".length);
-    return { branch: branch || target || "HEAD", commit: commit! };
-  }
+      .find((item) => item.startsWith(`symref-target:${BRANCHES}`))
+      ?.slice(`symref-target:${BRANCHES}`.length);
+    return [{ commit, name, target }];
+  });
+}
+
+/** The branch to read, or the default one, and its newest commit. */
+export async function newestCommit(
+  repository: string,
+  branch?: string | null,
+): Promise<{ branch: string; commit: string }> {
+  const wanted = branch ? `${BRANCHES}${branch}` : "HEAD";
+  const ref = (await listRefs(repository, [wanted])).find(
+    (item) => item.name === wanted,
+  );
+  if (ref)
+    return { branch: branch || ref.target || "HEAD", commit: ref.commit };
   ensure(
     false,
     branch
@@ -89,6 +100,25 @@ export async function newestCommit(
       : `${repository} has no commits.`,
     409,
   );
+}
+
+/** The branches of a public repository. `more` says that the list is cut off. */
+export async function repositoryBranches(repository: string) {
+  const refs = await listRefs(repository, ["HEAD", BRANCHES]).catch((error) => {
+    if (error instanceof UserError) throw error;
+    // The API hides the text of an error with status 500 or higher.
+    throw new UserError("GitHub did not answer. Try again.", 409);
+  });
+  ensure(refs.length, `${repository} has no commits.`, 409);
+  const branches = refs
+    .filter((item) => item.name.startsWith(BRANCHES))
+    .map((item) => item.name.slice(BRANCHES.length));
+  return {
+    repository,
+    defaultBranch: refs.find((item) => item.name === "HEAD")?.target ?? null,
+    branches: branches.slice(0, MAX_BRANCHES),
+    more: branches.length > MAX_BRANCHES,
+  };
 }
 
 /** A file at one commit, or nothing when it isn't there or is too large. */

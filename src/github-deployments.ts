@@ -103,7 +103,13 @@ export const gh = {
   }),
   installationRepositories: z.object({
     total_count: z.number(),
-    repositories: z.array(z.object({ id: z.number(), full_name: z.string() })),
+    repositories: z.array(
+      z.object({
+        id: z.number(),
+        full_name: z.string(),
+        private: z.boolean().optional(),
+      }),
+    ),
   }),
   repositoryId: z.object({ id: z.number(), full_name: z.string() }),
   repository: z.object({
@@ -532,9 +538,12 @@ export async function installationRepositoryPage(
     token,
   );
   return {
-    repositories: result.repositories.map(({ id, full_name }) => ({
-      id,
-      full_name,
+    repositories: result.repositories.map((repository) => ({
+      id: repository.id,
+      full_name: repository.full_name,
+      ...(repository.private === undefined
+        ? {}
+        : { private: repository.private }),
     })),
     hasMore: page * 100 < result.total_count,
   };
@@ -865,6 +874,11 @@ export function githubReturnDestination(
   const destination = new URL(appOrigin());
   if (!agentId && (returnTo === "reviews" || returnTo === "checks")) {
     destination.hash = returnTo;
+    return destination;
+  }
+  if (!agentId && returnTo === "repositories") {
+    destination.searchParams.set("github", "repositories");
+    destination.hash = "findings";
     return destination;
   }
   destination.searchParams.set("github", "connected");

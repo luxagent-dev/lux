@@ -421,7 +421,13 @@ export const customerGuide = {
       "GET",
       "/deployments/github/repositories",
       "read",
-      "List repositories for a connected GitHub installation. Query: {installationId, page?}.",
+      "List repositories for a connected GitHub installation, and whether each is private. Query: {installationId, page?}.",
+    ],
+    [
+      "GET",
+      "/repositories/branches",
+      "write",
+      "List the branches of a public GitHub repository and its default branch. Query: {repository} as owner/repository. more is true when only the first branches are listed.",
     ],
     [
       "PUT",

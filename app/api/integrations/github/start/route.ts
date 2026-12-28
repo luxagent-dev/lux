@@ -33,7 +33,7 @@ async function execute(request: NextRequest) {
     });
     response.cookies.set(
       "lux_github_return",
-      ["reviews", "checks"].find(
+      ["reviews", "checks", "repositories"].find(
         (page) => page === request.nextUrl.searchParams.get("returnTo"),
       ) ?? "",
       {
