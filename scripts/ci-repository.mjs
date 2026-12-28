@@ -51,7 +51,15 @@ function startDatabase(port) {
     const server = spawn(
       join(folder, "postgres"),
       [
-        ...["-D", data, "-h", "127.0.0.1", "-p", String(port), "-k", ""],
+        "-D",
+        data,
+        "-h",
+        "127.0.0.1",
+        "-p",
+        String(port),
+        // Only the port, because the usual folder for the socket needs root.
+        "-k",
+        "",
         ...settings,
       ],
       { stdio: "ignore" },
@@ -66,8 +74,15 @@ function startDatabase(port) {
   const id = execFileSync(
     "podman",
     [
-      ...["run", "-d", "--rm", "-p", `127.0.0.1:${port}:5432`],
-      ...["-e", "POSTGRES_USER=lux", "-e", "POSTGRES_HOST_AUTH_METHOD=trust"],
+      "run",
+      "-d",
+      "--rm",
+      "-p",
+      `127.0.0.1:${port}:5432`,
+      "-e",
+      "POSTGRES_USER=lux",
+      "-e",
+      "POSTGRES_HOST_AUTH_METHOD=trust",
       image,
       ...settings,
     ],
