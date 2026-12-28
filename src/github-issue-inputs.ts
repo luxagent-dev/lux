@@ -15,3 +15,12 @@ export const githubIssueRepositorySchema = z
 export const githubIssueInputSchema = z
   .object({ repository: githubIssueRepositorySchema })
   .strict();
+export const repositoryBranchesSchema = githubIssueInputSchema.extend({
+  link: z
+    .string()
+    .max(1000)
+    .optional()
+    .describe(
+      "What a GitHub link holds after /tree/: a branch, and perhaps a folder.",
+    ),
+});

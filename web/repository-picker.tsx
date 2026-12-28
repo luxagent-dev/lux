@@ -4,12 +4,13 @@ import { Input } from "@cloudflare/kumo/components/input";
 import {
   projectRepository,
   repositoryPage,
+  treePath,
 } from "../src/repository-address.ts";
 import { ServiceLogo } from "./icons.tsx";
 import { leaveFor } from "./leave.ts";
 import { PlaceholderRows } from "./loading.tsx";
 import type { RequestFn, State } from "./model.ts";
-import { ReadError, useRead } from "./read-error.tsx";
+import { ReadError, readFailure, useRead } from "./read-error.tsx";
 import { workspaceApi } from "./workspace-api.ts";
 
 /** A repository to investigate, and the branch its link opened. */
@@ -36,15 +37,8 @@ export function typedRepository(text: string): RepositoryChoice | undefined {
       : `https://github.com/${value}`;
   const found = repositoryPage(address);
   if (!found) return undefined;
-  const branch = /^tree\/(.+)$/.exec(found.page)?.[1];
-  try {
-    return {
-      repository: found.repository,
-      ...(branch ? { branch: decodeURIComponent(branch) } : {}),
-    };
-  } catch {
-    return { repository: found.repository };
-  }
+  const branch = treePath(found.page);
+  return { repository: found.repository, ...(branch ? { branch } : {}) };
 }
 
 export const REPOSITORY_EXAMPLE = "https://github.com/owner/repository";
@@ -78,40 +72,60 @@ export function RepositoryPicker({
   const [repositories, setRepositories] = useState<GithubRepository[]>();
   // The next page to read for each GitHub account that has more.
   const [pages, setPages] = useState<Record<number, number>>({});
+  // The page that could not be read, and why, for each account it failed for.
+  const [failures, setFailures] = useState<
+    Record<number, { page: number; message: string; status?: number }>
+  >({});
   const [filter, setFilter] = useState("");
   const [loading, setLoading] = useState(false);
   const [refused, setRefused] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const readPages = useCallback(
     async (wanted: Record<number, number>, signal?: AbortSignal) => {
-      const found = await Promise.all(
-        Object.entries(wanted).map(async ([installation, page]) => ({
-          installation: Number(installation),
-          page,
-          ...(await request<{
-            repositories: GithubRepository[];
-            hasMore: boolean;
-          }>(
-            `/api/deployments/github/repositories?installationId=${installation}&page=${page}`,
-          )),
-        })),
+      // One broken connection must not hide the other accounts.
+      const answers = await Promise.all(
+        Object.entries(wanted).map(async ([id, page]) => {
+          const installation = Number(id);
+          try {
+            const answer = await request<{
+              repositories: GithubRepository[];
+              hasMore: boolean;
+            }>(
+              `/api/deployments/github/repositories?installationId=${id}&page=${page}`,
+            );
+            return { installation, page, answer };
+          } catch (cause) {
+            return { installation, page, failure: readFailure(cause) };
+          }
+        }),
       );
       if (signal?.aborted) return;
       setRepositories((known = []) => {
         const ids = new Set(known.map((item) => item.id));
         return [
           ...known,
-          ...found
-            .flatMap((item) => item.repositories)
+          ...answers
+            .flatMap((item) => item.answer?.repositories ?? [])
             .filter((item) => !ids.has(item.id)),
         ];
       });
-      setPages(
-        Object.fromEntries(
-          found
-            .filter((item) => item.hasMore)
+      const others = <T,>(current: Record<number, T>) =>
+        Object.entries(current).filter(([id]) => !(id in wanted));
+      setPages((current) =>
+        Object.fromEntries([
+          ...others(current),
+          ...answers
+            .filter((item) => item.answer?.hasMore)
             .map((item) => [item.installation, item.page + 1]),
-        ),
+        ]),
+      );
+      setFailures((current) =>
+        Object.fromEntries([
+          ...others(current),
+          ...answers.flatMap(({ installation, page, failure }) =>
+            failure ? [[installation, { page, ...failure }]] : [],
+          ),
+        ]),
       );
     },
     [request],
@@ -151,6 +165,11 @@ export function RepositoryPicker({
     item.full_name.toLowerCase().includes(query),
   );
   const message = refused || error;
+  const more = Object.keys(pages).length > 0;
+  const load = (wanted: Record<number, number>) => {
+    setLoading(true);
+    void readPages(wanted).finally(() => setLoading(false));
+  };
   return (
     <div className="repository-picker">
       <form id="repository-form" onSubmit={submit} noValidate>
@@ -256,28 +275,35 @@ export function RepositoryPicker({
                 />
               ))}
             </ul>
-          ) : (
+          ) : filter || !Object.keys(failures).length ? (
             <p className="hint">
-              {filter ? "No matching repositories." : "No repositories yet."}
+              {!filter
+                ? "No repositories yet."
+                : more
+                  ? `None of the first ${repositories.length} repositories match. Load more to search the rest.`
+                  : "No matching repositories."}
             </p>
+          ) : null}
+          {connection.installations.map(
+            ({ installation_id, account_login }) => {
+              const failure = failures[installation_id];
+              return failure ? (
+                <ReadError
+                  key={installation_id}
+                  message={`Lux can't list the repositories of ${account_login}. ${failure.message}`}
+                  status={failure.status}
+                  pending={loading}
+                  retry={() => load({ [installation_id]: failure.page })}
+                />
+              ) : null;
+            },
           )}
-          {Object.keys(pages).length ? (
+          {more ? (
             <Button
               type="button"
               variant="ghost"
               disabled={loading}
-              onClick={() => {
-                setLoading(true);
-                void readPages(pages)
-                  .catch((cause) =>
-                    setRefused(
-                      cause instanceof Error
-                        ? cause.message
-                        : "Could not load more repositories.",
-                    ),
-                  )
-                  .finally(() => setLoading(false));
-              }}
+              onClick={() => load(pages)}
             >
               {loading ? "Loading…" : "More repositories"}
             </Button>

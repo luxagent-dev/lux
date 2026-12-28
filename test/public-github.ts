@@ -9,6 +9,8 @@ export function publicGithub(repositories: Record<string, string[]>) {
   const transport = globalThis.fetch;
   const github = {
     down: false,
+    /** Seconds that GitHub asks to wait. */
+    limited: 0,
     restore: () => {
       globalThis.fetch = transport;
     },
@@ -17,6 +19,11 @@ export function publicGithub(repositories: Record<string, string[]>) {
     const request = new Request(input, init);
     const url = new URL(request.url);
     if (url.hostname !== "github.com") return transport(input, init);
+    if (github.limited)
+      return new Response("", {
+        status: 429,
+        headers: { "retry-after": String(github.limited) },
+      });
     if (github.down) return new Response("", { status: 503 });
     const name = /^\/([^/]+\/[^/]+)\.git\/git-upload-pack$/
       .exec(url.pathname)?.[1]

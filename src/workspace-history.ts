@@ -1,3 +1,4 @@
+import { currentModel } from "./models.ts";
 import { newBugFindingSql, repeatBugFindingSql } from "./bug-suggestions.ts";
 import { agentSorts, agentStatuses } from "./agent-order.ts";
 import {
@@ -392,6 +393,7 @@ export async function workspaceHistory(
     for (const row of rows)
       row.data = {
         ...row.data,
+        ...(row.data.model ? { model: currentModel(row.data.model) } : {}),
         canMoveUp: !row.data.archivedAt && row.data.id !== edges.first,
         canMoveDown: !row.data.archivedAt && row.data.id !== edges.last,
       };

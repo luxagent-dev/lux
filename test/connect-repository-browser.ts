@@ -6,6 +6,12 @@
 // project; a member who is not an admin can't set one up, or is offered a GitHub
 // connection that the server refuses; a viewer is asked to set one up; the setup starts at another edge than the title or scrolls sideways; a
 // running app needs a project of its own, or can't be removed.
+// A link's branch beyond the first 500, or one that is gone, is dropped without a
+// word; a save whose answer was lost is repeated; one broken GitHub account hides
+// the others; a search claims that nothing matches before it has seen everything;
+// the second click of a double click closes the form; the keyboard focus is lost;
+// a GitHub address is taken for an app; the full form forgets the chosen app and
+// the typed task; a refusal on GitHub or a missing AI key says nothing useful.
 // Built dashboard, real handlers and PostgreSQL; sign-in and GitHub are synthetic.
 // Evidence: test-results/enterprise/connect-repository-browser.
 import "./clerk-accounts.ts";
@@ -20,6 +26,11 @@ import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
 const f = await enterpriseFixture("connect-repository");
 const github = publicGithub({
   "northwind/invoices": ["main", "next", "release/2.x"],
+  "northwind/busy": [
+    "main",
+    ...Array.from({ length: 600 }, (_, index) => `feature-${index}`),
+    "zeta",
+  ],
 });
 const app = await enterpriseBrowser(f, "connect-repository");
 const HEADING = "Lux finds bugs in your code while you sleep";
@@ -381,6 +392,274 @@ try {
     }),
   );
 
+  // The ways in which setting up goes wrong.
+  await Promise.all(
+    ([1440, 390] as const).map(async (width) => {
+      const { user, workspace } = await account();
+      const { context, page } = await app.page(user, workspace, width, "dark");
+      page.setDefaultTimeout(15_000);
+      const shot = (name: string) =>
+        page.screenshot({ path: `${app.output}/${name}-${width}.png` });
+      const origin = new URL(page.url()).origin;
+      const agents = async () => (await f.call(user, "/state")).data.agents;
+      const form = dialog(page);
+      const branch = form.getByLabel("Branch");
+      const open = async (address: string) => {
+        await page.evaluate(() => {
+          location.hash = "#agents";
+        });
+        const add = page.locator("#new-agent");
+        const first = page.locator("#first-repository");
+        await add.or(first).first().waitFor();
+        if (await first.count()) {
+          await first.fill(address);
+          await page.getByRole("button", { name: "Continue" }).click();
+          return;
+        }
+        await add.click();
+        await form.getByLabel("Public repository address").fill(address);
+        await form.getByRole("button", { name: "Continue" }).click();
+      };
+      await context.route("**/api/deployments/github", (route) =>
+        route.fulfill({
+          json: {
+            ...connection.connected,
+            installations: [
+              { installation_id: 7, account_login: "northwind" },
+              { installation_id: 8, account_login: "contoso" },
+            ],
+          },
+        }),
+      );
+      let broken = true;
+      await context.route(
+        "**/api/deployments/github/repositories?*",
+        (route) => {
+          const url = new URL(route.request().url());
+          if (url.searchParams.get("installationId") === "8")
+            return broken
+              ? route.fulfill({
+                  status: 429,
+                  json: {
+                    error:
+                      "GitHub is limiting requests from Lux. Try again in 12 minutes.",
+                  },
+                })
+              : route.fulfill({
+                  json: {
+                    repositories: [
+                      { id: 90, full_name: "contoso/store", private: false },
+                    ],
+                    hasMore: false,
+                  },
+                });
+          const second = url.searchParams.get("page") === "2";
+          return route.fulfill({
+            json: {
+              repositories: Array.from({ length: 6 }, (_, index) => ({
+                id: (second ? 20 : 10) + index,
+                full_name: `northwind/${second ? "second" : "first"}-${index}`,
+                private: false,
+              })),
+              hasMore: !second,
+            },
+          });
+        },
+      );
+
+      // The code of the form loads on the first click. The second click of a
+      // double click then lands beside the window that says so.
+      await page.goto(`${origin}/#findings`);
+      await page.reload();
+      await page.locator("#first-repository").fill("northwind/invoices");
+      await page.getByRole("button", { name: "Continue" }).dblclick();
+      await branch.waitFor();
+      // The form replaced the button that had the focus.
+      await page.waitForFunction(
+        () =>
+          document.activeElement?.textContent?.includes("northwind/invoices") &&
+          !!document.activeElement.closest(".investigation-repository"),
+      );
+      await page.keyboard.press("Tab");
+      assert.equal(
+        await page.evaluate(() => document.activeElement?.textContent),
+        "Change",
+      );
+
+      // One account answers, the other says why it can't.
+      await page.keyboard.press("Enter");
+      await form.getByRole("button", { name: "northwind/first-0" }).waitFor();
+      const failure = form.getByText(
+        "Lux can't list the repositories of contoso. GitHub is limiting requests from Lux. Try again in 12 minutes.",
+      );
+      await failure.scrollIntoViewIfNeeded();
+      await shot("broken-account");
+      broken = false;
+      await form.getByRole("button", { name: "Try again" }).click();
+      await form.getByRole("button", { name: "contoso/store" }).waitFor();
+      assert.equal(await failure.count(), 0);
+      const search = form.getByLabel("Search GitHub repositories");
+      await search.fill("second-3");
+      await form
+        .getByText(
+          "None of the first 7 repositories match. Load more to search the rest.",
+        )
+        .waitFor();
+      await shot("search-more");
+      await form.getByRole("button", { name: "More repositories" }).click();
+      await form.getByRole("button", { name: "northwind/second-3" }).waitFor();
+      await search.fill("nowhere");
+      await form.getByText("No matching repositories.").waitFor();
+      await page.keyboard.press("Escape");
+      await form.waitFor({ state: "detached" });
+
+      // A branch that is gone, in a small repository too.
+      await open("https://github.com/northwind/invoices/tree/gone");
+      await form
+        .getByText(
+          "northwind/invoices has no branch named gone. Lux will read main unless you choose another.",
+        )
+        .waitFor();
+      assert.equal(await branch.inputValue(), "");
+      assert.equal(await sideways(page), 0);
+      await shot("missing-branch");
+      await branch.selectOption("next");
+      assert.equal(await form.locator("#missing-branch").count(), 0);
+      await page.keyboard.press("Escape");
+      await form.waitFor({ state: "detached" });
+
+      // The last of 602 branches. The answer to the save is lost once.
+      await open("https://github.com/northwind/busy/tree/zeta");
+      await branch.waitFor();
+      assert.equal(await branch.inputValue(), "zeta");
+      let lost = 0;
+      await context.route("**/api/setup", async (route) => {
+        if (lost++) return route.fallback();
+        const sent = route.request();
+        const answer = await f.call(
+          user,
+          "/setup",
+          "POST",
+          sent.postDataJSON(),
+          undefined,
+          undefined,
+          await sent.allHeaders(),
+        );
+        assert.equal(answer.status, 201, JSON.stringify(answer.data));
+        await route.abort("connectionreset");
+      });
+      const start = form.getByRole("button", { name: "Start investigation" });
+      await start.click();
+      await form.getByText("Lux did not answer. Try again.").waitFor();
+      assert.equal((await agents()).length, 1);
+      await shot("lost-answer");
+      await start.click();
+      await form.waitFor({ state: "detached" });
+      const [only, ...others] = await agents();
+      assert.equal(others.length, 0);
+      assert.equal(only.branch, "zeta");
+      await page.keyboard.press("Escape");
+
+      // Other settings after a lost answer are not a second investigation.
+      lost = 0;
+      await page.goto(`${origin}/#agents`);
+      await page.reload();
+      await open("northwind/invoices");
+      await start.click();
+      await form.getByText("Lux did not answer. Try again.").waitFor();
+      await form.getByLabel("Cost limit (USD)").fill("9");
+      await start.click();
+      await form
+        .getByText(/^Lux already saved this investigation when you tried/)
+        .waitFor();
+      assert.equal((await agents()).length, 2);
+      await form.getByRole("button", { name: "Cancel" }).click();
+
+      // An app is not a page on GitHub.
+      const invoices = (await agents()).find(
+        (agent: { name: string }) => agent.name === "northwind/invoices",
+      );
+      await page.goto(`${origin}/#agent/${invoices.id}`);
+      await page.getByRole("button", { name: /^Running app/ }).click();
+      const running = page.getByRole("dialog", { name: "Running app" });
+      for (const address of [
+        "https://github.com/northwind/web",
+        "www.github.com",
+      ]) {
+        await running.getByLabel("App address").fill(address);
+        await running.getByRole("button", { name: "Add app" }).click();
+        await running
+          .getByText("Enter an address like https://staging.example.com.")
+          .waitFor();
+      }
+      await running.getByLabel("App address").fill("staging.example.com");
+      await running.getByRole("button", { name: "Add app" }).click();
+      await running.waitFor({ state: "detached" });
+      await f.call(user, "/projects", "POST", {
+        origin: "https://github.com/northwind/newest",
+      });
+
+      // The full form keeps the app and the task that were chosen before it.
+      await page.goto(`${origin}/#agents`);
+      await page.reload();
+      await page.locator("#new-agent").click();
+      await form.getByRole("button", { name: "Test an app" }).click();
+      await page.getByLabel("What should Lux test?").fill("Pay an invoice");
+      await page.getByRole("button", { name: "staging.example.com" }).click();
+      await page.getByRole("button", { name: "Set up manually" }).click();
+      const editor = page.locator("#editor");
+      assert.equal(
+        await editor.locator("#f-task").inputValue(),
+        "Pay an invoice",
+      );
+      await editor
+        .getByRole("combobox", { name: "Project" })
+        .getByText("staging.example.com")
+        .waitFor();
+      await shot("manual");
+      await context.close();
+    }),
+  );
+
+  // Saying no on GitHub, or a connection that fails, returns to the same page.
+  {
+    const { user, workspace } = await account();
+    const { context, page } = await app.page(user, workspace, 390, "dark");
+    await withGithub(page, "offered");
+    const { origin } = new URL(page.url());
+    for (const [outcome, message] of [
+      ["failed", "Could not connect GitHub. Try again."],
+      [
+        "cancelled",
+        "GitHub is not connected, because the request was cancelled.",
+      ],
+    ]) {
+      await page.goto(`${origin}/?github=${outcome}#findings`);
+      await page.getByText(message!).waitFor();
+      await page.getByRole("button", { name: "Connect GitHub" }).waitFor();
+      assert.doesNotMatch(page.url(), /github=/);
+    }
+    await page.screenshot({ path: `${app.output}/cancelled-390.png` });
+    await context.close();
+  }
+  // An operator can't add an AI key, so Lux says who can.
+  {
+    const { user, workspace } = await account("operator");
+    const { context, page } = await app.page(user, workspace, 390, "dark");
+    await withGithub(page, "none");
+    await page.reload();
+    await page.locator("#first-repository").fill("northwind/invoices");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await dialog(page)
+      .getByRole("button", { name: "Start investigation" })
+      .click();
+    await page
+      .getByText("Ask an admin to add a key for OpenAI, then run this agent.")
+      .waitFor();
+    await page.screenshot({ path: `${app.output}/operator-key-390.png` });
+    await context.close();
+  }
+
   // Without a GitHub App, only an address. Also on the narrowest phone.
   {
     const { user, workspace } = await account();
@@ -422,6 +701,14 @@ try {
       workspace,
     );
     assert.equal(branches.status, 403);
+    // A link can't open the form for them either.
+    await page.goto(
+      `${new URL(page.url()).origin}/?github=repositories#findings`,
+    );
+    await page
+      .getByText("Ask an admin or an operator to start an investigation.")
+      .waitFor();
+    assert.equal(await dialog(page).count(), 0);
     await context.close();
   }
   console.log("Connecting a repository passed.");
