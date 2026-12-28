@@ -40,7 +40,7 @@ export function integrationRequest(
 
 export function connectionDestination(destination: URL, slug: string) {
   const section = destination.hash.slice(1);
-  if (section === "reviews" || section === "checks" || section === "agents") {
+  if (["reviews", "checks", "agents", "findings"].includes(section)) {
     destination.pathname = "/" + slug + "/" + section;
     destination.hash = "";
   } else destination.pathname = "/" + slug + "/agents";

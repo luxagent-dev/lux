@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./arc/button.tsx";
+import type { Finding } from "../src/domain.ts";
 import { DownIcon, NextIcon, PreviousIcon, UpIcon } from "./icons.tsx";
 import { ControlTooltip } from "./ui.tsx";
 import { ExternalLink, urlLabel, webUrl } from "./finding-links.tsx";
@@ -31,18 +32,22 @@ export function FindingCrumbs({
   /** The list is on screen too, so nothing here has to lead back to it. */
   beside?: boolean;
   /** Unknown until the finding has loaded. */
-  finding?: { projectName?: string; surface: string; code?: string };
+  finding?: Pick<Finding, "surface" | "code" | "sourceCode"> & {
+    projectName?: string;
+  };
   /** The project's address, for a surface saved as a path. */
   origin?: string;
   request: RequestFn;
   notify: (message: string) => void;
 }) {
   const url = finding && webUrl(finding.surface, origin);
-  const area = url
-    ? url.pathname === "/"
-      ? url.host
-      : url.pathname
-    : finding?.surface.split(/[?#]/)[0];
+  const area =
+    finding?.sourceCode?.[0]?.path ??
+    (url
+      ? url.pathname === "/"
+        ? url.host
+        : url.pathname
+      : finding?.surface.split(/[?#]/)[0]);
   const project =
     finding?.projectName !== url?.host ? finding?.projectName : undefined;
   const listBeside = beside && back.label === "Findings";

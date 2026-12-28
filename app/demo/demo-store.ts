@@ -276,6 +276,29 @@ export function createDb(): Db {
     "",
     ago(60 * 24 * 19),
   );
+  // The same store's code. The shop above is its running app.
+  const code = project(
+    "acme/storefront",
+    "https://github.com/acme/storefront",
+    "",
+    ago(60 * 24 * 14),
+  );
+  shop.sourceRepository = "acme/storefront";
+  const storefront = agentRecord(
+    {
+      projectId: code.id,
+      name: "Storefront code",
+      task: "Look for wrong amounts in the cart, discounts and refunds.",
+      maxFindings: 10,
+      maxMinutes: 120,
+      maxCostCents: 250,
+      cronExpression: "0 7 * * 1-5",
+      scheduleTimeZone: "America/New_York",
+      listOrder: -1,
+    },
+    ago(60 * 24 * 14),
+  );
+  storefront.scheduleWindow.maxRunsPerMonth = 23;
   const checkout = agentRecord(
     {
       projectId: shop.id,
@@ -309,13 +332,13 @@ export function createDb(): Db {
   );
   docsAgent.scheduleWindow.maxRunsPerMonth = 31;
   settings.scheduleWindow.maxRunsPerMonth = 5;
-  for (const agent of [docsAgent, settings])
+  for (const agent of [storefront, docsAgent, settings])
     agent.nextRunAt = initialScheduleTime(agent);
   const db: Db = {
     revision: 1,
     sequence: 0,
-    projects: [shop, docs, account],
-    agents: [checkout, docsAgent, settings],
+    projects: [shop, docs, account, code],
+    agents: [storefront, checkout, docsAgent, settings],
     runs: [],
     findings: [],
     evidence: [],

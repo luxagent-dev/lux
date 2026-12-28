@@ -57,7 +57,6 @@ import {
   updateFindingView,
 } from "./finding-view-memory.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
-import { LockedFeature } from "./locked-feature.tsx";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
 import { ControlTooltip, DialogFrame } from "./ui.tsx";
 import { DeferredContent } from "./deferred.tsx";
@@ -1548,9 +1547,6 @@ export function FindingInbox({
             }}
             controls="simple"
           />
-        ) : null}
-        {queue || error ? (
-          <LockedFeature name="UI and UX findings" className="finding-locked" />
         ) : null}
       </div>
       {selecting && selected.length ? (

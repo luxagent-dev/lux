@@ -1,6 +1,7 @@
 // Failures: /demo stops opening on its own page; its dashboard never finishes
-// drawing, throws, or scrolls sideways; its other views stop opening; or
-// another site can show it in a frame.
+// drawing, throws, or scrolls sideways; its other views stop opening; a new
+// investigation loses its repository or opens a private one; the sample
+// repository finding has no code; or another site can show it in a frame.
 //
 //   bun run build && node test/demo-page-browser.ts
 import assert from "node:assert/strict";
@@ -69,15 +70,17 @@ try {
       const create = page.locator("#new-agent:visible");
       await checkLabels(page);
       await create.tap();
-      await page.locator("#quickstart-create").waitFor();
-      checks.push("390px: opens Create agent on the first tap after search");
+      await page.locator("#new-investigation").waitFor();
+      checks.push(
+        "390px: opens New investigation on the first tap after search",
+      );
 
       await page.goto(app.origin + previewUrl("findings", "dark", "empty"));
-      const start = page.locator("#start-testing");
+      const start = page.locator("#first-repository-continue");
       await start.waitFor();
       await checkLabels(page);
       await start.tap();
-      await page.locator("#first-test-url-error").waitFor();
+      await page.locator("#first-repository-error").waitFor();
 
       // Disconnect only the in-memory demo installations to show empty Tests.
       await page.evaluate(async () => {
@@ -101,9 +104,7 @@ try {
       await page
         .getByRole("heading", { name: "Test pull requests", exact: true })
         .waitFor();
-      checks.push(
-        "390px: taps Start testing and Connect GitHub on empty pages",
-      );
+      checks.push("390px: taps Continue and Connect GitHub on empty pages");
 
       await page.goto(app.origin + previewUrl("agent", "dark"));
       const result = page.getByRole("link", {
@@ -116,6 +117,44 @@ try {
       await page.waitForURL(/#run\//);
       checks.push("390px: follows View result on the first tap");
     }
+    // A finding from a repository shows its code, not a screenshot.
+    await page.goto(`${app.origin}/demo#findings`);
+    await page
+      .getByText("Editing an order applies its discount twice", { exact: true })
+      .first()
+      .click();
+    await page.locator(".finding-code").first().waitFor();
+    await page.getByRole("heading", { name: "Root cause" }).waitFor();
+    assert.equal(
+      await page.getByRole("heading", { name: "Screenshot" }).count(),
+      0,
+    );
+    await page.screenshot({ path: `${output}/${width}-finding.png` });
+    checks.push(`${width}px: shows a repository finding with its code`);
+
+    // The full path of a new investigation, from the list to the saved agent.
+    await page.goto(`${app.origin}/demo#agents`);
+    await page.locator("#new-agent:visible").click();
+    const form = page.getByRole("dialog", { name: "New investigation" });
+    await form.getByRole("button", { name: /acme\/billing/ }).click();
+    await form.getByText("acme/billing is private.").waitFor();
+    await form.getByRole("button", { name: "acme/docs" }).click();
+    await form.getByLabel("Branch").selectOption("next");
+    await page.screenshot({ path: `${output}/${width}-form.png` });
+    await form
+      .getByRole("button", { name: "On a schedule", exact: true })
+      .click();
+    await form.getByRole("button", { name: "Schedule investigation" }).click();
+    await form.waitFor({ state: "detached" });
+    await page.getByRole("heading", { level: 1, name: "acme/docs" }).waitFor();
+    const saved = await page.evaluate(async () => {
+      const state = await (await fetch("/api/state")).json();
+      return state.projects.map((item: { origin: string }) => item.origin);
+    });
+    assert(saved.includes("https://github.com/acme/docs"));
+    assert(!saved.includes("https://github.com"));
+    await page.screenshot({ path: `${output}/${width}-saved.png` });
+    checks.push(`${width}px: saves a new investigation of a repository`);
     assert.deepEqual(errors, []);
     checks.push(`${width}px: opens another view`);
     await page.close();

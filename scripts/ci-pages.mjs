@@ -19,10 +19,18 @@ async function inputs(entryPoints, platform) {
 }
 
 export async function pageSelector() {
-  const [web, review, traces] = await Promise.all([
+  const [web, review, traces, repository] = await Promise.all([
     inputs(["web/main.tsx"], "browser"),
     inputs(["test/review-browser.ts"], "node"),
     inputs(["test/traces-browser.ts", "test/trace-preview.tsx"], "node"),
+    inputs(
+      [
+        "test/repository-finding-browser.ts",
+        "test/connect-repository-browser.ts",
+        "test/repository-investigation.test.ts",
+      ],
+      "node",
+    ),
   ]);
   return (changed) => {
     const both = changed.some(
@@ -49,6 +57,17 @@ export async function pageSelector() {
       checks.push("ci:review");
     if (both || changed.some((path) => traces.has(path)))
       checks.push("ci:traces");
+    if (
+      both ||
+      changed.some(
+        (path) =>
+          repository.has(path) ||
+          /^(test\/offline-openai\.ts|scripts\/(ci-repository|build-native-browser)\.mjs)$/.test(
+            path,
+          ),
+      )
+    )
+      checks.push("ci:repository");
     return checks;
   };
 }

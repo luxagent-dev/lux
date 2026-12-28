@@ -46,7 +46,7 @@ import {
 // - a cursor from one result filter pages another;
 // - a row's mark and its text disagree, or a day has no heading;
 // - a filter that matches nothing reads as a workspace with no runs;
-// - Runs offers Create agent, which belongs to Agents;
+// - Runs offers New investigation, which belongs to Agents;
 // - the row breaks the layout or the UI policy at a phone or desktop width,
 //   in light or dark;
 // - the local list filters differently from the hosted one.
@@ -1007,9 +1007,10 @@ try {
   });
   await page.evaluate(() => (window.location.hash = "agents"));
   await page.locator(".agent-groups").waitFor();
-  // Typing in Create agent must not move the dialog under the pointer.
+  // Typing in Test an app must not move the dialog under the pointer.
   await page.locator("#new-agent").click();
-  const create = page.getByRole("dialog", { name: "Create agent" });
+  await page.getByRole("button", { name: "Test an app", exact: true }).click();
+  const create = page.getByRole("dialog", { name: "Test an app" });
   const prompt = create.getByLabel("What should Lux test?");
   await prompt.waitFor();
   const before = await prompt.boundingBox();
@@ -1027,9 +1028,10 @@ try {
     .click();
   assert.notEqual(await prompt.inputValue(), "");
   await page.keyboard.press("Escape");
-  // Leaving Agents closes Create agent; coming back doesn't reopen it.
+  // Leaving Agents closes the window; coming back doesn't reopen it.
+  const investigation = page.getByRole("dialog", { name: "New investigation" });
   await page.locator("#new-agent").click();
-  await create.waitFor();
+  await investigation.waitFor();
   await page.evaluate(() => (window.location.hash = "runs"));
   await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
   await page.evaluate(() => (window.location.hash = "agents"));
@@ -1037,7 +1039,7 @@ try {
     state: "attached",
   });
   await page.locator("#new-agent").waitFor({ state: "attached" });
-  assert.equal(await create.count(), 0, "Create agent stays closed");
+  assert.equal(await investigation.count(), 0, "The window stays closed");
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify({ ...receipt, result: "passed" }, null, 2),

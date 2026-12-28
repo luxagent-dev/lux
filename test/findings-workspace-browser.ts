@@ -153,29 +153,8 @@ const reads = async (workspace: string, id: string, user: string) =>
       [workspace, id, user],
     )
   ).rows[0]?.at ?? undefined;
-async function lockedFeatures(page: Page, name: string) {
-  // The closed drawer of a phone waits off the screen, hidden from readers.
-  const locked = page.locator(":not([aria-hidden=true] *).locked-feature", {
-    hasText: name,
-  });
-  const shown = locked.filter({ visible: true });
-  assert.equal(await shown.count(), 1, `${name} is shown once`);
-  assert.match(await shown.innerText(), /^[A-Za-z ]+\s*Coming soon$/);
-  assert.equal(
-    await shown.evaluate(
-      (element) =>
-        element.matches("a, button, [role], [tabindex]") ||
-        !!element.querySelector("a, button, input, [role], [tabindex]") ||
-        !!element.closest("a, button, [role=button], [role=menuitem]"),
-    ),
-    false,
-    `${name} is not a control`,
-  );
-  const before = page.url();
-  await shown.click();
-  assert.equal(page.url(), before, `${name} opens nothing`);
-  assert.equal(await page.getByRole("dialog").count(), 0);
-}
+/** Nothing is advertised before Lux can do it. */
+const comingSoon = (page: Page) => page.getByText("Coming soon").count();
 
 try {
   for (const [label, user, workspace, data] of [
@@ -198,8 +177,7 @@ try {
       "false",
     );
     assert.equal(await reads(records, data.ids[0]!, user), undefined);
-    for (const name of ["Agent swarm", "UI and UX findings"])
-      await lockedFeatures(page, name);
+    assert.equal(await comingSoon(page), 0);
     assert.equal(
       await page.locator(".lux-sidebar .workspace-switcher").innerText(),
       workspace ? "Northwind" : "Personal",
@@ -418,7 +396,7 @@ try {
     phone.page.setDefaultTimeout(10_000);
     await phone.page.goto(new URL("#findings", phone.page.url()).toString());
     await row(phone.page, data.ids[0]!).waitFor();
-    await lockedFeatures(phone.page, "UI and UX findings");
+    assert.equal(await comingSoon(phone.page), 0);
     await phone.page.goto(
       new URL("#findings?search=Finding+1", phone.page.url()).toString(),
     );
@@ -470,7 +448,7 @@ try {
       .waitFor();
     await phone.page.goto(new URL("#agents", phone.page.url()).toString());
     await phone.page.getByRole("heading", { name: "Agents" }).waitFor();
-    await lockedFeatures(phone.page, "Agent swarm");
+    assert.equal(await comingSoon(phone.page), 0);
     await phone.context.close();
   }
 
@@ -511,7 +489,7 @@ try {
       0,
     );
     assert.equal(
-      await page.getByRole("button", { name: "Add project" }).count(),
+      await page.getByRole("button", { name: "Add repository" }).count(),
       0,
     );
     // Reading, copying and downloading are all the menu holds.

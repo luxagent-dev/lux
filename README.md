@@ -13,6 +13,7 @@ You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, D
 - **Multiple model providers.** OpenAI (default `gpt-6.2-sol`), Anthropic Claude, and Google Gemini managed agents. Usage is billed to your own provider key.
 - **Hosted or local execution.** Runs use a provider-hosted sandbox by default. A local Podman worker is also available.
 - **Verified findings.** A finding must quote an expectation and include an assertion that fails on observed evidence. An independent session must then reproduce the failure.
+- **Repository investigations.** Point an agent at a public GitHub repository and it reads the code for bugs, with no running app or pull request. See [Investigate a repository](#investigate-a-repository).
 - **Findings inbox.** Triage, grouping of repeat reports, history search, fix checks, and saved regression tests.
 - **Credentials and files.** Saved API tokens are delivered through host-restricted vaults. `{{login:*}}` placeholders supply login details. You can attach input files to an agent.
 - **Pinned CLI tools.** Sandboxes can install checksum-verified `gh`, `stripe`, and `jq`.
@@ -104,7 +105,21 @@ Paths are exact unless they end with `*`. Rules cover methods and paths, not que
 
 Scripts, styles, and images can load without a rule. With `strictBrowserScope` on, they need one too, such as `GET /_next/static/* support`. When a missing rule blocks a journey, the run reports it rather than widening the scope.
 
+## Investigate a repository
+
+Choose **Connect GitHub**, or enter the address of a public repository, such as `https://github.com/owner/repository`. Then set the branch, what to look for, the cost and time limits, and whether to start now or on a schedule. Without a branch, Lux reads the default one. Through the API or MCP, use the repository's address as a project's `origin`.
+
+When a run starts, Lux saves the newest commit of the branch, and the agent reads that commit. It does not install or run the code. Every finding quotes the lines that are wrong. Lux reads those lines from GitHub at the same commit and leaves out a finding when they are not there. The finding shows the code, the root cause, steps to reproduce and a suggested fix.
+
+Later runs get the bugs that are already known, so they can link a repeat to the first report.
+
+Anyone can write in a public repository, so these runs receive no saved login, API token, input file, MCP connection or software. They need the hosted sandbox. Private repositories are not supported: the list shows them, and Lux says so when you choose one.
+
+To check bugs in a running copy of the app too, open the agent and choose **Running app**. A new investigation can then test that app. It reads the code first.
+
 ## Evidence and confirmation
+
+This section is about running apps. For code, see [Investigate a repository](#investigate-a-repository).
 
 A candidate finding must quote an expectation from the assignment or project notes. It must also include an assertion that fails on observed evidence. A separate verifier must produce a matching failure in a different context. Expected validation errors, tool failures, and blocked requests do not count as bug evidence.
 

@@ -109,13 +109,11 @@ try {
     await page.reload();
     await page
       .getByRole("heading", {
-        name: "Lux finds bugs on your app while you sleep",
+        name: "Lux finds bugs in your code while you sleep",
         exact: true,
       })
       .waitFor();
-    await page
-      .getByRole("button", { name: "Start testing", exact: true })
-      .waitFor();
+    await page.getByRole("button", { name: "Continue", exact: true }).waitFor();
     const store = new PostgresStore("clerk:user_performance", app.pool);
     const project = (await store.list("project"))[0]!;
     const agent = await store.insert(

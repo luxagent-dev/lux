@@ -337,9 +337,6 @@ span.frame-action {
 .lux-sidebar [data-sidebar="menu"] {
   gap: var(--space-px);
 }
-.mobile-locked {
-  display: none;
-}
 .connection-card strong,
 .connection-card small {
   display: block;
@@ -629,23 +626,10 @@ span.frame-action {
   color: var(--color-kumo-subtle);
   font-size: var(--text-base);
 }
-.quickstart-card {
-  max-width: 760px;
-  padding: var(--space-4);
-  border: 1px solid var(--color-kumo-line);
-  border-radius: var(--radius-md);
-  background: var(--color-kumo-base);
-}
-.quickstart-card form,
 .quickstart-dialog-content form,
 .quickstart-plan {
   display: grid;
   gap: var(--space-4);
-}
-.quickstart-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
 }
 .quickstart-plan p,
 .quickstart-plan ul {
@@ -714,7 +698,8 @@ span.frame-action {
   color: var(--color-kumo-contrast);
   background: var(--color-kumo-fill-hover);
 }
-#quickstart-create .dialog-footer .quickstart-manual {
+#quickstart-create .dialog-footer .quickstart-manual,
+#new-investigation .dialog-footer .investigation-app {
   margin-right: auto;
 }
 .quickstart-plan li,
@@ -2383,7 +2368,7 @@ label[for="contract-file"] {
 /* Create agent changes height as Examples come and go, and the plan review
    follows it. Anchor their tops so the field being typed in stays still and
    the next step opens in the same place. */
-.lux-dialog:has(#quickstart-create, #first-test-ask, #quickstart-review) {
+.lux-dialog:has(#quickstart-create, #quickstart-review) {
   top: max(24px, 12dvh);
   translate: -50% 0;
 }
@@ -2964,11 +2949,6 @@ input[aria-hidden="true"][id$="-hidden-input"] {
 }
 
 @media (max-width: 900px) {
-  .mobile-locked {
-    display: flex;
-    min-height: 44px;
-    margin-bottom: var(--space-2);
-  }
   .lux-sidebar:not([data-mobile="true"]) {
     display: none;
   }
@@ -7259,30 +7239,19 @@ g[data-partial][data-dim] > .overview-bar {
     gap: var(--space-4);
   }
   .agent-primary-controls {
-    justify-content: space-between;
     width: 100%;
   }
+  /* Two buttons share a row. A third one gets its own. */
   .agent-primary-controls > * {
-    flex: 1;
+    display: flex;
+    flex: 1 1 40%;
   }
-  .agent-primary-controls > .control-tooltip:has(.icon-label-button) {
-    flex: none;
-    margin-inline-start: calc(var(--space-4) * -1);
+  .agent-primary-controls button {
+    justify-content: center;
+    width: 100%;
   }
   .agent-primary-controls .icon-label-button {
-    width: 44px;
-    padding: 0;
-  }
-  .agent-primary-controls .icon-label-button:focus-visible {
-    box-shadow: none;
-    outline: 2px solid var(--color-kumo-focus);
-    outline-offset: -2px;
-  }
-  .agent-primary-controls .icon-label-button-icon {
-    display: inline-flex;
-  }
-  .agent-primary-controls .icon-label-button-label {
-    display: none;
+    border: 1px solid var(--color-kumo-line);
   }
   .agent-primary-controls button,
   .agent-configuration button,
@@ -8872,22 +8841,20 @@ body:has(.agent-list-resizer[data-dragging]) {
   width: 100%;
 }
 
-/* A new account sees the first-test setup, not empty list controls. */
-.finding-inbox:has([data-first-test])
+/* A new account sees the first investigation, not empty list controls. */
+.finding-inbox:has([data-first-investigation])
   > :is(.finding-inbox-toolbar, .finding-inbox-tabs, .finding-inbox-active),
-.finding-inbox:has([data-first-test])
-  :is(.finding-inbox-heading-actions, .finding-locked) {
+.finding-inbox:has([data-first-investigation]) .finding-inbox-heading-actions {
   display: none;
 }
-.first-test {
+.first-investigation {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-6);
+  max-width: 600px;
   padding-top: var(--space-8);
 }
-.first-test-intro,
-.first-test-form,
-.first-test-example {
-  max-width: 600px;
-}
-.first-test-intro h2 {
+.first-investigation h2 {
   margin: 0;
   font-size: var(--text-xl);
   line-height: 24px;
@@ -8895,301 +8862,121 @@ body:has(.agent-list-resizer[data-dragging]) {
   color: var(--color-strong);
   text-wrap: balance;
 }
-.first-test-intro p {
+.first-investigation :is(p, ol) {
   margin: var(--space-2) 0 0;
   font-size: var(--text-md);
   line-height: 21px;
-  color: var(--color-default);
-  text-wrap: pretty;
 }
-.first-test-intro ol {
-  margin: var(--space-2) 0 0;
-  list-style: decimal;
+.first-investigation ol {
   padding-left: var(--space-5);
-  font-size: var(--text-md);
-  line-height: 21px;
-  color: var(--color-default);
+  list-style: decimal;
 }
-.first-test-form {
-  margin-top: var(--space-6);
-}
-.first-test-field {
-  display: flex;
-  align-items: center;
+.first-investigation form {
+  display: grid;
   gap: var(--space-2);
-  height: 44px;
-  padding: 0 var(--space-1) 0 var(--space-3);
-  background: var(--color-kumo-base);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  transition: border-color 160ms var(--ease-out);
+  width: 100%;
 }
-.first-test-field:focus-within {
-  border-color: var(--color-kumo-focus);
+.first-investigation label {
+  font-weight: var(--font-weight-medium);
 }
-.first-test-field[data-invalid] {
-  border-color: var(--color-kumo-danger);
+.first-investigation-field {
+  display: flex;
+  gap: var(--space-2);
 }
-.first-test-globe {
-  color: var(--color-subtle);
-}
-.first-test-field input {
+.first-investigation-field input {
   flex: 1;
   min-width: 0;
-  height: 100%;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--color-strong);
-  font: inherit;
-  font-size: var(--text-base);
+  height: auto;
 }
-.first-test-field input::placeholder {
-  color: var(--text-color-kumo-placeholder);
-}
-.first-test-field .primary-action[data-kumo-component="Button"] {
-  gap: var(--space-2);
-}
-.first-test-form .form-error {
-  margin: var(--space-2) 0 0;
-}
-.first-test-example {
-  margin-top: var(--space-9);
-}
-.first-test-example h3 {
-  margin: 0 0 var(--space-3);
-  font-size: var(--text-md);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-strong);
-}
-.first-test-example h3 span {
-  color: var(--color-subtle);
-  font-weight: var(--font-weight-normal);
-}
-/* Clicking the example card shows this label over it. */
-.first-test-example-note {
+.first-investigation .form-error {
   margin: 0;
-}
-.first-test-example-note span {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  translate: -50% -50%;
-  width: max-content;
-  max-width: calc(100% - var(--space-8));
-  pointer-events: none;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--color-strong);
-  color: var(--color-kumo-base);
-  font-size: var(--text-md);
-  line-height: 21px;
-  text-align: center;
-  animation: first-test-note var(--duration-reveal) var(--ease-out);
-}
-@keyframes first-test-note {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
-.first-test-card {
-  position: relative;
-  cursor: default;
-  display: grid;
-  grid-template-columns: 160px minmax(0, 1fr);
-  gap: var(--space-4);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  background: var(--color-kumo-base);
-}
-/* A small drawing of a recorded page with its changed element outlined. */
-.first-test-shot {
-  position: relative;
-  aspect-ratio: 16 / 10;
-  overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-kumo-elevated);
-}
-.first-test-shot-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 14px;
-  padding: 0 var(--space-2);
-  background: var(--color-kumo-recessed);
-}
-.first-test-shot-bar i {
-  width: 4px;
-  height: 4px;
-  border-radius: var(--radius-full);
-  background: var(--color-kumo-fill);
-}
-.first-test-shot-bar b {
-  flex: 1;
-  height: 6px;
-  margin-left: var(--space-2);
-  border-radius: var(--radius-full);
-  background: var(--color-kumo-base);
-}
-.first-test-shot-body {
-  padding: var(--space-2) var(--space-3);
-}
-.first-test-shot-query {
-  height: 15px;
-  padding: var(--space-1);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-sm);
-}
-.first-test-shot-query::before {
-  content: "";
-  display: block;
-  width: 32%;
-  height: 3px;
-  border-radius: var(--radius-full);
-  background: var(--color-subtle);
-}
-.first-test-shot-change {
-  margin: var(--space-3) var(--space-4) 0 calc(var(--space-1) * -1);
-  padding: var(--space-1);
-  border-radius: var(--radius-sm);
-  outline: 1.5px solid var(--color-change-outline);
-}
-.first-test-shot-change::before {
-  content: "";
-  display: block;
-  width: 70%;
-  height: 4px;
-  border-radius: var(--radius-full);
-  background: var(--color-strong);
-}
-.first-test-shot-body > i {
-  display: block;
-  height: 4px;
-  margin-top: var(--space-2);
-  border-radius: var(--radius-full);
-  background: var(--color-kumo-fill);
-}
-.first-test-shot-play {
-  position: absolute;
-  right: var(--space-2);
-  bottom: var(--space-2);
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-full);
-  background: var(--color-kumo-brand);
-}
-.first-test-shot-play::after {
-  content: "";
-  position: absolute;
-  top: 6px;
-  left: 8px;
-  border-style: solid;
-  border-width: 4px 0 4px 6px;
-  border-color: transparent;
-  border-left-color: var(--text-color-kumo-inverse);
-}
-.first-test-card-copy p {
-  margin: var(--space-1) 0 0;
-  color: var(--color-default);
-}
-.first-test-card-copy .first-test-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-subtle);
-}
-.first-test-severity {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-default);
-}
-.first-test-severity::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background: currentColor;
-}
-.first-test-card h4 {
-  margin: var(--space-2) 0 0;
-  font-size: var(--text-lg);
-  line-height: 22px;
-  font-weight: var(--font-weight-medium);
-  color: var(--color-strong);
-}
-.first-test-card-copy .first-test-pr {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border);
-}
-.first-test-pr .lux-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--color-subtle);
 }
 /* Narrow on a phone, and in the list beside an open finding. */
 @container finding-empty (max-width: 548px) {
-  .first-test {
+  .first-investigation {
     padding-top: var(--space-4);
   }
-  .first-test-field {
-    flex-wrap: wrap;
-    height: auto;
-    padding: 0;
-    border: 0;
-    background: none;
-  }
-  .first-test-globe {
-    display: none;
-  }
-  .first-test-field input {
-    flex-basis: 100%;
-    height: 44px;
-    padding: 0 var(--space-3);
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-lg);
-    background: var(--color-kumo-base);
-  }
-  .first-test-field input:focus {
-    border-color: var(--color-kumo-focus);
-  }
-  .first-test-field[data-invalid] input {
-    border-color: var(--color-kumo-danger);
-  }
-  .first-test-field .primary-action[data-kumo-component="Button"] {
-    flex-basis: 100%;
-    height: 44px;
+}
+@media (max-width: 640px) {
+  .first-investigation > button,
+  .first-investigation-field > button {
     justify-content: center;
+    width: 100%;
+    min-height: 44px;
   }
-  .first-test-example {
-    margin-top: var(--space-8);
+  .first-investigation-field {
+    flex-direction: column;
   }
-  .first-test-card {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
-  }
-  .first-test-shot {
-    aspect-ratio: 16 / 7;
+  .first-investigation-field input {
+    flex: none;
+    height: 44px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .first-test-example-note span {
-    animation: none;
-  }
-  .first-test-field {
-    transition: none;
-  }
+.investigation-form,
+.repository-picker,
+.repository-picker section {
+  display: grid;
+  gap: var(--space-4);
+}
+.repository-picker section {
+  justify-items: start;
+  gap: var(--space-2);
+}
+.repository-picker h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-medium);
+}
+.repository-picker-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+/* A row's highlight reaches past its name, which stays on the title's edge. */
+.repository-picker ul {
+  width: calc(100% + 2 * var(--space-3));
+  max-height: 260px;
+  margin: 0 calc(var(--space-3) * -1);
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.repository-picker .repository-row {
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding-inline: var(--space-3);
+  text-align: left;
+}
+.repository-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.repository-picker :is(p, .form-error) {
+  margin: 0;
+}
+.investigation-form .model-choice {
+  margin: 0;
+}
+.investigation-repository {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.investigation-repository > div {
+  display: grid;
+  gap: var(--space-1);
+}
+.investigation-repository span,
+.investigation-repository strong {
+  font-weight: var(--font-weight-medium);
+}
+.investigation-repository strong {
+  color: var(--color-strong);
+  overflow-wrap: anywhere;
 }
 /* Striped series keep their stripes in the legend. */
 .overview-swatch:is(.overview-clientErrors, .overview-automated) {
@@ -11313,47 +11100,7 @@ input[type="search"]::-webkit-search-cancel-button {
   stroke: var(--console-mark-ink);
 }
 
-/* Sidebar: what is not built yet, and the projects. */
-.locked-feature {
-  align-items: center;
-  gap: calc(var(--u) * 0.625);
-  margin: 0;
-  color: var(--console-closed);
-}
-.locked-feature:not(.mobile-locked, .sidebar-locked) {
-  display: flex;
-}
-.locked-feature > svg {
-  flex: none;
-}
-.locked-feature-name {
-  flex: 1;
-  min-width: 0;
-}
-.locked-feature-note {
-  flex: none;
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-/* Too narrow for both on one line, so the note goes under the name. */
-.lux-sidebar .sidebar-locked {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0 calc(var(--u) * 0.625);
-  margin-top: var(--space-px);
-  padding: calc(var(--u) * 0.25) calc(var(--u) * 0.5);
-  overflow: hidden;
-  font-size: var(--text-console);
-  white-space: nowrap;
-}
-.lux-sidebar .sidebar-locked > .locked-feature-note {
-  grid-column: 2;
-  line-height: 1.2;
-}
-.lux-sidebar .sidebar-locked > svg {
-  width: calc(var(--u) * 1.0625);
-  height: calc(var(--u) * 1.0625);
-}
+/* Sidebar: the projects. */
 .sidebar-projects {
   margin-top: calc(var(--u) * 0.75);
 }
@@ -11366,7 +11113,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 @media (pointer: coarse) {
   .lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
-    :is(.sidebar-projects, .sidebar-locked) {
+    .sidebar-projects {
     display: none;
   }
   .lux-sidebar {
@@ -11375,8 +11122,7 @@ input[type="search"]::-webkit-search-cancel-button {
     --sidebar-width-icon: calc(var(--sidebar-target) + var(--u) * 1.5);
   }
   .lux-sidebar [data-sidebar="menu-item"],
-  .lux-sidebar [data-sidebar="menu-button"],
-  .lux-sidebar .sidebar-locked {
+  .lux-sidebar [data-sidebar="menu-button"] {
     height: auto;
     min-height: var(--sidebar-target);
   }
@@ -11446,7 +11192,7 @@ input[type="search"]::-webkit-search-cancel-button {
   rotate: -90deg;
 }
 .lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
-  :is(.sidebar-projects, .sidebar-locked) {
+  .sidebar-projects {
   visibility: hidden;
 }
 
@@ -11888,16 +11634,6 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-inbox nav[aria-label="Pagination"],
 .finding-inbox > .finding-inbox-list > :has(> nav[aria-label="Pagination"]) {
   padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
-}
-/* Its name starts where the titles do. */
-.locked-feature.finding-locked {
-  padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
-  padding-left: calc(var(--u) * 1.625);
-  font-size: var(--text-console);
-}
-.finding-locked > svg {
-  width: calc(var(--u) * 0.9375);
-  height: calc(var(--u) * 0.9375);
 }
 .finding-inbox .slow-notice {
   margin: var(--space-3) var(--space-4);
@@ -12398,6 +12134,72 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-page .finding-evidence-ground > p {
   margin: 0;
   color: var(--color-subtle);
+}
+.finding-cause {
+  max-width: calc(var(--u) * 44);
+  margin: calc(var(--u) * 0.25) 0 0;
+  color: var(--console-body);
+  line-height: 1.5;
+}
+.finding-code {
+  margin: calc(var(--u) * 0.5) 0 0;
+  overflow: hidden;
+  border: 1px solid var(--console-frame);
+  border-radius: var(--radius-frame);
+  background: var(--console-raised);
+}
+.finding-code + .finding-code {
+  margin-top: calc(var(--u) * 0.75);
+}
+.finding-code figcaption {
+  padding: calc(var(--u) * 0.4375) calc(var(--u) * 0.75);
+  border-bottom: 1px solid var(--console-active);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.finding-code figcaption a {
+  color: var(--color-subtle);
+  text-decoration: none;
+}
+.finding-code figcaption a:hover {
+  color: var(--color-strong);
+}
+.finding-code pre {
+  margin: 0;
+  padding: calc(var(--u) * 0.625) 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--console-body);
+  white-space: pre;
+  word-break: normal;
+}
+.finding-code code {
+  display: grid;
+  width: max-content;
+  min-width: 100%;
+}
+/* The numbers sit outside the text, so copying the code leaves them out. */
+.finding-code code > span {
+  display: grid;
+  grid-template-columns: 3.5em minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-right: calc(var(--u) * 0.75);
+}
+.finding-code code > span::before {
+  content: attr(data-line);
+  color: var(--color-subtle);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .finding-code pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .finding-code code {
+    width: 100%;
+  }
 }
 .finding-retry {
   display: flex;

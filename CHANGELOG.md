@@ -7,6 +7,7 @@ First public release.
 - Agents that find bugs in web apps, HTTP APIs, MCP servers, and CLIs, and can read a public GitHub repository first.
 - OpenAI, Anthropic, and Google managed agents, with hosted or local Podman execution.
 - Verified findings with recorded evidence, a triage inbox, fix checks, and regression tests.
+- Investigations of public GitHub repositories, without a running app or a pull request.
 - Schedules, saved API tokens through vaults, login placeholders, and input files.
 - REST API, MCP server, Slack and Discord bots, and the standalone `lux` CLI.
 - Draft-fix PRs for the bugs they find, configured per project with any public GitHub repository.

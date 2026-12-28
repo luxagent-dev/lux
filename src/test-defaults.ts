@@ -4,3 +4,7 @@ export const DEFAULT_TEST = {
   maxCostCents: 250,
   maxFindings: 10,
 } as const;
+
+// The task for a repository when nobody wrote one.
+export const INVESTIGATION_TASK =
+  "Find bugs in this codebase that are worth fixing. Start with the code that matters most.";

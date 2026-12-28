@@ -416,7 +416,7 @@ test(
               await reconcileVanillaRun(store, run.id, api);
               await reconcileVanillaRun(store, run.id, api);
               await page
-                .getByRole("heading", { name: "Testing paused", exact: true })
+                .getByRole("heading", { name: "Run paused", exact: true })
                 .waitFor();
               await page.close();
             }

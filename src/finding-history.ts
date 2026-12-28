@@ -11,6 +11,7 @@ import type { Finding, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import { findingResolutions } from "./fix-check.ts";
 import { softwareSurface } from "./software-plan.ts";
+import { projectRepository, repositoryUrl } from "./repository-address.ts";
 
 import {
   knownFindingsSchema,
@@ -60,6 +61,9 @@ export async function bumpFindingRevision(store: Storage, projectId: string) {
   });
 }
 function visible(run: Run, finding: Finding) {
+  const repository = projectRepository(run.snapshot.project);
+  if (repository)
+    return finding.surface.startsWith(`${repositoryUrl(repository)}/`);
   if (finding.surface.startsWith("command://"))
     return Boolean(
       run.snapshot.agent.software?.commands.some(
