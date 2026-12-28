@@ -4,7 +4,7 @@ import {
   SCREENSHOT_BUDGET_MESSAGE,
 } from "./screenshot-budget.ts";
 import { invalidateProviderKey } from "./provider-key-storage.ts";
-import { modelProvider } from "./models.ts";
+import { currentModel, modelProvider } from "./models.ts";
 import { toolCallPhase } from "./tools.ts";
 import { runFinished } from "./run-transitions.ts";
 import { nativeExecution } from "./native-execution.ts";
@@ -648,7 +648,7 @@ async function providerOperation(
         input,
         run.id,
         run.sessionAttempt,
-        run.model,
+        currentModel(run.model),
       )
       .catch(async (error: unknown) => {
         if (

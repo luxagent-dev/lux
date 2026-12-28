@@ -153,8 +153,15 @@ export const MODELS = {
   ),
 } as const;
 export type ModelId = keyof typeof MODELS;
-export const MODEL_IDS = Object.keys(MODELS) as [ModelId, ...ModelId[]];
+// Keep the original rates available for historical run snapshots.
+export const currentModel = <T>(value: T) =>
+  value === "gemini-4-argon" ? ("gemini-4-carbon" as const) : value;
+export const MODEL_IDS = Object.keys(MODELS).filter(
+  (id) => currentModel(id) === id,
+) as [ModelId, ...ModelId[]];
 export const DEFAULT_MODEL: ModelId = "gpt-6.2-sol";
+export const runModel = (model: ModelId = DEFAULT_MODEL): ModelId =>
+  currentModel(model);
 
 export function modelRates(model: ModelId, now = Date.now()) {
   const price = MODELS[model];
