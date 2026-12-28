@@ -1,4 +1,6 @@
 import {
+  checkTestTask,
+  fixTestTask,
   investigationTask,
   sourceTask,
   testDataRule,
@@ -12,6 +14,12 @@ import * as z from "zod";
 import { ensure, selectedMcpConnections, UserError } from "./domain.ts";
 import type { PullRequestCheck, Run, Snapshot } from "./domain.ts";
 import type { Storage } from "./storage.ts";
+import {
+  ensureAnswerMatchesTest,
+  testPlan,
+  testsRepository,
+} from "./repository-tests.ts";
+import type { RepositoryTestPlan } from "./repository-tests.ts";
 import { runFinished } from "./run-transitions.ts";
 import { reportsFindings, runLimits } from "./run-limits.ts";
 
@@ -22,6 +30,8 @@ export type NativeCheck = {
   actual: string;
   steps: string;
   surface: string;
+  // Set when the run may also run the repository's own tests.
+  repositoryTest?: RepositoryTestPlan;
 };
 export type NativeFixPreparation = {
   snapshot: Snapshot;
@@ -66,7 +76,11 @@ const copyExpected = (expected: string) =>
 
 function repositoryTask(run: Run, source: NonNullable<Run["investigation"]>) {
   const { agent, project } = run.snapshot;
-  const check = run.nativeCheck;
+  const tests = run.nativeCheck?.repositoryTest;
+  const check = run.nativeCheck && {
+    ...run.nativeCheck,
+    repositoryTest: undefined,
+  };
   return [
     agent.task,
     investigationTask(source),
@@ -75,6 +89,7 @@ function repositoryTask(run: Run, source: NonNullable<Run["investigation"]>) {
     check
       ? `Another agent reported this bug after reading an earlier version of the code: ${JSON.stringify(check)}. Read the code at this commit yourself and try to disprove the report. Answer still_failing only when the steps still lead to the wrong result, and name the file and lines in evidence. Answer fixed when the code gives the expected result, even if the report was never right. Answer inconclusive when reading cannot settle it. ${copyExpected(check.expected)}`
       : "",
+    tests ? checkTestTask(tests) : "",
     "Return only the supplied final report JSON.",
   ]
     .filter(Boolean)
@@ -84,6 +99,7 @@ function repositoryTask(run: Run, source: NonNullable<Run["investigation"]>) {
 export function nativeTask(run: Run) {
   if (run.investigation && !run.repair)
     return repositoryTask(run, run.investigation);
+  if (run.repair?.repositoryTest) return fixTestTask(run, run.repair);
   const { agent, project } = run.snapshot;
   const limits = runLimits(run);
   const reportTargets =
@@ -158,6 +174,10 @@ export async function prepareNativeFix(
       actual: finding.actual,
       steps: finding.steps,
       surface: finding.surface,
+      ...(!source.pullRequest &&
+      testsRepository(project, source.snapshot.agent.model)
+        ? { repositoryTest: testPlan(finding) }
+        : {}),
     },
   };
 }
@@ -177,6 +197,10 @@ export async function saveNativeCheck(
       (run.nativeCheck?.expected || JSON.stringify(run.fixCheck!.assertion)),
     "The report changed the saved expectation.",
     400,
+  );
+  ensureAnswerMatchesTest(
+    report.status,
+    (await store.get("run", run.id)).testResult,
   );
   if (report.status === "inconclusive") return report;
   await store.transaction(async () => {

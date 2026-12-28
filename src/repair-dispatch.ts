@@ -3,6 +3,8 @@ import { reviewFeedback } from "./review-inputs.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { Finding, Run } from "./domain.ts";
 import { enqueue, activeRunCount } from "./hosted-runs.ts";
+import { projectRepository } from "./repository-address.ts";
+import { savedTestOf } from "./repository-tests.ts";
 export async function enqueueAutomaticRepairs(store: PostgresStore) {
   if ((await activeRunCount(store)) > 0) return 0;
   const findings = (
@@ -45,6 +47,8 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
       !project.repairEnabledAt ||
       finding.createdAt < project.repairEnabledAt ||
       related.attempted ||
+      // A repository's bug waits for a test that shows it.
+      (projectRepository(project) && !savedTestOf(finding.reproduction)) ||
       active.some((r) => r.snapshot.project.id === project.id)
     )
       continue;

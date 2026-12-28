@@ -495,6 +495,11 @@ const InvestigationDialog = lazy(() =>
     default: module.InvestigationDialog,
   })),
 );
+const RepositoryTests = lazy(() =>
+  import("./repository-tests.tsx").then((module) => ({
+    default: module.RepositoryTests,
+  })),
+);
 const RunningAppDialog = lazy(() =>
   import("./running-app.tsx").then((module) => ({
     default: module.RunningAppDialog,
@@ -2533,6 +2538,11 @@ export function Dashboard({
           <FixSettingsDialog
             readOnly={!allowed(state, "admin")}
             projectId={fixProjectId}
+            repository={projectRepository(
+              state.projects.find((item) => item.id === fixProjectId) ?? {
+                origin: "",
+              },
+            )}
             projectName={
               state.projects.find((project) => project.id === fixProjectId)
                 ?.name
@@ -5047,6 +5057,13 @@ function AgentView({
               <DeferredContent
                 placeholder={<AutomaticFixesPlaceholder readOnly={!canEdit} />}
               >
+                {repository && state.hosted ? (
+                  <RepositoryTests
+                    readOnly={!allowed(state, "admin")}
+                    projectId={agent.projectId}
+                    request={request}
+                  />
+                ) : null}
                 <Repairs
                   revision={fixesRevision}
                   projectId={agent.projectId}
@@ -5060,6 +5077,9 @@ function AgentView({
               {project
                 ? `Applies to every agent on ${target}.`
                 : "Applies to every agent in this project."}
+              {repository && state.hosted
+                ? " Repository tests only run in a hosted sandbox, without your saved credentials."
+                : ""}
             </p>
           </section>
           {canEdit ? (
@@ -6190,6 +6210,10 @@ function FindingView({
                   readOnly={readOnly}
                   projectId={finding.projectId}
                   findingId={finding.id}
+                  needsTest={
+                    !!finding.sourceCode &&
+                    finding.reproduction?.status !== "reproduced"
+                  }
                   request={request}
                   onChange={() => void changed()}
                 />

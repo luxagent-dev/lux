@@ -1619,6 +1619,17 @@ export function createServer(db: Db, onChange: () => void) {
         remainingCents: Math.max(0, settings.totalBudgetCents - reserved),
       });
     }
+    if ((m = is(/^\/api\/projects\/([a-f0-9-]{36})\/repository-tests$/))) {
+      const item = project(m[1]!);
+      if (method === "PUT") {
+        item.repositoryTests = { enabled: Boolean(input.enabled) };
+        bump();
+      }
+      return json({
+        settings: { enabled: !!item.repositoryTests?.enabled },
+        available: true,
+      });
+    }
     if ((m = is(/^\/api\/projects\/([a-f0-9-]{36})\/repairs$/))) {
       const id = m[1]!;
       project(id);

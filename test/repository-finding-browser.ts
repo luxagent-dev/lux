@@ -2,7 +2,9 @@
 // code or root cause; the code links to another commit or wrong lines; copying
 // the code copies the line numbers; a long line makes a phone page scroll
 // sideways; its title or headings start at another edge than an app finding's;
-// a new investigation loses its branch; a company member who is not an admin can't set one up; a
+// what a test showed about the bug and about a fix run together; someone who may
+// not turn on the repository's tests can, or an admin can't, or it can be turned
+// on where it never works; a new investigation loses its branch; a company member who is not an admin can't set one up; a
 // repository project accepts a connection that its code could misuse.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/repository-finding-browser.
@@ -33,6 +35,19 @@ const joined = await f.call(operator, "/workspace/invitations/accept", "POST", {
 });
 assert.equal(joined.status, 200);
 
+const TEST = `import assert from "node:assert/strict";
+import { it } from "vitest";
+import { invoiceTotal } from "../src/totals.ts";
+
+it("rounds tax once for the whole invoice", () => {
+  const lines = [{ cents: 33 }, { cents: 33 }, { cents: 33 }];
+  assert.equal(
+    invoiceTotal(lines, 0.19) - 99,
+    19,
+    "Lux finding: Invoices with several lines charge the wrong tax",
+  );
+});
+`;
 const COMMIT = "3f1c9a7e5b2d4c6f8091a2b3c4d5e6f708192a3b";
 const REPOSITORY = "https://github.com/northwind/invoices";
 const at = (path: string, start: number, end = start) =>
@@ -76,10 +91,11 @@ async function seed(user: string, workspace?: string) {
     },
     400,
   );
-  const ids: Record<"repository" | "app" | "branched", string> = {
+  const ids: Record<"repository" | "app" | "branched" | "fixed", string> = {
     repository: randomUUID(),
     app: randomUUID(),
     branched: "",
+    fixed: randomUUID(),
   };
   for (const kind of ["app", "repository"] as const) {
     const read = kind === "repository";
@@ -237,7 +253,7 @@ async function seed(user: string, workspace?: string) {
       },
     };
     await put("evidence", evidence);
-    await put("finding", {
+    const finding = {
       id: ids[kind],
       projectId: project.id,
       runId: run.id,
@@ -262,14 +278,55 @@ async function seed(user: string, workspace?: string) {
             rootCause:
               "`invoiceTotal` calls `Math.round` inside the loop, but the export rounds the tax of the whole invoice.",
             sourceCode,
-            verification: `Found by reading the code at commit ${COMMIT.slice(0, 7)}. Lux did not run it.`,
+            reproduction: {
+              status: "reproduced",
+              test: {
+                path: "test/totals.test.ts",
+                directory: ".",
+                runner: "vitest",
+                content: TEST,
+              },
+              output:
+                "FAIL test/totals.test.ts\nAssertionError: Lux finding: Invoices with several lines charge the wrong tax\n- Expected: 19\n+ Received: 18",
+              commit: COMMIT,
+              runId: run.id,
+              checkedAt: time,
+            },
+            fixTest: {
+              status: "fails",
+              source: "draft",
+              reason: "The `lint` script fails with this fix.",
+              commit: COMMIT,
+              runId: run.id,
+              checkedAt: time,
+            },
+            // Lux removes "Lux did not run it." once a test has run.
+            verification: `Found by reading the code at commit ${COMMIT.slice(0, 7)}.`,
           }
         : { verification: "Reproduced by the testing agent." }),
       evidenceIds: [evidence.id],
       fingerprint: randomUUID(),
       createdAt: time,
       updatedAt: time,
-    });
+    };
+    await put("finding", finding);
+    // Lux keeps what a fix still needs only when the fix passes.
+    if (read)
+      await put("finding", {
+        ...finding,
+        id: ids.fixed,
+        title: "Credit notes charge the wrong tax",
+        fingerprint: randomUUID(),
+        fixTest: {
+          status: "passes",
+          source: "draft",
+          output: "Tests  1 passed (1)",
+          setupChange: "Add `test/tax` to `vitest.config.ts`.",
+          commit: COMMIT,
+          runId: run.id,
+          checkedAt: time,
+        },
+      });
   }
   return ids;
 }
@@ -322,6 +379,10 @@ try {
       assert.equal(await page.locator(".finding-code").count(), 0);
       const appEdges = await edges(page);
 
+      await open(page, ids.fixed, "Credit notes charge the wrong tax");
+      await report(page).getByText("The fix also needs this:").waitFor();
+      assert.deepEqual(await edges(page), appEdges);
+
       await open(
         page,
         ids.repository,
@@ -332,7 +393,8 @@ try {
         0,
       );
       await report(page).getByRole("heading", { name: "Root cause" }).waitFor();
-      await report(page).getByText("Lux did not run it.").waitFor();
+      await report(page).getByText("Found by reading the code").waitFor();
+      assert.equal(await report(page).getByText("did not run it").count(), 0);
       const code = page.locator(".finding-code");
       assert.equal(await code.count(), 2);
       const link = code.first().getByRole("link");
@@ -354,6 +416,44 @@ try {
         ["41", "42", "43", "44", "45", "46", "47"],
       );
       assert.deepEqual(await edges(page), appEdges);
+
+      // The bug and the fix each say what the test showed about them.
+      const section = (title: string) =>
+        report(page)
+          .locator("section")
+          .filter({
+            has: page.getByRole("heading", { name: title, exact: true }),
+          });
+      const ofBug = section("Test of the bug");
+      const ofFix = section("Test of the fix");
+      await ofBug.getByText("A test reproduced this bug.").waitFor();
+      assert.equal(await ofBug.getByText(/fix/).count(), 0);
+      assert.match(
+        await ofFix.innerText(),
+        /The draft fix doesn't pass\. The lint script fails with this fix\./,
+      );
+      assert.equal(await ofFix.getByText("also needs").count(), 0);
+      await ofBug.getByRole("button", { name: "Test", exact: true }).click();
+      await ofBug.getByText("test/totals.test.ts", { exact: true }).waitFor();
+      assert.equal(
+        (await ofBug.locator("code").first().textContent())!
+          .replace(/^ $/gm, "")
+          .trimEnd(),
+        TEST.trimEnd(),
+      );
+      await ofBug.getByRole("button", { name: "Output", exact: true }).click();
+      await ofBug.getByText("+ Received: 18").waitFor();
+      assert.equal(await sideways(page), 0);
+      if (scheme === "dark") {
+        await ofBug
+          .getByRole("heading")
+          .evaluate((heading) => heading.scrollIntoView({ block: "center" }));
+        await page.screenshot({
+          path: `${app.output}/tests-${who}-${width}.png`,
+        });
+      }
+      await ofBug.getByRole("button", { name: "Test", exact: true }).click();
+      await ofBug.getByRole("button", { name: "Output", exact: true }).click();
       const place = page.locator(".finding-crumb-area");
       assert.equal(await place.innerText(), "src/totals.ts");
       if (width === 1440)
@@ -417,9 +517,73 @@ try {
         await page.getByRole("button", { name: "Create copy" }).click();
         assert.equal((await (await copied).json()).branch, "release/2.x");
       }
+
+      // Off, and unavailable until the model's sandbox was shown to separate
+      // the repository's code. Then only an admin can turn it on.
+      const label = "Run this repository's tests";
+      const settings = async () => {
+        await page.evaluate((hash) => {
+          location.hash = hash;
+        }, `#agent/${ids.branched}`);
+        await page.reload();
+        const row = page
+          .locator(".settings-row")
+          .filter({ hasText: label, hasNotText: "Loading" });
+        await row.waitFor();
+        await row.evaluate((item) => item.scrollIntoView({ block: "center" }));
+        return row;
+      };
+      delete process.env.LUX_REPOSITORY_TEST_PROVIDERS;
+      const unavailable = await settings();
+      await unavailable
+        .getByText("Not available with OpenAI models yet.")
+        .waitFor();
+      assert.equal(await unavailable.getAttribute("role"), null);
+      if (scheme === "dark")
+        await page.screenshot({
+          path: `${app.output}/setting-unavailable-${who}-${width}.png`,
+        });
+      process.env.LUX_REPOSITORY_TEST_PROVIDERS = "openai";
+      const row = await settings();
+      if (workspace) {
+        await row.getByText("Off", { exact: true }).waitFor();
+        assert.equal(await row.getAttribute("role"), null);
+      } else {
+        assert.equal(await row.getAttribute("aria-checked"), "false");
+        await row.click();
+        await page.locator('[role="switch"][aria-checked="true"]').waitFor();
+        if (scheme === "dark")
+          await page.screenshot({
+            path: `${app.output}/setting-on-${who}-${width}.png`,
+          });
+        const again = await settings();
+        assert.equal(await again.getAttribute("aria-checked"), "true");
+        await again.click();
+        await page.locator('[role="switch"][aria-checked="false"]').waitFor();
+      }
       assert.deepEqual(errors, []);
       await context.close();
     }
+  const { projects } = (
+    await f.call(operator, "/state", "GET", undefined, company)
+  ).data as { projects: { id: string; origin: string }[] };
+  const { id: projectId } = projects.find(
+    (item) => item.origin === REPOSITORY,
+  )!;
+  const path = `/projects/${projectId}/repository-tests`;
+  for (const [user, status] of [
+    [operator, 403],
+    [owner, 200],
+  ] as const)
+    assert.equal(
+      (await f.call(user, path, "PUT", { enabled: true }, company)).status,
+      status,
+    );
+  assert.equal(
+    (await f.call(operator, path, "GET", undefined, company)).data.settings
+      .enabled,
+    true,
+  );
   console.log("Repository findings passed.");
 } finally {
   await app.close();

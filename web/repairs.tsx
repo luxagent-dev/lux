@@ -59,7 +59,10 @@ export function Repairs({
   configure,
   readOnly = false,
   revision,
+  needsTest = false,
 }: {
+  /** No test shows this repository's bug yet, so Lux can't fix it. */
+  needsTest?: boolean;
   /** The person's role may read fixes but not start one. */
   readOnly?: boolean;
   /** Refresh the settings without replacing the button that opened them. */
@@ -325,7 +328,7 @@ export function Repairs({
                   </Button>
                 ) : null}
               </div>
-              {(phase === "ready" || active) && status ? (
+              {((phase === "ready" && !needsTest) || active) && status ? (
                 <dl className="fix-facts">
                   <dt>Repository</dt>
                   <dd>
@@ -372,7 +375,14 @@ export function Repairs({
                   </Button>
                 </>
               ) : null}
-              {phase === "ready" && !readOnly ? (
+              {phase === "ready" && needsTest ? (
+                <p className="fix-setup-copy">
+                  Lux can draft a fix once a test reproduces this bug. Turn on
+                  “Run this repository's tests” in the agent's settings, then
+                  verify this finding.
+                </p>
+              ) : null}
+              {phase === "ready" && !readOnly && !needsTest ? (
                 <Button
                   variant="secondary"
                   className="fix-primary"

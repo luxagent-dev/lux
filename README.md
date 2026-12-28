@@ -94,13 +94,34 @@ Every browser request needs a matching scope rule, including scripts, styles, an
 
 Choose **Connect GitHub**, or enter the address of a public repository, such as `https://github.com/owner/repository`. Then set the branch, the cost and time limits, and whether to start now or on a schedule. Without a branch, Lux reads the default one. Through the API or MCP, use the repository's address as a project's `origin`.
 
-When a run starts, Lux saves the newest commit of the branch, and the agent reads that commit. It does not install or run the code. Every finding quotes the lines that are wrong. Lux reads those lines from GitHub at the same commit and leaves out a finding when they are not there. The finding shows the code, the root cause, steps to reproduce and a suggested fix.
+When a run starts, Lux saves the newest commit of the branch, and the agent reads that commit. It does not install or run the code, unless you turn on [the repository's own tests](#test-bugs-with-the-repositorys-own-tests). Every finding quotes the lines that are wrong. Lux reads those lines from GitHub at the same commit and leaves out a finding when they are not there. The finding shows the code, the root cause, steps to reproduce and a suggested fix.
 
 You don't tell Lux what to look for. Each run reads how the code is laid out, starts with the parts where a bug would do the most harm, and saves what it covered. The next run on that branch starts with the rest. Later runs also get the bugs that are already known, so they can link a repeat to the first report.
 
 Anyone can write in a public repository, so these runs receive no saved login, API token, input file, MCP connection or software. They need the hosted sandbox. Private repositories are not supported: the list shows them, and Lux says so when you choose one.
 
 To check bugs in a running copy of the app too, open the agent and choose **Running app**. A new investigation can then test that app. It reads the code first.
+
+### Test bugs with the repository's own tests
+
+Turn on **Run this repository's tests** on an agent's page. It is off by default, applies to the whole project, and only admins of a company workspace can change it. It is unavailable until your server's operator lists a model provider for it. See [DEPLOYMENT.md](DEPLOYMENT.md#run-repository-tests).
+
+When a second agent then checks a finding, it also writes one new test and runs it on the unchanged code. The test must fail three times, with the message that belongs to this bug. The finding shows the test, its output, and one of these results:
+
+- A test reproduced this bug.
+- A test didn't reproduce this bug.
+- Lux couldn't test this bug, with the reason.
+
+Whether that test passes with a fix is a separate result. If a check runs again later, it uses the same test on the newest code.
+
+How the code runs:
+
+- It runs only in your model provider's hosted sandbox, as its own user, without saved credentials.
+- Tests can't reach the network, only `localhost` in the sandbox. Packages come only from the npm registry, and their install scripts don't run.
+- The repository needs a `package-lock.json`, `npm-shrinkwrap.json` or `pnpm-lock.yaml`, and tests for Vitest, Jest, Mocha, AVA or Node.js.
+- Installing can take up to 5 minutes, and the new test up to 2.
+
+The agent controls the sandbox and reports the result, so treat it as strong evidence, not proof.
 
 ## Evidence and confirmation
 
@@ -133,6 +154,8 @@ Lux can open a draft pull request that fixes a confirmed bug. Set this up per pr
    - **Source folders**: folders the fix may change (default `src`).
 
 Fixes always run in your model provider's hosted sandbox, never on a local worker, and without the project's saved credentials, API tokens, test logins or input files. That's because they run the repository's own install, build and test scripts. The repository needs a committed `package-lock.json` or `pnpm-lock.yaml`, and Playwright as a dev dependency. Lux first writes `scripts/lux-regression.mts`, a browser check that must fail before the fix and pass after it. It then opens a draft PR with before and after recordings. Lux never merges.
+
+For a repository project, Lux uses [the repository's own tests](#test-bugs-with-the-repositorys-own-tests) instead of a browser. Lux only starts a fix after a test reproduced the bug. That test must fail without the fix and pass with it, and the check scripts must pass. The draft PR has the fix and the test, and says what each result means. A fix can't change the test, other tests, mocks, setup files, configuration, `package.json` or the lockfile. When it needs such a change, the finding and the PR say so.
 
 ## Hosted deployment
 

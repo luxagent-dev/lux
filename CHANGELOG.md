@@ -8,6 +8,7 @@ First public release.
 - OpenAI, Anthropic, and Google managed agents, with hosted or local Podman execution.
 - Verified findings with recorded evidence, a triage inbox, fix checks, and regression tests.
 - Investigations of public GitHub repositories, without a running app or a pull request.
+- Bugs reproduced, and draft fixes checked, with a repository's own tests. Off by default.
 - Schedules, saved API tokens through vaults, login placeholders, and input files.
 - REST API, MCP server, Slack and Discord bots, and the standalone `lux` CLI.
 - Draft-fix PRs for confirmed bugs, configured per project with any public GitHub repository.

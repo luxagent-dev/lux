@@ -21,6 +21,11 @@ import type {
   RepairResult,
   RepairSettings,
 } from "./repair-plan.ts";
+import type {
+  RepositoryTests,
+  SavedTest,
+  TestResult,
+} from "./repository-tests.ts";
 import {
   HTTP_METHODS,
   defaultScope,
@@ -676,6 +681,8 @@ export type Project = ProjectInput &
     verificationReservedCents?: number;
     repairSettings?: RepairSettings;
     repairEnabledAt?: string;
+    // Whether Lux may run this repository's own tests in the hosted sandbox.
+    repositoryTests?: RepositoryTests;
   };
 export type Agent = AgentInput &
   RecordBase & {
@@ -806,6 +813,7 @@ export interface Run extends RecordBase {
   nativeBrowserReadyAt?: string;
   repair?: RepairPlan;
   repairResult?: RepairResult;
+  testResult?: TestResult;
   repairPublishing?: boolean;
   // The commit Lux made for this fix, saved before any branch points at it.
   repairCommit?: string;
@@ -1167,6 +1175,25 @@ export interface CodeExcerpt {
   // The same lines on GitHub, at that commit.
   url: string;
 }
+interface TestFacts {
+  reason?: string;
+  // What the repository's code printed, cleaned and shortened by Lux.
+  output?: string;
+  commit: string;
+  runId: string;
+  checkedAt: string;
+}
+export interface BugTest extends TestFacts {
+  status: "reproduced" | "not_reproduced" | "not_run";
+  test?: SavedTest;
+}
+export interface FixTest extends TestFacts {
+  status: "passes" | "fails" | "not_run";
+  // A draft fix by Lux, or the newest code of the repository.
+  source: "draft" | "code";
+  // What the fix also needs in the test setup, which Lux never changes.
+  setupChange?: string;
+}
 export interface Finding extends RecordBase {
   // The short code people see, such as NOR-12. The hosted database assigns it
   // and it never changes; a finding saved on this computer has none.
@@ -1194,6 +1221,10 @@ export interface Finding extends RecordBase {
   steps: string;
   impact?: string;
   suggestedFix?: string;
+  // Whether a test in the repository showed this bug, and whether that same
+  // test passes with a fix. The two never say the same thing.
+  reproduction?: BugTest;
+  fixTest?: FixTest;
   // Set on a bug found by reading a repository.
   rootCause?: string;
   sourceCode?: CodeExcerpt[];

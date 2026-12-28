@@ -126,6 +126,7 @@ export function FixSettingsDialog({
   readOnly,
   projectId,
   projectName,
+  repository,
   request,
   onSaved,
   onClose,
@@ -133,6 +134,8 @@ export function FixSettingsDialog({
   readOnly?: boolean;
   projectId: string;
   projectName?: string;
+  /** Set for a repository project, which can only fix itself. */
+  repository?: string;
   request: RequestFn;
   onSaved: () => void;
   onClose: () => void;
@@ -223,7 +226,9 @@ export function FixSettingsDialog({
       ...(settings?.repository ? [settings.repository] : []),
       ...repositories,
     ]),
-  ];
+  ].filter(
+    (name) => !repository || name.toLowerCase() === repository.toLowerCase(),
+  );
 
   return (
     <Dialog.Root
@@ -308,8 +313,9 @@ export function FixSettingsDialog({
                     />
                   </SettingsList>
                   <p className="settings-list-note">
-                    When an agent confirms a bug, Lux opens a draft pull
-                    request.
+                    {repository
+                      ? "When a test reproduces a bug, Lux opens a draft pull request."
+                      : "When an agent confirms a bug, Lux opens a draft pull request."}
                   </p>
                 </div>
                 <div className="fix-settings-group">
@@ -364,7 +370,9 @@ export function FixSettingsDialog({
                       )}
                     </ControlRow>
                     <SettingsRow
-                      label="Build and checks"
+                      label={
+                        repository ? "Checks and folders" : "Build and checks"
+                      }
                       value={usesDefaults(settings) ? "Defaults" : "Custom"}
                       onClick={() => setPage("build")}
                     />
@@ -416,27 +424,31 @@ export function FixSettingsDialog({
                   >
                     Back
                   </Button>
-                  <h3>Build and checks</h3>
+                  <h3>
+                    {repository ? "Checks and folders" : "Build and checks"}
+                  </h3>
                 </div>
-                <div className="fix-settings-group">
-                  <h3>Scripts</h3>
-                  <Input
-                    label="Start script"
-                    description={`npm run ${settings.startScript || DEFAULTS.startScript} must serve the app on the PORT environment variable.`}
-                    value={settings.startScript}
-                    onChange={(event) =>
-                      update({ startScript: event.target.value })
-                    }
-                  />
-                  <Input
-                    label="Build script"
-                    placeholder="None"
-                    value={settings.buildScript || ""}
-                    onChange={(event) =>
-                      update({ buildScript: event.target.value })
-                    }
-                  />
-                </div>
+                {repository ? null : (
+                  <div className="fix-settings-group">
+                    <h3>Scripts</h3>
+                    <Input
+                      label="Start script"
+                      description={`npm run ${settings.startScript || DEFAULTS.startScript} must serve the app on the PORT environment variable.`}
+                      value={settings.startScript}
+                      onChange={(event) =>
+                        update({ startScript: event.target.value })
+                      }
+                    />
+                    <Input
+                      label="Build script"
+                      placeholder="None"
+                      value={settings.buildScript || ""}
+                      onChange={(event) =>
+                        update({ buildScript: event.target.value })
+                      }
+                    />
+                  </div>
+                )}
                 <div className="fix-settings-group">
                   <h3>Checks</h3>
                   <NameList
@@ -448,7 +460,9 @@ export function FixSettingsDialog({
                     onChange={(checkScripts) => update({ checkScripts })}
                   />
                   <p className="settings-list-note">
-                    Each check runs with npm run and must pass after the fix.
+                    {repository
+                      ? "Each check is a package.json script and must pass after the fix."
+                      : "Each check runs with npm run and must pass after the fix."}
                   </p>
                 </div>
                 <div className="fix-settings-group">

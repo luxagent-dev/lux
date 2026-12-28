@@ -28,6 +28,13 @@ import {
 } from "./native-execution.ts";
 import { retainNativeArtifacts } from "./native-artifacts.ts";
 import { repairRunPayloadSchema } from "./repair-plan.ts";
+import {
+  recordMissingTest,
+  repositoryTestFiles,
+  runTestPlan,
+  saveTestResult,
+  testsRepository,
+} from "./repository-tests.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import * as z from "zod";
 import {
@@ -118,6 +125,7 @@ async function complete(
       completedAt: new Date().toISOString(),
       ...(error ? { error } : {}),
     });
+    await recordMissingTest(store, current);
     if (state === "completed" && run.nativeCheck) {
       const finding = await store.get("finding", run.nativeCheck.findingId);
       const history = await store.findingHistory(finding.projectId, [
@@ -231,6 +239,22 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     const pinned = await pinCommit(store, run, repository);
     if (!pinned) return;
     run = pinned;
+  }
+  if (runTestPlan(run)) {
+    // The setting may have been turned off while the run waited.
+    const project = await store.get("project", run.snapshot.project.id);
+    if (!testsRepository(project, run.model)) {
+      if (run.repair)
+        return complete(
+          store,
+          run,
+          "failed",
+          "Running this repository's tests is turned off for this project.",
+        );
+      run = await store.update("run", run.id, {
+        nativeCheck: { ...run.nativeCheck!, repositoryTest: undefined },
+      });
+    }
   }
   const untrusted = runsUntrustedCode(run);
   const login = untrusted
@@ -446,7 +470,8 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
                 }
               : {}),
         investigation: !!run.investigation && !run.repair,
-        ...(run.repair
+        repositoryTest: repositoryTestFiles(run),
+        ...(run.repair && !run.repair.repositoryTest
           ? {
               repairSchema: z.toJSONSchema(
                 repairRunPayloadSchema(run.id, run.repair.workspace),
@@ -1244,6 +1269,8 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     (await keepTesting(store, run, api, turn.id))
   )
     return;
+  // What the test showed is worth keeping even without a usable answer.
+  await saveTestResult(store, run, api, turn.id, secrets);
   let resultText = safeAnswer;
   let reportError: string | undefined;
   let blockers: string[] = [];
