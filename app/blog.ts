@@ -7,7 +7,7 @@ import { shareMetadata, sharePicture } from "./share-metadata.ts";
 // Each Markdown file in content/blog is a post, at /blog/ plus the file's name.
 // Its header needs title, description, topic, author and date ("2026-12-24"). The posts of a
 // topic are at /blog/topic/ plus its name. The address doesn't follow the title. It can also have
-// - authorPhoto: a square picture of the author, such as /authors/gavin-holtzapple.webp in public
+// - authorPhoto: a square picture of the author, such as /blog/authors/gavin-holtzapple.webp in public
 // - summary: one or two sentences for its card on /blog, in place of the description
 // - cover and coverAlt: the picture on the card, such as /bugs/cities/cover.webp in public,
 //   and what it shows. Make it 1197 x 638 or larger in that shape. Without one the card has the logo.

@@ -8,7 +8,7 @@ coverAlt: A world map with a dotted line across the Atlantic, from St. Petersbur
 share: /blog/bugs-lux-found.jpg
 shareAlt: A map with a dotted line from St. Petersburg in Florida to a pin near St. Petersburg in Russia.
 author: Gavin Holtzapple
-authorPhoto: /authors/gavin-holtzapple.webp
+authorPhoto: /blog/authors/gavin-holtzapple.webp
 date: "2026-12-24"
 ---
 
