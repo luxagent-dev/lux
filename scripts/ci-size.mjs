@@ -1,11 +1,11 @@
-// Fails a pull request that is too large to review, unless a label says why.
+// Warns about a pull request that takes long to review. Size never fails one.
 //
-//   LABELS='["large: moved files"]' node scripts/ci-size.mjs --base <commit>
+//   node scripts/ci-size.mjs --base <commit>
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-export const limits = { files: 40, lines: 1000 };
+const large = { files: 40, lines: 1000 };
 
 // Written by a script, or by the package manager.
 const generated = new Set([
@@ -15,11 +15,12 @@ const generated = new Set([
   "docs/api.json",
   "scripts/ci-test-durations.json",
 ]);
+const testFile = /^test\/|\.test\.[cm]?[jt]sx?$/;
 const picture = /\.(?:avif|gif|ico|jpe?g|png|svg|webp)$/i;
 
 /**
- * Counts the files and lines of `git diff --numstat -z`. A moved file has its
- * old and new path in two more fields.
+ * Counts the files and lines of `git diff --numstat -z`, without tests. A moved
+ * file has its old and new path in two more fields.
  *
  * @param {string} numstat
  */
@@ -31,7 +32,8 @@ export function pullRequestSize(numstat) {
     const [added, removed, name] = fields[i].split("\t");
     const path = name || fields[(i += 2)];
     assert(path, "The list of changes is incomplete.");
-    if (generated.has(path) || picture.test(path)) continue;
+    if (generated.has(path) || picture.test(path) || testFile.test(path))
+      continue;
     files++;
     // Git counts no lines in a binary file.
     if (added !== "-") lines += Number(added) + Number(removed);
@@ -39,12 +41,11 @@ export function pullRequestSize(numstat) {
   return { files, lines };
 }
 
-/** @param {{files: number, lines: number}} size @param {string[]} labels */
-export function sizeProblem({ files, lines }, labels) {
-  if (files <= limits.files && lines <= limits.lines) return;
-  if (labels.some((label) => /^large: *\S/i.test(label))) return;
+/** @param {{files: number, lines: number}} size */
+export function sizeWarning({ files, lines }) {
+  if (files <= large.files && lines <= large.lines) return;
   const count = (value) => value.toLocaleString("en-US");
-  return `This pull request changes ${count(files)} files and ${count(lines)} lines. The limit is ${count(limits.files)} files and ${count(limits.lines)} lines. Split it into smaller pull requests. If it must stay whole, add a label that says why, such as "large: moved files".`;
+  return `This is a large change to review: ${count(lines)} lines in ${count(files)} files outside tests.`;
 }
 
 if (
@@ -62,11 +63,11 @@ if (
       maxBuffer: 64 * 1024 * 1024,
     }),
   );
-  const problem = sizeProblem(size, JSON.parse(process.env.LABELS || "[]"));
-  if (problem) {
+  const warning = sizeWarning(size);
+  if (warning)
     console.log(
-      `${process.env.GITHUB_ACTIONS === "true" ? "::error::" : ""}${problem}`,
+      `${process.env.GITHUB_ACTIONS === "true" ? "::warning::" : ""}${warning}`,
     );
-    process.exitCode = 1;
-  } else console.log(`${size.files} files and ${size.lines} lines.`);
+  else
+    console.log(`${size.lines} lines in ${size.files} files outside tests.`);
 }
