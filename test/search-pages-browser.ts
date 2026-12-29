@@ -1421,6 +1421,47 @@ async function goingBack(
   near(await place(), 1100, `${name}, back to where a late scroll ended`);
   await page.unroute(/\/support\?_rsc=/);
 
+  // The same when the scroll never rests and the next page takes long. The place changes with every
+  // frame then, more often than a browser lets a page change its history.
+  let arriveLate!: () => void;
+  const late = new Promise<void>((resolve) => (arriveLate = resolve));
+  await page.route(/\/support\?_rsc=/, async (route) => {
+    await late;
+    await route.continue();
+  });
+  await page.goto(`${app.origin}/`);
+  await home.waitFor();
+  await scrollTop(500);
+  await page.waitForTimeout(400);
+  await follow("Support");
+  await page.evaluate(() => {
+    let last = 0;
+    const seen = () => {
+      if (location.pathname === "/") last = scrollY;
+    };
+    addEventListener("scroll", seen);
+    Object.assign(window, { lastPlace: () => last });
+    requestAnimationFrame(function on() {
+      if (location.pathname !== "/") return;
+      scrollBy({ top: 3, behavior: "instant" });
+      requestAnimationFrame(on);
+    });
+  });
+  // Longer than the five seconds after which the place was once saved late.
+  await page.waitForTimeout(5500);
+  arriveLate();
+  await page.waitForURL("**/support");
+  await page.waitForTimeout(300);
+  const lastPlace = await page.evaluate(() =>
+    (window as unknown as { lastPlace: () => number }).lastPlace(),
+  );
+  assert.ok(lastPlace > 500, "It scrolled on.");
+  await page.goBack();
+  await home.waitFor();
+  await page.waitForTimeout(500);
+  near(await place(), lastPlace, `${name}, back to where a long scroll was`);
+  await page.unroute(/\/support\?_rsc=/);
+
   // A link opened in another tab leaves this page as it is. Its saves must not use up the few that
   // Safari allows before the next link.
   await page.goto(`${app.origin}/`);
