@@ -19,9 +19,9 @@ export function balancedTestShards(files, durations, count, suite = "") {
   //   last one the second part of the unit tests, which is the smaller part.
   const reserved =
     {
-      "unit/2": [0, 250_000],
-      "browser/2": [150_000, 0],
-      "hosted/4": [1_010_000, 0, 0, 950_000],
+      "unit/2": [0, 450_000],
+      "browser/2": [20_000, 0],
+      "hosted/4": [820_000, 0, 0, 630_000],
     }[`${suite}/${count}`] ?? [];
   const groups = Array.from({ length: count }, (_, index) => ({
     files: [],
