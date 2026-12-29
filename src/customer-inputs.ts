@@ -197,10 +197,17 @@ const webhookKindQuery = z
   .strict();
 // Query values for operations whose handlers read the URL. MCP tools take them
 // as JSON and send them as query strings; each route still parses its own URL.
-// Activity and evidence saved at or after this time; see run-detail-updates.ts.
+// after: activity and evidence saved at or after this time; see
+// run-detail-updates.ts. view=results: only what the run found.
 export const runDetailQuery = z
-  .object({ after: z.iso.datetime().optional() })
-  .strict();
+  .object({
+    after: z.iso.datetime().optional(),
+    view: z.literal("results").optional(),
+  })
+  .strict()
+  .refine(({ after, view }) => !after || !view, {
+    message: "Use after without view.",
+  });
 export const customerQuerySchemas: Record<string, z.ZodObject> = {
   "GET /runs/{id}": runDetailQuery,
   "GET /runs/{id}/logs": runLogQuery,
