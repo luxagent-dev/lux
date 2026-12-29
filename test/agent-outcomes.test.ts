@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { PostgresStore } from "../src/postgres.ts";
 import {
-  findingResolutionSql,
+  findingIsFixedSql,
   findingResolutions,
   findingSeenAtSql,
   fixCheckColumnsSql,
@@ -46,6 +46,7 @@ test("the denominator includes failed runs and previews, and only a published fi
       resolution: "still_failing",
       observedAt: "2026-01-01T00:00:00Z",
     });
+    await checkResolution("open");
     await insert("run", randomUUID(), {
       state: "completed",
       nativeCheck: { findingId: finding },
@@ -55,6 +56,7 @@ test("the denominator includes failed runs and previews, and only a published fi
         observedAt: "2026-01-02T00:00:00Z",
       },
     });
+    await checkResolution("still_failing");
     await insert("run", randomUUID(), {
       state: "completed",
       fixCheck: { findingId: finding },
@@ -101,17 +103,17 @@ test("the denominator includes failed runs and previews, and only a published fi
     ).rows;
     assert.equal(findings[0].run_id, source);
     assert.equal(findings.length, 1);
-    const checkResolution = async (expected: string) => {
+    async function checkResolution(expected: string) {
       const row = (
         await store.query(
-          `SELECT v.resolution,v.verified_at,${findingResolutionSql("f")} AS dashboard
+          `SELECT v.resolution,v.verified_at,${findingIsFixedSql} AS feed_fixed
       FROM lux_records f JOIN lux_outcome_findings v ON v.owner=f.owner AND v.finding_id=f.id
       WHERE f.owner=$1 AND f.kind='finding' AND f.id=$2`,
           [owner, finding],
         )
       ).rows[0];
       assert.equal(row.resolution, expected);
-      assert.equal(row.dashboard, expected);
+      assert.equal(row.feed_fixed, expected === "fixed");
       const data = async (kind: string) =>
         (
           await store.query(
@@ -136,10 +138,11 @@ test("the denominator includes failed runs and previews, and only a published fi
           [owner, finding],
         )
       ).rows[0];
+      assert.equal(resolved.resolution, expected);
       assert.equal(row.resolution, resolved.resolution);
-      assert.equal(row.verified_at, resolved.verifiedAt);
+      assert.equal(row.verified_at, resolved.verifiedAt ?? null);
       assert.equal(row.resolution === "fixed", summary.fixed_at !== null);
-    };
+    }
     await checkResolution("fixed");
     // A later fix does not erase the most recent successful reproduction.
     assert.equal(findings[0].verified_at, "2026-01-02T00:00:00Z");
