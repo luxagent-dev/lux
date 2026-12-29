@@ -43,7 +43,16 @@ Add a new browser test to `test:outside` in `package.json`. Releases don't run t
 
 ## Pull requests
 
-Start with [the PR template](.github/pull_request_template.md). Use **ELI5** to explain who is affected, what they experience, and why it matters. Give reviewers an observable result to check.
+Use [the PR template](.github/pull_request_template.md) for every new PR, including drafts and PRs opened by agents. Keep all headings, follow the hidden prompts and check only what you verified. Leave existing PRs in their original format when updating or reviewing them.
+
+For GitHub CLI, copy the template outside the checkout, fill it in and pass the completed file to `gh pr create`. Use your fork owner and branch for `--head`. For a branch in Lux, use just the branch name.
+
+```sh
+body=$(mktemp)
+cp .github/pull_request_template.md "$body"
+"${EDITOR:-vi}" "$body"
+gh pr create --repo luxagent-dev/lux --base dev --head YOUR_LOGIN:your-change --title "Your title" --body-file "$body"
+```
 
 - Keep each pull request to one change, with at most 40 files and 1,000 changed lines. Lock files, pictures and generated files don't count. If a larger one must stay whole, a maintainer adds a label that says why, such as `large: moved files`. Open an issue first for large features.
 - Reuse existing modules, validation, and test helpers before adding new ones. `bun run lint` checks the conventions.

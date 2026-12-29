@@ -216,6 +216,7 @@ export function FindingInbox({
   projectId,
   setProjectId,
   empty,
+  restartNotice,
   hasFindings,
   companyName,
   readOnly = false,
@@ -231,6 +232,7 @@ export function FindingInbox({
   projectId: string;
   setProjectId: (v: string) => void;
   empty: ReactNode;
+  restartNotice?: ReactNode;
   hasFindings: boolean;
   /** The person's role may read findings but not change them. */
   readOnly?: boolean;
@@ -1395,6 +1397,9 @@ export function FindingInbox({
         aria-busy={loading || undefined}
         ref={rows}
       >
+        {restartNotice ? (
+          <div className="finding-inbox-empty">{restartNotice}</div>
+        ) : null}
         {error ? (
           <EmptyState
             role="alert"

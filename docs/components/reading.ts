@@ -61,8 +61,6 @@ export function jump(id: string, smooth = true) {
     block: "start",
   });
 }
-const toTop = () =>
-  pane().scrollTo({ top: 0, behavior: calm() ? "instant" : "smooth" });
 
 /** Tells the window that someone chose a place, so what lies over it closes. */
 export const GONE = "lux-docs-go";
@@ -81,7 +79,7 @@ export function useGo() {
       if (id) jump(decodeURIComponent(id));
       else {
         letGo();
-        toTop();
+        pane().scrollTop = 0;
       }
     },
     [path, router],

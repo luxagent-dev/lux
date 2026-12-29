@@ -34,6 +34,7 @@ import { deploymentRuleSchema } from "./deployment-inputs.ts";
 import type { DeploymentEnvironment } from "./deployment-inputs.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
+import { normalizeApiPath } from "./workspace-permissions.ts";
 
 // Agents ask for sensitive actions here. A route listed below runs for an
 // agent only after the account owner approves that exact request in the
@@ -442,9 +443,10 @@ export async function gateAgentAction(
   request: globalThis.Request,
 ): Promise<AgentActionGate> {
   const url = new URL(request.url);
-  const path = url.pathname
-    .replace(/^\/api(?:\/v1)?(?=\/|$)/, "")
-    .replace(/\/$/, "");
+  const path = normalizeApiPath(url.pathname).replace(
+    /^\/api(?:\/v1)?(?=\/|$)/,
+    "",
+  );
   const method = request.method;
   const candidates = routes.filter(
     (route) => route.method === method && route.pattern.test(path),

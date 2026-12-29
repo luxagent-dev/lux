@@ -6,8 +6,10 @@
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { keptPageScript } from "../web/kept-page.ts";
 import { publicRoots } from "../src/page-address.ts";
-import { chromium } from "playwright";
+import { messageLink } from "../src/message-links.ts";
+import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
@@ -24,6 +26,42 @@ try {
     return { LUX_RUNTIME: "local" };
   });
   const { origin, pool } = app;
+  // Hold Search in its placeholder, then substitute the failed view. No
+  // field ever takes focus, so the early shortcut must release the keys.
+  const loading = await browser.newPage();
+  await loading.route(origin + "/loading", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: '<div class="lux-workspace"><main class="app-main" aria-busy="true"></main></div>',
+    }),
+  );
+  await loading.goto(origin + "/loading");
+  await loading.addScriptTag({ content: keptPageScript });
+  await loading.keyboard.press("/");
+  const burst = await loading.evaluate(async () => {
+    const replace = History.prototype.replaceState;
+    let writes = 0;
+    History.prototype.replaceState = function (...args) {
+      writes++;
+      return replace.apply(this, args);
+    };
+    const press = (key: string) =>
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    for (let i = 0; i < 150; i++) press("a");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const main = document.querySelector("main")!;
+    main.removeAttribute("aria-busy");
+    main.innerHTML = '<div id="content"><div role="alert"></div></div>';
+    const released = [" ", "[", "x"].map(press);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return { writes, released, hash: location.hash };
+  });
+  assert.deepEqual(burst.released, [true, true, true]);
+  assert.equal(burst.hash, "#search?q=" + "a".repeat(150));
+  assert.ok(burst.writes < 10);
+  await loading.close();
   const user = `user_token_email_${randomUUID()}`;
   const owner = `clerk:${user}`;
   const headers = { origin, cookie: app.headers(user).cookie };
@@ -42,6 +80,7 @@ try {
   assert.equal(created.status, 201);
   const company = (await created.json()).owner as string;
   let companyAgent = "";
+  const records = new Map<string, { agent: string; finding: string }>();
   for (const workspace of [owner, company]) {
     const store = new PostgresStore(workspace);
     const project = await store.insert(
@@ -56,6 +95,7 @@ try {
     const now = new Date().toISOString();
     const runId = randomUUID();
     const findingId = randomUUID();
+    records.set(workspace, { agent: agent.id, finding: findingId });
     for (const [kind, record] of [
       [
         "run",
@@ -114,6 +154,130 @@ try {
     "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES(gen_random_uuid(),$1,$2,'viewer')",
     [company, "clerk:" + member],
   );
+  // The callback must stay on Agents after consuming the one-time query.
+  // Intercept the new start before it can send the browser to the provider.
+  async function restartConnection(
+    page: Page,
+    slug: string,
+    workspace?: string,
+  ) {
+    const agents = origin + "/" + slug + "/agents";
+    const notice = page.locator("[data-connection-restart]");
+    const retry = notice.getByRole("button", { name: "Try again" });
+    const row = page.locator(".agent-list-copy .name").first();
+    const title = page.locator("main h1").filter({ hasText: /^Agents$/ });
+    const left = (item: typeof row) =>
+      item.evaluate((el) => el.getBoundingClientRect().left);
+    for (const provider of ["github", "linear"]) {
+      const callback = agents + "?" + provider + "=restart&mode=dark";
+      await page.goto(callback);
+      await notice.waitFor();
+      await row.waitFor();
+      assert.equal(page.url(), agents + "?mode=dark");
+      assert.match(await notice.innerText(), new RegExp(provider, "i"));
+      const edge = await left(title);
+      assert.equal(await left(row), edge);
+      const panel = page.locator(
+        "#connections-dialog .connection-panel:visible",
+      );
+      if (workspace) await panel.waitFor();
+      assert.equal(
+        await left(notice.locator("[role=alert], [role=status]")),
+        workspace ? await left(panel.locator("h3")) : edge,
+      );
+      const verticalOffset = await notice.evaluate((el) => {
+        const middle = (item: Element) => {
+          const box = item.getBoundingClientRect();
+          return box.top + box.height / 2;
+        };
+        return (
+          middle(el.querySelector(".dialog-close svg")!) -
+          middle(el.querySelector("[role=alert], [role=status]")!)
+        );
+      });
+      assert(Math.abs(verticalOffset) <= 1);
+      if (!workspace) await notice.locator(".muted").waitFor();
+      assert.equal(await retry.count(), workspace ? 1 : 0);
+      await notice.getByRole("button", { name: "Close notice" }).press("Enter");
+      await notice.waitFor({ state: "hidden" });
+      if (workspace) {
+        await panel.waitFor();
+        await page.keyboard.press("Escape");
+        await panel.waitFor({ state: "hidden" });
+      }
+      assert.equal(await left(title), edge);
+      assert.equal(await left(row), edge);
+      await page.reload();
+      await row.waitFor();
+      assert.equal(await notice.count(), 0);
+      if (!workspace) continue;
+      const start = origin + "/api/integrations/" + provider + "/start**";
+      await page.route(start, (route) => route.fulfill({ body: "" }), {
+        times: 1,
+      });
+      await page.goto(callback);
+      const [request] = await Promise.all([
+        page.waitForRequest(start),
+        retry.click(),
+      ]);
+      assert.equal(
+        new URL(request.url()).searchParams.get("workspace"),
+        workspace,
+      );
+      const kind = provider === "github" ? "agent" : "finding";
+      const id = records.get(workspace)![kind];
+      await page.route(start, (r) => r.fulfill({ body: "" }), { times: 1 });
+      const read =
+        kind === "finding"
+          ? page.waitForResponse(
+              (response) =>
+                new URL(response.url()).pathname ===
+                  `/api/findings/${id}/read` &&
+                response.request().method() === "PUT",
+            )
+          : undefined;
+      await page.goto(callback + "#" + kind + "/" + id);
+      await notice.waitFor();
+      assert.equal(await notice.count(), 1);
+      if (read) {
+        assert((await read).ok());
+        const heading = page.locator("[data-finding-title]");
+        await heading.waitFor();
+        assert.equal(
+          await left(notice.locator("[role=alert], [role=status]")),
+          await left(heading),
+        );
+      }
+      const [again] = await Promise.all([
+        page.waitForRequest(start),
+        retry.click(),
+      ]);
+      const query = new URL(again.url()).searchParams;
+      assert.equal(query.get("workspace"), workspace);
+      assert.equal(query.get(kind + "Id"), id);
+      if (kind === "finding") {
+        const missing = randomUUID();
+        await page.goto(callback + "#finding/" + missing);
+        await page.getByText("Finding not found", { exact: true }).waitFor();
+        assert.equal(await notice.count(), 1);
+        assert.match(await notice.innerText(), /Couldn’t connect to Linear\./);
+        assert.equal(
+          await left(notice.locator("[role=alert]")),
+          await left(page.locator(".finding-page-main .page-top h1")),
+        );
+        await page.route(start, (r) => r.fulfill({ body: "" }), { times: 1 });
+        const [restart] = await Promise.all([
+          page.waitForRequest(start),
+          retry.click(),
+        ]);
+        assert.equal(
+          new URL(restart.url()).searchParams.get("findingId"),
+          missing,
+        );
+      }
+    }
+  }
+
   const destination = "/northwind/finding/NOR-1";
   const titled = destination + "/the-order-is-lost";
   // Two tabs must keep their own downloads without changing the saved selection.
@@ -200,6 +364,34 @@ try {
   const expired = app.headers(member, {
     exp: Math.floor(Date.now() / 1000) - 300,
   });
+  // Older search links open at their current address, also when the session has expired.
+  for (const [old, clean] of [
+    [
+      "/northwind/findings?search=cart&severity=high",
+      "/northwind/findings?severity=high#?search=cart",
+    ],
+    [
+      "/northwind/project/1/shop?search=cart&mode=dark",
+      "/northwind/project/1?mode=dark#?search=cart",
+    ],
+    ["/northwind/search?q=cart", "/northwind/search#search?q=cart"],
+    ["/search?q=cart", "/search#search?q=cart"],
+  ] as const) {
+    const response = await fetch(origin + old, {
+      headers: {
+        ...expired,
+        "sec-fetch-dest": "document",
+        accept: "text/html",
+      },
+      redirect: "manual",
+    });
+    assert.equal(response.status, 307, old);
+    assert.equal(
+      new URL(response.headers.get("location")!, origin).href,
+      origin + clean,
+    );
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  }
   for (const path of ["/privacy", "/terms"]) {
     const publicPage = await fetch(origin + path);
     const returning = await fetch(origin + path, {
@@ -315,6 +507,26 @@ try {
     });
     try {
       await context.route(clerk.issuer + "/**", (route) => route.abort());
+      const { id, run } = (
+        await pool.query(
+          "SELECT id,data->>'runId' AS run FROM lux_records WHERE owner=$1 AND kind='finding'",
+          [company],
+        )
+      ).rows[0];
+      const page = await context.newPage();
+      await page.goto(
+        await messageLink(
+          "email",
+          new PostgresStore(company),
+          origin,
+          "finding",
+          id,
+        ),
+      );
+      const login = new URL(page.url());
+      assert.equal(login.pathname, "/sign-in");
+      const back = login.searchParams.get("redirect_url");
+      assert.equal(back, destination);
       await context.addCookies([
         {
           name: "__client_uat",
@@ -323,15 +535,12 @@ try {
         },
         { name: "__session", value: app.token(member), url: origin },
       ]);
-      const page = await context.newPage();
       const title = page.locator("[data-finding-title]");
-      const { id, run } = (
-        await pool.query(
-          "SELECT id,data->>'runId' AS run FROM lux_records WHERE owner=$1 AND kind='finding'",
-          [company],
-        )
-      ).rows[0];
-      for (const path of [destination + "/earlier-title", "/#finding/" + id]) {
+      for (const path of [
+        back,
+        destination + "/earlier-title",
+        "/#finding/" + id,
+      ]) {
         await page.goto(origin + path);
         await title.waitFor();
         await page.waitForURL(origin + titled);
@@ -340,6 +549,7 @@ try {
         await title.waitFor();
         assert.equal(page.url(), origin + titled);
       }
+      await restartConnection(page, "northwind");
       const agent = origin + "/northwind/agent/1/checkout";
       const checkout = page.getByRole("heading", {
         name: "Checkout",
@@ -434,12 +644,6 @@ try {
       ).rows[0].slug as string;
       const urlFor = (path: string) => origin + "/" + slug + "/" + path;
       const at = `${label} ${width}`;
-      // Each width starts with the same unread finding. Opening it on the
-      // desktop otherwise removes it from the phone's unread view.
-      await pool.query(
-        "UPDATE lux_records SET data=data-'readBy' WHERE owner=$1 AND kind='finding' AND data ? 'readBy'",
-        [workspace || owner],
-      );
       const context = await browser.newContext({
         viewport: { width, height: 844 },
         reducedMotion: "reduce",
@@ -455,6 +659,13 @@ try {
       );
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
+      await restartConnection(page, slug, workspace || owner);
+      // The Linear return opens the finding. Start the list tests with it
+      // unread again so the Unread only filter has a matching row.
+      await pool.query(
+        "UPDATE lux_records SET data=data-'readBy' WHERE owner=$1 AND kind='finding' AND data ? 'readBy'",
+        [workspace || owner],
+      );
       const list = page.locator('[data-inbox-ready="true"]');
       const row = page.getByRole("link", { name: "The order is lost" });
       const go = (hash: string) =>
