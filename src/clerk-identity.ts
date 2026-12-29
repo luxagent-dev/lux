@@ -53,6 +53,41 @@ export const verifiedAddresses = (user: ClerkUser) =>
     .filter((email) => email.verification?.status === "verified")
     .map((email) => email.emailAddress);
 
+// The one enabled account that has verified this address. Clerk may also return
+// accounts with a similar or unverified address, so check each one.
+export async function accountWithEmail(email: string) {
+  const { data } = await clerkClient().users.getUserList({
+    emailAddress: [email],
+    limit: 100,
+  });
+  const found = data.filter((user) =>
+    verifiedAddresses(user).some(
+      (address) => address.toLowerCase() === email.toLowerCase(),
+    ),
+  );
+  ensure(
+    found.length === 1,
+    found.length
+      ? "More than one Lux account uses this email."
+      : "No Lux account has verified this email.",
+    found.length ? 409 : 404,
+  );
+  const user = found[0]!;
+  requireIdentityEnabled(user);
+  return { userId: user.id, email, name: user.fullName };
+}
+
+// The primary address of each account, in one request.
+export async function accountEmails(userIds: string[]) {
+  const { data } = await clerkClient().users.getUserList({
+    userId: userIds,
+    limit: 100,
+  });
+  return new Map(
+    data.map((user) => [user.id, clerkAccount(user).primaryEmail]),
+  );
+}
+
 async function activeUser(owner: string) {
   try {
     const user = await clerkClient().users.getUser(requirePersonId(owner));

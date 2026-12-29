@@ -1,5 +1,5 @@
 import { requireAccountNotDeleted } from "./account-status.ts";
-import { isOperator } from "./account-allowances.ts";
+import { isOperator } from "./operator-access.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { fullUrl } from "./http-url.ts";
@@ -257,13 +257,13 @@ export function authorizationRedirect(
 }
 export async function approveConnection(store: PostgresStore, ticket: string) {
   const authorization = readConsent(ticket, store.owner);
-  requireOAuth(
-    !authorization.scopes.includes("observe") || isOperator(store.owner),
-    "access_denied",
-    "Operator access is required for platform logs.",
-  );
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
+    requireOAuth(
+      !authorization.scopes.includes("observe") || (await isOperator(store)),
+      "access_denied",
+      "Operator access is required for platform logs.",
+    );
     await store.query(
       "DELETE FROM lux_agent_connections WHERE owner=$1 AND expires_at<=now()",
       [store.owner],

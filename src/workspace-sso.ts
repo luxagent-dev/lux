@@ -3,7 +3,7 @@ import { requirePersonId } from "./identity.ts";
 import { randomUUID } from "node:crypto";
 import { ensure } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
-import { isOperator } from "./account-allowances.ts";
+import { requireOperator } from "./operator-access.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
@@ -130,11 +130,8 @@ export async function workspaceSsoAPI(
 ) {
   const context = currentWorkspaceRequest();
   if (path.startsWith("/api/operator/workspace-sso")) {
-    ensure(
-      context && !context.company && isOperator(context.actor),
-      "Operator access is required.",
-      403,
-    );
+    ensure(context && !context.company, "Operator access is required.", 403);
+    await requireOperator(store, "edit", context.actor);
     const recovery =
       path === "/api/operator/workspace-sso/recover" &&
       request.method === "POST";

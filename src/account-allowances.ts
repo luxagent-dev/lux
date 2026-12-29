@@ -1,4 +1,4 @@
-import { identityKind, isPersonOwner, personId } from "./identity.ts";
+import { isPersonOwner } from "./identity.ts";
 import { MANAGED_BROWSER_PRICE } from "./managed-browser-price.ts";
 import { DEFAULT_ACCOUNT_LIMITS } from "./pricing.ts";
 import { modelProvider } from "./models.ts";
@@ -14,19 +14,6 @@ export {
   allowanceChangeSchema,
   costReconciliationSchema,
 } from "./allowance-inputs.ts";
-
-// Operators see server health and logs and change account allowances. On a
-// self-hosted server the owner from its settings runs the server, so they are
-// its only operator.
-export function isOperator(owner: string) {
-  const id = personId(owner);
-  if (!id) return false;
-  if (identityKind() === "local") return id === "owner";
-  return (process.env.LUX_OPERATOR_USER_IDS || "")
-    .split(",")
-    .map((v) => v.trim())
-    .includes(id);
-}
 
 export async function accountLimits(store: PostgresStore) {
   const {

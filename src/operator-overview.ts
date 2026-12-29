@@ -1,4 +1,4 @@
-import { isOperator } from "./account-allowances.ts";
+import { requireOperator } from "./operator-access.ts";
 import { ACTIVE, ensure, UserError } from "./domain.ts";
 import { operationalHealth } from "./operation-backlog.ts";
 import {
@@ -462,7 +462,7 @@ export async function readOperatorOverview(
   raw: unknown,
   access?: { owner: string; scopes: string[] },
 ) {
-  ensure(isOperator(store.owner), "Operator access is required.", 403);
+  await requireOperator(store, "read");
   ensure(
     !access ||
       (access.owner === store.owner && access.scopes.includes("observe")),

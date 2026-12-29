@@ -3,6 +3,15 @@ const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
   const url = new URL(request.url);
+  // A test can answer Clerk itself, with accounts it changes as it runs.
+  if (url.hostname === "api.clerk.com" && process.env.LUX_TEST_CLERK_ORIGIN) {
+    const origin = new URL(process.env.LUX_TEST_CLERK_ORIGIN);
+    if (origin.protocol !== "http:" || origin.hostname !== "127.0.0.1")
+      throw Error("Use the local Clerk fixture.");
+    return originalFetch(
+      new Request(new URL(url.pathname + url.search, origin), request),
+    );
+  }
   if (
     url.hostname === "api.clerk.com" &&
     /^\/v1\/users\/user_(?:token_(?:journey|other|email)|closing)_[a-f0-9-]+$/.test(
