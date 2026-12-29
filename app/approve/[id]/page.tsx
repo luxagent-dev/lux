@@ -43,6 +43,7 @@ export default async function Page({
     <AuthProvider>
       <ActionApproval
         id={approval.id}
+        issue={approval.action === "issue.write"}
         title={approval.title}
         accessName={approval.accessName}
         facts={approval.facts}

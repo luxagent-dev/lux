@@ -9,6 +9,7 @@ import type {
 export type ActionApprovalProps = {
   id: string;
   title: string;
+  issue?: boolean;
   accessName: string;
   facts: ApprovalFact[];
   state: ApprovalState;
@@ -32,6 +33,7 @@ function outcome(state: ApprovalState, accessName: string) {
 export function ActionApproval({
   id,
   title,
+  issue,
   accessName,
   facts,
   state,
@@ -40,19 +42,37 @@ export function ActionApproval({
   csrf,
   blocked,
 }: ActionApprovalProps) {
+  const heading =
+    issue && facts.some((fact) => fact.label === "Link Linear issue")
+      ? "Link a Linear issue"
+      : issue && facts.some((fact) => fact.label === "Create issue")
+        ? "Create an issue"
+        : title;
   return (
-    <main className="consent-screen">
+    <main className="consent-screen" data-issue-approval={issue || undefined}>
       <section className="consent-panel" aria-labelledby="approval-title">
         <header className="approval-header">
-          <h1 id="approval-title">{title}</h1>
+          <h1 id="approval-title">{heading}</h1>
           <p>Requested by {accessName}</p>
         </header>
         {facts.length ? (
           <dl className="approval-facts">
             {facts.map((fact) => (
               <div key={fact.label}>
-                <dt>{fact.label}</dt>
-                <dd>{fact.value}</dd>
+                <dt>
+                  {issue && fact.label === "Create issue"
+                    ? "Issue body"
+                    : issue && fact.label === "Link Linear issue"
+                      ? "Linear issue ID"
+                      : fact.label}
+                </dt>
+                <dd>
+                  {issue && fact.label === "Create issue" ? (
+                    <IssueBody value={fact.value} />
+                  ) : (
+                    fact.value
+                  )}
+                </dd>
               </div>
             ))}
           </dl>
@@ -97,7 +117,7 @@ export function ActionApproval({
                   name="decision"
                   value="approve"
                 >
-                  Approve
+                  {issue ? "Approve once" : "Approve"}
                 </Button>
               )}
               <Button
@@ -118,6 +138,24 @@ export function ActionApproval({
         )}
       </section>
     </main>
+  );
+}
+
+// Keep the complete destination visible, including the link sent to Linear.
+function IssueBody({ value }: { value: string }) {
+  const body =
+    /^(Severity: [a-z]+)\n\n\[View finding in Lux\]\((https?:\/\/[^\s]+)\)$/.exec(
+      value,
+    );
+  if (!body) return <>{value}</>;
+  return (
+    <>
+      {body[1]}
+      <br />
+      <a target="_blank" rel="noreferrer" href={body[2]}>
+        {body[2]}
+      </a>
+    </>
   );
 }
 
