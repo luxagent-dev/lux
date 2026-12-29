@@ -290,7 +290,8 @@ function runChecks(receipt) {
       "--security-opt=no-new-privileges",
       "--no-healthcheck",
       "--read-only",
-      "--tmpfs=/worker:rw,exec,nosuid,nodev,notmpcopyup,mode=0700,uid=10001,gid=10001,size=8g",
+      // Podman derives tmpfs ownership from --user with U.
+      "--tmpfs=/worker:rw,exec,nosuid,nodev,notmpcopyup,mode=0700,U,size=8g",
       "--tmpfs=/tmp:rw,exec,nosuid,nodev,notmpcopyup,mode=1777,size=1g",
       "--pids-limit=512",
       "--log-driver=none",

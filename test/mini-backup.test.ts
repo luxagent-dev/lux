@@ -286,6 +286,10 @@ const { execFileSync } = require("node:child_process");
 const phase = process.argv[2];
 assert.equal(process.getuid(), 10001);
 assert.equal(process.getgid(), 10001);
+const worker = fs.statSync("/worker");
+assert.equal(worker.uid, process.getuid());
+assert.equal(worker.gid, process.getgid());
+assert.equal(worker.mode & 0o7777, 0o700);
 assert.equal(process.env.HOME, "/worker/home");
 for (const key of ["GH_TOKEN", "OPERATOR_SENTINEL", "SSH_AUTH_SOCK", "DOCKER_HOST", "HTTP_PROXY"]) {
   assert.equal(process.env[key], undefined, key);
@@ -492,7 +496,8 @@ if (command === "image") {
 } else if (command === "create") {
   for (const flag of ["--pull=never", "--network=none", "--user=10001:10001", "--cap-drop=ALL",
     "--security-opt=no-new-privileges", "--read-only", "--no-healthcheck", "--http-proxy=false",
-    "--image-volume=ignore", "--unsetenv-all", "--pid=private", "--ipc=private", "--userns=nomap"]) {
+    "--image-volume=ignore", "--unsetenv-all", "--pid=private", "--ipc=private", "--userns=nomap",
+    "--tmpfs=/worker:rw,exec,nosuid,nodev,notmpcopyup,mode=0700,U,size=8g"]) {
     assert.ok(options.includes(flag), flag);
   }
   assert.ok(!options.some(arg => /^(--mount|--volume|--env|--privileged)/.test(arg)));

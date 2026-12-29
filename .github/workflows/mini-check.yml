@@ -46,8 +46,9 @@ jobs:
           git archive HEAD^1 | podman run --rm -i --pull=never --network=none \
             --userns=nomap --user=10001:10001 --cap-drop=ALL --read-only \
             --security-opt=no-new-privileges --http-proxy=false \
-            --tmpfs=/worker:rw,exec,nosuid,nodev,notmpcopyup,mode=0700,uid=10001,gid=10001,size=8g \
+            --tmpfs=/worker:rw,exec,nosuid,nodev,notmpcopyup,mode=0700,U,size=8g \
             --workdir=/worker --entrypoint=/bin/sh "$LUX_MINI_TEST_FIXTURE_IMAGE" -ec '
+              test "$(stat -c %u:%g:%a /worker)" = 10001:10001:700
               mkdir home
               export HOME=/worker/home BUN_INSTALL_CACHE_DIR=/worker/cache
               cp -R /opt/bun-cache cache
