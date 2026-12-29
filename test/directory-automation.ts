@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { organizeAgent } from "../src/agent-organization.ts";
+import { checkFixesAfterDeploy, markFindingFixed } from "../src/fix-request.ts";
+import { enqueue } from "../src/hosted-runs.ts";
+import { workspaceAutomationAccess } from "../src/service-accounts.ts";
 import type { PostgresStore } from "../src/postgres.ts";
 import { repairSettingsSchema } from "../src/repair-plan.ts";
 import {
@@ -62,6 +66,8 @@ export async function directoryAutomation(
   assert.equal((await finish()).nativeCheck?.findingId, finding.id);
   assert.ok((await read()).verificationAutoAttemptedAt);
 
+  await organizeAgent(store, source.agentId, { action: "archive" });
+  await assert.rejects(enqueue(store, source.agentId), /Restore this agent/);
   const commit = "b".repeat(40);
   const url = "https://github.com/example/site/pull/7";
   await store.query(
@@ -123,6 +129,7 @@ export async function directoryAutomation(
     assert.equal(await enqueueAutomaticRepairs(store), 1);
     const repair = await finish();
     assert.equal(repair.repair?.revision, 1);
+    assert.equal(repair.startedBy, source.startedBy);
     assert.ok((await read()).repairAutoAttemptedAt);
     await store.update("run", repair.id, {
       repairResult: { commit, number: 7, url, state: "draft" },
@@ -142,6 +149,23 @@ export async function directoryAutomation(
       (await store.get("run", repair.id)).repairFeedbackAttemptedId,
       81,
     );
+
+    // A finding from an archived agent can also use the current default
+    // account. Following up must not restore the agent or its schedule.
+    await store.update("agent", source.agentId, { automationId: undefined });
+    await markFindingFixed(store, finding.id, "fixture");
+    assert.deepEqual(await checkFixesAfterDeploy(store, project.id, "12"), [
+      finding.id,
+    ]);
+    const checked = await finish();
+    assert.equal(checked.nativeCheck?.findingId, finding.id);
+    assert.equal(
+      checked.startedBy,
+      (await workspaceAutomationAccess(store))?.actor,
+    );
+    const archived = await store.get("agent", source.agentId);
+    assert.ok(archived.archivedAt);
+    assert.equal(archived.nextRunAt, undefined);
   } finally {
     globalThis.fetch = original;
     directory.membershipFailureAfter = undefined;

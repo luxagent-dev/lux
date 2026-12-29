@@ -482,7 +482,7 @@ export async function enqueue(
       store.owner.startsWith("workspace:")
     ) {
       const current = await store.get("agent", agent.id);
-      ensure(!current.archivedAt, "Restore this agent before running it.", 409);
+      // Archiving stops new agent runs. Existing findings keep their snapshot.
       agent.automationId = current.automationId;
     }
     const automation = !currentWorkspaceRequest()
