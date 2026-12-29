@@ -9,7 +9,10 @@ import type { WorkspaceRole } from "./workspace-roles.ts";
 import { ensure } from "./domain.ts";
 import type { Agent, Project } from "./domain.ts";
 import { modelProvider, runModel } from "./models.ts";
-import { workspacePermission } from "./workspace-permissions.ts";
+import {
+  normalizeApiPath,
+  workspacePermission,
+} from "./workspace-permissions.ts";
 type Store = Pick<PostgresStore, "owner" | "query">;
 export async function workspacePolicy(store: Store): Promise<WorkspacePolicy> {
   if (!store.owner.startsWith("workspace:")) return defaultWorkspacePolicy;
@@ -26,7 +29,7 @@ export function policyOperation(
   rawPath: string,
   role?: WorkspaceRole,
 ) {
-  const path = rawPath.replace(/^\/api(?:\/v1)?(?=\/|$)/, "");
+  const path = normalizeApiPath(rawPath).replace(/^\/api(?:\/v1)?(?=\/|$)/, "");
   if (workspacePermission(method, path, role) === "credentials")
     return "credentialRoles" as const;
   if (

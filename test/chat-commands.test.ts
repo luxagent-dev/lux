@@ -312,10 +312,22 @@ test(
         "INSERT INTO lux_workspace_policies(owner,policy) VALUES($1,$2)",
         [
           company.owner,
-          { ...defaultWorkspacePolicy, spendingRoles: ["admin"] },
+          {
+            ...defaultWorkspacePolicy,
+            spendingRoles: ["admin"],
+            exportRoles: ["admin"],
+          },
         ],
       );
       await assert.rejects(start(), /authorize spending/);
+      const companyApi = (await chatAPI(companyInput)).api;
+      const report = `/findings/${randomUUID()}/report`;
+      for (const path of [report, `${report}/`]) {
+        await assert.rejects(
+          companyApi.request(path),
+          /policy does not permit.*export evidence/i,
+        );
+      }
       await company.query(
         "UPDATE lux_workspace_members SET role='viewer' WHERE owner=$1 AND actor=$2",
         [company.owner, actor],

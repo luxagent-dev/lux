@@ -31,6 +31,7 @@ export async function installLinearFixture(
     title: string;
     url: string;
     description: string;
+    team: { id: string };
   }[] = [];
   let lose = false;
   await app.pool.query(
@@ -56,6 +57,7 @@ export async function installLinearFixture(
         identifier: `ENG-${124 + created.length}`,
         title: variables.input.title,
         description: variables.input.description,
+        team: { id: variables.input.teamId },
         url: `https://linear.app/fieldwork/issue/ENG-${124 + created.length}`,
       };
       created.push(value);
@@ -71,9 +73,15 @@ export async function installLinearFixture(
     else if (query.includes("issues("))
       data = {
         issues: {
-          nodes: variables.marker
+          nodes: variables.filter?.description
             ? created
-                .filter((issue) => issue.description.includes(variables.marker))
+                .filter(
+                  (issue) =>
+                    issue.team.id === variables.filter.team.id.eq &&
+                    issue.description.includes(
+                      variables.filter.description.contains,
+                    ),
+                )
                 .slice(0, 1)
             : [existing, privateIssue].filter(
                 (item) =>
@@ -84,7 +92,9 @@ export async function installLinearFixture(
       };
     else if (query.includes("issue(id:"))
       data = {
-        issue: variables.id === privateIssue.id ? privateIssue : existing,
+        issue:
+          created.find((issue) => issue.id === variables.id) ??
+          (variables.id === privateIssue.id ? privateIssue : existing),
       };
     else throw new Error(`Unexpected mock query: ${query}`);
     return Response.json({ data });
