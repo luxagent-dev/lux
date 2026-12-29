@@ -295,6 +295,27 @@ async function goingBack(
     return position;
   };
 
+  if (options.hasTouch) {
+    // Opening a view must not pull us back to the console when we return from Privacy.
+    await page.locator('main a[href="#console"]').first().tap();
+    await scrollEnd();
+    await scrollTop(1e6);
+    await page.locator('footer a[href="/privacy"]').first().tap();
+    await page.waitForURL(`${app.origin}/privacy`);
+    await page.goBack();
+    await home.waitFor();
+    await page.waitForLoadState("networkidle");
+    // The default console view can be shorter than the one we left.
+    const bottom = await page.evaluate(
+      () => document.documentElement.scrollHeight - innerHeight,
+    );
+    near(
+      await place(),
+      bottom,
+      `${name}, back to the footer after opening the console`,
+    );
+  }
+
   for (const link of ["Support", "Privacy", "Terms", "Blog"])
     for (const [round, start] of [
       "end",
