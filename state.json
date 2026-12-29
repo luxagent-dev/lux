@@ -37814,7 +37814,7 @@
       "number": 1734,
       "head": "b542457b9bd1062a4d5966bb4004824287b973d7",
       "devSha": "b542457b9bd1062a4d5966bb4004824287b973d7",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-29T05:37:17.969Z",
       "requestedAt": "2026-12-29T05:37:01.000Z",
       "separateRelease": true,
@@ -37826,7 +37826,67 @@
         "base": "3338a3a9dc542dba56b61e7764946a95b12ddc31",
         "head": "b542457b9bd1062a4d5966bb4004824287b973d7",
         "branch": "lux-queue/candidate/1734-b542457b9bd1-3338a3a9dc54"
-      }
+      },
+      "integrationRunId": 52457869763,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "a00a5cdd1abe2dbedb610d80607ffbb1b57c087d",
+        "runId": "52457869763",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 918262211,
+              "files": [
+                "test/browser-check.ts",
+                "test/connections-browser.ts",
+                "test/credit-start-browser.ts",
+                "test/demo-page-browser.ts",
+                "test/design-explorer-browser.ts",
+                "test/design-system-browser.ts",
+                "test/device-connection-browser.ts",
+                "test/history-requests-browser.ts",
+                "test/model-brand-icons-browser.ts",
+                "test/phone-navigation-browser.ts",
+                "test/portrait-browser.ts",
+                "test/repair-browser.ts",
+                "test/review-browser.ts",
+                "test/review-description-browser.ts",
+                "test/run-page-updates-browser.ts",
+                "test/run-review-browser.ts",
+                "test/saved-message-browser.ts",
+                "test/search-pages-browser.ts",
+                "test/session-expiry-browser.ts",
+                "test/session-renewal-browser.ts",
+                "test/token-dialog-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/search-pages-browser.ts",
+                  "name": "test/search-pages-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "contracts",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "security",
+            "shard": 1,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52457869763 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
