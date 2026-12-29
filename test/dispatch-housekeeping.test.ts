@@ -145,7 +145,7 @@ test(
         [runId],
       );
       await store.query(
-        "UPDATE lux_records SET data=data||'{\"state\":\"running\"}' WHERE id=$1",
+        'UPDATE lux_records SET data=data||\'{"state":"running"}\' WHERE id=$1',
         [runId],
       );
       await dispatch(host);
