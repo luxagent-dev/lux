@@ -22,7 +22,7 @@ export const customerGuide = {
   version: 1,
   documentation: `Product docs: ${DOCS_INDEX} lists every page as Markdown, with a line on what each covers. Read a page there for setup steps, payment, limits, integrations, and API examples. This guide has the exact operations and schemas.`,
   administration:
-    "Platform admins use /admin after signing in with their normal Clerk account. Owners and admins manage who has access at /admin/admins, or with /operator/admins; changes apply on the next request. Viewers can read everything here and change nothing. Admins can do everything except change an owner or make someone an owner. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. Read /operator/health for stage backlogs and successful reconciliation times. POST /operator/cleanup/acknowledge requires an operator with observe and cleanup scopes, a deleted customer account, closed compute and sessions, and independent confirmation of target cleanup. Reuse the same idempotency key and body after a lost response. The same operator authorization applies to every request.",
+    "Platform admins use /admin after signing in with their normal Clerk account. Owners and admins manage who has access at /admin/admins, or with /operator/admins; changes apply on the next request. Limits that all accounts share are at /admin/limits, or with /operator/limits; limits, sign-in and billing for one account are at /admin/accounts. Viewers can read everything here and change nothing. Admins can do everything except change an owner or make someone an owner. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. Read /operator/health for stage backlogs and successful reconciliation times. POST /operator/cleanup/acknowledge requires an operator with observe and cleanup scopes, a deleted customer account, closed compute and sessions, and independent confirmation of target cleanup. Reuse the same idempotency key and body after a lost response. The same operator authorization applies to every request.",
   basePath: "/api/v1",
   model: MODEL,
   models: MODELS,
@@ -180,13 +180,13 @@ export const customerGuide = {
       "PUT",
       "/operator/workspace-billing",
       "observe",
-      "Operator only, from personal workspace: bind or disconnect an existing Stripe customer with workspace, customerId (nullable), and reason. Stripe customer metadata.lux_owner must equal the Lux workspace. No customer, invoice, or payment is created.",
+      "Operator only, from personal workspace: bind or disconnect an existing Stripe customer with workspace, customerId (nullable), and reason. Stripe customer metadata.lux_owner must equal the Lux workspace. No customer, invoice, or payment is created. Needs approval.",
     ],
     [
       "PUT",
       "/operator/workspace-allowance",
       "observe",
-      "Operator only, from personal workspace: grant company allowance with workspace, concurrentRuns, monthlyCents, reason, and optional applyToUserLimits. Users can lower limits only within this allowance.",
+      "Operator only, from personal workspace: grant company allowance with workspace, concurrentRuns, monthlyCents, reason, and optional applyToUserLimits. Users can lower limits only within this allowance. Needs approval.",
     ],
     [
       "GET",
@@ -252,13 +252,13 @@ export const customerGuide = {
       "PUT",
       "/operator/workspace-sso",
       "observe",
-      "Operator only: bind an active enterprise connection. Clerk organization privateMetadata.luxWorkspaceOwner must equal the workspace. Include reason. Configure and test the native connection in Clerk before binding; no paid resources are created by this operation.",
+      "Operator only: bind an active enterprise connection. Clerk organization privateMetadata.luxWorkspaceOwner must equal the workspace. Include reason. Configure and test the native connection in Clerk before binding; no paid resources are created by this operation. Needs approval.",
     ],
     [
       "POST",
       "/operator/workspace-sso/recover",
       "observe",
-      "Operator only: disable local SSO enforcement during an identity outage with a reason. Native Clerk SSO remains in force; recover the provider or use its separately controlled recovery process.",
+      "Operator only: disable local SSO enforcement during an identity outage with a reason. Native Clerk SSO remains in force; recover the provider or use its separately controlled recovery process. Needs approval.",
     ],
     [
       "GET",
@@ -523,6 +523,18 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/operator/limits",
+      "observe",
+      "Read the limits that all accounts share, how much of each is used now, and the last 20 changes: concurrentRuns (hosted runs at the same time), monthlyCents (what all runs may cost in a UTC month, counting a running run at its full cost limit) and dailyCreditCents (runs paid with Lux credits in 24 hours; null when this server doesn't sell credits). warnings names each limit that is at least 80% used, or full. Requires a platform operator and observe scope.",
+    ],
+    [
+      "PUT",
+      "/operator/limits",
+      "observe",
+      "Operators: change the limits that all accounts share: {concurrentRuns?, monthlyCents?, dailyCreditCents?, reason}. Send only the limits to change. It applies to the next run that starts; runs that already started continue. Returns the same as GET. Needs approval.",
+    ],
+    [
+      "GET",
       "/operator/accounts/{userId}/allowance",
       "observe",
       "Operators: read an account's run allowance and user limits.",
@@ -771,7 +783,7 @@ export const customerGuide = {
       "GET",
       "/operator/accounts",
       "observe",
-      "List accounts that have used Lux, most recently active first, with the first setup step each has not finished: needs_provider_key, provider_key_rejected, needs_project, needs_run, no_completed_run, or active. Includes connected agents, providers with a saved key, run counts and the last run's state and reason. Filter by step; limit is 100, up to 500. People who only signed up are not included. Requires a platform operator and observe scope.",
+      "List accounts that have used Lux, most recently active first, with the first setup step each has not finished: needs_provider_key, provider_key_rejected, needs_project, needs_run, no_completed_run, or active. Includes connected agents, providers with a saved key, run counts and the last run's state and reason. limits has this month's spending, the limits in effect and the most the customer may set. company has the sign-in state and Stripe customer of a company, and is null for a person. Filter by step; limit is 100, up to 500. People who only signed up are not included. Requires a platform operator and observe scope.",
     ],
     [
       "GET",

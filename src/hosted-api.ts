@@ -231,6 +231,12 @@ import {
 } from "./account-allowances.ts";
 import { isOperator, requireOperator } from "./operator-access.ts";
 import { operatorAdminsAPI } from "./operator-admins.ts";
+import { operatorLimitsAPI } from "./operator-limits.ts";
+import {
+  monthlyCommittedCents,
+  PLATFORM_OWNER,
+  platformLimits,
+} from "./platform-limits.ts";
 import { localRuntime } from "./runtime.ts";
 import {
   availableExecutions,
@@ -297,7 +303,6 @@ import {
   usageLedger,
   activeRunCount,
   hostedRunCount,
-  HOSTED_RUN_LIMIT,
 } from "./hosted-runs.ts";
 import {
   createToken,
@@ -835,6 +840,8 @@ async function handleHostedAPI(
     );
   const adminsResponse = await operatorAdminsAPI(request, store, path, access);
   if (adminsResponse) return adminsResponse;
+  const limitsResponse = await operatorLimitsAPI(request, store, path, access);
+  if (limitsResponse) return limitsResponse;
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
   if (path === "/api/operator/ci" && method === "GET")
@@ -2996,23 +3003,16 @@ async function handleHostedAPI(
     result.checks.unshift(hostedServiceCheck());
     const limits = await accountLimits(store);
     const ledger = await usageLedger(store);
-    const committedCents =
-      (
-        await store.query(
-          "SELECT cents FROM lux_usage WHERE owner=$1 AND month=date_trunc('month',now())::date",
-          [owner],
-        )
-      ).rows[0]?.cents || 0;
+    const committedCents = await monthlyCommittedCents(store, owner);
     const activeRuns = await activeRunCount(store);
     const reservation = result.agent.maxCostCents || 0;
-    const globalLimit = Number(process.env.LUX_MONTHLY_CENTS || 100000);
-    const globalCommitted =
-      (
-        await store.query(
-          "SELECT cents FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
-        )
-      ).rows[0]?.cents || 0;
-    const activeHosted = await hostedRunCount(store);
+    const shared = await platformLimits(store);
+    const spendingLeft =
+      (await monthlyCommittedCents(store, PLATFORM_OWNER)) + reservation <=
+      shared.monthlyCents;
+    const placeFree =
+      result.agent.execution === "local_worker" ||
+      (await hostedRunCount(store)) < shared.concurrentRuns;
     result.checks.push({
       label: "Account allowance",
       status:
@@ -3025,17 +3025,12 @@ async function handleHostedAPI(
     });
     result.checks.push({
       label: "Platform capacity",
-      status:
-        Number.isInteger(globalLimit) &&
-        globalLimit > 0 &&
-        globalCommitted + reservation <= globalLimit
-          ? result.agent.execution !== "local_worker" &&
-            activeHosted >= HOSTED_RUN_LIMIT
-            ? "warning"
-            : "pass"
-          : "fail",
-      detail:
-        "Lux checked hosted agent capacity and the platform spending limit.",
+      status: !spendingLeft ? "fail" : placeFree ? "pass" : "warning",
+      detail: !spendingLeft
+        ? "Lux has reached its spending limit for this month, so this run can't start."
+        : placeFree
+          ? "Lux has room for this run."
+          : "Lux is running as many hosted runs as it can. This run may have to wait.",
     });
     const advice = await adviceFor(result.agent);
     if (advice.settingsAdvice) {
