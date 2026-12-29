@@ -2,6 +2,7 @@ import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { chooseAgentModel } from "./agent-actions.ts";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 const f = await enterpriseFixture("security-policies-browser");
 const user = `user_policy_browser_${randomUUID().replaceAll("-", "")}`;
@@ -157,26 +158,22 @@ try {
     await page
       .getByRole("button", { name: "Edit agent settings", exact: true })
       .click();
-    const more = page.getByRole("button", {
-      name: "More options",
-      exact: true,
-    });
-    if ((await more.getAttribute("aria-expanded")) !== "true")
-      await more.click();
-    const model = page.getByLabel("Model", { exact: true });
-    assert.deepEqual(
-      await model
-        .locator("option:not([disabled])")
-        .evaluateAll((options) =>
-          options.map((option) => (option as HTMLOptionElement).value),
-        ),
-      ["gpt-6-luna"],
-    );
+    await page.locator("#editor").waitFor();
     assert.deepEqual(
       (await app.audit(page, `${width}-${theme}-editor`)).findings,
       [],
     );
-    await model.selectOption("gpt-6-luna");
+    // Only the model that the policy allows is offered.
+    await page.locator("#f-model").click();
+    const menu = page.getByRole("menu");
+    await menu.getByRole("menuitem").first().waitFor();
+    assert.equal(await menu.getByRole("menuitemradio").count(), 0);
+    assert.deepEqual(await menu.getByRole("menuitem").allInnerTexts(), [
+      "Show smaller models",
+    ]);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached" });
+    await chooseAgentModel(page, "GPT-6 Luna", "Show smaller models");
     await page
       .getByRole("button", { name: "Save settings", exact: true })
       .click();

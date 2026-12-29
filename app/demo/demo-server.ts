@@ -2507,6 +2507,8 @@ export function createServer(db: Db, onChange: () => void) {
           .sort((x, y) => x.kind.localeCompare(y.kind))
           .map((hook) => webhookStatus(hook.kind)),
       );
+    if (path === "/api/account/webhook/recipients" && method === "GET")
+      return json({ recipients: [] });
     if (path === "/api/account/webhook") {
       if (method === "GET")
         return json(webhookStatus(db.webhooks[0]?.kind ?? ""));

@@ -39,5 +39,5 @@ CREATE TABLE IF NOT EXISTS lux_private_code (
 );
 CREATE INDEX IF NOT EXISTS lux_private_code_run ON lux_private_code(owner,run_id);
 
-INSERT INTO lux_migrations(version) VALUES(101) ON CONFLICT DO NOTHING;
+INSERT INTO lux_migrations(version) VALUES(102) ON CONFLICT DO NOTHING;
 COMMIT;

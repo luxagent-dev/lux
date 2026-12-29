@@ -5,7 +5,13 @@ import {
 } from "./settings-page.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { caseValues } from "../scripts/test-cases.mjs";
-import { createAgentButton, openManualAgentEditor } from "./agent-actions.ts";
+import {
+  closeAgentSetting,
+  createAgentButton,
+  nameAgent,
+  openAgentSetting,
+  openManualAgentEditor,
+} from "./agent-actions.ts";
 import { verifyNamedKeys } from "./named-keys-journey.ts";
 import { verifyApiTokenJourney } from "./api-token-journey.ts";
 import { historicalWorker } from "./historical-worker.ts";
@@ -718,8 +724,7 @@ async function verify() {
   );
   await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
   await openManualAgentEditor(page);
-  await page.getByRole("button", { name: "More options", exact: true }).click();
-  await page.getByLabel("Agent name").fill("Alert setup");
+  await nameAgent(page, "Alert setup");
   await page
     .locator("#editor")
     .getByLabel("What should Lux test?")
@@ -744,19 +749,24 @@ async function verify() {
   await createAgentButton(page).waitFor();
   assert.equal(await page.locator("#usage-ledger").count(), 0);
   await openManualAgentEditor(page);
-  await page.getByRole("button", { name: "More options", exact: true }).click();
-  await page.getByLabel("Agent name").fill("Hosted login");
+  await nameAgent(page, "Hosted login");
   await page
     .locator("#editor")
     .getByLabel("What should Lux test?")
     .fill("Invalid credentials must return 401.");
-  await page.getByRole("button", { name: /^Agent options/ }).click();
-  await page.getByLabel("Maximum findings").fill("1");
+  await (
+    await openAgentSetting(page, "Maximum findings")
+  )
+    .getByRole("spinbutton")
+    .fill("1");
+  await closeAgentSetting(page);
   // The hosted sandbox can't enforce path rules, strict browser scope or
   // required cleanup, so the hosted editor doesn't offer them.
-  await page.getByRole("button", { name: /^Other approved sites/ }).click();
-  await waitForMotion();
-  await page.getByLabel("Additional approved origins").waitFor();
+  await (
+    await openAgentSetting(page, "Other sites")
+  )
+    .getByLabel("Other sites Lux can use")
+    .waitFor();
   for (const name of [/^Limit test scope/, /^Add scope rule/])
     assert.equal(await page.getByRole("button", { name }).count(), 0);
   assert.equal(
@@ -765,23 +775,21 @@ async function verify() {
       .count(),
     0,
   );
-  await page.getByLabel("User role").fill("");
-  await page.getByLabel("Time limit (minutes)").fill("");
-  await page
-    .getByRole("group", { name: "How often" })
+  await closeAgentSetting(page);
+  await page.locator("#f-maxMinutes").fill("");
+  await (
+    await openAgentSetting(page, "Schedule")
+  )
     .getByRole("button", { name: "Hourly" })
     .click();
-  assert.equal(
-    await page
-      .locator("#editor")
-      .getByRole("button", { name: "Connect Slack" })
-      .count(),
-    0,
-  );
-  await page
-    .getByRole("group", { name: "Send notifications for" })
-    .scrollIntoViewIfNeeded();
+  await closeAgentSetting(page);
+  // With no place to send them, the setting says so before anyone saves.
+  const alerts = await openAgentSetting(page, "Alerts");
+  await alerts
+    .getByText("Nothing is connected, so no alerts will be sent.")
+    .waitFor();
   await page.screenshot({ path: "test-results/agent-alert-setup-desktop.png" });
+  await closeAgentSetting(page);
   await pool.query(
     "INSERT INTO lux_limits(owner,monthly_cents) VALUES($1,250) ON CONFLICT(owner) DO UPDATE SET monthly_cents=250",
     [owner],

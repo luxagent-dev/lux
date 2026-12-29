@@ -1,4 +1,4 @@
-import { openManualAgentEditor } from "./agent-actions.ts";
+import { nameAgent, openManualAgentEditor } from "./agent-actions.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
@@ -185,10 +185,7 @@ try {
               );
             await page.goto(`${production.origin}/#agents`);
             await openManualAgentEditor(page, width < 760);
-            await page
-              .getByRole("button", { name: "More options", exact: true })
-              .click();
-            await page.getByLabel("Agent name").fill("Slow connection check");
+            await nameAgent(page, "Slow connection check");
             await page
               .locator("#editor")
               .getByLabel("What should Lux test?")

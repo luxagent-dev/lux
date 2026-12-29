@@ -1948,6 +1948,25 @@ export function Dashboard({
         ) : null}
       </div>
     ) : null;
+  const connectionsDialog =
+    dialog === "integrations" || restartDialog ? (
+      <DeferredContent title="Connections" close={closeConnections}>
+        <ConnectionsDialog
+          restart={restartDialog}
+          notice={restartDialog ? restartNotice : null}
+          dismissNotice={dismissRestart}
+          request={request}
+          canManageEmail={allowed(state, "admin")}
+          agents={state?.agents || []}
+          projects={state?.projects || []}
+          hosted={!!state?.hosted}
+          close={closeConnections}
+          notify={notify}
+          agentId={alertAgentId}
+          deploymentAgentId={deploymentAgentId}
+        />
+      </DeferredContent>
+    ) : null;
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     restartNotice,
     route,
@@ -2493,7 +2512,14 @@ export function Dashboard({
             key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : editor.rerun ? "rerun" : "edit"}`}
             editor={editor}
             openProviderKeys={openProviderKeys}
-            providerKeyDialog={providerKeyDialog}
+            openConnections={() => setDialog("integrations")}
+            windowOpen={Boolean(providerKeyDialog || connectionsDialog)}
+            windows={
+              <>
+                {providerKeyDialog}
+                {connectionsDialog}
+              </>
+            }
             state={state}
             request={request}
             close={() => setEditor(undefined)}
@@ -2615,24 +2641,7 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
-      {dialog === "integrations" || restartDialog ? (
-        <DeferredContent title="Connections" close={closeConnections}>
-          <ConnectionsDialog
-            restart={restartDialog}
-            notice={restartDialog ? restartNotice : null}
-            dismissNotice={dismissRestart}
-            request={request}
-            canManageEmail={allowed(state, "admin")}
-            agents={state?.agents || []}
-            projects={state?.projects || []}
-            hosted={!!state?.hosted}
-            close={closeConnections}
-            notify={notify}
-            agentId={alertAgentId}
-            deploymentAgentId={deploymentAgentId}
-          />
-        </DeferredContent>
-      ) : null}
+      {editor ? null : connectionsDialog}
       {dialog === "fixes" && fixProjectId ? (
         <DeferredContent
           title="Automatic fixes"

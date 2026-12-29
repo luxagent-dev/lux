@@ -94,7 +94,7 @@ export async function prepareRepair(
   const previous = (
     await store.query(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-     AND data#>>'{repair,findingId}'=$2 ORDER BY data->>'createdAt' DESC,sequence DESC LIMIT 1`,
+     AND data ? 'repair' AND data#>>'{repair,findingId}'=$2 ORDER BY data->>'createdAt' DESC,sequence DESC LIMIT 1`,
       [store.owner, finding.id],
     )
   ).rows[0]?.data as Run | undefined;

@@ -409,7 +409,7 @@ export class PostgresStore implements Storage {
       } AS data FROM lux_records WHERE owner=$1 AND kind='run'
        AND ($2::text IS NULL OR data->>'agentId'=$2)
        AND ($3::text IS NULL OR data#>>'{snapshot,project,id}'=$3)
-       AND (NOT $4::boolean OR jsonb_typeof(data->'repair')='object')
+       AND (NOT $4::boolean OR (data ? 'repair' AND jsonb_typeof(data->'repair')='object'))
        ORDER BY sequence DESC`,
       [
         this.owner,
