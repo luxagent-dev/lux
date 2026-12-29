@@ -98,6 +98,25 @@ CREATE TABLE lux_outcome_decisions (
   PRIMARY KEY(pull_id,evidence,kind)
 );
 
+-- Reopening invalidates a rejection for the previous close. An annotation
+-- cannot establish a merge or turn a closed pull into a revert.
+CREATE VIEW lux_outcome_current AS
+SELECT p.owner,p.id,p.github_id,p.number,p.repository,p.context,p.discovery,p.fix,
+  p.updated_at,p.closed_at,p.merged_at,p.head_sha,p.merge_sha,
+  CASE WHEN p.merged_at IS NOT NULL AND EXISTS (
+    SELECT FROM lux_outcome_decisions d WHERE d.pull_id=p.id AND d.kind='revert'
+     AND d.occurred_at>=p.merged_at AND d.revision IS NOT NULL) THEN 'reverted'
+    WHEN p.state='closed' AND rejection.reason IS NOT NULL THEN 'rejected'
+    WHEN p.state='open' AND EXISTS (
+      SELECT FROM lux_outcome_decisions d WHERE d.pull_id=p.id AND d.kind='reopened') THEN 'reopened'
+    ELSE coalesce(p.state,'unknown') END AS outcome,
+  coalesce(rejection.reason,'unknown') AS reason
+FROM lux_outcome_pulls p LEFT JOIN LATERAL (
+  SELECT d.reason FROM lux_outcome_decisions d WHERE d.pull_id=p.id AND d.kind='rejection'
+    AND p.state='closed' AND p.merged_at IS NULL AND d.closed_at=p.closed_at
+    ORDER BY d.occurred_at DESC,d.evidence LIMIT 1
+) rejection ON true;
+
 CREATE TABLE lux_outcome_budget (
   singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
   window_start timestamptz NOT NULL DEFAULT now(),requests integer NOT NULL DEFAULT 0,
