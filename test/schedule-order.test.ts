@@ -88,6 +88,46 @@ test(
           lastScheduledRunAt: undefined,
         });
     }
+    await t.test("a retry keeps its place ahead of a new cron", async () => {
+      const since = due - 50 * 60000;
+      await store.update("agent", first.id, { nextRunAt: due });
+      await store.update("agent", second.id, { nextRunAt: since });
+      // Occupy the slot and let admission set the retry and original time.
+      await withAutomationDispatch(async () => {
+        await enqueueScheduled(store, first.id);
+        await enqueueScheduled(store, second.id);
+      });
+      const retry = await store.get("agent", second.id);
+      assert.equal(retry.scheduleWaitingSince, since);
+      assert.ok(retry.nextRunAt! > due);
+      await store.update("run", (await store.active())[0]!.id, {
+        state: "completed",
+      });
+      // The retry is eligible 15 seconds after the new cron came due.
+      await store.update("agent", second.id, { nextRunAt: due });
+      await store.update("agent", first.id, {
+        intervalMinutes: 0,
+        cronExpression: "0 * * * *",
+        nextRunAt: due - 15000,
+      });
+      const rows = await dueSchedules(1);
+      await withAutomationDispatch(() =>
+        runScheduleBatch(rows, Date.now() + 9000, (row) =>
+          enqueueScheduled(store, row.id),
+        ),
+      );
+      const active = await store.active();
+      assert.equal(active.length, 1);
+      await store.update("run", active[0]!.id, { state: "completed" });
+      assert.equal(active[0]!.agentId, second.id, "the retry gets the slot");
+      assert.equal(
+        (await store.get("agent", first.id)).scheduleWaitingSince,
+        due - 15000,
+      );
+    });
+    for (const agent of [first, second])
+      await store.update("agent", agent.id, { nextRunAt: undefined });
+
     // The limit must not admit a later row at the expense of an earlier one.
     const ids: string[] = [];
     for (let i = 0; i < 21; i++) ids.push((await create(i + 2, due)).id);
@@ -109,5 +149,55 @@ test(
         batches: [prefix, prefix],
       },
     );
+
+    for (const id of ids.slice(0, 20))
+      await store.update("agent", id, {
+        scheduleWaitingSince: due - 60000,
+        nextRunAt: due - 1000,
+      });
+    const last = ids[20]!;
+    await store.update("agent", last, {
+      intervalMinutes: 0,
+      cronExpression: "0 * * * *",
+    });
+    await t.test("row 21 gets a turn behind 20 retries", async () => {
+      const seen = new Set<string>();
+      for (const tick of [0, 1]) {
+        const rows = await dueSchedules(tick);
+        assert.equal(rows.length, 20);
+        assert.equal(rows[0]!.id, ids[0]);
+        for (const row of rows) seen.add(row.id);
+      }
+      assert.deepEqual(seen, new Set(ids));
+    });
+
+    await store.update("agent", last, { nextRunAt: undefined });
+    const owners = new Set([store.owner]);
+    for (const count of [1, 10]) {
+      while (owners.size <= count) {
+        const owner = `workspace:${randomUUID()}`;
+        owners.add(owner);
+        await store.query(
+          `INSERT INTO lux_records(owner,kind,id,data)
+           VALUES($1,'agent',gen_random_uuid(),$2)`,
+          [owner, { cronExpression: "0 * * * *", nextRunAt: due }],
+        );
+      }
+      await t.test(`20 retries and ${count} small companies`, async () => {
+        let previous = new Set<string>();
+        for (let tick = 0; tick <= 4 * owners.size; tick++) {
+          const rows = await dueSchedules(tick);
+          assert.equal(rows.length, 20);
+          const current = new Set<string>(rows.map((row) => row.owner));
+          if (tick)
+            assert.deepEqual(
+              new Set([...previous, ...current]),
+              owners,
+              `ticks ${tick - 1} and ${tick}`,
+            );
+          previous = current;
+        }
+      });
+    }
   },
 );
