@@ -184,8 +184,8 @@ async function rotatingSelection(
 // gets a turn within ceil(total/20) ticks for a stable set. Rotate the first
 // directory when a page repeats.
 //
-// The oldest schedule always goes first. If retries fill a queue, rotate the
-// remaining places so a new cron can enter the wait before it is too late.
+// Select the oldest schedule and new arrivals first, then rotate retries
+// through any remaining places. Restore original order before admission.
 // A row selected beyond a gap may wait, but cannot take an older row's slot.
 export async function dueSchedules(tick: number) {
   const result = await database().query<{
@@ -202,8 +202,7 @@ export async function dueSchedules(tick: number) {
          AND (data->>'nextRunAt')::bigint<=extract(epoch FROM now())*1000
      ), queues AS (
        SELECT *,row_number() OVER (PARTITION BY owner ORDER BY coalesce(waiting,due),sequence) AS place,
-         count(*) OVER (PARTITION BY owner) AS size,
-         bool_or(waiting IS NOT NULL) OVER (PARTITION BY owner) AS retrying
+         count(*) OVER (PARTITION BY owner) AS size
        FROM due
      ), places AS (
        SELECT owner,row_number() OVER (ORDER BY size DESC,owner,place)-1 AS position,
@@ -216,18 +215,20 @@ export async function dueSchedules(tick: number) {
        WHERE (position + total - ($1::bigint % pages) * $2) % total < $2
        GROUP BY owner,pages
      ), batches AS (
-       SELECT owner,id,place,size,quota,
+       SELECT owner,id,place,size,quota,cycle,
          (position + companies - cycle % companies) % companies AS turn,
-         -- Place one is reserved. Page through the other size-1 rows in
-         -- groups of quota-1, filling the last group from the front.
-         CASE WHEN retrying AND size>quota AND quota>1 THEN
-           (cycle % ceil((size-1)::numeric/(quota-1))::bigint) * (quota-1)
-         ELSE 0 END AS skipped
+         count(*) FILTER (WHERE place=1 OR waiting IS NULL) OVER (PARTITION BY owner) AS reserved,
+         row_number() OVER (PARTITION BY owner ORDER BY (place=1 OR waiting IS NULL) DESC,place) AS choice
        FROM queues JOIN turns USING(owner)
+     ), candidates AS (
+       SELECT *,size-reserved AS retries,quota-reserved AS remaining,
+         choice-reserved-1 AS retry_index
+       FROM batches
      )
      SELECT owner,id,place>row_number() OVER (PARTITION BY owner ORDER BY place) AS defer
-     FROM batches
-     WHERE place=1 OR (place-2 + size-1 - skipped) % nullif(size-1,0) < quota-1
+     FROM candidates
+     WHERE CASE WHEN choice<=reserved OR remaining<=0 THEN choice<=quota
+       ELSE (retry_index + retries - (cycle * remaining) % retries) % retries < remaining END
      ORDER BY turn,place`,
     [tick, 20],
   );

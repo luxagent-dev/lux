@@ -227,7 +227,7 @@ test(
           nextRunAt: due,
           scheduleWaitingSince: undefined,
         });
-        await t.test("the new cron also fits beside other companies", async () => {
+        await t.test(`row 21 beside ${count} single schedules`, async () => {
           let previous = false;
           for (let tick = 0; tick <= 4; tick++) {
             const rows = await dueSchedules(tick);
