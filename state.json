@@ -42383,11 +42383,19 @@
       "number": 1924,
       "head": "7c257b2e4d00d5c51eb503070fabf9f26e7835b0",
       "devSha": "7c257b2e4d00d5c51eb503070fabf9f26e7835b0",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-29T23:24:31.158Z",
       "requestedAt": "2026-12-29T23:24:17.000Z",
       "separateRelease": false,
-      "checkId": 162886956527
+      "checkId": 162886956527,
+      "base": "fdb0df92694ea38a167d816fd252ed0adacc697a",
+      "candidate": {
+        "sha": "8e06c89e928e43beab610c216c219497f46d571d",
+        "tree": "872ee4d292ad8e094023a062375551c0a49360e1",
+        "base": "fdb0df92694ea38a167d816fd252ed0adacc697a",
+        "head": "7c257b2e4d00d5c51eb503070fabf9f26e7835b0",
+        "branch": "lux-queue/candidate/1924-7c257b2e4d00-fdb0df92694e"
+      }
     }
   ],
   "release": null,
