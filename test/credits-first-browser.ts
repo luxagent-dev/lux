@@ -1,0 +1,451 @@
+// Failure cases: someone without a saved key starts on a model that credits
+// can't pay for, so Start asks for an AI key; a saved key, a chosen default
+// model, a workspace policy or a server without credits is ignored when Lux
+// picks the model; an agent saved without a model looks like it moved to Claude;
+// a schedule that nobody set to credits starts to spend them; a scheduled run
+// starts without enough credits, holds the wrong amount or takes the balance
+// below zero; a skipped schedule leaves a run or a hold behind; a schedule is
+// saved with credits on a model or a machine they can't pay for; changing every
+// agent's model fails because one schedule uses credits; the page asks for a key
+// when the credits ran out, or offers credits to a member who can't buy them;
+// the form scrolls sideways on a phone.
+// Built dashboard, real handlers and PostgreSQL; sign-in, GitHub and Anthropic
+// are synthetic, so nothing is charged.
+// Evidence: test-results/enterprise/credits-first-browser.
+import "./clerk-accounts.ts";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Page } from "playwright";
+import { enterpriseBrowser } from "./enterprise-browser.ts";
+import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { publicGithub } from "./public-github.ts";
+import { PostgresStore } from "../src/postgres.ts";
+import { enqueueScheduled } from "../src/hosted-runs.ts";
+import { seal } from "../src/secrets.ts";
+
+const f = await enterpriseFixture("credits-first");
+Object.assign(process.env, {
+  LUX_RUNTIME: "hosted",
+  LUX_HOSTED_ANTHROPIC_API_KEY: "sk-ant-offline-test",
+});
+for (const name of [
+  "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+  "CLERK_WEBHOOK_SIGNING_SECRET",
+])
+  process.env[name] ||= "offline-test";
+publicGithub({ "northwind/invoices": ["main"] });
+const transport = globalThis.fetch;
+// Lux may ask Anthropic whether its key and model work. Session work is refused,
+// so a run can hold credits here but never does paid work.
+globalThis.fetch = async (input, init) => {
+  const request = new Request(input, init);
+  const url = new URL(request.url);
+  if (url.hostname !== "api.anthropic.com") return transport(input, init);
+  if (request.method === "GET" && url.pathname.startsWith("/v1/models/"))
+    return Response.json({
+      id: url.pathname.split("/").at(-1),
+      type: "model",
+      display_name: "Claude",
+      created_at: "2026-01-01T00:00:00Z",
+    });
+  if (request.method === "GET" && url.pathname === "/v1/sessions")
+    return Response.json({ data: [], next_page: null });
+  return Response.json(
+    { type: "error", error: { type: "api_error", message: "Offline test" } },
+    { status: 503 },
+  );
+};
+const app = await enterpriseBrowser(f, "credits-first");
+const SONNET = "claude-sonnet-5-5";
+const REPOSITORY = "https://github.com/northwind/invoices";
+const person = () => `user_person_${randomUUID().slice(0, 8)}`;
+
+const saveKey = (owner: string, provider: "openai" | "anthropic" | "google") =>
+  provider === "openai"
+    ? f.pool.query(
+        "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+        [owner, seal("sk-offline-test", `${owner}:openai`)],
+      )
+    : f.pool.query(
+        "INSERT INTO lux_provider_keys(owner,provider,value,validated) VALUES($1,$2,$3,true)",
+        [owner, provider, seal("key-offline-test", `${owner}:${provider}`)],
+      );
+const setBalance = (owner: string, cents: number) =>
+  f.pool.query(
+    `INSERT INTO lux_prepaid_accounts(owner,stripe_customer_id,metronome_customer_id,metronome_contract_id,available_usd_micros)
+     VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner) DO UPDATE SET available_usd_micros=EXCLUDED.available_usd_micros`,
+    [owner, `cus_${randomUUID()}`, randomUUID(), randomUUID(), cents * 10000],
+  );
+const balance = async (owner: string) =>
+  Number(
+    (
+      await f.pool.query(
+        "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
+        [owner],
+      )
+    ).rows[0].available_usd_micros,
+  ) / 10000;
+const agentRow = async (owner: string, id: string) =>
+  (
+    await f.pool.query(
+      "SELECT data FROM lux_records WHERE owner=$1 AND kind='agent' AND id=$2",
+      [owner, id],
+    )
+  ).rows[0].data;
+/** What the dispatcher does when a schedule is due. */
+async function due(owner: string, id: string) {
+  await f.pool.query(
+    "UPDATE lux_records SET data=data || jsonb_build_object('nextRunAt',$3::bigint) WHERE owner=$1 AND id=$2",
+    [owner, id, Date.now() - 1000],
+  );
+  await enqueueScheduled(new PostgresStore(owner), id);
+  const runs = await f.pool.query(
+    "SELECT data FROM lux_records WHERE owner=$1 AND kind='run' AND data->>'agentId'=$2",
+    [owner, id],
+  );
+  const holds = await f.pool.query(
+    "SELECT reserved_usd_micros FROM lux_prepaid_reservations WHERE owner=$1",
+    [owner],
+  );
+  return {
+    agent: await agentRow(owner, id),
+    runs: runs.rows.map((row) => row.data),
+    holds: holds.rows.map((row) => Number(row.reserved_usd_micros) / 10000),
+  };
+}
+const sideways = (page: Page) =>
+  page.evaluate(
+    () =>
+      document.documentElement.scrollWidth -
+      document.documentElement.clientWidth,
+  );
+const setup = (agent: object = {}) => ({
+  project: { origin: REPOSITORY },
+  reuseProject: true,
+  agent,
+});
+const daily = {
+  cronExpression: "30 7 * * *",
+  scheduleWindow: {
+    days: [0, 1, 2, 3, 4, 5, 6],
+    start: "00:00",
+    end: "24:00",
+    maxRunsPerMonth: 31,
+  },
+};
+
+try {
+  // Which model a new agent gets, and what the dashboard and API say it is.
+  for (const [label, keys, expected] of [
+    ["no key", [], SONNET],
+    ["an OpenAI key", ["openai"], undefined],
+    ["only an Anthropic key", ["anthropic"], SONNET],
+    ["only a Google key", ["google"], "gemini-4-carbon"],
+    ["OpenAI and Anthropic keys", ["openai", "anthropic"], undefined],
+  ] as const) {
+    const user = person();
+    for (const provider of keys) await saveKey(`clerk:${user}`, provider);
+    const made = await f.call(user, "/setup", "POST", setup());
+    assert.equal(made.status, 201, label);
+    assert.equal(made.data.agent.model, expected, label);
+    const shown = expected ?? "gpt-6.2-sol";
+    const state = await f.call(user, "/state");
+    assert.equal(state.data.defaultModel, shown, label);
+    const models = await f.call(user, "/models");
+    assert.equal(models.data.defaultModel, shown, label);
+  }
+  {
+    // A default model that someone chose always wins.
+    const user = person();
+    await f.call(user, "/account/launch-defaults", "PATCH", {
+      model: "gpt-6-luna",
+    });
+    const made = await f.call(user, "/setup", "POST", setup());
+    assert.equal(made.data.agent.model, "gpt-6-luna");
+  }
+  {
+    // A server without credits keeps the old default.
+    delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
+    const made = await f.call(person(), "/setup", "POST", setup());
+    assert.equal(made.data.agent.model, undefined);
+    process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-offline-test";
+  }
+
+  // Saving and running a schedule.
+  {
+    const user = person();
+    const owner = `clerk:${user}`;
+    const made = await f.call(
+      user,
+      "/setup",
+      "POST",
+      setup({ ...daily, maxCostCents: 250 }),
+    );
+    const { id } = made.data.agent;
+    await setBalance(owner, 1000);
+    // Nobody chose credits, so this schedule must not spend them.
+    let result = await due(owner, id);
+    assert.equal(result.runs.length, 0);
+    assert.equal(
+      result.agent.lastScheduleSkipReason,
+      "Scheduled runs need your own AI key.",
+    );
+    assert.equal(await balance(owner), 1000);
+
+    const chosen = await f.call(user, `/agents/${id}`, "PATCH", {
+      schedulePaymentMethod: "prepaid",
+    });
+    assert.equal(chosen.status, 200);
+    // Too little: skipped, with no run and no hold, and it stays scheduled.
+    await setBalance(owner, 249);
+    result = await due(owner, id);
+    assert.equal(result.runs.length, 0);
+    assert.deepEqual(result.holds, []);
+    assert.equal(
+      result.agent.lastScheduleSkipReason,
+      "Not enough Lux credits.",
+    );
+    assert.equal(result.agent.cronExpression, daily.cronExpression);
+    assert(result.agent.nextRunAt > Date.now());
+    assert.equal(await balance(owner), 249);
+    // Exactly enough: one run, and its whole limit is held first.
+    await setBalance(owner, 250);
+    result = await due(owner, id);
+    assert.equal(result.runs.length, 1);
+    assert.equal(result.runs[0].billing.mode, "prepaid");
+    assert.equal(result.runs[0].model, SONNET);
+    assert.deepEqual(result.holds, [250]);
+    assert.equal(await balance(owner), 0);
+  }
+  {
+    const user = person();
+    const made = await f.call(
+      user,
+      "/setup",
+      "POST",
+      setup({ ...daily, schedulePaymentMethod: "prepaid" }),
+    );
+    assert.equal(made.status, 201);
+    const { id } = made.data.agent;
+    // Credits can't pay for GPT, so the schedule can't be saved with both.
+    for (const response of [
+      await f.call(user, `/agents/${id}`, "PATCH", { model: "gpt-6-luna" }),
+      await f.call(
+        person(),
+        "/setup",
+        "POST",
+        setup({
+          ...daily,
+          model: "gpt-6-luna",
+          schedulePaymentMethod: "prepaid",
+        }),
+      ),
+    ]) {
+      assert.equal(response.status, 409);
+      assert.match(response.data.error, /Lux credits run Anthropic models/);
+    }
+    // One schedule on credits must not stop a change to every agent.
+    const all = await f.call(user, "/account/launch-defaults", "PATCH", {
+      model: "gpt-6-luna",
+      applyToExistingAgents: true,
+    });
+    assert.equal(all.status, 200);
+    const saved = await agentRow(`clerk:${user}`, id);
+    assert.equal(saved.model, "gpt-6-luna");
+    assert.equal(saved.schedulePaymentMethod, "customer_key");
+  }
+
+  // The same journey in the dashboard.
+  await Promise.all(
+    (
+      [
+        ["personal", 1440, "dark"],
+        ["personal", 390, "dark"],
+        ["personal", 390, "light"],
+        ["company", 1440, "light"],
+        ["company", 390, "dark"],
+      ] as const
+    ).map(async ([who, width, scheme]) => {
+      const user = person();
+      let owner = `clerk:${user}`;
+      if (who === "company") {
+        const admin = person();
+        owner = (
+          await f.call(admin, "/workspaces", "POST", { name: "Northwind" })
+        ).data.owner;
+        const invitation = await f.call(
+          admin,
+          "/workspace/invitations",
+          "POST",
+          { email: `${user}@example.test`, role: "operator" },
+          owner,
+        );
+        const joined = await f.call(
+          user,
+          "/workspace/invitations/accept",
+          "POST",
+          { token: invitation.data.token },
+        );
+        assert.equal(joined.status, 200);
+      }
+      const { context, page } = await app.page(user, owner, width, scheme);
+      page.setDefaultTimeout(15_000);
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      const check = async (name: string) => {
+        assert.equal(await sideways(page), 0, name);
+        const report = await app.audit(
+          page,
+          `${name}-${who}-${width}-${scheme}`,
+        );
+        assert.deepEqual(report.findings, [], name);
+      };
+      // A new workspace asks for the repository on its first screen.
+      const open = async (first = false) => {
+        if (!first) {
+          await page.goto(`${process.env.APP_ORIGIN}/#agents`);
+          await page.locator("#new-agent").click();
+        }
+        const picker = first
+          ? page.locator(".first-investigation")
+          : page.getByRole("dialog", { name: "New investigation" });
+        await picker.getByRole("textbox").fill(REPOSITORY);
+        await picker.getByRole("button", { name: "Continue" }).click();
+        const form = page.getByRole("dialog", { name: "New investigation" });
+        await form.getByLabel("Branch").waitFor();
+        return form;
+      };
+
+      // Start now: Lux asks for credits, never for a key.
+      let form = await open(true);
+      await form.getByRole("button", { name: "Start investigation" }).click();
+      const start = page.locator("#preflight-dialog");
+      await start.getByText("Cannot start run").waitFor();
+      assert.equal(
+        await start.getByLabel("Pay with", { exact: true }).inputValue(),
+        "prepaid",
+      );
+      await start.getByText("You have $0.00.").waitFor();
+      assert.equal(
+        await page.getByRole("dialog", { name: "AI provider keys" }).count(),
+        0,
+      );
+      assert.equal(
+        await start.getByRole("button", { name: "Buy credits" }).count(),
+        who === "company" ? 0 : 1,
+      );
+      await check("start-without-credits");
+      await start.getByRole("button", { name: "Cancel" }).click();
+
+      // With credits loaded, the same run is ready.
+      await setBalance(owner, 2000);
+      await page.reload();
+      await page.getByRole("button", { name: "Run now" }).first().click();
+      await start.getByText("This run holds $2.50 of your $20.00").waitFor();
+      await check("start-with-credits");
+      await start.getByRole("button", { name: "Cancel" }).click();
+
+      // On a schedule, credits are chosen in plain sight.
+      form = await open();
+      await form
+        .getByRole("button", { name: "On a schedule", exact: true })
+        .click();
+      const pay = form.getByLabel("Pay with", { exact: true });
+      assert.equal(await pay.inputValue(), "prepaid");
+      await form
+        .getByText("Lux holds $2.50 before each run")
+        .scrollIntoViewIfNeeded();
+      assert.equal(
+        await form.getByText("Scheduled runs need your own AI key").count(),
+        0,
+      );
+      await check("schedule-form");
+      await pay.selectOption("customer_key");
+      await form.getByText(/own AI key|add an AI key/).waitFor();
+      await pay.selectOption("prepaid");
+      const saving = page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/setup") &&
+          response.request().method() === "POST",
+      );
+      await form
+        .getByRole("button", { name: "Schedule investigation" })
+        .click();
+      const { agent } = await (await saving).json();
+      assert.equal(agent.schedulePaymentMethod, "prepaid");
+      assert.equal(agent.model, SONNET);
+      await form.waitFor({ state: "detached" });
+
+      // The credits run out: say so, and offer to buy more to who may.
+      await setBalance(owner, 100);
+      const { agent: skipped } = await due(owner, agent.id);
+      assert.equal(skipped.lastScheduleSkipReason, "Not enough Lux credits.");
+      await page.goto("about:blank");
+      await page.goto(`${process.env.APP_ORIGIN}/#agent/${agent.id}`);
+      const note = page.getByText(
+        "The last run was skipped. Not enough Lux credits.",
+      );
+      await note.scrollIntoViewIfNeeded();
+      const buy = page.getByRole("button", { name: "Buy credits" });
+      assert.equal(await buy.count(), who === "company" ? 0 : 1);
+      assert.equal(await page.getByText("own AI key").count(), 0);
+      await check("credits-ran-out");
+
+      // The full settings show the same choice.
+      await page
+        .getByRole("button", { name: "Edit agent settings", exact: true })
+        .click();
+      const editor = page.locator("#editor");
+      await editor.waitFor();
+      const more = editor.getByRole("button", {
+        name: "More options",
+        exact: true,
+      });
+      if ((await more.getAttribute("aria-expanded")) !== "true")
+        await more.click();
+      const editorPay = editor.getByLabel("Pay with", { exact: true });
+      await editorPay.scrollIntoViewIfNeeded();
+      assert.equal(await editorPay.inputValue(), "prepaid");
+      await check("settings");
+      // Moving to GPT moves the schedule to the person's own key.
+      await editor
+        .getByLabel("Model", { exact: true })
+        .selectOption("gpt-6-luna");
+      assert.equal(await editorPay.count(), 0);
+      const updating = page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`/api/agents/${agent.id}`) &&
+          response.request().method() === "PUT",
+      );
+      await editor.getByRole("button", { name: "Save settings" }).click();
+      assert.equal((await updating).status(), 200);
+      const moved = await agentRow(owner, agent.id);
+      assert.equal(moved.model, "gpt-6-luna");
+      assert.equal(moved.schedulePaymentMethod, "customer_key");
+
+      // An agent from before, saved without a model, still says GPT.
+      await f.pool.query(
+        "UPDATE lux_records SET data=data-'model' WHERE owner=$1 AND id=$2",
+        [owner, agent.id],
+      );
+      await page.goto("about:blank");
+      await page.goto(`${process.env.APP_ORIGIN}/#agent/${agent.id}`);
+      await page
+        .getByRole("button", { name: "Edit agent settings", exact: true })
+        .click();
+      await editor.waitFor();
+      if ((await more.getAttribute("aria-expanded")) !== "true")
+        await more.click();
+      assert.equal(
+        await editor.getByLabel("Model", { exact: true }).inputValue(),
+        "gpt-6.2-sol",
+      );
+      assert.deepEqual(errors, []);
+      await context.close();
+    }),
+  );
+  console.log("Credits first checks passed.");
+} finally {
+  await app.close();
+  await f.close();
+}
