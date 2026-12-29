@@ -31,7 +31,7 @@ export { jsonBody };
 import { workspaceConnectorAPI } from "./connector-api.ts";
 import type { Agent, Project } from "./domain.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
-import { runDataExport } from "./run-data-export.ts";
+import { exportEvidence, runDataExport } from "./run-data-export.ts";
 import { workspaceDataAPI } from "./workspace-data-api.ts";
 import { workspacePolicyAPI } from "./workspace-policy-api.ts";
 import { allowedWorkspaceModels } from "./workspace-policy-inputs.ts";
@@ -223,7 +223,7 @@ import {
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as z from "zod";
-import { PostgresStore, type TraceFragments } from "./postgres.ts";
+import { PostgresStore } from "./postgres.ts";
 import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
 import { billingStatus, createCheckout } from "./billing.ts";
 import {
@@ -2989,13 +2989,12 @@ async function handleHostedAPI(
         (item) => item.trace && !item.trace.fragmentOf,
       );
       const records = [];
-      const fragments: TraceFragments = new Map();
       for (let offset = 0; offset < summaries.length; offset += 20)
         records.push(
           ...(await Promise.all(
             summaries
               .slice(offset, offset + 20)
-              .map((item) => store.get("evidence", item.id, fragments)),
+              .map((item) => store.get("evidence", item.id)),
           )),
         );
       return new Response(JSON.stringify(traceExport(run, records)), {
@@ -3055,7 +3054,6 @@ async function handleHostedAPI(
       const sessionsStarted = diagnostics.sessions.total;
       if (runMatch[2] === "export") {
         async function* parts() {
-          const fragments: TraceFragments = new Map();
           yield (
             JSON.stringify({
               run,
@@ -3069,16 +3067,7 @@ async function handleHostedAPI(
               diagnostics,
             }).slice(0, -1) + ',"evidence":['
           );
-          for (let i = 0; i < evidence.length; i += 20) {
-            const chunk = await Promise.all(
-              evidence
-                .slice(i, i + 20)
-                .map((e) => store.get("evidence", e.id, fragments)),
-            );
-            yield (
-              (i ? "," : "") + chunk.map((e) => JSON.stringify(e)).join(",")
-            );
-          }
+          yield* exportEvidence(store, evidence);
           yield "]}";
         }
         const iterator = parts(),

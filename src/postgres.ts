@@ -74,7 +74,10 @@ import {
 type SavedEvidence = Records["evidence"] & {
   blob?: { key: string; hash: string };
 };
-export type TraceFragments = Map<string, Promise<Records["evidence"]>>;
+export type TraceFragments = Map<
+  string,
+  { key: string; read: Promise<Records["evidence"]> }
+>;
 let pool: Pool | undefined;
 let migrationPool: Pool | undefined;
 const runBookkeeping = new Set([
@@ -961,8 +964,8 @@ export class PostgresStore implements Storage {
     if (!blob) return Promise.resolve(row);
     const part = row.trace?.fragmentOf;
     const key = JSON.stringify([this.owner, runId, id, blob.key, blob.hash]);
-    const cached = part && fragments.get(key);
-    if (cached) return cached;
+    const cached = part && fragments.get(id);
+    if (cached && cached.key === key) return cached.read;
     const read = readEvidence(
       this.owner,
       runId,
@@ -972,7 +975,7 @@ export class PostgresStore implements Storage {
       undefined,
       part || row.trace?.parts ? TRACE_OBJECT_BYTES : undefined,
     );
-    if (part) fragments.set(key, read);
+    if (part) fragments.set(id, { key, read });
     return read;
   }
   async traceBody(
