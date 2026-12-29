@@ -468,14 +468,19 @@ export async function accountModelEstimate(
            bool_or(state='unknown') AND
              max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') IS NULL AS unknown
          FROM lux_model_usage WHERE owner=$1 GROUP BY run_id,session_id
+       ), runs AS MATERIALIZED (
+         -- Take the two facts out before the join, or it sorts every run's
+         -- whole record, which can need a temporary file.
+         SELECT id,(data#>>'{billing,markupPercent}')::int AS markup_percent,
+           data->>'createdAt' AS created_at FROM ${billingRunRows} facts
        ), rated AS (
          SELECT s.*,
-           coalesce((r.data#>>'{billing,markupPercent}')::int,
+           coalesce(r.markup_percent,
              CASE WHEN p.run_id IS NOT NULL THEN 30 ELSE 0 END) AS markup_percent
          FROM sessions s
-         LEFT JOIN ${billingRunRows} r ON r.id=s.run_id
+         LEFT JOIN runs r ON r.id=s.run_id
          LEFT JOIN lux_prepaid_reservations p ON p.owner=$1 AND p.run_id=s.run_id
-         WHERE $2::timestamptz IS NULL OR (r.data->>'createdAt')::timestamptz >= $2
+         WHERE $2::timestamptz IS NULL OR r.created_at::timestamptz >= $2
        ) SELECT coalesce(sum(ceil(greatest(coalesce(session_cost,0),turn_cost)::numeric
            * (100+markup_percent)/100)),0)::bigint AS micros,
          count(*) FILTER (WHERE pending)::int AS pending_sessions,
