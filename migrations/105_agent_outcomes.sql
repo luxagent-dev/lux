@@ -50,7 +50,7 @@ LEFT JOIN LATERAL (
   -- A later passing check changes resolution but keeps the last reproduction.
   SELECT status,checked_at,max(checked_at) FILTER (WHERE status='still_failing') OVER () AS verified_at
   FROM (
-    SELECT x.data#>>'{fixResult,status}' AS status,
+    SELECT x.data#>>'{fixResult,status}' AS status,x.data->>'createdAt' COLLATE "C" AS created_at,
       COALESCE(x.data#>>'{fixResult,observedAt}',x.data->>'updatedAt',x.data->>'createdAt') COLLATE "C" AS checked_at
     FROM lux_records x WHERE x.owner=f.owner AND x.kind='run'
       AND COALESCE(x.data->'nativeCheck'->>'findingId',x.data->'fixCheck'->>'findingId') IN (
@@ -59,7 +59,7 @@ LEFT JOIN LATERAL (
             OR o.data->>'duplicateOf'=COALESCE(f.data->>'duplicateOf',f.id::text)))
       AND x.data->>'state'='completed' AND x.data->>'uncertainWrite' IS DISTINCT FROM 'true'
       AND jsonb_typeof(x.data->'fixResult')='object'
-  ) checks ORDER BY checked_at DESC LIMIT 1
+  ) checks ORDER BY checked_at DESC,created_at DESC,status COLLATE "C" DESC LIMIT 1
 ) c ON f.data->>'status' IN ('confirmed','suspected','duplicate');
 
 -- The external catalog has a reserved scope and never participates in a

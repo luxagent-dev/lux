@@ -174,6 +174,20 @@ test("the denominator includes failed runs and previews, and only a published fi
       confirmed.rows.map((row) => row.verified_at),
       Array(2).fill("2026-01-05T00:00:00Z"),
     );
+    // If two checks observed the same instant, the newer run decides.
+    for (const [minute, status] of [
+      "fixed",
+      "still_failing",
+      "fixed",
+    ].entries()) {
+      await insert("run", randomUUID(), {
+        state: "completed",
+        createdAt: `2026-01-07T00:0${minute}:00Z`,
+        fixCheck: { findingId: finding },
+        fixResult: { status, observedAt: "2026-01-07T00:03:00Z" },
+      });
+      await checkResolution(status);
+    }
     assert.doesNotMatch(JSON.stringify([runs, findings]), /private/);
     assert.equal(
       (
