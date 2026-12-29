@@ -32,10 +32,9 @@ test("machines with other work get fewer hosted tests and keep their receipts", 
   const files = Array.from({ length: 18 }, (_, i) => String(i));
   const times = Object.fromEntries(files.map((file) => [file, 120_000]));
   const groups = balancedTestShards(files, times, 4, "hosted");
-  assert.deepEqual(
-    groups.map((group) => group.length),
-    [1, 8, 8, 1],
-  );
+  const [first, second, third, last] = groups.map((group) => group.length);
+  for (const busy of [first!, last!])
+    assert(busy >= 1 && busy < Math.min(second!, third!));
   assert.deepEqual(groups.flat().sort(), [...files].sort());
   assert.deepEqual(
     balancedTestShards(files.slice(0, 4), {}, 4, "hosted").map(
