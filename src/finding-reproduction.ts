@@ -30,9 +30,7 @@ export async function findingRecording(store: Storage, id: string) {
   const summary = available.find(
     (e) => e.observation.hasRecording || e.observation.recording,
   );
-  const evidence = summary
-    ? await store.get("evidence", summary.id)
-    : undefined;
+  const evidence = summary ? await store.hydrate(summary) : undefined;
   return {
     recording: evidence?.observation.recording,
     expired: !available.length && !!finding.evidenceIds.length,
@@ -47,7 +45,7 @@ export async function findingReproduction(store: Storage, id: string) {
       ...(await Promise.all(
         available
           .slice(offset, offset + 8)
-          .map(async (item) => store.get("evidence", item.id)),
+          .map(async (item) => store.hydrate(item)),
       )),
     );
   const recording = evidence.find((e) => e.observation.recording)?.observation

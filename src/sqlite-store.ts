@@ -338,6 +338,11 @@ export class Store {
           : data;
       });
   }
+  hydrate<T extends Records[keyof Records]>(record: T): T {
+    return "observation" in record
+      ? (this.get("evidence", record.id) as T)
+      : record;
+  }
   screenshotBytes(runId: string): number {
     const rows = this.db
       .prepare(
