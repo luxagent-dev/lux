@@ -1,9 +1,9 @@
+import { ConnectionRestart, connectionState } from "./integration-workspace.ts";
 import { githubLimit } from "./github-limit.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import {
   createHmac,
   createSign,
-  randomBytes,
   randomUUID,
   timingSafeEqual,
 } from "node:crypto";
@@ -361,12 +361,23 @@ export async function userAccessToken(
   });
 }
 
-export function installationStart(owner: string, agentId?: string) {
+export function installationStart(
+  owner: string,
+  agentId: string | undefined,
+  actor: string,
+  returnTo?: string,
+) {
   ensure(configured(), "GitHub deployment connection is unavailable.", 503);
   if (agentId) agentId = z.string().uuid().parse(agentId);
-  const state = randomBytes(32).toString("base64url");
+  const state = connectionState("github", owner, actor, returnTo, agentId);
   const cookie = seal(
-    JSON.stringify({ owner, state, agentId, expires: Date.now() + 600000 }),
+    JSON.stringify({
+      owner,
+      actor,
+      state,
+      agentId,
+      expires: Date.now() + 600000,
+    }),
     "github-install-state",
   );
   return {
@@ -375,31 +386,38 @@ export function installationStart(owner: string, agentId?: string) {
   };
 }
 
-function installationState(
+export function installationState(
   cookie: string | undefined,
   owner: string,
   state: string | null,
+  actor: string,
 ) {
+  if (!cookie) throw new ConnectionRestart();
   let parsed: unknown;
   try {
-    parsed = JSON.parse(unseal(cookie || "", "github-install-state"));
+    parsed = JSON.parse(unseal(cookie, "github-install-state"));
   } catch {
     throw new UserError("GitHub connection expired. Try again.", 400);
   }
   const value = z
     .object({
       owner: z.string(),
+      actor: z.string().optional(),
       state: z.string(),
       agentId: z.string().uuid().optional(),
       expires: z.number(),
       installationId: id.optional(),
     })
     .safeParse(parsed);
+  ensure(value.success, "GitHub connection expired. Try again.", 400);
+  if (
+    value.data.state !== state ||
+    value.data.expires <= Date.now() ||
+    value.data.actor !== actor
+  )
+    throw new ConnectionRestart();
   ensure(
-    value.success &&
-      value.data.owner === owner &&
-      value.data.state === state &&
-      value.data.expires > Date.now(),
+    value.data.owner === owner,
     "GitHub connection expired. Try again.",
     400,
   );
@@ -411,8 +429,9 @@ export function installationAuthorization(
   owner: string,
   state: string | null,
   installationId: unknown,
+  actor: string,
 ) {
-  const current = installationState(cookie, owner, state);
+  const current = installationState(cookie, owner, state, actor);
   const selected = id.parse(installationId);
   const nextCookie = seal(
     JSON.stringify({ ...current, installationId: selected }),
@@ -432,9 +451,10 @@ export async function finishInstallation(
   cookie: string | undefined,
   state: string | null,
   code: string | null,
+  actor: string,
 ) {
   await requireAccountNotDeleted(store);
-  const selected = installationState(cookie, store.owner, state);
+  const selected = installationState(cookie, store.owner, state, actor);
   ensure(
     selected.installationId && code,
     "GitHub connection expired. Try again.",
@@ -877,11 +897,16 @@ export async function receiveGithubWebhook(
 export function githubReturnDestination(
   agentId: string | undefined,
   returnTo: string | undefined,
-  outcome: "connected" | "cancelled" | "failed" = "connected",
+  outcome: "connected" | "cancelled" | "failed" | "restart" = "connected",
 ): URL {
   if (outcome !== "connected") {
     const page = githubReturnDestination(agentId, returnTo);
-    page.searchParams.set("github", outcome);
+    page.searchParams.set(
+      "github",
+      outcome === "restart" && returnTo === "repositories-agents"
+        ? "restart-repositories"
+        : outcome,
+    );
     return page;
   }
   const destination = new URL(appOrigin());
@@ -889,9 +914,12 @@ export function githubReturnDestination(
     destination.hash = returnTo;
     return destination;
   }
-  if (!agentId && returnTo === "repositories") {
+  if (
+    !agentId &&
+    (returnTo === "repositories" || returnTo === "repositories-agents")
+  ) {
     destination.searchParams.set("github", "repositories");
-    destination.hash = "findings";
+    destination.hash = returnTo === "repositories" ? "findings" : "agents";
     return destination;
   }
   destination.searchParams.set("github", "connected");

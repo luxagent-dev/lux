@@ -22,6 +22,7 @@ async function execute(request: NextRequest) {
     const { url, cookie } = linearAuthorization(
       workspace,
       request.nextUrl.searchParams.get("findingId") || undefined,
+      identity.owner,
     );
     const response = NextResponse.redirect(url);
     response.cookies.set("lux_linear_oauth", cookie, {
