@@ -56,6 +56,12 @@ test(
     const due = Date.now() - 1000;
     const first = await create(0, due);
     const second = await create(1, due);
+    const run = (rows: Awaited<ReturnType<typeof dueSchedules>>) =>
+      withAutomationDispatch(() =>
+        runScheduleBatch(rows, Date.now() + 9000, (row) =>
+          enqueueScheduled(store, row.id, row.defer),
+        ),
+      );
     const results = [];
     for (const tick of [0, 1, 2, 3]) {
       // Give the newer record an earlier due time for the last two ticks.
@@ -67,11 +73,7 @@ test(
       });
       const rows = await dueSchedules(tick);
       assert.equal(rows.length, 2);
-      await withAutomationDispatch(() =>
-        runScheduleBatch(rows, Date.now() + 9000, (row) =>
-          enqueueScheduled(store, row.id),
-        ),
-      );
+      await run(rows);
       const active = await store.active();
       assert.equal(active.length, 1);
       results.push({
@@ -110,12 +112,7 @@ test(
         cronExpression: "0 * * * *",
         nextRunAt: due - 15000,
       });
-      const rows = await dueSchedules(1);
-      await withAutomationDispatch(() =>
-        runScheduleBatch(rows, Date.now() + 9000, (row) =>
-          enqueueScheduled(store, row.id),
-        ),
-      );
+      await run(await dueSchedules(1));
       const active = await store.active();
       assert.equal(active.length, 1);
       await store.update("run", active[0]!.id, { state: "completed" });
@@ -125,6 +122,19 @@ test(
         due - 15000,
       );
     });
+    // Retry times can be in reverse order even when the original times tie.
+    await store.update("agent", first.id, {
+      scheduleWaitingSince: due - 60000,
+      nextRunAt: due,
+    });
+    await store.update("agent", second.id, {
+      scheduleWaitingSince: due - 60000,
+      nextRunAt: due - 1000,
+    });
+    assert.deepEqual(
+      (await dueSchedules(0)).map((row) => row.id),
+      [first.id, second.id],
+    );
     for (const agent of [first, second])
       await store.update("agent", agent.id, { nextRunAt: undefined });
 
@@ -161,19 +171,30 @@ test(
       cronExpression: "0 * * * *",
     });
     await t.test("row 21 gets a turn behind 20 retries", async () => {
-      const seen = new Set<string>();
-      for (const tick of [0, 1]) {
+      let previous: string[] = [];
+      for (const tick of [0, 1, 2, 3]) {
         const rows = await dueSchedules(tick);
         assert.equal(rows.length, 20);
         assert.equal(rows[0]!.id, ids[0]);
-        for (const row of rows) seen.add(row.id);
+        const current = rows.map((row) => row.id);
+        if (tick)
+          assert.deepEqual(new Set([...previous, ...current]), new Set(ids));
+        previous = current;
       }
-      assert.deepEqual(seen, new Set(ids));
+      // Even with a free slot, row 21 must wait for the omitted retry.
+      const rows = await dueSchedules(1);
+      const tail = rows.find((row) => row.id === last);
+      assert.ok(tail);
+      assert.equal(rows[0]!.defer, false);
+      assert.equal(tail.defer, true);
+      await run([tail]);
+      assert.equal((await store.active()).length, 0);
+      assert.equal((await store.get("agent", last)).scheduleWaitingSince, due);
     });
 
     await store.update("agent", last, { nextRunAt: undefined });
     const owners = new Set([store.owner]);
-    for (const count of [1, 10]) {
+    for (const count of [1, 10, 20, 21]) {
       while (owners.size <= count) {
         const owner = `workspace:${randomUUID()}`;
         owners.add(owner);
@@ -183,19 +204,22 @@ test(
           [owner, { cronExpression: "0 * * * *", nextRunAt: due }],
         );
       }
-      await t.test(`20 retries and ${count} small companies`, async () => {
-        let previous = new Set<string>();
+      await t.test(`20 retries plus ${count} single schedules`, async () => {
+        const bound = Math.ceil((20 + count) / 20);
+        const recent: string[][] = [];
         for (let tick = 0; tick <= 4 * owners.size; tick++) {
           const rows = await dueSchedules(tick);
           assert.equal(rows.length, 20);
-          const current = new Set<string>(rows.map((row) => row.owner));
-          if (tick)
+          assert.equal(new Set(rows.map((row) => row.id)).size, 20);
+          recent.push(rows.map((row) => row.owner));
+          if (recent.length === bound) {
             assert.deepEqual(
-              new Set([...previous, ...current]),
-              owners,
-              `ticks ${tick - 1} and ${tick}`,
+              new Set(recent.flat()),
+              new Set(owners),
+              `through tick ${tick}`,
             );
-          previous = current;
+            recent.shift();
+          }
         }
       });
     }
