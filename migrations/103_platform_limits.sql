@@ -14,5 +14,5 @@ ALTER TABLE lux_cost_reconciliations
   DROP CONSTRAINT lux_cost_reconciliations_provider_check,
   ADD CONSTRAINT lux_cost_reconciliations_provider_check
     CHECK (provider IN ('fly','openai','anthropic','google'));
-INSERT INTO lux_migrations(version) VALUES(102);
+INSERT INTO lux_migrations(version) VALUES(103);
 COMMIT;
