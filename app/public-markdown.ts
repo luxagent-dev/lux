@@ -75,7 +75,7 @@ export function blogMarkdown() {
 }
 
 export function informationMarkdown(path: string) {
-  const { title, updated, sections } = informationPages[path]!;
+  const { title, intro, updated, sections } = informationPages[path]!;
   return (
     [
       `# ${title}`,
@@ -85,6 +85,7 @@ export function informationMarkdown(path: string) {
             "Or read [the docs](https://docs.luxagent.dev).",
           ]
         : []),
+      intro,
       updated,
       ...sections.map(sectionMarkdown),
     ]
