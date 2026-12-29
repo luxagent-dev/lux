@@ -1,6 +1,7 @@
 import { longDay, readingMinutes, readPosts } from "./blog.ts";
 import { readGuides } from "./content.ts";
 import {
+  codingAgents,
   connect,
   faq,
   fixes,
@@ -30,6 +31,7 @@ export function homeMarkdown() {
       `# ${hero.title.join(" ")}`,
       link(hero.cta),
       link(hero.source),
+      `Works with ${codingAgents.join(", ")}`,
       ...[product, features.heading, fixes].flatMap(heading),
       ...heading(connect),
       connect.tools
@@ -39,8 +41,8 @@ export function homeMarkdown() {
         )
         .join("\n"),
       ...heading(pricing),
-      ...pricing.ways.flatMap(({ title, text, button }) => [
-        `### ${title}`,
+      ...pricing.ways.flatMap(({ title, text, button, label }) => [
+        `### ${label ? `${label}: ` : ""}${title}`,
         text,
         link(button),
       ]),
