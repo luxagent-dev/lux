@@ -517,19 +517,25 @@ export async function createLinearIssue(
     for (const path of links.paths("finding", findingId)) {
       const prior = await graphQL<{ issues: { nodes: unknown[] } }>(
         token,
-        `query($marker: String!) { issues(first: 1, filter: { description: { contains: $marker } }) { nodes { id identifier title url state { name type } } } }`,
+        `query($filter: IssueFilter!) { issues(first: 1, filter: $filter) {
+          nodes { id identifier title url state { name type } team { id } }
+        } }`,
         {
-          marker: path.startsWith("/#")
-            ? appOrigin() + path
-            : "(" + appOrigin() + path + ")",
+          filter: {
+            team: { id: { eq: teamId } },
+            description: {
+              contains: path.startsWith("/#")
+                ? appOrigin() + path
+                : "(" + appOrigin() + path + ")",
+            },
+          },
         },
       );
-      if (!prior.issues.nodes.length) continue;
-      const linked = await saveLink(
-        store,
-        findingId,
-        issue.parse(prior.issues.nodes[0]),
-      );
+      const recovered = issue
+        .extend({ team: z.object({ id: z.literal(teamId) }) })
+        .safeParse(prior.issues.nodes[0]);
+      if (!recovered.success) continue;
+      const linked = await saveLink(store, findingId, recovered.data);
       await store.query(
         "UPDATE lux_linear_creations SET state='linked' WHERE owner=$1 AND finding_id=$2",
         [store.owner, findingId],
@@ -559,7 +565,9 @@ export async function createLinearIssue(
     const recovered = await recover();
     if (recovered) return recovered;
     throw new UserError(
-      "Linear has not confirmed this issue yet. Check again or link the issue from Linear.",
+      allowedTeamId
+        ? "Linear has not confirmed this issue yet. Check again or ask the findings queue owner to link it."
+        : "Linear has not confirmed this issue yet. Check again or link the issue from Linear.",
       409,
     );
   }
