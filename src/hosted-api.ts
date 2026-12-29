@@ -69,6 +69,7 @@ import {
 import {
   connectJira,
   createJiraIssue,
+  jiraIssueInputSchema,
   disconnectJira,
   findingJira,
   jiraStatus,
@@ -1760,6 +1761,7 @@ async function handleHostedAPI(
         403,
       );
       const input = await jsonBody(request, 256);
+      if (access) jiraIssueInputSchema.parse(input);
       return send(
         await createJiraIssue(workspace, jiraFinding, input, () =>
           asQueueMember(workspace, userId, async () => {}),

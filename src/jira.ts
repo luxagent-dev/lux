@@ -59,6 +59,15 @@ export const jiraConnectionSchema = z
   })
   .strict();
 export const jiraIssueInputSchema = z.object({}).strict();
+export const jiraRecoveryInput = jiraIssueInputSchema.extend({
+  jiraKey: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .max(40)
+    .regex(/^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/)
+    .optional(),
+});
 
 type Connection = {
   site_url: string;
@@ -223,7 +232,16 @@ export async function jiraLink(store: PostgresStore, findingId: string) {
 export async function findingJira(store: PostgresStore, findingId: string) {
   const issue = await jiraLink(store, findingId);
   const row = await connection(store);
+  const pending =
+    !issue &&
+    !!(
+      await store.query(
+        "SELECT FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2",
+        [store.owner, findingId],
+      )
+    ).rowCount;
   return {
+    ...(pending ? { pending } : {}),
     issue:
       issue && row
         ? { ...issue, status: await issueStatus(store, row, issue.key) }
@@ -450,7 +468,7 @@ export async function createJiraIssue(
   checkAccess: () => Promise<void>,
   payload?: IssuePayload,
 ) {
-  jiraIssueInputSchema.parse(input);
+  const { jiraKey } = jiraRecoveryInput.parse(input);
   const ids = [store.owner, findingId];
   const origin = appOrigin();
   const links = await messageLinks(origin, "jira", store, [findingId]);
@@ -490,7 +508,14 @@ export async function createJiraIssue(
   const reservation = await store.transaction(async () => {
     await check();
     const existing = await jiraLink(store, findingId);
-    if (existing) return { link: existing };
+    if (existing) {
+      ensure(
+        !jiraKey || existing.key === jiraKey,
+        "This finding already has a Jira issue.",
+        409,
+      );
+      return { link: existing };
+    }
     const row = await connection(store);
     ensure(row, "Connect Jira in Settings first.", 409);
     const prior = (
@@ -501,6 +526,38 @@ export async function createJiraIssue(
         ids,
       )
     ).rows[0];
+    if (jiraKey) {
+      // Recovery only attaches a verified key. It never repeats the POST.
+      ensure(
+        prior &&
+          prior.site_url === row.site_url &&
+          prior.project_key === row.project_key &&
+          jiraKey.startsWith(row.project_key + "-"),
+        "Use the original Jira space and issue key.",
+        409,
+      );
+      const result = createdIssue
+        .extend({
+          fields: z.object({ project: z.object({ key: z.string() }) }),
+        })
+        .parse(
+          await jiraRequest(
+            row.site_url,
+            row.email,
+            unseal(row.token_box, `${store.owner}:jira:token`),
+            "GET",
+            "/rest/api/3/issue/" +
+              encodeURIComponent(jiraKey) +
+              "?fields=project",
+          ),
+        );
+      ensure(
+        result.key === jiraKey && result.fields.project.key === row.project_key,
+        "Choose an issue in the original Jira space.",
+        409,
+      );
+      return { link: await save(row.site_url, jiraKey) };
+    }
     if (prior) {
       if (prior.site_url === row.site_url) {
         const key = await findIssue(
@@ -538,7 +595,7 @@ export async function createJiraIssue(
     if (existing) return existing;
     ensure(
       !reservation.waiting,
-      "Jira may have created this issue already. Try again in a minute.",
+      "Jira has not confirmed this request. Check Jira and link the issue by key.",
       409,
     );
     const row = await connection(store);

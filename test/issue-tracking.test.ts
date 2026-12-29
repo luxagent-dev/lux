@@ -45,6 +45,8 @@ test(
     const linear = await installLinearFixture({ owner, pool: f.pool });
     t.after(linear.restore);
     let publicSpace = true;
+    let outage = false;
+    let attempts = 0;
     const sent: any[] = [];
     const server = createServer(async (req, res) => {
       let body = "";
@@ -60,7 +62,16 @@ test(
           }),
         );
       }
+      if (req.url === "/rest/api/3/issue/FW-27?fields=project")
+        return res.end(
+          JSON.stringify({ key: "FW-27", fields: { project: { key: "FW" } } }),
+        );
       if (req.url === "/rest/api/3/issue") {
+        attempts++;
+        if (outage) {
+          res.statusCode = 503;
+          return res.end("{}");
+        }
         sent.push(JSON.parse(body).fields);
         return res.end(JSON.stringify({ key: "FW-12" }));
       }
@@ -282,6 +293,26 @@ test(
       JSON.stringify(sent),
       /private@|secret note|restricted body/,
     );
+    const unknown = await finding();
+    outage = true;
+    assert.equal(await deliverProjectIssue(f.pool), true);
+    outage = false;
+    const unresolved = (await preview(unknown)).data;
+    assert.equal(unresolved.delivery, "failed");
+    assert.equal(unresolved.pending, true);
+    assert.equal(await deliverProjectIssue(f.pool), false);
+    const recover = (jiraKey: string, user = member) =>
+      call(
+        base,
+        "POST",
+        { findingId: unknown, preview: unresolved.preview, jiraKey },
+        user,
+      );
+    assert.equal((await recover("FW-27", viewer)).status, 403);
+    assert.equal((await recover("OTHER-27")).status, 409);
+    assert.equal((await recover("FW-27")).data.key, "FW-27");
+    assert.equal((await preview(unknown)).data.link.key, "FW-27");
+    assert.equal(attempts, 2);
     await finding();
     publicSpace = true;
     await deliverProjectIssue(f.pool);

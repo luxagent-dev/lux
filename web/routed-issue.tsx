@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { JiraRecovery } from "./jira-recovery.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import type { previewIssue } from "../src/issue-tracking.ts";
 import type { RequestFn } from "./model.ts";
@@ -53,12 +54,18 @@ export function RoutedIssue({
         throw new Error("The tracker changed. Reload this finding.");
       setPreview(value);
     });
-  const submit = (issueId?: string) =>
+  const submit = (issueId?: string, jiraKey?: string) =>
     void perform(async () => {
       const result = await request<{ draft?: string }>(path, "POST", {
         findingId: finding.id,
         preview: preview?.preview,
         issueId,
+        jiraKey,
+      }).catch(async (e) => {
+        const current = await load().catch(() => undefined);
+        if (current?.route.tracker === tracker) setPreview(current);
+        if (current?.link) return { draft: undefined };
+        throw e;
       });
       if (result.draft) {
         window.location.assign(result.draft);
@@ -147,11 +154,24 @@ export function RoutedIssue({
                 ) : (
                   <p role="alert">Check the connection in Issue tracking.</p>
                 )}
+                {preview.delivery === "pending" && !preview.pending ? (
+                  <p role="status">Automatic filing is queued.</p>
+                ) : preview.delivery === "failed" && !preview.pending ? (
+                  <p role="status">
+                    Automatic filing failed. You can file this issue manually.
+                  </p>
+                ) : null}
                 {preview.pending ? (
                   <p className="hint">
                     A previous request is unconfirmed. Check for the original
                     issue before linking.
                   </p>
+                ) : null}
+                {ready && tracker === "jira" && preview.pending ? (
+                  <JiraRecovery
+                    busy={busy}
+                    link={(key) => submit(undefined, key)}
+                  />
                 ) : null}
                 {ready && tracker === "linear" ? (
                   <details className="issue-preview">

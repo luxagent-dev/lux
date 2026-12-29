@@ -4,7 +4,11 @@ import { ensure, type Finding } from "./domain.ts";
 import { findingCodePattern } from "./finding-code.ts";
 import { installationRepositories } from "./github-deployments.ts";
 import { githubIssueDraft } from "./github-issue-draft.ts";
-import { createJiraIssue, requirePrivateJira } from "./jira.ts";
+import {
+  createJiraIssue,
+  jiraRecoveryInput,
+  requirePrivateJira,
+} from "./jira.ts";
 import { createLinearIssue, linearTeams, linkLinearIssue } from "./linear.ts";
 import { messageLinks } from "./message-links.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -365,7 +369,7 @@ export async function runIssueAction(
   input: unknown,
   authorize?: () => Promise<void>,
 ) {
-  const action = issueActionInput.parse(input);
+  const action = issueActionInput.extend(jiraRecoveryInput.shape).parse(input);
   const { route, issue, link, preview, pending } = await previewIssue(
     store,
     id,
@@ -374,6 +378,11 @@ export async function runIssueAction(
   ensure(
     route.revision && route.active && preview === action.preview,
     "Preview this finding again before continuing.",
+    409,
+  );
+  ensure(
+    !action.jiraKey || (!authorize && route.tracker === "jira" && pending),
+    "Only a pending Jira request can be linked in the dashboard.",
     409,
   );
   if (route.tracker === "github") {
@@ -435,7 +444,13 @@ export async function runIssueAction(
   const payload = { ...issue, revision: route.revision, validate };
   if (route.tracker === "jira") {
     await privateDestination(store, route);
-    return createJiraIssue(store, action.findingId, {}, validate, payload);
+    return createJiraIssue(
+      store,
+      action.findingId,
+      { jiraKey: action.jiraKey },
+      validate,
+      payload,
+    );
   }
   if (action.issueId) {
     ensure(

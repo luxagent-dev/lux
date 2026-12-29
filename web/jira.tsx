@@ -1,5 +1,6 @@
 "use client";
 
+import { JiraRecovery } from "./jira-recovery.tsx";
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
@@ -21,6 +22,7 @@ type Status =
     };
 type Link = { key: string; url: string };
 type FindingJira = {
+  pending?: boolean;
   issue: (Link & { status?: { name: string; category: string } | null }) | null;
   project: { key: string; name: string } | null;
 };
@@ -231,13 +233,20 @@ export function JiraFindingDialog({
       active = false;
     };
   }, [id, request]);
-  const create = async () => {
+  const create = async (jiraKey?: string) => {
     setBusy(true);
     setError("");
     try {
-      const issue = await request<Link>(`/api/findings/${id}/jira`, "POST", {});
+      const issue = await request<Link>(`/api/findings/${id}/jira`, "POST", {
+        jiraKey,
+      });
       setState((value) => value && { ...value, issue });
     } catch (cause) {
+      const current = await request<FindingJira>(
+        `/api/findings/${id}/jira`,
+      ).catch(() => undefined);
+      if (current) setState(current);
+      if (current?.issue) return;
       setError(
         cause instanceof Error ? cause.message : "Could not create the issue.",
       );
@@ -279,7 +288,11 @@ export function JiraFindingDialog({
                 disabled={busy}
                 onClick={() => void create()}
               >
-                {busy ? "Creating…" : "Create Jira issue"}
+                {state?.pending
+                  ? "Check for issue"
+                  : busy
+                    ? "Creating…"
+                    : "Create Jira issue"}
               </Button>
             </>
           ) : (
@@ -302,6 +315,14 @@ export function JiraFindingDialog({
               updates to API token connections, so Lux reads the status when you
               open this.
             </p>
+          </>
+        ) : project && state?.pending ? (
+          <>
+            <p>
+              Check {project.key} for the original issue. If you find it, enter
+              its key.
+            </p>
+            <JiraRecovery busy={busy} link={(key) => void create(key)} />
           </>
         ) : project ? (
           <p>
