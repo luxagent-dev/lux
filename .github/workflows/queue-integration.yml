@@ -636,8 +636,7 @@ jobs:
       - id: admit
         run: bash scripts/ci-shared-machine.sh
   gate:
-    needs:
-      [admit, prepare, unit, checks, images, services, worker_services]
+    needs: [admit, prepare, unit, checks, images, services, worker_services]
     if: always()
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
