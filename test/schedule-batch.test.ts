@@ -49,6 +49,8 @@ test(
         "UPDATE lux_records SET data=data-'nextRunAt' WHERE kind='agent'",
       );
     for (const shape of [
+      [30],
+      [15, 15],
       [19, 2],
       [19, 2, 1],
       [20, 19, 2],
@@ -59,15 +61,22 @@ test(
           `${shape.join("+")} ${waiting ? "waiting" : "fresh"}`,
           async () => {
             await clear();
-            const ids = (
-              await Promise.all(shape.map((n) => seed(n, waiting)))
-            ).flat();
+            const queues = await Promise.all(
+              shape.map((n) => seed(n, waiting)),
+            );
+            const ids = queues.flat();
             const bound = Math.ceil(ids.length / 20);
             const recent: string[][] = [];
             for (let tick = 0; tick < 12 * bound; tick++) {
               const rows = await dueSchedules(tick);
               assert.equal(rows.length, 20);
               assert.equal(new Set(rows.map((row) => row.id)).size, 20);
+              for (const queue of queues) {
+                const selected = rows.filter((row) => queue.includes(row.id));
+                for (const [index, row] of selected.entries()) {
+                  assert.equal(row.defer, queue[index] !== row.id);
+                }
+              }
               recent.push(rows.map((row) => row.id));
               if (recent.length === bound) {
                 assert.deepEqual(
@@ -139,6 +148,36 @@ test(
           enqueueScheduled(new PostgresStore(row.owner), row.id, row.defer),
         ),
       );
+    await t.test(
+      "renewal cannot claim a slot or report a capacity rejection",
+      async () => {
+        await clear();
+        const { store, ids } = await company(30);
+        const last = ids.at(-1)!;
+        const tail = (await dueSchedules(1)).find((row) => row.id === last);
+        assert.ok(tail?.defer);
+        const initial = await store.get("agent", last);
+        await run([tail]);
+        const renewed = await store.get("agent", last);
+        assert.equal(
+          renewed.scheduleWaitingSince,
+          initial.scheduleWaitingSince,
+        );
+        assert.ok(renewed.nextRunAt! > Date.now());
+        await store.update("agent", last, {
+          nextRunAt: due,
+          scheduleWaitingSince: Date.now() - 3590000,
+        });
+        await run([tail]);
+        assert.equal((await store.active()).length, 0);
+        const expired = await store.get("agent", last);
+        assert.equal(expired.scheduleWaitingSince, undefined);
+        assert.equal(
+          expired.lastScheduleSkipReason,
+          "The scheduled time was missed.",
+        );
+      },
+    );
     for (const start of [0, 1, 2, 3]) {
       if (start < 2)
         await t.test(
