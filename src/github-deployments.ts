@@ -138,6 +138,7 @@ export const gh = {
   matchingRefs: z.array(z.object({ ref: z.string(), object: sha })),
   commit: z.object({ tree: sha }),
   sha,
+  installationToken: z.object({ token: z.string().min(1) }),
   checkRuns: z.object({
     total_count: z.number(),
     check_runs: z.array(
@@ -363,6 +364,34 @@ export async function userAccessToken(
     );
     return token.access_token;
   });
+}
+
+/**
+ * A token that acts as the Lux app instead of a person, for one repository.
+ * It ignores what the person may do there, so check that first. GitHub ends it
+ * after an hour; use it for one operation and never save it.
+ */
+export async function installationAccessToken(
+  installationId: number,
+  repository: string,
+  permissions: Record<string, "read" | "write">,
+  signal?: AbortSignal,
+) {
+  const { token } = await github(
+    gh.installationToken,
+    `/app/installations/${installationId}/access_tokens`,
+    githubJwt(),
+    {
+      method: "POST",
+      signal,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        repositories: [repository.split("/")[1]],
+        permissions,
+      }),
+    },
+  );
+  return token;
 }
 
 export function installationStart(
