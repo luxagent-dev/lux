@@ -230,6 +230,31 @@ test(
         assert.equal(result.status, 200, JSON.stringify(result));
         assert.equal((await preview(second)).result.link.key, "ENG-81");
         assert.equal(linear.created.length, 1);
+        const third = await finding();
+        const pendingAction = {
+          id,
+          body: {
+            findingId: third,
+            preview: (await preview(third)).result.preview,
+          },
+          idempotencyKey: randomUUID(),
+        };
+        const requestThird = () =>
+          tool("lux_post_projects_by_id_issue", pendingAction);
+        const beforeChange = (await requestThird()).result.approval.id;
+        await approve(beforeChange);
+        assert.equal(
+          (
+            await api(path + "-tracking", {
+              ...settings,
+              revision: saved.data.revision,
+              mode: "high",
+            })
+          ).status,
+          200,
+        );
+        assert.equal((await requestThird()).status, 403);
+        assert.equal(linear.created.length, 1);
         const audit = await f.pool.query(
           "SELECT DISTINCT outcome FROM lux_issue_activity WHERE owner=$1 AND access_id=$2",
           [owner, access.id],

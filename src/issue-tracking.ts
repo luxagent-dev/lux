@@ -273,7 +273,17 @@ async function contents(store: PostgresStore, f: Finding, tracker: Tracker) {
   const code = f.code && findingCodePattern.test(f.code) ? f.code : f.id;
   const title = `Lux finding ${code}`;
   const severity = `Severity: ${f.severity}`;
+  const jira =
+    tracker === "jira"
+      ? ((
+          await store.query(
+            "SELECT issue_type_id AS \"issueTypeId\", 'lux' AS label FROM lux_jira_connections WHERE owner=$1",
+            [store.owner],
+          )
+        ).rows[0] as { issueTypeId: string; label: string } | undefined)
+      : undefined;
   return {
+    ...(jira ? { jira } : {}),
     title,
     sourceUrl,
     body:

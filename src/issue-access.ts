@@ -139,8 +139,12 @@ export async function prepareIssueApproval(
         ? [{ label: "Link Linear issue", value: input.issueId }]
         : [
             { label: "Create issue", value: p.issue.body },
-            ...(p.route.tracker === "jira"
-              ? [{ label: "View finding in Lux", value: p.issue.sourceUrl }]
+            ...(p.issue.jira
+              ? [
+                  { label: "View finding in Lux", value: p.issue.sourceUrl },
+                  { label: "Jira type", value: p.issue.jira.issueTypeId },
+                  { label: "Jira label", value: p.issue.jira.label },
+                ]
               : []),
           ]),
     ],

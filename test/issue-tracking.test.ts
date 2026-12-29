@@ -178,6 +178,21 @@ test(
       403,
     );
     const create = () => call(base, "POST", action, member);
+    const exportsFor = async (exportRoles: string[]) => {
+      const current = (await call("/workspace/policy")).data;
+      const changed = await call("/workspace/policy", "PUT", {
+        expectedRevision: current.revision,
+        exportRoles,
+      });
+      assert.equal(changed.status, 200, JSON.stringify(changed.data));
+    };
+    await exportsFor([]);
+    assert.equal((await create()).status, 403);
+    const blocked = await finding();
+    await deliverProjectIssue(f.pool);
+    assert.equal((await preview(blocked)).data.delivery, "skipped");
+    assert.equal(linear.created.length, 1);
+    await exportsFor(["admin", "operator", "viewer"]);
     const results = await Promise.all([create(), create()]);
     assert(
       results.some((r) => r.status === 200),
@@ -210,6 +225,12 @@ test(
     await deliverProjectIssue(f.pool);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].summary, sample.title);
+    assert.deepEqual(sent[0].labels, [sample.jira.label]);
+    assert.equal(sent[0].issuetype.id, sample.jira.issueTypeId);
+    assert.equal(
+      sent[0].description.content[1].content[0].marks[0].attrs.href,
+      sample.sourceUrl,
+    );
     assert.equal(sent[0].description.content[0].content[0].text, sample.body);
     assert.doesNotMatch(
       JSON.stringify(sent),
