@@ -1016,15 +1016,25 @@ export class PostgresStore implements Storage {
       );
       if (evidence.trace?.parts) {
         let body = evidence.observation.body || "";
+        const saved = new Map<string, Records["evidence"]>(
+          (
+            await this.query(
+              "SELECT id,data FROM lux_records WHERE owner=$1 AND kind='evidence' AND id=ANY($2::uuid[])",
+              [this.owner, evidence.trace.parts],
+            )
+          ).rows.map((row) => [row.id, row.data]),
+        );
         for (
           let offset = 0;
           offset < evidence.trace.parts.length;
           offset += 8
         ) {
           const parts = await Promise.all(
-            evidence.trace.parts
-              .slice(offset, offset + 8)
-              .map((id) => this.get("evidence", id)),
+            evidence.trace.parts.slice(offset, offset + 8).map((id) => {
+              const part = saved.get(id);
+              ensure(part, "evidence not found.", 404);
+              return this.hydrate(part);
+            }),
           );
           for (const part of parts) {
             ensure(
