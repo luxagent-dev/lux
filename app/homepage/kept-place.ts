@@ -28,6 +28,17 @@ const moving = new Map<number, number>();
 
 let started = false;
 
+/** The browser loaded this page for Back or Forward. */
+function cameBack() {
+  try {
+    const [load] = performance.getEntriesByType("navigation");
+    return (load as PerformanceNavigationTiming).type === "back_forward";
+  } catch {
+    // Some privacy tools hide this. The page must still open.
+    return false;
+  }
+}
+
 export function useKeptPlace(path: string) {
   useLayoutEffect(() => {
     const address = path === "/signed-out" ? "/" : path;
@@ -36,7 +47,8 @@ export function useKeptPlace(path: string) {
     // The browser can only scroll to the end of the shorter page until
     // Next has drawn this one.
     const top = moving.get(page?.place) ?? page?.top;
-    if (typeof top === "number" && here())
+    // On reload the reader may have scrolled on before this first render.
+    if (typeof top === "number" && here() && (started || cameBack()))
       scrollTo({ top, behavior: "instant" });
 
     // Chrome can carry the last frame of a smooth scroll onto the next
