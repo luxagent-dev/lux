@@ -654,7 +654,7 @@ function Keys({ prefs, set, ask, done }: Page) {
         })}
       </List>
       <p className={`mt-3 leading-[1.5] ${small}`}>
-        Your AI provider bills you directly. Lux adds no markup.
+        Your AI provider bills you directly.
       </p>
     </Block>
   );

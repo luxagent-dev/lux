@@ -1,11 +1,8 @@
-import { pricingSummary } from "./pricing-content.ts";
-
-// The words of the information pages. The pricing page's own words are in
-// pricing-content.ts.
+// The words of the information pages.
 export const SUPPORT_EMAIL = "support@luxagent.dev";
 
 // The day the Privacy and Terms text on the site last changed.
-const POLICIES_UPDATED = "Last updated December 28, 2026";
+const POLICIES_UPDATED = "Last updated December 29, 2026";
 
 export type PublicPage = {
   title: string;
@@ -18,12 +15,6 @@ export type PublicPage = {
 };
 
 export const informationPages: Record<string, PublicPage> = {
-  pricing: {
-    title: "Pricing",
-    intro: "",
-    description: pricingSummary,
-    sections: [],
-  },
   privacy: {
     title: "Privacy",
     updated: POLICIES_UPDATED,
@@ -44,12 +35,12 @@ export const informationPages: Record<string, PublicPage> = {
       ],
       [
         "Test data and evidence",
-        "Lux stores project URLs, tasks, agent settings, files you upload, run activity, and findings. Evidence can include the agent's instructions, messages, and commands with their results, and page text, screenshots, recordings, network responses, and test results from the app you test.",
+        "Lux stores project URLs, tasks, agent settings, files you upload, run activity, and findings, which can quote your code. Evidence can include the agent's instructions, messages, and commands with their results, and page text, screenshots, recordings, network responses, and test results from the app you test.",
       ],
       [
         "GitHub",
         [
-          "If you name a public repository as a project's source, the agent copies its code into its sandbox and reads it there. Code it reads can be saved in the run's evidence.",
+          "If you give Lux a public repository, the agent copies its code into its sandbox and reads it there. Code it reads can be saved in the run's evidence. A finding can quote the lines that are wrong, and Lux reads those files from GitHub to check the quote.",
           "If you connect GitHub, Lux stores the name of the GitHub account or organization you connect, your GitHub user ID, and an encrypted access token. Lux uses the token to list your repositories, read repositories and pull requests, and do what you turn on or choose in Lux. It acts as you on GitHub. GitHub also tells Lux about new deployments.",
           "If you turn on preview checks, Lux gives the agent the pull request's title, description, and code changes. When the check ends, Lux clears its working copy of the description and changes. A copy stays in the run's evidence until that evidence is deleted. Lux posts the result as a comment on the pull request. Anyone with the link to a picture in that comment can open it.",
           "If you turn on draft fixes, the agent works on a copy of the repository. Lux adds a branch and a draft pull request with the code change and a picture or video from before and after the fix. The repository is public, so anyone can see them.",
@@ -87,10 +78,12 @@ export const informationPages: Record<string, PublicPage> = {
       [
         "Retention and requests",
         [
-          "Evidence is kept for 30 days by default. Account settings can change this to between 1 and 365 days.",
-          "Evidence removal does not remove run records, activity, or findings.",
+          "Evidence is kept for 30 days after a run ends by default. Account settings can change this to between 1 and 365 days.",
+          "For Gemini runs, Lux also keeps an encrypted copy of the agent's session until the run or the account is deleted.",
+          "Evidence removal does not remove run records, activity, or findings. Code that a finding quotes stays with the finding.",
           "An admin of a company workspace can delete a run's activity, evidence, and findings. Usage, payment, and security records stay.",
           "When an account is deleted, Lux stops its runs and deletes its saved keys, credentials, files, and connections. Its projects, agents, runs, findings, and payment records stay, and so do company workspaces. Evidence is deleted when its period ends.",
+          "A GitHub connection you made in a company workspace stays until someone disconnects it there or you revoke Lux on GitHub.",
           "Deleted evidence and records can stay in backups for a limited time.",
           "When a hosted run ends, Lux asks the model provider to delete its session. Provider records can have separate retention periods.",
           "Contact support for account or data requests.",
@@ -138,36 +131,8 @@ export const informationPages: Record<string, PublicPage> = {
   support: {
     title: "Support",
     intro: "",
-    description:
-      "How to prepare a first Lux test, which targets it supports, what a test costs, and how to report a problem.",
-    sections: [
-      [
-        "Prepare a first run",
-        "Choose a public HTTP(S) app you own or are allowed to test. Add its URL, save a key for the model provider you choose, and add a test login if required. Instructions are optional.",
-        "Run preflight, start one test, then inspect its report, evidence, and cleanup status.",
-      ],
-      [
-        "Supported targets",
-        "Hosted tests use Chromium. Password logins can use saved test credentials. Private networks, WebSockets, and sign-in challenges that need human help are outside the hosted pilot.",
-      ],
-      [
-        "Costs and limits",
-        "Your model provider bills your account for model use and hosted sandbox time. Cost limits are projected stop thresholds, not hard billing caps. Preflight checks key access, target access, and available account and platform capacity.",
-      ],
-      [
-        "Review a result",
-        "The agent reproduces a bug before it reports it. If a second agent has checked the bug too, the finding says what it saw. Use the evidence to reproduce the issue before accepting a fix. A finished test does not establish complete coverage.",
-      ],
-      [
-        "Draft fixes",
-        "Automatic draft fixes open draft PRs in the public GitHub repository you choose for each project. Review changes and their checks before merging.",
-      ],
-      [
-        "Report a problem",
-        "To let support read a run, ask your agent to allow support access for it. You approve the request and choose how long it lasts.",
-        "Include the run link, what you expected, and what happened. For a billing question, include the purchase or run reference.",
-      ],
-    ],
+    description: "How to reach Lux support.",
+    sections: [],
   },
 };
 

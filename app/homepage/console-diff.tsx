@@ -66,6 +66,48 @@ function Code({ text }: { text: string }) {
   return out;
 }
 
+/** The changed lines of one file, with their numbers. */
+export function DiffLines({
+  lines,
+  plain,
+  className,
+  line,
+}: {
+  lines: string[];
+  /** No keywords to mark. */
+  plain?: boolean;
+  className: string;
+  line: string;
+}) {
+  return (
+    <pre className={`font-mono leading-[1.6] ${className}`}>
+      {numbered(lines).map((r, i) => (
+        <code
+          key={i}
+          className={`grid grid-cols-[2.4em_0.9em_minmax(0,1fr)] gap-x-[0.6em] lg:grid-cols-[2em_2em_0.9em_minmax(0,1fr)] ${line} ${DIFF_LOOK[r.sign]} ${r.gap ? "mt-3" : ""}`}
+        >
+          <span className="text-right text-[#a4a4a2] max-lg:hidden">
+            {r.was}
+          </span>
+          <span className="text-right text-[#a4a4a2]">
+            {r.now}
+            <span className="lg:hidden">{r.now ? "" : r.was}</span>
+          </span>
+          <span>
+            {r.sign === "-" ? "−" : r.sign}
+            <span className="sr-only">
+              {r.sign === "-" ? "removed" : r.sign === "+" ? "added" : ""}
+            </span>
+          </span>
+          <span className="whitespace-pre-wrap break-words">
+            {plain || r.sign === "-" ? r.text : <Code text={r.text} />}
+          </span>
+        </code>
+      ))}
+    </pre>
+  );
+}
+
 function FileDiff({
   path,
   lines,
@@ -106,31 +148,12 @@ function FileDiff({
         </span>
       </button>
       {open && (
-        <pre className="-mx-4 pb-3 font-mono text-[1em] leading-[1.6] lg:-mx-7">
-          {numbered(lines).map((r, i) => (
-            <code
-              key={i}
-              className={`grid grid-cols-[2.4em_0.9em_minmax(0,1fr)] gap-x-[0.6em] px-4 lg:grid-cols-[2em_2em_0.9em_minmax(0,1fr)] lg:px-7 ${DIFF_LOOK[r.sign]} ${r.gap ? "mt-3" : ""}`}
-            >
-              <span className="text-right text-[#8a8a8a] max-lg:hidden">
-                {r.was}
-              </span>
-              <span className="text-right text-[#8a8a8a]">
-                {r.now}
-                <span className="lg:hidden">{r.now ? "" : r.was}</span>
-              </span>
-              <span>
-                {r.sign === "-" ? "−" : r.sign}
-                <span className="sr-only">
-                  {r.sign === "-" ? "removed" : r.sign === "+" ? "added" : ""}
-                </span>
-              </span>
-              <span className="whitespace-pre-wrap break-words">
-                {plain || r.sign === "-" ? r.text : <Code text={r.text} />}
-              </span>
-            </code>
-          ))}
-        </pre>
+        <DiffLines
+          lines={lines}
+          plain={plain}
+          className="-mx-4 pb-3 text-[1em] lg:-mx-7"
+          line="px-4 lg:px-7"
+        />
       )}
     </li>
   );

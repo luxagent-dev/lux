@@ -1,9 +1,8 @@
-// The public evidence pages and guides. Each page's words and data live in one
+// The guides. Each page's words and data live in one
 // Markdown file under content/, which agents can read at the page's address
 // plus ".md". The pages are built from these files, so a file that a page can't
 // read stops the build.
 export const contentPages = {
-  results: "Bugs Lux found, and how often it was right",
   "guides/test-mcp-server": "Test an MCP server",
   "guides/preview-deployments": "Test preview deployments",
   "guides/beyond-code-review": "Test pull requests beyond code review",
@@ -19,10 +18,9 @@ export const guidePaths = (Object.keys(contentPages) as ContentPath[]).filter(
 export const markdownPages = [
   ...Object.keys(contentPages),
   "home",
+  "blog",
   "guides",
   "privacy",
   "terms",
   "support",
 ];
-
-export const includeHomePricing = false;
