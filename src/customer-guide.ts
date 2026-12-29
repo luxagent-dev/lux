@@ -571,7 +571,7 @@ export const customerGuide = {
       "GET",
       "/projects/{id}/issue-tracking",
       "read",
-      "Read the project route, up to 50 recent confirmed findings and 30-day counts. No issues are sent.",
+      "Read the project route, up to 50 recent reported findings and 30-day counts. No issues are sent.",
     ],
     [
       "PUT",
@@ -583,7 +583,7 @@ export const customerGuide = {
       "POST",
       "/projects/{id}/issue-preview",
       "read",
-      "Preview a confirmed finding by findingId. Returns the exact issue, links and a preview value without sending anything.",
+      "Preview a reported finding by findingId. Returns the exact issue, links and a preview value without sending anything.",
     ],
     [
       "POST",

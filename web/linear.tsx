@@ -282,7 +282,11 @@ export function LinearFindingAction({
           {key}
         </LinkButton>
       );
-    if (readOnly || finding.status !== "confirmed" || tracker === "lux")
+    if (
+      readOnly ||
+      !["confirmed", "suspected"].includes(finding.status) ||
+      tracker === "lux"
+    )
       return null;
     return (
       <RoutedIssue

@@ -106,7 +106,9 @@ try {
           createdAt: new Date().toISOString(),
           title: "Second charge after retry",
           severity: "high",
-          status: "confirmed",
+          status: personal ? "confirmed" : "suspected",
+          impact: "A second payment",
+          suggestedFix: "Remember the request",
           evidenceIds: [],
           expected: "One charge",
           actual: "Two charges",
@@ -335,7 +337,7 @@ try {
         } else assert.equal(await main.getByRole("combobox").count(), 0);
         await main.getByText("Preview issue contents").click();
         await main
-          .getByText(width === 320 ? /No unlinked confirmed/ : /Lux finding /)
+          .getByText(width === 320 ? /No unlinked/ : /Lux finding /)
           .waitFor();
         assert.equal(await button.count(), 0);
         await shot("preview");

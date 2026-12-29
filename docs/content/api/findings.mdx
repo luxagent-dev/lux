@@ -323,7 +323,7 @@ with urlopen(request) as response:
   }}
 />
 
-The response includes the destination, creation rule and up to 50 recent confirmed findings, with unlinked findings first. The counts cover eligible unlinked findings created in the last 30 days. Use them to estimate volume. Saving a rule never sends past findings.
+The response includes the destination, creation rule and up to 50 recent reported findings, with unlinked findings first. The counts cover confirmed, eligible unlinked findings created in the last 30 days. Use them to estimate volume. Saving a rule never sends past findings.
 
 ## Preview an issue
 
@@ -331,7 +331,7 @@ The response includes the destination, creation rule and up to 50 recent confirm
   id="POST /projects/{id}/issue-preview"
   explain={{
     id: "The project that owns the finding.",
-    findingId: "An open, confirmed finding in that project.",
+    findingId: "An open finding reported in that project.",
   }}
 >
 

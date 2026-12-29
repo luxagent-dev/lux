@@ -148,7 +148,17 @@ test(
     );
     assert.equal(await deliverProjectIssue(f.pool), false);
     await finding({ severity: "low" });
-    await finding({ status: "suspected" });
+    const hosted = await finding({
+      status: "suspected",
+      impact: "Charge",
+      suggestedFix: "Remember the request",
+      evidenceIds: [randomUUID()],
+      verificationAutoAttemptedAt: new Date().toISOString(),
+    });
+    assert.equal((await preview(hosted)).status, 200);
+    const metrics = (await call(settings)).data;
+    assert.equal(metrics.volume.high, 1);
+    assert(metrics.findings.some((row: { id: string }) => row.id === hosted));
     await finding({ duplicateOf: old });
     await finding({ regressionOf: old });
     assert.equal(await deliverProjectIssue(f.pool), false);
@@ -209,6 +219,42 @@ test(
     assert.equal((await call(base, "POST", retry)).status, 409);
     assert.equal((await call(base, "POST", retry)).status, 200);
     assert.equal(linear.created.length, 3);
+    // Drain the job whose manual retry already recovered its link.
+    assert.equal(await deliverProjectIssue(f.pool), true);
+    assert.equal(linear.created.length, 3);
+    // Hosted reports need a successful, independent reproduction before automatic filing.
+    const reproduce = (
+      findingId: string,
+      status: string,
+      uncertainWrite = false,
+    ) =>
+      insert("run", {
+        nativeCheck: { findingId },
+        state: "completed",
+        fixResult: { status },
+        uncertainWrite,
+        createdAt: new Date(Date.now() - 1000).toISOString(),
+      });
+    await reproduce(hosted, "still_failing", true);
+    assert.equal(await deliverProjectIssue(f.pool), false);
+    await reproduce(hosted, "still_failing");
+    assert.equal((await preview(hosted)).data.delivery, "pending");
+    const transport = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => new Response("", { status: 503 });
+      assert.equal(await deliverProjectIssue(f.pool), true);
+    } finally {
+      globalThis.fetch = transport;
+    }
+    assert.equal((await preview(hosted)).data.delivery, "pending");
+    assert.equal(await deliverProjectIssue(f.pool), false);
+    await f.pool.query(
+      "UPDATE lux_issue_deliveries SET due=now() WHERE finding_id=$1",
+      [hosted],
+    );
+    assert.equal(await deliverProjectIssue(f.pool), true);
+    assert.equal((await preview(hosted)).data.delivery, "linked");
+    assert.equal(linear.created.length, 4);
     const next = await save(route(jira, saved.data.revision, "all"));
     assert.equal(next.status, 200);
     await deliverProjectIssue(f.pool);

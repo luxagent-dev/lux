@@ -181,7 +181,7 @@ export async function saveIssueRoute(
       );
     await store.query(
       `INSERT INTO lux_issue_routes(owner,project_id,actor,tracker,destination,label,connection,mode)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(owner,project_id) DO UPDATE SET actor=$3,tracker=$4,destination=$5,label=$6,connection=$7,mode=$8,revision=gen_random_uuid()`,
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(owner,project_id) DO UPDATE SET actor=$3,tracker=$4,destination=$5,label=$6,connection=$7,mode=$8,revision=gen_random_uuid(),selected_at=clock_timestamp()`,
       [
         store.owner,
         id,
@@ -207,34 +207,46 @@ const joins = `LEFT JOIN lux_linear_links l ON l.owner=f.owner AND l.finding_id=
   LEFT JOIN lux_jira_links j ON j.owner=f.owner AND j.finding_id=f.id
   LEFT JOIN lux_linear_creations a ON a.owner=f.owner AND a.finding_id=f.id
   LEFT JOIN lux_jira_creations b ON b.owner=f.owner AND b.finding_id=f.id`;
-const eligible = `f.data->>'status'='confirmed' AND f.data->>'duplicateOf' IS NULL AND f.data->>'regressionOf' IS NULL
-  AND f.data->>'notABugReason' IS NULL AND f.data->>'fixedAt' IS NULL AND f.data->>'closeReason' IS NULL
+// Match isSecondCheck in fix-check.ts. A hosted report by itself is manual.
+const confirmed = `(f.data->>'status'='confirmed' OR (f.data->>'status'='suspected'
+  AND f.data ? 'verificationAutoAttemptedAt' AND EXISTS (
+    SELECT FROM lux_records check_run WHERE check_run.owner=f.owner AND check_run.kind='run'
+    AND (check_run.data#>>'{nativeCheck,findingId}'=f.id::text OR check_run.data#>>'{fixCheck,findingId}'=f.id::text)
+    AND check_run.data->>'createdAt'<=f.data->>'verificationAutoAttemptedAt'
+    AND check_run.data->>'state'='completed' AND check_run.data->>'uncertainWrite' IS DISTINCT FROM 'true'
+    AND check_run.data#>>'{fixResult,status}'='still_failing')))`;
+const eligible = `f.data->>'duplicateOf' IS NULL AND f.data->>'regressionOf' IS NULL
+  AND f.data->>'notABugReason' IS NULL AND f.data->>'fixedAt' IS NULL AND f.data->>'resolution' IS DISTINCT FROM 'fixed' AND f.data->>'closeReason' IS NULL
   AND l.owner IS NULL AND j.owner IS NULL AND a.owner IS NULL AND b.owner IS NULL`;
 
 export async function projectIssues(store: PostgresStore, id: string) {
   const route = await issueRoute(store, id);
   const { rows } = await store.query(
-    `SELECT f.id,f.data->>'code' AS code,f.data->>'severity' AS severity,
-      l.issue_identifier AS linear,j.issue_key AS jira,
-      count(*) FILTER (WHERE ${eligible}) OVER ()::int AS total,
-      count(*) FILTER (WHERE ${eligible} AND f.data->>'severity' IN ('critical','high')) OVER ()::int AS high
-    FROM lux_records f ${joins} WHERE f.owner=$1 AND f.kind='finding' AND f.data->>'projectId'=$2
-      AND f.data->>'status'='confirmed' AND f.data->>'duplicateOf' IS NULL
-      AND f.data->>'createdAt'>=to_char(now() AT TIME ZONE 'UTC'-interval '30 days','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-    ORDER BY (${eligible}) DESC,f.sequence DESC LIMIT 50`,
+    `WITH recent AS MATERIALIZED (
+      SELECT f.id,f.sequence,f.data->>'code' AS code,f.data->>'severity' AS severity,
+        l.issue_identifier AS linear,j.issue_key AS jira,(${eligible}) AS available,${confirmed} AS confirmed
+      FROM lux_records f ${joins} WHERE f.owner=$1 AND f.kind='finding' AND f.data->>'projectId'=$2
+        AND f.data->>'status' IN ('confirmed','suspected') AND f.data->>'duplicateOf' IS NULL
+        AND f.data->>'createdAt'>=to_char(now() AT TIME ZONE 'UTC'-interval '30 days','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+    )
+    SELECT *, count(*) FILTER (WHERE available AND confirmed) OVER ()::int AS total,
+      count(*) FILTER (WHERE available AND confirmed AND severity IN ('critical','high')) OVER ()::int AS high
+    FROM recent ORDER BY available DESC,confirmed DESC,sequence DESC LIMIT 50`,
     [store.owner, id],
   );
-  const findings = rows.map(({ id, code, severity, linear, jira }) => ({
-    id: id as string,
-    code: code as string,
-    severity: severity as string,
-    linear: linear as string | null,
-    jira: jira as string | null,
-  }));
-  const sample =
-    rows[0]?.total > 0
-      ? await store.get("finding", findings[0]!.id)
-      : undefined;
+  const findings = rows.map(
+    ({ id, code, severity, linear, jira, confirmed }) => ({
+      confirmed: confirmed as boolean,
+      id: id as string,
+      code: code as string,
+      severity: severity as string,
+      linear: linear as string | null,
+      jira: jira as string | null,
+    }),
+  );
+  const sample = rows[0]?.available
+    ? await store.get("finding", findings[0]!.id)
+    : undefined;
   const examples = sample
     ? {
         linear: await contents(store, sample, "linear"),
@@ -301,17 +313,18 @@ export async function previewIssue(
   const f = await store.get("finding", findingId);
   ensure(f.projectId === id, "Finding not found.", 404);
   ensure(
-    f.status === "confirmed" &&
+    ["confirmed", "suspected"].includes(f.status) &&
       !f.duplicateOf &&
       !f.regressionOf &&
       !f.notABugReason &&
       !f.fixedAt &&
+      f.resolution !== "fixed" &&
       !f.closeReason,
-    "Choose an open, confirmed finding.",
+    "Choose an open finding.",
     409,
   );
   const { rows } = await store.query(
-    `SELECT l.issue_identifier AS linear,l.issue_url AS "linearUrl",j.issue_key AS jira,j.issue_url AS "jiraUrl",
+    `SELECT ${confirmed} AS confirmed,l.issue_identifier AS linear,l.issue_url AS "linearUrl",j.issue_key AS jira,j.issue_url AS "jiraUrl",
     a.team_id AS "pendingTeam",b.project_key AS "pendingSpace",b.site_url AS "pendingSite",d.state AS delivery
     FROM lux_records f ${joins} LEFT JOIN lux_issue_deliveries d ON d.owner=f.owner AND d.finding_id=f.id
     WHERE f.kind='finding' AND f.owner=$1 AND f.id=$2`,
@@ -326,11 +339,19 @@ export async function previewIssue(
       : null;
   const issue = await contents(store, f, route.tracker);
   const preview = digest(
-    JSON.stringify([store.owner, id, f.id, route.revision, issue]),
+    JSON.stringify([
+      store.owner,
+      id,
+      f.id,
+      route.revision,
+      issue,
+      row.confirmed,
+    ]),
   );
   return {
     route,
     issue,
+    confirmed: row.confirmed as boolean,
     preview,
     link,
     pending: !link && !!(row.pendingTeam || row.pendingSpace),

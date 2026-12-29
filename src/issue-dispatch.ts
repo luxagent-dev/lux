@@ -1,3 +1,4 @@
+import { log } from "./operational-logs.ts";
 import { ensure, UserError } from "./domain.ts";
 import { PostgresStore, database } from "./postgres.ts";
 import { previewIssue, runIssueAction } from "./issue-tracking.ts";
@@ -9,10 +10,10 @@ import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 // through the same committed provider intent as an interactive retry.
 export async function deliverProjectIssue(pool = database()) {
   const { rows } =
-    await pool.query(`UPDATE lux_issue_deliveries SET due=now()+interval '5 minutes'
+    await pool.query(`UPDATE lux_issue_deliveries SET due=now()+interval '5 minutes',attempts=attempts+1
     WHERE (owner,finding_id)=(SELECT owner,finding_id FROM lux_issue_deliveries
     WHERE state='pending' AND due<=now() ORDER BY due LIMIT 1 FOR UPDATE SKIP LOCKED)
-    RETURNING owner,finding_id,project_id,revision`);
+    RETURNING owner,finding_id,project_id,revision,attempts`);
   const job = rows[0];
   if (!job) return false;
   const store = new PostgresStore(job.owner, pool);
@@ -31,7 +32,12 @@ export async function deliverProjectIssue(pool = database()) {
     if (route.mode === "high" && !["critical", "high"].includes(f.severity))
       return true;
     const p = await previewIssue(store, job.project_id, job.finding_id);
-    if (p.link || !p.route.active || p.route.revision !== job.revision)
+    if (
+      !p.confirmed ||
+      p.link ||
+      !p.route.active ||
+      p.route.revision !== job.revision
+    )
       return true;
     const authorize = async () => {
       const policy = await workspacePolicy(store);
@@ -68,15 +74,30 @@ export async function deliverProjectIssue(pool = database()) {
     );
     state = "linked";
   } catch (error) {
-    state =
-      error instanceof UserError && [403, 404].includes(error.status)
-        ? "skipped"
-        : "failed";
+    const status = error instanceof UserError ? error.status : 500;
+    state = [403, 404].includes(status) ? "skipped" : "failed";
+    if (status === 429 || status >= 500) {
+      // Only an outage before a committed provider intent is safe to retry.
+      const reserved = await store.query(
+        `SELECT FROM lux_linear_creations WHERE owner=$1 AND finding_id=$2
+         UNION ALL SELECT FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2
+         UNION ALL SELECT FROM lux_linear_links WHERE owner=$1 AND finding_id=$2
+         UNION ALL SELECT FROM lux_jira_links WHERE owner=$1 AND finding_id=$2`,
+        [store.owner, job.finding_id],
+      );
+      if (!reserved.rowCount && job.attempts < 4) state = "pending";
+    }
+    if (state !== "skipped")
+      log.warn("Automatic issue delivery did not complete.", {
+        state,
+        status,
+        attempts: job.attempts,
+      });
   } finally {
     await store.transaction(async () => {
       await store.query(
-        "UPDATE lux_issue_deliveries SET state=$3 WHERE owner=$1 AND finding_id=$2",
-        [store.owner, job.finding_id, state],
+        "UPDATE lux_issue_deliveries SET state=$3,due=now()+interval '1 minute' * power(2,attempts-1) WHERE owner=$1 AND finding_id=$2 AND attempts=$4",
+        [store.owner, job.finding_id, state, job.attempts],
       );
       if (actor && store.owner.startsWith("workspace:"))
         await recordWorkspaceAudit(store, {

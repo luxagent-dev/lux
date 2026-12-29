@@ -480,8 +480,11 @@ function ProjectForm({
           {edit && options && !options.length ? (
             <div>
               <p className="hint">
-                No private destination available. Check the {trackers[tracker]}{" "}
-                connection.
+                {tracker === "linear"
+                  ? "Only private Linear teams are available here. Connect a workspace with a private team or choose another tracker."
+                  : tracker === "github"
+                    ? "Give Lux access to a private repository or choose another tracker."
+                    : "Connect Jira to choose a space."}
               </p>
               <Button onClick={connect}>Manage connections</Button>
             </div>
@@ -506,7 +509,7 @@ function ProjectForm({
             ) : (
               <p className="hint">
                 {detail
-                  ? "No unlinked confirmed findings in the last 30 days."
+                  ? "No unlinked findings in the last 30 days."
                   : "Loading preview…"}
               </p>
             )}
