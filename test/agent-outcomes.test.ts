@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { PostgresStore } from "../src/postgres.ts";
+import { findingResolutionSql } from "../src/fix-check.ts";
 import { recordRunAttribution } from "../src/run-attribution.ts";
 import { performanceDatabase } from "./performance-database.ts";
 
@@ -29,6 +30,22 @@ test("the denominator includes failed runs and previews, and only a published fi
       runId: source,
       status: "confirmed",
       title: "private",
+      resolution: "still_failing",
+      observedAt: "2026-01-01T00:00:00Z",
+    });
+    await insert("run", randomUUID(), {
+      state: "completed",
+      nativeCheck: { findingId: finding },
+      pullRequest: { number: 123 },
+      fixResult: {
+        status: "still_failing",
+        observedAt: "2026-01-02T00:00:00Z",
+      },
+    });
+    await insert("run", randomUUID(), {
+      state: "completed",
+      fixCheck: { findingId: finding },
+      fixResult: { status: "fixed", observedAt: "2026-01-03T00:00:00Z" },
     });
     await insert("run", fix, {
       state: "completed",
@@ -52,7 +69,8 @@ test("the denominator includes failed runs and previews, and only a published fi
         owner,
       ])
     ).rows;
-    assert.equal(runs.length, 3);
+    assert.equal(runs.length, 5);
+    assert.equal(runs.filter((r) => r.purpose === "verification").length, 2);
     assert.equal(
       runs.find((r) => r.run_id === source).control_sha,
       "b".repeat(40),
@@ -70,6 +88,25 @@ test("the denominator includes failed runs and previews, and only a published fi
     ).rows;
     assert.equal(findings[0].run_id, source);
     assert.equal(findings.length, 1);
+    const checkResolution = async (expected: string) => {
+      const row = (
+        await store.query(
+          `SELECT v.resolution,${findingResolutionSql("f")} AS dashboard
+      FROM lux_records f JOIN lux_outcome_findings v ON v.owner=f.owner AND v.finding_id=f.id
+      WHERE f.owner=$1 AND f.kind='finding' AND f.id=$2`,
+          [owner, finding],
+        )
+      ).rows[0];
+      assert.deepEqual(row, { resolution: expected, dashboard: expected });
+    };
+    await checkResolution("fixed");
+    await insert("finding", randomUUID(), {
+      runId: source,
+      status: "duplicate",
+      duplicateOf: finding,
+      observedAt: "2026-01-04T00:00:00Z",
+    });
+    await checkResolution("still_failing");
     assert.doesNotMatch(JSON.stringify([runs, findings]), /private/);
     assert.equal(
       (

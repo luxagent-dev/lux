@@ -9,7 +9,7 @@ SELECT r.owner,r.id AS run_id,r.data->>'state' AS state,r.data->>'createdAt' AS 
   r.data->>'completedAt' AS completed_at,r.data->>'model' AS model,
   a.control_sha,r.data->>'execution' AS execution,r.data->>'discoveryVersion' AS discovery_version,r.data->>'agentReportVersion' AS report_version,
   r.data#>>'{billing,modelPrice,version}' AS price_version,
-  CASE WHEN r.data ? 'repair' THEN 'repair' WHEN r.data ? 'fixCheck' THEN 'verification'
+  CASE WHEN r.data ? 'repair' THEN 'repair' WHEN r.data ? 'fixCheck' OR r.data ? 'nativeCheck' THEN 'verification'
        WHEN r.data ? 'pullRequest' THEN 'preview' ELSE 'investigation' END AS purpose,
   r.data#>>'{repair,revision}' AS repair_revision,
   r.data#>>'{repairResult,number}' AS published_number,
@@ -35,7 +35,22 @@ WHERE r.kind='run'
 
 CREATE VIEW lux_outcome_findings AS
 SELECT r.owner,r.run_id,f.id AS finding_id,f.data->>'status' AS status,
-  f.data->>'resolution' AS resolution,f.data->>'verifiedAt' AS verified_at
+  -- Snapshot of findingResolutionSql("f") in src/fix-check.ts. Keep parity in agent-outcomes.test.ts.
+  (CASE WHEN f.data->>'status' NOT IN ('confirmed','suspected') THEN f.data->>'resolution' ELSE (
+    SELECT CASE WHEN c.status IS NULL THEN 'open'
+      WHEN (SELECT max(COALESCE(o.data->>'observedAt',o.data->>'verifiedAt',o.data->>'createdAt') COLLATE "C")
+        FROM lux_records o WHERE o.owner=f.owner AND o.kind='finding'
+          AND (o.id=f.id OR o.data->>'duplicateOf'=f.id::text)
+          AND o.data->>'status' IN ('confirmed','suspected','duplicate')) > c.checked_at THEN 'still_failing'
+      ELSE c.status END
+    FROM (SELECT 1) one LEFT JOIN LATERAL (
+      SELECT r.data#>>'{fixResult,status}' AS status,
+        COALESCE(r.data#>>'{fixResult,observedAt}',r.data->>'updatedAt',r.data->>'createdAt') COLLATE "C" AS checked_at
+      FROM lux_records r WHERE r.owner=f.owner AND r.kind='run'
+        AND COALESCE(r.data->'nativeCheck'->>'findingId',r.data->'fixCheck'->>'findingId') IN (SELECT o.id::text FROM lux_records o WHERE o.owner=f.owner AND o.kind='finding' AND (o.id=f.id OR o.data->>'duplicateOf'=f.id::text))
+        AND r.data->>'state'='completed' AND r.data->>'uncertainWrite' IS DISTINCT FROM 'true'
+        AND jsonb_typeof(r.data->'fixResult')='object'
+      ORDER BY checked_at DESC LIMIT 1) c ON true) END) AS resolution,f.data->>'verifiedAt' AS verified_at
 FROM lux_outcome_runs r JOIN lux_records f ON f.owner=r.owner AND f.kind='finding'
   AND f.data->>'runId'=r.run_id::text;
 
