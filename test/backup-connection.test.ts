@@ -76,7 +76,7 @@ test("the restore server uses private, password-authenticated Unix sockets", () 
   assert.match(workflow, /POSTGRES_INITDB_ARGS=--auth=scram-sha-256/);
   assert.match(
     workflow,
-    /postgres -c listen_addresses= -c "unix_socket_directories=/,
+    /unix_socket_directories=\/var\/run\/postgresql,\$work\/socket/,
   );
   assert.match(workflow, /mktemp -d "\$RUNNER_TEMP\/lux-check\.XXXXXXXX"/);
   assert.match(

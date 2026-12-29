@@ -55,12 +55,14 @@ jobs:
           password="$(node -p 'require("node:crypto").randomBytes(32).toString("hex")')"
           echo "::add-mask::$password"
           podman pull -q "$image" >/dev/null
+          # The image's bootstrap client uses its own default socket.
           POSTGRES_PASSWORD="$password" podman run -d --rm --name "$worker" \
             --label lux_role=backup-check --network none \
             -e POSTGRES_USER=backup -e POSTGRES_PASSWORD \
             -e POSTGRES_INITDB_ARGS=--auth=scram-sha-256 \
             -v "$work/socket:$work/socket" "$image" \
-            postgres -c listen_addresses= -c "unix_socket_directories=$work/socket" >/dev/null
+            postgres -c listen_addresses= \
+            -c "unix_socket_directories=/var/run/postgresql,$work/socket" >/dev/null
           ready=false
           for attempt in $(seq 60); do
             if PGPASSWORD="$password" podman exec -e PGPASSWORD "$worker" sh -ec '
