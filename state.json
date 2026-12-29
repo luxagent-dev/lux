@@ -41254,7 +41254,7 @@
       "number": 1874,
       "head": "39e50919aa184a94ebe82cfe6c576354688511bc",
       "devSha": "39e50919aa184a94ebe82cfe6c576354688511bc",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-29T20:40:36.215Z",
       "requestedAt": "2026-12-29T20:40:21.000Z",
       "separateRelease": true,
@@ -41266,7 +41266,59 @@
         "base": "61db327e2495674f60b9f17fb38fc0f6385c5787",
         "head": "39e50919aa184a94ebe82cfe6c576354688511bc",
         "branch": "lux-queue/candidate/1874-39e50919aa18-61db327e2495"
-      }
+      },
+      "integrationRunId": 52609404073,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "f26fac425fa775ccc754cfef77795fa9faf632bc",
+        "runId": "52609404073",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 4,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 1069796521,
+              "files": [
+                "test/admin-limits-browser.ts",
+                "test/admin-overview-browser.ts",
+                "test/agent-status-groups-browser.ts",
+                "test/deleted-account-recovery-http.ts",
+                "test/enterprise-audit.ts",
+                "test/enterprise-data-controls.ts",
+                "test/enterprise-directory-browser.ts",
+                "test/enterprise-security-policies-browser.ts",
+                "test/enterprise-security-policies.ts",
+                "test/enterprise-service-accounts-browser.ts",
+                "test/feedback-http.ts",
+                "test/finding-list-changes-browser.ts",
+                "test/finding-list-filters-browser.ts",
+                "test/finding-snooze-browser.ts",
+                "test/finding-tags-browser.ts",
+                "test/mcp-query-values-http.ts",
+                "test/next-address-browser.ts",
+                "test/private-repository-browser.ts",
+                "test/repository-finding-browser.ts",
+                "test/run-closing-http.ts",
+                "test/run-logs-api.ts",
+                "test/signed-out-browser-errors-http.ts",
+                "test/viewer-details-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/admin-limits-browser.ts",
+                  "name": "test/admin-limits-browser.ts"
+                }
+              ],
+              "concurrency": 8,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52609404073 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
