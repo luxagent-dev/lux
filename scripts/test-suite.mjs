@@ -279,6 +279,9 @@ if (kind === "unit") {
   delete environment.LUX_CI_PRODUCTION_BUILD;
   delete environment.LUX_CI_SLOTS;
 }
+// Chromium's new way to take a picture can fail on a page that works.
+// https://github.com/microsoft/playwright/issues/44327
+environment.PLAYWRIGHT_LEGACY_SCREENSHOT = "1";
 // Test processes load the same modules. Compile each one once for the suite.
 environment.NODE_COMPILE_CACHE ??= resolve(".cache/node-compile");
 
