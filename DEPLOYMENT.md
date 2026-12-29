@@ -39,6 +39,34 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 - To investigate repositories, the server must reach `github.com` and `raw.githubusercontent.com` over HTTPS. It needs no GitHub token for public repositories. The dashboard offers **Connect GitHub** only when the server has a GitHub App. Without one, people enter a repository's address.
 - Hosted targets cannot use private or metadata network addresses. Enter only targets that you are authorized to test.
 
+## Agent outcomes
+
+Apply migration 100 before upgrading the server. The existing cron refreshes public fixes through `api.github.com` over HTTPS. Subscribe the existing GitHub App to `pull_request` and `pull_request_review` for earlier checks. Signed deliveries wake known pulls. Public repositories without an installation use the same anonymous reads on a schedule.
+
+Use the internal database views only within an authorized workspace. Always filter by `owner`. There is no customer endpoint or external analytics feed.
+
+- `lux_outcome_runs` includes failed runs and runs without a pull request. It reads the available model and worker estimates in millionths of a US dollar. Missing values stay null. The control build identifies the server that created the run. Earlier runs have no recorded build.
+- `lux_outcome_findings` links findings to discovery runs. `lux_outcome_publications` links each published revision to its repair run and original finding. Tracking starts when Lux saves a publication or recovers one after a timeout. Earlier results remain on their runs.
+- `lux_outcome_current` separates discovery credit, fix credit and context. Native fixes start with unknown context. `lux_outcome_decisions` stores event and review IDs, times, revisions and evidence references. A rejection applies only to its exact closure. A revert requires explicit evidence dated at or after a merge. Unexplained closures keep an unknown reason.
+- Run and finding views follow their source records. The evidence sweep removes publication links when either run expires. Deleting a run or finding removes its links. The last link removes the pull and its history. Account deletion clears the workspace's tracked pulls.
+
+### Import a public catalog
+
+Keep the file outside the checkout. Use only reviewed public GitHub links. Dry runs validate the file and count entries offline. For a write, set `LUX_OUTCOME_DATABASE_URL` in the importing process to the intended migrated database. The importer prints counts only.
+
+```sh
+node scripts/import-outcomes.ts "$CATALOG" --dry-run
+node scripts/import-outcomes.ts "$CATALOG" --apply
+```
+
+An identical import adds nothing. A conflicting entry rolls back the batch. Catalog records live under `__public_catalog__` until an operator removes them. External IDs never create workspace links.
+
+### Capacity and retries
+
+The dispatcher spends up to five seconds and four requests per tick, with a shared budget of 48 requests per hour. It checks open pulls every 12 hours, closed pulls weekly and merged pulls every 30 days. Each check normally reads a pull and one timeline page with ETags. Extra pages resume from a saved cursor. Failures retry after five minutes with exponential backoff up to one day. GitHub rate limits pause the whole queue. Check the oldest `due_at`, `attempts` and `checked_at` in `lux_outcome_pulls` for delays. The schedule stretches under load.
+
+With 100 open pulls, 350 closed and 300 merged, one timeline page each and no retries or notifications, expect about 520 requests per day. A local PostgreSQL 17 sample with 10,000 synthetic pulls and 100,000 commit events used about 37 MiB including indexes. This excludes publication links, existing run data, database churn, backups and compute. There are no model calls or extra services.
+
 ## Repository checks
 
 Start with the [contributor checks](CONTRIBUTING.md#setup). Use these commands to check the hosted build and worker image.
