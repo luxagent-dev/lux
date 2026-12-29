@@ -1,5 +1,9 @@
 import { bugFindingSql } from "./bug-suggestions.ts";
-import { findingFixedAtSql } from "./fix-check.ts";
+import {
+  findingSeenAtSql,
+  fixCheckColumnsSql,
+  fixedAtSql,
+} from "./fix-check.ts";
 import { getFindingWorkflow } from "./finding-queue.ts";
 import { statusRunSql } from "./agent-status.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -22,16 +26,44 @@ export async function workspaceSummary(
     .filter((state) => state.category !== "open")
     .map((state) => state.key);
   const result = await store.query(
-    // OFFSET 0 looks up each bug's fix once, not once for each use of it.
-    `WITH bugs AS (
-       SELECT (f.data->>'createdAt')::timestamptz AS created,
-         x.fixed_at IS NOT NULL AS fixed,
-         COALESCE(x.fixed_at::timestamptz, CASE
-           WHEN coalesce(f.data->>'queueState','triage')=ANY($3::text[])
-           THEN coalesce(f.data->>'updatedAt',f.data->>'createdAt')::timestamptz END) AS ended,
-         f.data->>'severity' IN ('high','critical') AS high
-       FROM lux_records f CROSS JOIN LATERAL (SELECT ${findingFixedAtSql("f")} AS fixed_at OFFSET 0) x
-       WHERE f.owner=$1 AND f.kind='finding' AND ${bugFindingSql("f.data")}
+    // Runs hold their task and report. Read and unpack each one once.
+    // Grouping matches bugs with checks at a steady cost; joins of these reads
+    // compared every bug with every check when Postgres guessed low counts.
+    `WITH started AS MATERIALIZED (
+       SELECT data->>'createdAt' AS created,${statusRunSql("r")} AS counted,
+         ${fixCheckColumnsSql}
+       FROM (SELECT data||'{}'::jsonb AS data FROM lux_records
+         WHERE owner=$1 AND kind='run' OFFSET 0) r
+     ), found AS (
+       SELECT id,max(original) AS original,max(seen_at) AS seen_at,
+         max(created) AS created,max(closed_at) AS closed_at,
+         bool_or(high) AS high,bool_or(bug) AS bug,max(checked) AS checked
+       FROM (
+         SELECT id::text AS id,data->>'duplicateOf' AS original,
+           ${findingSeenAtSql} AS seen_at,data->>'createdAt' AS created,
+           CASE WHEN coalesce(data->>'queueState','triage')=ANY($3::text[])
+             THEN coalesce(data->>'updatedAt',data->>'createdAt') END AS closed_at,
+           data->>'severity' IN ('high','critical') AS high,
+           ${bugFindingSql()} AS bug,NULL::text[] AS checked
+         FROM lux_records WHERE owner=$1 AND kind='finding'
+         UNION ALL
+         SELECT finding_id,NULL,NULL,NULL,NULL,NULL,NULL,checked
+         FROM started WHERE checked IS NOT NULL
+       ) one GROUP BY id
+     ), bugs AS MATERIALIZED (
+       SELECT created::timestamptz AS created,fixed_at IS NOT NULL AS fixed,
+         coalesce(fixed_at,closed_at)::timestamptz AS ended,high
+       FROM (
+         -- A bug and its repeats share their checks and when they were seen.
+         SELECT max(f.created) FILTER (WHERE own) AS created,
+           max(f.closed_at) FILTER (WHERE own) AS closed_at,
+           bool_or(f.high) FILTER (WHERE own) AS high,
+           bool_or(f.bug) FILTER (WHERE own) AS bug,
+           ${fixedAtSql("max(f.checked)", "max(f.seen_at)")} AS fixed_at
+         FROM found f
+         CROSS JOIN LATERAL (VALUES (f.id,true),(f.original,false)) k(id,own)
+         WHERE k.id IS NOT NULL GROUP BY k.id
+       ) groups WHERE bug
      ), days AS (
        SELECT d::date AS day, d AT TIME ZONE $2 AS starts,
          (d + interval '1 day') AT TIME ZONE $2 AS ends
@@ -39,9 +71,8 @@ export async function workspaceSummary(
          ((now() AT TIME ZONE $2)::date - ${SUMMARY_DAYS - 1})::timestamp,
          (now() AT TIME ZONE $2)::date::timestamp, interval '1 day') d
      ), runs AS MATERIALIZED (
-       SELECT (r.data->>'createdAt')::timestamptz AS created FROM lux_records r
-       WHERE r.owner=$1 AND r.kind='run' AND ${statusRunSql("r")}
-         AND (r.data->>'createdAt')::timestamptz >= (SELECT min(starts) FROM days)
+       SELECT created::timestamptz AS created FROM started
+       WHERE counted AND created::timestamptz >= (SELECT min(starts) FROM days)
      )
      SELECT to_char(day,'YYYY-MM-DD') AS date,
        (SELECT count(*)::int FROM bugs WHERE created>=starts AND created<ends) AS found,

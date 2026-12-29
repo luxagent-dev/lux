@@ -652,7 +652,10 @@ jobs:
     steps:
       - *a1
       - *a2
-      - *a3
+      # The scripts that build the image need no packages.
+      - uses: ./.github/actions/dependencies
+        with:
+          packages: "false"
       - uses: ./.github/actions/browser-tools
         with:
           mode: container

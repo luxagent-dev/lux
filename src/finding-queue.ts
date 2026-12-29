@@ -46,7 +46,7 @@ import {
 } from "./finding-team-inputs.ts";
 import {
   checkedFindingSql,
-  findingResolutionSql,
+  findingIsFixedSql,
   findingResolutions,
   resolutionRunSql,
 } from "./fix-check.ts";
@@ -141,7 +141,6 @@ export async function listFindingQueue(
   const query = findingQueueQuerySchema.parse(raw);
   // Filter on the resolution the results show, derived from fix checks. The
   // stored value is missing after saved-procedure checks and can go stale.
-  const resolution = findingResolutionSql("lux_records");
   const storedResolution = "AND data->>'resolution' IS DISTINCT FROM 'fixed'";
   ensure(
     ACTIONABLE_FINDING_SQL.includes(storedResolution),
@@ -150,14 +149,12 @@ export async function listFindingQueue(
   );
   const actionable = ACTIONABLE_FINDING_SQL.replace(
     storedResolution,
-    query.feedStatus === "reviewed"
-      ? ""
-      : `AND ${resolution} IS DISTINCT FROM 'fixed'`,
+    query.feedStatus === "reviewed" ? "" : `AND NOT ${findingIsFixedSql}`,
   );
   const feedFilter = !query.feedStatus
     ? ""
     : query.feedStatus === "reviewed"
-      ? `AND (coalesce(data->>'queueState','triage')=ANY($9::text[]) OR ${resolution}='fixed')`
+      ? `AND (coalesce(data->>'queueState','triage')=ANY($9::text[]) OR ${findingIsFixedSql})`
       : "AND NOT (coalesce(data->>'queueState','triage')=ANY($9::text[]))";
   const { states } = await getFindingWorkflow(store);
   const closedKeys = states
@@ -173,14 +170,40 @@ export async function listFindingQueue(
   ) => `AND ($${index}::date IS NULL OR (data->>'createdAt')::timestamptz >= ($${index}::date::timestamp AT TIME ZONE $${index + 2}::text))
     AND ($${index + 1}::date IS NULL OR (data->>'createdAt')::timestamptz < (($${index + 1}::date + 1)::timestamp AT TIME ZONE $${index + 2}::text))`;
   const created = "data->>'createdAt'";
+  const priority =
+    "CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END";
   const order = {
     // Someone who typed a whole code wants that finding, not NOR-12 for NOR-1.
-    default: `CASE WHEN lower(data->>'code')=lower($3) THEN 0 ELSE 1 END, CASE WHEN $12::boolean THEN ${created} ELSE NULL END DESC, CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, coalesce(data->>'updatedAt',${created}) DESC,id DESC`,
-    newest: `${created} DESC,id DESC`,
-    oldest: `${created} ASC,id ASC`,
-    severity: `CASE data->>'severity' WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,${created} DESC,id DESC`,
-    priority: `CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,${created} DESC,id DESC`,
+    default: [
+      ["CASE WHEN lower(data->>'code')=lower($3) THEN 0 ELSE 1 END", "ASC"],
+      [`CASE WHEN $10::boolean THEN ${created} ELSE NULL END`, "DESC"],
+      [priority, "ASC"],
+      [`coalesce(data->>'updatedAt',${created})`, "DESC"],
+      ["id", "DESC"],
+    ],
+    newest: [
+      [created, "DESC"],
+      ["id", "DESC"],
+    ],
+    oldest: [
+      [created, "ASC"],
+      ["id", "ASC"],
+    ],
+    severity: [
+      [
+        "CASE data->>'severity' WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END",
+        "ASC",
+      ],
+      [created, "DESC"],
+      ["id", "DESC"],
+    ],
+    priority: [
+      [priority, "ASC"],
+      [created, "DESC"],
+      ["id", "DESC"],
+    ],
   }[query.sort];
+  const orderBy = order.map(([, way], key) => `k${key} ${way}`).join(",");
   const snoozeFilter = (index: number) =>
     `AND ($${index}::text='all' OR (coalesce(data->>'snoozedUntil','') > $${index + 1}::text)=($${index}::text='snoozed'))`;
   // Exact tag match without regard to case; "checkout" never matches
@@ -197,23 +220,31 @@ export async function listFindingQueue(
       SELECT id::text FROM lux_records WHERE owner=$1 AND kind='project'
         AND data->>'origin'=ANY($${index}::text[])
     ))`;
-  const [countResult, result, projects, tags] = await Promise.all([
-    // Check the selection against the entire filtered list before pagination.
+  const [listed, projects, tags] = await Promise.all([
+    // Filter the workspace's findings once. The total and the selection cover
+    // the entire filtered list; the page is one part of it.
     store.query(
-      `SELECT count(*)::int AS total
-         ${query.selectedIds?.length ? ", array_agg(id) FILTER (WHERE id = ANY($21::uuid[])) AS selected" : ""}
-       FROM lux_records
-       WHERE owner=$1 AND kind='finding'
-         AND coalesce(data->>'status','') <> 'duplicate'
-         AND ($2='' OR data->>'projectId'=$2)
-         AND ($3='' OR ${matchesText})
-         AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
-         AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
-         AND ($6::text IS NULL OR data->>'severity'=$6)
-         AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
-         AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-         AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)} ${siteFilter(13)} ${snoozeFilter(14)} ${dateFilter(16)} ${tagFilter(19)}
-         AND (NOT $20::boolean OR coalesce(data->>'assigneeId','')=$11)`,
+      `WITH matching AS MATERIALIZED (
+         SELECT id,${order.map(([sql], key) => `${sql} AS k${key}`).join(",")}
+         FROM lux_records
+         WHERE owner=$1 AND kind='finding'
+           AND coalesce(data->>'status','') <> 'duplicate'
+           AND ($2='' OR data->>'projectId'=$2)
+           AND ($3='' OR ${matchesText})
+           AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
+           AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
+           AND ($6::text IS NULL OR data->>'severity'=$6)
+           AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
+           AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
+           AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)} ${siteFilter(13)} ${snoozeFilter(14)} ${dateFilter(16)} ${tagFilter(19)}
+           AND (NOT $20::boolean OR coalesce(data->>'assigneeId','')=$11)
+       )
+       SELECT count(*)::int AS total,
+         coalesce(array_agg(id) FILTER (WHERE id=ANY($21::uuid[])),'{}') AS selected,
+         (SELECT coalesce(jsonb_agg(f.data ORDER BY ${orderBy}),'[]') FROM (
+             SELECT * FROM matching ORDER BY ${orderBy} LIMIT $23 OFFSET $22) page
+           JOIN lux_records f ON f.owner=$1 AND f.kind='finding' AND f.id=page.id) AS page
+       FROM matching`,
       [
         store.owner,
         query.projectId || "",
@@ -235,47 +266,9 @@ export async function listFindingQueue(
         query.timeZone,
         query.tag || null,
         query.assignedToMe,
-        ...(query.selectedIds?.length ? [query.selectedIds] : []),
-      ],
-    ),
-    store.query(
-      `SELECT data FROM lux_records
-     WHERE owner=$1 AND kind='finding'
-       AND coalesce(data->>'status','') <> 'duplicate'
-       AND ($2='' OR data->>'projectId'=$2)
-       AND ($3::text IS NULL OR ${matchesText})
-       AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
-       AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
-       AND ($6::text IS NULL OR data->>'severity'=$6)
-       AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
-       AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-       AND (NOT $12::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(13)} ${siteFilter(15)} ${snoozeFilter(16)} ${dateFilter(18)} ${tagFilter(21)}
-       AND (NOT $22::boolean OR coalesce(data->>'assigneeId','')=$13)
-     ORDER BY ${order}
-     LIMIT $10 OFFSET $11`,
-      [
-        store.owner,
-        query.projectId || "",
-        query.search,
-        query.state || null,
-        query.priority || null,
-        query.severity || null,
-        query.assigneeId === undefined ? null : query.assigneeId,
-        query.feedStatus ? true : query.includeClosed,
-        closedKeys,
-        limit ?? query.pageSize,
+        query.selectedIds ?? [],
         (query.page - 1) * query.pageSize,
-        query.actionableOnly,
-        reader,
-        query.unreadOnly,
-        origins,
-        query.snooze,
-        now,
-        dates.from,
-        dates.to,
-        query.timeZone,
-        query.tag || null,
-        query.assignedToMe,
+        limit ?? query.pageSize,
       ],
     ),
     store
@@ -300,7 +293,8 @@ export async function listFindingQueue(
   const projectNames = new Map(
     projects.map((project) => [project.id, project.name]),
   );
-  const pageFindings = result.rows.map(({ data }) => data as Finding);
+  const [{ total, selected, page }] = listed.rows;
+  const pageFindings = page as Finding[];
   const missingProjectIds = [
     ...new Set(pageFindings.map((f) => f.projectId)),
   ].filter((id) => !projectNames.has(id));
@@ -380,10 +374,8 @@ export async function listFindingQueue(
     }),
     page: query.page,
     pageSize: query.pageSize,
-    total: Number(countResult.rows[0]?.total || 0),
-    ...(query.selectedIds?.length
-      ? { matchingSelectedIds: countResult.rows[0]?.selected ?? [] }
-      : {}),
+    total,
+    ...(query.selectedIds?.length ? { matchingSelectedIds: selected } : {}),
     workflow: states,
     projects: projects.map(({ id, name, origin }) => ({ id, name, origin })),
     tags,

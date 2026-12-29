@@ -20,6 +20,15 @@ export type Account = {
   banned: boolean;
 };
 export const accounts = new Map<string, Account>();
+/** Opens a page. The server sends its buttons before React can answer a click. */
+export async function openReady(page: Page, url: string) {
+  await page.goto(url, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("main button")].every((button) =>
+      Object.keys(button).some((key) => key.startsWith("__reactProps")),
+    ),
+  );
+}
 export function account(name: string, change: Partial<Account> = {}) {
   const id = `user_${name.toLowerCase()}_${randomUUID().replaceAll("-", "")}`;
   const saved = {
