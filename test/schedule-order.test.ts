@@ -159,6 +159,17 @@ test(
         batches: [prefix, prefix],
       },
     );
+    // Plain intervals have no missed-time deadline, but a directory outage
+    // that leaves the entire queue due must not hide the last row forever.
+    const recent: string[][] = [];
+    for (let tick = 0; tick < 12; tick++) {
+      const rows = await dueSchedules(tick);
+      recent.push(rows.map((row) => row.id));
+      if (recent.length === 4) {
+        assert.deepEqual(new Set(recent.flat()), new Set(ids));
+        recent.shift();
+      }
+    }
 
     for (const id of ids.slice(0, 20))
       await store.update("agent", id, {
