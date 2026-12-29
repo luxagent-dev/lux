@@ -25,6 +25,8 @@ export function testInventory(root = process.cwd()) {
     browser: filesFor("test:browser"),
     hosted: filesFor("test:hosted-browser"),
     ui: filesFor("test:ui"),
+    // A release leaves these out. scripts/outside-tests.mjs runs them.
+    outside: filesFor("test:outside"),
   };
 }
 
