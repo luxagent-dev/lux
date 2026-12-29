@@ -1449,25 +1449,42 @@ export function canPropose(evidence: Evidence, assertion: Assertion): boolean {
     !evidence.observation.blocked?.length
   );
 }
+const longestFirst = (values: string[]) =>
+  [...new Set(values)].sort((a, b) => b.length - a.length);
 export function secretVariants(values: string[]) {
-  return [
-    ...new Set(
-      values
-        .filter(Boolean)
-        .flatMap((value) => [
-          value,
-          encodeURIComponent(value),
-          new URLSearchParams({ value }).toString().slice(6),
-          JSON.stringify(value).slice(1, -1),
-          value
-            .replaceAll("&", "&amp;")
-            .replaceAll("<", "&lt;")
-            .replaceAll(">", "&gt;")
-            .replaceAll('"', "&quot;")
-            .replaceAll("'", "&#39;"),
-        ]),
-    ),
-  ].sort((a, b) => b.length - a.length);
+  return longestFirst(
+    values
+      .filter(Boolean)
+      .flatMap((value) => [
+        value,
+        encodeURIComponent(value),
+        new URLSearchParams({ value }).toString().slice(6),
+        JSON.stringify(value).slice(1, -1),
+        value
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#39;"),
+      ]),
+  );
+}
+// The environment's secrets rarely change, so their variants are kept until one
+// does. Secrets passed to redact are never kept.
+let environment = { values: [] as string[], variants: [] as string[] };
+function environmentSecrets() {
+  const values = Object.keys(process.env)
+    .filter((name) =>
+      /KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL|LUX_TARGET_/i.test(name),
+    )
+    .map((name) => process.env[name] || "")
+    .filter((value) => value.length >= 6);
+  if (
+    values.length !== environment.values.length ||
+    values.some((value, index) => value !== environment.values[index])
+  )
+    environment = { values, variants: secretVariants(values) };
+  return environment.variants;
 }
 export function redact<T>(value: T, extraSecrets: string[] = []): T {
   const reference = (v: unknown) => {
@@ -1480,17 +1497,9 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
       return false;
     }
   };
-  const secrets = secretVariants([
-    ...Object.entries(process.env)
-      .filter(
-        ([k, v]) =>
-          /KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL|LUX_TARGET_/i.test(k) &&
-          v &&
-          v.length >= 6,
-      )
-      .map(([, v]) => v!),
-    ...extraSecrets,
-  ]);
+  const secrets = extraSecrets.length
+    ? longestFirst([...environmentSecrets(), ...secretVariants(extraSecrets)])
+    : environmentSecrets();
   const walk = (v: unknown, key = ""): unknown => {
     if (/password|passwd|secret|token|authorization|cookie|api.?key/i.test(key))
       return reference(v) ? v : "[redacted]";
@@ -1498,10 +1507,12 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
       if (reference(v)) return v;
       let s = v;
       for (const secret of secrets)
-        s = s
-          .split("[redacted]")
-          .map((part) => part.split(secret).join("[redacted]"))
-          .join("[redacted]");
+        // Most text holds no secret, so check before rebuilding it.
+        if (s.includes(secret))
+          s = s
+            .split("[redacted]")
+            .map((part) => part.split(secret).join("[redacted]"))
+            .join("[redacted]");
       return s
         .replace(/\blux_browser_[A-Za-z0-9_-]+\b/g, "[redacted]")
         .replace(/Bearer\s+[^\s"<>]+/gi, (value) =>

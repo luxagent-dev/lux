@@ -368,6 +368,8 @@ try {
     "page",
   );
   const bars = page.locator(".overview-requests .overview-bar");
+  // The chart draws once it has measured its width, after the headline shows.
+  await bars.first().waitFor();
   assert((await bars.count()) > 40, "Request bars did not render.");
   await page.waitForTimeout(800);
   await shot(page, "desktop-dark", true);

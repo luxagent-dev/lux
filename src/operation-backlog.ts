@@ -1,5 +1,5 @@
 import { WORKER_PROTOCOL } from "./worker-protocol.ts";
-import { isOperator } from "./account-allowances.ts";
+import { requireOperator } from "./operator-access.ts";
 import { ensure } from "./domain.ts";
 import { monitoringSetup } from "./monitoring.ts";
 import { NATIVE_RUN_SQL } from "./native-execution.ts";
@@ -241,7 +241,7 @@ export async function readOperationalHealth(
   store: PostgresStore,
   access?: { owner: string; scopes: string[] },
 ) {
-  ensure(isOperator(store.owner), "Operator access is required.", 403);
+  await requireOperator(store, "read");
   ensure(
     !access ||
       (access.owner === store.owner && access.scopes.includes("observe")),

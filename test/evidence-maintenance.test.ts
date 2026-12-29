@@ -110,7 +110,10 @@ test(
         "UPDATE lux_records SET data=data || '{\"state\":\"running\"}'::jsonb WHERE owner='test:active' AND kind='run'",
       );
       const before = requests;
-      const first = await deleteExpiredEvidence(20, Date.now() + 5000);
+      const { deleted: first } = await deleteExpiredEvidence(
+        20,
+        Date.now() + 5000,
+      );
       assert(
         first > 0,
         "An unavailable account must not starve another account",
@@ -138,7 +141,8 @@ test(
         deleted = first;
       const started = performance.now();
       while (deleted < 10050 && invocations < 150) {
-        deleted += await deleteExpiredEvidence(100, Date.now() + 5000);
+        deleted += (await deleteExpiredEvidence(100, Date.now() + 5000))
+          .deleted;
         invocations++;
       }
       assert.equal(deleted, 10050);
@@ -171,7 +175,10 @@ test(
         );
       await seed("test:partial", 2);
       partial = true;
-      assert.equal(await deleteExpiredEvidence(20, Date.now() + 5000), 1);
+      assert.equal(
+        (await deleteExpiredEvidence(20, Date.now() + 5000)).deleted,
+        1,
+      );
       const partialFailure = failures.find(
         (event) => event.owner === "test:partial",
       );
@@ -189,7 +196,10 @@ test(
       await pool.query(
         "UPDATE lux_records SET evidence_cleanup_attempted_at=NULL WHERE owner='test:partial' AND kind='evidence'",
       );
-      assert.equal(await deleteExpiredEvidence(20, Date.now() + 5000), 1);
+      assert.equal(
+        (await deleteExpiredEvidence(20, Date.now() + 5000)).deleted,
+        1,
+      );
       await pool.query(
         "UPDATE lux_records SET evidence_cleanup_attempted_at=NULL WHERE kind='evidence'",
       );
