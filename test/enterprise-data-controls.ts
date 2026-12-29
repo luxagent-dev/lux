@@ -54,6 +54,7 @@ try {
     })
   ).data;
   const store = new PostgresStore(owner, f.pool);
+  assert.equal(await store.shouldRedactTraceEmails(), true);
   const run = await new Runner(store).startRun(agent.id);
   const outsider = `user_outside_${randomUUID().replaceAll("-", "")}`;
   const otherOwner = (
