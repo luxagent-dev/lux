@@ -7,7 +7,10 @@ import {
 import { isAccountDeleted } from "./account-status.ts";
 import { cliInstructions } from "./cli-runtime.ts";
 import { resolveInputFiles } from "./project-files.ts";
-import { recordNativeProgress } from "./operation-backlog.ts";
+import {
+  recordNativeCheck,
+  recordNativeProgress,
+} from "./operation-backlog.ts";
 import { prepareRunVault, deleteRunVault } from "./run-vault.ts";
 import type { ApiCredentialMetadata } from "./api-credentials.ts";
 import { apiCredentialVariable, runApiTokens } from "./api-credentials.ts";
@@ -1631,13 +1634,15 @@ export async function reconcileVanillaRun(
   id: string,
   injectedAPI?: AgentsAPI,
 ) {
-  const run = await store.get("run", id);
-  ensure(
-    nativeExecution(run),
-    "This run does not use hosted agent execution.",
-    409,
-  );
-  await store.update("run", run.id, { vanillaCheckedAt: Date.now() });
+  const run = await recordNativeCheck(store, id);
+  if (!run) {
+    ensure(
+      nativeExecution(await store.get("run", id)),
+      "This run does not use hosted agent execution.",
+      409,
+    );
+    throw new UserError("Run data is being deleted.", 410);
+  }
   try {
     await observe(
       "dispatch",
@@ -1650,8 +1655,8 @@ export async function reconcileVanillaRun(
     offerFreedSlot();
     return;
   }
-  await recordNativeProgress(store, run.id, true);
-  if (runFinished(await store.get("run", run.id))) offerFreedSlot();
+  if (runFinished(await recordNativeProgress(store, run.id, true)))
+    offerFreedSlot();
 }
 
 // A finished run frees a slot. Offer it to a waiting start now, not at the next

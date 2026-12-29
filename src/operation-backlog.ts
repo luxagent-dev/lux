@@ -1,6 +1,7 @@
 import { WORKER_PROTOCOL } from "./worker-protocol.ts";
 import { requireOperator } from "./operator-access.ts";
 import { ensure } from "./domain.ts";
+import type { Run } from "./domain.ts";
 import { monitoringSetup } from "./monitoring.ts";
 import { NATIVE_RUN_SQL } from "./native-execution.ts";
 import {
@@ -37,19 +38,37 @@ export async function recordIdle(store: PostgresStore, until: number) {
     [new Date(until)],
   );
 }
+// Notes that a check of this run started and returns the run. Returns nothing,
+// and notes nothing, for a run that is missing, that Lux does not host, or whose
+// data is being deleted.
+export async function recordNativeCheck(
+  store: PostgresStore,
+  id: string,
+): Promise<Run | undefined> {
+  const result = await store.query(
+    `UPDATE lux_records SET data=data || jsonb_build_object('vanillaCheckedAt',$3::bigint)
+     WHERE owner=$1 AND kind='run' AND id=$2 AND ${NATIVE_RUN_SQL}
+     AND NOT EXISTS (SELECT 1 FROM lux_run_data_deletions d WHERE d.owner=$1 AND d.run_id=$2
+       AND NOT (d.state='stopping' AND d.deletion_started_at IS NULL))
+     RETURNING data`,
+    [store.owner, id, Date.now()],
+  );
+  return result.rows[0]?.data;
+}
 export async function recordNativeProgress(
   store: PostgresStore,
   id: string,
   success: boolean,
-) {
+): Promise<Run> {
   const result = await store.query(
     `UPDATE lux_records SET data=jsonb_strip_nulls(data || jsonb_build_object(
     'nativeLastReconciledAt',CASE WHEN $3::boolean THEN to_jsonb($4::text) ELSE data->'nativeLastReconciledAt' END,
     'nativeReconciliationFailures',CASE WHEN $3::boolean THEN 0 ELSE LEAST(1000000,COALESCE((data->>'nativeReconciliationFailures')::int,0)+1) END))
-    WHERE owner=$1 AND kind='run' AND id=$2 RETURNING id`,
+    WHERE owner=$1 AND kind='run' AND id=$2 RETURNING data`,
     [store.owner, id, success, new Date().toISOString()],
   );
   ensure(result.rowCount === 1, "Run not found.", 404);
+  return result.rows[0].data;
 }
 
 const thresholds = {
