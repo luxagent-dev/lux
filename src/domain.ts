@@ -1085,7 +1085,10 @@ export function evidenceDetail(e: Evidence): Evidence {
   };
 }
 // Keep list responses small. Full saved inputs and results load on demand.
-export function evidenceSummary(e: Evidence): Evidence {
+export function evidenceSummary(
+  // A stored row also holds the location of its full copy. Nobody reads it here.
+  { blob: _blob, ...e }: Evidence & { blob?: unknown },
+): Evidence {
   return {
     ...e,
     action: {

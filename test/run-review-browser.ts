@@ -686,7 +686,7 @@ try {
   await plainPage.keyboard.press("Escape");
   await plainPage.close();
   app.store.remove("finding", plainFinding.id);
-  await screenshotPage.route(`**/api/runs/${run.id}`, (route) =>
+  await screenshotPage.route(`**/api/runs/${run.id}?view=results`, (route) =>
     route.fulfill({
       status: 503,
       json: { error: "Evidence temporarily unavailable." },
@@ -724,7 +724,7 @@ try {
   await screenshotPage
     .getByRole("button", { name: "Retry evidence", exact: true })
     .waitFor();
-  await screenshotPage.unroute(`**/api/runs/${run.id}`);
+  await screenshotPage.unroute(`**/api/runs/${run.id}?view=results`);
   await screenshotPage
     .getByRole("button", { name: "Retry evidence", exact: true })
     .click();
