@@ -11,8 +11,8 @@
    git switch -c your-change upstream/dev
    ```
 
-3. Keep the change focused, add or update tests for behavior changes, and run the checks below.
-4. Push to your fork and open a pull request against `luxagent-dev/lux:dev`. Link the issue if there is one. Use `Fixes #123` if the PR resolves that issue.
+3. Keep the change focused, add or update tests for behavior changes, [check the docs](#keeping-docs-current) and run the checks below.
+4. Push to your fork and [open a pull request](#pull-requests) against `luxagent-dev/lux:dev`.
 
 A maintainer needs to approve the first waiting CI run from your fork. If **Checks** says the run is awaiting approval, ask in the PR. The Check workflow can automatically approve eligible runs during the 30 days after a maintainer lets a run start. Changes under `.github/` still need manual approval.
 
@@ -43,7 +43,7 @@ Add a new browser test to `test:outside` in `package.json`. Releases don't run t
 
 ## Pull requests
 
-Use [the PR template](.github/pull_request_template.md) for every new PR, including drafts and PRs opened by agents. Keep all headings, follow the hidden prompts and check only what you verified. Leave existing PRs in their original format when updating or reviewing them.
+Use [the PR template](.github/pull_request_template.md) for every new PR, including drafts and PRs opened by agents. Keep all headings, follow the hidden prompts and check only what you verified. When editing, pushing to or reviewing an older PR, keep its original format. Don't require new fields or checkboxes.
 
 For GitHub CLI, copy the template outside the checkout, fill it in and pass the completed file to `gh pr create`. Use your fork owner and branch for `--head`. For a branch in Lux, use just the branch name.
 
@@ -59,6 +59,16 @@ gh pr create --repo luxagent-dev/lux --base dev --head YOUR_LOGIN:your-change --
 - Add or update tests for behavior changes.
 - Make new user-facing features available to agents (API and MCP) as well as the dashboard, unless there is a reason not to.
 - Never commit keys, tokens, `.env` files, or real customer data.
+
+### Keeping docs current
+
+Contributors and agents check the diff before opening a PR and again when its scope changes. `bun run lint` checks repository links, headings and command names. Reviewers check the claims.
+
+1. **Direction.** [ROADMAP.md](ROADMAP.md) is the single source for approved product goals. Discuss proposals in an issue first. When maintainers approve a change to a goal, revise that goal in the same PR. Keep implementation steps, progress and open questions in the issue. Shipping part of a goal alone doesn't change the roadmap.
+2. **Current behavior.** If a change affects what someone can do, needs to set up or should expect, update the affected instructions and examples in the same PR. Check [README](README.md), [product docs](docs/content/), [guides](content/guides/) and [deployment instructions](DEPLOYMENT.md) as relevant. Check defaults, permissions, costs and limitations against the implementation. Try the affected examples.
+3. **Generated files.** Edit the source and regenerate affected tracked output. For documented API changes, update the [contract](#change-an-api-or-runtime-operation) and [API examples](docs/content/api/), run `node scripts/docs-api.ts && bun fmt docs/api.json`, then `node --test test/docs-site.test.ts`. Include the resulting diff. Leave build output out of Git.
+4. **Review.** Link any issue in **Problem**. In **What Changed**, name the docs you checked, link updates and give the verification result or explain why the existing text still applies. For example, “Only the test fixture changed. The README commands and their output are unchanged.” Reviewers should ask for missing evidence. Leave accurate files alone.
+5. **After merge.** The author or maintainer updates linked issues with the merged PR, what landed and what remains. Use `Fixes #123` only for a complete resolution. Close an issue only when its acceptance criteria are met. A merge into `dev` doesn't establish that a change is live.
 
 ## License
 
