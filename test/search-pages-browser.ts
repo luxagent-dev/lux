@@ -1166,7 +1166,11 @@ async function lateFonts() {
       await wait;
       await route.continue();
     });
-    await page.goto(`${app.origin}/${path}`, { waitUntil: "commit" });
+    // Start the measurement with a font request in flight.
+    await Promise.all([
+      page.waitForRequest(/\.woff2/),
+      page.goto(`${app.origin}/${path}`, { waitUntil: "commit" }),
+    ]);
     await page.locator("footer").waitFor();
     await page.waitForTimeout(700);
     const places = () =>
@@ -1179,7 +1183,7 @@ async function lateFonts() {
         }),
       );
     const early = await places();
-    assert.ok(held > 0, "The fonts were not held back.");
+    assert.ok(held > 0, `/${path}: The fonts were not held back.`);
     send();
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await page.waitForTimeout(500);
