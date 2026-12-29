@@ -135,6 +135,8 @@ export async function listFindingQueue(
   store: PostgresStore,
   raw: unknown = {},
   reader = memberId(store.owner),
+  // An export reads more findings at once than one page may hold.
+  limit?: number,
 ) {
   const query = findingQueueQuerySchema.parse(raw);
   // Filter on the resolution the results show, derived from fix checks. The
@@ -261,7 +263,7 @@ export async function listFindingQueue(
         query.assigneeId === undefined ? null : query.assigneeId,
         query.feedStatus ? true : query.includeClosed,
         closedKeys,
-        query.pageSize,
+        limit ?? query.pageSize,
         (query.page - 1) * query.pageSize,
         query.actionableOnly,
         reader,
