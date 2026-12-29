@@ -21,7 +21,7 @@ test(
       const userId = `user_${randomUUID()}`;
       const store = new PostgresStore(`clerk:${userId}`, pool);
       const projectId = randomUUID();
-      const save = (kind: string, rows: { id: string }[]) =>
+      const save = (kind: string, rows: Record<string, unknown>[]) =>
         pool.query(
           `INSERT INTO lux_records(owner,kind,id,data)
            SELECT $1,$2,(item->>'id')::uuid,item
@@ -30,7 +30,7 @@ test(
         );
       await save("project", [
         { id: projectId, name: "Shop", origin: "https://shop.test" },
-      ] as { id: string }[]);
+      ]);
       const findings = Array.from({ length: count }, (_, index) => ({
         id: randomUUID(),
         runId: randomUUID(),
@@ -79,7 +79,6 @@ test(
       return { findings, run };
     };
     try {
-      await account(20);
       const large = await account(1001);
       for (const count of [0, 1, 99, 100, 101, 200, 201]) {
         const { findings, run } = await account(count);
