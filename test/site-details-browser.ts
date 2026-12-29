@@ -210,16 +210,14 @@ async function slowReload() {
     });
     await page.reload({ waitUntil: "commit" });
     await page.waitForFunction(
-      () =>
-        document.readyState !== "loading" &&
-        document.documentElement.scrollHeight - innerHeight >= 3500,
+      () => document.readyState !== "loading" && scrollY === 3000,
     );
+    await page.mouse.move(300, 300);
+    await page.mouse.wheel(0, 500);
+    await page.waitForFunction(() => scrollY === 3500);
     assert.equal(
-      await page.evaluate(() => {
-        scrollTo({ top: 3500, behavior: "instant" });
-        return scrollY;
-      }),
-      3500,
+      await page.evaluate(() => Object.hasOwn(history, "pushState")),
+      false,
     );
     resume();
     await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
