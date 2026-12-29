@@ -260,7 +260,10 @@ try {
       403,
       `${method} ${route}`,
     );
-  assert.deepEqual(await saved(), selected.data);
+  // The answer also has advice about its low limits. That isn't saved.
+  const { settingsAdvice, ...created } = selected.data;
+  assert.ok(settingsAdvice);
+  assert.deepEqual(await saved(), created);
   assert.equal((await store.list("project")).length, 1);
   assert.equal((await store.list("agent")).length, 3);
   assert.equal(

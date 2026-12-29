@@ -770,6 +770,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     const request = this.vanillaRequest(...args);
     const runtime = managedSandbox(request, false, this.openStartPage);
     const metadata = request.metadata;
+    const codeOnly = request.environment.network?.access === "disabled";
     const uploads: string[] = [];
     let agentId: string | undefined;
     let environmentId: string | undefined;
@@ -780,11 +781,22 @@ export class AnthropicAgentsAPI extends AgentsAPI {
           metadata,
           config: {
             type: "cloud",
-            networking: { type: "unrestricted" },
-            packages: {
-              npm: ["playwright@1.66.1"],
-              apt: ["passwd", "util-linux"],
-            },
+            ...(codeOnly
+              ? {
+                  networking: {
+                    type: "limited" as const,
+                    allowed_hosts: [],
+                    allow_mcp_servers: false,
+                    allow_package_managers: false,
+                  },
+                }
+              : {
+                  networking: { type: "unrestricted" as const },
+                  packages: {
+                    npm: ["playwright@1.66.1"],
+                    apt: ["passwd", "util-linux"],
+                  },
+                }),
           },
         }),
       );
@@ -840,6 +852,15 @@ export class AnthropicAgentsAPI extends AgentsAPI {
             {
               type: "agent_toolset_20260401",
               default_config: { permission_policy: { type: "always_allow" } },
+              // These run outside the sandbox and could carry code out of it.
+              ...(codeOnly
+                ? {
+                    configs: [
+                      { name: "web_fetch" as const, enabled: false },
+                      { name: "web_search" as const, enabled: false },
+                    ],
+                  }
+                : {}),
             },
             ...mcpServers.map((s) => ({
               type: "mcp_toolset" as const,

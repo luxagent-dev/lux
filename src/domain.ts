@@ -36,6 +36,7 @@ import { softwarePlanSchema } from "./software-plan.ts";
 import { validateSchedule } from "./schedule-validation.ts";
 import { DEFAULT_AGENT_NAME, DEFAULT_TEST } from "./test-defaults.ts";
 
+import { modelProvider } from "./models.ts";
 import { EXECUTION_IDS } from "./execution.ts";
 import { UserError } from "./user-error.ts";
 export { DEFAULT_MODEL as MODEL } from "./models.ts";
@@ -588,12 +589,15 @@ export const setupSchema = z
     reuseProject: z.boolean().optional(),
   })
   .strict();
+export const PRIVATE_MODEL_MESSAGE =
+  "Gemini models can't read private repositories yet. Choose a Claude or GPT model.";
 export function validateAgentProject(
   agent: Pick<AgentInput, "mcpTools"> &
     Partial<
       Pick<
         AgentInput,
         | "branch"
+        | "model"
         | "execution"
         | "additionalOrigins"
         | "apiCredentials"
@@ -602,9 +606,17 @@ export function validateAgentProject(
         | "expectations"
       >
     >,
-  project: Pick<ProjectInput, "mcps" | "origin">,
+  project: Pick<ProjectInput, "mcps" | "origin"> &
+    Partial<Pick<Project, "privateRepository">>,
 ) {
   if (projectRepository(project)) {
+    ensure(
+      !project.privateRepository ||
+        !agent.model ||
+        modelProvider(agent.model) !== "google",
+      PRIVATE_MODEL_MESSAGE,
+      409,
+    );
     ensure(
       agent.execution !== "local_worker",
       "Agents read a repository in the hosted sandbox. Choose hosted execution.",
@@ -681,6 +693,8 @@ export type Project = ProjectInput &
     verificationReservedCents?: number;
     repairSettings?: RepairSettings;
     repairEnabledAt?: string;
+    // Set when the repository is private. lost says why Lux can't read it now.
+    privateRepository?: { lost?: string };
   };
 export type Agent = AgentInput &
   RecordBase & {
@@ -835,7 +849,12 @@ export interface Run extends RecordBase {
   previewReport?: PreviewReport;
   // The code a repository run reads. Fixed when the run starts, so its report
   // can be checked against the same commit.
-  investigation?: { repository: string; branch: string; commit: string };
+  investigation?: {
+    repository: string;
+    branch: string;
+    commit: string;
+    private?: true;
+  };
   fixCheck?: {
     findingId: string;
     sourceRunId: string;
@@ -1170,7 +1189,9 @@ export interface CodeExcerpt {
   path: string;
   startLine: number;
   endLine: number;
-  text: string;
+  // Missing for a private repository: its lines are kept apart. See
+  // private-repositories.ts.
+  text?: string;
   // The same lines on GitHub, at that commit.
   url: string;
 }
