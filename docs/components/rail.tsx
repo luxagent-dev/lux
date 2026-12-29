@@ -14,7 +14,7 @@ import {
 } from "./reading.ts";
 import { useShell } from "./shell.tsx";
 
-type Heading = { id: string; title: string };
+type Heading = { id: string; title: string; depth: number };
 const LEAST = 240;
 const MOST = 380;
 const fit = (width: number) => Math.min(MOST, Math.max(LEAST, width));
@@ -109,8 +109,8 @@ export function Rail({
           <nav aria-label="On this page" className="mb-4 font-normal text-nav">
             <h2 className="mb-2 px-2 text-xs leading-5">On this page</h2>
             <ul>
-              {headings.map(({ id, title }) => (
-                <li key={id}>
+              {headings.map(({ id, title, depth }) => (
+                <li key={id} className={depth > 2 ? "pl-3" : undefined}>
                   <a
                     href={`#${id}`}
                     aria-current={id === heading ? "location" : undefined}

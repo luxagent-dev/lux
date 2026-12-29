@@ -131,9 +131,10 @@ export default async function Page({ params }: Props) {
         </div>
       </Pane>
       <Rail
-        headings={toc.map(({ url, title }) => ({
+        headings={toc.map(({ url, title, depth }) => ({
           id: url.slice(1),
-          title: wordsIn(title),
+          title: wordsIn(title).replace(/^\d+\.\s+/, ""),
+          depth,
         }))}
         markdown={markdownAddress(page.url)}
       />
