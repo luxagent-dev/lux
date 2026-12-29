@@ -92,7 +92,9 @@ export async function installLinearFixture(
       };
     else if (query.includes("issue(id:"))
       data = {
-        issue: variables.id === privateIssue.id ? privateIssue : existing,
+        issue:
+          created.find((issue) => issue.id === variables.id) ??
+          (variables.id === privateIssue.id ? privateIssue : existing),
       };
     else throw new Error(`Unexpected mock query: ${query}`);
     return Response.json({ data });

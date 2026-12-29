@@ -565,7 +565,9 @@ export async function createLinearIssue(
     const recovered = await recover();
     if (recovered) return recovered;
     throw new UserError(
-      "Linear has not confirmed this issue yet. Check again or link the issue from Linear.",
+      allowedTeamId
+        ? "Linear has not confirmed this issue yet. Check again or ask the findings queue owner to link it."
+        : "Linear has not confirmed this issue yet. Check again or link the issue from Linear.",
       409,
     );
   }

@@ -103,7 +103,7 @@ test("Linear recovery uses and verifies the destination team before linking", as
 
   await assert.rejects(
     createLinearIssue(store, findingId, { teamId }, teamId),
-    /Linear has not confirmed/,
+    /ask the findings queue owner to link it/,
   );
   assert.equal(linked, undefined);
   allowRecovery = true;
