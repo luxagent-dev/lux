@@ -32,7 +32,7 @@ jobs:
           seed=$(mktemp -d)
           git archive HEAD^1 package.json bun.lock bunfig.toml patches docs/package.json docs/bun.lock | tar -xC "$seed"
           git show HEAD:.github/mini-check.Containerfile > "$seed/Containerfile"
-          echo "e6d75bbfa3fa7f96be53551ba3fde9e05a4973cbc60983a55c3457a966014129  $seed/Containerfile" | sha256sum -c -
+          echo "0c8ce97678cf02510027cf57825f4808120a1d1bc0a7dd67c33ca521955dc589  $seed/Containerfile" | sha256sum -c -
           podman build --iidfile "$seed.id" "$seed"
           image=$(podman image inspect --format '{{.Id}}' "$(cat "$seed.id")")
           test -n "$image"
