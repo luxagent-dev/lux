@@ -944,10 +944,14 @@ async function backAndForward(
       const links = [...document.querySelectorAll("a")];
       links.findLast((a) => a.textContent.trim() === link)!.click();
     }, link);
-  const toSection = () =>
-    page.evaluate(() =>
+  const toSection = async () => {
+    // Next installs its history handlers after its first render. An earlier
+    // click can lose the fragment, covered in site-details-browser.ts.
+    await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
+    await page.evaluate(() =>
       document.querySelector<HTMLElement>('main a[href="#console"]')!.click(),
     );
+  };
   const home = page.getByRole("region", { name: "Product" });
   const back = async (address = "/") => {
     await page.goBack();
@@ -975,16 +979,22 @@ async function backAndForward(
 
   // Someone scrolls on while the next page is still on its way.
   let arrive!: () => void;
+  let held = false;
   const arrived = new Promise<void>((resolve) => (arrive = resolve));
   await page.route(/\/support\?_rsc=/, async (route) => {
+    held = true;
     await arrived;
     await route.continue();
   });
   await page.goto(`${app.origin}/`);
   await home.waitFor();
+  // Before Next takes over, the link opens a document and bypasses the
+  // request held above. This case needs a client navigation.
+  await page.waitForFunction(() => history.state !== null);
   await follow("Support");
   await page.waitForTimeout(700);
   assert.equal(new URL(page.url()).pathname, "/");
+  assert.ok(held, `${name}: the Support request was not held`);
   await scrollTop(1100);
   arrive();
   await arrives("support");
@@ -1003,12 +1013,11 @@ async function backAndForward(
   await back("/#console");
   await back();
   assert.ok(await page.evaluate(() => "sameDocument" in window));
-  // Each history entry keeps what Next.js needs to draw its page. That name is
-  // private to Next.js, so an update can change it.
-  assert.ok(
-    await page.evaluate(() => history.state?.__NA),
-    "Next.js moved it.",
-  );
+  await page.goForward();
+  await page.waitForURL(`${app.origin}/#console`);
+  await home.waitFor();
+  await back();
+  assert.ok(await page.evaluate(() => "sameDocument" in window));
 
   await follow("Privacy");
   await arrives("privacy");
@@ -1106,18 +1115,25 @@ async function quickClicks(name: string, engine = browser) {
   checks.push(`${name}: quick clicks leave room for the next link`);
 }
 
-// A self-hosted server can be on plain http, where browsers leave out some
-// features. The pages open there, and also when keeping the place fails.
+// Public links still work on plain HTTP and in browsers without the Navigation API.
 async function plainHttp() {
   const host = await namedHost();
   const { context, page, errors } = await open("", { proxy: host.proxy });
   await page.addInitScript(() => {
+    Object.defineProperty(window, "navigation", { value: undefined });
     performance.getEntriesByType = () => undefined as never;
+    // Keep the Terms round trip working even if Safari refuses the write.
     const replace = history.replaceState;
     history.replaceState = function (state, ...rest) {
-      if (state && "top" in state) throw new Error("Too many changes");
+      if (state && "top" in state && !("canSave" in window))
+        throw new Error("Too many changes");
       return replace.call(this, state, ...rest);
     };
+    addEventListener(
+      "scrollend",
+      (event) => event.stopImmediatePropagation(),
+      true,
+    );
   });
   for (const origin of [
     app.origin,
@@ -1144,11 +1160,49 @@ async function plainHttp() {
       await page.getByRole("heading", { level: 1 }).waitFor();
       await page.waitForTimeout(300);
       assert.equal(await page.getByText("Could not load this view").count(), 0);
+      if (!path) {
+        const home = page.getByRole("region", { name: "Product" });
+        await home.waitFor();
+        const end = await page.evaluate(async () => {
+          Object.assign(window, { canSave: true });
+          scrollTo({ top: 1e6, behavior: "instant" });
+          // Let the jump settle. Playwright's click can scroll the link
+          // into view between measuring the position and leaving.
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+          const top = scrollY;
+          document
+            .querySelector<HTMLAnchorElement>('footer a[href="/support"]')!
+            .click();
+          return top;
+        });
+        await page.waitForURL(`${origin}/support`);
+        await page.goBack();
+        await page.waitForURL(`${origin}/`);
+        await home.waitFor();
+        await page.waitForTimeout(300);
+        const back = await page.evaluate(() => scrollY);
+        assert.ok(
+          end > 900 && Math.abs(back - end) < 4,
+          `${origin}: Back without the Navigation API returned to ${back} instead of ${end}`,
+        );
+        const start = await page.evaluate(() => {
+          document
+            .querySelector<HTMLAnchorElement>('main a[href="#console"]')!
+            .click();
+          return scrollY;
+        });
+        assert.ok(
+          Math.abs(start - end) < 4,
+          "A settled section link should glide.",
+        );
+        await page.waitForFunction((start) => scrollY < start, start);
+      }
     }
   assert.deepEqual(errors, []);
   await context.close();
   host.close();
-  checks.push("Pages open on plain http, and when a place can't be kept");
+  checks.push("Pages open on plain HTTP and without the Navigation API");
 }
 
 // Until the fonts arrive, stand-ins of the same width hold their place, so the
@@ -1442,26 +1496,6 @@ async function legalLinks() {
         await showOutline();
         const last = outline.getByRole("link").last();
         const hash = await last.getAttribute("href");
-        const jump =
-          width >= 1280 &&
-          (await last.evaluateHandle((link) => {
-            const state = { painted: false };
-            const landed = () => {
-              // Chrome can drop Home while it paints the fragment jump.
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() => {
-                  state.painted = true;
-                }),
-              );
-            };
-            link.addEventListener(
-              "click",
-              () =>
-                document.addEventListener("scrollend", landed, { once: true }),
-              { once: true },
-            );
-            return state;
-          }));
         await last.click();
         assert.equal(new URL(page.url()).hash, hash);
         await showOutline();
@@ -1469,12 +1503,26 @@ async function legalLinks() {
           `a[href="${hash}"][aria-current="location"]`,
         );
         await marked.waitFor();
-        if (!jump) await page.keyboard.press("Escape");
+        if (width < 1280) await page.keyboard.press("Escape");
         else {
-          await page.waitForFunction((state) => state.painted, jump);
-          await page.keyboard.press("Home");
+          const scroll = async (to: "top" | "bottom") => {
+            const { before, expected, actual } = await page.evaluate((to) => {
+              const before = scrollY;
+              const expected =
+                to === "top"
+                  ? 0
+                  : document.documentElement.scrollHeight - innerHeight;
+              scrollTo({ top: expected, behavior: "instant" });
+              return { before, expected, actual: scrollY };
+            }, to);
+            assert.ok(
+              actual !== before && actual === expected,
+              `${path}: scrolling from ${before} px to the ${to} reached ${actual} px, expected ${expected} px`,
+            );
+          };
+          await scroll("top");
           await marked.waitFor({ state: "hidden" });
-          await page.keyboard.press("End");
+          await scroll("bottom");
           await marked.waitFor();
         }
       }

@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import type { BarLink, LinkTo } from "./content/types.ts";
-import { holdStill } from "./kept-place.ts";
+import { holdStill, smoothSectionLink } from "./kept-place.ts";
 import { Mark } from "./marks.tsx";
 import { isSignedIn } from "./signed-in.ts";
 
@@ -38,16 +38,6 @@ export const hrefFrom = (atHome: boolean, href: string) =>
 /** The public pages share one frame, so moving between them must not reload it. */
 const PUBLIC =
   /^\/(?:docs|privacy|terms|support|blog\/topic\/[\w-]+|(?:blog|guides)(?:\/[\w-]+)?)?(?:#.*)?$/;
-
-let smooth = 0;
-/** Only the way to a section is smooth. Firefox would also smooth its own return to a place. */
-function smoothly() {
-  const root = document.documentElement;
-  root.setAttribute("data-smooth", "");
-  const done = () => root.removeAttribute("data-smooth");
-  clearTimeout(smooth);
-  smooth = window.setTimeout(done, 1600);
-}
 
 const Apart = createContext(false);
 
@@ -79,7 +69,7 @@ export function PublicLink({ href = "", ...props }: ComponentProps<"a">) {
       href={href}
       {...props}
       onClick={(event) => {
-        if (href.startsWith("#")) smoothly();
+        if (href.startsWith("#")) smoothSectionLink();
         props.onClick?.(event);
       }}
     />

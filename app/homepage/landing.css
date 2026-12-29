@@ -114,7 +114,7 @@ html:has(.landing) {
 html:has(.landing) > body {
   background: #040404;
 }
-/* Set once the page has loaded, see nav.tsx. */
+/* Only while following a section link. */
 html[data-smooth]:has(.landing) {
   scroll-behavior: smooth;
 }
