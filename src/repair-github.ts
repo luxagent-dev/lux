@@ -7,9 +7,11 @@ import {
   gh,
   github,
   githubClient,
+  installationAccessToken,
   userAccessToken,
 } from "./github-deployments.ts";
 import type { GithubRequest } from "./github-deployments.ts";
+import { HOSTED_SERVER, LUX_CO_AUTHOR } from "./hosted-service.ts";
 import { localRuntime } from "./runtime.ts";
 import {
   regressionPath,
@@ -95,6 +97,25 @@ export async function validateRepairRepository(
     409,
   );
   return { full_name: repository, default_branch: repo.default_branch };
+}
+/**
+ * Publishes as the Lux app, so its pull requests carry the app's name. The
+ * person who connected GitHub must still be able to push to the repository.
+ */
+export async function repairPublisher(
+  store: PostgresStore,
+  settings: RepairSettings,
+  repository: string,
+): Promise<GithubRequest> {
+  const person = await repairGithub(store, settings);
+  if (!settings.installationId) return person;
+  await validateRepairRepository(person, repository);
+  return githubClient(
+    await installationAccessToken(settings.installationId, repository, {
+      contents: "write",
+      pull_requests: "write",
+    }),
+  );
 }
 export async function publishRepair(
   store: Storage,
@@ -243,7 +264,7 @@ export async function publishRepair(
   );
   const commit = gh.sha.parse(
     await api(prefix + "/git/commits", "POST", {
-      message: plan.title,
+      message: `${plan.title}\n\n${LUX_CO_AUTHOR}`,
       tree: tree.sha,
       parents: [plan.startSha],
     }),
@@ -268,7 +289,7 @@ export async function publishRepair(
     summary: payload.summary,
     steps: [plan.steps],
   };
-  const body = `${payload.description}\n\n${run.execution === "openai_hosted" ? `The agent reported that the regression failed before the fix and passed after it, and that these checks passed: ${workspace.checkScripts.join(", ") || "none configured"}.` : "The same regression failed before the fix and passed after it. Repository tests, type checks, and the UI check passed in the isolated repair worker."} These are local checks, not deployment proof.\n\n[Before](${mediaUrl("before")}) · [After](${mediaUrl("after")})\n\nLux finding: ${plan.findingId}\n\n\`\`\`patch-review\n${JSON.stringify(manifest, null, 2)}\n\`\`\`\n`;
+  const body = `${payload.description}\n\n${run.execution === "openai_hosted" ? `The agent reported that the regression failed before the fix and passed after it, and that these checks passed: ${workspace.checkScripts.join(", ") || "none configured"}.` : "The same regression failed before the fix and passed after it. Repository tests, type checks, and the UI check passed in the isolated repair worker."} These are local checks, not deployment proof.\n\n[Before](${mediaUrl("before")}) · [After](${mediaUrl("after")})\n\nFound and fixed by [Lux](${HOSTED_SERVER}). Finding: ${plan.findingId}\n\n\`\`\`patch-review\n${JSON.stringify(manifest, null, 2)}\n\`\`\`\n`;
   const pr = gh.publishedPull.parse(
     await api(
       prefix + (plan.pullNumber ? `/pulls/${plan.pullNumber}` : "/pulls"),

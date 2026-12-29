@@ -1,6 +1,10 @@
 // Real PostgreSQL, encrypted GitHub access, and the actual native artifact and
 // publication boundaries. OpenAI/GitHub transports are synthetic: no paid calls,
 // external branches or PRs. An encoded credential must never be published.
+// The Lux app opens the pull request, not the person who connected GitHub:
+// - every write uses the app's token, and only for this repository
+// - someone who can't push there can't borrow the app's access to do it
+// - without an app token nothing is written, and the fix stays retryable
 import test from "node:test";
 import * as z from "zod";
 import {
@@ -8,7 +12,7 @@ import {
   repairSettingsSchema,
 } from "../src/repair-plan.ts";
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { mkdir, writeFile } from "node:fs/promises";
 import { database, PostgresStore } from "../src/postgres.ts";
@@ -34,6 +38,12 @@ test(
     Object.assign(process.env, {
       DATABASE_URL: url.toString(),
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+      GITHUB_APP_ID: "7",
+      GITHUB_APP_PRIVATE_KEY: generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+        publicKeyEncoding: { type: "spki", format: "pem" },
+      }).privateKey,
     });
     const pool = database(),
       store = new PostgresStore(`native:${randomUUID()}`);
@@ -42,6 +52,10 @@ test(
     let payload: unknown;
     let posts = 0;
     let readsFail = false;
+    let canPush = true;
+    let appTokenFails = false;
+    const appTokens: unknown[] = [];
+    let pullBody = "";
     t.mock.method(
       globalThis,
       "fetch",
@@ -73,14 +87,43 @@ test(
               },
             ],
           });
+        if (u.pathname === "/app/installations/42/access_tokens") {
+          assert.match(
+            request.headers.get("authorization") || "",
+            /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/,
+          );
+          if (appTokenFails) return new Response("{}", { status: 503 });
+          appTokens.push(await request.json());
+          return Response.json({ token: "app-access" }, { status: 201 });
+        }
         if (readsFail && u.pathname.startsWith("/repos/"))
           return new Response("{}", { status: 503 });
+        if (u.pathname === "/repos/acme/shop") {
+          assert.equal(
+            request.headers.get("authorization"),
+            "Bearer private-github-access",
+            "The person's own access decides whether Lux may publish",
+          );
+          return Response.json({
+            full_name: "acme/shop",
+            default_branch: "main",
+            private: false,
+            permissions: { push: canPush },
+          });
+        }
         if (u.pathname.endsWith("/git/ref/heads/main"))
           return Response.json({ object: { sha: base } });
         if (u.pathname.includes("/git/commits/") && request.method === "GET")
           return Response.json({ tree: { sha: "tree" } });
         if (request.method === "POST") {
           posts++;
+          assert.equal(
+            request.headers.get("authorization"),
+            "Bearer app-access",
+            "The Lux app makes every write",
+          );
+          if (u.pathname.endsWith("/pulls"))
+            pullBody = (await request.json()).body;
           return Response.json(
             u.pathname.endsWith("/pulls")
               ? {
@@ -317,6 +360,22 @@ test(
         /could not verify/,
       );
       readsFail = false;
+      const publish = () =>
+        retainNativeArtifacts(
+          store,
+          run,
+          new AgentsAPI("sk-test-never-real"),
+          "turn",
+          [],
+        );
+      appTokens.length = 0;
+      canPush = false;
+      await assert.rejects(publish(), /cannot push branches/);
+      assert.equal(appTokens.length, 0);
+      canPush = true;
+      appTokenFails = true;
+      await assert.rejects(publish(), /could not verify/);
+      appTokenFails = false;
       assert.equal(posts, 0);
       await store.update("run", run.id, { state: "blocked" });
       assert.equal((await retry()).repair.revision, 2);
@@ -335,6 +394,13 @@ test(
       );
       const saved = await store.get("run", run.id);
       assert.equal(saved.repairResult?.number, 123);
+      assert.deepEqual(appTokens, [
+        {
+          repositories: ["shop"],
+          permissions: { contents: "write", pull_requests: "write" },
+        },
+      ]);
+      assert.match(pullBody, /\[Lux\]\(https:\/\/luxagent\.dev\)/);
       const checks = await store.forRun("evidence", run.id, false);
       assert.equal(
         checks.filter((item) => item.kind === "repair_check").length,
@@ -358,6 +424,7 @@ test(
             paidCalls: 0,
             publicationCount: 1,
             encodedCredentialRejected: true,
+            openedBy: "app",
             runId: run.id,
           },
           null,
