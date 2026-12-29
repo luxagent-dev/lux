@@ -4,7 +4,12 @@
 // renders, or from signing in elsewhere, or switching workspace, shows something
 // else.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
-import { releaseCases, testMatrix, testParts } from "../scripts/test-cases.mjs";
+import {
+  releaseCases,
+  releaseShare,
+  testMatrix,
+  testParts,
+} from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { keptPageScript } from "../web/kept-page.ts";
@@ -719,8 +724,12 @@ try {
       }
       const from = remembered ? page.url() : origin;
       for (const [index, wait] of moments.entries()) {
-        // A release tries each moment once, with or without saved filters.
-        if (testMatrix() === "release" && !!(index % 2) !== remembered)
+        // A release tries each moment once: in one of the workspaces, with or
+        // without saved filters.
+        if (
+          testMatrix() === "release" &&
+          index % 4 !== (workspace ? 2 : 0) + (remembered ? 1 : 0)
+        )
           continue;
         const to = settings[index % settings.length]!;
         const what = `${at}: ${to} after ${wait}ms${remembered ? ", filtered" : ""}`;
@@ -817,33 +826,34 @@ try {
         ? '.sidebar-projects a[href*="/project/"], #runs-nav'
         : '.mobile-menu-bar a[href$="runs"]',
     );
-    for (const buffered of [false, true]) {
+    for (const [buffered, from] of releaseShare(
+      releaseCases([false, true], ["", "/#findings?severity=high&snooze=all"]),
+      workspace ? 1 : 0,
+    )) {
       if (buffered)
         await other.route(origin + "/", async (route) => {
           const response = await route.fetch();
           await route.fulfill({ response, body: await response.body() });
         });
-      for (const from of ["", "/#findings?severity=high&snooze=all"]) {
-        const source = new URL(from || "/", origin).href;
-        await other.goto("about:blank");
-        await other.goto(source, { waitUntil: "commit" });
-        await other.waitForFunction(
-          (key) => sessionStorage.getItem(key),
-          "pressed:" + source,
-        );
-        await other.waitForTimeout(1500);
-        const target = await other.evaluate((key) => {
-          const result = sessionStorage.getItem(key);
-          sessionStorage.removeItem(key);
-          return result;
-        }, "pressed:" + source);
-        assert.ok(target);
-        assert.equal(
-          other.url(),
-          urlFor(target),
-          `${at}: a link as Next starts at ${from || "/"}, buffered ${buffered}`,
-        );
-      }
+      const source = new URL(from || "/", origin).href;
+      await other.goto("about:blank");
+      await other.goto(source, { waitUntil: "commit" });
+      await other.waitForFunction(
+        (key) => sessionStorage.getItem(key),
+        "pressed:" + source,
+      );
+      await other.waitForTimeout(1500);
+      const target = await other.evaluate((key) => {
+        const result = sessionStorage.getItem(key);
+        sessionStorage.removeItem(key);
+        return result;
+      }, "pressed:" + source);
+      assert.ok(target);
+      assert.equal(
+        other.url(),
+        urlFor(target),
+        `${at}: a link as Next starts at ${from || "/"}, buffered ${buffered}`,
+      );
     }
     await other.close();
 

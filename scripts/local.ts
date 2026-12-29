@@ -46,6 +46,14 @@ const unsavedPostgres = [
   "synchronous_commit=off",
   "-c",
   "full_page_writes=off",
+  // Nothing copies this database, and it is gone before old rows matter. With a
+  // database for each test file, looking for them would never stop.
+  "-c",
+  "wal_level=minimal",
+  "-c",
+  "max_wal_senders=0",
+  "-c",
+  "autovacuum=off",
 ];
 const storageImage =
   "ghcr.io/coollabsio/minio@sha256:a4938f37f1be1841b8e7b627ad0207b265345fd0d063e42d7410c78af0e63e68"; // RELEASE.2025-04-22T22-12-26Z
