@@ -198,13 +198,14 @@ async function earlySectionLink() {
 async function slowReload() {
   const { context, page, errors } = await open("", desktop);
   const scripts = /\.js(?:\?|$)/;
-  const gate = Promise.withResolvers<void>();
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => (resume = resolve));
   try {
     await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
     await page.evaluate(() => scrollTo({ top: 3000, behavior: "instant" }));
     await page.waitForFunction(() => history.state?.top === 3000);
     await page.route(scripts, async (route) => {
-      await gate.promise;
+      await gate;
       await route.continue();
     });
     await page.reload({ waitUntil: "commit" });
@@ -220,7 +221,7 @@ async function slowReload() {
       }),
       3500,
     );
-    gate.resolve();
+    resume();
     await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
     await page.waitForLoadState("networkidle");
     assert.equal(
@@ -230,7 +231,7 @@ async function slowReload() {
     );
     assert.deepEqual(errors, []);
   } finally {
-    gate.resolve();
+    resume();
     await context.close();
   }
 }
