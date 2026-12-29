@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 // A reply as Clerk sends it. Its library reads a body as JSON only when the type
 // is exactly this, and Bun's Response.json adds a charset to it.
 export const clerkReply = (body: unknown, status = 200) =>
@@ -24,6 +26,7 @@ export function nativeIdentityFixture(user: string) {
     sessionCreated: Date.now() - 60000,
     connectionOwner: "",
     clerkRequests: 0,
+    clerkDelayMs: 0,
   };
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
@@ -35,6 +38,7 @@ export function nativeIdentityFixture(user: string) {
       throw Error("Unexpected external request");
     }
     state.clerkRequests++;
+    if (state.clerkDelayMs) await delay(state.clerkDelayMs);
     if (path === "/v1/enterprise_connections/ent_fixture")
       return clerkReply({
         object: "enterprise_connection",
