@@ -43,6 +43,7 @@ import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { modelProvider } from "./models.ts";
 import { AgentsAPI } from "./provider.ts";
 import { enqueueScheduled } from "./hosted-runs.ts";
+import { HOSTED_RUN_LIMIT } from "./hosted-capacity.ts";
 import { processRunAdmissions } from "./run-admission.ts";
 import { ensure, UserError, type Run } from "./domain.ts";
 import { APIError } from "openai";
@@ -179,23 +180,25 @@ async function rotatingSelection(
   return result.rows;
 }
 
-// Each workspace contributes at most one batch of places. Walk those places
-// in pages of 20, wrapping the last page to fill spare places. Every workspace
-// gets a turn within ceil(total/20) ticks for a stable set. Rotate the first
-// directory when a page repeats.
+// Page individual schedules. Count up to 20 per workspace. For a stable set
+// every page comes back within ceil(total / 20) ticks.
+// Fill a short page from the front of each queue, so removing a singleton
+// between ticks doesn't strand its neighbour just before the page boundary.
 //
-// Select the oldest schedule and new arrivals first, then rotate retries
-// through any remaining places. Restore original order before admission.
-// A row selected beyond a gap may wait, but cannot take an older row's slot.
+// Larger queues occupy a whole page. Plain intervals can start in order.
+// When a wait or a deadline needs attention, keep the oldest five and one
+// new arrival. The other rows get checked in groups of at least 14 per visit.
 export async function dueSchedules(tick: number) {
   const result = await database().query<{
     owner: string;
     id: string;
     defer: boolean;
+    cycle: string;
   }>(
     `WITH due AS (
        SELECT owner,id,sequence,(data->>'nextRunAt')::bigint AS due,
-         (data->>'scheduleWaitingSince')::bigint AS waiting
+         (data->>'scheduleWaitingSince')::bigint AS waiting,
+         data ?| array['cronExpression','maxScheduledRuns','scheduleEndAt'] AS timed
        FROM lux_records
        WHERE kind='agent' AND data->>'archivedAt' IS NULL
          AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
@@ -204,35 +207,34 @@ export async function dueSchedules(tick: number) {
        SELECT *,row_number() OVER (PARTITION BY owner ORDER BY coalesce(waiting,due),sequence) AS place,
          count(*) OVER (PARTITION BY owner) AS size
        FROM due
+     ), ranked AS (
+       SELECT *,(count(*) FILTER (WHERE place<=$2::bigint) OVER ()+$2-1)/$2 AS pages,
+         CASE WHEN bool_and(waiting IS NULL AND NOT timed) OVER w THEN $2
+              WHEN bool_or(waiting IS NULL AND place>$3::bigint) OVER w THEN $3+1
+              ELSE $3 END AS reserved,
+         row_number() OVER (PARTITION BY owner ORDER BY (place<=$3) DESC,(waiting IS NULL) DESC,place) AS choice
+       FROM queues
+       WINDOW w AS (PARTITION BY owner)
      ), places AS (
-       SELECT owner,row_number() OVER (ORDER BY size DESC,owner,place)-1 AS position,
-         count(*) OVER () AS total,(count(*) OVER () + $2 - 1) / $2 AS pages
-       FROM queues WHERE place<=$2::bigint
-     ), turns AS (
-       SELECT owner,count(*) AS quota,row_number() OVER (ORDER BY owner)-1 AS position,
-         count(*) OVER () AS companies,$1::bigint / pages AS cycle
-       FROM places
-       WHERE (position + total - ($1::bigint % pages) * $2) % total < $2
-       GROUP BY owner,pages
-     ), batches AS (
-       SELECT owner,id,place,size,quota,cycle,
-         (position + companies - cycle % companies) % companies AS turn,
-         count(*) FILTER (WHERE place=1 OR waiting IS NULL) OVER (PARTITION BY owner) AS reserved,
-         row_number() OVER (PARTITION BY owner ORDER BY (place=1 OR waiting IS NULL) DESC,place) AS choice
-       FROM queues JOIN turns USING(owner)
-     ), candidates AS (
-       SELECT *,size-reserved AS retries,quota-reserved AS remaining,
-         choice-reserved-1 AS retry_index
-       FROM batches
+       SELECT *, (row_number() OVER (ORDER BY size DESC,owner,place)-1)/$2 AS batch,
+         $1::bigint % pages AS page, $1::bigint / pages AS cycle
+       FROM ranked
+       WHERE CASE WHEN size<=$2 OR choice<=reserved THEN true
+         ELSE (choice-reserved-1 + ($1::bigint/pages)*($2-reserved)) % (size-reserved) < $2-reserved END
+     ), selected AS (
+       SELECT * FROM places ORDER BY (batch=page) DESC,place,size,owner LIMIT $2
      )
-     SELECT owner,id,place>row_number() OVER (PARTITION BY owner ORDER BY place) AS defer
-     FROM candidates
-     WHERE CASE WHEN choice<=reserved OR remaining<=0 THEN choice<=quota
-       ELSE (retry_index + retries - (cycle * remaining) % retries) % retries < remaining END
-     ORDER BY turn,place`,
-    [tick, 20],
+     SELECT owner,id,cycle,place>row_number() OVER (PARTITION BY owner ORDER BY place) AS defer
+     FROM selected
+     ORDER BY bool_or(batch=page) OVER (PARTITION BY owner) DESC,owner,place`,
+    [tick, 20, HOSTED_RUN_LIMIT],
   );
-  return result.rows;
+  // Rotate first use of the directory budget without changing admission order.
+  const owners = [...new Set(result.rows.map((row) => row.owner))];
+  if (owners.length < 2) return result.rows;
+  const first = owners[Number(result.rows[0]!.cycle) % owners.length];
+  const index = result.rows.findIndex((row) => row.owner === first);
+  return result.rows.slice(index).concat(result.rows.slice(0, index));
 }
 
 export async function automationOwners(
