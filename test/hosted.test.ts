@@ -3478,16 +3478,43 @@ test(
             assert(result.output.includes("reader@example.test"));
             delivered.push(action.call_id);
           };
-          const runner = new Runner(worker, api);
           const padding = "x".repeat(30000);
-          runner.tool = async () => ({
-            text: `${padding} reader@example.test`,
-          });
-          for (const enabled of [false, true]) {
+          for (const mode of ["off", "on", "older worker", "policy changed"]) {
+            const enabled = mode !== "off";
+            // Older images never ask. A current image can also see the old
+            // setting immediately before a workspace turns redaction on.
+            const client = new Proxy(worker, {
+              get(target, key) {
+                if (
+                  key !== "shouldRedactTraceEmails" ||
+                  !enabled ||
+                  mode === "on"
+                )
+                  return Reflect.get(target, key);
+                if (mode === "older worker") return () => false;
+                return async () => {
+                  const previous = await worker.shouldRedactTraceEmails();
+                  assert.equal(previous, false);
+                  await store.query(
+                    "UPDATE lux_workspace_data_controls SET settings=$2 WHERE owner=$1",
+                    [workspace, { redactEmails: true }],
+                  );
+                  return previous;
+                };
+              },
+            });
+            const runner = new Runner(client, api);
+            runner.tool = async () => ({
+              text: `first@example.test ${padding} reader@example.test`,
+            });
             await store.query(
               "INSERT INTO lux_workspace_data_controls(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
-              [workspace, { redactEmails: enabled }],
+              [
+                workspace,
+                { redactEmails: enabled && mode !== "policy changed" },
+              ],
             );
+            const before = objectReads;
             const callId = randomUUID();
             await runner.execute(run, {
               type: "function_call",
@@ -3497,6 +3524,7 @@ test(
               arguments: {},
             });
             assert.equal(delivered.at(-1), callId);
+            assert.equal(objectReads - before, 1, mode);
             assert.equal(
               (await worker.call(run.id, `explore:${sessionId}`, callId))
                 ?.state,
@@ -3513,13 +3541,45 @@ test(
             assert.equal(
               JSON.parse(body).result.output,
               JSON.stringify({
-                text: `${padding} ${enabled ? "[redacted]" : "reader@example.test"}`,
+                text: `${enabled ? "[redacted]" : "first@example.test"} ${padding} ${enabled ? "[redacted]" : "reader@example.test"}`,
               }),
             );
             assert.equal(
               saved.trace?.payloadHash,
               createHash("sha256").update(body).digest("hex"),
             );
+            if (mode === "older worker") {
+              const { trace, phase, kind, contextId, action } = saved;
+              await assert.rejects(
+                async () =>
+                  worker.insert("evidence", {
+                    runId: run.id,
+                    phase,
+                    kind,
+                    contextId,
+                    action,
+                    observation: {
+                      body: body
+                        .replace("[redacted]", "first@example.test")
+                        .slice(0, 30000),
+                    },
+                    trace: {
+                      ...trace,
+                      source: "corrupt",
+                      payloadHash: "0".repeat(64),
+                    },
+                  }),
+                /Trace content integrity check failed/,
+              );
+              // Reading a completed trace must not depend on replay state.
+              await store.query("DELETE FROM lux_rpc WHERE run_id=$1", [
+                run.id,
+              ]);
+              assert.equal(
+                (await store.get("evidence", step.id)).observation.body,
+                body,
+              );
+            }
           }
         },
       );
