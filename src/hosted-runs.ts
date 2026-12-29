@@ -37,7 +37,7 @@ import {
   UnsupportedExecutionPolicy,
   type PreviewPreparation,
 } from "./native-execution.ts";
-import { prepareRepair } from "./repair.ts";
+import { prepareRepair, repairRequesterId } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
   runCostLimit,
@@ -528,6 +528,14 @@ export async function enqueue(
     await requireSelectedInputFiles(store, agent.projectId, agent.inputFiles);
     const project =
       fix?.snapshot.project || (await store.get("project", agent.projectId));
+    const requesterId =
+      repairRequest && source === "web" && !scheduled
+        ? await repairRequesterId(
+            store,
+            currentWorkspaceRequest(),
+            project.repairSettings?.installationId,
+          )
+        : undefined;
     await runApiTokens(store, project, agent);
     await lockHostedAdmission(store);
     if (!local) await requireHostedCapacity(store);
@@ -580,6 +588,7 @@ export async function enqueue(
       ),
     );
     run = await store.update("run", run.id, {
+      ...(requesterId ? { repairRequesterId: requesterId } : {}),
       startedBy:
         currentWorkspaceRequest()?.actor || automation?.actor || store.owner,
     });
