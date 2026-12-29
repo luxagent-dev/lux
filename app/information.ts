@@ -1,5 +1,5 @@
 // The words of the information pages.
-export const SUPPORT_EMAIL = "support@luxagent.dev";
+export { SUPPORT_EMAIL } from "../src/hosted-service.ts";
 
 // The day the Privacy and Terms text on the site last changed.
 const POLICIES_UPDATED = "Last updated December 29, 2026";
@@ -72,7 +72,7 @@ export const informationPages: Record<string, PublicPage> = {
             ["Payments and credits", "Stripe and Metronome"],
             [
               "Email",
-              "Resend receives the address and message, which can describe a finding.",
+              "Resend receives the address and message, which can describe a finding or be a report you send Lux support.",
             ],
             [
               "Logs",

@@ -158,6 +158,7 @@ import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
 import { logFailure, observe, recordRequestFailure } from "./observability.ts";
 import { receiveBrowserDiagnostic } from "./browser-diagnostics.ts";
+import { sendFeedback } from "./feedback.ts";
 import { readRunDiagnostics } from "./run-diagnostics.ts";
 import {
   DEFAULT_MODEL,
@@ -697,6 +698,15 @@ async function handleHostedAPI(
   if (path === "/api/diagnostics/browser" && method === "POST")
     return send(
       await receiveBrowserDiagnostic(await jsonBody(request, 8192), store),
+      202,
+    );
+  if (path === "/api/feedback" && method === "POST")
+    return send(
+      await sendFeedback(
+        store,
+        await jsonBody(request, 32768),
+        currentWorkspaceRequest()?.actor || owner,
+      ),
       202,
     );
   if (

@@ -168,6 +168,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /projects/{id}/linear": { roles: ["admin", "operator", "viewer"] },
   "PUT /projects/{id}/linear": { roles: ["admin"], policy: "credentials" },
   "POST /diagnostics/browser": { roles: ["admin", "operator"] },
+  "POST /feedback": { roles: ["admin", "operator"] },
   "GET /agents/{id}/verification-defaults": {
     roles: ["admin", "operator", "viewer"],
   },

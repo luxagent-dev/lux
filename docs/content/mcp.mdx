@@ -42,6 +42,18 @@ You choose these when you sign in. An agent sees only the tools it has permissio
 | `review` | Ask for changes to a pull request, close it or merge it |
 | `cleanup` | Delete projects and agents |
 
+## Report a problem with Lux
+
+`lux_post_feedback` sends Lux support a bug in Lux or a feature you're missing. Your agent should show you the text before it sends it. For example:
+
+```text
+Tell Lux support that my last run stopped early, and include the run.
+```
+
+Support gets the text, your account ID, and the run and request if the agent adds them. Lux removes common forms of passwords and tokens, but check the text yourself. You can send 10 reports a day. To get an answer, write to [support@luxagent.dev](mailto:support@luxagent.dev).
+
+A server you host yourself doesn't send reports.
+
 ## Company workspaces
 
 A tool works in your personal workspace unless you name another. `lux_get_workspaces` lists them. Pass the ID as `workspace`. Your role there still applies.
