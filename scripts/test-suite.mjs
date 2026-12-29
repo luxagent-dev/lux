@@ -355,22 +355,19 @@ const bunFiles =
 const nodeFiles = orderedFiles.filter((file) => !bunFiles.includes(file));
 const bothRunners = bunFiles.length > 0 && nodeFiles.length > 0;
 // Bun picks its own file order, so a long file can start last and leave the
-// machine waiting for it alone. The long files get their own share of the workers
-// and start at once.
-const bunWorkers = bothRunners ? Math.max(1, concurrency - 1) : concurrency;
-const time = (files) =>
-  files.reduce((total, file) => total + executionDurations[file], 0);
+// machine waiting for it alone. The long files are less than half of the work and
+// get half of the workers, so they end first. The few Node files end long before.
 const longFiles = bunFiles.filter((file) => executionDurations[file] >= 15_000);
-const longWorkers = Math.min(
-  bunWorkers - 1,
-  Math.round((bunWorkers * time(longFiles)) / time(bunFiles)),
-);
+const longWorkers = Math.floor(concurrency / 2);
 const bunGroups =
-  isolated && longWorkers > 0 && longFiles.length < bunFiles.length
+  isolated &&
+  longWorkers > 0 &&
+  longFiles.length > 0 &&
+  longFiles.length < bunFiles.length
     ? [
         {
           files: bunFiles.filter((file) => !longFiles.includes(file)),
-          concurrency: bunWorkers - longWorkers,
+          concurrency: concurrency - longWorkers,
           report: "test-results/suite-unit-bun.xml",
         },
         {
@@ -382,7 +379,7 @@ const bunGroups =
     : [
         {
           files: bunFiles,
-          concurrency: bunWorkers,
+          concurrency,
           report: "test-results/suite-unit-bun.xml",
         },
       ];

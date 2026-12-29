@@ -365,13 +365,12 @@ try {
       await product.getByRole("button", { name: "Filter" }).last().click();
       const menu = page.getByRole("menu", { name: "Filter" });
       await menu.waitFor();
-      assert.ok(
-        await menu.evaluate(
-          (element) =>
-            !!element.closest(".landing") &&
-            getComputedStyle(element).backgroundColor === "rgb(23, 23, 23)",
-        ),
-        "A menu must open inside the page's root, where its styles apply.",
+      // Its styles only apply inside the page's root.
+      await page.waitForFunction(
+        (element) =>
+          !!element?.closest(".landing") &&
+          getComputedStyle(element).backgroundColor === "rgb(23, 23, 23)",
+        await menu.elementHandle(),
       );
       await page.screenshot({ path: `${output}/${name}-menu.png` });
       await page.keyboard.press("Escape");
