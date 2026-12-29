@@ -256,7 +256,7 @@ export async function directorySchedules(
         directory.clerkDelayMs = ms;
         const before = directory.clerkRequests;
         await tick();
-        const first = started.size;
+        const first: number = started.size;
         for (const { data: agent } of await schedules()) {
           if (agent.scheduledRuns === 1) {
             assert.ok(agent.nextRunAt <= Date.now());
