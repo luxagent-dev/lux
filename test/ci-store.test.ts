@@ -25,6 +25,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   stat,
   symlink,
@@ -34,6 +35,9 @@ import {
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
+import { GithubQueue } from "../scripts/queue-github.mjs";
+import { releaseBundles } from "../scripts/queue-reconcile.mjs";
+import { ciStore } from "./ci-store-fixture.ts";
 
 const run = promisify(execFile);
 const script = join(process.cwd(), "scripts/ci-store.mjs");
@@ -584,6 +588,111 @@ test("a reader never sees a partial artifact", async () => {
     }
     await writer;
     for (const size of sizes) assert.equal(size, 8 << 20);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("the queue reads release receipts and integration results from separate stores", async () => {
+  const base = await mkdtemp(join(tmpdir(), "lux-receipts-"));
+  const previous = process.env.LUX_CI_STORE;
+  try {
+    const receipt = { queueOwner: "123", sha: "a".repeat(40) };
+    const acceptance = { runId: "existing-run" };
+    const name = "queue-production-123-1";
+    const store = await ciStore(base, {
+      ["123/" + name]: {
+        "release-receipt.json": receipt,
+        "release-acceptance.json": acceptance,
+      },
+      "123/queue-receipt-abc": { "receipt.json": { ok: true } },
+    });
+    process.env.LUX_CI_STORE = store;
+    const queue = new GithubQueue();
+    const release = { owner: "123" };
+    const current = join(store + "-control", "runs/123", name);
+    const legacy = join(store, "runs/123", name);
+    await rename(current, legacy);
+    assert.deepEqual(await releaseBundles(queue, release), []);
+    assert.deepEqual(
+      (await queue.artifacts(123)).map((a) => a.name),
+      ["queue-receipt-abc"],
+    );
+    assert.deepEqual(await queue.download(123, "queue-receipt-abc"), {
+      ok: true,
+    });
+    await rename(legacy, current);
+    assert.deepEqual(await releaseBundles(queue, release), [
+      { receipt, acceptance, outcome: undefined },
+    ]);
+  } finally {
+    if (previous === undefined) delete process.env.LUX_CI_STORE;
+    else process.env.LUX_CI_STORE = previous;
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("release selections and cleanup audits stay private through pruning and removal", async () => {
+  const f = await fixture();
+  const control = f.store + "-control";
+  try {
+    await mkdir(control, { mode: 0o700 });
+    const selection = "queue-selection-100-1";
+    const audit = "release-cleanup-audit-100";
+    const put = (name: string) =>
+      cli(f, ["put"], {
+        INPUT_NAME: name,
+        INPUT_PATH: "receipt.json",
+        LUX_CI_STORE_MAX_BYTES: "1",
+      });
+    await put("queue-gate-abc");
+    await put(selection);
+    const listed = JSON.parse(
+      (await cli(f, ["list", "--release", "100"])).stdout,
+    );
+    assert.deepEqual(
+      listed.map((item: { name: string }) => item.name),
+      [selection],
+    );
+    await cli(f, ["get", selection, "--dir", "selected"]);
+    await put(audit);
+    await cli(f, ["get", audit, "--dir", "audited"]);
+    for (const folder of ["selected", "audited"])
+      assert.equal(
+        await readFile(join(f.workspace, folder, "receipt.json"), "utf8"),
+        '{"ok":true}\n',
+      );
+    assert.deepEqual(await readdir(join(control, "runs/100")), [audit]);
+    await cli(f, ["remove", audit]);
+    assert.deepEqual(await readdir(join(control, "runs/100")), []);
+    assert.deepEqual(await readdir(join(f.store, "runs/100")), [
+      "queue-gate-abc",
+    ]);
+    await put(selection);
+    await cli(f, ["prune", "--release"], { LUX_CI_STORE_MAX_BYTES: "0" });
+    assert.deepEqual(await readdir(join(control, "runs/100")), []);
+    assert.equal((await stat(control)).mode & 0o777, 0o700);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("release jobs require an owner-only store under a protected parent", async () => {
+  const f = await fixture();
+  const control = f.store + "-control";
+  try {
+    const name = "queue-production-100-1";
+    const save = () =>
+      cli(f, ["put"], { INPUT_NAME: name, INPUT_PATH: "receipt.json" });
+    await assert.rejects(save(), /owner-only/);
+    await mkdir(control, { mode: 0o700 });
+    await chmod(control, 0o770);
+    await assert.rejects(save(), /owner-only/);
+    await chmod(control, 0o700);
+    await save();
+    await chmod(f.base, 0o770);
+    await assert.rejects(cli(f, ["get", name]), /protected parent/);
+    assert.deepEqual(await readdir(f.store), []);
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }
