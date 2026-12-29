@@ -1442,6 +1442,26 @@ async function legalLinks() {
         await showOutline();
         const last = outline.getByRole("link").last();
         const hash = await last.getAttribute("href");
+        const jump =
+          width >= 1280 &&
+          (await last.evaluateHandle((link) => {
+            const state = { painted: false };
+            const landed = () => {
+              // Chrome can drop Home while it paints the fragment jump.
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  state.painted = true;
+                }),
+              );
+            };
+            link.addEventListener(
+              "click",
+              () =>
+                document.addEventListener("scrollend", landed, { once: true }),
+              { once: true },
+            );
+            return state;
+          }));
         await last.click();
         assert.equal(new URL(page.url()).hash, hash);
         await showOutline();
@@ -1449,8 +1469,9 @@ async function legalLinks() {
           `a[href="${hash}"][aria-current="location"]`,
         );
         await marked.waitFor();
-        if (width < 1280) await page.keyboard.press("Escape");
+        if (!jump) await page.keyboard.press("Escape");
         else {
+          await page.waitForFunction((state) => state.painted, jump);
           await page.keyboard.press("Home");
           await marked.waitFor({ state: "hidden" });
           await page.keyboard.press("End");
