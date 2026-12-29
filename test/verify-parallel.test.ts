@@ -57,10 +57,12 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
    require('node:child_process').spawn(process.execPath,['-e',"setTimeout(()=>require('node:fs').writeFileSync(process.env.VERIFY_ROOT+'/escaped','yes'),1800)"],{stdio:'ignore'});
    touch('grandchild-started');process.on('SIGTERM',()=>{});setInterval(()=>{},100);return;
   }
+  if(mode==='worker-overlap')await wait('unit-started');
   if(mode==='native-warm-image'){await wait('production-build-started');mark('worker-finished');touch('worker-finished');return;}
   await new Promise(r=>setTimeout(r,80));mark('worker-finished');touch('worker-finished');return;
  }
  mark('check '+args.join(' '));touch('checks-started');
+ if(args.join(' ')==='run test')touch('unit-started');
  if(mode==='unit-browser-overlap'&&args.join(' ')==='run test'){touch('unit-active');await wait('browser-overlap');}
 
  if(mode==='native-browser-contention'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await new Promise(r=>setTimeout(r,200));fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
@@ -177,7 +179,7 @@ if(!['browser','unit'].includes(process.env.VERIFY_SUITE))await wait('worker-sta
 }
 
 test("the worker overlaps checks and every completed stage has a receipt", async () => {
-  const result = await verify("pass");
+  const result = await verify("worker-overlap");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.receipt.stages.length, 13);
   assert(result.receipt.stages.every((stage: any) => stage.exitCode === 0));
