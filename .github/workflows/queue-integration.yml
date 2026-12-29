@@ -264,7 +264,6 @@ jobs:
       LUX_TEST_SHARDS: "2"
       LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 8 }}
     steps:
-      - *a1
       - *a2
       - *a3
       - uses: ./.github/actions/browser-tools
@@ -360,7 +359,6 @@ jobs:
       LUX_TEST_CONCURRENCY: ${{ (vars.LUX_CHECKS_RUNNER || matrix.shard == 2) && 4 || 5 }}
       LUX_CI_SLOTS: ${{ vars.LUX_CHECKS_RUNNER && 5 || 6 }}
     steps:
-      - *a1
       - *a2
       - *a3
       # Builds the image that self-hosters run and starts it with compose.yaml and
@@ -391,7 +389,7 @@ jobs:
         env:
           LUX_TEST_SHARD: "2"
           LUX_TEST_SHARDS: "2"
-          LUX_TEST_CONCURRENCY: "3"
+          LUX_TEST_CONCURRENCY: "4"
         run: |
           (
             node scripts/local.ts test-unit && result=success || result=failure
@@ -548,7 +546,6 @@ jobs:
       LUX_CI_WAIT_FOR_BUILD: "true"
       LUX_CI_WAIT_FOR_WORKER: "true"
     steps: &service-steps
-      - *a1
       - *a2
       - *a3
       - uses: ./.github/actions/browser-tools
