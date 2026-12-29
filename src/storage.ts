@@ -22,6 +22,7 @@ export type RunSelection = {
 };
 export type RunCheck = Pick<Run, "state" | "deadline">;
 export interface Storage {
+  shouldRedactTraceEmails(): Result<boolean>;
   traceCursor(runId: string, sessionId: string): Result<TraceCursor>;
   knownFindings(
     runId: string,
