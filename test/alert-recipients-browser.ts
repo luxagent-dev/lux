@@ -23,6 +23,7 @@
 // - The screens break at phone or desktop width, or in light or dark.
 // Uses the production Next server and PostgreSQL. Clerk and the email provider
 // are local fixtures; nothing leaves the machine.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import { openSetting, openSettingsMenu } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -546,24 +547,26 @@ try {
   assert.equal(erinRow.state, "expired");
   // Every state at once, at both widths and themes.
   await add(alice, address("a-person-with-a-very-long-email-address-here"));
-  for (const width of [1440, 390])
-    for (const theme of ["light", "dark"] as const) {
-      const view = await open(alice, width, theme);
-      const panel = await openEmail(view.page);
-      await panel.getByText("Link expired").waitFor();
-      await panel.getByText("Unsubscribed").waitFor();
-      // A scroll edge must not cut a button through its label.
-      await panel
-        .getByRole("heading", { name: "Other people" })
-        .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
-      await audit(view.page, `all-states-${width}-${theme}`);
-      await panel
-        .getByRole("button", { name: "Add person" })
-        .scrollIntoViewIfNeeded();
-      await audit(view.page, `all-states-end-${width}-${theme}`);
-      await view.context.unrouteAll({ behavior: "ignoreErrors" });
-      await view.context.close();
-    }
+  for (const [width, theme] of releaseCases([1440, 390], [
+    "light",
+    "dark",
+  ] as const)) {
+    const view = await open(alice, width, theme);
+    const panel = await openEmail(view.page);
+    await panel.getByText("Link expired").waitFor();
+    await panel.getByText("Unsubscribed").waitFor();
+    // A scroll edge must not cut a button through its label.
+    await panel
+      .getByRole("heading", { name: "Other people" })
+      .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
+    await audit(view.page, `all-states-${width}-${theme}`);
+    await panel
+      .getByRole("button", { name: "Add person" })
+      .scrollIntoViewIfNeeded();
+    await audit(view.page, `all-states-end-${width}-${theme}`);
+    await view.context.unrouteAll({ behavior: "ignoreErrors" });
+    await view.context.close();
+  }
   for (const state of ["pending", "unsubscribed"] as const) {
     const phone = await open(undefined, 390, "dark");
     await phone.page.goto(
@@ -744,27 +747,27 @@ try {
   await scoped(luxInbox, { projectIds: [luxId] });
   await scoped(docsInbox, { projectIds: [docsId] });
   await scoped(everyInbox, {});
-  for (const theme of ["light", "dark"] as const)
-    for (const width of [1440, 390]) {
-      const view = await open(nina, width, theme);
-      const panel = await openEmail(view.page);
-      await panel.getByText("Docs", { exact: true }).waitFor();
-      await panel.getByText("Lux", { exact: true }).waitFor();
+  for (const [theme, width] of releaseCases(
+    ["light", "dark"] as const,
+    [1440, 390],
+  )) {
+    const view = await open(nina, width, theme);
+    const panel = await openEmail(view.page);
+    await panel.getByText("Docs", { exact: true }).waitFor();
+    await panel.getByText("Lux", { exact: true }).waitFor();
+    await panel
+      .getByRole("heading", { name: "Other people" })
+      .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
+    await audit(view.page, `projects-${width}-${theme}`);
+    if (width === 1440 && theme === "light") {
       await panel
-        .getByRole("heading", { name: "Other people" })
-        .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
-      await audit(view.page, `projects-${width}-${theme}`);
-      if (width === 1440 && theme === "light") {
-        await panel
-          .getByRole("button", { name: `Resend link to ${docsInbox}` })
-          .click();
-        await view.page
-          .getByText(`Confirmation sent to ${docsInbox}.`)
-          .waitFor();
-      }
-      await view.context.unrouteAll({ behavior: "ignoreErrors" });
-      await view.context.close();
+        .getByRole("button", { name: `Resend link to ${docsInbox}` })
+        .click();
+      await view.page.getByText(`Confirmation sent to ${docsInbox}.`).waitFor();
     }
+    await view.context.unrouteAll({ behavior: "ignoreErrors" });
+    await view.context.close();
+  }
   for (const email of [luxInbox, docsInbox, everyInbox])
     await act(linkFor(email), "confirm");
   const subjects = (email: string) =>
@@ -915,13 +918,19 @@ try {
   )("Company bug");
   assert.equal(await deliver(), 1);
   assert.equal(sentTo(ivan).at(-1)!.message.subject, "Bug found: Company bug");
-  for (const width of [1440, 390]) {
-    const adminView = await open(admin, width, "light", workspace);
-    const panel = await openEmail(adminView.page);
-    await panel.getByText(ivan).waitFor();
-    await audit(adminView.page, `company-admin-${width}`);
-    await adminView.context.unrouteAll({ behavior: "ignoreErrors" });
-    await adminView.context.close();
+  for (const [who, width] of releaseCases(
+    ["admin", "member"] as const,
+    [1440, 390],
+  )) {
+    if (who === "admin") {
+      const adminView = await open(admin, width, "light", workspace);
+      const panel = await openEmail(adminView.page);
+      await panel.getByText(ivan).waitFor();
+      await audit(adminView.page, `company-admin-${width}`);
+      await adminView.context.unrouteAll({ behavior: "ignoreErrors" });
+      await adminView.context.close();
+      continue;
+    }
     const memberView = await open(member, width, "light", workspace);
     await memberView.page.goto(origin);
     await openSettingsMenu(memberView.page);

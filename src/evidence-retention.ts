@@ -124,6 +124,7 @@ function reportDeletionFailure(
 
 // At most 100 objects and one storage request per selected account. Owner-level
 // attempt clocks survive successful deletion, so failed accounts rotate fairly.
+// `finished` means that it had time to look at everything and found nothing.
 export async function deleteExpiredEvidence(
   limit = 100,
   deadline = Date.now() + 5000,
@@ -135,7 +136,13 @@ export async function deleteExpiredEvidence(
   ensure(Number.isFinite(deadline), "Invalid evidence maintenance deadline.");
   const started = Date.now();
   deadline = Math.min(deadline, started + 10000);
-  if (started >= deadline) return 0;
+  if (started >= deadline) return { deleted: 0, finished: false };
+  // Lines quoted from a private repository go with the run's evidence.
+  await database().query(
+    `DELETE FROM lux_private_code c USING lux_records r
+       LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+     WHERE r.owner=c.owner AND r.kind='run' AND r.id=c.run_id AND ${expiredRun}`,
+  );
   const candidates = await database().query(
     `WITH expired AS (
     SELECT e.owner,e.id,e.sequence,e.evidence_cleanup_attempted_at,
@@ -220,6 +227,7 @@ export async function deleteExpiredEvidence(
       log.error("Evidence maintenance needs another attempt.", error);
     }
   }
+  let finished = !candidates.rows.length;
   if (Date.now() < deadline) {
     const replay = await database().query(
       `SELECT r.owner,r.id FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
@@ -228,6 +236,7 @@ export async function deleteExpiredEvidence(
       ORDER BY r.sequence LIMIT $1`,
       [limit],
     );
+    if (replay.rows.length) finished = false;
     const groups = new Map<string, string[]>();
     for (const row of replay.rows) {
       const ids = groups.get(row.owner) || [];
@@ -246,8 +255,9 @@ export async function deleteExpiredEvidence(
   }
   if (Date.now() < deadline) {
     try {
-      await markCleanedRuns();
+      if (await markCleanedRuns()) finished = false;
     } catch (error) {
+      finished = false;
       log.error("Marking cleaned runs needs another attempt.", error);
     }
   }
@@ -262,7 +272,7 @@ export async function deleteExpiredEvidence(
     deadlineReached: Date.now() >= deadline,
     backlog,
   });
-  return deleted;
+  return { deleted, finished: finished && Date.now() < deadline };
 }
 
 // Marks expired runs whose stored objects, evidence records and replay data are
@@ -287,6 +297,7 @@ export async function markCleanedRuns(limit = 500) {
         AND NOT EXISTS(SELECT 1 FROM lux_calls c WHERE c.owner=r.owner AND c.run_id=r.id AND c.state='done')
         AND NOT EXISTS(SELECT 1 FROM lux_rpc q WHERE q.run_id=r.id AND q.state IN ('done','rejected'))
         AND NOT EXISTS(SELECT 1 FROM lux_commands m WHERE m.run_id=r.id)
+        AND NOT EXISTS(SELECT 1 FROM lux_private_code q WHERE q.owner=r.owner AND q.run_id=r.id)
       ORDER BY r.sequence LIMIT $1)`,
     [limit],
   );

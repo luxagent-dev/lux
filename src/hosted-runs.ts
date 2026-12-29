@@ -29,7 +29,8 @@ import {
   lockHostedAdmission,
   requireHostedCapacity,
 } from "./hosted-capacity.ts";
-export { HOSTED_RUN_LIMIT, hostedRunCount } from "./hosted-capacity.ts";
+export { hostedRunCount } from "./hosted-capacity.ts";
+import { platformLimits } from "./platform-limits.ts";
 import {
   nativeExecution,
   NATIVE_RUN_SQL,
@@ -37,7 +38,7 @@ import {
   UnsupportedExecutionPolicy,
   type PreviewPreparation,
 } from "./native-execution.ts";
-import { prepareRepair } from "./repair.ts";
+import { prepareRepair, repairRequesterId } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
   runCostLimit,
@@ -423,12 +424,7 @@ async function reserveAllowance(
   );
   const limits = await accountLimits(store);
   await requireWorkspaceCapacity(store, limits.concurrent_runs);
-  const globalLimit = Number(process.env.LUX_MONTHLY_CENTS || 100000);
-  ensure(
-    Number.isInteger(globalLimit) && globalLimit > 0,
-    "Invalid global spending limit.",
-    503,
-  );
+  const { monthlyCents: globalLimit } = await platformLimits(store);
   const globalUsage = await store.query(
     `INSERT INTO lux_usage(owner,month,cents) VALUES('__platform__',date_trunc('month',now() AT TIME ZONE 'UTC')::date,$1) ON CONFLICT(owner,month) DO UPDATE SET cents=lux_usage.cents+EXCLUDED.cents WHERE lux_usage.cents+EXCLUDED.cents<=$2 RETURNING cents`,
     [reservedCents, globalLimit],
@@ -529,6 +525,14 @@ export async function enqueue(
     await requireSelectedInputFiles(store, agent.projectId, agent.inputFiles);
     const project =
       fix?.snapshot.project || (await store.get("project", agent.projectId));
+    const requesterId =
+      repairRequest && source === "web" && !scheduled
+        ? await repairRequesterId(
+            store,
+            currentWorkspaceRequest(),
+            project.repairSettings?.installationId,
+          )
+        : undefined;
     await runApiTokens(store, project, agent);
     await lockHostedAdmission(store);
     if (!local) await requireHostedCapacity(store);
@@ -587,6 +591,7 @@ export async function enqueue(
       ),
     );
     run = await store.update("run", run.id, {
+      ...(requesterId ? { repairRequesterId: requesterId } : {}),
       startedBy:
         currentWorkspaceRequest()?.actor || automation?.actor || store.owner,
     });

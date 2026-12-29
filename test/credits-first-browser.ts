@@ -8,7 +8,15 @@
 // saved with credits on a model or a machine they can't pay for; changing every
 // agent's model fails because one schedule uses credits; the page asks for a key
 // when the credits ran out, or offers credits to a member who can't buy them;
-// the form scrolls sideways on a phone.
+// an agent is created on, or moved to, a provider that has no saved key and
+// that credits can't pay for, whether that is OpenAI or Google; a default model
+// that can't run is saved; a refused change leaves some agents changed; an agent
+// from before the rule can no longer be renamed; the rule applies on a server
+// without credits; the form lets someone save such an agent, or doesn't say how
+// to go on; an old agent without a key only gets the key form, and is never
+// offered Claude; switching starts a run, holds credits or moves a schedule to
+// credits; a member who can't add keys is told to add one; the form scrolls
+// sideways on a phone.
 // Built dashboard, real handlers and PostgreSQL; sign-in, GitHub and Anthropic
 // are synthetic, so nothing is charged.
 // Evidence: test-results/enterprise/credits-first-browser.
@@ -16,10 +24,20 @@ import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
+import { testMatrix } from "../scripts/test-cases.mjs";
+import {
+  chooseAgentModel,
+  closeAgentSetting,
+  nameAgent,
+  openAgentSetting,
+} from "./agent-actions.ts";
+import { insideOpenMenu } from "./ui-audit.ts";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
+import { MODELS } from "../src/models.ts";
 import { PostgresStore } from "../src/postgres.ts";
+import { suggestedCostCents } from "../src/run-advice.ts";
 import { enqueueScheduled } from "../src/hosted-runs.ts";
 import { settlePrepaid } from "../src/prepaid.ts";
 import { settleReservation } from "../src/account-allowances.ts";
@@ -80,6 +98,10 @@ const saveKey = (owner: string, provider: "openai" | "anthropic" | "google") =>
         "INSERT INTO lux_provider_keys(owner,provider,value,validated) VALUES($1,$2,$3,true)",
         [owner, provider, seal("key-offline-test", `${owner}:${provider}`)],
       );
+async function dropKeys(owner: string) {
+  await f.pool.query("DELETE FROM lux_openai_keys WHERE owner=$1", [owner]);
+  await f.pool.query("DELETE FROM lux_provider_keys WHERE owner=$1", [owner]);
+}
 const setBalance = (owner: string, cents: number) =>
   f.pool.query(
     `INSERT INTO lux_prepaid_accounts(owner,stripe_customer_id,metronome_customer_id,metronome_contract_id,available_usd_micros)
@@ -167,6 +189,7 @@ try {
   {
     // A default model that someone chose always wins.
     const user = person();
+    await saveKey(`clerk:${user}`, "openai");
     await f.call(user, "/account/launch-defaults", "PATCH", {
       model: "gpt-6-luna",
     });
@@ -178,7 +201,65 @@ try {
     delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
     const made = await f.call(person(), "/setup", "POST", setup());
     assert.equal(made.data.agent.model, undefined);
+    // Everyone needs a key there, so an agent can come before the key.
+    for (const model of ["gpt-6-luna", "gemini-4-carbon"])
+      assert.equal(
+        (await f.call(person(), "/setup", "POST", setup({ model }))).status,
+        201,
+      );
     process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-offline-test";
+  }
+
+  // A provider that credits can't pay for needs a saved key first.
+  for (const [provider, model, needs] of [
+    ["openai", "gpt-6-luna", /GPT-6 Luna needs an OpenAI key/],
+    ["google", "gemini-4-carbon", /Gemini 4 Carbon needs a Google key/],
+  ] as const) {
+    const user = person();
+    const owner = `clerk:${user}`;
+    const made = await f.call(user, "/setup", "POST", setup());
+    const { id, projectId, task } = made.data.agent;
+    const refused = async () => {
+      for (const [path, method, body] of [
+        ["/setup", "POST", setup({ model })],
+        ["/agents", "POST", { projectId, name: "Second", task, model }],
+        [`/agents/${id}`, "PATCH", { model }],
+        [`/agents/${id}/copy`, "POST", { model }],
+        ["/account/launch-defaults", "PATCH", { model }],
+        ["/account/launch-defaults", "PUT", { model }],
+        [
+          "/account/launch-defaults",
+          "PATCH",
+          { model, applyToExistingAgents: true },
+        ],
+      ] as const) {
+        const response = await f.call(user, path, method, body);
+        assert.equal(response.status, 409, `${method} ${path} ${model}`);
+        assert.match(response.data.error, needs);
+        assert.match(response.data.error, /Lux credits/);
+      }
+    };
+    await refused();
+    // Nothing was saved along the way.
+    assert.equal((await agentRow(owner, id)).model, SONNET);
+    assert.equal((await f.call(user, "/models")).data.defaultModel, SONNET);
+    assert.equal((await f.call(user, "/state")).data.agents.length, 1);
+    // A key for another provider doesn't help.
+    await saveKey(owner, provider === "openai" ? "google" : "openai");
+    await refused();
+    await saveKey(owner, provider);
+    const moved = await f.call(user, `/agents/${id}`, "PATCH", { model });
+    assert.equal(moved.status, 200);
+    // An agent whose key is gone can still be changed, but not copied.
+    await dropKeys(owner);
+    const renamed = await f.call(user, `/agents/${id}`, "PATCH", {
+      name: "Renamed",
+    });
+    assert.equal(renamed.status, 200);
+    assert.equal(renamed.data.model, model);
+    const copied = await f.call(user, `/agents/${id}/copy`, "POST", {});
+    assert.equal(copied.status, 409);
+    assert.match(copied.data.error, needs);
   }
 
   // Saving and running a schedule.
@@ -240,11 +321,12 @@ try {
     );
     assert.equal(made.status, 201);
     const { id } = made.data.agent;
+    await saveKey(`clerk:${user}`, "openai");
     // Credits can't pay for GPT, so the schedule can't be saved with both.
     for (const response of [
       await f.call(user, `/agents/${id}`, "PATCH", { model: "gpt-6-luna" }),
       await f.call(
-        person(),
+        user,
         "/setup",
         "POST",
         setup({
@@ -274,13 +356,7 @@ try {
       .getByRole("button", { name: "Edit agent settings", exact: true })
       .click();
     const editor = page.locator("#editor");
-    const more = editor.getByRole("button", {
-      name: "More options",
-      exact: true,
-    });
-    if ((await more.getAttribute("aria-expanded")) !== "true")
-      await more.click();
-    await editor.getByLabel("Agent name").fill("Daily review");
+    await nameAgent(page, "Daily review");
     await editor.getByRole("button", { name: "Save settings" }).click();
     await editor.waitFor({ state: "hidden" });
     const renamed = await agentRow(owner, id);
@@ -505,14 +581,18 @@ try {
 
   // The same journey in the dashboard.
   await Promise.all(
-    (
-      [
-        ["personal", 1440, "dark"],
-        ["personal", 390, "dark"],
-        ["personal", 390, "light"],
-        ["company", 1440, "light"],
-        ["company", 390, "dark"],
-      ] as const
+    (testMatrix() === "release"
+      ? ([
+          ["personal", 1440, "dark"],
+          ["company", 390, "light"],
+        ] as const)
+      : ([
+          ["personal", 1440, "dark"],
+          ["personal", 390, "dark"],
+          ["personal", 390, "light"],
+          ["company", 1440, "light"],
+          ["company", 390, "dark"],
+        ] as const)
     ).map(async ([who, width, scheme]) => {
       const user = person();
       let owner = `clerk:${user}`;
@@ -546,7 +626,12 @@ try {
           page,
           `${name}-${who}-${width}-${scheme}`,
         );
-        assert.deepEqual(report.findings, [], name);
+        const open = await page.locator(".arc-popover").count();
+        assert.deepEqual(
+          open ? await insideOpenMenu(page, report.findings) : report.findings,
+          [],
+          name,
+        );
       };
       // A new workspace asks for the repository on its first screen.
       const open = async (first = false) => {
@@ -644,30 +729,25 @@ try {
         name: "Edit agent settings",
         exact: true,
       });
+      await edit.click();
       const editor = page.locator("#editor");
-      const more = editor.getByRole("button", {
-        name: "More options",
-        exact: true,
-      });
-      const openEditor = async () => {
-        await edit.click();
-        await editor.waitFor();
-        if ((await more.getAttribute("aria-expanded")) !== "true")
-          await more.click();
-      };
-      await openEditor();
-      const editorPay = editor.getByLabel("Pay with", { exact: true });
-      await editorPay.scrollIntoViewIfNeeded();
+      await editor.waitFor();
+      const schedule = await openAgentSetting(page, "Schedule");
+      const editorPay = schedule.getByLabel("Pay with", { exact: true });
       assert.equal(await editorPay.inputValue(), "prepaid");
       await check("settings");
+      const saveSettings = editor.getByRole("button", {
+        name: "Save settings",
+      });
       for (const frequency of ["Off", "Daily"]) {
-        await editor
+        await schedule
           .getByRole("group", { name: "How often" })
           .getByRole("button", { name: frequency, exact: true })
           .click();
         if (frequency === "Daily")
           assert.equal(await editorPay.inputValue(), "prepaid");
-        await editor.getByRole("button", { name: "Save settings" }).click();
+        await closeAgentSetting(page);
+        await saveSettings.click();
         if (frequency === "Daily")
           await page
             .getByRole("button", { name: "Schedule agent", exact: true })
@@ -676,36 +756,149 @@ try {
         const saved = await agentRow(owner, agent.id);
         assert.equal(Boolean(saved.nextRunAt), frequency === "Daily");
         assert.equal(saved.schedulePaymentMethod, "prepaid");
-        await openEditor();
+        await edit.click();
+        await openAgentSetting(page, "Schedule");
       }
-      // Moving to GPT moves the schedule to the person's own key.
-      await editor
-        .getByLabel("Model", { exact: true })
-        .selectOption("gpt-6-luna");
+      // A model that nothing pays for can't be saved, and the form says why.
+      await closeAgentSetting(page);
+      const model = editor.locator("#f-model");
+      for (const [id, name, show, needs] of [
+        [
+          "gemini-4-carbon",
+          "Gemini 4 Carbon",
+          undefined,
+          "Gemini 4 Carbon needs a Google key.",
+        ],
+        [
+          "gpt-6-luna",
+          "GPT-6 Luna",
+          "Show smaller models",
+          "GPT-6 Luna needs an OpenAI key.",
+        ],
+      ] as const) {
+        await chooseAgentModel(page, name, show);
+        const note = editor.getByText(needs);
+        await note.scrollIntoViewIfNeeded();
+        assert.equal(await saveSettings.isDisabled(), true);
+        assert.equal(
+          await editor.getByRole("button", { name: /^Add .* key$/ }).count(),
+          who === "company" ? 0 : 1,
+        );
+        await check(`model-needs-key-${id}`);
+        await editor
+          .getByRole("button", { name: "Use Claude with Lux credits" })
+          .click();
+        assert.equal(
+          await model.getAttribute("aria-label"),
+          `Model: ${MODELS[SONNET].name}`,
+        );
+        assert.equal(await note.count(), 0);
+        assert.equal(await saveSettings.isDisabled(), false);
+      }
+      const reopen = async () => {
+        await page.goto("about:blank");
+        await page.goto(`${process.env.APP_ORIGIN}/#agent/${agent.id}`);
+        await page
+          .getByRole("button", { name: "Edit agent settings", exact: true })
+          .click();
+        await editor.waitFor();
+      };
+      // With a key, moving to GPT moves the schedule to that key.
+      await saveKey(owner, "openai");
+      await reopen();
+      await chooseAgentModel(page, "GPT-6 Luna", "Show smaller models");
+      await openAgentSetting(page, "Schedule");
       assert.equal(await editorPay.count(), 0);
+      await closeAgentSetting(page);
       const updating = page.waitForResponse(
         (response) =>
           response.url().endsWith(`/api/agents/${agent.id}`) &&
           response.request().method() === "PUT",
       );
-      await editor.getByRole("button", { name: "Save settings" }).click();
+      await saveSettings.click();
       assert.equal((await updating).status(), 200);
       const moved = await agentRow(owner, agent.id);
       assert.equal(moved.model, "gpt-6-luna");
       assert.equal(moved.schedulePaymentMethod, "customer_key");
+      // The suggested cost limit follows the model.
+      assert.equal(moved.maxCostCents, suggestedCostCents("gpt-6-luna"));
+      const held = `This run holds $${(moved.maxCostCents / 100).toFixed(2)} of your $20.00`;
 
       // An agent from before, saved without a model, still says GPT.
       await f.pool.query(
         "UPDATE lux_records SET data=data-'model' WHERE owner=$1 AND id=$2",
         [owner, agent.id],
       );
-      await page.goto("about:blank");
-      await page.goto(`${process.env.APP_ORIGIN}/#agent/${agent.id}`);
-      await openEditor();
+      await dropKeys(owner);
+      await reopen();
       assert.equal(
-        await editor.getByLabel("Model", { exact: true }).inputValue(),
-        "gpt-6.2-sol",
+        await model.getAttribute("aria-label"),
+        "Model: GPT-6.2 Sol",
       );
+      // It was saved before its key went away, so other settings still save.
+      assert.equal(await saveSettings.isDisabled(), false);
+
+      // Starting an old agent without its key offers Claude. Switching changes
+      // the model only: no run, no hold, and the schedule stays as it was.
+      await setBalance(owner, 2000);
+      for (const [id, needs] of [
+        ["gemini-4-carbon", "Gemini 4 Carbon, which needs a Google key"],
+        ["gpt-6.2-sol", "GPT-6.2 Sol, which needs an OpenAI key"],
+      ] as const) {
+        await f.pool.query(
+          "UPDATE lux_records SET data=data || jsonb_build_object('model',$3::text) WHERE owner=$1 AND id=$2",
+          [owner, agent.id, id],
+        );
+        await page.goto("about:blank");
+        await page.goto(`${process.env.APP_ORIGIN}/#agent/${agent.id}`);
+        await page.getByRole("button", { name: "Run now" }).first().click();
+        const offer = page.locator("#switch-model-dialog");
+        await offer.getByText(needs).waitFor();
+        await offer.getByText("Its schedule won’t use credits").waitFor();
+        assert.equal(
+          await offer.getByRole("button", { name: /^Add .* key$/ }).count(),
+          who === "company" ? 0 : 1,
+        );
+        await check(`switch-to-claude-${id}`);
+        assert.equal((await agentRow(owner, agent.id)).model, id);
+        await offer.getByRole("button", { name: "Switch to Claude" }).click();
+        await start.getByText(held).waitFor();
+        const switched = await agentRow(owner, agent.id);
+        assert.equal(switched.model, SONNET);
+        assert.equal(switched.schedulePaymentMethod, "customer_key");
+        assert.equal(switched.cronExpression, moved.cronExpression);
+        assert.equal(await balance(owner), 2000);
+        const { rows } = await f.pool.query(
+          "SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run'",
+          [owner],
+        );
+        assert.equal(rows.length, 0);
+        await start.getByRole("button", { name: "Cancel" }).click();
+      }
+
+      // A default model that lost its key can't start a new agent either.
+      await f.pool.query(
+        `INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,'{"model":"gemini-4-carbon"}')
+         ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings`,
+        [owner],
+      );
+      await page.goto("about:blank");
+      form = await open();
+      const create = form.getByRole("button", { name: "Start investigation" });
+      await form.getByText("Gemini 4 Carbon needs a Google key.").waitFor();
+      assert.equal(await create.isDisabled(), true);
+      await check("new-agent-needs-key");
+      await form
+        .getByRole("button", { name: "Use Claude with Lux credits" })
+        .click();
+      const creating = page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/setup") &&
+          response.request().method() === "POST",
+      );
+      await create.click();
+      assert.equal((await (await creating).json()).agent.model, SONNET);
+      await start.getByText("This run holds $2.50 of your $20.00").waitFor();
       assert.deepEqual(errors, []);
       await context.close();
     }),

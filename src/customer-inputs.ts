@@ -1,4 +1,9 @@
 import { runLogQuery } from "./run-log-inputs.ts";
+import {
+  operatorChangeSchema,
+  operatorMatchSchema,
+  operatorRemovalSchema,
+} from "./operator-inputs.ts";
 import { feedbackSchema } from "./feedback-inputs.ts";
 import {
   ciRunsQuery,
@@ -14,6 +19,7 @@ import {
   invoicesQuery,
 } from "./workspace-billing-inputs.ts";
 import { workspaceAllowanceInput } from "./workspace-billing-inputs.ts";
+import { platformLimitChangeSchema } from "./platform-limit-inputs.ts";
 import { connectorInput } from "./connector-inputs.ts";
 import {
   runDataDeletionInput,
@@ -56,6 +62,7 @@ import {
 } from "./verification-settings.ts";
 import { verificationSettingsSchema } from "./verification-settings.ts";
 import { agentOrganizationSchema } from "./agent-organization.ts";
+import { privateRepositorySchema } from "./private-repository-inputs.ts";
 import {
   githubIssueInputSchema,
   repositoryBranchesSchema,
@@ -230,6 +237,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     })
     .strict(),
   "GET /repositories/branches": repositoryBranchesSchema,
+  "GET /repositories/private/branches": privateRepositorySchema,
   "GET /reviews/media": reviewRepositorySchema
     .extend({
       sha: z.string().regex(/^[a-f0-9]{40}$/),
@@ -238,6 +246,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     .strict(),
 };
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /repositories/private": privateRepositorySchema,
   "POST /workspace/data/deletions": runDataDeletionInput,
   "POST /workspace/data/deletions/{id}/retry": runDataRetryInput,
   "PUT /workspace/data": workspaceDataUpdateInput,
@@ -363,6 +372,10 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /tokens": tokenSchema,
   "POST /account/webhook/test": empty,
   "PUT /operator/accounts/{userId}/allowance": allowanceChangeSchema,
+  "PUT /operator/limits": platformLimitChangeSchema,
+  "POST /operator/admins/match": operatorMatchSchema,
+  "PUT /operator/admins/{userId}": operatorChangeSchema,
+  "DELETE /operator/admins/{userId}": operatorRemovalSchema,
   "PUT /operator/accounts/{userId}/cost-reconciliation":
     costReconciliationSchema,
 };

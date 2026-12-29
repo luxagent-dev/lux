@@ -1,5 +1,5 @@
 import { WORKER_PROTOCOL } from "./worker-protocol.ts";
-import { isOperator } from "./account-allowances.ts";
+import { requireOperator } from "./operator-access.ts";
 import { ensure } from "./domain.ts";
 import { monitoringSetup } from "./monitoring.ts";
 import { NATIVE_RUN_SQL } from "./native-execution.ts";
@@ -147,7 +147,7 @@ export async function operationalHealth(store: PostgresStore) {
       LEFT JOIN lux_evidence_sweeps s ON s.owner=r.owner AND s.run_id=r.id
       WHERE r.kind='run' AND ${cleanupPending} AND ${expiredRun} AND s.completed_at IS NULL
     UNION ALL SELECT 'deleted_account',k.owner,NULL,NULL,k.deleted_at,NULL,0 FROM lux_openai_keys k
-      WHERE k.deleted_at IS NOT NULL AND (k.value IS NOT NULL OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_provider_keys p WHERE p.owner=k.owner))
+      WHERE k.deleted_at IS NOT NULL AND (k.value IS NOT NULL OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_private_repositories q WHERE q.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_private_code c WHERE c.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_provider_keys p WHERE p.owner=k.owner))
   ), assessed AS (SELECT *,CASE WHEN stage='run_failures' THEN count(*) OVER (PARTITION BY stage)>=${RUN_PROBLEM_ALERT.runs} ELSE (at IS NULL OR extract(epoch FROM now()-at)>CASE stage WHEN 'queued' THEN 180 WHEN 'run_reconciliation' THEN 300 WHEN 'stop_cleanup' THEN 300 WHEN 'schedule' THEN 600 WHEN 'notification' THEN 900 WHEN 'usage_delivery' THEN 900 WHEN 'retention' THEN 86400 WHEN 'evidence_sweep' THEN 86400 ELSE 300 END OR (stage='run_reconciliation' AND failures>=3) OR (stage IN ('notification','usage_delivery') AND failures>=${DELIVERY_ATTEMPTS})) END AS overdue FROM work), ranked AS (SELECT *,row_number() OVER(PARTITION BY stage ORDER BY overdue DESC,at NULLS FIRST,id) rank FROM assessed)
     SELECT stage,count(*)::int pending,
       COALESCE(max(GREATEST(0,extract(epoch FROM now()-at))),0)::float8 oldest_age_seconds,
@@ -241,7 +241,7 @@ export async function readOperationalHealth(
   store: PostgresStore,
   access?: { owner: string; scopes: string[] },
 ) {
-  ensure(isOperator(store.owner), "Operator access is required.", 403);
+  await requireOperator(store, "read");
   ensure(
     !access ||
       (access.owner === store.owner && access.scopes.includes("observe")),

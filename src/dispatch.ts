@@ -381,8 +381,10 @@ async function dispatchCurrent(
 ) {
   const pool = database(),
     started = Date.now();
+  let evidenceFinished = false;
   try {
-    await deleteExpiredEvidence(20, started + 1000);
+    evidenceFinished = (await deleteExpiredEvidence(20, started + 1000))
+      .finished;
     await sweepExpiredEvidence(20, started + 1500);
   } catch (error) {
     log.error("Evidence retention needs another attempt.", error);
@@ -482,10 +484,6 @@ async function dispatchCurrent(
   if (startWork)
     await settleFixRequests(20, reportFixCheckToLinear).catch((error) =>
       log.error("Fix request settlement needs another attempt.", error),
-    );
-  if (startWork)
-    await retryDeployments(started + 15000).catch((error) =>
-      log.error("Deployment runs need another attempt.", error),
     );
   if (startWork)
     await advancePreviewChecks(10, started + 15000).catch((error) =>
@@ -927,6 +925,12 @@ async function dispatchCurrent(
   } catch (error) {
     log.error("Hosted agent dispatch needs another attempt.", error);
   }
+  // Each retry waits for GitHub. Workers and hosted agents go first, so a slow
+  // answer cannot leave a silent worker running.
+  if (startWork)
+    await retryDeployments(started + 30000).catch((error) =>
+      log.error("Deployment runs need another attempt.", error),
+    );
   // Reconcile workers first. Rotate failed test cleanups so one unresolved
   // target cannot prevent other tests from being cleaned up.
   const expiredTests = await pool.query(
@@ -943,7 +947,7 @@ async function dispatchCurrent(
       log.error("Test cleanup needs another attempt", row.id, error);
     }
   }
-  if (Date.now() - started < 30000)
+  if (!evidenceFinished && Date.now() - started < 30000)
     try {
       await deleteExpiredEvidence(
         100,

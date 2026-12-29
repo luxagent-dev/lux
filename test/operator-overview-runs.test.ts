@@ -2,7 +2,9 @@
 // Failure modes: runs Lux could not finish leave the overview saying nothing is
 // wrong; a run that never started counts as fine because it shows as stopped;
 // a person's own stop, a limit, or a rejected customer key raises a warning;
-// the warning hides which reason is most common, or counts older runs.
+// the warning hides which reason is most common, or counts older runs; a run
+// that failed or was stopped counts as the last success; a long run that ended
+// last is missed because it started earlier; no success at all looks like one.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -49,6 +51,9 @@ test(
         ],
       );
     const store = new PostgresStore("clerk:user_platform_owner");
+    const none = await readOperatorOverview(store, { window: "15m" });
+    assert("data" in none.work, JSON.stringify(none.work));
+    assert.equal(none.work.data.runs.lastSucceededAt, null);
     // Runs that ended for reasons that are not a Lux problem.
     for (const data of [
       { state: "completed" },
@@ -57,6 +62,14 @@ test(
       { state: "stopped", stopReason: "Provider access was rejected" },
     ])
       await save("clerk:user_a", 5, data);
+    const ended = new Date(Date.now() + 60000).toISOString();
+    await save("clerk:user_b", 300, { state: "completed", completedAt: ended });
+    for (const state of ["failed", "stopped"])
+      await save("clerk:user_b", 420, {
+        state,
+        stopReason: "Stopped by user",
+        completedAt: new Date(Date.now() + 120000).toISOString(),
+      });
     await save("clerk:user_a", 600, {
       state: "failed",
       stopReason: "Agent session failed",
@@ -68,6 +81,7 @@ test(
     assert("data" in quiet.work, JSON.stringify(quiet.work));
     assert.deepEqual(quiet.work.data.runs.problems, []);
     assert.doesNotMatch(JSON.stringify(quiet.status), /could not finish/);
+    assert.equal(quiet.work.data.runs.lastSucceededAt, ended);
 
     for (const owner of ["clerk:user_a", "clerk:user_b"])
       await save(owner, 5, {

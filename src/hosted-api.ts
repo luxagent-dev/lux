@@ -30,12 +30,19 @@ import { workspaceBillingAPI } from "./workspace-billing.ts";
 import { jsonBody } from "./request-body.ts";
 export { jsonBody };
 import { workspaceConnectorAPI } from "./connector-api.ts";
-import type { Agent, Project } from "./domain.ts";
+import type { Agent, Finding, Project } from "./domain.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
 import { runDataExport } from "./run-data-export.ts";
 import { workspaceDataAPI } from "./workspace-data-api.ts";
 import { workspacePolicyAPI } from "./workspace-policy-api.ts";
 import { allowedWorkspaceModels } from "./workspace-policy-inputs.ts";
+import {
+  describeAdvice,
+  modelGroup,
+  settingsAdvice,
+  suggestedCostCents,
+  type RunSettings,
+} from "./run-advice.ts";
 import {
   workspacePolicy,
   requireWorkspaceRunPolicy,
@@ -78,7 +85,12 @@ import { prepareVerification } from "./verification.ts";
 import { requireHostedPolicy } from "./native-execution.ts";
 import { listPreviewChecks, readPreviewCheck } from "./preview-checks.ts";
 import { previewChecksQuerySchema } from "./deployment-inputs.ts";
-import { repositoryBranches } from "./github-source.ts";
+import {
+  addPrivateRepository,
+  privateBranches,
+  readPrivateCode,
+  workspaceBranches,
+} from "./private-repositories.ts";
 import {
   agentVerificationDefault,
   saveAgentVerificationDefault,
@@ -160,6 +172,7 @@ import {
 import {
   accountDefaultModel,
   payableModel,
+  requirePayableModel,
   withDefaultModel,
 } from "./default-model.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
@@ -186,7 +199,11 @@ import {
 import { repairStatus } from "./repair.ts";
 import { settleRepairForRetry } from "./repair-settle.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
-import { repairGithub, validateRepairRepository } from "./repair-github.ts";
+import {
+  PRIVATE_FIX_MESSAGE,
+  repairGithub,
+  validateRepairRepository,
+} from "./repair-github.ts";
 import { runStartSchema, evidenceDetail } from "./domain.ts";
 import { runDetailSince } from "./run-detail-updates.ts";
 import {
@@ -211,8 +228,15 @@ import {
   accountLimits,
   changeAllowance,
   costReconciliationSchema,
-  isOperator,
 } from "./account-allowances.ts";
+import { isOperator, requireOperator } from "./operator-access.ts";
+import { operatorAdminsAPI } from "./operator-admins.ts";
+import { operatorLimitsAPI } from "./operator-limits.ts";
+import {
+  monthlyCommittedCents,
+  PLATFORM_OWNER,
+  platformLimits,
+} from "./platform-limits.ts";
 import { localRuntime } from "./runtime.ts";
 import {
   availableExecutions,
@@ -280,7 +304,6 @@ import {
   usageLedger,
   activeRunCount,
   hostedRunCount,
-  HOSTED_RUN_LIMIT,
 } from "./hosted-runs.ts";
 import {
   createToken,
@@ -315,7 +338,11 @@ import {
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
 import { githubIssueReport } from "./github-issue.ts";
-import { githubIssueDraft } from "./github-issue-draft.ts";
+import {
+  githubIssueDraft,
+  issueAllowedIn,
+  privateIssueMessage,
+} from "./github-issue-draft.ts";
 import {
   githubIssueInputSchema,
   repositoryBranchesSchema,
@@ -522,6 +549,8 @@ export function refusal(message: string, status: number) {
 // owner and retention checks still run first. The shortest retention is one
 // day, so a private copy kept for five minutes adds little to it.
 const SCREENSHOT_CACHE = "private, max-age=300";
+// How many findings a finding page offers to group with.
+const GROUPING_FINDINGS = 100;
 async function screenshotResponse(
   store: PostgresStore,
   id: string,
@@ -659,6 +688,21 @@ async function handleHostedAPI(
   if (CLERK_ORGANIZATION_PATHS.test(path)) requireClerkOrganizations();
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+  // Saved regression checks repeat fixed steps, so they need no more than they use.
+  const adviceFor = async (
+    agent: RunSettings & Pick<Agent, "regression" | "nativeRegression">,
+  ) => {
+    const advice =
+      agent.regression || agent.nativeRegression
+        ? undefined
+        : settingsAdvice(
+            agent,
+            allowedWorkspaceModels(await workspacePolicy(store)),
+          );
+    return advice ? { settingsAdvice: advice } : {};
+  };
+  const sendAgent = async (agent: Agent, status = 200) =>
+    send({ ...agent, ...(await adviceFor(agent)) }, status);
   const userId =
     identity?.userId || memberId(currentWorkspaceRequest()?.actor || owner);
   const inviteEmail = identity?.email || "";
@@ -763,7 +807,7 @@ async function handleHostedAPI(
     path === "/api/operator/logs/open" ||
     path === "/api/operator/logs/search"
   ) {
-    ensure(isOperator(owner), "Operator access is required.", 403);
+    await requireOperator(store, "read");
     if (path.endsWith("/open") && method === "GET")
       return new Response(null, {
         status: 303,
@@ -795,6 +839,10 @@ async function handleHostedAPI(
         access,
       ),
     );
+  const adminsResponse = await operatorAdminsAPI(request, store, path, access);
+  if (adminsResponse) return adminsResponse;
+  const limitsResponse = await operatorLimitsAPI(request, store, path, access);
+  if (limitsResponse) return limitsResponse;
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
   if (path === "/api/operator/ci" && method === "GET")
@@ -850,7 +898,7 @@ async function handleHostedAPI(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
   );
   if (operatorAccount) {
-    ensure(isOperator(owner), "Operator access is required.", 403);
+    await requireOperator(store, method === "GET" ? "read" : "edit");
     const target = new PostgresStore(
       personOwner(operatorAccount[1]!),
       store.pool,
@@ -866,7 +914,7 @@ async function handleHostedAPI(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/cost-reconciliation$/,
   );
   if (costReconciliation) {
-    ensure(isOperator(owner), "Operator access is required.", 403);
+    await requireOperator(store, "edit");
     ensure(method === "PUT", "Method not allowed.", 405);
     const input = costReconciliationSchema.parse(await jsonBody(request));
     ensure(input.periodEnd > input.periodStart, "Invalid billing period.");
@@ -1113,8 +1161,27 @@ async function handleHostedAPI(
     const { repository, link } = repositoryBranchesSchema.parse(
       operationQuery(request),
     );
-    return send(await repositoryBranches(repository, link));
+    return send(await workspaceBranches(store, repository, link));
   }
+  if (path === "/api/repositories/private/branches" && method === "GET") {
+    const { installationId, repositoryId } = operationQuery(request);
+    return send(
+      await privateBranches(store, {
+        installationId: Number(installationId),
+        repositoryId: Number(repositoryId),
+      }),
+    );
+  }
+  if (path === "/api/repositories/private" && method === "POST")
+    return send(
+      await addPrivateRepository(
+        store,
+        await jsonBody(request, 1024),
+        (input, existing) =>
+          createProject(store, hostedProject(input), existing),
+      ),
+      201,
+    );
   if (path.startsWith("/api/deployments/github")) {
     const url = new URL(request.url);
     if (path === "/api/deployments/github" && method === "GET")
@@ -1496,40 +1563,53 @@ async function handleHostedAPI(
       );
     if (queueItem[2] === "queue" && method === "GET") {
       const finding = await workspace.get("finding", id);
+      const root = finding.duplicateOf || finding.id;
+      const seen = ["confirmed", "duplicate"];
       // Deleting a project keeps its findings, so the project may be gone.
-      const [project, projectFindings, activity, workflow] = await Promise.all([
+      const [project, newest, related, activity, workflow] = await Promise.all([
         workspace
           .query(
             "SELECT data->>'name' AS name FROM lux_records WHERE owner=$1 AND kind='project' AND id=$2",
             [workspace.owner, finding.projectId],
           )
           .then((result) => result.rows[0] as { name: string } | undefined),
+        // The newest findings that this one can be grouped with.
         workspace.query(
           `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
            AND data->>'projectId'=$2 AND data->>'status'=ANY($3::text[])
+           ORDER BY sequence DESC LIMIT ${GROUPING_FINDINGS}`,
+          [workspace.owner, finding.projectId, seen],
+        ),
+        // Only this finding, its original and their duplicates decide its result.
+        workspace.query(
+          `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+           AND data->>'projectId'=$2 AND data->>'status'=ANY($3::text[])
+           AND (id=$4::uuid OR data->>'duplicateOf'=$4::text)
            ORDER BY sequence DESC`,
-          [workspace.owner, finding.projectId, ["confirmed", "duplicate"]],
+          [workspace.owner, finding.projectId, seen, root],
         ),
         findingQueueActivity(workspace, id),
         getFindingWorkflow(workspace),
       ]);
-      const findings = projectFindings.rows.map((row) => row.data);
-      if (!findings.some((item) => item.id === finding.id))
-        findings.push(finding);
-      const findingIds = findings
-        .filter((item) =>
-          ["confirmed", "suspected", "duplicate"].includes(item.status),
-        )
-        .map((item) => item.id);
-      const runs = findingIds.length
-        ? await workspace.query(
-            `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+      const withFinding = (rows: { data: Finding }[]) => {
+        const items = rows.map((row) => row.data);
+        return items.some((item) => item.id === finding.id)
+          ? items
+          : [...items, finding];
+      };
+      const family = withFinding(related.rows);
+      const runs = await workspace.query(
+        `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
              AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
-            [workspace.owner, findingIds],
-          )
-        : { rows: [] };
+        [
+          workspace.owner,
+          family
+            .filter((item) => ["suspected", ...seen].includes(item.status))
+            .map((item) => item.id),
+        ],
+      );
       const resolved = findingResolutions(
-        findings,
+        family,
         runs.rows.map((row) => row.data),
       );
       return send({
@@ -1537,18 +1617,18 @@ async function handleHostedAPI(
         canVerify: workspace.owner === owner,
         finding: {
           ...presentFinding(
-            resolved.find((item) => item.id === id),
+            resolved.find((item) => item.id === id)!,
             userId,
           ),
           projectName: project?.name || REMOVED_PROJECT_NAME,
         },
-        groupingFindings: findings
+        groupingFindings: withFinding(newest.rows)
           .filter(
             (item) =>
               item.projectId === finding.projectId &&
               ["confirmed", "suspected", "duplicate"].includes(item.status),
           )
-          .slice(0, 100)
+          .slice(0, GROUPING_FINDINGS)
           .map(
             ({
               id: itemId,
@@ -1601,6 +1681,16 @@ async function handleHostedAPI(
   }
   if (fixRequestId && !fixRequest[2] && method === "DELETE")
     return send(await cancelFixRequest(store, fixRequestId, userId));
+  const codeId = path.match(/^\/api\/findings\/([a-f0-9-]{36})\/code$/)?.[1];
+  if (codeId && method === "GET") {
+    // A chat would copy the code to its own servers.
+    ensure(
+      !access?.id.startsWith("chat:"),
+      "Open this finding in Lux to read its code.",
+      403,
+    );
+    return send(await readPrivateCode(store, z.uuid().parse(codeId)));
+  }
   const githubIssueId = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/github-issue$/,
   )?.[1];
@@ -1614,6 +1704,7 @@ async function handleHostedAPI(
     const report = await githubIssueReport(workspace, githubIssueId);
     if (method === "GET") return send(report);
     const input = githubIssueInputSchema.parse(await jsonBody(request, 1024));
+    ensure(issueAllowedIn(report, input.repository), privateIssueMessage, 409);
     return send(githubIssueDraft(report, input.repository));
   }
   const sharedReport = path.match(
@@ -1824,6 +1915,11 @@ async function handleHostedAPI(
   if (repairProject && method === "PUT") {
     const project = await store.get("project", repairProject);
     const settings = repairSettingsSchema.parse(await jsonBody(request));
+    ensure(
+      !settings.enabled || !project.privateRepository,
+      PRIVATE_FIX_MESSAGE,
+      409,
+    );
     if (settings.enabled)
       await validateRepairRepository(
         await repairGithub(store, settings),
@@ -1982,6 +2078,7 @@ async function handleHostedAPI(
       usage,
       catalog,
       launch,
+      operator,
     ] = await Promise.all([
       workspaceHistory(
         store,
@@ -1999,6 +2096,7 @@ async function handleHostedAPI(
       usageLedger(store),
       providerKeyCatalog(store),
       launchDefaults(store),
+      isOperator(store),
     ]);
     const openaiKey = {
       ...defaultKeyStatus(catalog.keys, "openai"),
@@ -2050,7 +2148,7 @@ async function handleHostedAPI(
         google: defaultKeyStatus(catalog.keys, "google"),
       },
       hosted: true,
-      operator: isOperator(owner),
+      operator,
       identity: identityKind(),
       localTargets: localRuntime(),
       connectors: await listConnectors(store),
@@ -2105,6 +2203,8 @@ async function handleHostedAPI(
         // False when this server lacks what the model's runtime needs.
         available: modelRuntimeReady(id),
         rates: modelPrice(id),
+        group: modelGroup(id),
+        suggestedCostCents: suggestedCostCents(id),
       })),
     });
   }
@@ -2122,6 +2222,7 @@ async function handleHostedAPI(
           "Choose a model allowed by workspace policy.",
           403,
         );
+      if (patch.model) await requirePayableModel(store, { model: patch.model });
       return store.transaction(async () => {
         await requireAccountNotDeleted(store);
         const defaults = await patchLaunchDefaults(store, patch);
@@ -2165,11 +2266,13 @@ async function handleHostedAPI(
             store,
             identity,
           );
-          ensure(
-            response.ok,
-            "Could not update agent models.",
-            response.status,
-          );
+          if (!response.ok) {
+            const { error } = await response.json();
+            throw new UserError(
+              `Could not change ${agent.name}. ${error}`,
+              response.status,
+            );
+          }
           updated.push(item);
         }
         return send({ ...defaults, agentModels: { updated, skipped } });
@@ -2178,6 +2281,7 @@ async function handleHostedAPI(
     if (method === "GET") return send(await launchDefaults(store));
     if (method === "PUT") {
       const settings = launchDefaultsSchema.parse(await jsonBody(request));
+      const current = await launchDefaults(store);
       requireAvailableExecution(settings.execution);
       if (settings.model)
         ensure(
@@ -2186,6 +2290,12 @@ async function handleHostedAPI(
           ),
           "Choose a model allowed by workspace policy.",
           403,
+        );
+      if (settings.model)
+        await requirePayableModel(
+          store,
+          settings,
+          current.model ? current : undefined,
         );
       await store.query(
         "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
@@ -2215,6 +2325,7 @@ async function handleHostedAPI(
     };
     await requireAgentExecution(store, input.agent, input.project);
     requireSchedulePayment(input.agent);
+    await requirePayableModel(store, input.agent);
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -2287,6 +2398,7 @@ async function handleHostedAPI(
           ...(started?.kind === "queued"
             ? { queuedStart: queuedStartView(agent.id, started.queuedStart) }
             : {}),
+          ...(await adviceFor(agent)),
         },
         201,
       );
@@ -2341,6 +2453,7 @@ async function handleHostedAPI(
       });
       validateAgentProject(agentInput, project);
       requireSchedulePayment(agentInput);
+      await requirePayableModel(store, agentInput);
       requireHostedPolicy(agentInput);
       await validateTestAgent(store, agentInput);
       const agents = await store.list("agent");
@@ -2525,15 +2638,16 @@ async function handleHostedAPI(
         identity,
       );
       if (!copying || !start) return response;
-      const agent = await response.json();
+      const { settingsAdvice: advice, ...agent } = await response.json();
       const started = await startManualRun(store, agent.id, runSource);
       return send(
-        started.kind === "started"
-          ? { agent, run: started.run }
-          : {
-              agent,
-              queuedStart: queuedStartView(agent.id, started.queuedStart),
-            },
+        {
+          agent,
+          ...(started.kind === "started"
+            ? { run: started.run }
+            : { queuedStart: queuedStartView(agent.id, started.queuedStart) }),
+          ...(advice ? { settingsAdvice: advice } : {}),
+        },
         201,
       );
     });
@@ -2559,9 +2673,10 @@ async function handleHostedAPI(
         input.paymentMethod,
         { id: input.providerKeyId, revision: input.providerKeyRevision },
       );
+      const advice = await adviceFor(await store.get("agent", id));
       return started.kind === "started"
-        ? send(started.run, 201)
-        : send(queuedStartView(id, started.queuedStart), 202);
+        ? send({ ...started.run, ...advice }, 201)
+        : send({ ...queuedStartView(id, started.queuedStart), ...advice }, 202);
     }
     if (
       (!id && method === "POST") ||
@@ -2572,7 +2687,10 @@ async function handleHostedAPI(
       if (!input.connectorId) requireAvailableExecution(input.execution);
       await requireAgentExecution(store, input);
       const existing = id ? await store.get("agent", id) : undefined;
-      if (!id) requireSchedulePayment(input);
+      if (!id) {
+        requireSchedulePayment(input);
+        await requirePayableModel(store, input);
+      }
       if (access && input.software) {
         ensure(
           isCatalogPlan(input.software) ||
@@ -2609,6 +2727,7 @@ async function handleHostedAPI(
             !supportsCredits(input.model, input.execution)
           )
             requireSchedulePayment(input);
+          await requirePayableModel(store, input, current);
           // PUT keeps an omitted identity. Check it before the model-only
           // shortcut too, and authorize both sides of a replacement.
           await authorizeAutomationEdit(store, current, input);
@@ -2626,7 +2745,7 @@ async function handleHostedAPI(
                 modelProvider(future.model),
                 future.providerKeyId,
               );
-            return send(await store.update("agent", id, future));
+            return sendAgent(await store.update("agent", id, future));
           }
         }
         validateSchedule(input);
@@ -2695,7 +2814,7 @@ async function handleHostedAPI(
           nextRunAt: archivedAt ? undefined : initialScheduleTime(input),
         };
         const agents = await store.list("agent");
-        return send(
+        return sendAgent(
           before
             ? await store.update(
                 "agent",
@@ -2882,23 +3001,16 @@ async function handleHostedAPI(
     result.checks.unshift(hostedServiceCheck());
     const limits = await accountLimits(store);
     const ledger = await usageLedger(store);
-    const committedCents =
-      (
-        await store.query(
-          "SELECT cents FROM lux_usage WHERE owner=$1 AND month=date_trunc('month',now())::date",
-          [owner],
-        )
-      ).rows[0]?.cents || 0;
+    const committedCents = await monthlyCommittedCents(store, owner);
     const activeRuns = await activeRunCount(store);
     const reservation = result.agent.maxCostCents || 0;
-    const globalLimit = Number(process.env.LUX_MONTHLY_CENTS || 100000);
-    const globalCommitted =
-      (
-        await store.query(
-          "SELECT cents FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
-        )
-      ).rows[0]?.cents || 0;
-    const activeHosted = await hostedRunCount(store);
+    const shared = await platformLimits(store);
+    const spendingLeft =
+      (await monthlyCommittedCents(store, PLATFORM_OWNER)) + reservation <=
+      shared.monthlyCents;
+    const placeFree =
+      result.agent.execution === "local_worker" ||
+      (await hostedRunCount(store)) < shared.concurrentRuns;
     result.checks.push({
       label: "Account allowance",
       status:
@@ -2911,19 +3023,27 @@ async function handleHostedAPI(
     });
     result.checks.push({
       label: "Platform capacity",
-      status:
-        Number.isInteger(globalLimit) &&
-        globalLimit > 0 &&
-        globalCommitted + reservation <= globalLimit
-          ? result.agent.execution !== "local_worker" &&
-            activeHosted >= HOSTED_RUN_LIMIT
-            ? "warning"
-            : "pass"
-          : "fail",
-      detail:
-        "Lux checked hosted agent capacity and the platform spending limit.",
+      status: !spendingLeft ? "fail" : placeFree ? "pass" : "warning",
+      detail: !spendingLeft
+        ? "Lux has reached its spending limit for this month, so this run can't start."
+        : placeFree
+          ? "Lux has room for this run."
+          : "Lux is running as many hosted runs as it can. This run may have to wait.",
     });
+    const advice = await adviceFor(result.agent);
+    if (advice.settingsAdvice) {
+      const { lines, recommended } = describeAdvice(
+        result.agent,
+        advice.settingsAdvice,
+      );
+      result.checks.push({
+        label: "Run settings",
+        status: "warning",
+        detail: `${lines.join(" ")} ${recommended}.`,
+      });
+    }
     return send({
+      ...advice,
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
       model: runModel(result.agent.model),
@@ -3034,7 +3154,7 @@ async function handleHostedAPI(
           ...(await Promise.all(
             summaries
               .slice(offset, offset + 20)
-              .map((item) => store.get("evidence", item.id)),
+              .map((item) => store.hydrate(item) as Promise<typeof item>),
           )),
         );
       return new Response(JSON.stringify(traceExport(run, records)), {
@@ -3109,7 +3229,7 @@ async function handleHostedAPI(
           );
           for (let i = 0; i < evidence.length; i += 20) {
             const chunk = await Promise.all(
-              evidence.slice(i, i + 20).map((e) => store.get("evidence", e.id)),
+              evidence.slice(i, i + 20).map((e) => store.hydrate(e)),
             );
             yield (
               (i ? "," : "") + chunk.map((e) => JSON.stringify(e)).join(",")

@@ -8,6 +8,9 @@ import {
   verifyCaseCoverage,
 } from "../scripts/test-cases.mjs";
 
+// These count every pair, also when a release runs this file.
+process.env.LUX_TEST_MATRIX = "full";
+
 test("functional journeys run once and UI permutations are covered exactly once", () => {
   const tasks = caseTasks("browser", [
     "test/review-browser.ts",

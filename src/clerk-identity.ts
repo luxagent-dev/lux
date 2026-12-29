@@ -53,6 +53,47 @@ export const verifiedAddresses = (user: ClerkUser) =>
     .filter((email) => email.verification?.status === "verified")
     .map((email) => email.emailAddress);
 
+// The one enabled account that has verified this address. Clerk may also return
+// accounts with a similar or unverified address, so check each one.
+export async function accountWithEmail(email: string) {
+  const { data } = await clerkClient().users.getUserList({
+    emailAddress: [email],
+    limit: 100,
+  });
+  const found = data.filter((user) =>
+    verifiedAddresses(user).some(
+      (address) => address.toLowerCase() === email.toLowerCase(),
+    ),
+  );
+  ensure(
+    found.length === 1,
+    found.length
+      ? "More than one Lux account uses this email."
+      : "No Lux account has verified this email.",
+    found.length ? 409 : 404,
+  );
+  const user = found[0]!;
+  requireIdentityEnabled(user);
+  return { userId: user.id, email, name: user.fullName };
+}
+
+// The primary address of each account. Clerk takes 100 accounts in a request.
+export async function accountEmails(userIds: string[]) {
+  const pages = await Promise.all(
+    Array.from({ length: Math.ceil(userIds.length / 100) }, (_, page) =>
+      clerkClient().users.getUserList({
+        userId: userIds.slice(page * 100, (page + 1) * 100),
+        limit: 100,
+      }),
+    ),
+  );
+  return new Map(
+    pages.flatMap(({ data }) =>
+      data.map((user) => [user.id, clerkAccount(user).primaryEmail]),
+    ),
+  );
+}
+
 async function activeUser(owner: string) {
   try {
     const user = await clerkClient().users.getUser(requirePersonId(owner));
@@ -66,6 +107,16 @@ async function activeUser(owner: string) {
 }
 
 export const clerkDirectory: IdentityDirectory = {
+  async githubUserId(owner) {
+    const user = await activeUser(owner);
+    const linked = user.externalAccounts.filter(
+      (account) =>
+        (account.provider === "oauth_github" ||
+          account.provider === "github") &&
+        account.verification?.status === "verified",
+    );
+    if (linked.length === 1) return linked[0]!.providerUserId;
+  },
   async requireActiveAccount(owner) {
     return clerkAccount(await activeUser(owner));
   },

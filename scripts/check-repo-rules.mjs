@@ -129,6 +129,9 @@ const DASHBOARD_ONLY = {
   "/findings/team/members/{id}": "Existing gap before this check.",
   "/alert-emails":
     "The person who got the email decides. Their link is the credential, so agents must not use it.",
+  "/operator/admins/{id}": "Published as /operator/admins/{userId}.",
+  "/operator/accounts/{id}/allowance":
+    "Published as /operator/accounts/{userId}/allowance.",
   "/operator/logs/open": "Operator console, not a customer operation.",
   "/account/billing/checkout":
     "A person pays in Stripe checkout. Agents can read the balance and spend credits.",

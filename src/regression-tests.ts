@@ -115,7 +115,17 @@ export async function regressionDetail(store: Storage, id: string) {
   );
   return {
     agent,
-    runs: (await store.listRuns({ agentId: id })).map((run) => ({
+    runs: (
+      await store.listRuns({ agentId: id }, [
+        "id",
+        "createdAt",
+        "state",
+        "error",
+        "stopReason",
+        "uncertainWrite",
+        "fixResult",
+      ])
+    ).map((run) => ({
       id: run.id,
       createdAt: run.createdAt,
       state: run.state,

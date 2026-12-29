@@ -1,22 +1,27 @@
-import { isOperator } from "./account-allowances.ts";
+import { requireOperator } from "./operator-access.ts";
 import { ensure, redact } from "./domain.ts";
 import { operatorRunsQuery } from "./operational-log-inputs.ts";
 import { admitOperationalUsage } from "./operator-logs.ts";
 import { RUN_PROBLEM_SQL } from "./run-problems.ts";
 import type { PostgresStore } from "./postgres.ts";
 
-// Shared by operator reads of other accounts' records.
-export async function admitOperatorRead(
+type Access = { owner: string; scopes: string[] };
+export async function requireOperatorRead(
   store: PostgresStore,
-  access?: { owner: string; scopes: string[] },
+  access?: Access,
 ) {
-  ensure(isOperator(store.owner), "Operator access is required.", 403);
+  await requireOperator(store, "read");
   ensure(
     !access ||
       (access.owner === store.owner && access.scopes.includes("observe")),
     "An observe scope is required.",
     403,
   );
+}
+
+// Shared by operator reads of other accounts' records.
+export async function admitOperatorRead(store: PostgresStore, access?: Access) {
+  await requireOperatorRead(store, access);
   await admitOperationalUsage(store, "operator-records", 1, 30, 2000);
 }
 

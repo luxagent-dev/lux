@@ -11,7 +11,10 @@ import { Runner } from "../src/runner.ts";
 
 process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "offline-test";
 
-function fixture(mode: "vanilla" | "first" = "vanilla") {
+function fixture(
+  mode: "vanilla" | "first" = "vanilla",
+  providers: string[] = [],
+) {
   const project = {
     ...projectSchema.parse({
       name: "Shop",
@@ -83,6 +86,15 @@ function fixture(mode: "vanilla" | "first" = "vanilla") {
         return { rows: [{ origins: [project.origin] }] };
       if (sql.includes("lux_migrations"))
         return { rows: [{ version: SCHEMA_VERSION }] };
+      if (sql.includes("lux_saved_provider_keys"))
+        return {
+          rows: providers.map((provider) => ({
+            provider,
+            id: "default",
+            validated: true,
+            is_default: true,
+          })),
+        };
       if (sql.includes("lux_openai_keys") || sql.includes("lux_tests"))
         return { rows: [], rowCount: 0 };
       assert.fail("Unexpected query: " + sql);
@@ -115,8 +127,8 @@ for (const mode of ["vanilla", "first"] as const) {
   });
 }
 
-function editor() {
-  const { store, agent } = fixture();
+function editor(providers: string[] = []) {
+  const { store, agent } = fixture("vanilla", providers);
   process.env.APP_ORIGIN = "https://lux.example.test";
   process.env.LUX_CSRF_SECRET = "offline-test";
   return async (settings: object) => {
@@ -161,11 +173,10 @@ test("changing to GPT requires choosing a provider key for the schedule", async 
     save({ model: "gpt-6-luna" }),
     /Lux credits run Anthropic models/,
   );
-  assert.equal(
-    (await save({ model: "gpt-6-luna", schedulePaymentMethod: "customer_key" }))
-      .schedulePaymentMethod,
-    "customer_key",
-  );
+  const change = { model: "gpt-6-luna", schedulePaymentMethod: "customer_key" };
+  await assert.rejects(save(change), /GPT-6 Luna needs an OpenAI key/);
+  const withKey = editor(["openai"]);
+  assert.equal((await withKey(change)).schedulePaymentMethod, "customer_key");
 });
 
 test("a local worker needs a provider key for the schedule", async () => {

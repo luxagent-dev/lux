@@ -1,6 +1,8 @@
 "use client";
 import {
+  creditsModel,
   creditsOffered,
+  keyMissing,
   ScheduleCredits,
   ScheduleKey,
   type OpenProviderKeys,
@@ -69,6 +71,7 @@ import {
   PROVIDERS,
   runModel,
   modelProvider,
+  type ModelId,
   type ProviderId,
 } from "../src/models.ts";
 import { EXECUTIONS } from "../src/execution.ts";
@@ -259,6 +262,7 @@ import {
 
 import { QuickStart } from "./quickstart.tsx";
 import { FirstInvestigation } from "./first-investigation.tsx";
+import { connectGithub } from "./connect-github.ts";
 import type { RepositoryChoice } from "./repository-picker.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
@@ -479,6 +483,11 @@ const ContinueRunDialog = lazy(() =>
 const OpenAISettingsDialog = lazy(() =>
   import("./dialogs.tsx").then((module) => ({
     default: module.OpenAISettingsDialog,
+  })),
+);
+const SwitchModelDialog = lazy(() =>
+  import("./dialogs.tsx").then((module) => ({
+    default: module.SwitchModelDialog,
   })),
 );
 const PreflightDialog = lazy(() =>
@@ -766,6 +775,10 @@ export function Dashboard({
   const [resumeLinearFindingId, setResumeLinearFindingId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
   const [reviewBillingKey, setReviewBillingKey] = useState(false);
+  const [modelSwitch, setModelSwitch] = useState<{
+    agent: Agent;
+    model: ModelId;
+  }>();
   const [preflightCredits, setPreflightCredits] = useState({
     offered: false,
     preferred: false,
@@ -1569,19 +1582,16 @@ export function Dashboard({
   const start = (agentId: string, review = false, saved?: Agent) => {
     const agent = saved ?? state?.agents.find((a) => a.id === agentId);
     const provider = modelProvider(agent?.model);
-    const ready = state?.providerKeys?.[provider];
     // Lux credits pay for hosted runs on Claude models.
     const credits = !!state && creditsOffered(state, agent);
-    const missingKey =
-      state?.hosted &&
-      !agent?.providerKeyId &&
-      !state.billingKeys?.some(
-        (k) => k.provider === provider && k.configured,
-      ) &&
-      !(ready
-        ? ready.configured && ready.validated
-        : provider === "openai" && state.keyPresent);
-    if (missingKey && !credits) {
+    const missingKey = !!state && keyMissing(state, agent);
+    const claude =
+      missingKey && !credits && state && agent && allowed(state, "write")
+        ? creditsModel(state, agent)
+        : undefined;
+    if (claude && agent) {
+      setModelSwitch({ agent, model: claude });
+    } else if (missingKey && !credits) {
       openProviderKeys(provider);
     } else if (!preflightRef.current) {
       preflightRef.current = agentId;
@@ -1937,6 +1947,25 @@ export function Dashboard({
           />
         ) : null}
       </div>
+    ) : null;
+  const connectionsDialog =
+    dialog === "integrations" || restartDialog ? (
+      <DeferredContent title="Connections" close={closeConnections}>
+        <ConnectionsDialog
+          restart={restartDialog}
+          notice={restartDialog ? restartNotice : null}
+          dismissNotice={dismissRestart}
+          request={request}
+          canManageEmail={allowed(state, "admin")}
+          agents={state?.agents || []}
+          projects={state?.projects || []}
+          hosted={!!state?.hosted}
+          close={closeConnections}
+          notify={notify}
+          agentId={alertAgentId}
+          deploymentAgentId={deploymentAgentId}
+        />
+      </DeferredContent>
     ) : null;
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     restartNotice,
@@ -2429,6 +2458,7 @@ export function Dashboard({
             }
             openProviderKeys={openProviderKeys}
             providerKeyDialog={providerKeyDialog}
+            company={!!currentWorkspace && !currentWorkspace.personal}
           />
         </DeferredContent>
       ) : null}
@@ -2482,7 +2512,14 @@ export function Dashboard({
             key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : editor.rerun ? "rerun" : "edit"}`}
             editor={editor}
             openProviderKeys={openProviderKeys}
-            providerKeyDialog={providerKeyDialog}
+            openConnections={() => setDialog("integrations")}
+            windowOpen={Boolean(providerKeyDialog || connectionsDialog)}
+            windows={
+              <>
+                {providerKeyDialog}
+                {connectionsDialog}
+              </>
+            }
             state={state}
             request={request}
             close={() => setEditor(undefined)}
@@ -2604,24 +2641,7 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
-      {dialog === "integrations" || restartDialog ? (
-        <DeferredContent title="Connections" close={closeConnections}>
-          <ConnectionsDialog
-            restart={restartDialog}
-            notice={restartDialog ? restartNotice : null}
-            dismissNotice={dismissRestart}
-            request={request}
-            canManageEmail={allowed(state, "admin")}
-            agents={state?.agents || []}
-            projects={state?.projects || []}
-            hosted={!!state?.hosted}
-            close={closeConnections}
-            notify={notify}
-            agentId={alertAgentId}
-            deploymentAgentId={deploymentAgentId}
-          />
-        </DeferredContent>
-      ) : null}
+      {editor ? null : connectionsDialog}
       {dialog === "fixes" && fixProjectId ? (
         <DeferredContent
           title="Automatic fixes"
@@ -2637,6 +2657,33 @@ export function Dashboard({
             request={request}
             onSaved={() => setFixesRevision((value) => value + 1)}
             onClose={() => setDialog(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {modelSwitch ? (
+        <DeferredContent
+          title="Use Claude with Lux credits?"
+          close={() => setModelSwitch(undefined)}
+        >
+          <SwitchModelDialog
+            agent={modelSwitch.agent}
+            model={modelSwitch.model}
+            addKey={
+              allowed(state, "credentials")
+                ? () => {
+                    setModelSwitch(undefined);
+                    openProviderKeys(modelProvider(modelSwitch.agent.model));
+                  }
+                : undefined
+            }
+            switched={() => {
+              const { agent, model } = modelSwitch;
+              setModelSwitch(undefined);
+              void refresh();
+              startSaved({ ...agent, model, providerKeyId: undefined });
+            }}
+            request={request}
+            close={() => setModelSwitch(undefined)}
           />
         </DeferredContent>
       ) : null}
@@ -4802,6 +4849,8 @@ function AgentView({
   const project = state.projects.find((item) => item.id === agent.projectId);
   const repository = project && projectRepository(project);
   const target = repository ?? project?.origin;
+  const isPrivate = !!project?.privateRepository;
+  const accessLost = project?.privateRepository?.lost;
   const remove = async () => {
     if (
       !(await confirmChoice(
@@ -4831,7 +4880,7 @@ function AgentView({
           ) : null}
           <div className="agent-run-limits">
             <span>${(agent.maxCostCents / 100).toFixed(2)} cost limit</span>
-            <span>{scheduleSummary(agent)}</span>
+            {accessLost ? null : <span>{scheduleSummary(agent)}</span>}
           </div>
         </div>
         {canEdit || canRun ? (
@@ -4853,7 +4902,9 @@ function AgentView({
               <Button
                 variant="secondary"
                 disabled={
-                  editorOpen || settingsDisabled || Boolean(agent.archivedAt)
+                  editorOpen ||
+                  settingsDisabled ||
+                  Boolean(agent.archivedAt || accessLost)
                 }
                 onClick={() => start(id, true)}
               >
@@ -4863,7 +4914,7 @@ function AgentView({
             {canRun ? (
               <RunButton
                 agentId={id}
-                disabled={editorOpen || Boolean(agent.archivedAt)}
+                disabled={editorOpen || Boolean(agent.archivedAt || accessLost)}
                 progress={startProgress}
                 onClick={() => start(id)}
               />
@@ -4923,7 +4974,25 @@ function AgentView({
           title={agent.queuedStartError}
         />
       ) : null}
-      {agent.scheduleDisabledReason ? (
+      {accessLost ? (
+        <Banner
+          id="repository-access-lost"
+          className="agent-detail-banner"
+          variant="alert"
+          title={accessLost}
+          action={
+            allowed(state, "credentials") ? (
+              <Button
+                variant="secondary"
+                icon={<ServiceLogo service="github" />}
+                onClick={() => connectGithub()}
+              >
+                Connect GitHub
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : agent.scheduleDisabledReason ? (
         <Banner
           className="agent-detail-banner"
           variant="alert"
@@ -4980,7 +5049,7 @@ function AgentView({
               {repository ? (
                 <SettingsRow label="Branch" value={agent.branch || "Default"} />
               ) : null}
-              {repository ? (
+              {repository && !isPrivate ? (
                 <SettingsRow
                   label="Running app"
                   value={
@@ -4992,7 +5061,7 @@ function AgentView({
                     canEdit ? () => openRunningApp(repository) : undefined
                   }
                 />
-              ) : (
+              ) : repository ? null : (
                 <SettingsRow label="Role" value={agent.role} />
               )}
               {!canEdit ? (
@@ -5113,7 +5182,7 @@ function AgentView({
             <SettingsList label="When it runs">
               <SettingsRow
                 label="Schedule"
-                value={scheduleText(agent)}
+                value={accessLost ? "Off" : scheduleText(agent)}
                 onClick={
                   canEdit ? () => openEditor({ type: "agent", id }) : undefined
                 }
@@ -5158,17 +5227,21 @@ function AgentView({
                 projectId={agent.projectId}
                 request={request}
               />
-              <DeferredContent
-                placeholder={<AutomaticFixesPlaceholder readOnly={!canEdit} />}
-              >
-                <Repairs
-                  revision={fixesRevision}
-                  projectId={agent.projectId}
-                  request={request}
-                  readOnly={!canEdit}
-                  configure={() => openProjectFixSettings(agent.projectId)}
-                />
-              </DeferredContent>
+              {isPrivate ? null : (
+                <DeferredContent
+                  placeholder={
+                    <AutomaticFixesPlaceholder readOnly={!canEdit} />
+                  }
+                >
+                  <Repairs
+                    revision={fixesRevision}
+                    projectId={agent.projectId}
+                    request={request}
+                    readOnly={!canEdit}
+                    configure={() => openProjectFixSettings(agent.projectId)}
+                  />
+                </DeferredContent>
+              )}
             </SettingsList>
             <p className="settings-list-note">
               {project
@@ -6242,7 +6315,7 @@ function FindingView({
           <p className="queue-close-reason">{finding.closeReason}</p>
         ) : null}
         {finding.sourceCode ? (
-          <FindingSource finding={finding} />
+          <FindingSource finding={finding} request={request} />
         ) : (
           <section className="finding-screenshot" aria-label="Screenshot">
             <h3>Screenshot</h3>
@@ -6300,6 +6373,8 @@ function FindingView({
           fix={
             canVerify &&
             !finding.pullRequest &&
+            // Lux writes no fixes for a private repository yet.
+            !finding.sourceCode?.some(({ text }) => text === undefined) &&
             ["confirmed", "suspected"].includes(finding.status) ? (
               <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
@@ -8017,6 +8092,7 @@ function RunOverview({
             >
               <h3>{selected.title}</h3>
               <FindingContent
+                request={request}
                 finding={selected}
                 evidence={evidence}
                 evidenceExpired={detail.evidenceExpired}
@@ -8394,6 +8470,7 @@ function FindingReport({
         </h3>
       </header>
       <FindingContent
+        request={request}
         finding={finding}
         evidence={detail.evidence}
         evidenceExpired={detail.evidenceExpired}

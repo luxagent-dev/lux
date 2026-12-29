@@ -489,6 +489,35 @@ export async function accountModelEstimate(
   );
 }
 
+// The saved run fields that monthly totals add up. A deleted run keeps the same
+// fields in its financial facts, where missingUsageSessions is also saved.
+type CostRun = Pick<
+  Run,
+  | "createdAt"
+  | "completedAt"
+  | "vanillaStartedAt"
+  | "source"
+  | "model"
+  | "billing"
+  | "fixCheck"
+> & {
+  missingUsageSessions?: number;
+  snapshot?: {
+    agent?: Pick<Run["snapshot"]["agent"], "mode">;
+    project?: Pick<Run["snapshot"]["project"], "id" | "name">;
+  };
+};
+const costFields = [
+  "createdAt",
+  "completedAt",
+  "vanillaStartedAt",
+  "source",
+  "model",
+  "billing",
+  "fixCheck",
+  "missingUsageSessions",
+] as const satisfies readonly (keyof CostRun)[];
+
 async function attributedCosts(
   store: PostgresStore,
   grouping: "source" | "project",
@@ -497,10 +526,16 @@ async function attributedCosts(
   const month = new Date();
   month.setUTCDate(1);
   month.setUTCHours(0, 0, 0, 0);
-  const [runRows, modelRows, workerRows, sessionRows] = await Promise.all([
+  const [runRows, modelRows, workerRows] = await Promise.all([
     store.query(
-      `SELECT id,data FROM ${billingRunRows} WHERE owner=$1 AND kind='run'
-      AND (data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR data#>>'{snapshot,project,id}'=ANY($3))`,
+      // A saved run also holds its task and report. Unpack each run once.
+      `SELECT id,jsonb_build_object(${costFields.map((field) => `'${field}',run->'${field}'`).join(",")},
+        'snapshot',jsonb_build_object('agent',jsonb_build_object('mode',run#>'{snapshot,agent,mode}'),
+          'project',jsonb_build_object('id',run#>'{snapshot,project,id}','name',run#>'{snapshot,project,name}'))) AS data,
+        run->>'hasNativeSession'='true'
+          OR EXISTS(SELECT 1 FROM lux_sessions s WHERE s.owner=$1 AND s.run_id=saved.id) AS "openedSession"
+      FROM (SELECT id,data||'{}'::jsonb AS run FROM ${billingRunRows} r WHERE owner=$1 AND kind='run'
+        AND (data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR data#>>'{snapshot,project,id}'=ANY($3)) OFFSET 0) saved`,
       [store.owner, month, projectIds || null],
     ),
     store.query(
@@ -525,14 +560,11 @@ async function attributedCosts(
       WHERE w.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))`,
       [store.owner, month, projectIds || null],
     ),
-    store.query(
-      `SELECT r.id AS run_id,GREATEST((SELECT count(*)::int FROM lux_sessions s WHERE s.owner=r.owner AND s.run_id=r.id),CASE WHEN r.data->>'hasNativeSession'='true' THEN 1 ELSE 0 END) AS count FROM ${billingRunRows} r WHERE r.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))`,
-      [store.owner, month, projectIds || null],
-    ),
   ]);
   const runs = runRows.rows as {
     id: string;
-    data: Run & { missingUsageSessions?: number };
+    data: CostRun;
+    openedSession: boolean | null;
   }[];
   const byRun = new Map(runs.map((row) => [row.id, row.data]));
   const totals = new Map<
@@ -547,7 +579,7 @@ async function attributedCosts(
       incomplete: boolean;
     }
   >();
-  const group = (run: Run | undefined) =>
+  const group = (run: CostRun | undefined) =>
     grouping === "source"
       ? run?.source || "unattributed"
       : run?.snapshot?.project?.id || "unattributed";
@@ -605,17 +637,15 @@ async function attributedCosts(
       providerMicros,
     );
   }
-  for (const row of sessionRows.rows) {
-    const run = byRun.get(row.run_id);
+  for (const { id, data: run, openedSession } of runs) {
     if (
-      !run ||
-      modelProvider(run.model) !== "openai" ||
+      !openedSession ||
+      modelProvider(run.model ?? undefined) !== "openai" ||
       run.snapshot?.agent?.mode !== "vanilla" ||
-      run.fixCheck ||
-      !row.count
+      run.fixCheck
     )
       continue;
-    entryFor(row.run_id)!.sandboxEstimatedMicros +=
+    entryFor(id)!.sandboxEstimatedMicros +=
       Math.max(
         5,
         Math.ceil(

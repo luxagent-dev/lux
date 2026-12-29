@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 const LINKS = [
   ["/admin", "Overview"],
   ["/admin/logs", "Logs"],
+  ["/admin/limits", "Limits"],
 ] as const;
 
 // A self-hosted server keeps its own accounts, so its owner manages people.
@@ -17,9 +18,13 @@ export default function AdminNav({
   const path = usePathname();
   const links = [
     ...LINKS,
-    selfHosted
-      ? (["/admin/people", "People"] as const)
-      : (["/admin/ci", "CI"] as const),
+    ...(selfHosted
+      ? ([["/admin/people", "People"]] as const)
+      : ([
+          ["/admin/accounts", "Accounts"],
+          ["/admin/ci", "CI"],
+          ["/admin/admins", "Admins"],
+        ] as const)),
   ];
   return (
     <nav aria-label="Admin tools">

@@ -31,7 +31,9 @@ assert(
 const artifacts = resolve("test-results/admin-overview");
 await mkdir(artifacts, { recursive: true });
 const state = resolve(artifacts, "axiom-state.json");
-const scenario = (mode: "healthy" | "failing") =>
+// What a green status may claim: only what the checks cover.
+const HEALTHY = "Site, API, MCP and sign-in checks pass.";
+const scenario = (mode: "healthy" | "failing" | "silent") =>
   writeFile(state, JSON.stringify({ mode }));
 await scenario("healthy");
 // GitHub has two release checks Lux has not saved, one that it has, and a
@@ -92,6 +94,10 @@ for (let index = 0; index < 14; index++)
           ? { state: "failed", stopReason: "Check inconclusive" }
           : { state: "completed" }),
         createdAt: new Date(Date.now() - (index * 4 + 2) * 60000).toISOString(),
+        // The newest successful run ended 10 minutes ago.
+        completedAt: new Date(
+          Date.now() - (index * 4 + 10) * 60000,
+        ).toISOString(),
       },
     ],
   );
@@ -294,7 +300,21 @@ try {
   assert.equal(overview.bucketSeconds, 60);
   assert.equal(overview.traffic.data.length, 60);
   assert.equal(overview.status.level, "ok", JSON.stringify(overview.status));
-  assert.equal(overview.status.headline, "Everything is working.");
+  assert.equal(overview.status.headline, HEALTHY);
+  // Most reports of the full check only say it is waiting for a deployment.
+  // The time shown is when it last checked anything.
+  const { full } = overview.synthetics.data.latest;
+  // A real check starts every 6 hours. Until the next report it is the latest
+  // result itself, and its time is when it reported, 41 seconds after its start.
+  assert(
+    Date.parse(full.checkedAt) % (6 * 3600000) < 60000,
+    `Not the last real check: ${JSON.stringify(full)}`,
+  );
+  const succeeded = Date.parse(overview.work.data.runs.lastSucceededAt);
+  assert(
+    Math.abs(Date.now() - succeeded - 10 * 60000) < 5 * 60000,
+    `Wrong last success: ${overview.work.data.runs.lastSucceededAt}`,
+  );
   assert.equal(overview.synthetics.data.latest.quick.passed, true);
   assert.equal(overview.databaseUsage.data.passed, true);
   assert.equal(overview.databaseUsage.data.hoursPerDay, 0.8);
@@ -333,11 +353,13 @@ try {
   const page = await desktop.newPage();
   watch(page);
   await page.goto(`${origin}/admin`);
-  await page.waitForFunction(
-    () =>
-      document.querySelector(".overview-status h1")?.textContent ===
-      "Everything is working.",
+  await headline(page).filter({ hasText: HEALTHY }).waitFor();
+  const facts = (await page.locator(".overview-status").textContent())!;
+  assert.match(
+    facts,
+    /API, MCP and sign-in checked (just now|\d+[smhd] ago)\./,
   );
+  assert.match(facts, /Last successful run ended 1\dm ago\./);
   assert.equal(
     await page
       .getByRole("navigation", { name: "Admin tools" })
@@ -346,6 +368,8 @@ try {
     "page",
   );
   const bars = page.locator(".overview-requests .overview-bar");
+  // The chart draws once it has measured its width, after the headline shows.
+  await bars.first().waitFor();
   assert((await bars.count()) > 40, "Request bars did not render.");
   await page.waitForTimeout(800);
   await shot(page, "desktop-dark", true);
@@ -481,7 +505,7 @@ try {
 
   // A failure shows up live, without reloading.
   await page.goto(`${origin}/admin?window=15m`);
-  await headline(page).filter({ hasText: "Everything is working." }).waitFor();
+  await headline(page).filter({ hasText: HEALTHY }).waitFor();
   await scenario("failing");
   await page
     .waitForFunction(
@@ -511,6 +535,22 @@ try {
   await desktop.unrouteAll({ behavior: "ignoreErrors" });
   await desktop.close();
 
+  // The check that signs in stopped, and only the every-minute one reports.
+  // Nothing failed, but the page must not say that sign-in works.
+  await scenario("silent");
+  await reconciled();
+  const silent = await (
+    await fetch(`${origin}/api/operator/overview?window=7d`, {
+      headers: cookies(adminId),
+    })
+  ).json();
+  assert.equal(silent.status.level, "warning", JSON.stringify(silent.status));
+  assert.equal(
+    silent.status.headline,
+    "The API, MCP and sign-in check stopped reporting.",
+  );
+  passed("silent check is not healthy", silent.status.headline);
+
   // Light scheme and a phone, both healthy.
   await scenario("healthy");
   await reconciled();
@@ -519,7 +559,7 @@ try {
   watch(lightPage);
   await lightPage.goto(`${origin}/admin?window=6h`);
   await headline(lightPage)
-    .filter({ hasText: "Everything is working." })
+    .filter({ hasText: HEALTHY })
     .waitFor({ timeout: 70000 })
     .catch(async (error) => {
       console.error(
@@ -548,7 +588,7 @@ try {
   watch(phonePage);
   await phonePage.goto(`${origin}/admin`);
   await headline(phonePage)
-    .filter({ hasText: "Everything is working." })
+    .filter({ hasText: HEALTHY })
     .waitFor({ timeout: 30000 });
   const overflow = await phonePage.evaluate(
     () =>

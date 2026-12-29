@@ -22,6 +22,7 @@ import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
 import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
+import { testMatrix } from "../scripts/test-cases.mjs";
 
 const f = await enterpriseFixture("connect-repository");
 const github = publicGithub({
@@ -127,10 +128,16 @@ try {
     (
       [
         ["personal", undefined, 1440, "dark"],
-        ["personal", undefined, 390, "dark"],
-        ["personal", undefined, 390, "light"],
-        ["company", "operator", 1440, "dark"],
-        ["company", "operator", 390, "dark"],
+        ["company", "operator", 390, "light"],
+        // Every kind of account, width and color scheme is above.
+        ...(testMatrix() === "full"
+          ? ([
+              ["personal", undefined, 390, "light"],
+              ["personal", undefined, 390, "dark"],
+              ["company", "operator", 390, "dark"],
+              ["company", "operator", 1440, "dark"],
+            ] as const)
+          : []),
       ] as const
     ).map(async ([who, role, width, scheme]) => {
       const { user, workspace } = await account(role);
@@ -245,7 +252,7 @@ try {
       await form.getByRole("button", { name: "Continue" }).click();
       await form
         .getByText(
-          "Lux can't read northwind/secret. Check its name and that it is public.",
+          "Lux can't read northwind/secret. Check its name. If it is private, it must be added from your connected GitHub account.",
         )
         .waitFor();
       assert.equal(await typed.inputValue(), "github.com/northwind/secret");
@@ -427,7 +434,7 @@ try {
 
   // The ways in which setting up goes wrong.
   await Promise.all(
-    ([1440, 390] as const).map(async (width) => {
+    (testMatrix() === "full" ? [1440, 390] : [390]).map(async (width) => {
       const { user, workspace } = await account();
       const { context, page } = await app.page(user, workspace, width, "dark");
       page.setDefaultTimeout(15_000);
