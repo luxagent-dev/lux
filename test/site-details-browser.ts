@@ -314,6 +314,31 @@ async function goingBack(
       bottom,
       `${name}, back to the footer after opening the console`,
     );
+
+    // Reviews centers the old view. The new finding must start below the top bar.
+    await page
+      .getByRole("link", {
+        name: "People you remove can still see every order",
+      })
+      .tap();
+    await scrollEnd();
+    const preview = page.locator("#console");
+    await preview
+      .getByRole("heading", {
+        name: "People you remove can still see every order",
+      })
+      .waitFor();
+    const reviews = page.locator(".fixes");
+    await reviews.scrollIntoViewIfNeeded();
+    await reviews.getByRole("button", { name: "Show the code" }).waitFor();
+    const finding = "Two people editing erase each other’s work";
+    await reviews.getByRole("button", { name: finding, exact: true }).tap();
+    await preview.getByRole("heading", { name: finding }).waitFor();
+    near(
+      await preview.evaluate((element) => element.getBoundingClientRect().top),
+      72,
+      `${name}, opening a finding from Reviews`,
+    );
   }
 
   for (const link of ["Support", "Privacy", "Terms", "Blog"])
