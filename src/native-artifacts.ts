@@ -16,7 +16,7 @@ import type { Run } from "./domain.ts";
 import { ensure, redact, secretVariants } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
 import { log, withLogContext } from "./operational-logs.ts";
-import { publishRepair, repairGithub } from "./repair-github.ts";
+import { publishRepair, repairPublisher } from "./repair-github.ts";
 
 // Files downloaded at the same time. Each is at most a few megabytes.
 const DOWNLOADS = 5;
@@ -341,7 +341,11 @@ async function retainArtifactPass(
         "Repair access changed. Review the project before publishing.",
         409,
       );
-      const github = await repairGithub(store, project.repairSettings);
+      const github = await repairPublisher(
+        store,
+        project.repairSettings,
+        run.repair.repository,
+      );
       await publishRepair(store, run, raw, github);
     }
   }

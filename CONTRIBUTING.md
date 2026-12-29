@@ -43,7 +43,7 @@ Add a new browser test to `test:outside` in `package.json`. Releases don't run t
 
 ## Pull requests
 
-Use [the PR template](.github/pull_request_template.md) for every new PR, including drafts and PRs opened by agents. Keep all headings, follow the hidden prompts and check only what you verified. When editing, pushing to or reviewing an older PR, keep its original format. Don't require new fields or checkboxes.
+Use [the PR template](.github/pull_request_template.md) for every new PR, including drafts and PRs opened by agents. It has two sections: a plain summary (ELI5) and evidence that the change works. Keep both short and claim only what you verified. When editing, pushing to or reviewing an older PR, keep its original format.
 
 For GitHub CLI, copy the template outside the checkout, fill it in and pass the completed file to `gh pr create`. Use your fork owner and branch for `--head`. For a branch in Lux, use just the branch name.
 
@@ -67,7 +67,7 @@ Contributors and agents check the diff before opening a PR and again when its sc
 1. **Direction.** [ROADMAP.md](ROADMAP.md) is the single source for approved product goals. Discuss proposals in an issue first. When maintainers approve a change to a goal, revise that goal in the same PR. Keep implementation steps, progress and open questions in the issue. Shipping part of a goal alone doesn't change the roadmap.
 2. **Current behavior.** If a change affects what someone can do, needs to set up or should expect, update the affected instructions and examples in the same PR. Check [README](README.md), [product docs](docs/content/), [guides](content/guides/) and [deployment instructions](DEPLOYMENT.md) as relevant. Check defaults, permissions, costs and limitations against the implementation. Try the affected examples.
 3. **Generated files.** Edit the source and regenerate affected tracked output. For documented API changes, update the [contract](#change-an-api-or-runtime-operation) and [API examples](docs/content/api/), run `node scripts/docs-api.ts && bun fmt docs/api.json`, then `node --test test/docs-site.test.ts`. Include the resulting diff. Leave build output out of Git.
-4. **Review.** Link any issue in **Problem**. In **What Changed**, name the docs you checked, link updates and give the verification result or explain why the existing text still applies. For example, “Only the test fixture changed. The README commands and their output are unchanged.” Reviewers should ask for missing evidence. Leave accurate files alone.
+4. **Review.** Link any issue the PR closes. Reviewers should ask about docs that look out of date. Leave accurate files alone.
 5. **After merge.** The author or maintainer updates linked issues with the merged PR, what landed and what remains. Use `Fixes #123` only for a complete resolution. Close an issue only when its acceptance criteria are met. A merge into `dev` doesn't establish that a change is live.
 
 ## License

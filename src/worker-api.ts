@@ -12,7 +12,7 @@ import { nativeBrowserAuthorization } from "./native-browser-access.ts";
 import { receiveOperationalLogs } from "./operational-log-ingest.ts";
 import { withLogContext, currentLogContext } from "./operational-logs.ts";
 import { describeRequest, observe } from "./observability.ts";
-import { repairGithub, publishRepair } from "./repair-github.ts";
+import { repairPublisher, publishRepair } from "./repair-github.ts";
 import { knownFindingsSchema, verdictSchema } from "./finding-history.ts";
 import { MAX_RUN_SESSIONS, runLimits, runCostLimit } from "./run-limits.ts";
 import {
@@ -1272,7 +1272,11 @@ async function handleWorkerOperation(
               store,
               run,
               input.args[0],
-              await repairGithub(store, project.repairSettings),
+              await repairPublisher(
+                store,
+                project.repairSettings,
+                run.repair.repository,
+              ),
             );
           })()
         : operation === "store"

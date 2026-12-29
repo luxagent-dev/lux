@@ -120,15 +120,11 @@ else {
       template
         .replace(
           "## ELI5",
-          "## ELI5\n\nThis draft proposes restoring the previous behavior. Nothing has been deployed and no data has been restored.",
+          `## ELI5\n\nRestores the previous behavior by reverting ${source}. Nothing has been deployed and no data has been restored.`,
         )
         .replace(
-          "## What Changed",
-          `## What Changed\n\nReverts ${source} through the normal dev review and release queue. Database schema and worker protocol are unchanged.`,
-        )
-        .replace(
-          "## Review",
-          "## Review\n\nDescribe the regression and complete the remaining sections before requesting review. Run the required integration checks before release.",
+          "## Evidence",
+          "## Evidence\n\nLint, format and type checks passed. The database schema and worker protocol are unchanged. Before you request review, describe the regression and run the integration checks.",
         ),
     );
     let pullRequest;

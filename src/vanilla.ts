@@ -507,6 +507,86 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
 
 type Turn = Awaited<ReturnType<AgentsAPI["latestTurn"]>>;
 
+async function saveReport(
+  store: PostgresStore,
+  run: Run,
+  answer: string,
+  secrets: string[],
+) {
+  await saveAutonomousFindings(store, run, answer, secrets);
+  const report = parseRunReport(run, answer);
+  if ("coverage" in report)
+    await store.update("run", run.id, { coverage: report.coverage });
+  if ("tested" in report)
+    await store.update("run", run.id, {
+      previewReport: {
+        tested: report.tested,
+        notTested: report.notTested,
+        earlierFindings: report.earlierFindings,
+      },
+    });
+  return {
+    resultText: autonomousReportText(report),
+    blockers: testingBlockers(report),
+  };
+}
+
+// Why a report was refused. Any other error is thrown, so the save is retried.
+function reportRefusal(error: unknown, secrets: string[]) {
+  if (
+    !(
+      error instanceof SyntaxError ||
+      error instanceof ZodError ||
+      (error instanceof UserError &&
+        [400, 403, 409, 413].includes(error.status))
+    )
+  )
+    throw error;
+  return redact(
+    error instanceof UserError ? error.message : agentReportProblem(error),
+    secrets,
+  ).slice(0, 1000);
+}
+
+// The agent can finish its report after Lux last looked, while something else
+// stops the run. Deleting the session would lose it. The stop reason stays.
+async function saveStoppedReport(
+  store: PostgresStore,
+  run: Run,
+  api: AgentsAPI,
+  turn: NonNullable<Turn>,
+  atBudget: boolean,
+  secrets: string[],
+) {
+  if (!reportsFindings(run) || run.vanillaResult) return run;
+  const answer = atBudget
+    ? await reportAtBudget(run, api)
+    : (turn.finalAnswer ?? (await api.finalAnswer(run.sessionId!, turn.id)));
+  if (!answer) return run;
+  try {
+    const { resultText, blockers } = await saveReport(
+      store,
+      run,
+      redactReport(answer, secrets),
+      secrets,
+    );
+    const saved = await store.update("run", run.id, {
+      vanillaResult: resultText.slice(0, 100000),
+      blockers,
+      ...(blockers.length && !run.error ? { error: blockers.join("\n") } : {}),
+    });
+    await store.event(run.id, "Saved the report the agent had finished.");
+    return saved;
+  } catch (error) {
+    const reason = reportRefusal(error, secrets);
+    // The last message of an interrupted turn is often not a report.
+    if (turn.status !== "completed" || run.error) return run;
+    return store.update("run", run.id, {
+      error: `The agent report could not be saved: ${reason}`,
+    });
+  }
+}
+
 // endedTurn is the session's last turn when the caller has already read it.
 async function finish(
   store: PostgresStore,
@@ -593,18 +673,25 @@ async function finish(
       try {
         if (session.status !== "idle")
           turn ??= await api.latestTurn(run.sessionId);
-        let secrets: string[] | undefined;
-        if (run.execution === "openai_hosted" && turn) {
-          secrets = await modelTraceSecrets(store, run, api.apiKey);
+        const secrets = await modelTraceSecrets(store, run, api.apiKey);
+        if (turn)
+          run = await saveStoppedReport(
+            store,
+            run,
+            api,
+            turn,
+            "budgetReached" in session && !!session.budgetReached,
+            secrets,
+          );
+        if (run.execution === "openai_hosted" && turn)
           await retainNativeArtifacts(store, run, api, turn.id, secrets, false);
-        }
         await api.observe?.(session, true);
         await captureProviderDiagnostics(
           store,
           run,
           api,
-          run.sessionId,
-          secrets ?? (await modelTraceSecrets(store, run, api.apiKey)),
+          run.sessionId!,
+          secrets,
         );
       } catch (error) {
         if (cleanupAttempts < 3) throw error;
@@ -615,7 +702,7 @@ async function finish(
         );
       }
       api.observe = undefined;
-      await api.delete(run.sessionId);
+      await api.delete(run.sessionId!);
     } catch (error) {
       if (!(error instanceof APIError) || error.status !== 404) throw error;
     }
@@ -1260,20 +1347,12 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         if (report.status === "inconclusive")
           reportError = "The agent could not complete the saved check.";
       } else {
-        await saveAutonomousFindings(store, run, safeAnswer, secrets);
-        const report = parseRunReport(run, safeAnswer);
-        blockers = testingBlockers(report);
-        if ("coverage" in report)
-          await store.update("run", run.id, { coverage: report.coverage });
-        if ("tested" in report)
-          await store.update("run", run.id, {
-            previewReport: {
-              tested: report.tested,
-              notTested: report.notTested,
-              earlierFindings: report.earlierFindings,
-            },
-          });
-        resultText = autonomousReportText(report);
+        ({ resultText, blockers } = await saveReport(
+          store,
+          run,
+          safeAnswer,
+          secrets,
+        ));
       }
       if (run.execution === "openai_hosted") {
         const publish = !blockers.length;
@@ -1299,19 +1378,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
           );
       }
     } catch (error) {
-      if (
-        !(
-          error instanceof SyntaxError ||
-          error instanceof ZodError ||
-          (error instanceof UserError &&
-            [400, 403, 409, 413].includes(error.status))
-        )
-      )
-        throw error;
-      const reason = redact(
-        error instanceof UserError ? error.message : agentReportProblem(error),
-        secrets,
-      ).slice(0, 1000);
+      const reason = reportRefusal(error, secrets);
       reportError = run.repair
         ? `Lux did not publish this fix: ${reason}`
         : `The agent report could not be saved: ${reason}`;
