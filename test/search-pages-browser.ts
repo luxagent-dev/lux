@@ -1751,7 +1751,11 @@ async function largeText() {
       await menu.click();
     }
   }
-  assert.deepEqual(errors, []);
+  // The loop can leave sign-in while its script, which only signs people in, loads.
+  assert.deepEqual(
+    errors.filter((message) => !message.includes("failed_to_load_clerk_js")),
+    [],
+  );
   await context.close();
   checks.push("With large text the bar and its menu stay on the screen");
 }
