@@ -5,7 +5,7 @@
 // them someone believes they see every finding while some are hidden, so each
 // step compares the rows with what the chips on screen say.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
-import { testMatrix, testParts } from "../scripts/test-cases.mjs";
+import { releaseShare, testMatrix, testParts } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -561,12 +561,10 @@ try {
     await first.goBack();
     await shows("Back from a damaged address", ["Low"]);
     // A project that can't exist: typed, opened and reloaded.
-    for (const id of [
-      "",
-      "bad",
-      "9".repeat(5000),
-      "%00%22%3C%2F%F0%9F%90%9B",
-    ]) {
+    for (const id of releaseShare(
+      ["", "bad", "9".repeat(5000), "%00%22%3C%2F%F0%9F%90%9B"],
+      workspace ? 1 : 0,
+    )) {
       const says = async () => {
         await first
           .getByText("This finding view link has invalid filters")

@@ -1088,55 +1088,65 @@ try {
         held.release();
       }
     };
-    await pressSlashWhileLoading(origin, "#search");
     const search = page.getByRole("searchbox", {
       name: "Search this workspace",
     });
-    await search.waitFor();
-    assert.equal(await search.inputValue(), "NOR-1 müller", at);
-    await page.waitForURL(urlFor("search#search?q=NOR-1+m%C3%BCller"));
-    assert(
-      await search.evaluate((input) => document.activeElement === input),
-      at,
-    );
-    await page.keyboard.type("s");
-    assert.equal(await search.inputValue(), "NOR-1 müllers", at);
-    await search.fill("ord");
-    await page.keyboard.type("er");
-    assert.equal(await search.inputValue(), "order", at);
-    await page
-      .locator(".search-page [data-search-row]", {
-        hasText: "The order is lost",
-      })
-      .waitFor();
+    // A release tries one of the two addresses in each workspace.
+    const addresses = releaseShare(["root", "copied"], workspace ? 1 : 0);
+    if (addresses.includes("root")) {
+      await pressSlashWhileLoading(origin, "#search");
+      await search.waitFor();
+      assert.equal(await search.inputValue(), "NOR-1 müller", at);
+      await page.waitForURL(urlFor("search#search?q=NOR-1+m%C3%BCller"));
+      assert(
+        await search.evaluate((input) => document.activeElement === input),
+        at,
+      );
+      await page.keyboard.type("s");
+      assert.equal(await search.inputValue(), "NOR-1 müllers", at);
+      await search.fill("ord");
+      await page.keyboard.type("er");
+      assert.equal(await search.inputValue(), "order", at);
+      await page
+        .locator(".search-page [data-search-row]", {
+          hasText: "The order is lost",
+        })
+        .waitFor();
+    }
 
     // A copied search opens on the production route, even after a reload.
-    const hash = "#search?q=order&type=finding";
-    await page.goto("about:blank");
-    await pressSlashWhileLoading(origin + "/search" + hash, hash);
-    await search.waitFor();
-    assert.equal(await search.inputValue(), "order");
-    await page
-      .locator(".search-page-top")
-      .getByRole("button", { name: "Findings", pressed: true })
-      .waitFor();
-    const match = page.locator(".search-page [data-search-row]", {
-      hasText: "The order is lost",
-    });
-    await match.waitFor();
-    await page.reload();
-    await match.waitFor();
-    await match.click();
-    const finding = await pool.query(
-      "SELECT data->>'code' AS code FROM lux_records WHERE owner=$1 AND kind='finding'",
-      [workspace || owner],
-    );
-    await page.waitForURL(
-      urlFor("finding/" + finding.rows[0].code + "/the-order-is-lost"),
-    );
-    await page.goBack();
-    await match.waitFor();
-    assert.equal(page.url(), urlFor("search#search?q=order&type=finding"), at);
+    if (addresses.includes("copied")) {
+      const hash = "#search?q=order&type=finding";
+      await page.goto("about:blank");
+      await pressSlashWhileLoading(origin + "/search" + hash, hash);
+      await search.waitFor();
+      assert.equal(await search.inputValue(), "order");
+      await page
+        .locator(".search-page-top")
+        .getByRole("button", { name: "Findings", pressed: true })
+        .waitFor();
+      const match = page.locator(".search-page [data-search-row]", {
+        hasText: "The order is lost",
+      });
+      await match.waitFor();
+      await page.reload();
+      await match.waitFor();
+      await match.click();
+      const finding = await pool.query(
+        "SELECT data->>'code' AS code FROM lux_records WHERE owner=$1 AND kind='finding'",
+        [workspace || owner],
+      );
+      await page.waitForURL(
+        urlFor("finding/" + finding.rows[0].code + "/the-order-is-lost"),
+      );
+      await page.goBack();
+      await match.waitFor();
+      assert.equal(
+        page.url(),
+        urlFor("search#search?q=order&type=finding"),
+        at,
+      );
+    }
 
     // Back from connecting an account elsewhere.
     await page.goto(`${origin}/?github=connected#runs`);

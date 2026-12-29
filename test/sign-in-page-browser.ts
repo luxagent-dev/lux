@@ -16,6 +16,7 @@ import { chromium, type Page } from "playwright";
 import {
   caseValues,
   signInJourneys,
+  releaseCases,
   testMatrix,
 } from "../scripts/test-cases.mjs";
 import { checkAccountForms } from "./account-form-layout.ts";
@@ -87,280 +88,278 @@ async function forms({ origin, pool, token }: App) {
   const focusFailures: string[] = [];
   // Clerk can finish before React reaches the server's waiting card.
   // Supply a ready, signed-out client before any page scripts run.
-  for (const width of [1440, 390]) {
-    for (const [path, form] of [
+  for (const [width, [path, form]] of releaseCases(
+    [1440, 390],
+    [
       ["/sign-in", "Sign in form"],
       ["/sign-up", "Sign up form"],
-    ] as const) {
-      const context = await browser.newContext({
-        viewport: { width, height: 844 },
-      });
-      await context.addInitScript(() => {
-        // A ready Clerk client may still be fetching the form. Let the test
-        // inspect the waiting card before the first element arrives.
-        function mount(node: HTMLElement, label: string) {
-          window.addEventListener(
-            "draw-form",
-            () => {
-              const form = document.createElement("form");
-              form.textContent = label;
-              const input = document.createElement("input");
-              input.type = "email";
-              form.append(input);
-              node.append(form);
-              // Clerk focuses the password field as soon as it mounts,
-              // including when a refresh resumes the password step.
-              function password() {
-                sessionStorage.setItem("passwordStep", "yes");
-                input.value = "";
-                input.type = "password";
-                input.focus();
-              }
-              if (sessionStorage.getItem("passwordStep")) password();
-              form.onsubmit = (event) => {
-                event.preventDefault();
-                password();
-              };
-            },
-            { once: true },
-          );
-          node.dataset.waitingForForm = "";
-        }
-        const client = {
-          signIn: {},
-          signUp: {},
-          sessions: [],
-          activeSessions: [],
-        };
-        const resources = {
-          client,
-          session: null,
-          user: null,
-          organization: null,
-        };
-        Object.assign(window, {
-          Clerk: {
-            ...resources,
-            version: "6.0.0",
-            loaded: true,
-            status: "ready",
-            isSignedIn: false,
-            addListener(listener: (value: typeof resources) => void) {
-              listener(resources);
-              return () => {};
-            },
-            on(
-              event: string,
-              listener: (status: string) => void,
-              options?: { notify: boolean },
-            ) {
-              if (event === "status" && options?.notify) listener("ready");
-            },
-            off() {},
-            mountSignIn(node: HTMLElement) {
-              mount(node, "Sign in form");
-            },
-            mountSignUp(node: HTMLElement) {
-              mount(node, "Sign up form");
-            },
-            unmountSignIn() {},
-            unmountSignUp() {},
+    ],
+  )) {
+    const context = await browser.newContext({
+      viewport: { width, height: 844 },
+    });
+    await context.addInitScript(() => {
+      // A ready Clerk client may still be fetching the form. Let the test
+      // inspect the waiting card before the first element arrives.
+      function mount(node: HTMLElement, label: string) {
+        window.addEventListener(
+          "draw-form",
+          () => {
+            const form = document.createElement("form");
+            form.textContent = label;
+            const input = document.createElement("input");
+            input.type = "email";
+            form.append(input);
+            node.append(form);
+            // Clerk focuses the password field as soon as it mounts,
+            // including when a refresh resumes the password step.
+            function password() {
+              sessionStorage.setItem("passwordStep", "yes");
+              input.value = "";
+              input.type = "password";
+              input.focus();
+            }
+            if (sessionStorage.getItem("passwordStep")) password();
+            form.onsubmit = (event) => {
+              event.preventDefault();
+              password();
+            };
           },
-        });
-      });
-      await context.route(`${clerk.issuer}/**`, (route) =>
-        route.fulfill({
-          contentType: "text/javascript",
-          headers: { "access-control-allow-origin": "*" },
-          body: "",
-        }),
-      );
-      const page = await context.newPage();
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      page.on("console", (message) => {
-        if (message.type() === "error") errors.push(message.text());
-      });
-      const session = await context.newCDPSession(page);
-      await session.send("Emulation.setCPUThrottlingRate", { rate: 12 });
-      // Hold the page scripts until the server's link has focus.
-      let release!: () => void;
-      const scripts = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      await page.route("**/_next/static/**/*.js*", async (route) => {
-        await scripts;
-        await route.continue();
-      });
-      // The bar has a "Sign in" too.
-      const link = page.getByRole("main").getByRole("link", {
-        name: path === "/sign-in" ? "Sign up" : "Sign in",
-        exact: true,
-      });
-      try {
-        await page.goto(origin + path, { waitUntil: "commit" });
-        await link.focus();
-      } finally {
-        release();
+          { once: true },
+        );
+        node.dataset.waitingForForm = "";
       }
-      const host = page.locator("[data-waiting-for-form]");
-      await host.waitFor({ state: "attached" });
-      if (!(await link.evaluate((el) => el === document.activeElement)))
-        focusFailures.push(`${path} at ${width}: link lost focus on hydration`);
-      const waiting = page.getByRole("status", {
-        name: "Loading " + path.slice(1),
-      });
-      assert.equal(await waiting.count(), 1, path);
-      assert(await waiting.isVisible(), path);
-      if (path === "/sign-up" && width === 390) {
-        // Switch both ways while waiting. Even after the timeout, a late
-        // form must replace the error without a reload.
-        await link.click();
-        await page.waitForURL((url) => url.pathname === "/sign-in");
-        await page.getByRole("status", { name: "Loading sign-in" }).waitFor();
-        await page
-          .getByRole("main")
-          .getByRole("link", { name: "Sign up", exact: true })
-          .click();
-        await page.waitForURL((url) => url.pathname === "/sign-up");
-        await host.waitFor({ state: "attached" });
-        await page
-          .getByRole("alert")
-          .getByText(/didn’t load/)
-          .waitFor();
-      }
-      const draw = async () => {
-        await page.evaluate(() => window.dispatchEvent(new Event("draw-form")));
-        await page.getByText(form, { exact: true }).waitFor();
-        await page.locator(".pending").waitFor({ state: "detached" });
+      const client = {
+        signIn: {},
+        signUp: {},
+        sessions: [],
+        activeSessions: [],
       };
-      await draw();
-      assert.equal(await page.getByText(/didn’t load/).count(), 0);
-      const email = host.locator('input[type="email"]');
-      assert(!(await email.evaluate((el) => el === document.activeElement)));
-      if (path === "/sign-in") {
-        await email.fill("ivy@lux.test");
-        await email.press("Enter");
-        const password = host.locator('input[type="password"]');
-        await password.waitFor();
-        assert(await password.evaluate((el) => el === document.activeElement));
-        await page.reload();
-        await host.waitFor({ state: "attached" });
-        await draw();
-        await page.keyboard.type("abc");
-        if ((await password.inputValue()) !== "abc")
-          focusFailures.push(`Password at ${width}: typing lost on refresh`);
-      }
-      assert.deepEqual(errors, [], `${path} at ${width}: ${errors.join("\n")}`);
-      await context.close();
-      console.log(`ok   ${path} focus at ${width}`);
+      const resources = {
+        client,
+        session: null,
+        user: null,
+        organization: null,
+      };
+      Object.assign(window, {
+        Clerk: {
+          ...resources,
+          version: "6.0.0",
+          loaded: true,
+          status: "ready",
+          isSignedIn: false,
+          addListener(listener: (value: typeof resources) => void) {
+            listener(resources);
+            return () => {};
+          },
+          on(
+            event: string,
+            listener: (status: string) => void,
+            options?: { notify: boolean },
+          ) {
+            if (event === "status" && options?.notify) listener("ready");
+          },
+          off() {},
+          mountSignIn(node: HTMLElement) {
+            mount(node, "Sign in form");
+          },
+          mountSignUp(node: HTMLElement) {
+            mount(node, "Sign up form");
+          },
+          unmountSignIn() {},
+          unmountSignUp() {},
+        },
+      });
+    });
+    await context.route(`${clerk.issuer}/**`, (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        headers: { "access-control-allow-origin": "*" },
+        body: "",
+      }),
+    );
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
+    const session = await context.newCDPSession(page);
+    await session.send("Emulation.setCPUThrottlingRate", { rate: 12 });
+    // Hold the page scripts until the server's link has focus.
+    let release!: () => void;
+    const scripts = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/_next/static/**/*.js*", async (route) => {
+      await scripts;
+      await route.continue();
+    });
+    // The bar has a "Sign in" too.
+    const link = page.getByRole("main").getByRole("link", {
+      name: path === "/sign-in" ? "Sign up" : "Sign in",
+      exact: true,
+    });
+    try {
+      await page.goto(origin + path, { waitUntil: "commit" });
+      await link.focus();
+    } finally {
+      release();
     }
+    const host = page.locator("[data-waiting-for-form]");
+    await host.waitFor({ state: "attached" });
+    if (!(await link.evaluate((el) => el === document.activeElement)))
+      focusFailures.push(`${path} at ${width}: link lost focus on hydration`);
+    const waiting = page.getByRole("status", {
+      name: "Loading " + path.slice(1),
+    });
+    assert.equal(await waiting.count(), 1, path);
+    assert(await waiting.isVisible(), path);
+    if (path === "/sign-up" && width === 390) {
+      // Switch both ways while waiting. Even after the timeout, a late
+      // form must replace the error without a reload.
+      await link.click();
+      await page.waitForURL((url) => url.pathname === "/sign-in");
+      await page.getByRole("status", { name: "Loading sign-in" }).waitFor();
+      await page
+        .getByRole("main")
+        .getByRole("link", { name: "Sign up", exact: true })
+        .click();
+      await page.waitForURL((url) => url.pathname === "/sign-up");
+      await host.waitFor({ state: "attached" });
+      await page
+        .getByRole("alert")
+        .getByText(/didn’t load/)
+        .waitFor();
+    }
+    const draw = async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event("draw-form")));
+      await page.getByText(form, { exact: true }).waitFor();
+      await page.locator(".pending").waitFor({ state: "detached" });
+    };
+    await draw();
+    assert.equal(await page.getByText(/didn’t load/).count(), 0);
+    const email = host.locator('input[type="email"]');
+    assert(!(await email.evaluate((el) => el === document.activeElement)));
+    if (path === "/sign-in") {
+      await email.fill("ivy@lux.test");
+      await email.press("Enter");
+      const password = host.locator('input[type="password"]');
+      await password.waitFor();
+      assert(await password.evaluate((el) => el === document.activeElement));
+      await page.reload();
+      await host.waitFor({ state: "attached" });
+      await draw();
+      await page.keyboard.type("abc");
+      if ((await password.inputValue()) !== "abc")
+        focusFailures.push(`Password at ${width}: typing lost on refresh`);
+    }
+    assert.deepEqual(errors, [], `${path} at ${width}: ${errors.join("\n")}`);
+    await context.close();
+    console.log(`ok   ${path} focus at ${width}`);
   }
 
   assert.deepEqual(focusFailures, []);
 
-  for (const width of [1440, 390])
-    for (const loading of [true, false]) {
-      const at = `${width}, ${loading ? "while the dashboard loads" : "once it is ready"}`;
-      const context = await browser.newContext({
-        viewport: { width, height: 844 },
-        reducedMotion: "reduce",
+  for (const [width, loading] of releaseCases([1440, 390], [true, false])) {
+    const at = `${width}, ${loading ? "while the dashboard loads" : "once it is ready"}`;
+    const context = await browser.newContext({
+      viewport: { width, height: 844 },
+      reducedMotion: "reduce",
+    });
+    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
+    // Notes when Next's router writes the bare address over the page.
+    await page.addInitScript(() => {
+      const { replaceState } = History.prototype;
+      History.prototype.replaceState = function (state, unused, url) {
+        if (url === "/" && (location.hash || location.pathname !== "/"))
+          Object.assign(window, { wrote: true });
+        replaceState.call(this, state, unused, url);
+      };
+    });
+    await page.goto(`${origin}/sign-in`);
+    await page.waitForFunction(() => "next" in window);
+    await context.addCookies(
+      [
+        { name: "__client_uat", value: `${Math.floor(Date.now() / 1000)}` },
+        {
+          name: "__session",
+          value: token(`user_token_email_${randomUUID()}`),
+        },
+      ].map((cookie) => ({ ...cookie, url: origin })),
+    );
+    const heading = (name: string) =>
+      page.getByRole("heading", { name, level: 1, exact: true }).waitFor();
+    // The frame shows at once, and the dashboard when its data is read.
+    const held = await pool.connect();
+    await held.query("BEGIN");
+    try {
+      if (loading)
+        await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
+      await page.evaluate(() => {
+        Object.assign(window, { kept: true });
+        (window as unknown as NextWindow).next.router.push("/");
       });
-      await context.route(`${clerk.issuer}/**`, (route) => route.abort());
-      const page = await context.newPage();
-      page.setDefaultTimeout(30_000);
-      // Notes when Next's router writes the bare address over the page.
-      await page.addInitScript(() => {
-        const { replaceState } = History.prototype;
-        History.prototype.replaceState = function (state, unused, url) {
-          if (url === "/" && (location.hash || location.pathname !== "/"))
-            Object.assign(window, { wrote: true });
-          replaceState.call(this, state, unused, url);
-        };
-      });
-      await page.goto(`${origin}/sign-in`);
-      await page.waitForFunction(() => "next" in window);
-      await context.addCookies(
-        [
-          { name: "__client_uat", value: `${Math.floor(Date.now() / 1000)}` },
-          {
-            name: "__session",
-            value: token(`user_token_email_${randomUUID()}`),
-          },
-        ].map((cookie) => ({ ...cookie, url: origin })),
+      await page.waitForURL((url) => url.pathname === "/");
+      if (!loading) await page.waitForURL(/\/personal-[a-f0-9]+\/findings$/);
+      await page
+        .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
+        .getByText("Agents", { exact: true })
+        .click();
+      await page.waitForURL(
+        loading ? /#agents$/ : /\/personal-[a-f0-9]+\/agents$/,
       );
-      const heading = (name: string) =>
-        page.getByRole("heading", { name, level: 1, exact: true }).waitFor();
-      // The frame shows at once, and the dashboard when its data is read.
-      const held = await pool.connect();
-      await held.query("BEGIN");
-      try {
-        if (loading)
-          await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
-        await page.evaluate(() => {
-          Object.assign(window, { kept: true });
-          (window as unknown as NextWindow).next.router.push("/");
-        });
-        await page.waitForURL((url) => url.pathname === "/");
-        if (!loading) await page.waitForURL(/\/personal-[a-f0-9]+\/findings$/);
-        await page
-          .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
-          .getByText("Agents", { exact: true })
-          .click();
-        await page.waitForURL(
-          loading ? /#agents$/ : /\/personal-[a-f0-9]+\/agents$/,
-        );
-        await page.evaluate(() =>
-          (window as unknown as NextWindow).next.router.refresh(),
-        );
-        await page.waitForFunction(
-          () => (window as unknown as NextWindow).wrote,
-        );
-      } finally {
-        await held.query("ROLLBACK");
-        held.release();
-      }
-      await started(page);
-      await page.waitForTimeout(500);
-      assert.match(page.url(), /\/personal-[a-f0-9]+\/agents$/, at);
-      await heading("Agents");
-
-      // Back is not such a write.
-      await page.goBack();
-      await heading("Findings");
-      assert.match(page.url(), /\/personal-[a-f0-9]+\/findings$/, at);
-      await page.goForward();
-      await heading("Agents");
-      assert.match(page.url(), /\/personal-[a-f0-9]+\/agents$/, at);
-
-      // Nor are the pages after it, there and back.
-      const pages = ["Runs", "Reviews"] as const;
-      for (const name of pages) {
-        await page
-          .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
-          .getByText(name, { exact: true })
-          .click();
-        await heading(name);
-      }
-      await page.goBack();
-      await heading("Runs");
-      await page.goBack();
-      await heading("Agents");
-      assert.match(page.url(), /\/personal-[a-f0-9]+\/agents$/, at);
-      await page.goBack();
-      await heading("Findings");
-      for (const name of ["Agents", ...pages]) {
-        await page.goForward();
-        await heading(name);
-      }
-      assert(
-        await page.evaluate(() => (window as unknown as NextWindow).kept),
-        `${at}: the page loaded again`,
+      await page.evaluate(() =>
+        (window as unknown as NextWindow).next.router.refresh(),
       );
-      await context.unrouteAll({ behavior: "ignoreErrors" });
-      await context.close();
-      console.log(`ok   ${at}`);
+      await page.waitForFunction(() => (window as unknown as NextWindow).wrote);
+    } finally {
+      await held.query("ROLLBACK");
+      held.release();
     }
+    await started(page);
+    await page.waitForTimeout(500);
+    assert.match(page.url(), /\/personal-[a-f0-9]+\/agents$/, at);
+    await heading("Agents");
+
+    // Back is not such a write.
+    await page.goBack();
+    await heading("Findings");
+    assert.match(page.url(), /\/personal-[a-f0-9]+\/findings$/, at);
+    await page.goForward();
+    await heading("Agents");
+    assert.match(page.url(), /\/personal-[a-f0-9]+\/agents$/, at);
+
+    // Nor are the pages after it, there and back.
+    const pages = ["Runs", "Reviews"] as const;
+    for (const name of pages) {
+      await page
+        .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
+        .getByText(name, { exact: true })
+        .click();
+      await heading(name);
+    }
+    await page.goBack();
+    await heading("Runs");
+    await page.goBack();
+    await heading("Agents");
+    assert.match(page.url(), /\/personal-[a-f0-9]+\/agents$/, at);
+    await page.goBack();
+    await heading("Findings");
+    for (const name of ["Agents", ...pages]) {
+      await page.goForward();
+      await heading(name);
+    }
+    assert(
+      await page.evaluate(() => (window as unknown as NextWindow).kept),
+      `${at}: the page loaded again`,
+    );
+    await context.unrouteAll({ behavior: "ignoreErrors" });
+    await context.close();
+    console.log(`ok   ${at}`);
+  }
 }
 
 async function dashboard(app: App, journey: string) {

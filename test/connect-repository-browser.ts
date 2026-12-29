@@ -128,12 +128,13 @@ try {
     (
       [
         ["personal", undefined, 1440, "dark"],
-        ["personal", undefined, 390, "light"],
-        ["company", "operator", 390, "dark"],
+        ["company", "operator", 390, "light"],
         // Every kind of account, width and color scheme is above.
         ...(testMatrix() === "full"
           ? ([
+              ["personal", undefined, 390, "light"],
               ["personal", undefined, 390, "dark"],
+              ["company", "operator", 390, "dark"],
               ["company", "operator", 1440, "dark"],
             ] as const)
           : []),
@@ -433,7 +434,7 @@ try {
 
   // The ways in which setting up goes wrong.
   await Promise.all(
-    ([1440, 390] as const).map(async (width) => {
+    (testMatrix() === "full" ? [1440, 390] : [390]).map(async (width) => {
       const { user, workspace } = await account();
       const { context, page } = await app.page(user, workspace, width, "dark");
       page.setDefaultTimeout(15_000);
