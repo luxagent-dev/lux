@@ -584,6 +584,9 @@ export class PostgresStore implements Storage {
     this.noteAuditResource(kind, row.id, "create");
     return row;
   }
+  async shouldRedactTraceEmails() {
+    return (await dataPrivacy(this)).redactEmails;
+  }
   // Trace steps arrive in bursts. Uploading them together and saving their
   // records in one statement keeps a busy run's history inside one check.
   async insertTraces(

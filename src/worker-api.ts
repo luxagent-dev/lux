@@ -86,6 +86,7 @@ const storeReads = new Set([
   "list",
   "forRun",
   "screenshotBytes",
+  "shouldRedactTraceEmails",
   "call",
   "knownFindings",
 ]);
@@ -255,6 +256,8 @@ async function storeOperation(
       idSchema.parse(args[1]),
     );
   if (method === "active") return [await store.get("run", id)];
+  if (method === "shouldRedactTraceEmails")
+    return store.shouldRedactTraceEmails();
   if (method === "list") {
     const kind = z.enum(["run", "finding"]).parse(args[0]);
     return kind === "run" ? [run] : store.forRun("finding", id);
