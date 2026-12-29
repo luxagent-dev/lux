@@ -888,6 +888,7 @@ try {
         ) {
           super((entries, watch) => {
             const before = Object.create(entries[0]!, {
+              target: { value: entries[0]!.target },
               isIntersecting: { value: false },
               intersectionRatio: { value: 0 },
             }) as IntersectionObserverEntry;
