@@ -277,7 +277,9 @@ test("only public, sign-in and account pages use a file on the list", async () =
     file.endsWith(".test.ts") ||
     selected.includes(file) ||
     (file.startsWith("test/") &&
-      !Object.values(inventory).some((files) => files.includes(file)));
+      ![inventory.browser, inventory.ui, inventory.hosted]
+        .flat()
+        .includes(file));
   const listed = Object.keys(metafile.inputs).filter(isSiteFile);
   assert(listed.length > 80, "The list no longer matches the files.");
   for (const file of listed) {
