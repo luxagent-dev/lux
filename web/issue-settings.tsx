@@ -40,10 +40,14 @@ export function useIssueEdits(dirty: boolean) {
     const navigate = (event: Event) => {
       if (
         event.target instanceof Element &&
-        event.target.closest("a[href],.workspace-settings-picker select") &&
+        (event.type === "click"
+          ? event.target.closest('a[href]:not([target="_blank"])')
+          : event.target.matches("#workspace-settings-section")) &&
         !window.confirm("Discard unsaved changes?")
       ) {
         event.preventDefault();
+        if (event.target instanceof HTMLSelectElement)
+          event.target.value = window.location.hash.split("/")[1] ?? "";
         event.stopPropagation();
       }
     };
@@ -89,13 +93,23 @@ export function IssueContents({
   issue,
   jira,
 }: {
-  issue: { title: string; body: string; sourceUrl: string };
+  issue: {
+    title: string;
+    body: string;
+    sourceUrl: string;
+    jira?: { issueTypeId: string; label: string };
+  };
   jira: boolean;
 }) {
   return (
     <div className="issue-contents">
       <strong>{issue.title}</strong>
       <div>{jira ? issue.body : issue.body.split("\n")[0]}</div>
+      {issue.jira ? (
+        <div>
+          Jira type {issue.jira.issueTypeId} · Label {issue.jira.label}
+        </div>
+      ) : null}
       <a
         href={issue.sourceUrl}
         target="_blank"
@@ -112,7 +126,9 @@ export function IssueSettings({
   request,
   edit,
   connect,
+  connecting,
 }: {
+  connecting: boolean;
   request: RequestFn;
   edit: boolean;
   connect: () => void;
@@ -121,6 +137,7 @@ export function IssueSettings({
     [selected, select] = useState<Project>(),
     [error, setError] = useState("");
   useEffect(() => {
+    if (connecting) return;
     let live = true;
     void request<Overview>("/api/issue-tracking")
       .then((value) => {
@@ -132,7 +149,7 @@ export function IssueSettings({
     return () => {
       live = false;
     };
-  }, [request]);
+  }, [request, connecting]);
   if (data && selected)
     return (
       <ProjectForm
@@ -140,6 +157,7 @@ export function IssueSettings({
         edit={edit}
         project={selected}
         connect={connect}
+        connecting={connecting}
         back={() => select(undefined)}
         saved={(project) => {
           setData({
@@ -238,7 +256,9 @@ function ProjectForm({
   connect,
   back,
   saved,
+  connecting,
 }: {
+  connecting: boolean;
   request: RequestFn;
   edit: boolean;
   project: Project;
@@ -272,7 +292,7 @@ function ProjectForm({
     };
   }, [path, request]);
   useEffect(() => {
-    if (!edit || tracker === "lux") return;
+    if (!edit || tracker === "lux" || connecting) return;
     let live = true;
     setOptions(undefined);
     void request<Destination[]>(
@@ -287,7 +307,7 @@ function ProjectForm({
     return () => {
       live = false;
     };
-  }, [tracker, request, edit]);
+  }, [tracker, request, edit, connecting]);
   const change = (value: Partial<Settings>) => {
     setDraft({ ...draft, ...value });
     setError("");
@@ -443,6 +463,20 @@ function ProjectForm({
         </p>
       ) : (
         <>
+          {edit &&
+          !project.revision &&
+          project.tracker === "linear" &&
+          selected &&
+          !dirty ? (
+            <div className="issue-actions">
+              <span className="hint">
+                Keep this team as the project's only destination?
+              </span>
+              <Button variant="ghost" onClick={() => setExplicit(true)}>
+                Use this team
+              </Button>
+            </div>
+          ) : null}
           {edit && options && !options.length ? (
             <div>
               <p className="hint">

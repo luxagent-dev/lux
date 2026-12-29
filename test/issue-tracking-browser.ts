@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
+import { PostgresStore } from "../src/postgres.ts";
+import { agentSchema } from "../src/domain.ts";
 import { createLux } from "./local-server.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { installLinearFixture } from "./linear-fixture.ts";
@@ -44,6 +46,10 @@ try {
     ).status,
     200,
   );
+  await f.pool.query(
+    "INSERT INTO lux_customer_tokens(id,owner,name,scopes,token_hash,expires_at) VALUES(gen_random_uuid(),$1,'Codex',ARRAY['read','write'],'fixture',now()+interval '1 day')",
+    ["clerk:" + admin],
+  );
   for (const workspace of [undefined, company]) {
     const owner = workspace || "clerk:" + admin;
     const linear = await installLinearFixture({ pool: f.pool, owner });
@@ -60,9 +66,31 @@ try {
       assert.equal(result.status, 201, JSON.stringify(result.data));
       return result.data.id;
     };
-    await create("Website");
+    const website = await create("Website");
     const mobile = await create("Mobile app");
     const id = await create("Checkout");
+    const store = new PostgresStore(owner, f.pool);
+    const project = await store.get("project", id);
+    const agent = await store.insert(
+      "agent",
+      agentSchema.parse({
+        projectId: id,
+        name: "Checkout",
+        task: "Check the checkout",
+      }),
+    );
+    const run = await store.insert("run", {
+      agentId: agent.id,
+      snapshot: { project, agent },
+      state: "completed",
+      phase: "explore",
+      verifierSessionIds: [],
+      actions: 0,
+      deadline: Date.now(),
+      cleanPasses: 0,
+      discoveryVersion: 1,
+      completedAt: new Date().toISOString(),
+    });
     const finding = randomUUID();
     await f.pool.query(
       "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
@@ -72,12 +100,17 @@ try {
         {
           id: finding,
           projectId: id,
-          runId: randomUUID(),
+          runId: run.id,
           createdAt: new Date().toISOString(),
           title: "Second charge after retry",
           severity: "high",
           status: "confirmed",
           evidenceIds: [],
+          expected: "One charge",
+          actual: "Two charges",
+          surface: "Checkout",
+          steps: "Retry",
+          fingerprint: "fixture",
         },
       ],
     );
@@ -105,6 +138,15 @@ try {
         workspace,
       );
     assert.equal((await save(mobile, "manual")).status, 200);
+    if (personal) {
+      const old = await f.call(
+        admin,
+        "/projects/" + website + "/linear",
+        "PUT",
+        { teamId: linear.team.id },
+      );
+      assert.equal(old.status, 200);
+    }
     if (workspace) assert.equal((await save(id, "high")).status, 200);
     for (const width of [1440, 390, 320]) {
       const page = await browser.newPage({
@@ -127,7 +169,9 @@ try {
           workspace,
         );
         if (result.status >= 400)
-          console.log(url.pathname, result.status, result.data.error);
+          errors.push(
+            [url.pathname, result.status, result.data.error].join(" "),
+          );
         await route.fulfill({
           status: result.status,
           headers: Object.fromEntries(result.response.headers),
@@ -168,6 +212,14 @@ try {
         const row = main.getByRole("button", { name: /Checkout/ });
         await row.waitFor();
         await shot("projects");
+        if (personal && width === 1440) {
+          await main.getByRole("button", { name: /Website/ }).click();
+          await main.getByRole("button", { name: "Use this team" }).click();
+          await main.getByRole("button", { name: "Save changes" }).click();
+          await main.getByText("Changes saved.").waitFor();
+          await main.getByRole("button", { name: "Issue tracking" }).click();
+          assert.equal(linear.created.length, 0);
+        }
         await row.focus();
         await page.keyboard.press("Enter");
         await main.getByRole("heading", { name: "Checkout" }).waitFor();
@@ -189,6 +241,18 @@ try {
             await main.getByText("Changes saved.").waitFor();
           }
           await main.getByLabel("Create issues").selectOption("all");
+          if (width === 390) {
+            const section = page.getByLabel("Settings section", {
+              exact: true,
+            });
+            page.once("dialog", (dialog) => void dialog.dismiss());
+            await section.selectOption("issue-access");
+            assert.equal(await section.inputValue(), "issue-tracking");
+            assert.equal(
+              await main.getByLabel("Create issues").inputValue(),
+              "all",
+            );
+          }
           await main.getByRole("button", { name: "Discard" }).click();
           assert.equal(
             await main.getByLabel("Create issues").inputValue(),
@@ -196,9 +260,45 @@ try {
           );
         } else assert.equal(await main.getByRole("combobox").count(), 0);
         await main.getByText("Preview issue contents").click();
-        await main.getByText(/Lux finding /).waitFor();
+        await main
+          .getByText(width === 320 ? /No unlinked confirmed/ : /Lux finding /)
+          .waitFor();
         assert.equal(await button.count(), 0);
         await shot("preview");
+        if (personal) {
+          await page.goto(app.origin + "/#workspace/issue-access");
+          const issueAccess = main.getByLabel("Issue access", { exact: true });
+          await issueAccess.waitFor();
+          assert.equal(
+            await issueAccess.inputValue(),
+            width === 1440 ? "read" : "approve",
+          );
+          if (width === 1440) {
+            await issueAccess.selectOption("approve");
+            await button.click();
+            await main.getByText("Changes saved.").waitFor();
+          }
+          await shot("mcp");
+        } else
+          assert.equal(
+            await page.getByText("MCP access", { exact: true }).count(),
+            0,
+          );
+        if (width !== 320) {
+          await page.goto(app.origin + "/#finding/" + finding);
+          await page
+            .getByRole("button", { name: "Linear issue", exact: true })
+            .click();
+          const dialog = page.getByRole("dialog");
+          await dialog.getByText(/Lux finding /).waitFor();
+          await shot("finding");
+          if (width === 390) {
+            await dialog
+              .getByRole("button", { name: "Create Linear issue" })
+              .click();
+            await dialog.getByText("Linked to ENG-124").waitFor();
+          }
+        }
         assert.deepEqual(errors, []);
       } catch (e) {
         console.log(await page.locator("body").innerText(), errors);
@@ -207,7 +307,7 @@ try {
         await page.close();
       }
     }
-    assert.equal(linear.created.length, 0);
+    assert.equal(linear.created.length, 1);
     linear.restore();
   }
 } finally {

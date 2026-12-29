@@ -410,6 +410,7 @@ export type RequestFn = <T>(
 
 export const workspaceSections = [
   "issue-tracking",
+  "issue-access",
   "general",
   "members",
   "security",

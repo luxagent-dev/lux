@@ -517,6 +517,9 @@ const AgentConnectionDialog = lazy(() =>
     default: module.AgentConnectionDialog,
   })),
 );
+const IssueAccess = lazy(() =>
+  import("./issue-access.tsx").then((m) => ({ default: m.IssueAccess })),
+);
 const IssueSettings = lazy(() =>
   import("./issue-settings.tsx").then((m) => ({ default: m.IssueSettings })),
 );
@@ -2105,7 +2108,23 @@ export function Dashboard({
                         key={currentWorkspace?.owner}
                         request={request}
                         edit={can("credentials")}
+                        connecting={dialog === "integrations"}
                         connect={() => setDialog("integrations")}
+                      />
+                    ),
+                  },
+                ]
+              : []),
+            ...(state.hosted && can("credentials")
+              ? [
+                  {
+                    id: "issue-access" as const,
+                    label: "MCP access",
+                    content: (
+                      <IssueAccess
+                        key={currentWorkspace?.owner}
+                        request={request}
+                        connect={() => setDialog("connections")}
                       />
                     ),
                   },
