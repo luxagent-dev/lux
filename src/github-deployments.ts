@@ -92,6 +92,12 @@ const pull = z.object({
 });
 /** GitHub REST responses Lux reads. Parse every response before use. */
 export const gh = {
+  branchRules: z.array(z.object({ type: z.string() })),
+  contributor: z.object({
+    id: z.number().int().positive().safe(),
+    login: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/),
+    type: z.literal("User"),
+  }),
   account: z.object({ id: z.number() }),
   user: login,
   installations: z.object({
