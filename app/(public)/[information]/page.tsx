@@ -1,9 +1,5 @@
 import { notFound } from "next/navigation";
-import {
-  informationPages,
-
-  SUPPORT_EMAIL,
-} from "../../information";
+import { informationPages, SUPPORT_EMAIL } from "../../information";
 import { publicPages } from "../../public-links";
 import { LINK } from "../../homepage/reading/prose";
 import { LegalPage, ReadingPage } from "../../homepage/reading/reading-page";
@@ -27,29 +23,30 @@ export async function generateMetadata({ params }: PageProps) {
 export default async function Page({ params }: PageProps) {
   const information = (await params).information;
   const page = publicPage(information);
-  if (information !== "support") return <LegalPage key={information} path={information} page={page}/>;
+  if (information !== "support")
+    return <LegalPage key={information} path={information} page={page} />;
   return (
     <ReadingPage
       path={information}
       title={page.title}
       lead={
-          <>
-            <p>
-              <a
-                className={`${LINK} [overflow-wrap:anywhere]`}
-                href={`mailto:${SUPPORT_EMAIL}`}
-              >
-                {SUPPORT_EMAIL}
-              </a>
-            </p>
-            <p>
-              Or read{" "}
-              <a className={LINK} href="https://docs.luxagent.dev">
-                the docs
-              </a>
-              .
-            </p>
-          </>
+        <>
+          <p>
+            <a
+              className={`${LINK} [overflow-wrap:anywhere]`}
+              href={`mailto:${SUPPORT_EMAIL}`}
+            >
+              {SUPPORT_EMAIL}
+            </a>
+          </p>
+          <p>
+            Or read{" "}
+            <a className={LINK} href="https://docs.luxagent.dev">
+              the docs
+            </a>
+            .
+          </p>
+        </>
       }
     />
   );

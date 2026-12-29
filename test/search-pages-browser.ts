@@ -899,8 +899,11 @@ async function looks(name: string, options: BrowserContextOptions) {
     });
     const file = `${output}/${path.replaceAll("/", " ")} ${name}`;
     await page.screenshot({ path: `${file}.png`, fullPage: true });
-    const legal=path==="privacy"||path==="terms";
-    const report = await checkPage(page, legal ? {...policy,colorSchemes:[options.colorScheme!]}:policy);
+    const legal = path === "privacy" || path === "terms";
+    const report = await checkPage(
+      page,
+      legal ? { ...policy, colorSchemes: [options.colorScheme!] } : policy,
+    );
     await writeFile(`${file}.json`, JSON.stringify(report, null, 2));
     problems.push(
       ...report.findings.map(
@@ -1128,7 +1131,11 @@ async function plainHttp() {
       );
       await page.evaluate(() => scrollTo({ top: 900, behavior: "instant" }));
       await page.waitForTimeout(400);
-      await (path==="privacy"?page.getByRole("navigation",{name:"Legal",exact:true}):page.getByRole("contentinfo"))
+      await (
+        path === "privacy"
+          ? page.getByRole("navigation", { name: "Legal", exact: true })
+          : page.getByRole("contentinfo")
+      )
         .getByRole("link", { name: "Terms" })
         .click();
       await page.waitForURL(`${origin}/terms`);
@@ -1277,36 +1284,81 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   checks.push(`${name}: someone who is signed in gets one Dashboard button`);
 }
 
-async function legalLinks(){
- const addresses={
- privacy:{"account-and-payment-data":"Account and payments","test-data-and-evidence":"Projects and runs",github:"GitHub","service-providers":"Who receives information","credentials-and-access":"Security and access","lux-support":"Lux support","retention-and-requests":"How long we keep information"},
- terms:{"authorized-targets-only":"Authorized targets only","github-repositories":"GitHub repositories","your-test-scope":"Your test scope","results-need-review":"Results need review","payments-and-limits":"Payments and limits","beta-availability":"Beta availability","account-use":"Account use"}
- };
- for(const width of [320,390,1440]){
- const {page,context,errors}=await open("privacy",{viewport:{width,height:844},reducedMotion:"reduce"});
- try{
- for(const [path,sections] of Object.entries(addresses)){
- for(const [id,title] of Object.entries(sections)){
- await page.goto(`${app.origin}/${path}#${id}`);
- const heading=page.getByRole("heading",{name:title,exact:true});
- await heading.waitFor();
- assert.equal(await heading.evaluate((el,id)=>el.closest("section")?.id===id||el.id===id,id),true,id);
- assert.ok(await heading.evaluate(el=>{
- const box=el.getBoundingClientRect();
- return box.top>=document.querySelector(".legal header")!.getBoundingClientRect().bottom && box.bottom<=innerHeight;
- }),`${width} ${id}`);
- }
- assert.equal(await sideways(page),0);
- if(width<1280)await page.getByRole("button",{name:"On this page"}).click();
- const outline=page.getByRole("navigation",{name:"On this page"});
- await outline.getByRole("link").first().click();
- assert.equal(await page.getByRole("dialog").count(),0);
- assert.equal(new URL(page.url()).hash,"#"+await page.locator("main h2").first().getAttribute("id"));
- }
- assert.deepEqual(errors,[]);
- }finally{await context.close()}
- }
- checks.push("Legal headings keep their old addresses and clear the bar on phones and desktops");
+async function legalLinks() {
+  const addresses = {
+    privacy: {
+      "account-and-payment-data": "Account and payments",
+      "test-data-and-evidence": "Projects and runs",
+      github: "GitHub",
+      "service-providers": "Who receives information",
+      "credentials-and-access": "Security and access",
+      "lux-support": "Lux support",
+      "retention-and-requests": "How long we keep information",
+    },
+    terms: {
+      "authorized-targets-only": "Authorized targets only",
+      "github-repositories": "GitHub repositories",
+      "your-test-scope": "Your test scope",
+      "results-need-review": "Results need review",
+      "payments-and-limits": "Payments and limits",
+      "beta-availability": "Beta availability",
+      "account-use": "Account use",
+    },
+  };
+  for (const width of [320, 390, 1440]) {
+    const { page, context, errors } = await open("privacy", {
+      viewport: { width, height: 844 },
+      reducedMotion: "reduce",
+    });
+    try {
+      for (const [path, sections] of Object.entries(addresses)) {
+        for (const [id, title] of Object.entries(sections)) {
+          await page.goto(`${app.origin}/${path}#${id}`);
+          const heading = page.getByRole("heading", {
+            name: title,
+            exact: true,
+          });
+          await heading.waitFor();
+          assert.equal(
+            await heading.evaluate(
+              (el, id) => el.closest("section")?.id === id || el.id === id,
+              id,
+            ),
+            true,
+            id,
+          );
+          assert.ok(
+            await heading.evaluate((el) => {
+              const box = el.getBoundingClientRect();
+              return (
+                box.top >=
+                  document
+                    .querySelector(".legal header")!
+                    .getBoundingClientRect().bottom && box.bottom <= innerHeight
+              );
+            }),
+            `${width} ${id}`,
+          );
+        }
+        assert.equal(await sideways(page), 0);
+        if (width < 1280)
+          await page.getByRole("button", { name: "On this page" }).click();
+        const outline = page.getByRole("navigation", { name: "On this page" });
+        await outline.getByRole("link").first().click();
+        assert.equal(await page.getByRole("dialog").count(), 0);
+        assert.equal(
+          new URL(page.url()).hash,
+          "#" + (await page.locator("main h2").first().getAttribute("id")),
+        );
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  }
+  checks.push(
+    "Legal headings keep their old addresses and clear the bar on phones and desktops",
+  );
 }
 
 // The bar and the footer have the homepage's edges on every page, the text is one
@@ -1339,9 +1391,11 @@ async function layout() {
         const footer = document.querySelector(".footer");
         return {
           legal: document.querySelector(".legal") && {
-            left:box(".legal header").left,right:box(".legal header").right,
-            side:box(".legal aside").width,outline:box(".legal aside:last-child").width,
-            end:Math.round(box(".legal").bottom+scrollY)
+            left: box(".legal header").left,
+            right: box(".legal header").right,
+            side: box(".legal aside").width,
+            outline: box(".legal aside:last-child").width,
+            end: Math.round(box(".legal").bottom + scrollY),
           },
           logo: box(".bar-logo").left,
           bar: [box(".bar-box").left, box(".bar-box").right].map(Math.round),
@@ -1375,16 +1429,19 @@ async function layout() {
     ]) {
       const what = `/${path} at ${width} px`;
       const found = await edges(path);
-      if(path==="privacy" || path==="terms"){
-        const frame=found.legal!;
-        assert.equal(frame.left,frame.side,what);
-        assert.equal(frame.right,width!-frame.outline,what);
-        assert.equal(frame.side>0,width!>=1024,what);
-        assert.equal(frame.outline>0,width!>=1280,what);
-        assert.equal(frame.end,found.page,what);
-        assert.ok(found.page>=height!,what);
-        assert.ok(Math.abs(found.middle!-(frame.left+frame.right)/2)<1,what);
-        assert.deepEqual(found.starts,[found.title],what);
+      if (path === "privacy" || path === "terms") {
+        const frame = found.legal!;
+        assert.equal(frame.left, frame.side, what);
+        assert.equal(frame.right, width! - frame.outline, what);
+        assert.equal(frame.side > 0, width! >= 1024, what);
+        assert.equal(frame.outline > 0, width! >= 1280, what);
+        assert.equal(frame.end, found.page, what);
+        assert.ok(found.page >= height!, what);
+        assert.ok(
+          Math.abs(found.middle! - (frame.left + frame.right) / 2) < 1,
+          what,
+        );
+        assert.deepEqual(found.starts, [found.title], what);
         continue;
       }
       assert.deepEqual(found.bar, home.bar, what);

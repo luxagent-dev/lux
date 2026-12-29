@@ -3,9 +3,13 @@ import { ActionLink } from "../action-link.tsx";
 import type { LinkTo } from "../content/types.ts";
 import { Icon } from "../icons.tsx";
 import { Container } from "../ui.tsx";
-import {blockMarkdown, sectionHeading, type PublicPage} from "../../information.ts";
-import {LegalNavigation} from "./legal-navigation.tsx";
-import {Table} from "./table.tsx";
+import {
+  blockMarkdown,
+  sectionHeading,
+  type PublicPage,
+} from "../../information.ts";
+import { LegalNavigation } from "./legal-navigation.tsx";
+import { Table } from "./table.tsx";
 import { COLUMN, Prose } from "./prose.tsx";
 
 /** Pages that belong together. Each one lists the others. */
@@ -103,35 +107,71 @@ export function ReadingPage({
   );
 }
 
-
 // Keep the section addresses readers get from the original Markdown.
-const previousIds:Record<string,string>={
- "account-and-payments":"account-and-payment-data",
- "projects-and-runs":"test-data-and-evidence",
- "who-receives-information":"service-providers",
- "security-and-access":"credentials-and-access",
- "how-long-we-keep-information":"retention-and-requests",
+const previousIds: Record<string, string> = {
+  "account-and-payments": "account-and-payment-data",
+  "projects-and-runs": "test-data-and-evidence",
+  "who-receives-information": "service-providers",
+  "security-and-access": "credentials-and-access",
+  "how-long-we-keep-information": "retention-and-requests",
 };
 
-export function LegalPage({path,page}:{path:string;page:PublicPage}){
- const headings=page.sections.map(([title])=>sectionHeading(title));
- return <LegalNavigation path={path} headings={headings}>
- <main className="mx-auto max-w-[50rem] px-5 pb-16 pt-8 sm:px-8 lg:px-12">
- <p>Legal</p>
- <article className="reading-column text-[0.9375rem] leading-[1.625rem]">
- <h1 id="content" tabIndex={-1} className="serif mt-3 text-[2rem] leading-[1.1] sm:text-[2.5rem]">{page.title}</h1>
- <p className="mt-3 leading-6">{page.intro && page.intro+" "}{page.updated}{page.intro && "."}</p>
- {page.sections.map(([title,...blocks],index)=>{
- const {id,subheading}=headings[index]!;
- const Heading=subheading?"h3":"h2";
- return <section key={id} id={previousIds[id]} className={subheading?"mt-6":"mt-11"}>
- <Heading id={id} className={subheading?"font-[650] leading-6":"text-[1.125rem] font-[650] leading-7"}>{title}</Heading>
- {blocks.map((block,i)=>typeof block==="object" && "rows" in block ?
- <Table key={i} head={block.rows[0]!} rows={block.rows.slice(1)}/>:
- <Prose key={i} className="legal-copy">{blockMarkdown(block)}</Prose>)}
- </section>
- })}
- </article>
- </main>
- </LegalNavigation>
+export function LegalPage({ path, page }: { path: string; page: PublicPage }) {
+  const headings = page.sections.map(([title]) => sectionHeading(title));
+  return (
+    <LegalNavigation path={path} headings={headings}>
+      <main className="mx-auto max-w-[50rem] px-5 pb-16 pt-8 sm:px-8 lg:px-12">
+        <p>Legal</p>
+        <article className="reading-column text-[0.9375rem] leading-[1.625rem]">
+          <h1
+            id="content"
+            tabIndex={-1}
+            className="serif mt-3 text-[2rem] leading-[1.1] sm:text-[2.5rem]"
+          >
+            {page.title}
+          </h1>
+          <p className="mt-3 leading-6">
+            {page.intro && page.intro + " "}
+            {page.updated}
+            {page.intro && "."}
+          </p>
+          {page.sections.map(([title, ...blocks], index) => {
+            const { id, subheading } = headings[index]!;
+            const Heading = subheading ? "h3" : "h2";
+            return (
+              <section
+                key={id}
+                id={previousIds[id]}
+                className={subheading ? "mt-6" : "mt-11"}
+              >
+                <Heading
+                  id={id}
+                  className={
+                    subheading
+                      ? "font-[650] leading-6"
+                      : "text-[1.125rem] font-[650] leading-7"
+                  }
+                >
+                  {title}
+                </Heading>
+                {blocks.map((block, i) =>
+                  typeof block === "object" && "rows" in block ? (
+                    <Table
+                      key={i}
+                      head={block.rows[0]!}
+                      rows={block.rows.slice(1)}
+                    />
+                  ) : (
+                    <Prose key={i} className="legal-copy">
+                      {blockMarkdown(block)}
+                    </Prose>
+                  ),
+                )}
+              </section>
+            );
+          })}
+        </article>
+      </main>
+    </LegalNavigation>
+  );
 }

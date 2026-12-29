@@ -1447,13 +1447,19 @@ try {
       await page.goto(app.origin + path);
       await page.locator("h1").waitFor();
       assert.equal(await page.locator("main nav").count(), 0, path);
-      if(path!=="/support"){
-       await page.getByRole("button",{name:"Open navigation"}).click();
-       const menu=page.getByRole("dialog");
-       assert.deepEqual(await menu.getByRole("navigation").getByRole("link").allInnerTexts(),["Privacy","Terms","Docs","Contact support"]);
-       assert.equal(await menu.locator('[aria-current="page"]').getAttribute("href"),path);
-       await page.keyboard.press("Escape");
-       await menu.waitFor({state:"hidden"});
+      if (path !== "/support") {
+        await page.getByRole("button", { name: "Open navigation" }).click();
+        const menu = page.getByRole("dialog");
+        assert.deepEqual(
+          await menu.getByRole("navigation").getByRole("link").allInnerTexts(),
+          ["Privacy", "Terms", "Docs", "Contact support"],
+        );
+        assert.equal(
+          await menu.locator('[aria-current="page"]').getAttribute("href"),
+          path,
+        );
+        await page.keyboard.press("Escape");
+        await menu.waitFor({ state: "hidden" });
       }
     }
     for (const path of ["/no/such/page", "/No-Such-Page", "/blog/nothing"]) {
