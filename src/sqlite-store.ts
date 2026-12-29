@@ -5,7 +5,15 @@ import type { KnownFindingsQuery, FindingVerdict } from "./finding-history.ts";
 // Single-operator local runs and isolated workflow checks share this store.
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, createHash } from "node:crypto";
-import { mkdirSync, chmodSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  statSync,
+} from "node:fs";
 import { join } from "node:path";
 import { ACTIVE, ensure, evidenceSummary } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
@@ -38,8 +46,31 @@ export class Store {
   }
   constructor(directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    this.database = new DatabaseSync(join(directory, "lux.sqlite"));
-    chmodSync(join(directory, "lux.sqlite"), 0o600);
+    ensure(
+      process.platform === "win32" || !(statSync(directory).mode & 0o022),
+      "Choose a local database directory that only you can write to.",
+    );
+    const path = join(directory, "lux.sqlite");
+    let file;
+    try {
+      file = openSync(path, "wx", 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      file = openSync(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+    }
+    try {
+      ensure(
+        fstatSync(file).isFile(),
+        "The local database must be a regular file.",
+      );
+      fchmodSync(file, 0o600);
+    } finally {
+      closeSync(file);
+    }
+    this.database = new DatabaseSync(path);
     this.db
       .exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
