@@ -4,7 +4,8 @@ import { readKnownFindings, finalizeFinding } from "./finding-history.ts";
 import type { KnownFindingsQuery, FindingVerdict } from "./finding-history.ts";
 // Single-operator local runs and isolated workflow checks share this store.
 import { DatabaseSync } from "node:sqlite";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { checkTraceText, joinTrace, tracePartIds } from "./trace-parts.ts";
 import {
   closeSync,
   constants,
@@ -162,33 +163,26 @@ export class Store {
       )
       .map((row) => JSON.parse(String(row.data)) as Run);
   }
-  get<K extends keyof Records>(kind: K, id: string): Records[K] {
+  private stored<K extends keyof Records>(kind: K, id: string): Records[K] {
     const row = this.db
       .prepare("SELECT data FROM records WHERE kind=? AND id=?")
       .get(kind, id);
     ensure(row, `${kind} not found.`, 404);
-    const record = JSON.parse(String(row.data)) as Records[K];
+    return JSON.parse(String(row.data)) as Records[K];
+  }
+  private traceBody(
+    item: Omit<Records["evidence"], keyof RecordBase>,
+    read = (id: string) => this.stored("evidence", id),
+  ) {
+    return joinTrace(item, tracePartIds(item, 400).map(read), 400);
+  }
+  get<K extends keyof Records>(kind: K, id: string): Records[K] {
+    const record = this.stored(kind, id);
     if (kind === "evidence") {
       const evidence = record as Records["evidence"];
-      if (evidence.trace?.parts) {
-        for (const id of evidence.trace.parts) {
-          const part = this.get("evidence", id);
-          ensure(
-            part.runId === evidence.runId &&
-              part.trace?.fragmentOf === evidence.trace.spanId &&
-              !part.trace.parts,
-            "Invalid trace content reference.",
-          );
-          evidence.observation.body =
-            (evidence.observation.body || "") + (part.observation.body || "");
-        }
-        ensure(
-          createHash("sha256")
-            .update(evidence.observation.body || "")
-            .digest("hex") === evidence.trace.payloadHash,
-          "Trace content integrity check failed.",
-        );
-      }
+      if (evidence.trace?.fragmentOf) checkTraceText(evidence, 400);
+      if (evidence.trace?.parts)
+        evidence.observation.body = this.traceBody(evidence);
     }
     return record;
   }
@@ -211,6 +205,8 @@ export class Store {
         Records["evidence"],
         keyof RecordBase
       >;
+      if (evidence.trace?.parts) this.traceBody(evidence);
+      if (evidence.trace?.fragmentOf) checkTraceText(evidence, 400);
       const existing = this.db
         .prepare(
           "SELECT id FROM records WHERE kind='evidence' AND json_extract(data,'$.runId')=? AND json_extract(data,'$.trace.source')=? ORDER BY rowid LIMIT 1",
@@ -314,23 +310,31 @@ export class Store {
     runId: string,
     hydrate = true,
   ): Records[K][] {
-    return this.db
+    const rows = this.db
       .prepare(
         "SELECT data FROM records WHERE kind=? AND json_extract(data,'$.runId')=? ORDER BY rowid",
       )
       .all(kind, runId)
-      .map((row) => {
-        const data = JSON.parse(String(row.data)) as Records[K];
-        if (
-          kind === "evidence" &&
-          hydrate &&
-          (data as Records["evidence"]).trace?.parts
-        )
-          return this.get(kind, data.id);
-        return kind === "evidence" && !hydrate
-          ? (evidenceSummary(data as Records["evidence"]) as Records[K])
-          : data;
-      });
+      .map((row) => JSON.parse(String(row.data)) as Records[K]);
+    if (kind !== "evidence") return rows;
+    const evidence = rows as Records["evidence"][];
+    if (!hydrate) return evidence.map(evidenceSummary) as Records[K][];
+    // The run query already loaded every leaf. Never follow another manifest.
+    const parts = new Map(
+      evidence
+        .filter((item) => item.trace?.fragmentOf)
+        .map((part) => [part.id, part]),
+    );
+    for (const item of evidence) {
+      if (item.trace?.fragmentOf) checkTraceText(item, 400);
+      if (item.trace?.parts)
+        item.observation.body = this.traceBody(item, (id) => {
+          const part = parts.get(id);
+          ensure(part, "Invalid trace content reference.");
+          return part;
+        });
+    }
+    return rows;
   }
   screenshotBytes(runId: string): number {
     const rows = this.db

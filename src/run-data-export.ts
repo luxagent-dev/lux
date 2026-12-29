@@ -1,7 +1,47 @@
 import * as z from "zod";
-import type { PostgresStore } from "./postgres.ts";
-import { ensure } from "./domain.ts";
+import type { PostgresStore, TraceFragments } from "./postgres.ts";
+import { ensure, traceStepSchema, type Evidence } from "./domain.ts";
 import { dataPageInput } from "./workspace-data-inputs.ts";
+
+export async function* exportEvidence(
+  store: PostgresStore,
+  evidence: Evidence[],
+) {
+  // A fragment appears as its own record and as part of a parent. Keep the
+  // download across chunks only until the last record that needs it.
+  const lastUse = new Map<string, string>();
+  for (const item of evidence) {
+    if (item.trace?.fragmentOf) lastUse.set(item.id, item.id);
+    if (item.trace?.parts) {
+      const parts = traceStepSchema.shape.parts.safeParse(item.trace.parts);
+      // Hydration rejects invalid manifests before following any reference.
+      if (parts.data)
+        for (const id of parts.data) lastUse.set(id.toLowerCase(), item.id);
+    }
+  }
+  const fragments: TraceFragments = new Map();
+  for (let i = 0; i < evidence.length; i += 20) {
+    const chunk = await Promise.all(
+      evidence
+        .slice(i, i + 20)
+        .map((e) => store.get("evidence", e.id, fragments)),
+    );
+    for (const item of chunk) {
+      const ids = item.trace?.fragmentOf
+        ? [item.id]
+        : (item.trace?.parts ?? []);
+      for (const part of ids) {
+        const id = part.toLowerCase();
+        if (lastUse.get(id) === item.id) {
+          fragments.delete(id);
+          lastUse.delete(id);
+        }
+      }
+    }
+    yield (i ? "," : "") + chunk.map((e) => JSON.stringify(e)).join(",");
+  }
+}
+
 export async function runDataExport(
   request: Request,
   store: PostgresStore,
@@ -35,11 +75,13 @@ export async function runDataExport(
     [store.owner, runId, query.cursor || "0", query.limit + 1],
   );
   const lines: string[] = [];
+  const fragments: TraceFragments = new Map();
   let bytes = 0,
     cursor = query.cursor || "0";
   for (const row of rows.rows.slice(0, query.limit)) {
     let data = row.data;
-    if (row.kind === "evidence") data = await store.get("evidence", data.id);
+    if (row.kind === "evidence")
+      data = await store.get("evidence", data.id, fragments);
     const line =
       JSON.stringify({
         cursor: row.cursor,

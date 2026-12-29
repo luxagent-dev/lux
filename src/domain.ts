@@ -976,6 +976,8 @@ export interface Evidence extends RecordBase {
   contextId: string;
   trace?: TraceStep;
 }
+export const TRACE_PART = 30000;
+export const TRACE_PIECES = 64;
 export const traceStepSchema = z
   .object({
     source: z.string().min(1).max(600),
@@ -1013,7 +1015,15 @@ export const traceStepSchema = z
     endedAt: z.number().int().nonnegative().optional(),
     timing: z.enum(["measured", "provider", "observed"]),
     preview: z.string().max(500).optional(),
-    parts: z.array(z.string().uuid()).max(63).optional(),
+    parts: z
+      .array(z.string().uuid())
+      .min(1)
+      .max(TRACE_PIECES - 1)
+      .refine(
+        (ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length,
+        "Invalid trace content reference.",
+      )
+      .optional(),
     fragmentOf: z
       .string()
       .regex(/^[a-f0-9]{16}$/)
@@ -1473,6 +1483,15 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
       return false;
     }
   };
+  // A tool result can already be JSON, and saving the trace serializes it
+  // again. Backslashes escaping the closing quote belong to that JSON.
+  // A split piece can also end between the backslashes and the quote.
+  const masked = (value: string, next: string | undefined) => {
+    if (/^\[redacted\]\\*$/.test(value)) return value;
+    let end = value.length;
+    if (next === '"') while (end && value[end - 1] === "\\") end--;
+    return "[redacted]" + value.slice(end);
+  };
   const secrets = secretVariants([
     ...Object.entries(process.env)
       .filter(
@@ -1497,13 +1516,26 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
           .join("[redacted]");
       return s
         .replace(/\blux_browser_[A-Za-z0-9_-]+\b/g, "[redacted]")
-        .replace(/Bearer\s+[^\s"<>]+/gi, (value) =>
-          reference(value) ? value : "Bearer [redacted]",
+        .replace(
+          /Bearer\s+([^\s"<>]+)/gi,
+          (match, value: string, offset: number, text: string) =>
+            reference(match)
+              ? match
+              : "Bearer " + masked(value, text[offset + match.length]),
         )
         .replace(
           /((?:token|password|secret|api_key|code)=)([^&\s"<>]*)/gi,
-          (_match, prefix: string, value: string) =>
-            prefix + (reference(value) ? value : "[redacted]"),
+          (
+            match,
+            prefix: string,
+            value: string,
+            offset: number,
+            text: string,
+          ) =>
+            prefix +
+            (reference(value)
+              ? value
+              : masked(value, text[offset + match.length])),
         )
         .replace(
           /("(?:password|secret|token|access_token|refresh_token|api_key)"\s*:\s*")([^"]*)/gi,

@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
@@ -18,7 +18,7 @@ import { migrate } from "../scripts/migrate.ts";
 import { PostgresStore, database } from "../src/postgres.ts";
 import { isDefaultScope } from "../src/scope.ts";
 import { projectSchema, agentSchema, MODEL } from "../src/domain.ts";
-import { seal, unseal } from "../src/secrets.ts";
+import { digest, seal, unseal } from "../src/secrets.ts";
 import {
   enqueue as nativeEnqueue,
   command,
@@ -52,6 +52,7 @@ import { createTarget } from "./target.ts";
 import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 import { accountProvider } from "../src/account-openai.ts";
 import { saveTrace, traceStep, spanId, evidenceTrace } from "../src/traces.ts";
+import { saveLogin } from "../src/login-credentials.ts";
 import { runCleanup } from "../src/customer-lifecycle.ts";
 
 test("paused input uses saved time without extending active or exhausted runs", () => {
@@ -1001,6 +1002,115 @@ test(
         /outside this run/,
       );
       assert.equal((await alice.get("run", run.id)).candidateId, undefined);
+
+      // A valid split item goes through staging and the locked insert. Both
+      // checks see the same immutable part, even when an ID changes case.
+      const beforeTrace = objectReads;
+      const payload = { text: "x".repeat(30001) };
+      const split = await saveTrace(
+        remote,
+        run,
+        traceStep(run, "split", {
+          type: "message",
+          name: "Message",
+          status: "completed",
+          timing: "observed",
+        }),
+        payload,
+      );
+      const saveReads = objectReads - beforeTrace;
+      const [partId] = split.trace!.parts!;
+      assert(partId);
+      const first = JSON.stringify(payload).slice(0, 30000);
+      const tail = JSON.stringify(payload).slice(30000);
+      const beforeRepeat = objectReads;
+      const repeated = await Promise.allSettled([
+        remote.insert("evidence", {
+          runId: run.id,
+          phase: "explore",
+          contextId: run.id,
+          kind: "trace",
+          action: split.action,
+          observation: { body: first },
+          trace: {
+            ...split.trace!,
+            source: "repeated",
+            parts: [partId, partId.toUpperCase(), partId],
+            payloadHash: createHash("sha256")
+              .update(first + tail + tail + tail)
+              .digest("hex"),
+          },
+        }),
+      ]);
+      t.diagnostic(
+        JSON.stringify({
+          saveReads,
+          repeatReads: objectReads - beforeRepeat,
+          repeated: repeated[0].status,
+        }),
+      );
+      assert.equal(repeated[0].status, "rejected");
+      assert.match(
+        String(repeated[0].reason),
+        /Invalid trace content reference/,
+      );
+      const leaf = {
+        runId: run.id,
+        phase: "explore" as const,
+        kind: "trace",
+        contextId: run.id,
+        action: { action: "Saved content part" },
+        observation: { body: tail },
+        trace: traceStep(run, "leaf", {
+          type: "evidence",
+          name: "Saved content part",
+          status: "completed",
+          timing: "observed",
+          fragmentOf: split.trace!.spanId,
+        }),
+      };
+      for (const changes of [
+        { kind: "http" },
+        {
+          observation: {
+            body: tail,
+            file: {
+              name: "file",
+              size: 3,
+              sha256: "a".repeat(64),
+              data: "YWJj",
+            },
+          },
+        },
+        { action: { action: "Saved content part", extra: [tail] } },
+        { trace: { ...leaf.trace, preview: tail } },
+        { trace: { ...split.trace!, fragmentOf: split.trace!.spanId } },
+      ]) {
+        await assert.rejects(
+          async () => remote.insert("evidence", { ...leaf, ...changes }),
+          /Invalid trace content reference/,
+        );
+      }
+      assert.equal(objectReads, beforeRepeat);
+      assert.equal(saveReads, 1);
+      await assert.rejects(
+        async () =>
+          remote.insert("evidence", {
+            ...leaf,
+            observation: { body: first },
+            trace: {
+              ...split.trace!,
+              source: "bad-hash",
+              payloadHash: "0".repeat(64),
+            },
+          }),
+        /Trace content integrity check failed/,
+      );
+      assert.equal(objectReads, beforeRepeat + 1);
+      assert.equal(
+        (await remote.get("evidence", split.id)).observation.body,
+        JSON.stringify(payload),
+      );
 
       // A worker checks its run about once a second. Reads have no effect to
       // replay, so they keep no receipt and do not wait for the account lock
@@ -3329,6 +3439,229 @@ test(
         /not found/,
       );
       assert.equal((await alice.get("run", sandboxRun.id)).state, "completed");
+
+      await t.test(
+        "a split tool result reaches the model under email redaction",
+        async (t) => {
+          const workspace = `workspace:${randomUUID()}`;
+          const store = new PostgresStore(workspace, pool);
+          await store.query(
+            "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Trace fixture',$2)",
+            [workspace, owner],
+          );
+          const project = await store.insert(
+            "project",
+            projectSchema.parse({ origin: "https://example.test" }),
+          );
+          const agent = await store.insert(
+            "agent",
+            agentSchema.parse({ projectId: project.id }),
+          );
+          const username = "private-fixture-user";
+          const password = "tiny-pass";
+          await saveLogin(store, project.id, { username, password });
+          const queued = await new Runner(store).startRun(agent.id);
+          const sessionId = `test-${queued.id}`;
+          const run = await store.update("run", queued.id, {
+            state: "running",
+            sessionId,
+          });
+          const token = randomUUID();
+          await store.query(
+            "INSERT INTO lux_jobs(run_id,owner,state,token_hash,token_box,attempt_id,expires_at) VALUES($1,$2,'active',$3,$4,gen_random_uuid(),now()+interval '5 minutes')",
+            [run.id, workspace, digest(token), seal(token, run.id)],
+          );
+          await store.query(
+            "INSERT INTO lux_sessions(session_id,run_id,owner,phase) VALUES($1,$2,$3,'explore')",
+            [sessionId, run.id, workspace],
+          );
+          const worker = remoteStore(remoteConnection(origin, run.id, token));
+          const api = new FakeAPI("test");
+          const delivered: string[] = [];
+          api.result = async (_id, action, result) => {
+            assert(result.success);
+            assert(result.output.includes("reader@example.test"));
+            delivered.push(action.call_id);
+          };
+          const padding = "x".repeat(30000);
+          // The worker has no project login. Only the server knows to mask it.
+          const link = '<a href="/verify?code=123">go</a>';
+          const safeLink = link.replace("123", "[redacted]");
+          for (const [label, input, expected] of [
+            ["quoted link", link, safeLink],
+            ["source", 'const code="a b"', 'const code=[redacted]"a b"'],
+            ["login", username, "[redacted]"],
+            ["short login", password, "[redacted]"],
+            ["bearer", 'Bearer hidden" next', 'Bearer [redacted]" next'],
+          ] as const) {
+            for (const first of [false, true]) {
+              await t.test(
+                `${label} in the ${first ? "first" : "later"} piece`,
+                async () => {
+                  const text = (value: string) =>
+                    first ? `${value} ${padding}` : `${padding} ${value}`;
+                  const before = objectReads;
+                  const step = await saveTrace(
+                    worker,
+                    run,
+                    traceStep(run, randomUUID(), {
+                      type: "tool",
+                      name: "Tool",
+                      status: "completed",
+                      timing: "observed",
+                    }),
+                    { text: text(input) },
+                  );
+                  assert.equal(objectReads - before, 1);
+                  const body = (await store.get("evidence", step.id))
+                    .observation.body!;
+                  const masked = first && input === password ? "*" : expected;
+                  assert.equal(body, JSON.stringify({ text: text(masked) }));
+                  assert.equal(step.trace?.payloadHash, digest(body));
+                  assert(!JSON.stringify(step).includes(username));
+                  assert(!JSON.stringify(step).includes(password));
+                  if (label === "login" && !first) {
+                    const partId = step.trace.parts?.[0];
+                    assert(partId);
+                    const receipt = (
+                      await store.query(
+                        "SELECT request_id, response FROM lux_rpc JOIN lux_records ON request_id=(data#>>'{blob,partReceipt}')::uuid WHERE run_id=$1 AND owner=$2 AND id=$3",
+                        [run.id, workspace, partId],
+                      )
+                    ).rows[0];
+                    const journal = JSON.parse(
+                      unseal(receipt.response, run.id),
+                    );
+                    assert(journal.traceMasks);
+                    assert(!JSON.stringify(journal).includes(username));
+                    const replay = await workerAPI(
+                      new Request(`${origin}/api/worker/store`, {
+                        method: "POST",
+                        headers: {
+                          "content-type": "application/json",
+                          authorization: `Bearer ${token}`,
+                        },
+                        body: JSON.stringify({
+                          runId: run.id,
+                          requestId: receipt.request_id,
+                          method: "insert",
+                          args: ["evidence", journal.value],
+                        }),
+                      }),
+                      "store",
+                    );
+                    assert.deepEqual(await replay.json(), {
+                      value: journal.value,
+                    });
+                  }
+                },
+              );
+            }
+          }
+          for (const mode of ["off", "on", "older worker", "policy changed"]) {
+            const enabled = mode !== "off";
+            // Older images never ask. A current image can also see the old
+            // setting immediately before a workspace turns redaction on.
+            const client = new Proxy(worker, {
+              get(target, key) {
+                if (
+                  key !== "shouldRedactTraceEmails" ||
+                  !enabled ||
+                  mode === "on"
+                )
+                  return Reflect.get(target, key);
+                if (mode === "older worker") return () => false;
+                return async () => {
+                  const previous = await worker.shouldRedactTraceEmails();
+                  assert.equal(previous, false);
+                  await store.query(
+                    "UPDATE lux_workspace_data_controls SET settings=$2 WHERE owner=$1",
+                    [workspace, { redactEmails: true }],
+                  );
+                  return previous;
+                };
+              },
+            });
+            const runner = new Runner(client, api);
+            runner.tool = async () => ({
+              text: `first@example.test ${padding} reader@example.test ${link} ${username}`,
+            });
+            await store.query(
+              "INSERT INTO lux_workspace_data_controls(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
+              [
+                workspace,
+                { redactEmails: enabled && mode !== "policy changed" },
+              ],
+            );
+            const before = objectReads;
+            const callId = randomUUID();
+            await runner.execute(run, {
+              type: "function_call",
+              turn_id: "turn",
+              call_id: callId,
+              name: "inspect_run",
+              arguments: {},
+            });
+            assert.equal(delivered.at(-1), callId);
+            assert.equal(objectReads - before, 1, mode);
+            assert.equal(
+              (await worker.call(run.id, `explore:${sessionId}`, callId))
+                ?.state,
+              "done",
+            );
+            const step = (await store.forRun("evidence", run.id, false)).find(
+              (item) =>
+                item.trace?.callId === callId &&
+                item.trace.status === "completed",
+            );
+            assert.equal(step?.trace?.parts?.length, 1);
+            const saved = await store.get("evidence", step.id);
+            const body = saved.observation.body!;
+            assert.equal(
+              JSON.parse(body).result.output,
+              JSON.stringify({
+                text: `${enabled ? "[redacted]" : "first@example.test"} ${padding} ${enabled ? "[redacted]" : "reader@example.test"} ${safeLink} [redacted]`,
+              }),
+            );
+            assert.equal(
+              saved.trace?.payloadHash,
+              createHash("sha256").update(body).digest("hex"),
+            );
+            if (mode === "older worker") {
+              const { trace, phase, kind, contextId, action } = saved;
+              await assert.rejects(
+                async () =>
+                  worker.insert("evidence", {
+                    runId: run.id,
+                    phase,
+                    kind,
+                    contextId,
+                    action,
+                    observation: {
+                      body: body
+                        .replace("[redacted]", "first@example.test")
+                        .slice(0, 30000),
+                    },
+                    trace: {
+                      ...trace,
+                      source: "corrupt",
+                      payloadHash: "0".repeat(64),
+                    },
+                  }),
+                /Trace content integrity check failed/,
+              );
+              // Reading a completed trace must not depend on replay state.
+              await store.query("DELETE FROM lux_rpc WHERE run_id=$1", [
+                run.id,
+              ]);
+              assert.equal(
+                (await store.get("evidence", step.id)).observation.body,
+                body,
+              );
+            }
+          }
+        },
+      );
     } finally {
       await runner?.executor.close();
       await target.close();
