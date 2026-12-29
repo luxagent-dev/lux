@@ -1,6 +1,8 @@
 # Lux
 
-Lux looks for bugs in public GitHub repositories. Start an investigation or set a schedule. Lux can read the code even if nobody has pushed a change or opened a pull request. Each finding shows the relevant lines, explains the cause and suggests a fix.
+Lux is an autonomous agent that finds and fixes bugs in your codebase.
+
+Start an investigation of a public GitHub repository or set a schedule. Lux can read the code even if nobody has pushed a change or opened a pull request. Each finding shows the relevant lines, explains the cause and suggests a fix.
 
 Lux can also test running web apps, HTTP APIs, MCP tools and CLIs. You can use the dashboard, REST API, MCP server, Slack, Discord or command line.
 
@@ -9,7 +11,7 @@ Lux can also test running web apps, HTTP APIs, MCP tools and CLIs. You can use t
 ## Features
 
 - **Scoped app tests.** Set an assignment, role, allowed methods and paths, and limits on cost, time and findings.
-- **Model providers.** Use your own OpenAI, Anthropic or Google key. Where available, Lux credits pay for on-demand Claude runs.
+- **Model providers.** Use Lux credits for on-demand Claude runs where available, or use your own OpenAI, Anthropic or Google key.
 - **Hosted or local execution.** Repository investigations need a hosted sandbox. App tests can also run on a local Podman worker.
 - **Running app checks.** A separate session tries to reproduce a reported failure. See [Evidence and confirmation](#evidence-and-confirmation).
 - **Findings inbox.** Triage, grouping of repeat reports, history search, fix checks, and saved regression tests.

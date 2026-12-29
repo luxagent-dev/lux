@@ -242,7 +242,7 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 
 **W1.** Cut text that restates a label or explains the design. A product view must look like the real product: no "demo", "example", or notes about how it works.
 
-**W2.** [Homepage copy](app/homepage/content/site.ts) must describe what Lux does today. Keep future goals in the [roadmap](ROADMAP.md).
+**W2.** [Homepage copy](app/homepage/content/site.ts) must show the finished product described in [ROADMAP.md](ROADMAP.md).
 
 ## Dashboard
 
