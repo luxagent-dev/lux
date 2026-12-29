@@ -37,6 +37,13 @@ import { workspaceDataAPI } from "./workspace-data-api.ts";
 import { workspacePolicyAPI } from "./workspace-policy-api.ts";
 import { allowedWorkspaceModels } from "./workspace-policy-inputs.ts";
 import {
+  describeAdvice,
+  modelGroup,
+  settingsAdvice,
+  suggestedCostCents,
+  type RunSettings,
+} from "./run-advice.ts";
+import {
   workspacePolicy,
   requireWorkspaceRunPolicy,
   requireWorkspacePolicy,
@@ -78,7 +85,12 @@ import { prepareVerification } from "./verification.ts";
 import { requireHostedPolicy } from "./native-execution.ts";
 import { listPreviewChecks, readPreviewCheck } from "./preview-checks.ts";
 import { previewChecksQuerySchema } from "./deployment-inputs.ts";
-import { repositoryBranches } from "./github-source.ts";
+import {
+  addPrivateRepository,
+  privateBranches,
+  readPrivateCode,
+  workspaceBranches,
+} from "./private-repositories.ts";
 import {
   agentVerificationDefault,
   saveAgentVerificationDefault,
@@ -187,7 +199,11 @@ import {
 import { repairStatus } from "./repair.ts";
 import { settleRepairForRetry } from "./repair-settle.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
-import { repairGithub, validateRepairRepository } from "./repair-github.ts";
+import {
+  PRIVATE_FIX_MESSAGE,
+  repairGithub,
+  validateRepairRepository,
+} from "./repair-github.ts";
 import { runStartSchema, evidenceDetail } from "./domain.ts";
 import { runDetailSince } from "./run-detail-updates.ts";
 import {
@@ -215,6 +231,12 @@ import {
 } from "./account-allowances.ts";
 import { isOperator, requireOperator } from "./operator-access.ts";
 import { operatorAdminsAPI } from "./operator-admins.ts";
+import { operatorLimitsAPI } from "./operator-limits.ts";
+import {
+  monthlyCommittedCents,
+  PLATFORM_OWNER,
+  platformLimits,
+} from "./platform-limits.ts";
 import { localRuntime } from "./runtime.ts";
 import {
   availableExecutions,
@@ -281,7 +303,6 @@ import {
   usageLedger,
   activeRunCount,
   hostedRunCount,
-  HOSTED_RUN_LIMIT,
 } from "./hosted-runs.ts";
 import {
   createToken,
@@ -316,7 +337,11 @@ import {
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
 import { githubIssueReport } from "./github-issue.ts";
-import { githubIssueDraft } from "./github-issue-draft.ts";
+import {
+  githubIssueDraft,
+  issueAllowedIn,
+  privateIssueMessage,
+} from "./github-issue-draft.ts";
 import {
   githubIssueInputSchema,
   repositoryBranchesSchema,
@@ -662,6 +687,21 @@ async function handleHostedAPI(
   if (CLERK_ORGANIZATION_PATHS.test(path)) requireClerkOrganizations();
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+  // Saved regression checks repeat fixed steps, so they need no more than they use.
+  const adviceFor = async (
+    agent: RunSettings & Pick<Agent, "regression" | "nativeRegression">,
+  ) => {
+    const advice =
+      agent.regression || agent.nativeRegression
+        ? undefined
+        : settingsAdvice(
+            agent,
+            allowedWorkspaceModels(await workspacePolicy(store)),
+          );
+    return advice ? { settingsAdvice: advice } : {};
+  };
+  const sendAgent = async (agent: Agent, status = 200) =>
+    send({ ...agent, ...(await adviceFor(agent)) }, status);
   const userId =
     identity?.userId || memberId(currentWorkspaceRequest()?.actor || owner);
   const inviteEmail = identity?.email || "";
@@ -800,6 +840,8 @@ async function handleHostedAPI(
     );
   const adminsResponse = await operatorAdminsAPI(request, store, path, access);
   if (adminsResponse) return adminsResponse;
+  const limitsResponse = await operatorLimitsAPI(request, store, path, access);
+  if (limitsResponse) return limitsResponse;
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
   if (path === "/api/operator/ci" && method === "GET")
@@ -1118,8 +1160,27 @@ async function handleHostedAPI(
     const { repository, link } = repositoryBranchesSchema.parse(
       operationQuery(request),
     );
-    return send(await repositoryBranches(repository, link));
+    return send(await workspaceBranches(store, repository, link));
   }
+  if (path === "/api/repositories/private/branches" && method === "GET") {
+    const { installationId, repositoryId } = operationQuery(request);
+    return send(
+      await privateBranches(store, {
+        installationId: Number(installationId),
+        repositoryId: Number(repositoryId),
+      }),
+    );
+  }
+  if (path === "/api/repositories/private" && method === "POST")
+    return send(
+      await addPrivateRepository(
+        store,
+        await jsonBody(request, 1024),
+        (input, existing) =>
+          createProject(store, hostedProject(input), existing),
+      ),
+      201,
+    );
   if (path.startsWith("/api/deployments/github")) {
     const url = new URL(request.url);
     if (path === "/api/deployments/github" && method === "GET")
@@ -1538,7 +1599,7 @@ async function handleHostedAPI(
       const family = withFinding(related.rows);
       const runs = await workspace.query(
         `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-         AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
+             AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
         [
           workspace.owner,
           family
@@ -1619,6 +1680,16 @@ async function handleHostedAPI(
   }
   if (fixRequestId && !fixRequest[2] && method === "DELETE")
     return send(await cancelFixRequest(store, fixRequestId, userId));
+  const codeId = path.match(/^\/api\/findings\/([a-f0-9-]{36})\/code$/)?.[1];
+  if (codeId && method === "GET") {
+    // A chat would copy the code to its own servers.
+    ensure(
+      !access?.id.startsWith("chat:"),
+      "Open this finding in Lux to read its code.",
+      403,
+    );
+    return send(await readPrivateCode(store, z.uuid().parse(codeId)));
+  }
   const githubIssueId = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/github-issue$/,
   )?.[1];
@@ -1632,6 +1703,7 @@ async function handleHostedAPI(
     const report = await githubIssueReport(workspace, githubIssueId);
     if (method === "GET") return send(report);
     const input = githubIssueInputSchema.parse(await jsonBody(request, 1024));
+    ensure(issueAllowedIn(report, input.repository), privateIssueMessage, 409);
     return send(githubIssueDraft(report, input.repository));
   }
   const sharedReport = path.match(
@@ -1842,6 +1914,11 @@ async function handleHostedAPI(
   if (repairProject && method === "PUT") {
     const project = await store.get("project", repairProject);
     const settings = repairSettingsSchema.parse(await jsonBody(request));
+    ensure(
+      !settings.enabled || !project.privateRepository,
+      PRIVATE_FIX_MESSAGE,
+      409,
+    );
     if (settings.enabled)
       await validateRepairRepository(
         await repairGithub(store, settings),
@@ -2125,6 +2202,8 @@ async function handleHostedAPI(
         // False when this server lacks what the model's runtime needs.
         available: modelRuntimeReady(id),
         rates: modelPrice(id),
+        group: modelGroup(id),
+        suggestedCostCents: suggestedCostCents(id),
       })),
     });
   }
@@ -2318,6 +2397,7 @@ async function handleHostedAPI(
           ...(started?.kind === "queued"
             ? { queuedStart: queuedStartView(agent.id, started.queuedStart) }
             : {}),
+          ...(await adviceFor(agent)),
         },
         201,
       );
@@ -2557,15 +2637,16 @@ async function handleHostedAPI(
         identity,
       );
       if (!copying || !start) return response;
-      const agent = await response.json();
+      const { settingsAdvice: advice, ...agent } = await response.json();
       const started = await startManualRun(store, agent.id, runSource);
       return send(
-        started.kind === "started"
-          ? { agent, run: started.run }
-          : {
-              agent,
-              queuedStart: queuedStartView(agent.id, started.queuedStart),
-            },
+        {
+          agent,
+          ...(started.kind === "started"
+            ? { run: started.run }
+            : { queuedStart: queuedStartView(agent.id, started.queuedStart) }),
+          ...(advice ? { settingsAdvice: advice } : {}),
+        },
         201,
       );
     });
@@ -2591,9 +2672,10 @@ async function handleHostedAPI(
         input.paymentMethod,
         { id: input.providerKeyId, revision: input.providerKeyRevision },
       );
+      const advice = await adviceFor(await store.get("agent", id));
       return started.kind === "started"
-        ? send(started.run, 201)
-        : send(queuedStartView(id, started.queuedStart), 202);
+        ? send({ ...started.run, ...advice }, 201)
+        : send({ ...queuedStartView(id, started.queuedStart), ...advice }, 202);
     }
     if (
       (!id && method === "POST") ||
@@ -2657,7 +2739,7 @@ async function handleHostedAPI(
                 modelProvider(future.model),
                 future.providerKeyId,
               );
-            return send(await store.update("agent", id, future));
+            return sendAgent(await store.update("agent", id, future));
           }
         }
         validateSchedule(input);
@@ -2727,7 +2809,7 @@ async function handleHostedAPI(
           nextRunAt: archivedAt ? undefined : initialScheduleTime(input),
         };
         const agents = await store.list("agent");
-        return send(
+        return sendAgent(
           before
             ? await store.update(
                 "agent",
@@ -2921,23 +3003,16 @@ async function handleHostedAPI(
     result.checks.unshift(hostedServiceCheck());
     const limits = await accountLimits(store);
     const ledger = await usageLedger(store);
-    const committedCents =
-      (
-        await store.query(
-          "SELECT cents FROM lux_usage WHERE owner=$1 AND month=date_trunc('month',now())::date",
-          [owner],
-        )
-      ).rows[0]?.cents || 0;
+    const committedCents = await monthlyCommittedCents(store, owner);
     const activeRuns = await activeRunCount(store);
     const reservation = result.agent.maxCostCents || 0;
-    const globalLimit = Number(process.env.LUX_MONTHLY_CENTS || 100000);
-    const globalCommitted =
-      (
-        await store.query(
-          "SELECT cents FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
-        )
-      ).rows[0]?.cents || 0;
-    const activeHosted = await hostedRunCount(store);
+    const shared = await platformLimits(store);
+    const spendingLeft =
+      (await monthlyCommittedCents(store, PLATFORM_OWNER)) + reservation <=
+      shared.monthlyCents;
+    const placeFree =
+      result.agent.execution === "local_worker" ||
+      (await hostedRunCount(store)) < shared.concurrentRuns;
     result.checks.push({
       label: "Account allowance",
       status:
@@ -2950,19 +3025,27 @@ async function handleHostedAPI(
     });
     result.checks.push({
       label: "Platform capacity",
-      status:
-        Number.isInteger(globalLimit) &&
-        globalLimit > 0 &&
-        globalCommitted + reservation <= globalLimit
-          ? result.agent.execution !== "local_worker" &&
-            activeHosted >= HOSTED_RUN_LIMIT
-            ? "warning"
-            : "pass"
-          : "fail",
-      detail:
-        "Lux checked hosted agent capacity and the platform spending limit.",
+      status: !spendingLeft ? "fail" : placeFree ? "pass" : "warning",
+      detail: !spendingLeft
+        ? "Lux has reached its spending limit for this month, so this run can't start."
+        : placeFree
+          ? "Lux has room for this run."
+          : "Lux is running as many hosted runs as it can. This run may have to wait.",
     });
+    const advice = await adviceFor(result.agent);
+    if (advice.settingsAdvice) {
+      const { lines, recommended } = describeAdvice(
+        result.agent,
+        advice.settingsAdvice,
+      );
+      result.checks.push({
+        label: "Run settings",
+        status: "warning",
+        detail: `${lines.join(" ")} ${recommended}.`,
+      });
+    }
     return send({
+      ...advice,
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
       model: runModel(result.agent.model),
