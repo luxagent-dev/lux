@@ -385,27 +385,28 @@ jobs:
         name: Wait until the app is built
         if: runner.environment == 'github-hosted'
         env:
+          JOB: prepare
           KEY: queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
+        run: &wait-copy |
           node --input-type=module - <<'JS'
           import {execFileSync} from 'node:child_process';
           import {setTimeout} from 'node:timers/promises';
-          const {GITHUB_REPOSITORY:repo,GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,GITHUB_REF:ref,KEY:key}=process.env;
+          const {GITHUB_REPOSITORY:repo,GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,GITHUB_REF:ref,JOB:name,KEY:key}=process.env;
           const api=path=>JSON.parse(execFileSync('gh',['api',`repos/${repo}/actions/${path}`],{encoding:'utf8',timeout:15000}));
           const deadline=Date.now()+300000;
           for(;;) {
             let failed;
             try {
-              const build=api(`runs/${run}/attempts/${attempt}/jobs?per_page=100`).jobs.find(job=>job.name==='prepare');
+              const build=api(`runs/${run}/attempts/${attempt}/jobs?per_page=100`).jobs.find(job=>job.name===name);
               // Only this branch's copy can be restored. Look for it after the
               // build's status, so a finished build has already saved its copy.
               if(api(`caches?key=${key}&ref=${encodeURIComponent(ref)}`).actions_caches.some(cache=>cache.key===key)) break;
               if(build?.status==='completed') failed=build.conclusion==='success'
-                ? 'The app was built, but its copy is missing. Start a new run.'
-                : 'The app build failed.';
+                ? `${name} finished, but its copy is missing. Start a new run.`
+                : `${name} failed.`;
             } catch(error) { console.log(`::warning::Could not read the build status from GitHub. Trying again: ${error.message}`); }
             if(failed) throw Error(failed);
-            if(Date.now()>deadline) throw Error('The app was not built within five minutes.');
+            if(Date.now()>deadline) throw Error(`${name} did not finish within five minutes.`);
             await setTimeout(3000);
           }
           JS
@@ -533,13 +534,29 @@ jobs:
       - *wait-app
       - *copy-app
       - *store-app
-      - name: Read the worker image receipt
+      - run: node scripts/local.ts test-hosted
+        if: matrix.shard != 1
+      # The first machine also runs the worker and local checks. The other tests
+      # do not need the worker image, so they start while it is still being built.
+      - name: Start the service and worker tests
+        if: matrix.shard == 1
+        run: |
+          (
+            node scripts/local.ts test-integration && result=success || result=failure
+            echo "$result" > "$RUNNER_TEMP/services-result"
+          ) > "$RUNNER_TEMP/services.log" 2>&1 &
+      - name: Wait until the worker image is built
         if: matrix.shard == 1
         env:
-          RECEIPT: ${{ needs.images.outputs.worker }}
-        run: |
-          test -n "$RECEIPT"
-          printf '%s' "$RECEIPT" > worker-image.json
+          JOB: images (worker)
+          KEY: &worker-image-key queue-worker-image-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: *wait-copy
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: matrix.shard == 1
+        with:
+          path: worker-image.json
+          key: *worker-image-key
+          fail-on-cache-miss: true
       - uses: ./.github/actions/store
         if: matrix.shard == 1
         with:
@@ -548,8 +565,13 @@ jobs:
           if-no-files-found: error
           overwrite: "true"
           retention-days: 3
-      # The first machine also runs the worker and local checks.
-      - run: node scripts/local.ts ${{ matrix.shard == 1 && 'test-integration' || 'test-hosted' }}
+      # Without the image this is skipped, as the worker tests would only wait.
+      - name: Finish the service and worker tests
+        if: matrix.shard == 1
+        run: |
+          until [ -s "$RUNNER_TEMP/services-result" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/services.log"
+          test "$(cat "$RUNNER_TEMP/services-result")" = success
       - run: bun run local:stop
         if: always()
       - run: scripts/ci-clean-local.sh
@@ -584,7 +606,7 @@ jobs:
           retention-days: 3
   worker_services:
     name: services (${{ matrix.shard }})
-    needs: [admit, images]
+    needs: admit
     strategy:
       fail-fast: false
       matrix:
@@ -634,6 +656,12 @@ jobs:
       - run: node scripts/ci-images.mjs build "${{ matrix.kind }}"
       - id: worker
         run: printf 'receipt=%s\n' "$(node -p 'JSON.stringify(JSON.parse(fs.readFileSync("worker-image.json","utf8")))')" >> "$GITHUB_OUTPUT"
+      # The service tests wait for this copy, because they start before this job
+      # ends. They check that it names an image of this candidate.
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: worker-image.json
+          key: *worker-image-key
       - run: bun scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
         if: always()
         env:

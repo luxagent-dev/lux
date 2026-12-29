@@ -97,22 +97,34 @@ test("validation waits for its artifacts without starving builds or omitting rec
     assert.equal(jobs[name].needs, "admit");
   assert.equal(jobs.services.needs, "admit");
   assert.deepEqual(jobs.services.strategy.matrix.shard, [2, 3]);
-  assert.deepEqual(jobs.worker_services.needs, ["admit", "images"]);
+  assert.equal(jobs.worker_services.needs, "admit");
   assert.deepEqual(jobs.worker_services.strategy.matrix.shard, [1]);
   assert.deepEqual(jobs.worker_services.concurrency, jobs.services.concurrency);
   for (const name of ["images", "services", "worker_services"])
     assert(jobs.gate.needs.includes(name));
-  const receipt = jobs.worker_services.steps.find(
-    (step: any) => step.name === "Read the worker image receipt",
+  // The worker tests start before their image is built. They must run it, and
+  // the job must report their failure.
+  const saved = jobs.images.steps.find(
+    (step: any) => step.with?.path === "worker-image.json",
   );
-  assert.equal(receipt.if, "matrix.shard == 1");
-  assert.match(receipt.run, /test -n "\$RECEIPT"/);
-  assert.equal(
-    jobs.services.steps.find(
-      (step: any) => step.with?.path === "worker-image.json",
-    ).if,
-    "matrix.shard == 1",
-  );
+  const services = jobs.worker_services.steps;
+  const position = (match: (step: any) => boolean) => {
+    const at = services.findIndex(match);
+    assert.equal(services[at]?.if, "matrix.shard == 1");
+    return at;
+  };
+  const sequence = [
+    position((step) => /test-integration/.test(step.run)),
+    position((step) => step.env?.JOB === "images (worker)"),
+    position((step) => step.with?.key === saved.with.key),
+    position(
+      (step) =>
+        step.with?.name === "queue-image-worker-${{ inputs.candidate }}",
+    ),
+    position((step) => /services-result"\)" = success/.test(step.run)),
+  ];
+  assert.equal(services[sequence[1]!].env.KEY, saved.with.key);
+  assert(sequence.every((at, i) => !i || at > sequence[i - 1]!));
   assert.equal(jobs.admit.needs, undefined);
   assert(
     jobs.admit.steps.some(
@@ -214,7 +226,7 @@ test("validation waits for its artifacts without starving builds or omitting rec
       "queue-app-${{ inputs.candidate }}",
       name === "checks"
         ? "node scripts/ci-artifact.mjs app"
-        : "node scripts/local.ts ${{ matrix.shard == 1 && 'test-integration' || 'test-hosted' }}",
+        : "node scripts/local.ts test-hosted",
     ].map((step) => names.indexOf(step));
     assert(order[0] >= 0 && order.every((at, i) => !i || at > order[i - 1]));
   }
