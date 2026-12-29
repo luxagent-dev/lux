@@ -1,0 +1,27 @@
+name: Branch server check
+on:
+  push:
+    branches: [ci/tests-server-newsite-final2]
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_RELEASE_TESTS: "true"
+      CANDIDATE: 34d3c168da3c1c268dc6aaadc7b05677d51a57f0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 34d3c168da3c1c268dc6aaadc7b05677d51a57f0
+          persist-credentials: false
+          fetch-depth: 2
+      - run: test "$(git rev-parse HEAD)" = 34d3c168da3c1c268dc6aaadc7b05677d51a57f0
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - run: systemctl --user start podman.socket
+      - run: bun run test:self-hosted
