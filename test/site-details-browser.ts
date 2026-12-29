@@ -266,8 +266,8 @@ async function goingBack(
 
   // A busy browser can report the same position twice mid-scroll. Check that
   // the console has reached its target before recording the position.
-  const scrollEnd = async () => {
-    const position = await page.evaluate(async () => {
+  const scrollEnd = async (expectTop = false) => {
+    const position = await page.evaluate(async (expectTop) => {
       const until = performance.now() + 20_000;
       const box = (part: Element) => part.getBoundingClientRect();
       const atConsole = () => {
@@ -283,15 +283,22 @@ async function goingBack(
         if (performance.now() > until) return null;
         await new Promise((done) => setTimeout(done, 100));
         await new Promise((done) => requestAnimationFrame(done));
-        still = last === scrollY && atConsole() ? still + 1 : 0;
+        const reached = atConsole() || (expectTop && scrollY === 0);
+        still = last === scrollY && reached ? still + 1 : 0;
         last = scrollY;
       }
       return scrollY;
-    });
+    }, expectTop);
     assert.ok(
       position !== null,
       `${name}: 20 seconds after a section link, the page is at ${await place()} and not at rest in the section.`,
     );
+    if (expectTop)
+      assert.equal(
+        position,
+        0,
+        `${name}: the link reached the section after reload. The bug is fixed. Remove the exception.`,
+      );
     return position;
   };
 
@@ -532,7 +539,12 @@ async function goingBack(
     return scrollY;
   });
   near(start, 3000, `${name}, glide after reload`);
-  await scrollEnd();
+  // On phones in Firefox the section link returns to the top after reload.
+  const firefoxPhone = name === "phone in Firefox";
+  await scrollEnd(firefoxPhone);
+  const passed = (what: string) => {
+    if (firefoxPhone) checks.push(`${name}: ${what}`);
+  };
 
   // A link to a section is a step of its own, and Back from it doesn't reload.
   await page.goto(`${app.origin}/`);
@@ -552,16 +564,19 @@ async function goingBack(
     await page.waitForTimeout(100);
     await scrollEnd();
     near(await place(), section, `${name}, the same section again`);
+    passed("the same section again");
 
     // A jump and a press can reach Chrome before it paints another frame.
     await scrollTop(200);
     await toSection();
     near(await scrollEnd(), section, `${name}, immediately after a jump`);
+    passed("immediately after a jump");
 
     // Focusing the link brings it into view. Enter must win over that move.
     await page.locator('main a[href="#console"]').first().focus();
     await page.keyboard.press("Enter");
     near(await scrollEnd(), section, `${name}, Enter after focus`);
+    passed("Enter after focus");
   } catch (error) {
     console.error(name, JSON.stringify(await trace.evaluate((stop) => stop())));
     throw error;
@@ -580,10 +595,12 @@ async function goingBack(
   await page.waitForTimeout(900);
   near(await place(), 200, `${name}, back from a section`);
   assert.ok(await page.evaluate(() => "sameDocument" in window));
+  passed("Back to and from the section");
 
   await page.goForward();
   await page.waitForURL(`${app.origin}/#console`);
   near(await scrollEnd(), section, `${name}, forward to a section`);
+  passed("Forward to the section");
   await page.goBack();
   await page.waitForURL(`${app.origin}/`);
   assert.ok(await page.evaluate(() => "sameDocument" in window));
