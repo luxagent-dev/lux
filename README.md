@@ -8,15 +8,15 @@ Lux can also test running web apps, HTTP APIs, MCP tools and CLIs. You can use t
 
 ## Features
 
-- **Scoped agents.** Set an assignment, role, method/path scope, stop rule, and limits on cost, time, actions, and findings.
+- **Scoped app tests.** Set an assignment, role, allowed methods and paths, and limits on cost, time and findings.
 - **Model providers.** Use your own OpenAI, Anthropic or Google key. Where available, Lux credits pay for on-demand Claude runs.
-- **Hosted or local execution.** Runs use a provider-hosted sandbox by default. A local Podman worker is also available.
+- **Hosted or local execution.** Repository investigations need a hosted sandbox. App tests can also run on a local Podman worker.
 - **Running app checks.** A separate session tries to reproduce a reported failure. See [Evidence and confirmation](#evidence-and-confirmation).
 - **Findings inbox.** Triage, grouping of repeat reports, history search, fix checks, and saved regression tests.
 - **Schedules.** Interval or cron schedules with time zones, run caps, budget caps, and stop-on-finding.
 - **Credentials and files.** Saved API tokens are delivered through host-restricted vaults. `{{login:*}}` placeholders supply login details. You can attach input files to an agent.
 - **Pinned CLI tools.** Sandboxes can install checksum-verified `gh`, `stripe`, and `jq`.
-- **Integrations.** Signed webhooks, Slack, Discord, Linear, and GitHub (PR visual review and deployment status).
+- **Integrations.** Signed webhooks, Slack, Discord, Linear and GitHub, including checks on pull request previews and deployments.
 - **Draft fixes.** Lux can open a draft PR with a fix and a regression check for a confirmed bug in a project's GitHub repository. See [Draft fixes](#draft-fixes).
 
 ## Quick start: standalone CLI
