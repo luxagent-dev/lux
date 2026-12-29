@@ -89,7 +89,7 @@ test(
         });
     }
     // The limit must not admit a later row at the expense of an earlier one.
-    const ids = [];
+    const ids: string[] = [];
     for (let i = 0; i < 21; i++) ids.push((await create(i + 2, due)).id);
     const batches = [];
     for (const tick of [0, 1]) {
