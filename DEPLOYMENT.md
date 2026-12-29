@@ -41,7 +41,7 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 
 ## Agent outcomes
 
-Apply migration 105 before upgrading the server. The existing cron refreshes public fixes through `api.github.com` over HTTPS. Subscribe the existing GitHub App to `pull_request` and `pull_request_review` for earlier checks. A signed delivery queues a known public pull by GitHub ID and costs no API requests. The subsequent refresh uses the same budget as a scheduled check. Public pulls without an installation rely on scheduled checks.
+Apply migration 105 before upgrading the server. Private repositories remain excluded from pull tracking even when `LUX_PRIVATE_REPOSITORIES` is on. The existing cron refreshes public fixes through `api.github.com` over HTTPS. Subscribe the existing GitHub App to `pull_request` and `pull_request_review` for earlier checks. A signed delivery queues a known public pull by GitHub ID and costs no API requests. The subsequent refresh uses the same budget as a scheduled check. Public pulls without an installation rely on scheduled checks.
 
 Use the internal database views only within an authorized workspace. Always filter by `owner`. There is no customer endpoint or external analytics feed.
 
@@ -52,7 +52,9 @@ Use the internal database views only within an authorized workspace. Always filt
 
 ### Import a public catalog
 
-Keep the file outside the checkout. Use current public GitHub links. If a repository moves, Lux follows GitHub’s redirect after verifying the public base repository. Once saved, the pull ID must match on every refresh. Dry runs validate the file and count entries offline. For a write, set `LUX_OUTCOME_DATABASE_URL` in the importing process to the intended migrated database. The importer prints counts only.
+Keep the file outside the checkout. Use current public GitHub links. If a repository moves, Lux follows GitHub’s redirect after verifying the public base repository. Once saved, the pull ID must match on every refresh. If two addresses identify the same pull in one workspace, Lux keeps the existing link. When both addresses are new in a batch, the first entry wins. Only the duplicate retries.
+
+Dry runs validate the file and count entries offline. For a write, set `LUX_OUTCOME_DATABASE_URL` in the importing process to the intended migrated database. The importer prints counts only.
 
 ```sh
 node scripts/import-outcomes.ts "$CATALOG" --dry-run
