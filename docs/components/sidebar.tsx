@@ -14,14 +14,14 @@ import { SITE, SOURCE } from "../lib/site.ts";
 import { Glide } from "./glide.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 import { DocsLink } from "./link.tsx";
-import { ICON_BUTTON, LABEL } from "./look.ts";
+import { ICON_BUTTON, LABEL, SIDEBAR_TEXT } from "./look.ts";
 import { useReachedHeading } from "./reading.ts";
 import { SearchButton, openSearch } from "./search.tsx";
 import { useShell } from "./shell.tsx";
 import { ThemeChoice } from "./theme.tsx";
 
 const ROW =
-  "flex h-8 w-full items-center rounded-[0.5rem] text-nav transition-colors duration-150 hover:text-ink data-[open=true]:bg-accent-soft data-[open=true]:font-medium data-[open=true]:text-accent max-lg:h-11";
+  "flex h-7 w-full items-center rounded-[0.5rem] text-nav transition-colors duration-150 hover:text-ink data-[open=true]:bg-active data-[open=true]:text-ink max-lg:h-11";
 
 /** One page, and the group below it if it has one. */
 function Row({ page }: { page: NavigationPage }) {
@@ -54,7 +54,7 @@ function Row({ page }: { page: NavigationPage }) {
           onClick={() => children.length && setOpen(true)}
           className={`${ROW} gap-2 pl-3 ${children.length ? "pr-9" : "pr-2"}`}
         >
-          <Icon name={icon as IconName} />
+          <Icon name={icon as IconName} className="size-4" />
           <span className="truncate">{title}</span>
         </DocsLink>
         {children.length > 0 && (
@@ -65,7 +65,7 @@ function Row({ page }: { page: NavigationPage }) {
             aria-expanded={open}
             aria-controls={`${id}-list`}
             onClick={() => setOpen(!open)}
-            className="absolute right-1 top-[calc(50%-0.6875rem)] grid size-[1.375rem] cursor-pointer place-items-center rounded-[0.375rem] text-sub transition-colors duration-150 hover:bg-active hover:text-ink max-lg:right-0 max-lg:top-0 max-lg:size-11"
+            className="absolute inset-y-0 right-1 my-auto grid size-[1.375rem] cursor-pointer place-items-center rounded-[0.375rem] text-sub transition-colors duration-150 hover:bg-active hover:text-ink max-lg:right-0 max-lg:size-11"
           >
             <Icon
               name="chevron"
@@ -188,6 +188,7 @@ function NameMenu({ logo }: { logo: ReactNode }) {
       <button
         ref={button}
         type="button"
+        aria-label="Lux docs"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
@@ -197,7 +198,6 @@ function NameMenu({ logo }: { logo: ReactNode }) {
         <span className="font-serif text-[1.25rem] leading-none tracking-[-0.02em]">
           Lux
         </span>
-        <span className="font-medium text-nav">Docs</span>
         <Icon
           name="down"
           className={`size-3.5 text-sub transition-transform duration-200 ${open ? "rotate-180" : ""}`}
@@ -207,8 +207,13 @@ function NameMenu({ logo }: { logo: ReactNode }) {
         <div
           role="menu"
           aria-label="Lux docs"
-          className="absolute left-0 top-[calc(100%+0.375rem)] z-20 w-[14.25rem] rounded-[0.875rem] border border-edge bg-menu p-1.5 text-[0.875rem] shadow-[var(--console-shadow)]"
+          className="absolute left-0 top-[calc(100%+0.375rem)] z-20 w-[14.25rem] rounded-[0.875rem] border border-edge bg-menu p-1.5 shadow-[var(--console-shadow)]"
         >
+          <a role="menuitem" tabIndex={-1} href={SITE} className={item}>
+            <Icon name="home" className="size-4 text-sub" />
+            luxagent.dev
+          </a>
+          <hr className="mx-1 my-1.5 border-line" />
           <button
             type="button"
             role="menuitem"
@@ -222,11 +227,6 @@ function NameMenu({ logo }: { logo: ReactNode }) {
             <Icon name="search" className="size-4 text-sub" />
             Search the docs
           </button>
-          <a role="menuitem" tabIndex={-1} href={SITE} className={item}>
-            <Icon name="home" className="size-4 text-sub" />
-            luxagent.dev
-          </a>
-          <hr className="mx-1 my-1.5 border-line" />
           {navigation.map(({ title, pages }) => (
             <DocsLink
               key={title}
@@ -270,7 +270,7 @@ export function Sidebar({ logo }: { logo: ReactNode }) {
       aria-label="Docs"
       data-over="menu"
       inert={over === "outline"}
-      className={`no-print flex min-h-0 flex-col overflow-hidden border-r border-line bg-side text-[0.875rem] max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:w-72 max-lg:duration-[240ms] max-lg:ease-[cubic-bezier(0.2,0,0,1)] lg:row-span-2 lg:row-start-1 lg:transition-[width] lg:duration-[260ms] lg:ease-[cubic-bezier(0.3,0,0,1)] ${open ? "max-lg:transition-[translate]" : "max-lg:invisible max-lg:-translate-x-full max-lg:transition-[translate,visibility]"} ${folded ? "lg:w-14" : "lg:w-[15.5rem]"}`}
+      className={`no-print flex min-h-0 flex-col overflow-hidden border-r border-line bg-side max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:w-72 max-lg:duration-[240ms] max-lg:ease-[cubic-bezier(0.2,0,0,1)] lg:row-span-2 lg:row-start-1 lg:transition-[width] lg:duration-[260ms] lg:ease-[cubic-bezier(0.3,0,0,1)] ${SIDEBAR_TEXT} ${open ? "max-lg:transition-[translate]" : "max-lg:invisible max-lg:-translate-x-full max-lg:transition-[translate,visibility]"} ${folded ? "lg:w-14" : "lg:w-[15.5rem]"}`}
     >
       <div className="relative z-10 flex h-16 shrink-0 items-center gap-1 px-2">
         <div className={`min-w-0 flex-1 ${folded ? "lg:hidden" : ""}`}>
@@ -321,9 +321,9 @@ export function Sidebar({ logo }: { logo: ReactNode }) {
       >
         <Glide className="lg:w-[14.5rem]">
           {navigation.map(({ title, pages }) => (
-            <div key={title} className="mb-7 last:mb-0">
-              <h2 className={`flex h-8 items-center px-3 ${LABEL}`}>{title}</h2>
-              <ul className="flex flex-col gap-px">
+            <div key={title} className="mb-6 last:mb-0">
+              <h2 className={`flex h-7 items-center px-3 ${LABEL}`}>{title}</h2>
+              <ul>
                 {pages.map((page) => (
                   <Row key={page.href} page={page} />
                 ))}

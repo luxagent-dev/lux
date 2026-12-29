@@ -24,9 +24,6 @@ const Shell = createContext<{
   /** What lies over the page on a small screen. */
   over: Over;
   setOver: (over: Over) => void;
-  /** Whether the outline column shows on a wide screen. */
-  outline: boolean;
-  setOutline: (on: boolean) => void;
   /** The language of every code sample with tabs. */
   language: string;
   setLanguage: (language: string) => void;
@@ -74,7 +71,7 @@ export function Pane({ children }: { children: ReactNode }) {
 /** The top bar: the two halves of the docs, and the way to the rest of Lux. */
 function Bar() {
   const path = usePathname();
-  const { over, setOver, outline, setOutline } = useShell();
+  const { over, setOver } = useShell();
   const group = (() => {
     try {
       return placeOf(path).group;
@@ -84,8 +81,6 @@ function Bar() {
   })();
   const api = group === API_GROUP;
   const first = navigation.find(({ title }) => title === API_GROUP)!.pages[0]!;
-  const quiet =
-    "flex h-8 items-center rounded-[0.5rem] px-2.5 text-nav transition-colors duration-150 hover:text-ink max-lg:h-11";
   return (
     <header
       inert={over !== ""}
@@ -117,9 +112,6 @@ function Bar() {
         ))}
       </nav>
       <div className="ml-auto flex items-center gap-0.5">
-        <a href={`${SITE}/blog`} className={`${quiet} max-md:hidden`}>
-          Blog
-        </a>
         <a
           href={SOURCE}
           target="_blank"
@@ -129,24 +121,12 @@ function Bar() {
         >
           <GithubMark />
         </a>
-        <a href={`${SITE}/sign-in`} className={`${quiet} max-md:hidden`}>
-          Sign in
-        </a>
         <a
           href={`${SITE}/sign-up`}
           className="mx-1.5 flex h-8 items-center whitespace-nowrap rounded-[0.5rem] bg-strong px-3 font-medium text-strong-ink transition-[background-color,scale] duration-150 hover:bg-strong-hover active:scale-[0.97] max-lg:h-10 max-[374px]:hidden"
         >
           Get started
         </a>
-        <button
-          type="button"
-          aria-label={outline ? "Hide on this page" : "Show on this page"}
-          aria-pressed={outline}
-          onClick={() => setOutline(!outline)}
-          className={`${ICON_BUTTON} max-xl:hidden`}
-        >
-          <Icon name="right" className="size-[1.0625rem]" />
-        </button>
         <button
           type="button"
           id="open-outline"
@@ -172,18 +152,15 @@ export function Frame({
 }) {
   const path = usePathname();
   const [over, show] = useState<Over>("");
-  const [outline, setOutline] = useState(true);
   const [language, setLanguage] = useState("bash");
   const state = useMemo(
     () => ({
       over,
       setOver: show,
-      outline,
-      setOutline,
       language,
       setLanguage,
     }),
-    [over, outline, language],
+    [over, language],
   );
 
   const here = useRef(path);
