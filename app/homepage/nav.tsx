@@ -9,8 +9,8 @@ import { Mark } from "./marks.tsx";
 import { LogoMark } from "./ui.tsx";
 
 /**
- * One bar across the top of every public page. It is clear at the top of the page and gets a
- * background once the page scrolls. Phones and tablets get the links in a list.
+ * One bar across the top of every public page. The phone homepage stays opaque. Other bars
+ * gain a background as the page scrolls. Phones and tablets get the links in a list.
  */
 export function Nav({
   brand,

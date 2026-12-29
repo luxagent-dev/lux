@@ -237,6 +237,7 @@
       --bar-height: calc(max(2.75rem, 44px) + 0.5rem);
       --bar-edge: 1.25rem;
       position: sticky;
+      background: #040404;
       padding-top: env(safe-area-inset-top);
       /* Keep the hero at its original position under the bar. */
       margin-bottom: calc(-1 * var(--bar-height));
@@ -245,8 +246,7 @@
       }
     }
     .bar[data-home]::before {
-      opacity: 1;
-      border-bottom: none;
+      display: none;
     }
     .bar[data-home] .bar-box,
     .bar[data-home] .bar-list {
