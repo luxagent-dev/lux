@@ -344,6 +344,8 @@ test("interrupted uploads leave group-writable folders for cleanup", async () =>
       assert.equal(info.gid, group);
       assert.equal(info.mode & 0o777, 0o770);
     }
+    // An interruption just before chmod can leave an unreadable empty child.
+    await mkdir(join(staging, "empty"), { mode: 0 });
     const yesterday = new Date(Date.now() - 86400000);
     await utimes(staging, yesterday, yesterday);
     await cli(f, ["prune"]);
@@ -487,6 +489,47 @@ test("pruning and replacement preserve other files and active writes", async () 
     ]);
     assert((await lstat(join(runs, "101"))).isSymbolicLink());
     await assert.rejects(stat(join(runs, "100/receipt")), { code: "ENOENT" });
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("prune leaves a replacement that arrives during removal intact", async () => {
+  const f = await fixture();
+  try {
+    await cli(f, ["put"], {
+      INPUT_NAME: "receipt",
+      INPUT_PATH: "receipt.json",
+    });
+    const replacement = join(f.base, "replacement");
+    await mkdir(replacement);
+    await writeFile(join(replacement, "note"), "keep");
+    const hook = join(f.base, "replace.mjs");
+    await writeFile(
+      hook,
+      `import fs from "node:fs/promises";
+       import { syncBuiltinESMExports } from "node:module";
+       import { basename } from "node:path";
+       const rename = fs.rename;
+       fs.rename = async (from, to) => {
+         if (basename(from) === "receipt") {
+           await rename(from, "../previous");
+           await rename("../replacement", from);
+         }
+         return rename(from, to);
+       };
+       syncBuiltinESMExports();`,
+    );
+    await cli(f, ["prune"], { LUX_CI_STORE_MAX_BYTES: "0" }, hook);
+    assert.deepEqual((await readdir(join(f.base, "previous"))).sort(), [
+      ".lux-store.json",
+      "receipt.json",
+    ]);
+    assert.equal(
+      await readFile(join(f.store, "runs/100/receipt/note"), "utf8"),
+      "keep",
+    );
+    assert.deepEqual(await readdir(join(f.store, "tmp")), []);
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }

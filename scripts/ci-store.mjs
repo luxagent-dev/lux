@@ -1,3 +1,5 @@
+/// <reference lib="esnext.disposable" />
+
 // Lux CI artifacts live on the self-hosted CI machine, not in GitHub's
 // artifact storage. GitHub caps that storage by monthly usage, and once the cap
 // is hit every upload fails until the month ends, which stops pull request
@@ -121,6 +123,23 @@ async function erase(path, expected) {
   for (const child of await readdir(folder.path))
     await erase(join(folder.path, child));
   await rmdir(path);
+}
+
+// Retire the whole entry before unlinking its manifest. If cleanup stops,
+// the next prune can recognize the leftovers without guessing what belongs
+// to the store in a run folder.
+async function discard(tmp, path, expected) {
+  const trash = join(tmp.path, `${randomBytes(12).toString("hex")}-old`);
+  const info = await lstat(path, { bigint: true }).catch(missing);
+  if (!info || (expected && !sameFile(expected, info))) return;
+  if (!info.isDirectory()) return erase(path, info);
+  await rename(path, trash);
+  // A replacement may have won the race between lstat and rename.
+  if (!sameFile(info, await lstat(trash, { bigint: true }))) {
+    await rename(trash, path);
+    return;
+  }
+  await erase(trash, info);
 }
 
 // A new file inherits the store group. Set its permissions on the open file
@@ -256,7 +275,9 @@ export async function remove(run, name) {
   await using runs = await directory(join(base.path, "runs")).catch(missing);
   if (!runs) return;
   await using folder = await directory(join(runs.path, id)).catch(missing);
-  if (folder) await erase(join(folder.path, name));
+  if (!folder) return;
+  await using tmp = await directory(join(base.path, "tmp"), true);
+  await discard(tmp, join(folder.path, name));
 }
 
 async function walk(path) {
@@ -444,15 +465,13 @@ export async function prune({
     now = Date.now(),
     live = [];
   await using store = await directory(base);
-  await using tmp = await directory(join(store.path, "tmp")).catch(missing);
-  if (tmp) {
-    for (const item of await readdir(tmp.path)) {
-      if (!/^[a-f0-9]{24}(-old)?$/.test(item)) continue;
-      const path = join(tmp.path, item);
-      const info = await lstat(path, { bigint: true }).catch(() => null);
-      if (info?.isDirectory() && now - Number(info.mtimeMs) > ABANDONED_MS)
-        await erase(path, info).catch(() => {});
-    }
+  await using tmp = await directory(join(store.path, "tmp"), true);
+  for (const item of await readdir(tmp.path)) {
+    if (!/^[a-f0-9]{24}(-old)?$/.test(item)) continue;
+    const path = join(tmp.path, item);
+    const info = await lstat(path, { bigint: true }).catch(() => null);
+    if (info?.isDirectory() && now - Number(info.mtimeMs) > ABANDONED_MS)
+      await erase(path, info).catch(() => {});
   }
   await using runs = await directory(join(store.path, "runs")).catch(missing);
   if (!runs) return;
@@ -474,7 +493,7 @@ export async function prune({
       )
         continue;
       if (expired(meta, now))
-        await erase(target, artifact.info).catch(() => {});
+        await discard(tmp, target, artifact.info).catch(() => {});
       else live.push({ run, name, meta, info: artifact.info });
     }
     if (now - Number(folder.info.mtimeMs) > ABANDONED_MS)
@@ -490,7 +509,7 @@ export async function prune({
       () => null,
     );
     if (!folder) continue;
-    await erase(join(folder.path, item.name), item.info).catch(() => {});
+    await discard(tmp, join(folder.path, item.name), item.info).catch(() => {});
     total -= item.meta.size;
   }
 }
