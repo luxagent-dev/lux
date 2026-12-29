@@ -1330,24 +1330,21 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   await page.getByRole("heading", { name: "Dashboard" }).waitFor();
   // The old public address still opens the homepage for a member.
   await page.goto(`${app.origin}/home`);
-  const product = page.getByRole("region", { name: "Product" });
-  await product.waitFor();
-  await page
-    .getByRole("link", { name: "Dashboard", exact: true })
-    .first()
-    .waitFor();
-  await page
-    .getByRole("link", { name: "Refuse API keys of removed users" })
-    .click();
-  await page.waitForURL((url) => url.hash === "#console");
-  assert.equal(new URL(page.url()).pathname, "/home");
-  await product
-    .getByRole("heading", {
-      level: 3,
-      name: "Refuse API keys of removed users",
-    })
-    .filter({ visible: true })
-    .waitFor();
+  await openReview(page);
+  // The link works as soon as the server sends it, before React takes over.
+  let send = () => {};
+  const scripts = new Promise<void>((resolve) => (send = resolve));
+  let held = 0;
+  await page.route("**/_next/static/**/*.js*", async (route) => {
+    held++;
+    await scripts;
+    await route.continue();
+  });
+  await page.goto(`${app.origin}/home`, { waitUntil: "commit" });
+  await openReview(page, () => {
+    send();
+    assert.ok(held > 0, "No page scripts were held back.");
+  });
   if (name === "phone") {
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto(`${app.origin}/privacy`);
@@ -1362,6 +1359,28 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   }
   await context.close();
   checks.push(`${name}: someone who is signed in gets one Dashboard button`);
+}
+
+async function openReview(page: Page, sendScripts?: () => void) {
+  const product = page.getByRole("region", { name: "Product" });
+  await product.waitFor();
+  await page
+    .getByRole("link", { name: "Dashboard", exact: true })
+    .first()
+    .waitFor();
+  await page
+    .getByRole("link", { name: "Refuse API keys of removed users" })
+    .click();
+  sendScripts?.();
+  await page.waitForURL((url) => url.hash === "#console");
+  assert.equal(new URL(page.url()).pathname, "/home");
+  await product
+    .getByRole("heading", {
+      level: 3,
+      name: "Refuse API keys of removed users",
+    })
+    .filter({ visible: true })
+    .waitFor();
 }
 
 async function legalTheme() {
