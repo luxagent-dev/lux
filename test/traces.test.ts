@@ -8,6 +8,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "./sqlite-store.ts";
+import { describeTrace } from "../web/trace-model.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
@@ -19,7 +20,7 @@ import {
   traceStep,
 } from "../src/traces.ts";
 
-test("trace parts and their hash use the workspace email policy", async () => {
+test("small and split messages round-trip under the workspace email policy", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lux-trace-email-"));
   const store = new Store(directory);
   try {
@@ -32,35 +33,68 @@ test("trace parts and their hash use the workspace email policy", async () => {
       agentSchema.parse({ projectId: project.id, mode: "vanilla" }),
     );
     const run = await new Runner(store).startRun(agent.id);
-    // The first @ starts the second part. A whole address follows it.
-    const prefix = " ".repeat(30000 - '{"text":"split'.length);
-    const payload = {
-      text: prefix + "split@example.test and next@example.test",
-    };
-    const original = JSON.stringify(payload);
-    assert.equal(original[30000], "@");
+    const text =
+      'Contacts:\nsplit@example.test\tnext@example.test\r\n"quoted@example.test"';
+    const redacted = 'Contacts:\n[redacted]\t[redacted]\r\n"[redacted]"';
+    const message = (text: string, masked = false) => ({
+      content: [{ text }],
+      id: "message-1",
+      data: { count: 2, active: true, note: null, path: "a\\b" },
+      // Two address keys must not overwrite each other or an existing label.
+      labels: {
+        [masked ? "[redacted] 2" : "a@example.test"]: "first",
+        [masked ? "[redacted] 3" : "b@example.test"]: "second",
+        "[redacted]": "other",
+      },
+    });
+    const boundary = 30000;
+    // Place the first @ at the start of the second part before redaction.
+    const padding = " ".repeat(
+      boundary - JSON.stringify(message(text)).indexOf("@"),
+    );
     for (const enabled of [false, true]) {
       if (enabled) store.shouldRedactTraceEmails = () => true;
-      const trace = traceStep(run, `email:${enabled}`, {
-        name: "Message",
-        type: "message",
-        status: "completed",
-        timing: "observed",
-      });
-      const expected = enabled
-        ? JSON.stringify({ text: prefix + "[redacted] and [redacted]" })
-        : original;
-      const saved = await saveTrace(store, run, trace, payload);
-      assert(saved.trace?.parts);
-      assert.equal(saved.trace.parts.length, 1);
-      const part = store.get("evidence", saved.trace.parts[0]!);
-      assert.equal(saved.observation.body, expected.slice(0, 30000));
-      assert.equal(part.observation.body, expected.slice(30000));
-      assert.equal(
-        saved.trace.payloadHash,
-        createHash("sha256").update(expected).digest("hex"),
-      );
-      assert.equal(store.get("evidence", saved.id).observation.body, expected);
+      for (const prefix of ["", padding]) {
+        const payload = message(prefix + text);
+        const original = JSON.stringify(payload);
+        if (prefix) assert.equal(original[boundary], "@");
+        const trace = traceStep(run, `email:${prefix.length}:${enabled}`, {
+          name: "Message",
+          type: "message",
+          itemId: payload.id,
+          status: "completed",
+          timing: "observed",
+        });
+        const expectedText = prefix + (enabled ? redacted : text);
+        const expected = message(expectedText, enabled);
+        const body = JSON.stringify(expected);
+        const saved = await saveTrace(store, run, trace, payload);
+        const loaded = store.get("evidence", saved.id);
+        assert.equal(JSON.stringify(payload), original);
+        assert.deepEqual(JSON.parse(loaded.observation.body!), expected);
+        assert.equal(loaded.observation.body, body);
+        assert.equal(describeTrace(loaded).output, expectedText);
+        assert.equal(loaded.id, saved.id);
+        assert.equal(loaded.runId, run.id);
+        assert.equal(loaded.trace?.traceId, trace.traceId);
+        assert.equal(loaded.trace?.spanId, trace.spanId);
+        assert.equal(loaded.trace?.itemId, payload.id);
+        assert.equal(saved.observation.body, body.slice(0, boundary));
+        if (!prefix) {
+          assert.equal(loaded.trace?.parts, undefined);
+          assert.equal(loaded.trace?.payloadHash, undefined);
+          continue;
+        }
+        assert(loaded.trace?.parts);
+        assert.equal(loaded.trace.parts.length, 1);
+        const part = store.get("evidence", loaded.trace.parts[0]!);
+        assert.equal(part.trace?.fragmentOf, trace.spanId);
+        assert.equal(part.observation.body, body.slice(boundary));
+        assert.equal(
+          loaded.trace.payloadHash,
+          createHash("sha256").update(body).digest("hex"),
+        );
+      }
     }
   } finally {
     store.close();
