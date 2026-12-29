@@ -100,11 +100,6 @@ export function requiredScope(
   )
     return "billing";
   if (
-    path === "/operator/workspace-billing" ||
-    path === "/operator/workspace-allowance"
-  )
-    return "observe";
-  if (
     path.startsWith("/workspace/audit") ||
     path.startsWith("/workspace/data/deletions")
   )
@@ -114,17 +109,15 @@ export function requiredScope(
   if (path === "/workspace/invitations/accept") return "write";
   // Only someone who may save an investigation needs to look up its branches.
   if (path === "/repositories/branches") return "write";
+  // A private repository shows its code to the workspace, so adding one takes the
+  // same permission as connecting GitHub.
+  if (/^\/repositories\/private(?:\/|$)/.test(path)) return "credentials";
   if (path === "/workspace/invitations/preview") return "read";
   if (path === "/workspace" || path.startsWith("/workspace/"))
     return method === "GET" ? "read" : "admin";
   if (path === "/operator/cleanup/acknowledge" && method === "POST")
     return "cleanup";
-  if (
-    /\/operator\/(?:logs(?:\/|$)|admins(?:\/|$)|health$|overview$|ci$|runs$|shared-runs(?:\/|$)|accounts(?:\/|$)|workspace-sso(?:\/|$))/.test(
-      path,
-    )
-  )
-    return "observe";
+  if (path.startsWith("/operator/")) return "observe";
   if (
     method === "POST" &&
     [

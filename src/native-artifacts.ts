@@ -65,6 +65,8 @@ export async function retainNativeArtifacts(
   secrets: string[],
   publish = true,
 ) {
+  // Files from this sandbox can hold a private repository's code.
+  if (run.investigation?.private) return;
   if (run.nativeArtifactsSaved === turnId) return;
   await withArtifactInventory(api, run.sessionId!, turnId, () =>
     retainArtifactPass(store, run, api, turnId, secrets, publish),
@@ -87,7 +89,9 @@ async function retainArtifactPass(
       a.path.startsWith(outputs),
   );
   await retainGeneratedFiles(store, run, api, turnId, artifacts, secrets);
-  const saved = await store.forRun("evidence", run.id, false);
+  const saved = await store.forRun("evidence", run.id, false, {
+    trace: false,
+  });
   const findings = await store.forRun("finding", run.id);
   // Evidence is immutable. Reuse only its body within this pass, without
   // retaining screenshots or recordings in the cache.
@@ -119,11 +123,20 @@ async function retainArtifactPass(
   // finding links. Repeated output links reuse this pass's immutable bodies.
   const loadBodies = async () => {
     if (bodiesLoaded) return;
-    for (const finding of findings) {
-      for (const id of finding.evidenceIds) {
-        if (evidenceBodies.has(id)) continue;
-        const source = await store.get("evidence", id);
-        const body = String(source.observation.body || "");
+    const summaries = new Map(saved.map((item) => [item.id, item]));
+    const linked = [...new Set(findings.flatMap((f) => f.evidenceIds))];
+    // Each step can hold a screenshot, so load a few at a time.
+    for (let offset = 0; offset < linked.length; offset += 8) {
+      const bodies = await Promise.all(
+        linked.slice(offset, offset + 8).map(async (id) => {
+          const summary = summaries.get(id);
+          const source = summary
+            ? await store.hydrate(summary)
+            : await store.get("evidence", id);
+          return [id, String(source.observation.body || "")] as const;
+        }),
+      );
+      for (const [id, body] of bodies) {
         evidenceBodies.set(id, body);
         for (const path of body.match(
           /\/workspace\/outputs\/[A-Za-z0-9_./-]+\.(?:mp4|webm)/gi,

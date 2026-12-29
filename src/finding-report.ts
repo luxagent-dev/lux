@@ -169,12 +169,9 @@ export async function findingReport(store: Storage, findingId: string) {
   const available = new Set(
     selected.length
       ? (
-          await store.forRun(
-            "evidence",
-            finding.runId,
-            false,
-            selected.map((item) => item.evidenceId),
-          )
+          await store.forRun("evidence", finding.runId, false, {
+            ids: selected.map((item) => item.evidenceId),
+          })
         ).map((e) => e.id)
       : [],
   );

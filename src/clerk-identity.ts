@@ -77,14 +77,20 @@ export async function accountWithEmail(email: string) {
   return { userId: user.id, email, name: user.fullName };
 }
 
-// The primary address of each account, in one request.
+// The primary address of each account. Clerk takes 100 accounts in a request.
 export async function accountEmails(userIds: string[]) {
-  const { data } = await clerkClient().users.getUserList({
-    userId: userIds,
-    limit: 100,
-  });
+  const pages = await Promise.all(
+    Array.from({ length: Math.ceil(userIds.length / 100) }, (_, page) =>
+      clerkClient().users.getUserList({
+        userId: userIds.slice(page * 100, (page + 1) * 100),
+        limit: 100,
+      }),
+    ),
+  );
   return new Map(
-    data.map((user) => [user.id, clerkAccount(user).primaryEmail]),
+    pages.flatMap(({ data }) =>
+      data.map((user) => [user.id, clerkAccount(user).primaryEmail]),
+    ),
   );
 }
 
