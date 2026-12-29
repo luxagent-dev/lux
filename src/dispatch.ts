@@ -381,8 +381,10 @@ async function dispatchCurrent(
 ) {
   const pool = database(),
     started = Date.now();
+  let evidenceFinished = false;
   try {
-    await deleteExpiredEvidence(20, started + 1000);
+    evidenceFinished = (await deleteExpiredEvidence(20, started + 1000))
+      .finished;
     await sweepExpiredEvidence(20, started + 1500);
   } catch (error) {
     log.error("Evidence retention needs another attempt.", error);
@@ -945,7 +947,7 @@ async function dispatchCurrent(
       log.error("Test cleanup needs another attempt", row.id, error);
     }
   }
-  if (Date.now() - started < 30000)
+  if (!evidenceFinished && Date.now() - started < 30000)
     try {
       await deleteExpiredEvidence(
         100,

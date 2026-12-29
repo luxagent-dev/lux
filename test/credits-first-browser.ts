@@ -25,10 +25,18 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
 import { testMatrix } from "../scripts/test-cases.mjs";
+import {
+  chooseAgentModel,
+  closeAgentSetting,
+  openAgentSetting,
+} from "./agent-actions.ts";
+import { insideOpenMenu } from "./ui-audit.ts";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
+import { MODELS } from "../src/models.ts";
 import { PostgresStore } from "../src/postgres.ts";
+import { suggestedCostCents } from "../src/run-advice.ts";
 import { enqueueScheduled } from "../src/hosted-runs.ts";
 import { seal } from "../src/secrets.ts";
 
@@ -375,7 +383,12 @@ try {
           page,
           `${name}-${who}-${width}-${scheme}`,
         );
-        assert.deepEqual(report.findings, [], name);
+        const open = await page.locator(".arc-popover").count();
+        assert.deepEqual(
+          open ? await insideOpenMenu(page, report.findings) : report.findings,
+          [],
+          name,
+        );
       };
       // A new workspace asks for the repository on its first screen.
       const open = async (first = false) => {
@@ -474,26 +487,33 @@ try {
         .click();
       const editor = page.locator("#editor");
       await editor.waitFor();
-      const more = editor.getByRole("button", {
-        name: "More options",
-        exact: true,
-      });
-      if ((await more.getAttribute("aria-expanded")) !== "true")
-        await more.click();
-      const editorPay = editor.getByLabel("Pay with", { exact: true });
-      await editorPay.scrollIntoViewIfNeeded();
+      const editorPay = (await openAgentSetting(page, "Schedule")).getByLabel(
+        "Pay with",
+        { exact: true },
+      );
       assert.equal(await editorPay.inputValue(), "prepaid");
       await check("settings");
       // A model that nothing pays for can't be saved, and the form says why.
-      const model = editor.getByLabel("Model", { exact: true });
+      await closeAgentSetting(page);
+      const model = editor.locator("#f-model");
       const saveSettings = editor.getByRole("button", {
         name: "Save settings",
       });
-      for (const [id, needs] of [
-        ["gemini-4-carbon", "Gemini 4 Carbon needs a Google key."],
-        ["gpt-6-luna", "GPT-6 Luna needs an OpenAI key."],
+      for (const [id, name, show, needs] of [
+        [
+          "gemini-4-carbon",
+          "Gemini 4 Carbon",
+          undefined,
+          "Gemini 4 Carbon needs a Google key.",
+        ],
+        [
+          "gpt-6-luna",
+          "GPT-6 Luna",
+          "Show smaller models",
+          "GPT-6 Luna needs an OpenAI key.",
+        ],
       ] as const) {
-        await model.selectOption(id);
+        await chooseAgentModel(page, name, show);
         const note = editor.getByText(needs);
         await note.scrollIntoViewIfNeeded();
         assert.equal(await saveSettings.isDisabled(), true);
@@ -505,7 +525,10 @@ try {
         await editor
           .getByRole("button", { name: "Use Claude with Lux credits" })
           .click();
-        assert.equal(await model.inputValue(), SONNET);
+        assert.equal(
+          await model.getAttribute("aria-label"),
+          `Model: ${MODELS[SONNET].name}`,
+        );
         assert.equal(await note.count(), 0);
         assert.equal(await saveSettings.isDisabled(), false);
       }
@@ -516,14 +539,14 @@ try {
           .getByRole("button", { name: "Edit agent settings", exact: true })
           .click();
         await editor.waitFor();
-        if ((await more.getAttribute("aria-expanded")) !== "true")
-          await more.click();
       };
       // With a key, moving to GPT moves the schedule to that key.
       await saveKey(owner, "openai");
       await reopen();
-      await model.selectOption("gpt-6-luna");
+      await chooseAgentModel(page, "GPT-6 Luna", "Show smaller models");
+      await openAgentSetting(page, "Schedule");
       assert.equal(await editorPay.count(), 0);
+      await closeAgentSetting(page);
       const updating = page.waitForResponse(
         (response) =>
           response.url().endsWith(`/api/agents/${agent.id}`) &&
@@ -534,6 +557,9 @@ try {
       const moved = await agentRow(owner, agent.id);
       assert.equal(moved.model, "gpt-6-luna");
       assert.equal(moved.schedulePaymentMethod, "customer_key");
+      // The suggested cost limit follows the model.
+      assert.equal(moved.maxCostCents, suggestedCostCents("gpt-6-luna"));
+      const held = `This run holds $${(moved.maxCostCents / 100).toFixed(2)} of your $20.00`;
 
       // An agent from before, saved without a model, still says GPT.
       await f.pool.query(
@@ -542,7 +568,10 @@ try {
       );
       await dropKeys(owner);
       await reopen();
-      assert.equal(await model.inputValue(), "gpt-6.2-sol");
+      assert.equal(
+        await model.getAttribute("aria-label"),
+        "Model: GPT-6.2 Sol",
+      );
       // It was saved before its key went away, so other settings still save.
       assert.equal(await saveSettings.isDisabled(), false);
 
@@ -570,7 +599,7 @@ try {
         await check(`switch-to-claude-${id}`);
         assert.equal((await agentRow(owner, agent.id)).model, id);
         await offer.getByRole("button", { name: "Switch to Claude" }).click();
-        await start.getByText("This run holds $2.50 of your $20.00").waitFor();
+        await start.getByText(held).waitFor();
         const switched = await agentRow(owner, agent.id);
         assert.equal(switched.model, SONNET);
         assert.equal(switched.schedulePaymentMethod, "customer_key");
