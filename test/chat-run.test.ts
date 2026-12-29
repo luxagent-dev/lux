@@ -326,7 +326,7 @@ test("monthly source costs rate model sessions once and include worker use", asy
         };
       if (sql.includes("FROM lux_reservations"))
         return { rows: [{ run_id: slack, worker_estimated_usd_micros: 300 }] };
-      if (sql.startsWith("SELECT id,data FROM"))
+      if (sql.startsWith("SELECT id,jsonb_build_object("))
         return {
           rows: [
             {
