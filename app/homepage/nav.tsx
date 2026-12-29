@@ -36,6 +36,7 @@ export function Nav({
   const [scrolled, setScrolled] = useState(false);
   const [listed, setListed] = useState(false);
   const burger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const listId = useId();
 
   useEffect(() => {
@@ -62,13 +63,15 @@ export function Nav({
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       shut();
-      burger.current?.focus();
     };
     root.style.overflow = "hidden";
     for (const el of rest) el.inert = true;
+    const trigger = burger.current;
+    list.current?.querySelector("a")?.focus();
     wide.addEventListener("change", shut);
     document.addEventListener("keydown", key);
     return () => {
+      trigger?.focus({ preventScroll: true });
       root.style.overflow = "";
       for (const el of rest) el.inert = false;
       wide.removeEventListener("change", shut);
@@ -135,7 +138,7 @@ export function Nav({
           </button>
         </div>
       </nav>
-      <div id={listId} className="bar-list" inert={!listed}>
+      <div ref={list} id={listId} className="bar-list" inert={!listed}>
         <ul onClick={() => setListed(false)}>
           {[...links, github].map((link) => (
             <li key={link.href}>
