@@ -126,6 +126,20 @@ test(
       call(base + "-preview", "POST", { findingId }, user);
     const old = await finding(),
       wrong = await finding({ projectId: other });
+    const fixed = await finding();
+    await insert("run", {
+      fixCheck: { findingId: fixed },
+      state: "completed",
+      fixResult: { status: "fixed" },
+      createdAt: new Date().toISOString(),
+    });
+    await t.test(
+      "completed fix checks override the stored finding",
+      async () => {
+        assert.equal((await preview(fixed)).status, 409);
+        assert.equal((await call(settings)).data.volume.all, 1);
+      },
+    );
     const start = await call(settings);
     assert.equal(start.data.route.mode, "manual");
     assert.equal(start.data.route.tracker, "lux");
@@ -168,7 +182,9 @@ test(
     });
     assert.equal((await preview(hosted)).status, 200);
     const metrics = (await call(settings)).data;
-    assert.equal(metrics.volume.high, 1);
+    await t.test("volume excludes fixed findings", () =>
+      assert.equal(metrics.volume.high, 1),
+    );
     assert(metrics.findings.some((row: { id: string }) => row.id === hosted));
     await finding({ duplicateOf: old });
     await finding({ regressionOf: old });

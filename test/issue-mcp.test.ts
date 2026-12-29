@@ -49,7 +49,8 @@ test(
         const finding = (projectId = id) =>
           create("finding", {
             projectId,
-            status: "confirmed",
+            status: "suspected",
+            verificationAutoAttemptedAt: new Date().toISOString(),
             severity: "critical",
             title: "private title",
             note: "never expose",
@@ -202,6 +203,19 @@ test(
         const replacement = (await send()).result.approval.id;
         assert.notEqual(replacement, approval);
         await approve(replacement);
+        await create("run", {
+          nativeCheck: { findingId },
+          createdAt: new Date(Date.now() - 1000).toISOString(),
+          state: "completed",
+          fixResult: { status: "still_failing" },
+        });
+        const afterCheck = (await preview(findingId)).result;
+        assert.equal(afterCheck.confirmed, true);
+        assert.equal(
+          afterCheck.preview,
+          args.body.preview,
+          "An unchanged approved issue survives reproduction",
+        );
         const calls = await Promise.all([send(), send()]);
         assert(
           calls.some((r) => r.status === 200),

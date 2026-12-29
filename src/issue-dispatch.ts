@@ -39,7 +39,8 @@ export async function deliverProjectIssue(pool = database()) {
       p.route.revision !== job.revision
     )
       return true;
-    const authorize = async () => {
+    const authorize = async (confirmed: boolean) => {
+      ensure(confirmed, "Automatic filing requires a confirmed finding.", 409);
       const policy = await workspacePolicy(store);
       ensure(
         policy.exportRoles.includes("admin"),

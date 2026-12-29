@@ -1,6 +1,7 @@
 import { appOrigin } from "./agent-oauth.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { ensure, type Finding } from "./domain.ts";
+import { findingResolutionSql } from "./fix-check.ts";
 import { findingCodePattern } from "./finding-code.ts";
 import { installationRepositories } from "./github-deployments.ts";
 import { githubIssueDraft } from "./github-issue-draft.ts";
@@ -215,12 +216,12 @@ const joins = `LEFT JOIN lux_linear_links l ON l.owner=f.owner AND l.finding_id=
 const confirmed = `(f.data->>'status'='confirmed' OR (f.data->>'status'='suspected'
   AND f.data ? 'verificationAutoAttemptedAt' AND EXISTS (
     SELECT FROM lux_records check_run WHERE check_run.owner=f.owner AND check_run.kind='run'
-    AND (check_run.data#>>'{nativeCheck,findingId}'=f.id::text OR check_run.data#>>'{fixCheck,findingId}'=f.id::text)
+    AND COALESCE(check_run.data->'nativeCheck'->>'findingId',check_run.data->'fixCheck'->>'findingId')=f.id::text
     AND check_run.data->>'createdAt'<=f.data->>'verificationAutoAttemptedAt'
     AND check_run.data->>'state'='completed' AND check_run.data->>'uncertainWrite' IS DISTINCT FROM 'true'
     AND check_run.data#>>'{fixResult,status}'='still_failing')))`;
 const eligible = `f.data->>'duplicateOf' IS NULL AND f.data->>'regressionOf' IS NULL
-  AND f.data->>'notABugReason' IS NULL AND f.data->>'fixedAt' IS NULL AND f.data->>'resolution' IS DISTINCT FROM 'fixed' AND f.data->>'closeReason' IS NULL
+  AND f.data->>'notABugReason' IS NULL AND ${findingResolutionSql("f")} IS DISTINCT FROM 'fixed' AND f.data->>'closeReason' IS NULL
   AND l.owner IS NULL AND j.owner IS NULL AND a.owner IS NULL AND b.owner IS NULL`;
 
 export async function projectIssues(store: PostgresStore, id: string) {
@@ -321,14 +322,12 @@ export async function previewIssue(
       !f.duplicateOf &&
       !f.regressionOf &&
       !f.notABugReason &&
-      !f.fixedAt &&
-      f.resolution !== "fixed" &&
       !f.closeReason,
     "Choose an open finding.",
     409,
   );
   const { rows } = await store.query(
-    `SELECT ${confirmed} AS confirmed,l.issue_identifier AS linear,l.issue_url AS "linearUrl",j.issue_key AS jira,j.issue_url AS "jiraUrl",
+    `SELECT ${findingResolutionSql("f")} AS resolution,${confirmed} AS confirmed,l.issue_identifier AS linear,l.issue_url AS "linearUrl",j.issue_key AS jira,j.issue_url AS "jiraUrl",
     a.team_id AS "pendingTeam",b.project_key AS "pendingSpace",b.site_url AS "pendingSite",d.state AS delivery
     FROM lux_records f ${joins} LEFT JOIN lux_issue_deliveries d ON d.owner=f.owner AND d.finding_id=f.id
     WHERE f.kind='finding' AND f.owner=$1 AND f.id=$2`,
@@ -336,6 +335,7 @@ export async function previewIssue(
   );
   const row = rows[0];
   ensure(row, "Finding not found.", 404);
+  ensure(row.resolution !== "fixed", "Choose an open finding.", 409);
   const link = row.linear
     ? { tracker: "linear", key: String(row.linear), url: String(row.linearUrl) }
     : row.jira
@@ -343,14 +343,7 @@ export async function previewIssue(
       : null;
   const issue = await contents(store, f, route.tracker);
   const preview = digest(
-    JSON.stringify([
-      store.owner,
-      id,
-      f.id,
-      route.revision,
-      issue,
-      row.confirmed,
-    ]),
+    JSON.stringify([store.owner, id, f.id, route.revision, issue]),
   );
   return {
     route,
@@ -367,14 +360,11 @@ export async function runIssueAction(
   store: PostgresStore,
   id: string,
   input: unknown,
-  authorize?: () => Promise<void>,
+  authorize?: (confirmed: boolean) => Promise<void>,
 ) {
   const action = issueActionInput.extend(jiraRecoveryInput.shape).parse(input);
-  const { route, issue, link, preview, pending } = await previewIssue(
-    store,
-    id,
-    action.findingId,
-  );
+  const { route, issue, link, preview, pending, confirmed } =
+    await previewIssue(store, id, action.findingId);
   ensure(
     route.revision && route.active && preview === action.preview,
     "Preview this finding again before continuing.",
@@ -422,7 +412,7 @@ export async function runIssueAction(
     "Only Linear supports linking an existing issue.",
     409,
   );
-  await authorize?.();
+  await authorize?.(confirmed);
   if (link) {
     ensure(
       link.tracker === route.tracker,
@@ -433,8 +423,8 @@ export async function runIssueAction(
   }
   const validate = async () => {
     await requireWorkspaceGrant(store);
-    await authorize?.();
     const latest = await previewIssue(store, id, action.findingId);
+    await authorize?.(latest.confirmed);
     ensure(
       latest.preview === preview && latest.route.active,
       "Preview this finding again before continuing.",
