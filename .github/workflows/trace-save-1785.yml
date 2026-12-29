@@ -6,6 +6,10 @@ permissions:
   contents: read
 jobs:
   fixture:
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [branch, development]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
@@ -20,19 +24,39 @@ jobs:
       LUX_TEST_DATABASE_URL: postgres://postgres@localhost:5432/lux_test_trace
       LUX_RUNTIME: hosted
       LUX_MONTHLY_CENTS: 10000
+      REVISION: ${{ matrix.revision }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: d01905467f2de147715129b9da642e628c225bd3
+          fetch-depth: 2
           persist-credentials: false
-      - uses: ./.github/actions/dependencies
-      - name: Check synthetic split saves before the change
+      - name: Verify source and development trees
         run: |
-          result="$RUNNER_TEMP/before.txt"
-          if node --import ./test/offline-openai.ts --test --test-reporter=spec test/hosted.test.ts > "$result" 2>&1; then exit 1; fi
-          grep -E 'hosted.test.ts:[0-9]|Trace content integrity check failed|^ℹ (tests|pass|fail|skipped)|✖ |^  (Error|UserError|TypeError)' "$result" | cut -c1-170
-          for label in "quoted link" source login; do
-            for piece in first later; do
-              grep -Fq "✖ $label in the $piece piece" "$result"
-            done
-          done
-          grep -Fq 'Trace content integrity check failed' "$result"
+          set -eu
+          tree=247b4d47c21121ae5725939c2297ada9d34a7687
+          test "$(git write-tree)" = "$tree"
+          if [ "$REVISION" = development ]; then
+            base=90ef21a63223a038bf586ecd1005f6210592d5ba
+            dev=dc5c6027988061e105a0933ab09785f4a49bdadf
+            git fetch --no-tags --depth=1 origin "$base" "$dev"
+            tree=$(git merge-tree --write-tree --merge-base="$base" HEAD "$dev")
+            test "$tree" = cb007cfb0e6f889997827e6835b57fa9c56f861a
+            git read-tree --reset -u "$tree"
+          fi
+          git write-tree
+      - uses: ./.github/actions/dependencies
+      - name: Verify split saves, replay, reads and uploads in separate test databases
+        run: |
+          result="$RUNNER_TEMP/after.txt"
+          status=0
+          node scripts/test-suite.mjs unit --concurrency=2 test/hosted.test.ts test/efficient-reads.test.ts test/sqlite-trace-lookup.test.ts test/traces.test.ts test/trace-batch.test.ts test/evidence-upload-lock.test.ts > "$result" 2>&1 || status=$?
+          grep -E 'a split tool result reaches|fragment hydration is bounded|saveReads|partDownloads|in the (first|later) piece|a slow evidence upload|round-trip under the workspace|ℹ (tests|pass|fail|skipped)|test at |✖ |^  (AssertionError|Error|UserError|TypeError)|hosted.test.ts:[0-9]' "$result" | cut -c1-190
+          test "$status" = 0
+          grep -Fq 'a split tool result reaches the model under email redaction' "$result"
+          grep -Fq 'fragment hydration is bounded' "$result"
+          grep -Fq 'a slow evidence upload does not block' "$result"
+          if [ "$REVISION" = development ]; then
+            grep -Fq 'small and split messages round-trip under the workspace email policy' "$result"
+          fi
+          cat test-results/evidence-upload-lock.json
