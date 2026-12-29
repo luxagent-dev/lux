@@ -2,7 +2,8 @@
 // connect GitHub, or can be by one who may not; the form does not say where the
 // code goes, or tells a person alone in a workspace about "everyone"; quoted
 // lines are missing, or stay visible after access was lost; the agent does not
-// say why it stopped, or offers a connection the server refuses; a title or a
+// say why it stopped, or offers a connection the server refuses; a workspace that
+// uses Gemini can't save the form, or its code goes to Gemini; a title or a
 // heading moves between the states; a phone page scrolls sideways.
 // Built dashboard, real handlers and PostgreSQL; sign-in and GitHub are synthetic.
 // Evidence: test-results/enterprise/private-repository-browser.
@@ -160,6 +161,7 @@ try {
         ["company", 390, "dark"],
       ] as const
     ).map(async ([who, width, scheme]) => {
+      const label = `${who}-${width}-${scheme}`;
       const suffix = randomUUID().slice(0, 8);
       const admin = `user_admin_${suffix}`;
       let workspace = "";
@@ -189,11 +191,21 @@ try {
       const owner = workspace || `clerk:${admin}`;
       await connect(owner, `clerk:${admin}`);
       const store = new PostgresStore(owner, f.pool);
+      // Gemini can't read private code, so the form picks another model.
+      const gemini = label === "personal-390-light";
+      if (gemini)
+        assert.equal(
+          (
+            await f.call(admin, "/account/launch-defaults", "PATCH", {
+              model: "gemini-4-carbon",
+            })
+          ).status,
+          200,
+        );
       const { context, page } = await app.page(admin, workspace, width, scheme);
       page.setDefaultTimeout(15_000);
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      const label = `${who}-${width}-${scheme}`;
       const shot = (name: string, target = page) =>
         target.screenshot({ path: `${app.output}/${name}-${label}.png` });
       const audit = async (name: string) =>
@@ -229,6 +241,10 @@ try {
         (await notice.innerText()).includes("Everyone in this workspace"),
         who === "company",
       );
+      assert.match(
+        await notice.innerText(),
+        /^Lux sends this code to OpenAI\./,
+      );
       assert.equal(await sideways(page), 0);
       await notice.scrollIntoViewIfNeeded();
       await shot("form");
@@ -246,6 +262,7 @@ try {
       assert.deepEqual(project!.privateRepository, {});
       const [agent] = await store.list("agent");
       assert.equal(agent!.name, "acme/secret");
+      if (gemini) assert.equal(agent!.model, "gpt-6.2-sol");
 
       // Once added, an operator can use it, and is told where the code goes.
       if (operator) {

@@ -14,6 +14,7 @@ import type { Agent, PaymentMethod } from "../src/domain.ts";
 import {
   DEFAULT_MODEL,
   modelProvider,
+  privateRepositoryModel,
   PROVIDERS,
   type ModelId,
 } from "../src/models.ts";
@@ -114,11 +115,8 @@ export function InvestigationDialog({
   });
   const [zone, setZone] = useState(browserTimeZone);
   const defaultModel = (state.defaultModel as ModelId) || DEFAULT_MODEL;
-  const [model, setModel] = useState(defaultModel);
-  const needsKey = unpayable(state, { model });
-  const [payment, setPayment] = useState<PaymentMethod>(() =>
-    suggestedPayment(state, model),
-  );
+  const [pickedModel, setModel] = useState(defaultModel);
+  const [pickedPayment, setPayment] = useState<PaymentMethod>();
   const [app, setApp] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -177,6 +175,15 @@ export function InvestigationDialog({
         chosen.repository.toLowerCase(),
     );
   const isPrivate = !!adding || !!known?.privateRepository;
+  const model = isPrivate
+    ? privateRepositoryModel(
+        pickedModel,
+        state.billingKeys,
+        state.allowedModels,
+      )
+    : pickedModel;
+  const needsKey = unpayable(state, { model });
+  const payment = pickedPayment ?? suggestedPayment(state, model);
   // Its code never leaves for the test of an app.
   const apps =
     chosen && !isPrivate ? runningApps(state.projects, chosen.repository) : [];
@@ -501,7 +508,7 @@ export function InvestigationDialog({
                 open={openProviderKeys}
                 choose={(next) => {
                   setModel(next);
-                  setPayment(suggestedPayment(state, next));
+                  setPayment(undefined);
                 }}
               />
             ) : null}

@@ -24,12 +24,13 @@ import {
   receiveGithubWebhook,
 } from "../src/github-deployments.ts";
 import { csrf, hostedAPI } from "../src/hosted-api.ts";
-import { enqueue } from "../src/hosted-runs.ts";
+import { command, enqueue } from "../src/hosted-runs.ts";
 import { deliverPendingWebhooks } from "../src/outgoing-webhook.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import {
   openPrivateRepository,
   restoreRepositoryAccess,
+  loseRepositoryAccess,
 } from "../src/private-repositories.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { captureSessionTrace } from "../src/traces.ts";
@@ -321,6 +322,24 @@ test(
           : await call(store, `/agents/${agent.id}/runs`, {}, actor);
       return { api, run: await finish(store, id, api) };
     };
+    // No row and no stored file has the code.
+    const assertCodeKeptApart = async (store: PostgresStore) => {
+      const tables = await store.query(
+        "SELECT table_name AS name FROM information_schema.tables WHERE table_schema=$1 AND table_type='BASE TABLE'",
+        [schema],
+      );
+      for (const { name } of tables.rows) {
+        const found = await store.query(
+          `SELECT count(*)::int AS n FROM ${name} r WHERE r::text LIKE $1 OR r::text LIKE $2`,
+          [
+            `%${MARKER}%`,
+            `%${Buffer.from(MARKER).toString("base64").slice(1, -2)}%`,
+          ],
+        );
+        assert.equal(found.rows[0].n, 0, name);
+      }
+      for (const [path, body] of objects) assert(!body.includes(MARKER), path);
+    };
     const lost = async (store: PostgresStore, project: Project) =>
       (await store.get("project", project.id)).privateRepository?.lost;
 
@@ -400,22 +419,7 @@ test(
       // The log of a real provider session goes through the same function.
       await captureSessionTrace(store, run, api, await api.retrieve("", false));
 
-      // No row and no stored file has the code.
-      const tables = await store.query(
-        "SELECT table_name AS name FROM information_schema.tables WHERE table_schema=$1 AND table_type='BASE TABLE'",
-        [schema],
-      );
-      for (const { name } of tables.rows) {
-        const found = await store.query(
-          `SELECT count(*)::int AS n FROM ${name} r WHERE r::text LIKE $1 OR r::text LIKE $2`,
-          [
-            `%${MARKER}%`,
-            `%${Buffer.from(MARKER).toString("base64").slice(1, -2)}%`,
-          ],
-        );
-        assert.equal(found.rows[0].n, 0, name);
-      }
-      for (const [path, body] of objects) assert(!body.includes(MARKER), path);
+      await assertCodeKeptApart(store);
       const evidence = await store.forRun("evidence", run.id);
       assert(
         evidence.some((item) => item.trace?.name === "shell call"),
@@ -533,6 +537,36 @@ test(
         [store.owner, `%${MARKER}%`],
       );
       assert.equal(saved.rowCount, 0);
+    });
+
+    // Failure cases: a run stopped after its agent finished loses the report;
+    // that report saves the code in the finding or the run; it is saved after
+    // access was lost; the sandbox stays.
+    await t.test("a stopped run keeps its finished report", async () => {
+      for (const revoked of [false, true]) {
+        const store = await personal();
+        const { project, agent } = await setup(store);
+        const api = new ReadingAPI();
+        api.running = true;
+        const { id } = await enqueue(store, agent.id, false, undefined, "api");
+        await reconcileVanillaRun(store, id, api);
+        await reconcileVanillaRun(store, id, api);
+        assert.equal((await store.get("run", id)).state, "running");
+        if (revoked) await loseRepositoryAccess(store, project.id);
+        else await command(store, id, "stop");
+        const run = await finish(store, id, api);
+        assert.equal(run.state, revoked ? "stopped" : "completed");
+        assert.equal(api.deleted, 1);
+        const findings = await store.forRun("finding", id);
+        assert.equal(findings.length, revoked ? 0 : 1);
+        assert.equal(!!run.vanillaResult, !revoked);
+        if (!revoked)
+          assert.deepEqual(
+            (await call(store, `/findings/${findings[0]!.id}/code`)).excerpts,
+            [{ url: findings[0]!.sourceCode![0]!.url, text: QUOTE }],
+          );
+        await assertCodeKeptApart(store);
+      }
     });
 
     await t.test("a report that can't be read is not kept", async () => {
