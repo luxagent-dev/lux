@@ -117,28 +117,6 @@ try {
         ["0px", "20px", "12px", "rgb(255, 0, 0)", 0],
         path,
       );
-      // Agent options reposition content on transitionend.
-      if (path === "/demo") {
-        const ended = await root.evaluate(async (container) => {
-          const probe = document.createElement("div");
-          probe.className = "options-panel";
-          probe.style.cssText = "height:1px;transition-duration:1s";
-          const panel = document.createElement("div");
-          panel.dataset.agentOptions = "";
-          panel.append(probe);
-          container.append(panel);
-          const end = new Promise<string>((resolve) => {
-            probe.ontransitionend = (event) => resolve(event.propertyName);
-            setTimeout(() => resolve("no event"), 1000);
-          });
-          probe.getBoundingClientRect();
-          probe.style.height = "10px";
-          const result = await end;
-          panel.remove();
-          return result;
-        });
-        assert.equal(ended, "height");
-      }
     } finally {
       await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();

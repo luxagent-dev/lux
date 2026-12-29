@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { nameAgent } from "./agent-actions.ts";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { seal } from "../src/secrets.ts";
 
@@ -165,24 +166,17 @@ try {
   page.setDefaultTimeout(15000);
   await page.goto(new URL(`#agent/${agent.id}`, page.url()).toString());
   await page.getByRole("button", { name: "Edit agent settings" }).click();
-  const model = page.getByLabel("Model", { exact: true });
-  await page.locator("#editor").waitFor();
-  if (!(await model.isVisible()))
-    await page
-      .locator("#editor")
-      .getByRole("button", { name: /^Agent options/ })
-      .click();
+  const model = page.locator("#f-model");
   await model.waitFor();
-  assert.equal(
-    await model.evaluate((select: HTMLSelectElement) =>
-      select.selectedOptions[0]!.text.trim(),
-    ),
-    "Gemini 4 Carbon",
-  );
-  assert(!(await model.innerText()).includes("Argon"));
-  await model.scrollIntoViewIfNeeded();
+  assert.equal(await model.innerText(), "Gemini 4 Carbon");
+  await model.click();
+  const menu = page.getByRole("menu");
+  await menu.getByRole("menuitem", { name: "Show smaller models" }).click();
+  assert(!(await menu.innerText()).includes("Argon"));
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
   assert.deepEqual((await app.audit(page, "1440-dark-form")).findings, []);
-  await page.getByLabel("Agent name").fill("Checkout");
+  await nameAgent(page, "Checkout");
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   const saved = (await call(`/agents/${agent.id}`)).data;

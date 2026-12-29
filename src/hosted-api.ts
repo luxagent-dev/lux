@@ -37,6 +37,13 @@ import { workspaceDataAPI } from "./workspace-data-api.ts";
 import { workspacePolicyAPI } from "./workspace-policy-api.ts";
 import { allowedWorkspaceModels } from "./workspace-policy-inputs.ts";
 import {
+  describeAdvice,
+  modelGroup,
+  settingsAdvice,
+  suggestedCostCents,
+  type RunSettings,
+} from "./run-advice.ts";
+import {
   workspacePolicy,
   requireWorkspaceRunPolicy,
   requireWorkspacePolicy,
@@ -659,6 +666,21 @@ async function handleHostedAPI(
   if (CLERK_ORGANIZATION_PATHS.test(path)) requireClerkOrganizations();
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+  // Saved regression checks repeat fixed steps, so they need no more than they use.
+  const adviceFor = async (
+    agent: RunSettings & Pick<Agent, "regression" | "nativeRegression">,
+  ) => {
+    const advice =
+      agent.regression || agent.nativeRegression
+        ? undefined
+        : settingsAdvice(
+            agent,
+            allowedWorkspaceModels(await workspacePolicy(store)),
+          );
+    return advice ? { settingsAdvice: advice } : {};
+  };
+  const sendAgent = async (agent: Agent, status = 200) =>
+    send({ ...agent, ...(await adviceFor(agent)) }, status);
   const userId =
     identity?.userId || memberId(currentWorkspaceRequest()?.actor || owner);
   const inviteEmail = identity?.email || "";
@@ -2105,6 +2127,8 @@ async function handleHostedAPI(
         // False when this server lacks what the model's runtime needs.
         available: modelRuntimeReady(id),
         rates: modelPrice(id),
+        group: modelGroup(id),
+        suggestedCostCents: suggestedCostCents(id),
       })),
     });
   }
@@ -2298,6 +2322,7 @@ async function handleHostedAPI(
           ...(started?.kind === "queued"
             ? { queuedStart: queuedStartView(agent.id, started.queuedStart) }
             : {}),
+          ...(await adviceFor(agent)),
         },
         201,
       );
@@ -2537,15 +2562,16 @@ async function handleHostedAPI(
         identity,
       );
       if (!copying || !start) return response;
-      const agent = await response.json();
+      const { settingsAdvice: advice, ...agent } = await response.json();
       const started = await startManualRun(store, agent.id, runSource);
       return send(
-        started.kind === "started"
-          ? { agent, run: started.run }
-          : {
-              agent,
-              queuedStart: queuedStartView(agent.id, started.queuedStart),
-            },
+        {
+          agent,
+          ...(started.kind === "started"
+            ? { run: started.run }
+            : { queuedStart: queuedStartView(agent.id, started.queuedStart) }),
+          ...(advice ? { settingsAdvice: advice } : {}),
+        },
         201,
       );
     });
@@ -2571,9 +2597,10 @@ async function handleHostedAPI(
         input.paymentMethod,
         { id: input.providerKeyId, revision: input.providerKeyRevision },
       );
+      const advice = await adviceFor(await store.get("agent", id));
       return started.kind === "started"
-        ? send(started.run, 201)
-        : send(queuedStartView(id, started.queuedStart), 202);
+        ? send({ ...started.run, ...advice }, 201)
+        : send({ ...queuedStartView(id, started.queuedStart), ...advice }, 202);
     }
     if (
       (!id && method === "POST") ||
@@ -2637,7 +2664,7 @@ async function handleHostedAPI(
                 modelProvider(future.model),
                 future.providerKeyId,
               );
-            return send(await store.update("agent", id, future));
+            return sendAgent(await store.update("agent", id, future));
           }
         }
         validateSchedule(input);
@@ -2707,7 +2734,7 @@ async function handleHostedAPI(
           nextRunAt: archivedAt ? undefined : initialScheduleTime(input),
         };
         const agents = await store.list("agent");
-        return send(
+        return sendAgent(
           before
             ? await store.update(
                 "agent",
@@ -2942,7 +2969,20 @@ async function handleHostedAPI(
       detail:
         "Lux checked hosted agent capacity and the platform spending limit.",
     });
+    const advice = await adviceFor(result.agent);
+    if (advice.settingsAdvice) {
+      const { lines, recommended } = describeAdvice(
+        result.agent,
+        advice.settingsAdvice,
+      );
+      result.checks.push({
+        label: "Run settings",
+        status: "warning",
+        detail: `${lines.join(" ")} ${recommended}.`,
+      });
+    }
     return send({
+      ...advice,
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
       model: runModel(result.agent.model),

@@ -140,6 +140,16 @@
       "reason": "These entries continue the settings list above them, whose rows touch. Each row is a full 32px target, and a gap here would break the list's rhythm."
     },
     {
+      "selector": ".editor-setting",
+      "rules": ["control-gap"],
+      "reason": "The settings in the agent window are a list whose rows touch, with a line between them. Each row is a full 40px target, and 44px on touch screens."
+    },
+    {
+      "selector": ".editor-setting-value",
+      "rules": ["content-clipping"],
+      "reason": "A setting's value stays on one line, so a long name or address can't push the other settings away. The row's accessible name and tooltip hold all of it, and opening the row shows it in its field."
+    },
+    {
       "selector": "#openai-form > .hint",
       "rules": ["text-contrast"],
       "reason": "The key form sits in an opaque dialog over the settings page. The contrast checker counts the page's fields under the dialog as overlapping elements, so it cannot measure this line on wide screens. On phones, where no field is under it, the same colors pass."
