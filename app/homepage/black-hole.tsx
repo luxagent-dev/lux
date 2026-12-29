@@ -29,13 +29,47 @@ function Still() {
   );
 }
 
+/**
+ * Calls back once the form beside the black hole is on the screen. While it loads, its heading is
+ * missing or its place is marked busy.
+ */
+function afterForm(box: Element, ready: () => void) {
+  const form = box.closest("main")!.querySelector("[data-scene-after]")!;
+  let raf = 0;
+  let timer = 0;
+  const look = () => {
+    if (!form.querySelector("h1") || form.querySelector("[aria-busy=true]"))
+      return;
+    changes.disconnect();
+    // the frame that shows the form goes out first
+    raf = requestAnimationFrame(() => {
+      timer = window.setTimeout(ready);
+    });
+  };
+  const changes = new MutationObserver(look);
+  changes.observe(form, {
+    subtree: true,
+    childList: true,
+    attributeFilter: ["aria-busy"],
+  });
+  look();
+  return () => {
+    changes.disconnect();
+    cancelAnimationFrame(raf);
+    clearTimeout(timer);
+  };
+}
+
 /** As wide as `className` makes it. The whole black hole fits in. */
 export function BlackHole({
   className = "",
   besideForm = false,
 }: {
   className?: string;
-  /** Drawing without a graphics card holds the page back, so a form gets the still picture then. */
+  /**
+   * It waits for the form. Drawing without a graphics card holds the page back, so a form gets the
+   * still picture then.
+   */
   besideForm?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -132,7 +166,9 @@ export function BlackHole({
       },
       { rootMargin: "75% 0px" },
     );
-    near.observe(box);
+    let unwait = () => {};
+    if (besideForm) unwait = afterForm(box, () => near.observe(box));
+    else near.observe(box);
     const shown = new IntersectionObserver(([entry]) => {
       visible = entry!.isIntersecting;
       go();
@@ -141,6 +177,7 @@ export function BlackHole({
     document.addEventListener("visibilitychange", go);
     return () => {
       closed = true;
+      unwait();
       cancelAnimationFrame(raf);
       near.disconnect();
       shown.disconnect();
