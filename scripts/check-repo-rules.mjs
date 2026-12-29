@@ -78,7 +78,7 @@ for (const file of files("app", /^route\.ts$/))
       `${file} hides its failures. Wrap its handler in requestDiagnostics.`,
     );
 
-// Markdown is written by people. Agents report in their reply or in a PR.
+// Keep repository guidance in these files. Review evidence belongs on the PR.
 const MARKDOWN = new Set([
   ".github/pull_request_template.md",
   "AGENTS.md",
@@ -87,6 +87,7 @@ const MARKDOWN = new Set([
   "DEPLOYMENT.md",
   "DESIGN.md",
   "README.md",
+  "ROADMAP.md",
   "SECURITY.md",
 ]);
 const listed = execFileSync(
