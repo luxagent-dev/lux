@@ -39460,7 +39460,7 @@
       "number": 1781,
       "head": "fd11dc22c3fe80c4bcd6a60a4348536f50893cb5",
       "devSha": "fd11dc22c3fe80c4bcd6a60a4348536f50893cb5",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-29T10:12:17.731Z",
       "requestedAt": "2026-12-29T10:12:03.000Z",
       "separateRelease": true,
@@ -39472,7 +39472,49 @@
         "base": "c12aa48c02069fa19d980cb015e54fbbed52b49a",
         "head": "fd11dc22c3fe80c4bcd6a60a4348536f50893cb5",
         "branch": "lux-queue/candidate/1781-fd11dc22c3fe-c12aa48c0206"
-      }
+      },
+      "integrationRunId": 52498511721,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "b403f164e41ee836cf4380e0b066a6cdf96cdcc9",
+        "runId": "52498511721",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "browser",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 958904169,
+              "files": [
+                "test/activity-log-browser.ts",
+                "test/connections-browser.ts",
+                "test/device-connection-browser.ts",
+                "test/finding-verification-browser.ts",
+                "test/history-requests-browser.ts",
+                "test/integration-screens-browser.ts",
+                "test/portrait-browser.ts",
+                "test/review-description-browser.ts",
+                "test/run-review-browser.ts",
+                "test/runs-empty-browser.ts",
+                "test/search-pages-browser.ts",
+                "test/section-prefetch-browser.ts",
+                "test/token-dialog-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/search-pages-browser.ts",
+                  "name": "test/search-pages-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52498511721 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
