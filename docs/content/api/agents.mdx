@@ -3,7 +3,7 @@ title: Agents and projects API
 description: Point an agent at a repository or an app, change its limits and schedule, and find the ones you have.
 ---
 
-A project is what Lux looks at: a repository or the address of an app. An agent works on one project, and holds the branch, the limits and the schedule.
+A project is what Lux looks at: a repository or the address of an app. An agent works on one project, and holds the branch, the [limits](/limits) and the [schedule](/schedules).
 
 ## Create both and start
 
@@ -94,7 +94,7 @@ with urlopen(request) as response:
 
 </Operation>
 
-The answer has the `project` and the `agent`. To pay for the run with Lux credits, leave `start` out and [start it](/api/runs#start-a-run) with the agent's `id`.
+The answer has the `project` and the `agent`. To pay for the run with [Lux credits](/payment#lux-credits), leave `start` out and [start it](/api/runs#start-a-run) with the agent's `id`.
 
 ## Settings of an agent
 
@@ -177,7 +177,7 @@ with urlopen(request) as response:
 
 Fields you don't send stay as they are. A run that is under way keeps the settings it started with.
 
-A schedule needs a token with both `write` and `run`.
+A schedule needs [a token](/api#get-a-token) with both `write` and `run`.
 
 ## List agents
 

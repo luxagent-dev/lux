@@ -17,7 +17,7 @@ You need a server with [Podman](https://podman.io) and Git, an `https://` addres
    podman build -f Containerfile --ignorefile Containerfile.dockerignore -t localhost/lux-server .
    ```
 
-2. Create the settings file. It holds new secrets, so do this only once.
+2. Create [the settings file](/self-host/settings). It holds new secrets, so do this only once.
 
    ```bash
    podman run --rm localhost/lux-server node scripts/serve.ts env > .env
@@ -38,7 +38,7 @@ Open the address and sign in with your email and the `LUX_OWNER_PASSWORD` from `
 
 ## Invite people
 
-Create a company workspace and [invite them](/members#invite-people). For password accounts, Lux has to send a code by email, so set `RESEND_API_KEY` and `LUX_EMAIL_FROM` first. With single sign-on they don't need one. [Settings](/self-host/settings) has both.
+Create a company workspace and [invite them](/members#invite-people). For password accounts, Lux has to send a code by [email](/self-host/settings#email), so set `RESEND_API_KEY` and `LUX_EMAIL_FROM` first. With [single sign-on](/self-host/settings#single-sign-on) they don't need one.
 
 ## Back up
 
