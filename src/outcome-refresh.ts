@@ -382,24 +382,43 @@ async function refreshBatch(
         failed.push(row.id);
       }
     }
-    await pool.query(
-      `WITH input AS (
+    // A rename can make two catalog URLs resolve to the same pull. Keep
+    // the existing binding, or the oldest row per owner on first lookup.
+    const payload = JSON.stringify(records);
+    const save = () =>
+      pool.query<{ id: string }>(
+        `WITH input AS (
    SELECT * FROM jsonb_to_recordset($1::jsonb) AS d(id bigint,github_id bigint,repository text,state text,opened_at timestamptz,updated_at timestamptz,closed_at timestamptz,merged_at timestamptz,head_sha text,merge_sha text,cursor text,more boolean,decisions jsonb,notice timestamptz)
+  ), eligible AS (
+    SELECT DISTINCT ON (p.owner,d.github_id) d.*
+    FROM input d JOIN lux_outcome_pulls p ON p.id=d.id AND p.lease=$2
+    WHERE NOT EXISTS (
+      SELECT FROM lux_outcome_pulls other WHERE other.owner=p.owner
+        AND other.github_id=d.github_id AND other.id<>p.id
+    )
+    ORDER BY p.owner,d.github_id,d.id
   ), saved AS (
     UPDATE lux_outcome_pulls p SET current_repository=d.repository,redirect_id=NULL,github_id=d.github_id,state=d.state,opened_at=d.opened_at,
       updated_at=d.updated_at,closed_at=d.closed_at,merged_at=d.merged_at,head_sha=d.head_sha,merge_sha=d.merge_sha,
       checked_at=now(),timeline_cursor=d.cursor,history_due=false,attempts=0,lease=NULL,
       pull_etag=NULL,timeline_etag=NULL,page=1,urgent=p.notified_at IS DISTINCT FROM d.notice,
       due_at=now()+CASE WHEN d.more OR p.notified_at IS DISTINCT FROM d.notice THEN interval '0' ELSE ${interval("d.")} END
-    FROM input d WHERE p.id=d.id AND p.lease=$2 RETURNING p.id,d.decisions
-  )
+    FROM eligible d WHERE p.id=d.id AND p.lease=$2 RETURNING p.id,d.decisions
+  ), recorded AS (
   INSERT INTO lux_outcome_decisions(pull_id,evidence,kind,occurred_at,revision)
     SELECT s.id,e.evidence,e.kind,e.occurred_at,e.revision FROM saved s,
      jsonb_to_recordset(s.decisions) AS e(evidence text,kind text,occurred_at timestamptz,revision text)
-    ON CONFLICT DO NOTHING`,
-      [JSON.stringify(records), lease],
-    );
-    await retry(pool, lease, failed);
+    ON CONFLICT DO NOTHING
+  )
+  SELECT id FROM input EXCEPT SELECT id FROM saved`,
+        [payload, lease],
+      );
+    const skipped = await save().catch((error: unknown) => {
+      // A concurrent publication may have claimed the ID after our snapshot.
+      if ((error as { code?: string }).code !== "23505") throw error;
+      return save();
+    });
+    await retry(pool, lease, failed.concat(skipped.rows.map((row) => row.id)));
   } catch {
     await pool.query(
       `UPDATE lux_outcome_budget SET last_error=$1,resume_at=greatest(resume_at,now()+interval '5 minutes')`,

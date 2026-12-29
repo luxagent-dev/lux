@@ -1,11 +1,11 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { seal } from "../src/secrets.ts";
 import { refreshOutcomes } from "../src/outcome-refresh.ts";
 import { performanceDatabase } from "./performance-database.ts";
 
-test("an authorized batch reserves oldest work, shares quota and filters private responses", async (t) => {
+async function fixture(t: TestContext, collision = false) {
   const db = await performanceDatabase();
   t.after(db.close);
   const pool = db.pool;
@@ -20,8 +20,6 @@ test("an authorized batch reserves oldest work, shares quota and filters private
     "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,12,'example',99,$2)",
     [owner, seal("fixture", owner + ":12:github:access")],
   );
-  await pool.query(`INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix,urgent)
- SELECT '__public_catalog__','org/project',i,'organic','unknown','unknown',i>9900 FROM generate_series(1,10000) i`);
   const at = new Date().toISOString();
   const requests: Request[] = [];
   const resetAt = new Date(Date.now() + 1800000).toISOString();
@@ -31,18 +29,23 @@ test("an authorized batch reserves oldest work, shares quota and filters private
       requests.push(request);
       const { variables } = await request.clone().json();
       const data: Record<string, unknown> = {
-        rateLimit: { remaining: 499, resetAt },
+        rateLimit: { remaining: collision ? 2000 : 499, resetAt },
       };
       for (let i = 0; variables["number" + i]; i++) {
         const number = variables["number" + i];
         const continuation = variables["cursor" + i] === "next";
         data["p" + i] = {
           id: "repo-id",
-          nameWithOwner:
-            number === 2 || number === 3 ? "org/renamed" : "org/project",
-          visibility: number === 1 ? "PRIVATE" : "PUBLIC",
+          nameWithOwner: collision
+            ? "org/new"
+            : number === 2 || number === 3
+              ? "org/renamed"
+              : "org/project",
+          visibility: !collision && number === 1 ? "PRIVATE" : "PUBLIC",
           pullRequest: {
-            baseRepository: { id: number === 3 ? "wrong-base" : "repo-id" },
+            baseRepository: {
+              id: !collision && number === 3 ? "wrong-base" : "repo-id",
+            },
             fullDatabaseId: String(5000000000 + number),
             number,
             state: "OPEN",
@@ -55,7 +58,7 @@ test("an authorized batch reserves oldest work, shares quota and filters private
             timelineItems: {
               pageInfo: {
                 endCursor: "next",
-                hasNextPage: number === 2 && !continuation,
+                hasNextPage: !collision && number === 2 && !continuation,
               },
               nodes: [
                 {
@@ -71,6 +74,13 @@ test("an authorized batch reserves oldest work, shares quota and filters private
       }
       return Response.json({ data });
     });
+  return { pool, tick, requests, resetAt, owner };
+}
+
+test("an authorized batch reserves oldest work, shares quota and filters private responses", async (t) => {
+  const { pool, tick, requests, resetAt, owner } = await fixture(t);
+  await pool.query(`INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix,urgent)
+ SELECT '__public_catalog__','org/project',i,'organic','unknown','unknown',i>9900 FROM generate_series(1,10000) i`);
   await tick();
   await tick();
   assert.equal(requests.length, 1);
@@ -147,4 +157,55 @@ test("an authorized batch reserves oldest work, shares quota and filters private
       .last_error,
     "connection",
   );
+});
+
+test("two addresses for one pull cannot delay other pulls or another workspace", async (t) => {
+  const { pool, tick, requests } = await fixture(t, true);
+  // Pull 1 has two new addresses. Pull 2 already has an ID outside the batch.
+  await pool.query(`INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix,github_id,due_at)
+ VALUES ('__public_catalog__','org/new',2,'unknown','unknown','unknown',5000000002,now()+interval '1 day');
+ INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix)
+ VALUES ('__public_catalog__','org/old',1,'unknown','unknown','unknown'),
+ ('__public_catalog__','org/new',1,'unknown','unknown','unknown'),
+ ('__public_catalog__','org/old',2,'unknown','unknown','unknown'),
+ ('workspace:other','org/new',1,'unknown','unknown','unknown');
+ INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix)
+ SELECT '__public_catalog__','org/new',i,'unknown','unknown','unknown' FROM generate_series(3,58) i`);
+  for (const checked of [23, 48, 58]) {
+    await pool.query("UPDATE lux_outcome_budget SET resume_at=now()");
+    await tick();
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT FROM lux_outcome_pulls WHERE checked_at IS NOT NULL",
+        )
+      ).rowCount,
+      checked,
+    );
+    assert.equal(
+      (await pool.query("SELECT last_error FROM lux_outcome_budget")).rows[0]
+        .last_error,
+      null,
+    );
+  }
+  assert.equal(requests.length, 3);
+  assert.equal(
+    (await pool.query("SELECT FROM lux_outcome_decisions")).rowCount,
+    58,
+  );
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT FROM lux_outcome_pulls WHERE github_id=5000000001",
+      )
+    ).rowCount,
+    2,
+  );
+  const retries = await pool.query(
+    "SELECT repository,number FROM lux_outcome_pulls WHERE attempts=1 AND lease IS NULL AND due_at>now() AND github_id IS NULL ORDER BY number",
+  );
+  assert.deepEqual(retries.rows, [
+    { repository: "org/new", number: 1 },
+    { repository: "org/old", number: 2 },
+  ]);
 });
