@@ -123,6 +123,9 @@ try {
   );
   native.state.membershipRole = "org:admin";
 
+  const { directoryAutomation } = await import("./directory-automation.ts");
+  await directoryAutomation(store, native.state);
+
   // A removal that was authorized while membership was manual has to respect
   // directory activation that commits while it waits for the workspace lock.
   assert.equal(
