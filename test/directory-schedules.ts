@@ -266,8 +266,11 @@ export async function directorySchedules(
           agents.add(await seedSchedule(store, data.automationId, i, 1));
         directory.clerkDelayMs = ms;
         const before = directory.clerkRequests;
+        const start = Date.now();
         await tick();
         const first: number = started.size;
+        const elapsed = Date.now() - start;
+        const reads = directory.clerkRequests - before;
         for (const { data: agent } of await schedules()) {
           if (agent.scheduledRuns === 1) {
             assert.ok(agent.nextRunAt <= Date.now());
@@ -282,7 +285,11 @@ export async function directorySchedules(
           20,
           `${ms} ms: ${first} starts on the first tick, ${started.size} total`,
         );
-        if (ms === 200) assert.ok(first >= 15);
+        if (ms === 200)
+          assert.ok(
+            first >= 15,
+            `${first} starts, ${reads} directory requests in ${elapsed} ms at ${ms} ms per request`,
+          );
         // At most one schedule can hit the deadline mid-check and retry.
         const requests = directory.clerkRequests - before;
         assert.ok(requests >= 80 && requests <= 84);
