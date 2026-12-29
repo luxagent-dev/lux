@@ -116,6 +116,7 @@ export async function readEvidence(
   key: string,
   hash: string,
   deadline?: number,
+  maxBytes = MAX_EVIDENCE_BYTES,
 ): Promise<Evidence> {
   ensure(
     key === `evidence/${digest(owner)}/${runId}/${id}.json`,
@@ -136,8 +137,7 @@ export async function readEvidence(
       throw error;
     });
   ensure(
-    response.ContentLength !== undefined &&
-      response.ContentLength <= MAX_EVIDENCE_BYTES,
+    response.ContentLength !== undefined && response.ContentLength <= maxBytes,
     "Evidence is too large.",
     500,
   );
@@ -145,7 +145,7 @@ export async function readEvidence(
   ensure(bytes, "Evidence integrity check failed.", 500);
   const body = compressed(bytes)
     ? (
-        await decompress(bytes, { maxOutputLength: MAX_EVIDENCE_BYTES }).catch(
+        await decompress(bytes, { maxOutputLength: maxBytes }).catch(
           (error: unknown) => {
             throw new UserError(
               error instanceof RangeError

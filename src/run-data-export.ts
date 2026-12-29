@@ -1,5 +1,5 @@
 import * as z from "zod";
-import type { PostgresStore } from "./postgres.ts";
+import type { PostgresStore, TraceFragments } from "./postgres.ts";
 import { ensure } from "./domain.ts";
 import { dataPageInput } from "./workspace-data-inputs.ts";
 export async function runDataExport(
@@ -35,11 +35,13 @@ export async function runDataExport(
     [store.owner, runId, query.cursor || "0", query.limit + 1],
   );
   const lines: string[] = [];
+  const fragments: TraceFragments = new Map();
   let bytes = 0,
     cursor = query.cursor || "0";
   for (const row of rows.rows.slice(0, query.limit)) {
     let data = row.data;
-    if (row.kind === "evidence") data = await store.get("evidence", data.id);
+    if (row.kind === "evidence")
+      data = await store.get("evidence", data.id, fragments);
     const line =
       JSON.stringify({
         cursor: row.cursor,

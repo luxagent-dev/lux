@@ -1049,8 +1049,63 @@ test(
         }),
       );
       assert.equal(repeated[0].status, "rejected");
+      assert.match(
+        String(repeated[0].reason),
+        /Invalid trace content reference/,
+      );
+      const leaf = {
+        runId: run.id,
+        phase: "explore" as const,
+        kind: "trace",
+        contextId: run.id,
+        action: { action: "Saved content part" },
+        observation: { body: tail },
+        trace: traceStep(run, "leaf", {
+          type: "evidence",
+          name: "Saved content part",
+          status: "completed",
+          timing: "observed",
+          fragmentOf: split.trace!.spanId,
+        }),
+      };
+      for (const changes of [
+        { kind: "http" },
+        {
+          observation: {
+            body: tail,
+            file: {
+              name: "file",
+              size: 3,
+              sha256: "a".repeat(64),
+              data: "YWJj",
+            },
+          },
+        },
+        { action: { action: "Saved content part", extra: [tail] } },
+        { trace: { ...leaf.trace, preview: tail } },
+        { trace: { ...split.trace!, fragmentOf: split.trace!.spanId } },
+      ]) {
+        await assert.rejects(
+          async () => remote.insert("evidence", { ...leaf, ...changes }),
+          /Invalid trace content reference/,
+        );
+      }
       assert.equal(objectReads, beforeRepeat);
       assert.equal(saveReads, 1);
+      await assert.rejects(
+        async () =>
+          remote.insert("evidence", {
+            ...leaf,
+            observation: { body: first },
+            trace: {
+              ...split.trace!,
+              source: "bad-hash",
+              payloadHash: "0".repeat(64),
+            },
+          }),
+        /Trace content integrity check failed/,
+      );
+      assert.equal(objectReads, beforeRepeat + 1);
       assert.equal(
         (await remote.get("evidence", split.id)).observation.body,
         JSON.stringify(payload),

@@ -28,7 +28,14 @@ import {
   queueScheduleCompletion,
 } from "./outgoing-webhook.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import {
+  checkTraceLink,
+  checkTraceText,
+  joinTrace,
+  tracePartIds,
+  TRACE_OBJECT_BYTES,
+} from "./trace-parts.ts";
 import { Pool } from "pg";
 import type { PoolClient } from "pg";
 import {
@@ -64,6 +71,10 @@ import {
   terminalRun,
 } from "./run-transitions.ts";
 
+type SavedEvidence = Records["evidence"] & {
+  blob?: { key: string; hash: string };
+};
+export type TraceFragments = Map<string, Promise<Records["evidence"]>>;
 let pool: Pool | undefined;
 let migrationPool: Pool | undefined;
 const runBookkeeping = new Set([
@@ -348,9 +359,13 @@ export class PostgresStore implements Storage {
       return data as Records[K];
     });
   }
-  async get<K extends keyof Records>(kind: K, id: string): Promise<Records[K]> {
+  async get<K extends keyof Records>(
+    kind: K,
+    id: string,
+    fragments?: TraceFragments,
+  ): Promise<Records[K]> {
     const saved: Records[keyof Records] = await this.stored(kind, id);
-    return this.hydrate(saved) as Promise<Records[K]>;
+    return this.hydrate(saved, fragments) as Promise<Records[K]>;
   }
   // The saved row without its storage object. Evidence rows hold a summary
   // and the stored object's key and hash; expired evidence is refused.
@@ -403,17 +418,22 @@ export class PostgresStore implements Storage {
     data: Omit<Records[K], keyof RecordBase>,
   ): Promise<Records[K] | undefined> {
     if ("runId" in data) await requireRunDataWritable(this, String(data.runId));
-    if (kind === "evidence" && "trace" in data && data.trace) {
-      const trace = traceStepSchema.parse(data.trace);
+    const evidence =
+      kind === "evidence"
+        ? (data as Omit<Records["evidence"], keyof RecordBase>)
+        : undefined;
+    if (evidence?.trace) {
+      const trace = traceStepSchema.parse(evidence.trace);
+      if (trace.parts || trace.fragmentOf || trace.payloadHash)
+        checkTraceText(evidence, 403);
       ensure(
-        "runId" in data &&
-          trace.traceId === String(data.runId).replaceAll("-", ""),
+        trace.traceId === evidence.runId.replaceAll("-", ""),
         "Trace is outside this run.",
         403,
       );
       const existing = await this.query(
         "SELECT data FROM lux_records WHERE owner=$1 AND kind='evidence' AND data ? 'trace' AND data->>'runId'=$2 AND data->'trace'->>'source'=$3",
-        [this.owner, data.runId, trace.source],
+        [this.owner, evidence.runId, trace.source],
       );
       if (existing.rows[0]) return existing.rows[0].data as Records[K];
     }
@@ -572,6 +592,11 @@ export class PostgresStore implements Storage {
   ): Promise<void> {
     const sources = steps.map((step) => {
       const trace = traceStepSchema.parse(step.trace);
+      ensure(
+        !trace.parts && !trace.fragmentOf && !trace.payloadHash,
+        "Invalid trace content reference.",
+        403,
+      );
       ensure(
         step.runId === runId && trace.traceId === runId.replaceAll("-", ""),
         "Trace is outside this run.",
@@ -808,10 +833,13 @@ export class PostgresStore implements Storage {
     if (kind === "evidence" && (await evidenceExpired(this, runId))) return [];
     const rows = result.rows.filter((r) => r.data !== null);
     if (!hydrate) return rows.map((r) => r.data as Records[K]);
+    const fragments: TraceFragments = new Map();
     const records: Records[K][] = [];
     for (let offset = 0; offset < rows.length; offset += 8) {
       const batch = await Promise.all(
-        rows.slice(offset, offset + 8).map((r) => this.hydrate(r.data)),
+        rows
+          .slice(offset, offset + 8)
+          .map((r) => this.hydrate(r.data, fragments)),
       );
       records.push(...(batch as Records[K][]));
     }
@@ -923,48 +951,83 @@ export class PostgresStore implements Storage {
   }
   async release(_owner: string) {}
   async close() {}
+  // Cache only immutable fragment objects. Recheck ownership and expiry on
+  // every lookup, including the second validation under the account lock.
+  private readObject(row: SavedEvidence, fragments: TraceFragments) {
+    const { blob, runId, id } = row;
+    if (!blob) return Promise.resolve(row);
+    const part = row.trace?.fragmentOf;
+    const key = JSON.stringify([this.owner, runId, id, blob.key, blob.hash]);
+    const cached = part && fragments.get(key);
+    if (cached) return cached;
+    const read = readEvidence(
+      this.owner,
+      runId,
+      id,
+      blob.key,
+      blob.hash,
+      undefined,
+      part || row.trace?.parts ? TRACE_OBJECT_BYTES : undefined,
+    );
+    if (part) fragments.set(key, read);
+    return read;
+  }
+  async traceBody(
+    item: Omit<Records["evidence"], keyof RecordBase>,
+    fragments: TraceFragments,
+    status: number,
+  ) {
+    const ids = tracePartIds(item, status);
+    const rows: SavedEvidence[] = [];
+    for (let offset = 0; offset < ids.length; offset += 8) {
+      const batch = await Promise.all(
+        ids.slice(offset, offset + 8).map((id) => this.stored("evidence", id)),
+      );
+      for (const row of batch) {
+        checkTraceLink(item, row, status);
+        rows.push(row);
+      }
+    }
+    // Read raw leaves only. Following a nested manifest before validating
+    // the reference would give it another full set of reads.
+    const parts: Records["evidence"][] = [];
+    for (let offset = 0; offset < rows.length; offset += 8) {
+      parts.push(
+        ...(await Promise.all(
+          rows
+            .slice(offset, offset + 8)
+            .map((row) => this.readObject(row, fragments)),
+        )),
+      );
+    }
+    return joinTrace(item, parts, status);
+  }
   async hydrate(
     data: Records[keyof Records] & { blob?: { key: string; hash: string } },
+    fragments: TraceFragments = new Map(),
   ) {
-    if (data.blob && "runId" in data) {
-      const evidence = await readEvidence(
-        this.owner,
-        data.runId,
-        data.id,
-        data.blob.key,
-        data.blob.hash,
-      );
-      if (evidence.trace?.parts) {
-        let body = evidence.observation.body || "";
-        for (
-          let offset = 0;
-          offset < evidence.trace.parts.length;
-          offset += 8
-        ) {
-          const parts = await Promise.all(
-            evidence.trace.parts
-              .slice(offset, offset + 8)
-              .map((id) => this.get("evidence", id)),
-          );
-          for (const part of parts) {
-            ensure(
-              part.runId === evidence.runId &&
-                part.trace?.fragmentOf === evidence.trace.spanId &&
-                !part.trace.parts,
-              "Invalid trace content reference.",
-              500,
-            );
-            body += part.observation.body || "";
-          }
-        }
+    if (
+      "runId" in data &&
+      (data.blob ||
+        ("trace" in data && (data.trace?.parts || data.trace?.fragmentOf)))
+    ) {
+      const row = data as SavedEvidence;
+      if (row.trace?.parts)
         ensure(
-          createHash("sha256").update(body).digest("hex") ===
-            evidence.trace.payloadHash,
-          "Trace content integrity check failed.",
+          traceStepSchema.safeParse(row.trace).success &&
+            !row.trace.fragmentOf &&
+            row.trace.payloadHash,
+          "Invalid trace content reference.",
           500,
         );
-        evidence.observation.body = body;
-      }
+      const evidence = await this.readObject(row, fragments);
+      if (evidence.trace?.fragmentOf) checkTraceText(evidence, 500);
+      if (evidence.trace?.parts)
+        evidence.observation.body = await this.traceBody(
+          evidence,
+          fragments,
+          500,
+        );
       return evidence;
     }
     return data;

@@ -545,7 +545,28 @@ test(
             }),
           );
           assert.equal(result[0].status, "rejected");
+          assert.match(
+            String(result[0].reason),
+            /Invalid trace content reference/,
+          );
           assert.equal(repeatDownloads, 0);
+          assert.equal(downloads.length, 0);
+          // The last reference is a parent. None of the earlier valid
+          // fragments should be downloaded before that is discovered.
+          const nested = {
+            ...parent,
+            id: randomUUID(),
+            trace: {
+              ...parent.trace!,
+              parts: [...parent.trace!.parts!, parent.id],
+            },
+          };
+          const nestedBlob = await putEvidence(owner, nested);
+          await assert.rejects(
+            store.hydrate({ ...nested, blob: nestedBlob }),
+            /Invalid trace content reference/,
+          );
+          assert.deepEqual(downloads, [`${nested.id}.json`]);
           assert.equal(partDownloads, parts.length);
           const path = [...blobs.keys()].find((key) =>
             key.endsWith(`/${parts[0]!.id}.json`),

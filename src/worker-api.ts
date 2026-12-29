@@ -36,7 +36,8 @@ import { matchingFixEvidence } from "./fix-check.ts";
 import { runsUntrustedCode } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { PostgresStore, database } from "./postgres.ts";
-import type { StagedEvidence } from "./postgres.ts";
+import { checkTraceText } from "./trace-parts.ts";
+import type { StagedEvidence, TraceFragments } from "./postgres.ts";
 import { digest, seal, unseal } from "./secrets.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { Runner } from "./runner.ts";
@@ -109,6 +110,7 @@ async function workerInsert(
   run: Run,
   args: unknown[],
   secrets: string[],
+  fragments: TraceFragments = new Map(),
 ) {
   const id = run.id;
   const kind = relatedSchema.parse(args[0]),
@@ -119,7 +121,7 @@ async function workerInsert(
     403,
   );
   for (const key of Object.keys(data)) if (data[key] === null) delete data[key];
-  workerRecords[kind].parse(data);
+  const checked = workerRecords[kind].parse(data);
   if (kind === "event") {
     const event = workerRecords.event.parse(data);
     const evidenceIds = [...new Set(event.details?.evidenceIds || [])];
@@ -170,8 +172,8 @@ async function workerInsert(
       );
     }
   }
-  if (kind === "evidence" && data.trace) {
-    const trace = data.trace as Records["evidence"]["trace"];
+  if ("observation" in checked && (checked.kind === "trace" || checked.trace)) {
+    const { trace } = checked;
     ensure(
       trace?.traceId === id.replaceAll("-", ""),
       "Trace is outside this run.",
@@ -188,19 +190,9 @@ async function workerInsert(
         "Trace session is outside this run.",
         403,
       );
-    for (const partId of trace.parts || []) {
-      const part = (await ownedRecord(
-        store,
-        id,
-        "evidence",
-        partId,
-      )) as Records["evidence"];
-      ensure(
-        part.trace?.fragmentOf === trace.spanId && !part.trace.parts,
-        "Invalid trace content reference.",
-        403,
-      );
-    }
+    if (trace.parts) await store.traceBody(checked, fragments, 403);
+    else if (checked.kind === "trace" || trace.fragmentOf || trace.payloadHash)
+      checkTraceText(checked, 403);
   }
   return {
     kind,
@@ -218,6 +210,7 @@ async function stageWorkerEvidence(
   store: PostgresStore,
   run: Run,
   args: unknown[],
+  fragments: TraceFragments,
 ) {
   if (args[0] !== "evidence") return undefined;
   const { data } = await workerInsert(
@@ -225,6 +218,7 @@ async function stageWorkerEvidence(
     run,
     args,
     await writeSecrets(store, run),
+    fragments,
   );
   return store.stageEvidence(
     data as Omit<Records["evidence"], keyof RecordBase>,
@@ -239,6 +233,7 @@ async function storeOperation(
   args: unknown[],
   secrets: string[] = [],
   staged?: StagedEvidence,
+  fragments?: TraceFragments,
 ) {
   const id = run.id;
   if (method === "knownFindings" || method === "finalizeFinding") {
@@ -299,7 +294,13 @@ async function storeOperation(
     );
   }
   if (method === "insert") {
-    const { kind, data } = await workerInsert(store, run, args, secrets);
+    const { kind, data } = await workerInsert(
+      store,
+      run,
+      args,
+      secrets,
+      fragments,
+    );
     return store.insert(kind, data, staged);
   }
   if (method === "update") {
@@ -1274,9 +1275,10 @@ async function handleWorkerOperation(
           })()
         : operation === "store"
           ? await (async () => {
+              const fragments: TraceFragments = new Map();
               const staged =
                 input.method === "insert"
-                  ? await stageWorkerEvidence(store, run, input.args)
+                  ? await stageWorkerEvidence(store, run, input.args, fragments)
                   : undefined;
               return store.withStagedEvidence(staged, () =>
                 store.transaction(async () =>
@@ -1295,6 +1297,7 @@ async function handleWorkerOperation(
                       ? await writeSecrets(store, run)
                       : [],
                     staged,
+                    fragments,
                   ),
                 ),
               );
