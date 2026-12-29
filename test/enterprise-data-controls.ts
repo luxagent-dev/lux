@@ -6,12 +6,14 @@ import { seal } from "../src/secrets.ts";
 // deletion reports success without storage/provider confirmation, or a late
 // writer recreates purged records. Unknown deletion outcomes must stay visible.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { enterpriseStorage } from "./enterprise-storage.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
+import { captureSessionTrace, spanId, traceStep } from "../src/traces.ts";
+import { describeTrace } from "../web/trace-model.ts";
 const f = await enterpriseFixture("data-controls");
 const storage = await enterpriseStorage();
 const user = `user_data_${randomUUID().replaceAll("-", "")}`;
@@ -364,7 +366,142 @@ try {
   console.log(
     "Workspace retention, text redaction, omitted media, and live tool delivery passed.",
   );
+  const traceRun = await new Runner(store).startRun(agent.id);
+  for (const redactEmails of [false, true]) {
+    const settings = await call("/workspace/data", "PUT", {
+      ...initial,
+      redactEmails,
+      expectedRevision: (await call("/workspace/data")).data.revision,
+    });
+    assert.equal(settings.status, 200);
+    await checkTraceSaves(store, traceRun, redactEmails);
+  }
+  console.log("Single and batched trace saves followed the workspace setting.");
 } finally {
   await storage.close();
   await f.close();
+}
+
+async function checkTraceSaves(
+  store: PostgresStore,
+  run: Awaited<ReturnType<Runner["startRun"]>>,
+  enabled: boolean,
+) {
+  const address = "reader@example.test";
+  const expected = enabled ? "[redacted]" : address;
+  const fields = {
+    [address]: "first",
+    "writer@example.test": "second",
+    "[redacted]": "original",
+    "[redacted] 2": "reserved",
+  };
+  const retained = enabled
+    ? {
+        "[redacted]": "original",
+        "[redacted] 2": "reserved",
+        "[redacted] 3": "first",
+        "[redacted] 4": "second",
+      }
+    : fields;
+  const bytes = Buffer.from(address);
+  const file = {
+    name: "note.txt",
+    size: bytes.length,
+    data: bytes.toString("base64"),
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+  const sessionId = `session-${enabled}`;
+  const trace = traceStep(run, `tool:${sessionId}:${address}`, {
+    type: "tool",
+    name: `Send to ${address}`,
+    preview: `For ${address} only`,
+    status: "completed",
+    timing: "observed",
+    parentId: spanId(sessionId),
+    sessionId,
+    callId: address,
+  });
+  const single = await store.insert("evidence", {
+    runId: run.id,
+    phase: run.phase,
+    kind: "mcp",
+    trace,
+    action: { args: [fields] },
+    observation: { details: { fields }, file },
+    contextId: run.id,
+  });
+
+  const prefix = "x".repeat(489) + " ";
+  const messages = [
+    "Before",
+    `For ${address} only`,
+    `${prefix}long-address@example.test after`,
+    "After",
+  ];
+  const api = new AgentsAPI("offline");
+  api.client = api.client.withOptions({
+    fetch: async (input) => {
+      const path = new URL(String(input)).pathname;
+      assert(path.endsWith("/items") || path.endsWith("/turns"));
+      const data = path.endsWith("/items")
+        ? messages.map((text, index) => ({
+            id: `message-${index}`,
+            turn_id: "turn",
+            type: "message",
+            role: "assistant",
+            status: "completed",
+            content: [{ type: "output_text", text }],
+          }))
+        : [];
+      return Response.json({ data, has_more: false });
+    },
+  });
+  const complete = await captureSessionTrace(store, run, api, {
+    id: sessionId,
+    status: "idle",
+    created_at: 1,
+    required_actions: [],
+    usage: null,
+    error: null,
+    metadata: {},
+    agent: {
+      id: "offline",
+      model: "gpt-6.2-sol",
+      instructions: null,
+    },
+  });
+  assert(complete);
+  // The trace viewer searches the database summary before loading details.
+  const rows = (await store.forRun("evidence", run.id, false)).filter(
+    (row) => row.trace?.sessionId === sessionId,
+  );
+  const batch = rows.filter((row) => row.trace?.itemId);
+  const outputs = enabled
+    ? ["Before", "For [redacted] only", `${prefix}[redacted] after`, "After"]
+    : messages;
+  const previews = outputs.map((text) => text.slice(0, 500));
+  assert.deepEqual(
+    batch.map((row) => row.trace?.preview),
+    previews,
+  );
+  for (const [index, row] of batch.entries()) {
+    assert.equal(row.trace?.source, `item:${sessionId}:message-${index}`);
+    assert.equal(describeTrace(row).preview, previews[index]);
+    const detail = await store.get("evidence", row.id);
+    assert.deepEqual(detail.trace, row.trace);
+    assert.equal(describeTrace(detail).output, outputs[index]);
+  }
+  const detail = await store.get("evidence", single.id);
+  assert.deepEqual(detail.trace, {
+    ...trace,
+    name: `Send to ${expected}`,
+    preview: `For ${expected} only`,
+  });
+  assert.deepEqual(
+    rows.find((row) => row.id === single.id)?.trace,
+    detail.trace,
+  );
+  assert.deepEqual(detail.action.args, [retained]);
+  assert.deepEqual(detail.observation.details, { fields: retained });
+  assert.deepEqual(detail.observation.file, file);
 }
