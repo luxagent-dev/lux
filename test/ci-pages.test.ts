@@ -217,7 +217,10 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
     },
   );
   assert.equal(readFileSync(githubOutput, "utf8"), "checks=\n");
-  const command = ciCommands(process.cwd(), base).at(-1);
+  const command = ciCommands(
+    readFileSync(".github/workflows/check.yml", "utf8"),
+    base,
+  ).at(-1);
   assert.deepEqual(command, ["node", ["scripts/ci-pages.mjs", "--base", base]]);
   const args = [resolve("scripts/ci-pages.mjs"), "--base", base];
   const output = join(cwd, "output");

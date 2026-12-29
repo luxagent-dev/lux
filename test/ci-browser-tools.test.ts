@@ -112,6 +112,7 @@ async function run(
     hosted?: boolean;
     pages?: boolean;
     missingFont?: string;
+    offline?: boolean;
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "lux-ci-tools-"));
@@ -177,6 +178,7 @@ async function run(
           PATH: bin,
           STATE: root,
           RUNNER_ENVIRONMENT: options.hosted ? "github-hosted" : "self-hosted",
+          LUX_OFFLINE_BROWSER_TOOLS: options.offline ? "1" : "",
           FONT: options.missingFont ?? "",
           LOG: log,
           STALE: options.stale ? "1" : "",
@@ -340,4 +342,19 @@ fi`,
         assert.match(commands[3]!, /^apt-get .*--no-download install .*ffmpeg/);
     }
   }
+});
+
+test("offline browser setup only checks the preinstalled browser", async () => {
+  for (const options of [{ browserOnly: true }, { firefoxOnly: true }]) {
+    const result = await run({ ...options, offline: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.calls, /^browser\n$/);
+  }
+  const result = await run({
+    offline: true,
+    browserOnly: true,
+    browser: "Host system is missing dependencies",
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.calls, /^browser\n$/);
 });

@@ -10,6 +10,9 @@ check_browser() {
     return
   fi
   cat "$log" >&2
+  if [[ "${LUX_OFFLINE_BROWSER_TOOLS:-}" == 1 ]]; then
+    return 1
+  fi
   # Hosted runners already launch both browsers. Keep Playwright's missing
   # library names in the log and leave local and mini repair unchanged.
   if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
@@ -21,6 +24,15 @@ check_browser() {
   node node_modules/playwright/cli.js install-deps "$browser"
   node --input-type=module -e "$smoke"
 }
+# The isolated backup image already has browsers and their libraries.
+if [[ "${LUX_OFFLINE_BROWSER_TOOLS:-}" == 1 ]]; then
+  case "${1:-full}" in
+    firefox) check_browser firefox ;;
+    browser|pages) check_browser chromium ;;
+    *) echo "Unsupported offline browser setup: ${1:-full}" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
 # Only the tests that use Firefox need it, so test-suite.mjs asks for it.
 if [[ "${1:-full}" == firefox ]]; then
   node node_modules/playwright/cli.js install firefox
