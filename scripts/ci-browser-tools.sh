@@ -40,7 +40,7 @@ tools=()
 if [[ "${1:-full}" != container ]]; then
   tools+=(certutil:libnss3-tools)
 fi
-if [[ "${1:-full}" == full ]]; then
+if [[ "${1:-full}" == full || "${1:-full}" == checks ]]; then
   tools+=(ffmpeg:ffmpeg)
 fi
 if [[ "${1:-full}" != browser && "${1:-full}" != pages ]]; then
@@ -59,7 +59,7 @@ if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
   fonts=()
   case "${1:-full}" in
     services) fonts=(fonts-liberation) ;;
-    pages) fonts=(fonts-{freefont-ttf,ipafont-gothic,liberation,noto-color-emoji,tlwg-loma-otf,unifont,wqy-zenhei} xfonts-{cyrillic,scalable}) ;;
+    pages | checks) fonts=(fonts-{freefont-ttf,ipafont-gothic,liberation,noto-color-emoji,tlwg-loma-otf,unifont,wqy-zenhei} xfonts-{cyrillic,scalable}) ;;
   esac
   for font in "${fonts[@]-}"; do
     [[ -n "$font" ]] || continue

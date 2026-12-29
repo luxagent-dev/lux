@@ -20,8 +20,9 @@ async function podman(...args) {
 // Compose will need both images as soon as the server is built. Pull them
 // during the build without starting any containers or creating volumes.
 const { services } = parse(await readFile("compose.yaml", "utf8"));
-// Browser tests with time limits run beside this build. Let it use only the
-// processor time they leave: containers belong to user.slice, tests do not.
+// Browser tests with time limits run beside this build, so it mostly uses the
+// processor time they leave. It takes screenshots with a time limit too, so it
+// always gets a share. Containers belong to user.slice and the tests do not.
 const containers = (weight) =>
   fresh &&
   execFileSync("sudo", [
@@ -32,7 +33,7 @@ const containers = (weight) =>
     `CPUWeight=${weight}`,
   ]);
 if (fresh) setPriority(19);
-containers("idle");
+containers(30);
 await Promise.all([
   podman(
     "build",

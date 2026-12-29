@@ -230,7 +230,24 @@ test("validation waits for its artifacts without starving builds or omitting rec
     assert(
       commands.some((run: string) => run.split(/[^\w:]+/).includes(check)),
     );
-  assert(!commands.some((run: string) => run.includes("scripts/local.ts")));
+  // The unit job runs the first part of the unit tests and this one the second.
+  // Without the last step, a failure there would leave the job green.
+  const [start, finish] = ["Start", "Finish"].map((verb) =>
+    jobs.checks.steps.findIndex(
+      (step: any) => step.name === `${verb} the second part of the unit tests`,
+    ),
+  );
+  assert.equal(jobs.checks.steps[start].if, "matrix.shard == 1");
+  assert.match(jobs.checks.steps[start].run, /scripts\/local\.ts test-unit/);
+  assert.equal(jobs.checks.steps[finish].if, "always() && matrix.shard == 1");
+  assert.deepEqual(jobs.unit.strategy.matrix.shard, [1]);
+  assert(
+    start < finish &&
+      finish <
+        commands.findIndex((run: string) =>
+          /receipt browser .*unit 2/.test(run),
+        ),
+  );
 });
 
 test("the gate refuses a failed service or a missing worker image before publishing", async () => {

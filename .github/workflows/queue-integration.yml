@@ -33,7 +33,7 @@ env:
   LUX_RELEASE_TESTS: "true"
   LUX_CI_SHARED_BROWSER_BUILD: "true"
   LUX_CI_UI_SCOPE: candidate
-  LUX_CI_PARTITION_COUNTS: '{"unit":1,"browser":2,"hosted":3}'
+  LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":2,"hosted":3}'
 jobs:
   prepare:
     needs: admit
@@ -244,7 +244,8 @@ jobs:
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
-      LUX_TEST_SHARDS: "1"
+      # The first checks machine runs the other part.
+      LUX_TEST_SHARDS: "2"
       LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 8 }}
     steps:
       - *a1
@@ -341,10 +342,26 @@ jobs:
       - *a3
       - uses: ./.github/actions/browser-tools
         with:
-          mode: pages
+          mode: ${{ matrix.shard == 1 && 'checks' || 'pages' }}
       - run: bun scripts/ci-partitions.mjs plan
       - run: bun run --parallel --no-exit-on-error lint format:check check
         if: matrix.shard == 1
+      # The unit machine has more work than this one, which otherwise waits for
+      # the app. The browser tests have time limits, so they go first.
+      - name: Start the second part of the unit tests
+        if: matrix.shard == 1
+        env:
+          LUX_TEST_SHARD: 2
+          LUX_TEST_SHARDS: 2
+          LUX_TEST_CONCURRENCY: 4
+        run: |
+          (
+            scripts/ci-clean-local.sh
+            nice -n 19 node scripts/local.ts test-unit && result=success || result=failure
+            bun run local:stop
+            scripts/ci-clean-local.sh
+            echo "$result" > "$RUNNER_TEMP/unit-result"
+          ) > "$RUNNER_TEMP/unit.log" 2>&1 &
       # Builds the image that self-hosters run and starts it with compose.yaml and
       # empty volumes, then signs in, runs a test and restarts it. A build alone
       # does not show that the server can start. It mostly uses one processor and
@@ -415,7 +432,14 @@ jobs:
       - run: node scripts/ci-production-build.mjs restore
       # The first machine also runs the checks that are not split.
       - run: bun run --parallel --no-exit-on-error ci:browser ${{ matrix.shard == 1 && 'ci:security ci:traces ci:review' || '' }}
-      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
+      - name: Finish the second part of the unit tests
+        if: always() && matrix.shard == 1
+        timeout-minutes: 5
+        run: |
+          until [ -s "$RUNNER_TEMP/unit-result" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/unit.log"
+          test "$(cat "$RUNNER_TEMP/unit-result")" = success
+      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1 unit 2' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -452,6 +476,9 @@ jobs:
             test-results/suite-browser.json
             test-results/failures-browser.json
             test-results/durations-browser.json
+            test-results/suite-unit.json
+            test-results/failures-unit.json
+            test-results/durations-unit.json
             test-results/run-review/copy-denied-*.png
             test-results/run-review/copy-denied-*.json
           retention-days: 3
@@ -487,9 +514,9 @@ jobs:
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
       LUX_TEST_SHARDS: "3"
-      # These tests mostly wait. The first machine also runs the worker.
+      # These tests mostly wait. The first machine also runs four worker tests.
       LUX_TEST_CONCURRENCY: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 1) && 4 || 8 }}
-      LUX_CI_SLOTS: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 1) && 5 || 8 }}
+      LUX_CI_SLOTS: ${{ vars.LUX_SERVICES_RUNNER && 5 || 8 }}
       LUX_CI_PRODUCTION_BUILD: "true"
       LUX_CI_WAIT_FOR_BUILD: "true"
       LUX_CI_WAIT_FOR_WORKER: "true"

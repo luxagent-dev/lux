@@ -3,7 +3,7 @@ description: Restore Chromium and Ubuntu packages seeded by main
 inputs:
   mode:
     default: full
-    description: full, browser, pages, services, or container
+    description: full, checks, browser, pages, services, or container
 runs:
   using: composite
   steps:
