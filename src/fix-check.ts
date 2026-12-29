@@ -69,7 +69,7 @@ export const isSecondCheck = (
 ) =>
   !!finding.verificationAutoAttemptedAt &&
   run.createdAt <= finding.verificationAutoAttemptedAt;
-type ResolutionRun = Pick<
+export type ResolutionRun = Pick<
   Run,
   "id" | "createdAt" | "updatedAt" | "state" | "uncertainWrite" | "fixResult"
 > & { fixCheck?: { findingId: string }; nativeCheck?: { findingId: string } };
