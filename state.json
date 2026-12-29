@@ -41818,7 +41818,7 @@
       "number": 1889,
       "head": "913eaeb88bf854a4bfc461cde8e70758662c52eb",
       "devSha": "913eaeb88bf854a4bfc461cde8e70758662c52eb",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-29T21:37:11.737Z",
       "requestedAt": "2026-12-29T21:36:57.000Z",
       "separateRelease": false,
@@ -41830,7 +41830,83 @@
         "base": "b741d4871ef07b9cb31e9ce503761020b4e4bb8a",
         "head": "913eaeb88bf854a4bfc461cde8e70758662c52eb",
         "branch": "lux-queue/candidate/1889-913eaeb88bf8-b741d4871ef0"
-      }
+      },
+      "integrationRunId": 52619165712,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "6790a64d5fd6b8db19a2f9473452e6333f221122",
+        "runId": "52619165712",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 1079558160,
+              "files": [
+                "test/action-approvals-browser.ts",
+                "test/activity-browser.ts",
+                "test/admin-roles-browser.ts",
+                "test/cli-package-http.ts",
+                "test/dashboard-load-failure-browser.ts",
+                "test/enterprise-billing-controls-browser.ts",
+                "test/enterprise-roles.ts",
+                "test/enterprise-rollback.ts",
+                "test/enterprise-run-admission-browser.ts",
+                "test/enterprise-run-admission.ts",
+                "test/enterprise-sso-browser.ts",
+                "test/finding-beside-list-browser.ts",
+                "test/finding-inbox-browser.ts",
+                "test/finding-search-browser.ts",
+                "test/fix-feed-api.ts",
+                "test/page-crash-logs-http.ts",
+                "test/preview-checks-browser.ts",
+                "test/queue-invitation-browser.ts",
+                "test/request-alerts-http.ts",
+                "test/run-link-browser.ts",
+                "test/session-origin-http.ts",
+                "test/sign-in-page-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/admin-roles-browser.ts",
+                  "name": "test/admin-roles-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52619165712 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
