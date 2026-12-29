@@ -1,3 +1,4 @@
+import { prepareIssueApproval } from "./issue-access.ts";
 import { memberId } from "./identity.ts";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
@@ -69,6 +70,13 @@ const kindLabels: Record<string, string> = {
 };
 
 const routes: Route[] = [
+  {
+    method: "POST",
+    pattern: /^\/projects\/([a-f0-9-]{36})\/issue$/,
+    action: "issue.write",
+    prepare: ({ store, match, access, body }) =>
+      prepareIssueApproval(store, match[1]!, access, body),
+  },
   {
     method: "POST",
     pattern: /^\/findings\/team\/invites$/,
@@ -431,6 +439,7 @@ export type AgentActionGate =
   | { kind: "approval"; response: Response }
   | {
       kind: "approved";
+      issueGrant?: string;
       approverEmail?: string;
       // Gives the approval back when the action fails, so a retry can use it.
       release: () => Promise<void>;
@@ -481,7 +490,16 @@ export async function gateAgentAction(
   });
   const query = [...url.searchParams].sort(([a], [b]) => a.localeCompare(b));
   const requestHash = digest(
-    JSON.stringify(stable([route.action, method, path, query, body ?? null])),
+    JSON.stringify(
+      stable([
+        route.action,
+        method,
+        path,
+        query,
+        body ?? null,
+        ...(route.action === "issue.write" ? [prepared.scope.grant] : []),
+      ]),
+    ),
   );
   const policy = approvalActions[route.action];
   const name = await accessName(store, access);
@@ -544,7 +562,12 @@ export async function gateAgentAction(
       await recordUse();
       return {
         kind: "approved" as const,
-        approverEmail: approved.approver_email || undefined,
+        issueGrant:
+          route.action === "issue.write" ? prepared.scope.grant : undefined,
+        approverEmail:
+          route.action === "issue.write"
+            ? undefined
+            : approved.approver_email || undefined,
         release: async () => {
           await store.query(
             "UPDATE lux_action_approvals SET used_at=NULL WHERE id=$1",

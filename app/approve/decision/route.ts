@@ -5,7 +5,7 @@ import { decideActionApproval } from "../../../src/action-approvals";
 import { requireActiveAccount } from "../../../src/customer-account";
 import { csrf, failure, requestDiagnostics } from "../../../src/hosted-api";
 import { oauthForm } from "../../../src/oauth-http";
-import { PostgresStore } from "../../../src/postgres";
+import { withApprovalStore } from "../../../src/issue-approver";
 import { UserError } from "../../../src/domain";
 export const runtime = "nodejs";
 // The owner's decision from the approval page. Agents cannot reach this
@@ -30,11 +30,17 @@ async function execute(request: Request) {
     const account = await requireActiveAccount(owner);
     const id = form.id || "";
     try {
-      await decideActionApproval(
-        new PostgresStore(owner),
+      await withApprovalStore(
+        identity,
         id,
-        { decision: form.decision, duration: form.duration || "once" },
-        form.decision === "approve" ? account.verifiedEmail : undefined,
+        (store) =>
+          decideActionApproval(
+            store,
+            id,
+            { decision: form.decision, duration: form.duration || "once" },
+            form.decision === "approve" ? account.verifiedEmail : undefined,
+          ),
+        form.decision,
       );
     } catch (error) {
       // The page shows the request's current state, which explains a

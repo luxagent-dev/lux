@@ -44,6 +44,7 @@ import {
   workspaceRoleInput,
 } from "./workspace-inputs.ts";
 import {
+  issueAccessInput,
   issuePreviewInput,
   issueActionInput,
   issueSettingsInput,
@@ -335,6 +336,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /regressions/{id}": regressionSettingsSchema,
   "PUT /findings/{id}/group": groupingSchema,
   "PUT /findings/{id}/attachments": attachmentSelectionSchema,
+  "PUT /projects/{id}/issue-access": issueAccessInput,
   "PUT /projects/{id}/issue-tracking": issueSettingsInput,
   "POST /projects/{id}/issue-preview": issuePreviewInput,
   "POST /projects/{id}/issue": issueActionInput,

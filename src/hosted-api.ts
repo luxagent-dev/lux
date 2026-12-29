@@ -313,6 +313,12 @@ import {
 } from "./repository-address.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
+import {
+  issueClients,
+  saveIssueAccess,
+  issueGrant,
+  auditIssueRequest,
+} from "./issue-access.ts";
 import { issuePreviewInput, tracker } from "./issue-inputs.ts";
 import {
   destinations,
@@ -609,32 +615,35 @@ async function scopedHostedAPI(
         const store = sharedStore || new PostgresStore(owner);
         await requireCurrentSchema(store);
         await requireAccountNotDeleted(store);
-        const gate = access
-          ? await gateAgentAction(store, access, request)
-          : ({ kind: "open" } as const);
-        if (gate.kind === "approval") return gate.response;
-        if (gate.kind === "open")
-          return handleHostedAPI(request, owner, access, store, identity);
-        // The approval is spent only when the action succeeds.
-        try {
-          const response = await handleHostedAPI(
-            request,
-            owner,
-            access,
-            store,
-            gate.approverEmail
-              ? {
-                  userId: memberId(owner),
-                  email: gate.approverEmail,
-                }
-              : identity,
-          );
-          if (!response.ok) await gate.release();
-          return response;
-        } catch (error) {
-          await gate.release();
-          throw error;
-        }
+        return auditIssueRequest(store, access, request, async () => {
+          const gate = access
+            ? await gateAgentAction(store, access, request)
+            : ({ kind: "open" } as const);
+          if (gate.kind === "approval") return gate.response;
+          if (gate.kind === "open")
+            return handleHostedAPI(request, owner, access, store, identity);
+          // The approval is spent only when the action succeeds.
+          try {
+            const response = await handleHostedAPI(
+              request,
+              owner,
+              access,
+              store,
+              gate.approverEmail
+                ? {
+                    userId: memberId(owner),
+                    email: gate.approverEmail,
+                  }
+                : identity,
+              gate.issueGrant,
+            );
+            if (!response.ok) await gate.release();
+            return response;
+          } catch (error) {
+            await gate.release();
+            throw error;
+          }
+        });
       }),
   );
 }
@@ -649,6 +658,7 @@ async function handleHostedAPI(
   access?: CustomerAccess,
   sharedStore?: PostgresStore,
   identity?: { userId: string; email?: string },
+  approvedIssueGrant?: string,
 ): Promise<Response> {
   const store = sharedStore || new PostgresStore(owner),
     path = normalizeApiPath(new URL(request.url).pathname).replace(
@@ -1609,6 +1619,21 @@ async function handleHostedAPI(
   }
   if (fixRequestId && !fixRequest[2] && method === "DELETE")
     return send(await cancelFixRequest(store, fixRequestId, userId));
+  if (path === "/api/issue-access" && method === "GET") {
+    ensure(!access, "Manage issue access in the dashboard.", 403);
+    return send(await issueClients(store));
+  }
+  if (access?.transport === "mcp") {
+    ensure(
+      !(method === "PUT" && /^\/api\/projects\/[^/]+\/linear$/.test(path)) &&
+        !(
+          method !== "GET" && /^\/api\/integrations\/(jira|linear)$/.test(path)
+        ) &&
+        path !== "/api/issue-tracking/destinations",
+      "Manage trackers in the dashboard.",
+      403,
+    );
+  }
   if (path === "/api/issue-tracking" && method === "GET")
     return send(await issueSettings(store));
   if (path === "/api/issue-tracking/destinations" && method === "GET")
@@ -1616,10 +1641,16 @@ async function handleHostedAPI(
       await destinations(store, tracker.parse(operationQuery(request).tracker)),
     );
   const issues = path.match(
-    /^\/api\/projects\/([a-f0-9-]{36})\/(issue-tracking|issue-preview|issue)$/,
+    /^\/api\/projects\/([a-f0-9-]{36})\/(issue-tracking|issue-access|issue-preview|issue)$/,
   );
   if (issues) {
     const projectId = issues[1]!;
+    if (issues[2] === "issue-access" && method === "PUT") {
+      ensure(!access, "Manage issue access in the dashboard.", 403);
+      return send(
+        await saveIssueAccess(store, projectId, await jsonBody(request, 1024)),
+      );
+    }
     if (issues[2] === "issue-tracking") {
       if (method === "GET") return send(await projectIssues(store, projectId));
       if (method === "PUT") {
@@ -1636,9 +1667,24 @@ async function handleHostedAPI(
       return send(await previewIssue(store, projectId, findingId));
     }
     if (method === "POST" && issues[2] === "issue") {
-      ensure(!access, "Use the dashboard to file issues.", 403);
+      const authorize = access
+        ? async () => {
+            ensure(
+              approvedIssueGrant &&
+                (await issueGrant(store, projectId, access)) ===
+                  approvedIssueGrant,
+              "Request approval again.",
+              403,
+            );
+          }
+        : undefined;
       return send(
-        await runIssueAction(store, projectId, await jsonBody(request, 1024)),
+        await runIssueAction(
+          store,
+          projectId,
+          await jsonBody(request, 1024),
+          authorize,
+        ),
       );
     }
     ensure(false, "Method not allowed.", 405);
@@ -1707,6 +1753,11 @@ async function handleHostedAPI(
     if (method === "GET")
       return send(await findingJira(workspace, jiraFinding));
     if (method === "POST") {
+      ensure(
+        access?.transport !== "mcp",
+        "Use the project issue preview and request approval.",
+        403,
+      );
       const input = await jsonBody(request, 256);
       return send(
         await createJiraIssue(workspace, jiraFinding, input, () =>
@@ -1787,6 +1838,15 @@ async function handleHostedAPI(
     if (!suffix && method === "GET")
       return send(await linearLink(workspace, id));
     if (!suffix && method === "POST") {
+      if (access?.transport === "mcp") {
+        const link = await linearLink(workspace, id);
+        ensure(
+          link,
+          "Use the project issue preview and request approval.",
+          403,
+        );
+        return send(link);
+      }
       const input = linearFindingInputSchema.parse(
         await jsonBody(request, 1024),
       );

@@ -18,6 +18,7 @@ export const durationMilliseconds: Record<ApprovalDuration, number | null> = {
 // Each sensitive action an agent can ask for. Actions that change who can
 // reach the account or what it can spend are approved one at a time.
 export const approvalActions = {
+  "issue.write": { title: "Create or link one issue", durations: ["once"] },
   "team.invite": {
     title: "Invite someone to a finding queue",
     durations: ["once", "hour", "day", "always"],

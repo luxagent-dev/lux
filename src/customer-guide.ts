@@ -545,6 +545,18 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/issue-access",
+      "credentials",
+      "Browser only. List connected clients and project issue permissions.",
+    ],
+    [
+      "PUT",
+      "/projects/{id}/issue-access",
+      "credentials",
+      "Browser only. Allow a client to request one-time approval for issues in this project, or restore read-only access.",
+    ],
+    [
+      "GET",
       "/issue-tracking",
       "read",
       "List project issue routes and connected trackers in this workspace.",

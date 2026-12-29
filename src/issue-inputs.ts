@@ -11,6 +11,13 @@ export const issueSettingsInput = z
     mode: rule,
   })
   .strict();
+export const issueAccessInput = z
+  .object({
+    accessId: z.string().uuid(),
+    revision: z.string().uuid(),
+    allowed: z.boolean(),
+  })
+  .strict();
 export const issuePreviewInput = z
   .object({ findingId: z.string().uuid() })
   .strict();

@@ -164,6 +164,11 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   // the credentials policy. Approval without values uses the roles below.
   "POST /quickstart/approve": { roles: ["admin", "operator"] },
   "GET /reviews/media": { roles: ["admin", "operator", "viewer"] },
+  "GET /issue-access": { roles: ["admin"], policy: "credentials" },
+  "PUT /projects/{id}/issue-access": {
+    roles: ["admin"],
+    policy: "credentials",
+  },
   "GET /issue-tracking": { roles: ["admin", "operator", "viewer"] },
   "GET /issue-tracking/destinations": {
     roles: ["admin"],

@@ -146,8 +146,10 @@ export function requiredScope(
   if (method === "POST" && /^\/projects\/[^/]+\/issue-preview$/.test(path))
     return "read";
   if (
+    path === "/issue-access" ||
     path === "/issue-tracking/destinations" ||
-    (method === "PUT" && /^\/projects\/[^/]+\/issue-tracking$/.test(path))
+    (method === "PUT" &&
+      /^\/projects\/[^/]+\/issue-(?:access|tracking)$/.test(path))
   )
     return "credentials";
   if (method === "PUT" && /^\/projects\/[^/]+\/linear$/.test(path))
