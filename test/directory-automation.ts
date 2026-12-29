@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { organizeAgent } from "../src/agent-organization.ts";
+import {
+  runScheduleBatch,
+  withAutomationDispatch,
+} from "../src/automation-grants.ts";
 import { checkFixesAfterDeploy, markFindingFixed } from "../src/fix-request.ts";
 import {
   receiveGithubWebhook,
@@ -87,7 +91,29 @@ export async function directoryAutomation(
     project.verificationReservedCents,
   );
   assert.deepEqual(await store.forRun("event", source.id), events);
-  assert.equal(await enqueueAutomaticVerification(store), 1);
+  // The schedule ran out of time while Clerk was answering. Verification
+  // must get a fresh check for that same company in the same dispatch.
+  await withAutomationDispatch(async () => {
+    const before = directory.clerkRequests;
+    directory.waitForMembership = () => new Promise<void>(() => {});
+    try {
+      await runScheduleBatch(
+        [{ owner: store.owner, id: source.agentId }],
+        Date.now() + 250,
+        async () => {
+          await assert.rejects(
+            workspaceAutomationAccess(store, source.snapshot.agent),
+            { status: 503 },
+          );
+        },
+      );
+    } finally {
+      directory.waitForMembership = undefined;
+    }
+    assert.equal(directory.clerkRequests - before, 1);
+    assert.equal(await enqueueAutomaticVerification(store), 1);
+    assert.equal(directory.clerkRequests - before, 3);
+  });
   assert.equal((await finish()).nativeCheck?.findingId, finding.id);
   assert.ok((await read()).verificationAutoAttemptedAt);
 

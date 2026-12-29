@@ -130,6 +130,22 @@ try {
   assert.deepEqual(await store.get("agent", due.id), due);
   assert.equal((await store.list("run")).length, 0);
   native.state.deprovisioned = false;
+  // Losing permission between the two fresh checks must prevent admission.
+  let checks = 0;
+  native.state.waitForMembership = async () => {
+    if (++checks === 2) native.state.membershipRole = "org:member";
+  };
+  await enqueueScheduled(store, due.id);
+  assert.equal(checks, 2);
+  assert.equal((await store.get("agent", due.id)).nextRunAt, undefined);
+  assert.equal((await store.list("run")).length, 0);
+  native.state.waitForMembership = undefined;
+  native.state.membershipRole = "org:admin";
+  await store.update("agent", due.id, {
+    cronExpression: due.cronExpression,
+    nextRunAt: due.nextRunAt,
+    scheduleDisabledReason: undefined,
+  });
   await enqueueScheduled(store, due.id);
   assert.deepEqual(
     (await store.list("run")).map((run) => run.startedBy),
