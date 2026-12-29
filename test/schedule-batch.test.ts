@@ -139,27 +139,28 @@ test(
           enqueueScheduled(new PostgresStore(row.owner), row.id, row.defer),
         ),
       );
-    for (const start of [0, 1]) {
-      await t.test(
-        `five single crons leave on start from tick ${start}`,
-        async () => {
-          await clear();
-          const blocked = new Set(await seed(19, true));
-          const singles = [];
-          for (let i = 0; i < 5; i++) singles.push(await company(1));
-          for (const tick of [start, start + 1]) {
-            const rows = await dueSchedules(tick);
-            await run(rows.filter((row) => !blocked.has(row.id)));
-          }
-          const runs = await Promise.all(
-            singles.map(({ store }) => store.active()),
-          );
-          assert.deepEqual(
-            runs.flat().map((r) => r.agentId),
-            singles.flatMap(({ ids }) => ids),
-          );
-        },
-      );
+    for (const start of [0, 1, 2, 3]) {
+      if (start < 2)
+        await t.test(
+          `five single crons leave on start from tick ${start}`,
+          async () => {
+            await clear();
+            const blocked = new Set(await seed(19, true));
+            const singles = [];
+            for (let i = 0; i < 5; i++) singles.push(await company(1));
+            for (const tick of [start, start + 1]) {
+              const rows = await dueSchedules(tick);
+              await run(rows.filter((row) => !blocked.has(row.id)));
+            }
+            const runs = await Promise.all(
+              singles.map(({ store }) => store.active()),
+            );
+            assert.deepEqual(
+              runs.flat().map((r) => r.agentId),
+              singles.flatMap(({ ids }) => ids),
+            );
+          },
+        );
       for (const shape of [[30], [15, 15]]) {
         await t.test(
           `${shape.join("+")} waiting fill five slots each on tick ${start}`,
