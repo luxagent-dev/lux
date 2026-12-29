@@ -55,6 +55,7 @@ import {
   eraseDeletedAccountKey,
 } from "./account-openai.ts";
 import { deliverPrepaidUsage, settlePrepaid } from "./prepaid.ts";
+import { deliverProjectIssue } from "./issue-dispatch.ts";
 import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
 import { checkCostAlerts } from "./cost-alerts.ts";
 import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
@@ -233,6 +234,7 @@ export async function nextDispatchDue(changedSince: Date | null) {
     ), due(at) AS (
       SELECT to_timestamp(min((data->>'nextRunAt')::bigint)/1000.0) FROM lux_records
         WHERE kind='agent' AND data->>'archivedAt' IS NULL AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
+      UNION ALL SELECT min(due) FROM lux_issue_deliveries WHERE state='pending'
       UNION ALL SELECT min(next_attempt_at) FROM lux_run_admissions
       UNION ALL SELECT min(next_attempt_at) FROM lux_deployment_events WHERE result='pending'
       UNION ALL SELECT now() WHERE
@@ -990,6 +992,12 @@ async function dispatchCurrent(
       log.error("Metronome usage delivery needs another attempt.", error);
     }
   }
+  if (startWork && Date.now() - started < 20000)
+    try {
+      await deliverProjectIssue(pool);
+    } catch (error) {
+      log.error("Issue delivery needs another attempt.", error);
+    }
   if (startWork && Date.now() - started < 40000)
     try {
       await checkCostAlerts(3, pool, started + 50000);

@@ -5,10 +5,18 @@ import { seal } from "../src/secrets.ts";
 import type { findingFeatureFixture } from "./finding-feature-fixture.ts";
 
 export async function installLinearFixture(
-  app: Awaited<ReturnType<typeof findingFeatureFixture>>,
+  app: Pick<
+    Awaited<ReturnType<typeof findingFeatureFixture>>,
+    "pool" | "owner"
+  >,
 ) {
   process.env.LUX_ENCRYPTION_KEY ||= randomBytes(32).toString("base64");
-  const team = { id: randomUUID(), name: "Engineering", key: "ENG" };
+  const team = {
+    id: randomUUID(),
+    name: "Engineering",
+    key: "ENG",
+    private: true,
+  };
   const otherTeam = { id: randomUUID(), name: "Product", key: "PROD" };
   const existing = {
     id: randomUUID(),

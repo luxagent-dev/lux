@@ -313,6 +313,15 @@ import {
 } from "./repository-address.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
+import { issuePreviewInput, tracker } from "./issue-inputs.ts";
+import {
+  destinations,
+  issueSettings,
+  previewIssue,
+  projectIssues,
+  saveIssueRoute,
+  runIssueAction,
+} from "./issue-tracking.ts";
 import { githubIssueReport } from "./github-issue.ts";
 import { githubIssueDraft } from "./github-issue-draft.ts";
 import {
@@ -1600,6 +1609,40 @@ async function handleHostedAPI(
   }
   if (fixRequestId && !fixRequest[2] && method === "DELETE")
     return send(await cancelFixRequest(store, fixRequestId, userId));
+  if (path === "/api/issue-tracking" && method === "GET")
+    return send(await issueSettings(store));
+  if (path === "/api/issue-tracking/destinations" && method === "GET")
+    return send(
+      await destinations(store, tracker.parse(operationQuery(request).tracker)),
+    );
+  const issues = path.match(
+    /^\/api\/projects\/([a-f0-9-]{36})\/(issue-tracking|issue-preview|issue)$/,
+  );
+  if (issues) {
+    const projectId = issues[1]!;
+    if (issues[2] === "issue-tracking") {
+      if (method === "GET") return send(await projectIssues(store, projectId));
+      if (method === "PUT") {
+        ensure(!access, "Change issue settings in the dashboard.", 403);
+        return send(
+          await saveIssueRoute(store, projectId, await jsonBody(request, 2048)),
+        );
+      }
+    }
+    if (method === "POST" && issues[2] === "issue-preview") {
+      const { findingId } = issuePreviewInput.parse(
+        await jsonBody(request, 512),
+      );
+      return send(await previewIssue(store, projectId, findingId));
+    }
+    if (method === "POST" && issues[2] === "issue") {
+      ensure(!access, "Use the dashboard to file issues.", 403);
+      return send(
+        await runIssueAction(store, projectId, await jsonBody(request, 1024)),
+      );
+    }
+    ensure(false, "Method not allowed.", 405);
+  }
   const githubIssueId = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/github-issue$/,
   )?.[1];
@@ -1609,6 +1652,17 @@ async function handleHostedAPI(
       owner,
       userId,
       githubIssueId,
+    );
+    const finding = await workspace.get("finding", githubIssueId);
+    ensure(
+      !(
+        await workspace.query(
+          "SELECT FROM lux_issue_routes WHERE owner=$1 AND project_id=$2",
+          [workspace.owner, finding.projectId],
+        )
+      ).rowCount,
+      "Use the project's issue preview.",
+      409,
     );
     const report = await githubIssueReport(workspace, githubIssueId);
     if (method === "GET") return send(report);
@@ -1699,9 +1753,27 @@ async function handleHostedAPI(
       allowedTeamId = destination.id;
     }
     const suffix = linearFinding[2];
+    const route = (
+      await workspace.query(
+        `SELECT r.tracker,r.destination,r.label,j.issue_key AS key,j.issue_url AS url
+      FROM lux_records f JOIN lux_issue_routes r ON r.owner=f.owner AND r.project_id::text=f.data->>'projectId'
+      LEFT JOIN lux_jira_links j ON j.owner=f.owner AND j.finding_id=f.id
+      WHERE f.owner=$1 AND f.kind='finding' AND f.id=$2`,
+        [workspace.owner, id],
+      )
+    ).rows[0];
+    if (route && (suffix === "search" || suffix === "teams")) {
+      ensure(
+        route.tracker === "linear",
+        "This project does not use Linear.",
+        409,
+      );
+      allowedTeamId = route.destination;
+    }
     if (suffix === "context" && method === "GET")
       return send({
         ...(await findingLinearContext(workspace, id)),
+        route,
         canSaveDefault:
           workspace.owner === owner &&
           (!access || access.scopes.includes("credentials")),

@@ -143,6 +143,13 @@ export function requiredScope(
     return "read";
   if (method === "POST" && /^\/findings\/[^/]+\/linear\/search$/.test(path))
     return "read";
+  if (method === "POST" && /^\/projects\/[^/]+\/issue-preview$/.test(path))
+    return "read";
+  if (
+    path === "/issue-tracking/destinations" ||
+    (method === "PUT" && /^\/projects\/[^/]+\/issue-tracking$/.test(path))
+  )
+    return "credentials";
   if (method === "PUT" && /^\/projects\/[^/]+\/linear$/.test(path))
     return "credentials";
   if (path.endsWith("/reviews/decision")) return "review";

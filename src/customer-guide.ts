@@ -545,6 +545,42 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/issue-tracking",
+      "read",
+      "List project issue routes and connected trackers in this workspace.",
+    ],
+    [
+      "GET",
+      "/issue-tracking/destinations",
+      "credentials",
+      "List available private destinations for a tracker in workspace settings.",
+    ],
+    [
+      "GET",
+      "/projects/{id}/issue-tracking",
+      "read",
+      "Read the project route, up to 50 recent confirmed findings and 30-day counts. No issues are sent.",
+    ],
+    [
+      "PUT",
+      "/projects/{id}/issue-tracking",
+      "credentials",
+      "Browser only. Save one default tracker for future confirmations. No backfill.",
+    ],
+    [
+      "POST",
+      "/projects/{id}/issue-preview",
+      "read",
+      "Preview a confirmed finding by findingId. Returns the exact issue, links and a preview value without sending anything.",
+    ],
+    [
+      "POST",
+      "/projects/{id}/issue",
+      "write",
+      "Create from {findingId,preview} or link a Linear issue with issueId. Uses the project destination. Agents need one-time approval.",
+    ],
+    [
+      "GET",
       "/findings/{id}/linear/context",
       "read",
       "Read Linear connection, project destination, linked issue and creation state for an authorized finding workspace.",

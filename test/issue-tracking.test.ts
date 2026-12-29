@@ -1,0 +1,227 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import test from "node:test";
+import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { installLinearFixture } from "./linear-fixture.ts";
+import { deliverProjectIssue } from "../src/issue-dispatch.ts";
+
+test(
+  "one project destination and future confirmations only",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async (t) => {
+    const f = await enterpriseFixture("issue-tracking");
+    t.after(() => f.close());
+    process.env.LUX_RUNTIME = "local";
+    const admin = "user_owner",
+      member = "user_operator",
+      viewer = "user_viewer";
+    const workspace = (
+      await f.call(admin, "/workspaces", "POST", { name: "Fieldwork" })
+    ).data.owner;
+    assert(workspace);
+    for (const [who, role] of [
+      [member, "operator"],
+      [viewer, "viewer"],
+    ] as const) {
+      const invite = await f.call(
+        admin,
+        "/workspace/invitations",
+        "POST",
+        { email: who + "@example.test", role },
+        workspace,
+      );
+      assert.equal(
+        (
+          await f.call(who, "/workspace/invitations/accept", "POST", {
+            token: invite.data.token,
+          })
+        ).status,
+        200,
+      );
+    }
+    const owner = workspace;
+    const linear = await installLinearFixture({ owner, pool: f.pool });
+    t.after(linear.restore);
+    let publicSpace = true;
+    const sent: any[] = [];
+    const server = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/rest/api/3/project/FW") {
+        if (!req.headers.authorization && !publicSpace) res.statusCode = 403;
+        return res.end(
+          JSON.stringify({
+            key: "FW",
+            name: "Fieldwork",
+            issueTypes: [{ id: "1", name: "Bug", subtask: false }],
+          }),
+        );
+      }
+      if (req.url === "/rest/api/3/issue") {
+        sent.push(JSON.parse(body).fields);
+        return res.end(JSON.stringify({ key: "FW-12" }));
+      }
+      res.statusCode = 404;
+      res.end("{}");
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    t.after(() => {
+      server.close();
+    });
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const call = (path: string, method = "GET", body?: unknown, user = admin) =>
+      f.call(user, path, method, body, workspace);
+    const connect = () =>
+      call("/integrations/jira", "PUT", {
+        siteUrl: "http://127.0.0.1:" + address.port,
+        email: "a@example.test",
+        apiToken: "test-token",
+        projectKey: "FW",
+      });
+    assert.equal((await connect()).status, 200);
+    const insert = async (kind: string, data: Record<string, unknown>) => {
+      const id = randomUUID();
+      await f.pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
+        [owner, kind, id, { id, ...data }],
+      );
+      return id;
+    };
+    const id = await insert("project", { name: "Checkout" }),
+      other = await insert("project", { name: "Mobile" });
+    const finding = (data: Record<string, unknown> = {}) =>
+      insert("finding", {
+        projectId: id,
+        status: "confirmed",
+        severity: "high",
+        title: "private@example.test",
+        note: "secret note",
+        actual: "restricted body",
+        runId: randomUUID(),
+        createdAt: new Date().toISOString(),
+        ...data,
+      });
+    const base = "/projects/" + id + "/issue",
+      settings = base + "-tracking";
+    const options = async (tracker: string) =>
+      (await call("/issue-tracking/destinations?tracker=" + tracker)).data[0];
+    const save = (route: any, user = admin) =>
+      call(settings, "PUT", route, user);
+    const preview = (findingId: string, user = member) =>
+      call(base + "-preview", "POST", { findingId }, user);
+    const old = await finding(),
+      wrong = await finding({ projectId: other });
+    const start = await call(settings);
+    assert.equal(start.data.route.mode, "manual");
+    assert.equal(start.data.route.tracker, "lux");
+    const team = await options("linear"),
+      jira = await options("jira");
+    const route = (d: any, revision: string | null, mode = "manual") => ({
+      revision,
+      tracker: d.tracker,
+      connection: d.connection,
+      destination: d.destination,
+      mode,
+    });
+    assert.equal((await save(route(team, null), member)).status, 403);
+    assert.equal(
+      (await save({ ...route(team, null), destination: linear.otherTeam.id }))
+        .status,
+      409,
+    );
+    assert.equal((await save(route(jira, null))).status, 409);
+    publicSpace = false;
+    const saved = await save(route(team, null, "high"));
+    assert.equal(saved.status, 200, JSON.stringify(saved.data));
+    assert.equal((await save(route(team, null))).status, 409);
+    assert.equal((await preview(wrong)).status, 404);
+    assert.equal((await f.call(admin, settings)).status, 404);
+    const before = await preview(old);
+    assert.equal(before.status, 200, JSON.stringify(before.data));
+    assert.doesNotMatch(
+      JSON.stringify(before.data),
+      /private@|secret note|restricted body/,
+    );
+    assert.equal(await deliverProjectIssue(f.pool), false);
+    await finding({ severity: "low" });
+    await finding({ status: "suspected" });
+    await finding({ duplicateOf: old });
+    await finding({ regressionOf: old });
+    assert.equal(await deliverProjectIssue(f.pool), false);
+    const fresh = await finding({ status: "candidate" });
+    await f.pool.query(
+      `UPDATE lux_records SET data=data||'{"status":"confirmed"}'::jsonb WHERE id=$1`,
+      [fresh],
+    );
+    assert.equal(await deliverProjectIssue(f.pool), true);
+    assert.equal(linear.created.length, 1);
+    assert.equal(
+      linear.created[0]!.description,
+      (await preview(fresh)).data.issue.body,
+    );
+    assert.equal(await deliverProjectIssue(f.pool), false);
+    const action = { findingId: old, preview: before.data.preview };
+    assert.equal((await call(base, "POST", action, viewer)).status, 403);
+    assert.equal(
+      (
+        await call(
+          base,
+          "POST",
+          { ...action, issueId: linear.privateIssue.id },
+          member,
+        )
+      ).status,
+      403,
+    );
+    const create = () => call(base, "POST", action, member);
+    const results = await Promise.all([create(), create()]);
+    assert(
+      results.some((r) => r.status === 200),
+      JSON.stringify(results.map((r) => r.data)),
+    );
+    assert.equal((await create()).status, 200);
+    assert.equal(linear.created.length, 2);
+    const lost = await finding();
+    linear.loseNextResponse();
+    const retry = {
+      findingId: lost,
+      preview: (await preview(lost)).data.preview,
+    };
+    assert.equal((await call(base, "POST", retry)).status, 409);
+    assert.equal((await call(base, "POST", retry)).status, 200);
+    assert.equal(linear.created.length, 3);
+    const next = await save(route(jira, saved.data.revision, "all"));
+    assert.equal(next.status, 200);
+    await deliverProjectIssue(f.pool);
+    assert.equal((await preview(old)).data.link.tracker, "linear");
+    assert.equal((await create()).status, 409);
+    assert.equal(
+      (await call("/findings/" + old + "/jira", "POST", {})).status,
+      409,
+    );
+    assert.equal(sent.length, 0);
+    const low = await finding({ severity: "low" });
+    const sample = (await preview(low)).data.issue;
+    assert.equal(sent.length, 0);
+    await deliverProjectIssue(f.pool);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].summary, sample.title);
+    assert.equal(sent[0].description.content[0].content[0].text, sample.body);
+    assert.doesNotMatch(
+      JSON.stringify(sent),
+      /private@|secret note|restricted body/,
+    );
+    await finding();
+    publicSpace = true;
+    await deliverProjectIssue(f.pool);
+    assert.equal(sent.length, 1);
+    await finding();
+    await connect();
+    await deliverProjectIssue(f.pool);
+    assert.equal((await call(settings)).data.route.active, false);
+    assert.equal(sent.length, 1);
+  },
+);

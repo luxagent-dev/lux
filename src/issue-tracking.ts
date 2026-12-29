@@ -1,0 +1,415 @@
+import { appOrigin } from "./agent-oauth.ts";
+import { requireAccountNotDeleted } from "./account-status.ts";
+import { ensure, type Finding } from "./domain.ts";
+import { findingCodePattern } from "./finding-code.ts";
+import { installationRepositories } from "./github-deployments.ts";
+import { githubIssueDraft } from "./github-issue-draft.ts";
+import { createJiraIssue, requirePrivateJira } from "./jira.ts";
+import { createLinearIssue, linearTeams, linkLinearIssue } from "./linear.ts";
+import { messageLinks } from "./message-links.ts";
+import type { PostgresStore } from "./postgres.ts";
+import { digest } from "./secrets.ts";
+import {
+  currentWorkspaceRequest,
+  requireWorkspaceGrant,
+} from "./workspace-request.ts";
+import { workspacePolicy } from "./workspace-policy.ts";
+import {
+  issueActionInput,
+  issueSettingsInput,
+  type IssueSettings,
+  type Tracker,
+  type Destination,
+} from "./issue-inputs.ts";
+
+export type Route = IssueSettings & { label: string; active: boolean };
+const lux: Destination = {
+  tracker: "lux",
+  destination: "",
+  label: "Lux only",
+  connection: "",
+};
+type Connection = { id: string; name: string; site: string; key: string };
+async function connections(store: PostgresStore) {
+  const { rows } = await store.query(
+    `SELECT routing_id AS id,workspace_name AS name,'linear' AS tracker,'' AS site,'' AS key FROM lux_linear_connections WHERE owner=$1
+    UNION ALL SELECT routing_id,project_name,'jira',site_url,project_key FROM lux_jira_connections WHERE owner=$1
+    UNION ALL SELECT NULL,account_login,'github','',installation_id::text FROM lux_github_installations WHERE owner=$1`,
+    [store.owner],
+  );
+  return {
+    linear: rows.find((r) => r.tracker === "linear") as Connection | undefined,
+    jira: rows.find((r) => r.tracker === "jira") as Connection | undefined,
+    github: rows.filter((r) => r.tracker === "github") as Connection[],
+  };
+}
+
+// This is the only picker that consults providers. Reads and previews use local
+// records, including when the provider is unavailable.
+export async function destinations(
+  store: PostgresStore,
+  tracker: Tracker,
+): Promise<Destination[]> {
+  if (tracker === "lux") return [lux];
+  const c = await connections(store);
+  if (tracker === "jira")
+    return c.jira
+      ? [
+          {
+            tracker,
+            connection: c.jira.id,
+            destination: c.jira.key,
+            label: `${c.jira.name} (${c.jira.key}) · ${new URL(c.jira.site).host}`,
+          },
+        ]
+      : [];
+  if (tracker === "linear") {
+    const id = c.linear?.id;
+    return id
+      ? (await linearTeams(store))
+          .filter((t) => t.private === true)
+          .map((t) => ({
+            tracker,
+            destination: t.id,
+            label: t.name,
+            connection: id,
+          }))
+      : [];
+  }
+  const options: Destination[] = [];
+  for (const { key } of c.github) {
+    for (let page = 1; page <= 10; page++) {
+      const result = await installationRepositories(store, Number(key), page);
+      for (const repo of result.repositories)
+        if (repo.private === true)
+          options.push({
+            tracker,
+            connection: key,
+            destination: String(repo.id),
+            label: repo.full_name,
+          });
+      if (!result.hasMore) break;
+    }
+  }
+  return options;
+}
+
+const routeColumns = `p.id,p.data->>'name' AS name,r.revision,COALESCE(r.tracker,CASE WHEN c.owner IS NOT NULL THEN 'linear' ELSE 'lux' END) AS tracker,
+  COALESCE(r.mode,'manual') AS mode,COALESCE(r.destination,CASE WHEN c.owner IS NOT NULL THEN d.team_id::text ELSE '' END) AS destination,
+  COALESCE(r.label,CASE WHEN c.owner IS NOT NULL THEN d.team_name ELSE 'Lux only' END) AS label,COALESCE(r.connection,'') AS connection,
+  CASE r.tracker WHEN 'linear' THEN EXISTS(SELECT FROM lux_linear_connections WHERE owner=p.owner AND routing_id::text=r.connection)
+    WHEN 'jira' THEN EXISTS(SELECT FROM lux_jira_connections WHERE owner=p.owner AND routing_id::text=r.connection AND project_key=r.destination)
+    WHEN 'github' THEN EXISTS(SELECT FROM lux_github_installations WHERE owner=p.owner AND installation_id::text=r.connection)
+    ELSE true END AS active`;
+async function routes(store: PostgresStore, id?: string) {
+  return (
+    await store.query(
+      `SELECT ${routeColumns} FROM lux_records p
+    LEFT JOIN lux_issue_routes r ON r.owner=p.owner AND r.project_id=p.id
+    LEFT JOIN lux_linear_project_defaults d ON d.owner=p.owner AND d.project_id=p.id
+    LEFT JOIN lux_linear_connections c ON c.owner=d.owner AND c.workspace_id=d.workspace_id
+    WHERE p.kind='project' AND p.owner=$1 AND ($2::uuid IS NULL OR p.id=$2) ORDER BY p.sequence DESC`,
+      [store.owner, id ?? null],
+    )
+  ).rows as (Route & { id: string; name: string })[];
+}
+export async function issueRoute(store: PostgresStore, id: string) {
+  const route = (await routes(store, id))[0];
+  ensure(route, "Project not found.", 404);
+  return route;
+}
+export async function issueSettings(store: PostgresStore) {
+  const c = await connections(store);
+  return {
+    projects: await routes(store),
+    connected: {
+      linear: c.linear?.name,
+      jira: c.jira?.name,
+      github: c.github.map((i) => i.name).join(", "),
+    },
+  };
+}
+
+async function privateDestination(store: PostgresStore, route: Destination) {
+  if (route.tracker === "jira") {
+    const { jira } = await connections(store);
+    ensure(
+      jira && jira.id === route.connection && jira.key === route.destination,
+      "Reconnect Jira and choose the space again.",
+      409,
+    );
+    await requirePrivateJira(jira.site, jira.key);
+  }
+}
+export async function saveIssueRoute(
+  store: PostgresStore,
+  id: string,
+  input: unknown,
+) {
+  const value = issueSettingsInput.parse(input);
+  ensure(
+    value.mode === "manual" ||
+      value.tracker === "linear" ||
+      value.tracker === "jira",
+    "This tracker only supports manual creation.",
+  );
+  const selected = (await destinations(store, value.tracker)).find(
+    (o) =>
+      o.destination === value.destination && o.connection === value.connection,
+  );
+  ensure(
+    selected,
+    "Choose a private destination available to this workspace.",
+    409,
+  );
+  await privateDestination(store, selected);
+  return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
+    const current = await issueRoute(store, id);
+    ensure(
+      current.revision === value.revision,
+      "Issue settings changed. Reload before saving.",
+      409,
+    );
+    const actor = currentWorkspaceRequest()?.actor ?? store.owner;
+    if (value.mode !== "manual")
+      ensure(
+        (await workspacePolicy(store)).exportRoles.includes("admin"),
+        "Workspace policy blocks automatic issue creation.",
+        403,
+      );
+    await store.query(
+      `INSERT INTO lux_issue_routes(owner,project_id,actor,tracker,destination,label,connection,mode)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(owner,project_id) DO UPDATE SET actor=$3,tracker=$4,destination=$5,label=$6,connection=$7,mode=$8,revision=gen_random_uuid()`,
+      [
+        store.owner,
+        id,
+        actor,
+        value.tracker,
+        value.destination,
+        selected.label,
+        value.connection,
+        value.mode,
+      ],
+    );
+    const saved = await issueRoute(store, id);
+    ensure(
+      saved.active,
+      "The connection changed. Choose the destination again.",
+      409,
+    );
+    return saved;
+  });
+}
+
+const joins = `LEFT JOIN lux_linear_links l ON l.owner=f.owner AND l.finding_id=f.id
+  LEFT JOIN lux_jira_links j ON j.owner=f.owner AND j.finding_id=f.id
+  LEFT JOIN lux_linear_creations a ON a.owner=f.owner AND a.finding_id=f.id
+  LEFT JOIN lux_jira_creations b ON b.owner=f.owner AND b.finding_id=f.id`;
+const eligible = `f.data->>'status'='confirmed' AND f.data->>'duplicateOf' IS NULL AND f.data->>'regressionOf' IS NULL
+  AND f.data->>'notABugReason' IS NULL AND f.data->>'fixedAt' IS NULL AND f.data->>'closeReason' IS NULL
+  AND l.owner IS NULL AND j.owner IS NULL AND a.owner IS NULL AND b.owner IS NULL`;
+
+export async function projectIssues(store: PostgresStore, id: string) {
+  const route = await issueRoute(store, id);
+  const { rows } = await store.query(
+    `SELECT f.id,f.data->>'code' AS code,f.data->>'severity' AS severity,
+      l.issue_identifier AS linear,j.issue_key AS jira,
+      count(*) FILTER (WHERE ${eligible}) OVER ()::int AS total,
+      count(*) FILTER (WHERE ${eligible} AND f.data->>'severity' IN ('critical','high')) OVER ()::int AS high
+    FROM lux_records f ${joins} WHERE f.owner=$1 AND f.kind='finding' AND f.data->>'projectId'=$2
+      AND f.data->>'status'='confirmed' AND f.data->>'duplicateOf' IS NULL
+      AND f.data->>'createdAt'>=to_char(now() AT TIME ZONE 'UTC'-interval '30 days','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+    ORDER BY (${eligible}) DESC,f.sequence DESC LIMIT 50`,
+    [store.owner, id],
+  );
+  const findings = rows.map(({ id, code, severity, linear, jira }) => ({
+    id: id as string,
+    code: code as string,
+    severity: severity as string,
+    linear: linear as string | null,
+    jira: jira as string | null,
+  }));
+  const sample =
+    rows[0]?.total > 0
+      ? await store.get("finding", findings[0]!.id)
+      : undefined;
+  const examples = sample
+    ? {
+        linear: await contents(store, sample, "linear"),
+        jira: await contents(store, sample, "jira"),
+        github: await contents(store, sample, "github"),
+      }
+    : undefined;
+  return {
+    route,
+    findings,
+    examples,
+    volume: {
+      high: Number(rows[0]?.high ?? 0),
+      all: Number(rows[0]?.total ?? 0),
+    },
+  };
+}
+
+// Free text, evidence, source paths, team notes and reproduction data stay
+// inside Lux. The same values are displayed, approved, and sent.
+async function contents(store: PostgresStore, f: Finding, tracker: Tracker) {
+  ensure(
+    ["critical", "high", "medium", "low"].includes(f.severity),
+    "Invalid finding severity.",
+  );
+  const links =
+    tracker === "github"
+      ? await messageLinks(appOrigin(), "github")
+      : await messageLinks(
+          appOrigin(),
+          tracker === "jira" ? "jira" : "linear",
+          store,
+          [f.id],
+        );
+  const sourceUrl = links.url("finding", f.id);
+  const code = f.code && findingCodePattern.test(f.code) ? f.code : f.id;
+  const title = `Lux finding ${code}`;
+  const severity = `Severity: ${f.severity}`;
+  return {
+    title,
+    sourceUrl,
+    body:
+      tracker === "jira"
+        ? severity
+        : `${severity}\n\n[View finding in Lux](${sourceUrl})`,
+  };
+}
+export async function previewIssue(
+  store: PostgresStore,
+  id: string,
+  findingId: string,
+) {
+  const route = await issueRoute(store, id);
+  const f = await store.get("finding", findingId);
+  ensure(f.projectId === id, "Finding not found.", 404);
+  ensure(
+    f.status === "confirmed" &&
+      !f.duplicateOf &&
+      !f.regressionOf &&
+      !f.notABugReason &&
+      !f.fixedAt &&
+      !f.closeReason,
+    "Choose an open, confirmed finding.",
+    409,
+  );
+  const { rows } = await store.query(
+    `SELECT l.issue_identifier AS linear,l.issue_url AS "linearUrl",j.issue_key AS jira,j.issue_url AS "jiraUrl",
+    a.team_id AS "pendingTeam",b.project_key AS "pendingSpace",b.site_url AS "pendingSite",d.state AS delivery
+    FROM lux_records f ${joins} LEFT JOIN lux_issue_deliveries d ON d.owner=f.owner AND d.finding_id=f.id
+    WHERE f.kind='finding' AND f.owner=$1 AND f.id=$2`,
+    [store.owner, f.id],
+  );
+  const row = rows[0];
+  ensure(row, "Finding not found.", 404);
+  const link = row.linear
+    ? { tracker: "linear", key: String(row.linear), url: String(row.linearUrl) }
+    : row.jira
+      ? { tracker: "jira", key: String(row.jira), url: String(row.jiraUrl) }
+      : null;
+  const issue = await contents(store, f, route.tracker);
+  const preview = digest(
+    JSON.stringify([store.owner, id, f.id, route.revision, issue]),
+  );
+  return {
+    route,
+    issue,
+    preview,
+    link,
+    pending: !link && !!(row.pendingTeam || row.pendingSpace),
+    delivery: row.delivery as string | null,
+    draft:
+      route.tracker === "github" &&
+      route.active &&
+      !link &&
+      !row.pendingTeam &&
+      !row.pendingSpace
+        ? githubIssueDraft(issue, route.label).url
+        : undefined,
+  };
+}
+
+export async function runIssueAction(
+  store: PostgresStore,
+  id: string,
+  input: unknown,
+  authorize?: () => Promise<void>,
+) {
+  const action = issueActionInput.parse(input);
+  const { route, issue, link, preview } = await previewIssue(
+    store,
+    id,
+    action.findingId,
+  );
+  ensure(
+    route.revision && route.active && preview === action.preview,
+    "Preview this finding again before continuing.",
+    409,
+  );
+  ensure(
+    route.tracker === "linear" || route.tracker === "jira",
+    "This project has no connected issue writer.",
+    409,
+  );
+  ensure(
+    !action.issueId || route.tracker === "linear",
+    "Only Linear supports linking an existing issue.",
+    409,
+  );
+  await authorize?.();
+  if (link) {
+    ensure(
+      link.tracker === route.tracker,
+      "This finding already has a linked issue.",
+      409,
+    );
+    if (!action.issueId) return link;
+  }
+  const validate = async () => {
+    await requireWorkspaceGrant(store);
+    await authorize?.();
+    const latest = await previewIssue(store, id, action.findingId);
+    ensure(
+      latest.preview === preview && latest.route.active,
+      "Preview this finding again before continuing.",
+      409,
+    );
+  };
+  const payload = { ...issue, revision: route.revision, validate };
+  if (route.tracker === "jira") {
+    await privateDestination(store, route);
+    return createJiraIssue(store, action.findingId, {}, validate, payload);
+  }
+  if (action.issueId) {
+    ensure(
+      (await destinations(store, "linear")).some(
+        (t) =>
+          t.destination === route.destination &&
+          t.connection === route.connection,
+      ),
+      "Choose a private Linear team.",
+      409,
+    );
+    return linkLinearIssue(
+      store,
+      action.findingId,
+      { issueId: action.issueId },
+      route.destination,
+      payload,
+    );
+  }
+  return createLinearIssue(
+    store,
+    action.findingId,
+    { teamId: route.destination },
+    route.destination,
+    undefined,
+    payload,
+  );
+}

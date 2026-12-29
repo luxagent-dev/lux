@@ -164,6 +164,25 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   // the credentials policy. Approval without values uses the roles below.
   "POST /quickstart/approve": { roles: ["admin", "operator"] },
   "GET /reviews/media": { roles: ["admin", "operator", "viewer"] },
+  "GET /issue-tracking": { roles: ["admin", "operator", "viewer"] },
+  "GET /issue-tracking/destinations": {
+    roles: ["admin"],
+    policy: "credentials",
+  },
+  "GET /projects/{id}/issue-tracking": {
+    roles: ["admin", "operator", "viewer"],
+  },
+  "PUT /projects/{id}/issue-tracking": {
+    roles: ["admin"],
+    policy: "credentials",
+  },
+  "POST /projects/{id}/issue-preview": {
+    roles: ["admin", "operator", "viewer"],
+  },
+  "POST /projects/{id}/issue": {
+    roles: ["admin", "operator"],
+    policy: "export",
+  },
   "GET /findings/{id}/linear/context": {
     roles: ["admin", "operator", "viewer"],
   },
@@ -172,7 +191,10 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "POST /findings/{id}/linear/search": {
     roles: ["admin", "operator", "viewer"],
   },
-  "POST /findings/{id}/linear": { roles: ["admin", "operator"] },
+  "POST /findings/{id}/linear": {
+    roles: ["admin", "operator"],
+    policy: "export",
+  },
   "GET /projects/{id}/linear": { roles: ["admin", "operator", "viewer"] },
   "PUT /projects/{id}/linear": { roles: ["admin"], policy: "credentials" },
   "POST /diagnostics/browser": { roles: ["admin", "operator"] },
@@ -312,7 +334,10 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "PUT /integrations/jira": { roles: ["admin"], policy: "credentials" },
   "DELETE /integrations/jira": { roles: ["admin"], policy: "credentials" },
   "GET /findings/{id}/jira": { roles: ["admin", "operator", "viewer"] },
-  "POST /findings/{id}/jira": { roles: ["admin", "operator"] },
+  "POST /findings/{id}/jira": {
+    roles: ["admin", "operator"],
+    policy: "export",
+  },
   "GET /account/webhook/recipients": {
     roles: ["admin"],
     policy: "credentials",
