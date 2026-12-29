@@ -299,8 +299,9 @@ function redactRecordUrl(value: unknown, secrets: string[]): unknown {
 export function redactRecord<T extends object>(
   record: T,
   secrets: string[] = [],
+  options?: { serializedTrace?: boolean },
 ): T {
-  const clean = redact(record, secrets);
+  const clean = redact(record, secrets, options);
   if ("trace" in record && record.trace) {
     const trace = traceStepSchema.parse(record.trace);
     (clean as Record<string, unknown>).trace = {

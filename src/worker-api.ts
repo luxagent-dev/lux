@@ -202,7 +202,9 @@ async function workerInsert(
       checkTraceText(checked, 403);
       // A validated trace has only text. Never truncate a piece to make
       // room for a short login expanding to a longer redaction marker.
-      const clean = redactRecord(checked, secrets);
+      const clean = redactRecord(checked, secrets, {
+        serializedTrace: Boolean(trace.parts || trace.fragmentOf),
+      });
       const compact = clean.observation.body!.length > TRACE_PART;
       if (compact)
         clean.observation.body = clean.observation.body!.replaceAll(

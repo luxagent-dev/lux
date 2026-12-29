@@ -1472,7 +1472,11 @@ export function secretVariants(values: string[]) {
     ),
   ].sort((a, b) => b.length - a.length);
 }
-export function redact<T>(value: T, extraSecrets: string[] = []): T {
+export function redact<T>(
+  value: T,
+  extraSecrets: string[] = [],
+  options?: { serializedTrace?: boolean },
+): T {
   const reference = (v: unknown) => {
     if (typeof v !== "string") return false;
     try {
@@ -1486,7 +1490,15 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
   // A tool result can already be JSON, and saving the trace serializes it
   // again. Backslashes escaping the closing quote belong to that JSON.
   // A split piece can also end between the backslashes and the quote.
-  const masked = (value: string, next: string | undefined) => {
+  const masked = (
+    value: string,
+    next: string | undefined,
+    fullPiece: boolean,
+  ) => {
+    // A worker splits the serialized message at a fixed offset, even if
+    // that leaves only the beginning of a marker at the end of this piece.
+    if (fullPiece && next === undefined && "[redacted]".startsWith(value))
+      return value;
     if (/^\[redacted\]\\*$/.test(value)) return value;
     let end = value.length;
     if (next === '"') while (end && value[end - 1] === "\\") end--;
@@ -1514,17 +1526,26 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
           .split("[redacted]")
           .map((part) => part.split(secret).join("[redacted]"))
           .join("[redacted]");
+      // Stop at an already masked value before an escaped line break so
+      // the next line stays intact and is checked for its own matches.
+      const trace = options?.serializedTrace === true && key === "body";
+      const fullPiece = trace && v.length === TRACE_PART;
       return s
         .replace(/\blux_browser_[A-Za-z0-9_-]+\b/g, "[redacted]")
         .replace(
-          /Bearer\s+([^\s"<>]+)/gi,
+          trace
+            ? /Bearer\s+(\[redacted\](?=\\[nrt])|[^\s"<>]+)/gi
+            : /Bearer\s+([^\s"<>]+)/gi,
           (match, value: string, offset: number, text: string) =>
             reference(match)
               ? match
-              : "Bearer " + masked(value, text[offset + match.length]),
+              : "Bearer " +
+                masked(value, text[offset + match.length], fullPiece),
         )
         .replace(
-          /((?:token|password|secret|api_key|code)=)([^&\s"<>]*)/gi,
+          trace
+            ? /((?:token|password|secret|api_key|code)=)(\[redacted\](?=\\[nrt])|[^&\s"<>]*)/gi
+            : /((?:token|password|secret|api_key|code)=)([^&\s"<>]*)/gi,
           (
             match,
             prefix: string,
@@ -1535,7 +1556,7 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
             prefix +
             (reference(value)
               ? value
-              : masked(value, text[offset + match.length])),
+              : masked(value, text[offset + match.length], fullPiece)),
         )
         .replace(
           /("(?:password|secret|token|access_token|refresh_token|api_key)"\s*:\s*")([^"]*)/gi,
