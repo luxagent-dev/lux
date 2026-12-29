@@ -25,6 +25,8 @@ Each operation of the [API](/api) is a tool. Its name is the method and the path
 
 `lux_get_guide` returns a guide to all of them. An agent should read it first.
 
+To look something up in these docs, an agent can read [the list of pages](https://docs.luxagent.dev/llms.txt). Each one is also Markdown: add `.md` to its address.
+
 A tool takes the values in the path by name, such as `id`, and the rest as `body` or `query`. Tools that start or create something also need an `idempotencyKey`, which stops the same action from happening twice.
 
 ## Permissions
