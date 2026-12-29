@@ -980,9 +980,11 @@ try {
       const state = () =>
         agents.evaluate((box) => {
           const all = [...box.children] as HTMLImageElement[];
+          // Until the script starts, the stylesheet alone shows the first logo.
+          const opacity = all.map((logo) => getComputedStyle(logo).opacity);
           return {
-            logo: all.findIndex((logo) => logo.style.opacity === "1"),
-            shown: all.filter((logo) => Number(logo.style.opacity) > 0).length,
+            logo: opacity.indexOf("1"),
+            shown: opacity.filter((value) => Number(value) > 0).length,
             filter: (box as HTMLElement).style.filter,
             loaded: all.filter((logo) => logo.naturalWidth).length,
           };

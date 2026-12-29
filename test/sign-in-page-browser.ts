@@ -201,7 +201,7 @@ async function forms({ origin, pool, token }: App) {
       }
       const host = page.locator("[data-waiting-for-form]");
       await host.waitFor({ state: "attached" });
-      // The page has started. What follows has eight seconds, until the page says that it is slow.
+      // The page has started. What follows has ten seconds, until the page says that it is slow.
       await session.send("Emulation.setCPUThrottlingRate", { rate: 1 });
       if (!(await link.evaluate((el) => el === document.activeElement)))
         focusFailures.push(`${path} at ${width}: link lost focus on hydration`);
