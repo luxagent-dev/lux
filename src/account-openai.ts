@@ -366,13 +366,15 @@ const erasable = `k.deleted_at IS NOT NULL AND NOT (
     OR (${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT(data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))
     OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(jsonb_build_array(data->>'sessionId',data->>'explorerSessionId') || COALESCE(data->'verifierSessionIds','[]'::jsonb)) s(id) WHERE s.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM lux_sessions tracked WHERE tracked.owner=k.owner AND tracked.run_id=lux_records.id AND tracked.session_id=s.id AND tracked.closed))
   )))`;
-// Deleted accounts k that still hold credentials and can be erased now. The
+// Deleted accounts k that still have data to erase and are ready now. The
 // dispatcher's due check and its selection use this, so an account whose
 // cleanup is blocked is not retried every minute. What unblocks one is a
 // customer write, which wakes the dispatcher, or dispatcher work, which keeps
 // it awake.
 export const ERASABLE_DELETED_ACCOUNT = `${erasable} AND (k.value IS NOT NULL
   OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner)
+  OR EXISTS(SELECT 1 FROM lux_files f WHERE f.owner=k.owner)
+  OR EXISTS(SELECT 1 FROM lux_google_journal j WHERE j.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner)

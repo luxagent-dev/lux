@@ -57,10 +57,19 @@ function Row({ page }: { page: NavigationPage }) {
           {logo ? (
             <span
               aria-hidden="true"
-              className="size-4 shrink-0 bg-current"
-              style={{
-                mask: `url(/connections/${logo}.svg) center / contain no-repeat`,
-              }}
+              className="size-4 shrink-0"
+              style={
+                here && logo !== "github"
+                  ? {
+                      background: `url(/connections/${logo}.svg) center / contain no-repeat`,
+                    }
+                  : {
+                      mask: `url(/connections/${logo}.svg) center / contain no-repeat`,
+                      backgroundColor: here
+                        ? "light-dark(black, white)"
+                        : "currentColor",
+                    }
+              }
             />
           ) : (
             <Icon name={icon as IconName} className="size-4" />

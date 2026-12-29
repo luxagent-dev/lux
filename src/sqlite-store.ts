@@ -5,7 +5,15 @@ import type { KnownFindingsQuery, FindingVerdict } from "./finding-history.ts";
 // Single-operator local runs and isolated workflow checks share this store.
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, createHash } from "node:crypto";
-import { mkdirSync, chmodSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  statSync,
+} from "node:fs";
 import { join } from "node:path";
 import { ACTIVE, ensure, evidenceSummary } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
@@ -13,6 +21,26 @@ import type { TraceCursor, RunSelection } from "./storage.ts";
 import { canTransitionRun, runFinished } from "./run-transitions.ts";
 
 type TransactionScope = { state: "active" | "finished" };
+
+function openDatabaseFile(path: string) {
+  try {
+    return openSync(path, "wx", 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  try {
+    return openSync(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+  } catch (error) {
+    ensure(
+      (error as NodeJS.ErrnoException).code !== "ELOOP",
+      "lux.sqlite cannot be a symbolic link.",
+    );
+    throw error;
+  }
+}
 
 export class Store {
   private database: DatabaseSync;
@@ -38,8 +66,22 @@ export class Store {
   }
   constructor(directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    this.database = new DatabaseSync(join(directory, "lux.sqlite"));
-    chmodSync(join(directory, "lux.sqlite"), 0o600);
+    ensure(
+      process.platform === "win32" || !(statSync(directory).mode & 0o022),
+      "Other users can write to the run folder. Run chmod go-w <folder> and try again.",
+    );
+    const path = join(directory, "lux.sqlite");
+    const file = openDatabaseFile(path);
+    try {
+      ensure(
+        fstatSync(file).isFile(),
+        "The local database must be a regular file.",
+      );
+      fchmodSync(file, 0o600);
+    } finally {
+      closeSync(file);
+    }
+    this.database = new DatabaseSync(path);
     this.db
       .exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)));
@@ -199,24 +241,46 @@ export class Store {
     }
     return row;
   }
+  private withRunWrite<T>(write: () => T): T {
+    // Check ownership before reusing the caller's BEGIN IMMEDIATE. Otherwise
+    // take the write lock before reading a run that another process can stop.
+    const db = this.db;
+    if (this.activeTransaction) return write();
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = write();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
   update<K extends keyof Records>(
     kind: K,
     id: string,
     changes: Partial<Omit<Records[K], keyof RecordBase>>,
   ): Records[K] {
+    const write = () => this.applyUpdate(kind, id, changes, this.get(kind, id));
+    return kind === "run" ? this.withRunWrite(write) : write();
+  }
+  private applyUpdate<K extends keyof Records>(
+    kind: K,
+    id: string,
+    changes: Partial<Omit<Records[K], keyof RecordBase>>,
+    current: Records[K],
+  ): Records[K] {
     if (kind === "run" && "state" in changes) {
       // oxlint-disable-next-line typescript/consistent-type-assertions -- `kind === "run"` does not narrow the generic K.
       const patch = { ...changes } as Partial<Run>;
-      if (
-        !canTransitionRun(this.get("run", id), patch.state!, patch.continuation)
-      ) {
+      if (!canTransitionRun(current as Run, patch.state!, patch.continuation)) {
         delete patch.state;
         delete patch.completedAt;
       }
       changes = patch as typeof changes;
     }
     const row = {
-      ...this.get(kind, id),
+      ...current,
       ...changes,
       id,
       updatedAt: new Date().toISOString(),
@@ -391,17 +455,19 @@ export class Store {
     this.db.close();
   }
   reserveAction(runId: string, cleanup: boolean) {
-    const run = this.get("run", runId);
-    ensure(
-      cleanup
-        ? run.state === "cleaning"
-        : ["running", "verifying"].includes(run.state),
-      "Run is not accepting actions.",
-    );
-    if (!cleanup) {
-      ensure(Date.now() < run.deadline, "Run limit reached.");
-      this.update("run", runId, { actions: run.actions + 1 });
-    }
-    return { state: run.state, deadline: run.deadline };
+    return this.withRunWrite(() => {
+      const run = this.get("run", runId);
+      ensure(
+        cleanup
+          ? run.state === "cleaning"
+          : ["running", "verifying"].includes(run.state),
+        "Run is not accepting actions.",
+      );
+      if (!cleanup) {
+        ensure(Date.now() < run.deadline, "Run limit reached.");
+        this.applyUpdate("run", runId, { actions: run.actions + 1 }, run);
+      }
+      return { state: run.state, deadline: run.deadline };
+    });
   }
 }

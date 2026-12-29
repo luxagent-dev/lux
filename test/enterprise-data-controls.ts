@@ -1,3 +1,4 @@
+import { sendableDeliveries } from "../src/outgoing-webhook.ts";
 import { processRunDataDeletions } from "../src/run-data-deletions.ts";
 import { seal } from "../src/secrets.ts";
 // Failures: a privacy setting corrupts IDs or live image delivery, retained
@@ -169,14 +170,30 @@ try {
     "INSERT INTO lux_sessions(session_id,run_id,owner,closed) VALUES('sess_data_deletion',$1,$2,true)",
     [run.id, owner],
   );
-  await store.insert("evidence", {
+  const imported = await store.insert("evidence", {
     runId: run.id,
     phase: "explore",
-    kind: "http",
-    action: { method: "GET" },
-    observation: { body: "Second saved observation" },
-    contextId: "offline",
+    kind: "mcp",
+    action: {
+      args: {
+        data: "fixture@example.test",
+        sha256: { owner: "fixture@example.test" },
+        mediaType: ["fixture@example.test", "text/plain"],
+      },
+    },
+    observation: {
+      body: "Second saved observation",
+      details: { data: "fixture@example.test" },
+    },
+    contextId: "offline-mcp",
   });
+  const retained = await store.get("evidence", imported.id);
+  assert.deepEqual(retained.action.args, {
+    data: "[redacted]",
+    sha256: { owner: "[redacted]" },
+    mediaType: ["[redacted]", "text/plain"],
+  });
+  assert.deepEqual(retained.observation.details, { data: "[redacted]" });
   const findingId = randomUUID();
   await f.pool.query(
     "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
@@ -195,11 +212,36 @@ try {
     "INSERT INTO lux_jira_creations(owner,finding_id,site_url,project_key,state) VALUES($1,$2,'https://example.atlassian.net','FW','uncertain')",
     [owner, findingId],
   );
+  const webhookId = randomUUID();
+  const deliveryId = randomUUID();
+  await f.pool.query(
+    "INSERT INTO lux_webhooks(id,owner,kind,target_box) VALUES($1,$2,'automation','fixture')",
+    [webhookId, owner],
+  );
+  await f.pool.query(
+    `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,event_type,event_key,event_payload)
+     VALUES($1,$2,$3,'finding.not_reproduced',$4,$5)`,
+    [
+      deliveryId,
+      owner,
+      webhookId,
+      findingId,
+      { findingId, run: { id: randomUUID() } },
+    ],
+  );
+  const canSend = async () =>
+    (
+      await f.pool.query(`SELECT d.id FROM ${sendableDeliveries} AND d.id=$1`, [
+        deliveryId,
+      ])
+    ).rowCount;
+  assert.equal(await canSend(), 1);
   const created = await call("/workspace/data/deletions", "POST", {
     runId: run.id,
     reason: "Disposable end-to-end erasure",
   });
   assert.equal(created.status, 202, JSON.stringify(created.data));
+  assert.equal(await canSend(), 0);
   const id = created.data.id;
   assert.equal(
     (await call("/workspace/data/deletions", "POST", { runId: run.id })).data
@@ -285,6 +327,14 @@ try {
   const complete = await job();
   assert.equal(complete.state, "complete", JSON.stringify(complete));
   assert.equal(complete.providerConfirmed, 1);
+  assert.equal(
+    (
+      await f.pool.query("SELECT id FROM lux_webhook_deliveries WHERE id=$1", [
+        deliveryId,
+      ])
+    ).rowCount,
+    0,
+  );
   assert.equal(
     (
       await f.pool.query(
