@@ -787,7 +787,9 @@ try {
       performance.now = () => steady;
       window.requestAnimationFrame = (run) =>
         request((now) => {
-          if (now !== real) steady += 1000 / 60;
+          // On a busy computer a frame takes 200 ms.
+          if (now !== real)
+            steady += "busy" in document.body.dataset ? 200 : 1000 / 60;
           real = now;
           run(steady);
         });
@@ -853,9 +855,96 @@ try {
     await page.evaluate(() => window.scrollTo(0, 0));
     await plays(false, "It draws while nobody can see it.");
     assert.equal(await moves(), false);
+
+    // A computer that was busy for a moment must not leave it standing still for good.
+    const busy = (is: boolean) =>
+      page.evaluate((is) => document.body.toggleAttribute("data-busy", is), is);
+    await footer.scrollIntoViewIfNeeded();
+    await plays(true, "It moves when it is seen again.");
+    await busy(true);
+    await plays(false, "It stops when most frames are late.");
+    await busy(false);
+    assert.equal(await moves(), false);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    // Two frames, so that the page has seen it go.
+    await moves();
+    await footer.scrollIntoViewIfNeeded();
+    await plays(true, "It tries again the next time it is seen.");
     await context.close();
   }
   checks.push("footer: the black hole follows visibility and reduced motion");
+
+  {
+    // A busy browser tells the page in one go that a part was off the screen and is on it now.
+    // Every report is like that here, and each part still has to start.
+    const context = await browser.newContext(desktop);
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      const Watch = window.IntersectionObserver;
+      window.IntersectionObserver = class extends Watch {
+        constructor(
+          report: IntersectionObserverCallback,
+          options?: IntersectionObserverInit,
+        ) {
+          super((entries, watch) => {
+            const before = Object.create(entries[0]!, {
+              isIntersecting: { value: false },
+              intersectionRatio: { value: 0 },
+            }) as IntersectionObserverEntry;
+            report([before, ...entries], watch);
+          }, options);
+        }
+      };
+      const gl = WebGL2RenderingContext.prototype;
+      const draw = gl.drawArrays;
+      gl.drawArrays = function (...all) {
+        draw.apply(this, all);
+        const place = (this.canvas as HTMLElement).closest("footer, #top")!;
+        const { dataset } = place as HTMLElement;
+        dataset.draws = String(Number(dataset.draws ?? 0) + 1);
+      };
+    });
+    await page.goto(app.origin);
+    const starts = (what: string, draws: number) =>
+      page
+        .waitForFunction(
+          ([what, draws]) =>
+            Number(
+              document.querySelector<HTMLElement>(what)?.dataset.draws ?? 0,
+            ) > draws,
+          [what, draws] as const,
+          { timeout: 10_000 },
+        )
+        .catch(() => assert.fail(`${what} stands still.`));
+    // Its first picture takes one step or two, and it goes on after that.
+    await starts("#top", 2);
+    const product = page.getByRole("region", { name: "Product" });
+    await product.scrollIntoViewIfNeeded();
+    await product.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Mark fixed" }).waitFor();
+    await page.keyboard.press("Escape");
+    // It gives the focus back when it closes, which can scroll the page.
+    await page.getByRole("menu").waitFor({ state: "detached" });
+    const word = page.locator("#faq [data-room]").first();
+    const name = await word.evaluate((room) => {
+      room.scrollIntoView({ block: "center", behavior: "instant" });
+      return room.parentElement!.firstElementChild!.textContent;
+    });
+    await page.waitForFunction(
+      ([room, name]) =>
+        (room as Element).parentElement!.firstElementChild!.textContent !==
+        name,
+      [await word.elementHandle(), name] as const,
+      { timeout: 10_000 },
+    );
+    const logos = page.locator(".agent-logos");
+    await logos.scrollIntoViewIfNeeded();
+    await logos.locator("img").nth(1).waitFor({ state: "attached" });
+    await page.locator("footer").scrollIntoViewIfNeeded();
+    await starts("footer", 4);
+    await context.close();
+  }
+  checks.push("every part starts when the browser reports late");
 
   // The same page on a computer that draws at once, on one with a 40 Hz
   // screen, and on one that needs longer for each picture than there is time

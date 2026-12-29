@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { inView } from "./motion.tsx";
 
 const REST = 1200;
 const CHANGE = 300;
@@ -166,8 +167,8 @@ export function ChangingName({ names, end }: { names: string[]; end: string }) {
     };
 
     const io = new IntersectionObserver(
-      ([entry]) => {
-        seen = entry!.isIntersecting;
+      (entries) => {
+        seen = inView(entries);
         plan();
       },
       { threshold: 1 },

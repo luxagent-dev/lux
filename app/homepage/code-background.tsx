@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { momentOf, PACE, planFlight, stillOf, viewOf } from "./code-flight.ts";
 import { measureCharacter, openScene, type Scene } from "./code-gl.ts";
-import { useReducedMotion } from "./motion.tsx";
+import { inView, useReducedMotion } from "./motion.tsx";
 
 /*
  * The flight behind the headline (see code-flight.ts). It is decoration, so it comes last: the
@@ -156,8 +156,8 @@ export function CodeBackground() {
     void idle().then(() => (closed ? undefined : open()));
     const resized = new ResizeObserver(draw);
     resized.observe(box);
-    const seen = new IntersectionObserver(([entry]) => {
-      visible = entry!.isIntersecting;
+    const seen = new IntersectionObserver((entries) => {
+      visible = inView(entries);
       go();
     });
     seen.observe(box);

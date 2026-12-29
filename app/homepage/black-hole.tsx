@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useReducedMotion } from "./motion.tsx";
+import { inView, useReducedMotion } from "./motion.tsx";
 
 /*
  * A black hole made of characters, computed on the graphics card (see black-hole-gl.ts). It is
@@ -12,7 +12,7 @@ import { useReducedMotion } from "./motion.tsx";
 const FPS = 20;
 /** The browser is late when it leaves this many milliseconds between two frames of its own. */
 const LATE = 42;
-/** This many milliseconds late in all, and the picture stops where it is. */
+/** This many milliseconds late in all, and the picture stops where it is until it is seen again. */
 const TOO_LATE = 500;
 /** The moment it starts with, in seconds, which reduced motion keeps. */
 const START = 6;
@@ -92,7 +92,7 @@ export function BlackHole({
     let clock = START;
     let late = 0;
     let visible = false;
-    let stopped = reduced;
+    let slow = false;
 
     const measure = () => {
       hole?.measure();
@@ -100,7 +100,7 @@ export function BlackHole({
     };
     const tick = (now: number) => {
       raf = 0;
-      if (!hole || !visible || stopped || document.hidden) return;
+      if (!hole || !visible || reduced || slow || document.hidden) return;
       const took = now - last;
       // measured between the screen's own frames, as a 40 Hz screen shows every second one after 50 ms
       longest = Math.max(longest, now - seen);
@@ -110,7 +110,7 @@ export function BlackHole({
         late = Math.max(0, late + Math.min(longest, 150) - LATE);
         longest = 0;
         if (late > TOO_LATE) {
-          stopped = true;
+          slow = true;
           return;
         }
         // a pause does not make it jump
@@ -121,7 +121,8 @@ export function BlackHole({
       raf = requestAnimationFrame(tick);
     };
     const go = () => {
-      if (!hole || !visible || stopped || document.hidden || raf) return;
+      if (!hole || !visible || reduced || slow || document.hidden || raf)
+        return;
       last = seen = performance.now();
       raf = requestAnimationFrame(tick);
     };
@@ -152,8 +153,8 @@ export function BlackHole({
     const resized = new ResizeObserver(measure);
     resized.observe(box);
     const near = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry!.isIntersecting) return;
+      (entries) => {
+        if (!inView(entries)) return;
         near.disconnect();
         import("./black-hole-gl.ts").then(
           ({ openHole }) => {
@@ -169,8 +170,13 @@ export function BlackHole({
     let unwait = () => {};
     if (besideForm) unwait = afterForm(box, () => near.observe(box));
     else near.observe(box);
-    const shown = new IntersectionObserver(([entry]) => {
-      visible = entry!.isIntersecting;
+    const shown = new IntersectionObserver((entries) => {
+      visible = inView(entries);
+      // It may only have been busy for a moment, so it tries again the next time it is seen.
+      if (!visible) {
+        slow = false;
+        late = 0;
+      }
       go();
     });
     shown.observe(box);

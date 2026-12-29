@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useReducedMotion } from "./motion.tsx";
+import { inView, useReducedMotion } from "./motion.tsx";
 
 const REST = 1100;
 const MELT = 520;
@@ -32,8 +32,8 @@ export function AgentLogos({ files }: { files: string[] }) {
   useEffect(() => {
     if (still) return;
     const view = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry!.isIntersecting) return;
+      (entries) => {
+        if (!inView(entries)) return;
         setNear(true);
         view.disconnect();
       },
@@ -89,8 +89,8 @@ export function AgentLogos({ files }: { files: string[] }) {
       settle();
       plan();
     };
-    const view = new IntersectionObserver(([entry]) => {
-      seen = entry!.isIntersecting;
+    const view = new IntersectionObserver((entries) => {
+      seen = inView(entries);
       again();
     });
     view.observe(melt);

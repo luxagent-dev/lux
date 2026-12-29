@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
   type ComponentType,
 } from "react";
+import { inView } from "./motion.tsx";
 
 /*
  * The demos below the fold. The server renders them in full, so the page is complete without
@@ -43,8 +44,8 @@ function island<P extends object>(
     useEffect(() => {
       if (!box.current) return;
       const io = new IntersectionObserver(
-        ([e]) => {
-          if (!e!.isIntersecting) return;
+        (entries) => {
+          if (!inView(entries)) return;
           io.disconnect();
           void load().then((component) => setLive(() => component));
         },
