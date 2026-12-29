@@ -7,6 +7,7 @@ import {
   requireRunDataWritable,
 } from "./workspace-data.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
+import type { WorkspaceRequest } from "./workspace-request.ts";
 import { saveAutomationGrant } from "./automation-grants.ts";
 import { auditWorkspaceMutation } from "./workspace-audit-events.ts";
 import type { AuditedResource } from "./workspace-audit-events.ts";
@@ -155,6 +156,8 @@ export class PostgresStore implements Storage {
     mutated: boolean;
     resources: AuditedResource[];
     resourceCount: number;
+    // The request whose access was checked under this transaction's lock.
+    checkedAccess?: { request?: WorkspaceRequest };
   }>();
   constructor(owner: string, connection = database()) {
     ensure(owner.length > 0 && owner.length < 200, "Invalid account.", 401);
@@ -207,9 +210,15 @@ export class PostgresStore implements Storage {
           mutated: false,
           resources: [] as AuditedResource[],
           resourceCount: 0,
+          checkedAccess: undefined as
+            | { request?: WorkspaceRequest }
+            | undefined,
         };
         const result = await this.context.run(transaction, async () => {
-          if (isCustomerOperation()) await requireAccountNotDeleted(this);
+          if (isCustomerOperation()) {
+            await requireAccountNotDeleted(this);
+            transaction.checkedAccess = { request: currentWorkspaceRequest() };
+          }
           const value = await fn();
           if (transaction.mutated && isCustomerOperation())
             await auditWorkspaceMutation(
@@ -233,6 +242,16 @@ export class PostgresStore implements Storage {
         throw error;
       }
     });
+  }
+  // Whether this transaction already checked this request's access. The account
+  // lock keeps the answer true until the transaction changes something itself.
+  get accessChecked() {
+    const transaction = this.context.getStore();
+    return (
+      !!transaction?.checkedAccess &&
+      !transaction.mutated &&
+      transaction.checkedAccess.request === currentWorkspaceRequest()
+    );
   }
   noteAuditResource(kind: string, id: string, operation: string) {
     const transaction = this.context.getStore();
