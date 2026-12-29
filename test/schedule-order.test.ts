@@ -222,6 +222,22 @@ test(
           }
         }
       });
+      if (count <= 10) {
+        await store.update("agent", last, {
+          nextRunAt: due,
+          scheduleWaitingSince: undefined,
+        });
+        await t.test("the new cron also fits beside other companies", async () => {
+          let previous = false;
+          for (let tick = 0; tick <= 4; tick++) {
+            const rows = await dueSchedules(tick);
+            const current = rows.some((row) => row.id === last);
+            if (tick) assert.ok(previous || current, `through tick ${tick}`);
+            previous = current;
+          }
+        });
+        await store.update("agent", last, { nextRunAt: undefined });
+      }
     }
   },
 );
