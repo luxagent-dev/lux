@@ -2775,6 +2775,7 @@ function WorkspaceFrame({
   children: ReactNode;
 }) {
   const [open, setOpen] = useRemembered("lux-sidebar-open");
+  const ready = useClientReady();
   // On a phone the sidebar is a drawer, which never starts open.
   const phone = useMediaQuery("(max-width: 899px)");
   const [drawer, setDrawer] = useState(false);
@@ -2797,6 +2798,7 @@ function WorkspaceFrame({
             aria-label="Search"
             aria-keyshortcuts="/"
             aria-current={section === "search" ? "page" : undefined}
+            disabled={!ready}
             onPointerEnter={() => void loadSearch().catch(() => undefined)}
             icon={<SearchIcon size={17} />}
             onClick={() => {
