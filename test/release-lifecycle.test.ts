@@ -374,7 +374,17 @@ test("a hold applied after selection defers work only when GitHub proves the fir
   f.cloud.artifacts = async () => [];
   f.cloud.api = async (path: string) =>
     path.includes("/jobs?")
-      ? ({ jobs: [{ name: "deploy", conclusion: "skipped" }] } as never)
+      ? ({
+          total_count: 1,
+          jobs: [
+            {
+              name: "deploy",
+              run_id: 123,
+              status: "completed",
+              conclusion: "skipped",
+            },
+          ],
+        } as never)
       : {
           id: 123,
           status: "completed",

@@ -697,3 +697,229 @@ test("release jobs require an owner-only store under a protected parent", async 
     await rm(f.base, { recursive: true, force: true });
   }
 });
+
+test("a private release folder must belong to the runner even with mode 0700", async () => {
+  const f = await fixture();
+  try {
+    await mkdir(f.store + "-control", { mode: 0o700 });
+    const hook = join(f.base, "owner.mjs");
+    await writeFile(
+      hook,
+      `import fs from "node:fs/promises";
+       import { syncBuiltinESMExports } from "node:module";
+       const lstat = fs.lstat;
+       fs.lstat = async (path, ...args) => {
+         const info = await lstat(path, ...args);
+         if (path === process.env.LUX_CI_STORE + "-control") info.uid++;
+         return info;
+       };
+       syncBuiltinESMExports();`,
+    );
+    await assert.rejects(cli(f, ["list", "--release"], {}, hook), /owner-only/);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+// Run the controller and the selection upload against real directories. Only
+// GitHub is replaced. Each invocation reloads the previous one's saved state.
+async function releaseController(f: Awaited<ReturnType<typeof fixture>>) {
+  const file = join(f.workspace, "state.json");
+  const load = async () => JSON.parse(await readFile(file, "utf8"));
+  const hook = join(f.base, "transport.mjs");
+  await mkdir(f.store + "-control", { mode: 0o700 });
+  await writeFile(join(f.workspace, "event.json"), "{}");
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 1,
+      release: null,
+      deployed: null,
+      entries: [
+        {
+          number: 1,
+          head: "first",
+          phase: "merged",
+          mainSha: "main",
+          integrationRunId: 10,
+          candidate: { sha: "candidate", tree: "tree" },
+        },
+        { number: 2, head: "next", phase: "queued" },
+      ],
+    }),
+  );
+  await writeFile(
+    hook,
+    `import { readFile, writeFile, appendFile } from "node:fs/promises";
+     import { GithubQueue } from ${JSON.stringify(new URL("../scripts/queue-github.mjs", import.meta.url).href)};
+     globalThis.fetch = () => { throw Error("Unexpected network request"); };
+     const state = JSON.parse(await readFile("state.json", "utf8"));
+     Object.assign(GithubQueue.prototype, {
+       load: async () => state,
+       save: async () => writeFile("state.json", JSON.stringify(state)),
+       status: async () => {}, releaseAlert: async () => {},
+       pull: async () => ({ state: "open", head: "next" }),
+       main: async () => "main", ready: async () => true,
+       candidate: async () => ({ sha: "next", tree: "next-tree" }),
+       integration: async () => null,
+       dispatch: async entry => appendFile("dispatches", "integration " + entry.number + "\\n"),
+       dispatchRelease: async () => appendFile("dispatches", "release\\n"),
+       api: async path => {
+         if (path === "/pulls?state=open&per_page=100") return [];
+         if (path === "/actions/runs/100") return {
+           id: 100, status: process.argv[2] === "finish-release" ? "in_progress" : "completed",
+           run_attempt: Number(process.env.ATTEMPT), event: "workflow_dispatch",
+           path: ".github/workflows/queue-release.yml", head_branch: "main",
+           head_repository: { full_name: "luxagent-dev/lux" },
+         };
+         if (path === "/actions/runs/100/attempts/1/jobs?per_page=100")
+           return JSON.parse(process.env.JOBS);
+         throw Error("Unexpected request " + path);
+       }
+     });`,
+  );
+  const execute = async (
+    mode: string,
+    jobs = [skipped],
+    attempt = 1,
+    total = jobs.length,
+  ) => {
+    await run(
+      "node",
+      ["--import", hook, join(process.cwd(), "scripts/queue.mjs"), mode],
+      {
+        cwd: f.workspace,
+        env: {
+          PATH: process.env.PATH,
+          NODE_ENV: "test",
+          LUX_CI_STORE: f.store,
+          GITHUB_ACTIONS: "true",
+          GITHUB_REPOSITORY: "luxagent-dev/lux",
+          GITHUB_REF: "refs/heads/main",
+          GITHUB_EVENT_NAME: "workflow_dispatch",
+          GITHUB_EVENT_PATH: "event.json",
+          GITHUB_RUN_ID: "100",
+          GITHUB_RUN_ATTEMPT: "1",
+          QUEUE_RELEASE_ENABLED: "true",
+          QUEUE_LIVE_ACCEPTANCE_ENABLED: "false",
+          JOBS: JSON.stringify({ jobs, total_count: total }),
+          ATTEMPT: String(attempt),
+        },
+      },
+    );
+    return load();
+  };
+  const selected = await execute("select-release");
+  assert.equal(selected.release.owner, "100");
+  assert.equal(selected.entries[0].phase, "releasing");
+  return {
+    execute,
+    selected,
+    file,
+    dispatches: () => readFile(join(f.workspace, "dispatches"), "utf8"),
+  };
+}
+
+const skipped = {
+  name: "deploy",
+  run_id: 100,
+  run_attempt: 1,
+  status: "completed",
+  conclusion: "skipped",
+};
+
+for (const fault of ["missing", "misconfigured"]) {
+  test(`a skipped deployment frees the queue after selection with a ${fault} release folder`, async () => {
+    const f = await fixture();
+    try {
+      const { execute, dispatches, selected } = await releaseController(f);
+      const control = f.store + "-control";
+      if (fault === "missing") await rm(control, { recursive: true });
+      else await chmod(control, 0o770);
+      await assert.rejects(
+        cli(f, ["put"], {
+          INPUT_NAME: "queue-selection-100-1",
+          INPUT_PATH: "release-selection.json",
+        }),
+        /owner-only/,
+      );
+      const previous = process.env.LUX_CI_STORE;
+      process.env.LUX_CI_STORE = f.store;
+      try {
+        await assert.rejects(
+          releaseBundles(new GithubQueue(), selected.release),
+          /owner-only/,
+        );
+      } finally {
+        if (previous === undefined) delete process.env.LUX_CI_STORE;
+        else process.env.LUX_CI_STORE = previous;
+      }
+      assert.deepEqual(await readdir(f.store), []);
+      // The finish job can run before workflow completion, or the next
+      // controller can be the first to observe the failed selection upload.
+      if (fault === "missing") await execute("finish-release");
+      const state = await execute("controller");
+      assert.equal(state.release, null);
+      assert.equal(state.deployed, null);
+      assert.equal(state.entries[0].phase, "merged");
+      assert.equal(state.entries[0].release.phase, "deferred");
+      assert.equal(state.entries[1].phase, "testing");
+      assert.equal(await dispatches(), "integration 2\n");
+      await assert.rejects(execute("select-release"), /owner-only/);
+      if (fault === "missing") await mkdir(control, { mode: 0o700 });
+      else await chmod(control, 0o700);
+      await execute("controller");
+      assert.equal(await dispatches(), "integration 2\nrelease\n");
+    } finally {
+      await rm(f.base, { recursive: true, force: true });
+    }
+  });
+}
+
+test("uncertain deployments retain their owner across controller runs and store repair", async () => {
+  const f = await fixture();
+  try {
+    const { execute, selected, file, dispatches } = await releaseController(f);
+    const control = f.store + "-control";
+    const started = { ...skipped, conclusion: "success" };
+    for (const scenario of [
+      { jobs: [] },
+      { jobs: [started] },
+      { jobs: [{ ...skipped, conclusion: "cancelled" }] },
+      { jobs: [{ ...skipped, conclusion: "failure" }] },
+      { jobs: [{ ...skipped, run_attempt: 2 }] },
+      { jobs: [skipped, started] },
+      { jobs: [{ ...skipped, run_id: 101 }] },
+      { jobs: [{ ...skipped, status: "in_progress" }] },
+      { jobs: [skipped], total: 2 },
+      { jobs: [skipped], attempt: 2 },
+      { jobs: [skipped], receipt: { deploymentId: "existing" } },
+    ]) {
+      await writeFile(
+        file,
+        JSON.stringify({
+          ...selected,
+          release: { ...selected.release, receipt: scenario.receipt },
+        }),
+      );
+      for (const mode of [0o770, 0o700]) {
+        await chmod(control, mode);
+        const state = await execute(
+          "controller",
+          scenario.jobs,
+          scenario.attempt,
+          scenario.total,
+        );
+        assert.equal(state.release?.owner, "100");
+        assert.equal(state.release.phase, "blocked");
+        assert.equal(state.release.cleanupComplete, false);
+        assert.deepEqual(state.release.receipt, scenario.receipt);
+        assert.equal(state.deployed, null);
+        assert.equal(state.entries[0].phase, "releasing");
+      }
+    }
+    assert.doesNotMatch(await dispatches(), /release/);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
