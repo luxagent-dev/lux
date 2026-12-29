@@ -371,6 +371,13 @@ async function verify() {
     initialStateReads++;
     await route.continue();
   });
+  await page.goto(`${origin}/privacy`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("link", { name: "Lux home", exact: true }).click();
+  // For someone who is signed in, luxagent.dev is the dashboard.
+  await page.waitForURL((address) => address.pathname === "/", {
+    waitUntil: "domcontentloaded",
+  });
+  await page.locator("#agents-nav").filter({ visible: true }).waitFor();
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.locator(".lux-sidebar .workspace-switcher").waitFor();
   assert.equal(initialStateReads, 0, "The first view uses server state.");

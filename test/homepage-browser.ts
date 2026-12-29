@@ -636,10 +636,6 @@ try {
         name === "desktop",
         "The black hole is for wide screens.",
       );
-      // The homepage of a visitor, fetched ahead of time, would show after signing in and not the
-      // dashboard.
-      await page.waitForLoadState("networkidle");
-      assert.deepEqual(ahead, [], `${path} fetches other pages.`);
       for (const width of name === "phone"
         ? [320, 390]
         : [1024, desktop.viewport.width]) {
@@ -681,6 +677,10 @@ try {
       // Read second, so a form that arrives in between can't hide a failure.
       if ((await failed.count()) === 0)
         assert.equal(early, 0, "The black hole must wait for the form.");
+      // The homepage of a visitor, fetched ahead of time, would show after signing in and not the
+      // dashboard.
+      await page.waitForLoadState("networkidle");
+      assert.deepEqual(ahead, [], `${path} fetches other pages.`);
       await failed.waitFor();
       if (name === "desktop") await drawn.waitFor();
       const { failures } = await checkAccountPage(page, policy);
