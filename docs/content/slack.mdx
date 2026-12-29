@@ -1,11 +1,11 @@
 ---
-title: Slack and Discord
-description: Get new bugs in a channel, and start and follow runs from there.
+title: Slack
+description: Get new bugs in a Slack channel and start runs there.
 ---
 
 ## Connect a channel
 
-1. Open **Workspace settings**, select **Connections**, then **Slack** or **Discord**.
+1. Open **Workspace settings**, select **Connections**, then **Slack**.
 2. Select the connect button, approve access, and choose a channel.
 3. Lux posts a test message there.
 
@@ -37,17 +37,6 @@ Mention Lux in the connected channel:
 | `@Lux status <run ID>` | Shows how a run is doing |
 | `@Lux pause <run ID>` | Pauses a run. `resume` and `stop` work the same way |
 | `@Lux message <run ID> <text>` | Tells a working agent something |
-
-## Use Lux from Discord
-
-| Command | What it does |
-| --- | --- |
-| `/lux home` | Opens buttons for all of this |
-| `/lux run` | Starts an agent |
-| `/lux create` | Starts an investigation with a form |
-| `/lux runs` | Lists runs |
-
-`/lux command` takes the same words as Slack, such as `launch https://github.com/owner/repository`.
 
 Runs you start from chat use [your own AI key](/payment#your-own-ai-key).
 

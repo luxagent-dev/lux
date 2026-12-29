@@ -33,6 +33,14 @@ export const useShell = () => useContext(Shell);
 /** From here on the outline has its own column. */
 const WIDE = "(min-width: 1280px)";
 
+// Redirects keep the fragment, which the server never receives.
+const movedSections = new Map([
+  ["/slack#use-lux-from-discord", "/discord#use-lux-from-discord"],
+  ["/linear#jira", "/jira#connect-jira"],
+  ["/linear#linear", "/linear#connect-linear"],
+  ["/webhooks#email", "/email#turn-on-alerts"],
+]);
+
 // Where the reader was on each page, for the browser's back button.
 const places = new Map<string, number>();
 let back = false;
@@ -44,6 +52,8 @@ export function Pane({ children }: { children: ReactNode }) {
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
     const id = decodeURIComponent(location.hash.slice(1));
+    const moved = movedSections.get(path + location.hash);
+    if (moved) return location.replace(moved);
     const place = back ? places.get(path) : undefined;
     back = false;
     letGo();

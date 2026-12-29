@@ -28,7 +28,7 @@ function Row({ page }: { page: NavigationPage }) {
   const path = usePathname();
   const heading = useReachedHeading();
   const id = useId();
-  const { title, href, icon, children = [] } = page;
+  const { title, href, icon, logo, children = [] } = page;
   const here = path === href;
   const at = children.findIndex((child) => {
     const [to, part] = child.href.split("#");
@@ -54,7 +54,17 @@ function Row({ page }: { page: NavigationPage }) {
           onClick={() => children.length && setOpen(true)}
           className={`${ROW} gap-2 pl-3 ${children.length ? "pr-9" : "pr-2"}`}
         >
-          <Icon name={icon as IconName} className="size-4" />
+          {logo ? (
+            <span
+              aria-hidden="true"
+              className="size-4 shrink-0 bg-current"
+              style={{
+                mask: `url(/connections/${logo}.svg) center / contain no-repeat`,
+              }}
+            />
+          ) : (
+            <Icon name={icon as IconName} className="size-4" />
+          )}
           <span className="truncate">{title}</span>
         </DocsLink>
         {children.length > 0 && (
