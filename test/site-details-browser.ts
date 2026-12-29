@@ -109,7 +109,6 @@ function traceSectionLinks() {
       path: location.pathname,
       hash: location.hash,
       y: scrollY,
-      saved: history.state?.top,
       bottom: sections && document.documentElement.scrollHeight - innerHeight,
       sections,
     });
@@ -212,6 +211,17 @@ async function goingBack(
       else if (start === "middle") await scrollTop(2500);
       else {
         await scrollTop(0);
+        // Leave during a smooth scroll. The immediate press after a jump is
+        // a separate case below.
+        if (start === "still scrolling")
+          await page.evaluate(
+            () =>
+              new Promise<void>((done) =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => done()),
+                ),
+              ),
+          );
         await toSection();
       }
       if (start === "section") await scrollEnd();
@@ -392,6 +402,16 @@ async function goingBack(
     await page.waitForTimeout(100);
     await scrollEnd();
     near(await place(), section, `${name}, the same section again`);
+
+    // A jump and a press can reach Chrome before it paints another frame.
+    await scrollTop(200);
+    await toSection();
+    near(await scrollEnd(), section, `${name}, immediately after a jump`);
+
+    // Focusing the link brings it into view. Enter must win over that move.
+    await page.locator('main a[href="#console"]').first().focus();
+    await page.keyboard.press("Enter");
+    near(await scrollEnd(), section, `${name}, Enter after focus`);
   } catch (error) {
     console.error(name, JSON.stringify(await trace.evaluate((stop) => stop())));
     throw error;
@@ -411,12 +431,12 @@ async function goingBack(
   near(await place(), 200, `${name}, back from a section`);
   assert.ok(await page.evaluate(() => "sameDocument" in window));
 
-  // Each history entry keeps what Next.js needs to draw its page. That name is
-  // private to Next.js, so an update can change it.
-  assert.ok(
-    await page.evaluate(() => history.state?.__NA),
-    "Next.js moved it.",
-  );
+  await page.goForward();
+  await page.waitForURL(`${app.origin}/#console`);
+  near(await scrollEnd(), section, `${name}, forward to a section`);
+  await page.goBack();
+  await page.waitForURL(`${app.origin}/`);
+  assert.ok(await page.evaluate(() => "sameDocument" in window));
 
   // Forward keeps the other page's place, and a page opened from a link starts
   // at its top.

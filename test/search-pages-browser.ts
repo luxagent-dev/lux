@@ -999,12 +999,11 @@ async function backAndForward(
   await back("/#console");
   await back();
   assert.ok(await page.evaluate(() => "sameDocument" in window));
-  // Each history entry keeps what Next.js needs to draw its page. That name is
-  // private to Next.js, so an update can change it.
-  assert.ok(
-    await page.evaluate(() => history.state?.__NA),
-    "Next.js moved it.",
-  );
+  await page.goForward();
+  await page.waitForURL(`${app.origin}/#console`);
+  await home.waitFor();
+  await back();
+  assert.ok(await page.evaluate(() => "sameDocument" in window));
 
   await follow("Privacy");
   await arrives("privacy");
@@ -1102,18 +1101,12 @@ async function quickClicks(name: string, engine = browser) {
   checks.push(`${name}: quick clicks leave room for the next link`);
 }
 
-// A self-hosted server can be on plain http, where browsers leave out some
-// features. The pages open there, and also when keeping the place fails.
+// Public links still work on plain HTTP and in browsers without the Navigation API.
 async function plainHttp() {
   const host = await namedHost();
   const { context, page, errors } = await open("", { proxy: host.proxy });
   await page.addInitScript(() => {
-    performance.getEntriesByType = () => undefined as never;
-    const replace = history.replaceState;
-    history.replaceState = function (state, ...rest) {
-      if (state && "top" in state) throw new Error("Too many changes");
-      return replace.call(this, state, ...rest);
-    };
+    Object.defineProperty(window, "navigation", { value: undefined });
   });
   for (const origin of [
     app.origin,
@@ -1141,7 +1134,7 @@ async function plainHttp() {
   assert.deepEqual(errors, []);
   await context.close();
   host.close();
-  checks.push("Pages open on plain http, and when a place can't be kept");
+  checks.push("Pages open on plain HTTP and without the Navigation API");
 }
 
 // Until the fonts arrive, stand-ins of the same width hold their place, so the
