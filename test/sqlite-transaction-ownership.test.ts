@@ -1,8 +1,12 @@
 // Failures: an unrelated operation joins another callback's transaction; reads
 // leak uncommitted state; a detached callback reuses an expired transaction;
-// nested work deadlocks; a rejected callback leaves the next transaction stuck.
+// nested work deadlocks; a rejected callback leaves the next transaction stuck;
+// a stale reservation or phase update overwrites a stop from another process.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -103,5 +107,98 @@ test("SQLite rejects detached work after its transaction ends", async () => {
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+function runningRun(store: Store) {
+  const id = randomUUID();
+  store.db.prepare("INSERT INTO records VALUES ('run',?,?)").run(
+    id,
+    JSON.stringify({
+      id,
+      state: "running",
+      actions: 0,
+      deadline: Date.now() + 60000,
+      phase: "explore",
+    }),
+  );
+  return id;
+}
+
+test("local reservations and run patches roll back with their owning transaction", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "lux-sqlite-reserve-"));
+  const store = new Store(root);
+  t.after(async () => {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const id = runningRun(store);
+  await assert.rejects(
+    store.transaction(async () => {
+      store.reserveAction(id, false);
+      const run = store.update("run", id, { phase: "verify" });
+      assert.equal(run.actions, 1);
+      throw new Error("Rollback fixture");
+    }),
+    /Rollback fixture/,
+  );
+  assert.equal(store.get("run", id).phase, "explore");
+  assert.equal(store.get("run", id).actions, 0);
+  store.reserveAction(id, false);
+  assert.equal(store.get("run", id).actions, 1);
+});
+
+test("local reservations and run patches preserve a stop committed by another process", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "lux-sqlite-stop-"));
+  const store = new Store(root);
+  t.after(async () => {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  for (const operation of ["reserve", "patch"]) {
+    const id = runningRun(store);
+    const stop = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+        import { DatabaseSync } from "node:sqlite";
+        const connection = new DatabaseSync(process.argv[1]);
+        connection.exec("BEGIN IMMEDIATE");
+        connection.prepare("UPDATE records SET data=json_set(data,'$.state','stopping') WHERE id=?").run(process.argv[2]);
+        process.stdout.write("stopping");
+        setTimeout(() => { connection.exec("COMMIT"); connection.close(); }, 300);
+      `,
+        join(root, "lux.sqlite"),
+        id,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    const exited = once(stop, "exit");
+    try {
+      const first = await Promise.race([once(stop.stdout, "data"), exited]);
+      assert.equal(String(first[0]), "stopping");
+      if (operation === "reserve")
+        assert.throws(
+          () => store.reserveAction(id, false),
+          /not accepting actions/,
+        );
+      else store.update("run", id, { phase: "verify" });
+      assert.equal((await exited)[0], 0);
+      const saved = store.get("run", id);
+      assert.equal(saved.state, "stopping");
+      assert.equal(saved.actions, 0);
+      assert.equal(saved.phase, operation === "patch" ? "verify" : "explore");
+      store.update("run", id, { state: "stopped" });
+      assert.throws(
+        () => store.reserveAction(id, false),
+        /not accepting actions/,
+      );
+      assert.equal(store.get("run", id).actions, 0);
+    } finally {
+      stop.kill();
+      await exited;
+    }
   }
 });
