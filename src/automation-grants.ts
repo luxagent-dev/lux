@@ -38,6 +38,7 @@ export function withAutomationDispatch<T>(work: () => Promise<T>) {
 const scheduleBudget = new AsyncLocalStorage<{
   deadline: number;
   failuresLeft: number;
+  parallelReads: boolean;
 }>();
 const scheduleDeadline = Symbol();
 type Schedule = { owner: string; id: string };
@@ -46,7 +47,7 @@ export function runScheduleBatch(
   deadline: number,
   start: (row: Schedule) => Promise<void>,
 ) {
-  const budget = { deadline, failuresLeft: 3 };
+  const budget = { deadline, failuresLeft: 3, parallelReads: false };
   return scheduleBudget.run(budget, async () => {
     const pending = [...rows];
     while (pending.length) {
@@ -62,6 +63,10 @@ export function runScheduleBatch(
         batch.push(...pending.splice(index, 1));
       }
       await Promise.all(batch.map(start));
+      // With two slots available, a batch of one means only one workspace
+      // remains. Its first start probed membership alone in case of outage.
+      // Overlap the two reads on subsequent starts, keeping starts serial.
+      budget.parallelReads = batch.length === 1 && budget.failuresLeft >= 2;
     }
   });
 }
@@ -192,7 +197,7 @@ export async function requireActiveAutomationGrant(
     let active: boolean;
     try {
       active = await Promise.race([
-        workspaceOwnerActive(store, grant.actor),
+        workspaceOwnerActive(store, grant.actor, budget?.parallelReads),
         new Promise<never>((_, reject) => {
           timer =
             remaining < 1000
