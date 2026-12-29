@@ -409,6 +409,13 @@ async function requireWorkspaceCapacity(store: PostgresStore, limit?: number) {
     );
 }
 
+// Every account's starts wait for this lock, so take it only after the provider
+// has answered. Another start may have used the last place meanwhile.
+async function admitHostedRun(store: PostgresStore, local: boolean) {
+  await lockHostedAdmission(store);
+  if (!local) await requireHostedCapacity(store);
+}
+
 async function reserveAllowance(
   store: PostgresStore,
   reservedCents: number,
@@ -533,7 +540,7 @@ export async function enqueue(
           )
         : undefined;
     await runApiTokens(store, project, agent);
-    await lockHostedAdmission(store);
+    // Without a place, stop before asking the provider.
     if (!local) await requireHostedCapacity(store);
     ensure(
       agent.maxCostCents && agent.maxCostCents > 0,
@@ -567,6 +574,7 @@ export async function enqueue(
       method,
       selectedKey?.id,
     );
+    await admitHostedRun(store, local);
     const { limits, usage, globalUsage, globalLimit } = await reserveAllowance(
       store,
       reservedCents,
@@ -995,7 +1003,6 @@ export async function continueRun(
       ...run.snapshot.agent,
       execution: local ? "local_worker" : "openai_hosted",
     });
-    await lockHostedAdmission(store);
     if (!local) await requireHostedCapacity(store);
     const reservedMinutes = data.additionalMinutes + 10;
     // Earlier attempts are settled, so only the raised limit is new exposure.
@@ -1013,6 +1020,7 @@ export async function continueRun(
       run.providerKeyId || "default",
       run.providerKeyRevision || 1,
     );
+    await admitHostedRun(store, local);
     await reserveAllowance(store, reservedCents, false, runBillingMode(run));
     const candidate = run.candidateId
       ? await store.get("finding", run.candidateId)
