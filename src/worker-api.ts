@@ -253,13 +253,14 @@ async function storeOperation(
           ),
         );
   }
-  if (method === "get")
-    return ownedRecord(
-      store,
-      id,
-      kindSchema.parse(args[0]),
-      idSchema.parse(args[1]),
-    );
+  if (method === "get") {
+    const kind = kindSchema.parse(args[0]);
+    const recordId = idSchema.parse(args[1]);
+    // The caller read the run for this request.
+    return kind === "run" && recordId === id
+      ? run
+      : ownedRecord(store, id, kind, recordId);
+  }
   if (method === "active") return [await store.get("run", id)];
   if (method === "shouldRedactTraceEmails")
     return store.shouldRedactTraceEmails();
@@ -1028,12 +1029,13 @@ export async function workerAPI(
   const job = (
     await database().query(
       `UPDATE lux_jobs SET rpc_count=rpc_count+1,
+        heartbeat_at=CASE WHEN $3 THEN now() ELSE heartbeat_at END,
         rpc_window_count=CASE WHEN rpc_window<now()-interval '10 seconds' THEN 1 ELSE rpc_window_count+1 END,
         rpc_window=CASE WHEN rpc_window<now()-interval '10 seconds' THEN now() ELSE rpc_window END
         WHERE run_id=$1 AND token_hash=$2 AND state IN ('launching','active') AND expires_at>now()
         AND (connector_id IS NULL OR EXISTS (SELECT 1 FROM lux_connectors c WHERE c.id=lux_jobs.connector_id AND c.revoked_at IS NULL))
         AND rpc_count<100000 AND (rpc_window<now()-interval '10 seconds' OR rpc_window_count<200) RETURNING *`,
-      [input.runId, digest(token)],
+      [input.runId, digest(token), operation === "heartbeat"],
     )
   ).rows[0];
   ensure(job, "Worker authorization expired or invalid.", 401);
@@ -1077,6 +1079,28 @@ async function handleWorkerOperation(
       401,
     );
   };
+  if (operation === "heartbeat") {
+    // Every waiting worker asks this every two seconds, and the job update above
+    // saved the time. So this needs no account lock and no saved run. Two
+    // requests at once cannot both take a command: the second one finds it
+    // started. An attempt replaced since that update takes none.
+    const next = (
+      await store.query(
+        `WITH attempt AS (SELECT 1 FROM lux_jobs WHERE run_id=$1 AND attempt_id=$2 AND token_hash=$3 AND state IN ('launching','active')),
+        taken AS (UPDATE lux_commands SET state='started' WHERE state='pending' AND EXISTS(SELECT 1 FROM attempt)
+          AND id=(SELECT id FROM lux_commands WHERE run_id=$1 AND state='pending' ORDER BY created_at LIMIT 1)
+          RETURNING id,command,message)
+        SELECT EXISTS(SELECT 1 FROM attempt) AS authorized,
+          (SELECT jsonb_build_object('id',id,'command',command,'message',message) FROM taken) AS command`,
+        [input.runId, job.attempt_id, digest(token)],
+      )
+    ).rows[0]!;
+    ensure(next.authorized, "Worker authorization expired or invalid.", 401);
+    return Response.json(
+      { value: next.command },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  }
   const run = await store.get("run", input.runId);
   let value: unknown;
   if (operation === "logs") {
@@ -1196,19 +1220,6 @@ async function handleWorkerOperation(
         remainingMs: Math.max(0, run.deadline - Date.now()),
       });
       await store.event(run.id, error);
-    });
-  } else if (operation === "heartbeat") {
-    value = await store.transaction(async () => {
-      await authorizeAttempt();
-      await store.query(
-        "UPDATE lux_jobs SET heartbeat_at=now() WHERE run_id=$1",
-        [run.id],
-      );
-      const result = await store.query(
-        "UPDATE lux_commands SET state='started' WHERE id=(SELECT id FROM lux_commands WHERE run_id=$1 AND state='pending' ORDER BY created_at LIMIT 1) RETURNING id,command,message",
-        [run.id],
-      );
-      return result.rows[0] || null;
     });
   } else if (operation === "ack") {
     await store.transaction(async () => {
