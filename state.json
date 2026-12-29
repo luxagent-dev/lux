@@ -39711,7 +39711,7 @@
       "number": 1788,
       "head": "8777a207d98865c9630674e4be1b07e3e6fba068",
       "devSha": "8777a207d98865c9630674e4be1b07e3e6fba068",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-29T11:38:07.825Z",
       "requestedAt": "2026-12-29T11:37:53.000Z",
       "separateRelease": false,
@@ -39723,7 +39723,64 @@
         "head": "8777a207d98865c9630674e4be1b07e3e6fba068",
         "branch": "lux-queue/candidate/1788-8777a207d988-b2216d17f570"
       },
-      "checkId": 162461530158
+      "checkId": 162461530158,
+      "integrationRunId": 52512508571,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "6e239e13a330a0d228c02a5f54d524b46a4254c6",
+        "runId": "52512508571",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 3,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 972901019,
+              "files": [
+                "test/action-approvals-browser.ts",
+                "test/agent-status-groups-browser.ts",
+                "test/company-history-browser.ts",
+                "test/dispatch-idle-http.ts",
+                "test/enterprise-audit.ts",
+                "test/enterprise-billing-controls.ts",
+                "test/enterprise-data-controls-browser.ts",
+                "test/enterprise-private-connectors.ts",
+                "test/enterprise-run-admission-browser.ts",
+                "test/enterprise-run-admission.ts",
+                "test/enterprise-security-policies-browser.ts",
+                "test/enterprise-sso.ts",
+                "test/finding-fix-request-browser.ts",
+                "test/finding-inbox-browser.ts",
+                "test/finding-list-filters-browser.ts",
+                "test/invitation-error-browser.ts",
+                "test/next-address-browser.ts",
+                "test/operational-health-http.ts",
+                "test/performance-hydration.ts",
+                "test/performance-render.ts",
+                "test/repository-agents.ts",
+                "test/run-logs-api.ts",
+                "test/self-hosted-forms-browser.ts",
+                "test/session-origin-http.ts",
+                "test/sign-in-page-browser.ts",
+                "test/signed-out-browser-errors-http.ts",
+                "test/viewer-details-browser.ts",
+                "test/workspace-invitation-email-http.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/performance-render.ts",
+                  "name": "test/performance-render.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52512508571 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
