@@ -55,6 +55,26 @@ export const approvalActions = {
     title: "Change an account's run allowance",
     durations: ["once"],
   },
+  "operator.limits": {
+    title: "Change the limits that all accounts share",
+    durations: ["once"],
+  },
+  "operator.workspace_allowance": {
+    title: "Change a company's run allowance",
+    durations: ["once"],
+  },
+  "operator.workspace_sso": {
+    title: "Connect a company's sign-in",
+    durations: ["once"],
+  },
+  "operator.workspace_sso_recover": {
+    title: "Stop requiring a company's sign-in",
+    durations: ["once"],
+  },
+  "operator.workspace_billing": {
+    title: "Change a company's billing customer",
+    durations: ["once"],
+  },
   "operator.cost": {
     title: "Record a provider bill for an account",
     durations: ["once"],

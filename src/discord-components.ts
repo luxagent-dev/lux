@@ -983,7 +983,7 @@ export function renderDiscord(
     } else if (run.snapshot.agent.mode === "vanilla") {
       card.addTextDisplayComponents(
         text(
-          run.vanillaResult
+          run.vanillaResult && !run.investigation?.private
             ? clean(run.vanillaResult, 3000)
             : reason
               ? `Stop reason: ${clean(reason, 180)}`

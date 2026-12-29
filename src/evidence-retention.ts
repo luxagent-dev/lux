@@ -7,9 +7,15 @@ import { evidenceRetentionSchema, ensure } from "./domain.ts";
 const expiryBasis = `COALESCE(r.data->>'completedAt',r.data->>'updatedAt',r.data->>'createdAt')`;
 export const evidenceExpiresAt = `${expiryBasis}::timestamptz
     + make_interval(days => COALESCE(p.days,30))`;
-// Runs r that may still hold expired data. markCleanedRuns removes the others
-// by setting evidenceSweptFor; the lux_runs_cleanup_pending index matches this.
-export const cleanupPending = `r.data->>'evidenceSweptFor' IS DISTINCT FROM ${expiryBasis}`;
+// Runs r that may hold expired data, or will within a day. markCleanedRuns
+// removes the others by setting evidenceSweptFor. Runs newer than the shortest
+// retention any account has cannot have expired, and the lux_runs_expiry index
+// skips them. Saved times are UTC text, so they compare in time order; the
+// extra day covers any difference in format. nextDispatchDue relies on it too:
+// it plans at most six hours ahead.
+export const cleanupPending = `r.data->>'evidenceSweptFor' IS DISTINCT FROM ${expiryBasis}
+  AND ${expiryBasis} <= (SELECT to_char(now() AT TIME ZONE 'UTC'+interval '1 day'
+    -make_interval(days => LEAST(30,min(days))),'YYYY-MM-DD"T"HH24:MI:SS') FROM lux_evidence_retention)`;
 // Joins evidence e to its run r. Compare text, not uuid: the text form lets
 // Postgres look up an expired run's evidence through lux_records_run instead
 // of reading all of the account's evidence for every run.
@@ -137,6 +143,12 @@ export async function deleteExpiredEvidence(
   const started = Date.now();
   deadline = Math.min(deadline, started + 10000);
   if (started >= deadline) return { deleted: 0, finished: false };
+  // Lines quoted from a private repository go with the run's evidence.
+  await database().query(
+    `DELETE FROM lux_private_code c USING lux_records r
+       LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+     WHERE r.owner=c.owner AND r.kind='run' AND r.id=c.run_id AND ${expiredRun}`,
+  );
   const candidates = await database().query(
     `WITH expired AS (
     SELECT e.owner,e.id,e.sequence,e.evidence_cleanup_attempted_at,
@@ -291,6 +303,7 @@ export async function markCleanedRuns(limit = 500) {
         AND NOT EXISTS(SELECT 1 FROM lux_calls c WHERE c.owner=r.owner AND c.run_id=r.id AND c.state='done')
         AND NOT EXISTS(SELECT 1 FROM lux_rpc q WHERE q.run_id=r.id AND q.state IN ('done','rejected'))
         AND NOT EXISTS(SELECT 1 FROM lux_commands m WHERE m.run_id=r.id)
+        AND NOT EXISTS(SELECT 1 FROM lux_private_code q WHERE q.owner=r.owner AND q.run_id=r.id)
       ORDER BY r.sequence LIMIT $1)`,
     [limit],
   );

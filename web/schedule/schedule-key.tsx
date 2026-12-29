@@ -1,4 +1,3 @@
-import { Button } from "@cloudflare/kumo/components/button";
 import type { PaymentMethod } from "../../src/domain.ts";
 import {
   DEFAULT_MODEL,
@@ -16,6 +15,7 @@ import {
   scheduleKeyRefused,
 } from "../../src/schedule-limits.ts";
 import type { State } from "../model.ts";
+import { Button } from "../arc/button.tsx";
 import { NativeSelect } from "../ui.tsx";
 
 export type OpenProviderKeys = (provider: ProviderId) => void;
@@ -181,11 +181,7 @@ export function ScheduleCredits({ buy }: { buy?: () => void }) {
       <p className="settings-list-note">
         {`The last run was skipped. ${scheduleCreditsShort}`}
       </p>
-      {buy ? (
-        <Button type="button" variant="secondary" size="sm" onClick={buy}>
-          Buy credits
-        </Button>
-      ) : null}
+      {buy ? <Button onClick={buy}>Buy credits</Button> : null}
     </div>
   );
 }
@@ -246,12 +242,7 @@ export function ScheduleKey({
         {message}
       </p>
       {canEdit ? (
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          onClick={() => open(provider)}
-        >
+        <Button onClick={() => open(provider)}>
           {refused ? "Check your key" : "Add a key"}
         </Button>
       ) : null}

@@ -273,6 +273,7 @@ async function storeOperation(
   }
   if (method === "forRun") {
     ensure(args[1] === id, "Wrong run.", 403);
+    ensure(!args[3], "Workers read all of a run's records.", 403);
     return store.forRun(relatedSchema.parse(args[0]), id, false);
   }
   if (method === "reserveAction") {
