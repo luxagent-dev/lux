@@ -254,7 +254,9 @@ test(
         } else {
           const fill = await company(5);
           for (const id of fill.ids) {
-            await fill.store.update("agent", id, { execution: "openai_hosted" });
+            await fill.store.update("agent", id, {
+              execution: "openai_hosted",
+            });
             await enqueueScheduled(fill.store, id);
           }
           assert.equal((await fill.store.active()).length, 5);
@@ -280,10 +282,19 @@ test(
             if ((await store.get("agent", id)).scheduleWaitingSince)
               await store.update("agent", id, { nextRunAt: due });
         }
-        const started = (await store.active()).filter((r) => ids.includes(r.agentId));
-        assert.deepEqual(started.map((r) => r.agentId), [last], limit);
+        const started = (await store.active()).filter((r) =>
+          ids.includes(r.agentId),
+        );
+        assert.deepEqual(
+          started.map((r) => r.agentId),
+          [last],
+          limit,
+        );
         assert.equal(started[0]!.execution, "local_worker");
-        assert.equal((await store.get("agent", last)).skippedScheduledRuns, undefined);
+        assert.equal(
+          (await store.get("agent", last)).skippedScheduledRuns,
+          undefined,
+        );
       });
     }
   },

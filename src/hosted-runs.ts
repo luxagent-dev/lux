@@ -399,15 +399,16 @@ export function hostedServiceCheck() {
   };
 }
 
+export function activeRunCountSql(owner: "$1" | "w.owner") {
+  return `SELECT (SELECT count(*) FROM lux_jobs WHERE owner=${owner} AND state NOT IN ('retired','blocked'))
+        + (SELECT count(*) FROM lux_records WHERE owner=${owner} AND kind='run'
+          AND ${NATIVE_RUN_SQL}
+          AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))`;
+}
+
 export async function activeRunCount(store: PostgresStore) {
   return (
-    await store.query(
-      `SELECT (SELECT count(*) FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked'))
-        + (SELECT count(*) FROM lux_records WHERE owner=$1 AND kind='run'
-          AND ${NATIVE_RUN_SQL}
-          AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL)) AS count`,
-      [store.owner],
-    )
+    await store.query(`${activeRunCountSql("$1")} AS count`, [store.owner])
   ).rows[0]!.count as number;
 }
 

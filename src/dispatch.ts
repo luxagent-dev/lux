@@ -42,8 +42,9 @@ import { ConnectorHost } from "./connector-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { modelProvider } from "./models.ts";
 import { AgentsAPI } from "./provider.ts";
-import { enqueueScheduled } from "./hosted-runs.ts";
-import { HOSTED_RUN_LIMIT } from "./hosted-capacity.ts";
+import { activeRunCountSql, enqueueScheduled } from "./hosted-runs.ts";
+import { DEFAULT_ACCOUNT_LIMITS } from "./pricing.ts";
+import { HOSTED_RUN_LIMIT, HOSTED_RUN_COUNT_SQL } from "./hosted-capacity.ts";
 import { processRunAdmissions } from "./run-admission.ts";
 import { ensure, UserError, type Run } from "./domain.ts";
 import { APIError } from "openai";
@@ -180,15 +181,9 @@ async function rotatingSelection(
   return result.rows;
 }
 
-// Page individual schedules. Count up to 20 per workspace. For a stable set
-// every page comes back within ceil(total / 20) ticks.
-// Fill a short page from the front of each queue, so removing a singleton
-// between ticks doesn't strand its neighbour just before the page boundary.
-//
-// Larger queues occupy a whole page. Keep the oldest five and one new
-// arrival. Rotate the rest in groups of at least 14. Plain intervals have
-// no missed-time deadline, so give each group two visits to start in order.
-// Once anyone is waiting or has a deadline, rotate on every visit.
+// These are selection hints only. Admission rechecks every limit under lock.
+// Rank schedules that can use a slot ahead of those blocked by a narrower
+// limit. Within that group a retry keeps its original place in the queue.
 export async function dueSchedules(tick: number) {
   const result = await database().query<{
     owner: string;
@@ -197,37 +192,66 @@ export async function dueSchedules(tick: number) {
     cycle: string;
   }>(
     `WITH due AS (
-       SELECT owner,id,sequence,(data->>'nextRunAt')::bigint AS due,
+       SELECT owner,id,sequence,data->>'projectId' AS project_id,
+         data->>'execution' IS DISTINCT FROM 'local_worker' AS hosted,
+         (data->>'nextRunAt')::bigint AS due,
          (data->>'scheduleWaitingSince')::bigint AS waiting,
          data ?| array['cronExpression','maxScheduledRuns','scheduleEndAt'] AS timed
        FROM lux_records
        WHERE kind='agent' AND data->>'archivedAt' IS NULL
          AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
          AND (data->>'nextRunAt')::bigint<=extract(epoch FROM now())*1000
+     ), workspaces AS MATERIALIZED (
+       SELECT w.owner,least(coalesce(l.concurrent_runs,$4),coalesce(a.concurrent_runs,$4))
+         - (${activeRunCountSql("w.owner")}) AS slots
+       FROM (SELECT DISTINCT owner FROM due) w
+       LEFT JOIN lux_limits l USING(owner) LEFT JOIN lux_allowances a USING(owner)
+     ), projects AS (
+       SELECT p.owner,p.project_id,p.concurrent_runs-count(r.run_id) AS free
+       FROM lux_project_limits p
+       JOIN (SELECT DISTINCT owner,project_id FROM due) d USING(owner,project_id)
+       LEFT JOIN (lux_reservations r JOIN lux_run_attribution a USING(owner,run_id))
+         ON a.owner=p.owner AND a.project_id=p.project_id AND r.settled_at IS NULL
+       WHERE p.concurrent_runs IS NOT NULL
+       GROUP BY p.owner,p.project_id,p.concurrent_runs
+     ), candidates AS (
+       SELECT due.*,coalesce(row_number() OVER (
+         PARTITION BY owner,project_id,hosted ORDER BY coalesce(waiting,due),sequence
+       )>free,false) AS project_full
+       FROM due LEFT JOIN projects USING(owner,project_id)
+     ), capacity AS (
+       SELECT candidates.*,slots,
+         project_full OR (hosted AND row_number() OVER (
+           PARTITION BY owner,hosted ORDER BY project_full,coalesce(waiting,due),sequence
+         )>$3-(${HOSTED_RUN_COUNT_SQL})) AS blocked
+       FROM candidates JOIN workspaces USING(owner)
      ), queues AS (
-       SELECT *,row_number() OVER (PARTITION BY owner ORDER BY coalesce(waiting,due),sequence) AS place,
-         count(*) OVER (PARTITION BY owner) AS size
-       FROM due
+       SELECT *,row_number() OVER (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence) AS place
+       FROM capacity
      ), ranked AS (
-       SELECT *,(count(*) FILTER (WHERE place<=$2::bigint) OVER ()+$2-1)/$2 AS pages,
-         CASE WHEN bool_and(waiting IS NULL AND NOT timed) OVER w THEN 2 ELSE 1 END AS visits,
-         CASE WHEN bool_or(waiting IS NULL AND place>$3::bigint) OVER w THEN $3+1 ELSE $3 END AS reserved,
-         row_number() OVER (PARTITION BY owner ORDER BY (place<=$3) DESC,(waiting IS NULL) DESC,place) AS choice
+       SELECT *, (NOT blocked AND place<=slots) OR
+         (waiting IS NULL AND place=min(place) FILTER (WHERE waiting IS NULL) OVER (PARTITION BY owner)) AS priority
        FROM queues
-       WINDOW w AS (PARTITION BY owner)
-     ), places AS (
-       SELECT *, (row_number() OVER (ORDER BY size DESC,owner,place)-1)/$2 AS batch,
-         $1::bigint % pages AS page, $1::bigint / pages AS cycle
+     ), rotation AS (
+       -- Rotate whole workspace queues for starts. Rotate individual rows
+       -- for renewals, which cannot take a slot ahead of an omitted retry.
+       SELECT *,rank() OVER (PARTITION BY priority ORDER BY owner) - 1 AS start_pos,
+         row_number() OVER (PARTITION BY priority ORDER BY owner,place)-1 AS pos,
+         count(*) FILTER (WHERE priority) OVER () AS needed,
+         count(*) OVER (PARTITION BY priority) AS total,
+         CASE WHEN bool_or(timed OR waiting IS NOT NULL) OVER () THEN 1 ELSE 2 END AS visits
        FROM ranked
-       WHERE CASE WHEN size<=$2 OR choice<=reserved THEN true
-         ELSE (choice-reserved-1 + ($1::bigint/pages/visits)*($2-reserved)) % (size-reserved) < $2-reserved END
      ), selected AS (
-       SELECT * FROM places ORDER BY (batch=page) DESC,place,size,owner LIMIT $2
+       SELECT *, $1::bigint / greatest(1,(needed+$2-1)/$2) AS cycle
+       FROM rotation
+       ORDER BY priority DESC,
+         CASE WHEN priority THEN (start_pos+$1::bigint*$2) % total
+           ELSE (pos+($1::bigint/visits)*greatest(0,$2-needed)) % total END,place
+       LIMIT $2
      )
      SELECT owner,id,cycle,place>row_number() OVER (PARTITION BY owner ORDER BY place) AS defer
-     FROM selected
-     ORDER BY bool_or(batch=page) OVER (PARTITION BY owner) DESC,owner,place`,
-    [tick, 20, HOSTED_RUN_LIMIT],
+     FROM selected ORDER BY owner,place`,
+    [tick, 20, HOSTED_RUN_LIMIT, DEFAULT_ACCOUNT_LIMITS.concurrentRuns],
   );
   // Rotate first use of the directory budget without changing admission order.
   const owners = [...new Set(result.rows.map((row) => row.owner))];
