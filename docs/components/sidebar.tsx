@@ -15,7 +15,7 @@ import { Glide } from "./glide.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 import { DocsLink } from "./link.tsx";
 import { ICON_BUTTON, LABEL, SIDEBAR_TEXT } from "./look.ts";
-import { useReachedHeading } from "./reading.ts";
+import { isPlain, useReachedHeading } from "./reading.ts";
 import { SearchButton, openSearch } from "./search.tsx";
 import { useShell } from "./shell.tsx";
 import { ThemeChoice } from "./theme.tsx";
@@ -261,18 +261,23 @@ export function Sidebar({ logo }: { logo: ReactNode }) {
   const { over, setOver } = useShell();
   const [folded, setFolded] = useState(false);
   const list = useRef<HTMLElement>(null);
+  const clicked = useRef<string | undefined>(undefined);
   const open = over === "menu";
 
   // Keeps the open page in view when the list is longer than the window.
   useEffect(() => {
+    const fromList = clicked.current === path;
+    clicked.current = undefined;
     const box = list.current!;
     const rows = box.querySelectorAll<HTMLElement>("[data-open=true]");
     const row = rows[rows.length - 1];
     if (!row) return;
     const view = box.getBoundingClientRect();
     const at = row.getBoundingClientRect();
-    if (at.bottom <= view.top || at.top >= view.bottom)
-      row.scrollIntoView({ block: "nearest" });
+    // Keep the clicked row under the pointer. Other arrivals need to clear
+    // the fades at both ends, accounted for by the list’s scroll padding.
+    if (fromList && at.bottom > view.top && at.top < view.bottom) return;
+    row.scrollIntoView({ block: "nearest" });
   }, [path, folded]);
 
   return (
@@ -327,7 +332,14 @@ export function Sidebar({ logo }: { logo: ReactNode }) {
         ref={list}
         aria-label="Documentation"
         onKeyDown={rowKeys}
-        className={`fades min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-2 pb-6 pt-3 [scrollbar-width:none] ${folded ? "lg:invisible" : ""}`}
+        onClickCapture={(event) => {
+          if (!isPlain(event)) return;
+          const link = (event.target as Element).closest<HTMLAnchorElement>(
+            "a[data-row]",
+          );
+          clicked.current = link?.pathname;
+        }}
+        className={`fades min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain scroll-pb-7 scroll-pt-3 px-2 pb-7 pt-3 [scrollbar-width:none] ${folded ? "lg:invisible" : ""}`}
       >
         <Glide className="lg:w-[14.5rem]">
           {navigation.map(({ title, pages }) => (
