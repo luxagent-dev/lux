@@ -335,6 +335,42 @@ test("a diagnostic validation cannot authorize a production merge", async () => 
   );
 });
 
+// Failures: GitHub's list still shows the run as unfinished when its end starts
+// the controller, so the release waits for hours; the end of another run counts
+// for this one; the end of an earlier attempt hides the attempt that runs now.
+test("the event that reports a finished run counts before GitHub's list shows it", async () => {
+  const run = {
+    display_title: "Integrate candidate",
+    head_branch: "main",
+    head_repository: { full_name: "luxagent-dev/lux" },
+    event: "workflow_dispatch",
+    id: 123,
+    run_attempt: 2,
+    status: "in_progress",
+    conclusion: null as string | null,
+  };
+  const ended = { ...run, status: "completed", conclusion: "success" };
+  const status = async (finishedRun?: typeof run) => {
+    const cloud = new GithubQueue({ finishedRun });
+    cloud.api = async () => ({ workflow_runs: [run] });
+    cloud.download = async () => ({
+      runId: 123,
+      runAttempt: 2,
+      sha: "candidate",
+      tree: "tree",
+    });
+    const result = await cloud.integration({
+      candidate: { sha: "candidate", tree: "tree" },
+    });
+    return [result.status, result.conclusion];
+  };
+  const unfinished = ["in_progress", null];
+  assert.deepEqual(await status(), unfinished);
+  assert.deepEqual(await status(ended), ["completed", "success"]);
+  assert.deepEqual(await status({ ...ended, id: 124 }), unfinished);
+  assert.deepEqual(await status({ ...ended, run_attempt: 1 }), unfinished);
+});
+
 // Missing artifacts remain an unknown failure; another candidate or attempt
 // cannot supply diagnostics for this failed run or authorize a merge.
 test("failed integration diagnostics are bound to the exact candidate and attempt", async () => {

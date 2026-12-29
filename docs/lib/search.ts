@@ -40,31 +40,36 @@ const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The part of a word that its singular and its plural share. */
 const stem = (word: string) =>
   word.length > 4 ? word.replace(/(?:ies|y|(?<=[^s])s)$/, "") : word;
-const atStart = (text: string, word: string) =>
-  new RegExp(`(^|[^\\p{L}\\p{N}])${escape(stem(word))}`, "iu").test(text);
-const inside = (text: string, word: string) =>
-  text.toLowerCase().includes(stem(word));
+
+function prepare(query: string) {
+  const words = wordsOf(query);
+  const terms = words.map((word) => {
+    const root = stem(word);
+    return {
+      root,
+      short: word.length <= 2,
+      start: new RegExp(`(^|[^\\p{L}\\p{N}])${escape(root)}`, "iu"),
+    };
+  });
+  return { phrase: words.join(" "), terms };
+}
+type Query = ReturnType<typeof prepare>;
 
 /** Points for one name. A word at the start counts more than one inside. */
-function points(text: string, words: string[]) {
-  let sum = 0;
-  for (const word of words)
-    sum += atStart(text, word)
-      ? 10
-      : word.length > 2 && inside(text, word)
-        ? 4
-        : 0;
-  const whole = words.join(" ");
+function points(text: string, { phrase, terms }: Query) {
   const name = text.toLowerCase();
-  if (name === whole) return sum + 20;
-  return name.startsWith(whole) ? sum + 8 : sum;
+  let sum = 0;
+  for (const { start, short, root } of terms)
+    sum += start.test(text) ? 10 : !short && name.includes(root) ? 4 : 0;
+  if (name === phrase) return sum + 20;
+  return name.startsWith(phrase) ? sum + 8 : sum;
 }
 
 /** The words around the first match, in one line. */
-function snippet(text: string, words: string[]) {
+function snippet(text: string, { terms }: Query) {
   const low = text.toLowerCase();
   const at = Math.min(
-    ...words.map((word) => low.indexOf(stem(word))).filter((n) => n >= 0),
+    ...terms.map(({ root }) => low.indexOf(root)).filter((n) => n >= 0),
   );
   if (at < 30) return text.slice(0, 160);
   const from = text.lastIndexOf(" ", at - 20) + 1;
@@ -72,65 +77,68 @@ function snippet(text: string, words: string[]) {
 }
 
 /** Titles first, then headings, then text. At most MOST results. */
-export function find(pages: IndexedPage[], query: string): Result[] {
-  const words = wordsOf(query);
-  if (!words.length) return [];
+export function find(pages: IndexedPage[], input: string): Result[] {
+  const query = prepare(input);
+  if (!query.terms.length) return [];
+  const matches = (text: string) =>
+    query.terms.every(({ start }) => start.test(text));
   const whole: (Result & { score: number })[] = [];
   const parts: (Result & { score: number })[] = [];
   for (const page of pages) {
     const { url, title, group } = page;
     const also = page.also ?? "";
     const known = `${title} ${also} ${group} ${page.detail}`;
-    const inTitle = Math.max(points(title, words), points(also, words) - 1);
-    const names = words.every((word) =>
-      word.length > 2 ? inside(known, word) : atStart(known, word),
+    const titleScore = points(title, query);
+    const lower = known.toLowerCase();
+    const names = query.terms.every(({ short, start, root }) =>
+      short ? start.test(known) : lower.includes(root),
     );
-    if (names)
+    if (names) {
+      const inTitle = Math.max(titleScore, points(also, query) - 1);
       whole.push({
         url,
         title,
         group,
         detail: page.detail,
         part: false,
-        score: inTitle * 10 + points(page.detail, words),
+        score: inTitle * 10 + points(page.detail, query),
       });
+    }
     for (const { id, title: heading, detail } of page.headings) {
-      const own = points(heading, words) + (detail ? points(detail, words) : 0);
+      const own = points(heading, query) + (detail ? points(detail, query) : 0);
       const all = `${heading} ${detail ?? ""} ${title} ${group}`;
-      if (own && words.every((word) => atStart(all, word)))
+      if (own && matches(all))
         parts.push({
           url: `${url}#${id}`,
           title: heading,
           detail: detail ?? `${title}, ${group}`,
           group: SECTIONS,
           part: true,
-          score: own * 10 + points(title, words),
+          score: own * 10 + titleScore,
         });
       else {
-        const text = page.text
-          .filter((part) => part.id === id)
-          .find((part) => words.every((word) => atStart(part.words, word)));
+        const text = page.text.find(
+          (part) => part.id === id && matches(part.words),
+        );
         if (text)
           parts.push({
             url: `${url}#${id}`,
             title: heading,
-            detail: `${title}: ${snippet(text.words, words)}`,
+            detail: `${title}: ${snippet(text.words, query)}`,
             group: SECTIONS,
             part: true,
-            score: 1 + points(title, words) / 100,
+            score: 1 + titleScore / 100,
           });
       }
     }
     if (!names) {
-      const intro = page.text.find(
-        (part) => !part.id && words.every((word) => atStart(part.words, word)),
-      );
+      const intro = page.text.find((part) => !part.id && matches(part.words));
       if (intro)
         whole.push({
           url,
           title,
           group,
-          detail: snippet(intro.words, words),
+          detail: snippet(intro.words, query),
           part: false,
           score: 1,
         });

@@ -43,6 +43,12 @@ export function takeConnectionRestart(query: URLSearchParams) {
   for (const provider of ["github", "linear"] as const) {
     if (query.get(provider) === "restart") {
       query.delete(provider);
+      if (provider === "github") {
+        const from = query.get("restartFrom");
+        query.delete("restartFrom");
+        if (from === "agents") return "investigation";
+        if (from === "agent" || from === "finding") return "fixes";
+      }
       return provider;
     }
   }

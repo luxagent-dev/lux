@@ -150,6 +150,13 @@ export class Store {
       .all(kind)
       .map((r) => JSON.parse(String(r.data)) as Records[K]);
   }
+  regressionAgents(findingId?: string): Records["agent"][] {
+    return this.list("agent").filter((agent) =>
+      [agent.regression, agent.nativeRegression].some(
+        (saved) => saved && (!findingId || saved.findingId === findingId),
+      ),
+    );
+  }
   listRuns(selection: RunSelection): Run[] {
     return this.db
       .prepare(`SELECT data FROM records WHERE kind='run'
