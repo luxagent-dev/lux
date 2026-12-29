@@ -21,7 +21,11 @@ import {
   finalizeFinding,
   bumpFindingRevision,
 } from "./finding-history.ts";
-import type { KnownFindingsQuery, FindingVerdict } from "./finding-history.ts";
+import type {
+  HistoryRun,
+  KnownFindingsQuery,
+  FindingVerdict,
+} from "./finding-history.ts";
 import {
   queueNotReproduced,
   queueReportedFinding,
@@ -332,11 +336,21 @@ export class PostgresStore implements Storage {
     ).rows.map((row) => row.data as Records["finding"]);
     const runs = (
       await this.query(
-        `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-       AND (id=ANY($2::uuid[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[])) ORDER BY sequence DESC`,
+        // Many runs can find the same bug, and a saved run also holds its task
+        // and report. Unpack each run once and return a HistoryRun.
+        `SELECT jsonb_strip_nulls(jsonb_build_object(
+         'id',run->'id','createdAt',run->'createdAt','updatedAt',run->'updatedAt','state',run->'state',
+         'uncertainWrite',run->'uncertainWrite','fixResult',run->'fixResult',
+         'fixCheck',CASE WHEN checked IS NOT NULL THEN jsonb_build_object('findingId',checked) END,
+         'snapshot',jsonb_build_object('agent',jsonb_build_object('role',run#>'{snapshot,agent,role}')))) AS data
+       FROM (SELECT data||'{}'::jsonb AS run,sequence,
+           COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId') AS checked
+         FROM lux_records WHERE owner=$1 AND kind='run'
+         AND (id=ANY($2::uuid[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[])) OFFSET 0) saved
+       ORDER BY sequence DESC`,
         [this.owner, findings.map((f) => f.runId), findings.map((f) => f.id)],
       )
-    ).rows.map((row) => row.data as Records["run"]);
+    ).rows.map((row) => row.data as HistoryRun);
     return { findings, runs };
   }
   async list<K extends keyof Records>(kind: K): Promise<Records[K][]> {
