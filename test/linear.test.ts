@@ -111,7 +111,12 @@ test("a restart restores only a valid record from the original attempt", async (
     const read = (record: string) =>
       connectionReturn(
         provider,
-        connectionState(provider, "person", "person", "", record),
+        connectionState(
+          provider,
+          "person",
+          "person",
+          kind === "agent" ? { agentId: record } : { findingId: record },
+        ),
       );
     assert.equal(
       connectionDestination(destination(), "personal", read(id)).hash,

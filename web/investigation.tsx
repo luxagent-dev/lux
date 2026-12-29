@@ -71,6 +71,7 @@ const costPattern = /^\d{1,4}(?:\.\d{1,2})?$/;
 
 /** The one form for a new investigation: which code to read, for how long, and when. */
 export function InvestigationDialog({
+  connect,
   initial,
   state,
   request,
@@ -82,6 +83,7 @@ export function InvestigationDialog({
   providerKeyDialog,
   company,
 }: {
+  connect: () => void;
   initial?: RepositoryChoice;
   state: State;
   request: RequestFn;
@@ -527,7 +529,11 @@ export function InvestigationDialog({
           <RepositoryPicker
             projects={state.projects}
             request={request}
-            canConnect={state.permissions?.includes("credentials") ?? true}
+            connect={
+              (state.permissions?.includes("credentials") ?? true)
+                ? connect
+                : undefined
+            }
             busy={checking}
             error={error}
             address={address}
