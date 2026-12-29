@@ -94,7 +94,8 @@ test(
       await save("evidence", many);
       bytes = 0;
       await readRunDiagnostics(store, long);
-      assert(bytes < 40_000, `Read ${bytes} bytes`);
+      // All of the evidence is over 1,000,000. What it names varies up to 50,000.
+      assert(bytes < 200_000, `Read ${bytes} bytes`);
 
       for (let index = 0; index < 60; index++) {
         const run = newRun();
