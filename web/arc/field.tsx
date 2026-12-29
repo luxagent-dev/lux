@@ -3,6 +3,7 @@ import {
   useRef,
   type InputHTMLAttributes,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
   type TextareaHTMLAttributes,
 } from "react";
@@ -13,7 +14,7 @@ import { Button } from "./button.tsx";
 
 // Adapted from Arc (web/arc/LICENSE): one border, which darkens on focus, and
 // a box that never changes size.
-type Text = { label?: string; onValueChange?: (value: string) => void };
+type Text = { label?: ReactNode; onValueChange?: (value: string) => void };
 
 export const Input = forwardRef<
   HTMLInputElement,
