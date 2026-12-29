@@ -158,7 +158,23 @@ jobs:
           path: |
             next-build.tgz
             next-build.json
-          key: queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: &app-key queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+      # A failed upload only warns, and every test machine waits for this copy.
+      - name: Check that GitHub kept the app
+        id: app-copy
+        if: hashFiles('scripts/ci-shared-app.mjs') != ''
+        env:
+          KEY: *app-key
+        run: |
+          kept="$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$KEY&ref=$GITHUB_REF" --jq .total_count || true)"
+          if [ "${kept:-0}" = 0 ]; then echo missing=true >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: hashFiles('scripts/ci-shared-app.mjs') != '' && steps.app-copy.outputs.missing == 'true'
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: &app-key-again queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}-again
       - name: Assemble the deployable output of the same build
         run: node scripts/ci-vercel-build.mjs create-deployable
         env:
@@ -380,7 +396,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         env:
           JOB: prepare
-          KEY: queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          KEY: *app-key
         run: &wait-copy |
           node --input-type=module - <<'JS'
           import {execFileSync} from 'node:child_process';
@@ -394,7 +410,7 @@ jobs:
               const build=api(`runs/${run}/attempts/${attempt}/jobs?per_page=100`).jobs.find(job=>job.name===name);
               // Only this branch's copy can be restored. Look for it after the
               // build's status, so a finished build has already saved its copy.
-              if(api(`caches?key=${key}&ref=${encodeURIComponent(ref)}`).actions_caches.some(cache=>cache.key===key)) break;
+              if(api(`caches?key=${key}&ref=${encodeURIComponent(ref)}`).actions_caches.some(cache=>[key,`${key}-again`].includes(cache.key))) break;
               if(build?.status==='completed') failed=build.conclusion==='success'
                 ? `${name} finished, but its copy is missing. Start a new run.`
                 : `${name} failed.`;
@@ -411,7 +427,8 @@ jobs:
           path: |
             next-build.tgz
             next-build.json
-          key: queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: *app-key
+          restore-keys: *app-key-again
           fail-on-cache-miss: true
       - &store-app
         uses: ./.github/actions/store
