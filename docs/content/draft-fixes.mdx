@@ -3,14 +3,14 @@ title: Get a draft fix
 description: Let Lux write the fix, test it, and open a draft pull request for you to review.
 ---
 
-Lux writes a fix only after a test shows the bug. The same test has to pass with the fix, and so do your project's own checks. Then you get a draft pull request. Lux never merges.
+Lux writes a fix only after a test shows the bug. The same test has to pass with the fix, and so do your project's own checks. Then you get [a draft pull request](/github#review-draft-fixes). Lux never merges.
 
 ## Let Lux run your tests
 
 1. Open the repository's agent.
 2. Under **After it finds a bug**, turn on Run this repository's tests. In a company workspace, only an administrator can.
 
-From then on, the agent that checks a finding also writes one new test and runs it on your code. The test has to fail three times, with a message about this bug, so a crash or a flaky test doesn't count. The finding shows the test and its output.
+From then on, the agent that [checks a finding](/check-fixes#check-a-finding-before-you-fix-it) also writes one new test and runs it on your code. The test has to fail three times, with a message about this bug, so a crash or a flaky test doesn't count. The finding shows the test and its output.
 
 Lux can do this for JavaScript and TypeScript repositories that have:
 

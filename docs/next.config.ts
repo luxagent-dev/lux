@@ -16,6 +16,19 @@ const config: NextConfig = {
       },
     },
   },
+  async redirects() {
+    return [
+      ["/slack-and-discord", "/slack"],
+      ["/linear-and-jira", "/linear"],
+      ["/webhooks-and-email", "/webhooks"],
+    ].flatMap(([source, destination]) =>
+      ["", ".md"].map((suffix) => ({
+        source: source + suffix,
+        destination: destination + suffix,
+        permanent: true,
+      })),
+    );
+  },
   async rewrites() {
     return [
       { source: "/favicon.ico", destination: "/icon.png" },
