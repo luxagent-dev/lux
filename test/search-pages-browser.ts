@@ -971,8 +971,10 @@ async function backAndForward(
 
   // Someone scrolls on while the next page is still on its way.
   let arrive!: () => void;
+  let held = false;
   const arrived = new Promise<void>((resolve) => (arrive = resolve));
   await page.route(/\/support\?_rsc=/, async (route) => {
+    held = true;
     await arrived;
     await route.continue();
   });
@@ -984,6 +986,7 @@ async function backAndForward(
   await follow("Support");
   await page.waitForTimeout(700);
   assert.equal(new URL(page.url()).pathname, "/");
+  assert.ok(held, `${name}: the Support request was not held`);
   await scrollTop(1100);
   arrive();
   await arrives("support");
@@ -1139,6 +1142,8 @@ async function plainHttp() {
       await page.waitForTimeout(300);
       assert.equal(await page.getByText("Could not load this view").count(), 0);
       if (!path) {
+        const home = page.getByRole("region", { name: "Product" });
+        await home.waitFor();
         const end = await page.evaluate(() => {
           scrollTo({ top: 1e6, behavior: "instant" });
           return scrollY;
@@ -1147,10 +1152,12 @@ async function plainHttp() {
         await page.waitForURL(`${origin}/support`);
         await page.goBack();
         await page.waitForURL(`${origin}/`);
-        await page.getByRole("region", { name: "Product" }).waitFor();
+        await home.waitFor();
         await page.waitForTimeout(300);
+        const back = await page.evaluate(() => scrollY);
         assert.ok(
-          end > 900 && Math.abs((await page.evaluate(() => scrollY)) - end) < 4,
+          end > 900 && Math.abs(back - end) < 4,
+          `${origin}: Back without the Navigation API returned to ${back} instead of ${end}`,
         );
         const start = await page.evaluate(() => {
           document
@@ -1186,7 +1193,7 @@ async function lateFonts() {
       await wait;
       await route.continue();
     });
-    // The footer can be visible before the browser asks for the fonts.
+    // Start the measurement with a font request in flight.
     await Promise.all([
       page.waitForRequest(/\.woff2/),
       page.goto(`${app.origin}/${path}`, { waitUntil: "commit" }),

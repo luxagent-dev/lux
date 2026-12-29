@@ -231,13 +231,15 @@ async function goingBack(
       const lastPosition = await page.evaluateHandle(() => {
         const before = scrollY;
         let clicked: number | undefined;
+        let press: MouseEvent | undefined;
         let top = before;
         const record = () => {
           if (document.querySelector("#product")) top = scrollY;
         };
         addEventListener(
           "click",
-          () => {
+          (event) => {
+            press = event;
             clicked = scrollY;
             record();
           },
@@ -246,7 +248,12 @@ async function goingBack(
         addEventListener("scroll", record);
         return () => {
           removeEventListener("scroll", record);
-          return { before, clicked, left: top };
+          return {
+            before,
+            clicked,
+            left: top,
+            prevented: press?.defaultPrevented,
+          };
         };
       });
       const moves =
@@ -261,7 +268,9 @@ async function goingBack(
           what,
           page.url(),
           errors,
-          await lastPosition.evaluate((read) => read()),
+          await lastPosition
+            .evaluate((read) => read())
+            .catch(() => "Document changed"),
         );
         throw error;
       }
@@ -292,6 +301,7 @@ async function goingBack(
   await scrollTop(1e6);
   await page.waitForTimeout(400);
   const end = await place();
+  assert.ok(end > 2500, `${name}: expected the end of the homepage`);
   await leaveBy("Support");
   await page.reload();
   await page.waitForTimeout(700);
