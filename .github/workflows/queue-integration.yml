@@ -318,6 +318,7 @@ jobs:
     outputs:
       receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
       receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
+      server: ${{ steps.server.outputs.result }}
     timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -344,6 +345,19 @@ jobs:
       - run: bun scripts/ci-partitions.mjs plan
       - run: bun run --parallel --no-exit-on-error lint format:check check
         if: matrix.shard == 1
+      # Builds the image that self-hosters run and starts it with compose.yaml and
+      # empty volumes, then signs in, runs a test and restarts it. A build alone
+      # does not show that the server can start. It mostly uses one processor and
+      # does not need the app, so it runs beside the browser tests.
+      - name: Start the self-hosted server check
+        if: matrix.shard == 2
+        run: |
+          # Lets Compose reach Podman.
+          systemctl --user start podman.socket
+          (
+            bun run test:self-hosted && result=success || result=failure
+            echo "$result" > "$RUNNER_TEMP/server-result"
+          ) > "$RUNNER_TEMP/server.log" 2>&1 &
       - &own-store
         name: Give a GitHub machine its own artifact store
         if: runner.environment == 'github-hosted'
@@ -406,6 +420,17 @@ jobs:
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
       - *send
+      # After the receipt, so this result never counts as a browser failure.
+      - name: Finish the self-hosted server check
+        id: server
+        if: always() && matrix.shard == 2
+        timeout-minutes: 5
+        run: |
+          until [ -s "$RUNNER_TEMP/server-result" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/server.log"
+          result=$(cat "$RUNNER_TEMP/server-result")
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          test "$result" = success
       - uses: ./.github/actions/store
         if: always() && runner.environment == 'self-hosted'
         with:
@@ -598,24 +623,6 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
-  # Builds the image that self-hosters run and starts it with compose.yaml and
-  # empty volumes, then signs in, runs a test and restarts it. A build alone
-  # does not show that the server can start.
-  server:
-    needs: admit
-    # To run this on the Mac mini, set LUX_SERVER_RUNNER to lux-mini-arm64.
-    runs-on: ${{ vars.LUX_SERVER_RUNNER || 'ubuntu-24.04-arm' }}
-    timeout-minutes: 10
-    steps:
-      - *a1
-      - *a2
-      - *a3
-      - uses: ./.github/actions/browser-tools
-        with:
-          mode: browser
-      - name: Let Compose reach Podman
-        run: systemctl --user start podman.socket
-      - run: bun run test:self-hosted
   # L9 CI shares this machine. Take its build slot before the heavy jobs start;
   # see scripts/ci-shared-machine.sh. The timing budget starts once it is taken.
   admit:
@@ -630,7 +637,7 @@ jobs:
         run: bash scripts/ci-shared-machine.sh
   gate:
     needs:
-      [admit, prepare, unit, checks, images, services, worker_services, server]
+      [admit, prepare, unit, checks, images, services, worker_services]
     if: always()
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
@@ -669,9 +676,9 @@ jobs:
         run: exit 1
       # Recorded like a failed test, so the release asks for a fix, not a retry.
       - name: Require the self-hosted server check
-        if: always() && needs.server.result != 'success'
+        if: always() && needs.checks.outputs.server != 'success'
         env:
-          RESULT: ${{ needs.server.result }}
+          RESULT: ${{ needs.checks.outputs.server }}
         run: |
           node --input-type=module - <<'JS'
           import {readFileSync,writeFileSync} from 'node:fs';
@@ -679,7 +686,7 @@ jobs:
           const failure=JSON.parse(readFileSync(file,'utf8'));
           failure.partitions.push({suite:'server',shard:1,kind:process.env.RESULT==='failure'?'test-failure':'missing'});
           writeFileSync(file,JSON.stringify(failure,null,2)+'\n');
-          throw Error('The self-hosted server image did not pass. See the server job.');
+          throw Error('The self-hosted server image did not pass. See the checks (2) job.');
           JS
       - run: node scripts/ci-budget.mjs
         if: always()

@@ -12,13 +12,17 @@ export function balancedTestShards(files, durations, count, suite = "") {
     Number.isFinite(durations[file]) && durations[file] > 0
       ? durations[file]
       : fallback;
-  // The first hosted machine starts a minute after the others, because it needs
-  // the worker image, and its worker tests use most of its processor. Its share
-  // of the other tests is what is left after this much of the others' work.
-  const reserve = suite === "hosted" && count === 3 ? 800_000 : 0;
+  // Some machines also do other work, given here as milliseconds of these tests.
+  // - The first hosted machine starts a minute after the others, because it
+  //   needs the worker image, and its worker tests use most of its processor.
+  // - The first browser machine also runs the checks that are not split. The
+  //   second also builds and checks the self-hosted server, which is more work.
+  const reserved =
+    { "hosted/3": [800_000], "browser/2": [0, 270_000] }[`${suite}/${count}`] ??
+    [];
   const groups = Array.from({ length: count }, (_, index) => ({
     files: [],
-    elapsed: index === 0 ? reserve : 0,
+    elapsed: reserved[index] ?? 0,
   }));
   let remaining = files.length;
   for (const file of [...files].sort(

@@ -272,18 +272,30 @@ test("a release needs a self-hosted server that starts", async () => {
   const { jobs } = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
-  const last = jobs.server.steps.at(-1);
-  assert.equal(last.run, "bun run test:self-hosted");
-  for (const { "continue-on-error": ignored } of [jobs.server, last])
+  const { checks } = jobs;
+  const [start, finish] = ["Start", "Finish"].map((verb) =>
+    checks.steps.find(
+      (step: any) => step.name === `${verb} the self-hosted server check`,
+    ),
+  );
+  assert.match(start.run, /bun run test:self-hosted/);
+  assert.match(start.if, /^matrix\.shard == 2$/);
+  assert.match(finish.if, /^always\(\) && matrix\.shard == 2$/);
+  assert(checks.strategy.matrix.shard.includes(2));
+  for (const { "continue-on-error": ignored } of [checks, start, finish])
     assert.equal(ignored, undefined);
-  assert(jobs.gate.needs.includes("server"));
+  assert.equal(
+    checks.outputs.server,
+    `\${{ steps.${finish.id}.outputs.result }}`,
+  );
+  assert(jobs.gate.needs.includes("checks"));
   const at = (match: (step: any) => boolean) =>
     jobs.gate.steps.findIndex(match);
   const required = at(
     (step) => step.name === "Require the self-hosted server check",
   );
   const step = jobs.gate.steps[required];
-  assert.equal(step.if, "always() && needs.server.result != 'success'");
+  assert.equal(step.if, "always() && needs.checks.outputs.server != 'success'");
   assert(
     required <
       at((step) => step.with?.name === "queue-receipt-${{ inputs.candidate }}"),
@@ -297,7 +309,7 @@ test("a release needs a self-hosted server that starts", async () => {
     const file = join(cwd, "test-results/integration-failure.json");
     for (const [RESULT, kind] of [
       ["failure", "test-failure"],
-      ["cancelled", "missing"],
+      ["", "missing"],
     ]) {
       await writeFile(file, '{"partitions":[]}');
       const { status } = spawnSync("bash", ["-e", "-c", step.run], {
