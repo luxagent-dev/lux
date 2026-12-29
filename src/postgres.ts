@@ -971,9 +971,10 @@ export class PostgresStore implements Storage {
   }
   async release(_owner: string) {}
   async close() {}
-  async hydrate(
-    data: Records[keyof Records] & { blob?: { key: string; hash: string } },
-  ) {
+  async hydrate<T extends Records[keyof Records]>(record: T): Promise<T> {
+    const data: Records[keyof Records] & {
+      blob?: { key: string; hash: string };
+    } = record;
     if (data.blob && "runId" in data) {
       const evidence = await readEvidence(
         this.owner,
@@ -1013,9 +1014,9 @@ export class PostgresStore implements Storage {
         );
         evidence.observation.body = body;
       }
-      return evidence;
+      return evidence as T;
     }
-    return data;
+    return record;
   }
   async reserveAction(runId: string, cleanup: boolean) {
     if (cleanup) {

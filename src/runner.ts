@@ -994,7 +994,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
             })),
           )}`,
         );
-        const e = await this.store.get("evidence", record.id);
+        const e = await this.store.hydrate(record);
         ensure(e.kind !== "trace", "Model trace text is not test evidence.");
         return e;
       }),
@@ -1120,7 +1120,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         const records = await this.store.forRun("evidence", run.id, false);
         const end = records.findIndex((e) => e.id === observed.id);
         for (const summary of records.slice(before, end + 1).reverse()) {
-          const evidence = await this.store.get("evidence", summary.id);
+          const evidence = await this.store.hydrate(summary);
           if (matchingFixEvidence(run, evidence)) {
             result = evidence;
             break;
@@ -1222,9 +1222,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       const selected = evidenceIds
         ? await this.evidenceFor(run, evidenceIds)
         : await Promise.all(
-            recentTestEvidence(saved).map(async (e) =>
-              this.store.get("evidence", e.id),
-            ),
+            recentTestEvidence(saved).map(async (e) => this.store.hydrate(e)),
           );
       return {
         candidate: run.candidateId

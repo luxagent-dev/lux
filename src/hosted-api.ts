@@ -563,7 +563,7 @@ async function screenshotResponse(
     .map((tag) => tag.trim().replace(/^W\//, ""));
   if (saved.observation.hasScreenshot && known.includes(etag))
     return new Response(null, { status: 304, headers });
-  const evidence = (await store.hydrate(saved)) as typeof saved;
+  const evidence = await store.hydrate(saved);
   return new Response(new Uint8Array(evidenceScreenshot(evidence)), {
     headers: {
       ...headers,
@@ -3156,7 +3156,7 @@ async function handleHostedAPI(
           ...(await Promise.all(
             summaries
               .slice(offset, offset + 20)
-              .map((item) => store.hydrate(item) as Promise<typeof item>),
+              .map((item) => store.hydrate(item)),
           )),
         );
       return new Response(JSON.stringify(traceExport(run, records)), {

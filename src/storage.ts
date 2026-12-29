@@ -69,6 +69,8 @@ export interface Storage {
     // Reads only these records of the run.
     ids?: string[],
   ): Result<Records[K][]>;
+  // Adds the full content to a record that forRun returned without it.
+  hydrate<T extends Records[keyof Records]>(record: T): Result<T>;
   screenshotBytes(runId: string): Result<number>;
   event(runId: string, message: string): Result<Records["event"]>;
   active(): Result<Run[]>;
