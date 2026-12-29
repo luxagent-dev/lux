@@ -405,6 +405,8 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
       "lux_alert_recipients",
       "lux_support_access",
       "lux_support_reads",
+      "lux_issue_deliveries",
+      "lux_issue_routes",
       "lux_linear_connections",
       "lux_jira_connections",
     ])

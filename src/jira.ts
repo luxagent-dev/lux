@@ -1,3 +1,4 @@
+import { guardIssue, type IssuePayload } from "./issue-guard.ts";
 import { messageLinks } from "./message-links.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import * as z from "zod";
@@ -182,7 +183,7 @@ export async function connectJira(store: PostgresStore, input: unknown) {
     `INSERT INTO lux_jira_connections(owner,site_url,email,token_box,project_key,project_name,issue_type_id)
      VALUES($1,$2,$3,$4,$5,$6,$7)
      ON CONFLICT(owner) DO UPDATE SET site_url=$2,email=$3,token_box=$4,project_key=$5,
-       project_name=$6,issue_type_id=$7,updated_at=now()`,
+       project_name=$6,issue_type_id=$7,routing_id=gen_random_uuid(),updated_at=now()`,
     [
       store.owner,
       value.siteUrl,
@@ -371,13 +372,34 @@ async function findIssue(
   return null;
 }
 
+// Refuse public spaces and ambiguous network failures. Only an explicit
+// denial of anonymous access permits a routed send.
+export async function requirePrivateJira(site: string, key: string) {
+  const result = await safeRequest(
+    `${site}/rest/api/3/project/${encodeURIComponent(key)}`,
+    {
+      method: "GET",
+      headers: { accept: "application/json" },
+      allowLocal: localRuntime(),
+      signal: AbortSignal.timeout(6000),
+      maxBytes: 500_000,
+    },
+  );
+  ensure(
+    [401, 403, 404].includes(result.status),
+    "Choose a Jira space that blocks anonymous access.",
+    409,
+  );
+}
+
 async function submitIssue(
   store: PostgresStore,
   row: Connection,
   finding: Finding,
   source: string,
+  payload?: IssuePayload,
 ) {
-  const safe = findingReportFields(finding);
+  const safe = payload ?? findingReportFields(finding);
   return createdIssue.parse(
     await jiraRequest(
       row.site_url,
@@ -395,8 +417,14 @@ async function submitIssue(
             type: "doc",
             version: 1,
             content: [
-              paragraph(`Severity: ${safe.severity}\nSurface: ${safe.surface}`),
-              ...jiraIssueSections(finding),
+              ...("body" in safe
+                ? [paragraph(safe.body)]
+                : [
+                    paragraph(
+                      `Severity: ${safe.severity}\nSurface: ${safe.surface}`,
+                    ),
+                    ...jiraIssueSections(finding),
+                  ]),
               {
                 type: "paragraph",
                 content: [
@@ -420,6 +448,7 @@ export async function createJiraIssue(
   findingId: string,
   input: unknown,
   checkAccess: () => Promise<void>,
+  payload?: IssuePayload,
 ) {
   jiraIssueInputSchema.parse(input);
   const ids = [store.owner, findingId];
@@ -438,6 +467,7 @@ export async function createJiraIssue(
       "Only an original finding can be sent to Jira.",
       409,
     );
+    await guardIssue(store, finding, "jira", payload);
     return finding;
   };
   const clear = () =>
@@ -490,14 +520,12 @@ export async function createJiraIssue(
         });
         if (key) return { link: await save(row.site_url, key) };
       }
-      // Give Jira a minute to index a new issue. A second transaction checks
-      // for a link saved by another request while this one was waiting.
-      if (prior.age_minutes < 1) return { waiting: true };
+      // An empty search cannot prove that a timed-out write failed.
+      return { waiting: true };
     }
     const attempt = await store.query(
       `INSERT INTO lux_jira_creations(owner,finding_id,site_url,project_key,state)
        VALUES($1,$2,$3,$4,'creating')
-       ON CONFLICT(owner,finding_id) DO UPDATE SET site_url=$3,project_key=$4,state='creating',created_at=clock_timestamp()
        RETURNING created_at::text AS stamp`,
       [...ids, row.site_url, row.project_key],
     );
@@ -533,7 +561,8 @@ export async function createJiraIssue(
         store,
         row,
         finding,
-        links.url("finding", findingId),
+        payload?.sourceUrl ?? links.url("finding", findingId),
+        payload,
       );
     } catch (error) {
       if (error instanceof JiraRejection) await clear();

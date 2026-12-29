@@ -1,3 +1,4 @@
+import { guardIssue, type IssuePayload } from "./issue-guard.ts";
 import { ConnectionRestart, connectionState } from "./integration-workspace.ts";
 import { messageLinks } from "./message-links.ts";
 import {
@@ -43,6 +44,7 @@ const team = z.object({
   id: z.string().uuid(),
   name: z.string(),
   key: z.string(),
+  private: z.boolean().optional(),
 });
 
 function clientId() {
@@ -181,7 +183,7 @@ export async function connectLinear(
       `INSERT INTO lux_linear_connections(owner,workspace_id,workspace_name,access_box,refresh_box,expires_at,scope)
      VALUES($1,$2,$3,$4,$5,$6,$7)
      ON CONFLICT(owner) DO UPDATE SET workspace_id=$2,workspace_name=$3,access_box=$4,
-       refresh_box=$5,expires_at=$6,scope=$7,updated_at=now()`,
+       routing_id=gen_random_uuid(),refresh_box=$5,expires_at=$6,scope=$7,updated_at=now()`,
       [
         store.owner,
         workspace.id,
@@ -288,7 +290,7 @@ export async function linearTeams(
 ) {
   const data = await graphQL<{ teams: { nodes: unknown[] } }>(
     await accessToken(store),
-    "query { teams(first: 100) { nodes { id name key } } }",
+    "query { teams(first: 100) { nodes { id name key private } } }",
   );
   const teams = z.array(team).parse(data.teams.nodes);
   return allowedTeamId
@@ -348,9 +350,16 @@ async function saveLink(
   store: PostgresStore,
   findingId: string,
   value: z.infer<typeof issue>,
+  payload?: IssuePayload,
 ) {
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
+    await guardIssue(
+      store,
+      await store.get("finding", findingId),
+      "linear",
+      payload,
+    );
     await store.query(
       `INSERT INTO lux_linear_links(owner,finding_id,issue_id,issue_identifier,issue_url,issue_state_name,issue_state_type)
      VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(owner,finding_id) DO NOTHING`,
@@ -372,6 +381,7 @@ export async function linkLinearIssue(
   findingId: string,
   input: unknown,
   allowedTeamId?: string,
+  payload?: IssuePayload,
 ) {
   const { issueId } = linearLinkSchema.parse(input);
   const finding = await originalFinding(store, findingId);
@@ -416,7 +426,9 @@ export async function linkLinearIssue(
         403,
       );
     }
-    return saveLink(store, findingId, issue.parse(data.issue));
+    const selectedIssue = issue.parse(data.issue);
+    ensure(selectedIssue.id === issueId, "Linear returned another issue.", 409);
+    return saveLink(store, findingId, selectedIssue, payload);
   });
 }
 export async function projectLinearSettings(
@@ -438,6 +450,16 @@ export async function saveProjectLinear(
   input: unknown,
 ) {
   const { teamId } = linearProjectSchema.parse(input);
+  ensure(
+    !(
+      await store.query(
+        "SELECT FROM lux_issue_routes WHERE owner=$1 AND project_id=$2",
+        [store.owner, projectId],
+      )
+    ).rowCount,
+    "Change the team in Issue tracking.",
+    409,
+  );
   await store.get("project", projectId);
   await requireAccountNotDeleted(store);
   if (!teamId) {
@@ -488,6 +510,7 @@ export async function createLinearIssue(
   allowedTeamId?: string,
   // Checks access in the transaction that reserves the issue.
   checkAccess?: () => Promise<void>,
+  payload?: IssuePayload,
 ) {
   const data = linearCreateSchema.parse(input);
   ensure(
@@ -521,7 +544,9 @@ export async function createLinearIssue(
   );
   const token = await accessToken(store);
   ensure(
-    (await linearTeams(store)).some((team) => team.id === teamId),
+    (await linearTeams(store)).some(
+      (team) => team.id === teamId && (!payload || team.private === true),
+    ),
     "This Linear team is no longer available. Choose another team.",
     409,
   );
@@ -549,7 +574,7 @@ export async function createLinearIssue(
         .extend({ team: z.object({ id: z.literal(teamId) }) })
         .safeParse(prior.issues.nodes[0]);
       if (!recovered.success) continue;
-      const linked = await saveLink(store, findingId, recovered.data);
+      const linked = await saveLink(store, findingId, recovered.data, payload);
       await store.query(
         "UPDATE lux_linear_creations SET state='linked' WHERE owner=$1 AND finding_id=$2",
         [store.owner, findingId],
@@ -564,6 +589,7 @@ export async function createLinearIssue(
   const reservation = await store.transaction(async () => {
     await requireAccountNotDeleted(store);
     await checkAccess?.();
+    await guardIssue(store, finding, "linear", payload);
     const link = await linearLink(store, findingId);
     if (link) return { rowCount: 0 };
     return store.query(
@@ -585,7 +611,7 @@ export async function createLinearIssue(
       409,
     );
   }
-  const description = linearIssueText(finding, marker);
+  const description = payload?.body ?? linearIssueText(finding, marker);
   try {
     const created = await graphQL<{
       issueCreate: { success: boolean; issue: unknown };
@@ -595,7 +621,7 @@ export async function createLinearIssue(
       {
         input: {
           teamId,
-          title: findingReportFields(finding).title,
+          title: payload?.title ?? findingReportFields(finding).title,
           description,
         },
       },
@@ -619,6 +645,7 @@ export async function createLinearIssue(
       store,
       findingId,
       issue.parse(created.issueCreate.issue),
+      payload,
     );
     await store.query(
       "UPDATE lux_linear_creations SET state='linked' WHERE owner=$1 AND finding_id=$2",

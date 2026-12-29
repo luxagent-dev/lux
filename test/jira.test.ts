@@ -211,7 +211,7 @@ test(
         },
       );
       await t.test(
-        `${context} waits for indexing and retries an unfinished request after a search`,
+        `${context} never repeats an uncertain write after an empty search`,
         async () => {
           const id = await finding();
           const before = issues.length;
@@ -235,10 +235,10 @@ test(
           assert.equal((await create(id)).status, 502);
           assert.equal(issues.length, before);
           searchStatus = 200;
-          assert.equal((await create(id)).status, 200);
+          assert.equal((await create(id)).status, 409);
           visible = true;
           assert.equal(searches, count + 3);
-          assert.equal(issues.length, before + 1);
+          assert.equal(issues.length, before);
         },
       );
       for (const project of ["OLD", "FW"]) {
@@ -257,13 +257,17 @@ test(
               searchStatus = status;
               const result = await create(id);
               searchStatus = 200;
-              const proceed =
+              const missingOldSpace =
                 project === "OLD" && (status === 400 || status === 404);
               assert.equal(
                 result.status,
-                proceed ? 200 : [401, 403, 404].includes(status) ? 400 : 502,
+                missingOldSpace
+                  ? 409
+                  : [401, 403, 404].includes(status)
+                    ? 400
+                    : 502,
               );
-              assert.equal(issues.length, before + Number(proceed));
+              assert.equal(issues.length, before);
             },
           );
         }
