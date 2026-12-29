@@ -1,3 +1,4 @@
+import { platformLimitUse, platformLimitWarnings } from "./operator-limits.ts";
 import { requireOperator } from "./operator-access.ts";
 import { ACTIVE, ensure, UserError } from "./domain.ts";
 import { operationalHealth } from "./operation-backlog.ts";
@@ -332,19 +333,21 @@ async function buildOverview(store: PostgresStore, window: OverviewWindow) {
   const unavailable = {
     error: "Set AXIOM_QUERY_TOKEN in the deployment to load this.",
   };
-  const [requests, issues, synthetic, usage, background] = await Promise.all([
-    axiom
-      ? section(() => traffic(start, end, bucket, n))
-      : Promise.resolve(unavailable),
-    axiom
-      ? section(() => problems(start, end, 8))
-      : Promise.resolve(unavailable),
-    axiom
-      ? section(() => checks(start, end, bucket, n))
-      : Promise.resolve(unavailable),
-    axiom ? section(() => databaseUsage(end)) : Promise.resolve(unavailable),
-    section(() => work(store, start, bucket, n)),
-  ]);
+  const [requests, issues, synthetic, usage, background, limits] =
+    await Promise.all([
+      axiom
+        ? section(() => traffic(start, end, bucket, n))
+        : Promise.resolve(unavailable),
+      axiom
+        ? section(() => problems(start, end, 8))
+        : Promise.resolve(unavailable),
+      axiom
+        ? section(() => checks(start, end, bucket, n))
+        : Promise.resolve(unavailable),
+      axiom ? section(() => databaseUsage(end)) : Promise.resolve(unavailable),
+      section(() => work(store, start, bucket, n)),
+      section(() => platformLimitUse(store)),
+    ]);
   return {
     window,
     start: new Date(start).toISOString(),
@@ -352,12 +355,22 @@ async function buildOverview(store: PostgresStore, window: OverviewWindow) {
     bucketSeconds: bucket,
     generatedAt: new Date(now).toISOString(),
     refreshSeconds: OVERVIEW_WINDOWS[window].ttl,
-    status: assess(now, start, bucket, requests, synthetic, usage, background),
+    status: assess(
+      now,
+      start,
+      bucket,
+      requests,
+      synthetic,
+      usage,
+      background,
+      limits,
+    ),
     traffic: requests,
     problems: issues,
     synthetics: synthetic,
     databaseUsage: usage,
     work: background,
+    limits,
     consoleUrl: logConsoleUrl(),
   };
 }
@@ -371,9 +384,15 @@ function assess(
   synthetic: Section<Awaited<ReturnType<typeof checks>>>,
   usage: Section<Awaited<ReturnType<typeof databaseUsage>>>,
   background: Section<Awaited<ReturnType<typeof work>>>,
+  limits: Section<Awaited<ReturnType<typeof platformLimitUse>>>,
 ) {
   const problems: string[] = [];
   const warnings: string[] = [];
+  if ("data" in limits) {
+    const { reached, close } = platformLimitWarnings(limits.data);
+    problems.push(...reached);
+    warnings.push(...close);
+  }
   if ("data" in synthetic) {
     const { quick, full } = synthetic.data.latest;
     if (!quick || now - Date.parse(quick.at) > QUICK_STALE_MS)
@@ -429,7 +448,7 @@ function assess(
         ? "Background work is behind."
         : "Background reconciliation has not finished recently.",
     );
-  const missing = [requests, synthetic, usage, background].some(
+  const missing = [requests, synthetic, usage, background, limits].some(
     (item) => "error" in item,
   );
   const level = problems.length

@@ -221,7 +221,7 @@ export interface AccountCost {
   unknownAttempts: number;
   pendingAttempts: number;
   reconciliations: {
-    provider: "fly" | "openai";
+    provider: "fly" | import("../src/models.ts").ProviderId;
     period_start: string;
     period_end: string;
     scope: string;

@@ -212,3 +212,42 @@ export function modelProvider(model: string = DEFAULT_MODEL): ProviderId {
       ? "anthropic"
       : "openai";
 }
+
+/** The model Lux picks for each provider, in the order Lux prefers them. */
+export const PREFERRED_MODELS: [ProviderId, ModelId][] = [
+  ["openai", DEFAULT_MODEL],
+  ["anthropic", "claude-sonnet-5-5"],
+  ["google", "gemini-4-carbon"],
+];
+
+/** The first of these providers with an allowed model, and which model. */
+export function preferredModel(
+  providers: ProviderId[],
+  allowed: readonly ModelId[],
+): ModelId | undefined {
+  for (const provider of providers) {
+    const preferred = PREFERRED_MODELS.find(([id]) => id === provider)?.[1];
+    const choice =
+      preferred && allowed.includes(preferred)
+        ? preferred
+        : allowed.find((id) => modelProvider(id) === provider);
+    if (choice) return choice;
+  }
+  return undefined;
+}
+
+/** The model for a private repository when the default can't read one. */
+export function privateRepositoryModel(
+  model: ModelId,
+  keys: { provider: ProviderId }[] = [],
+  allowed: readonly ModelId[] = MODEL_IDS,
+): ModelId {
+  if (modelProvider(model) !== "google") return model;
+  const readers = PREFERRED_MODELS.map(([provider]) => provider).filter(
+    (provider) => provider !== "google",
+  );
+  const paid = readers.filter((provider) =>
+    keys.some((key) => key.provider === provider),
+  );
+  return preferredModel([...paid, ...readers], allowed) ?? model;
+}
