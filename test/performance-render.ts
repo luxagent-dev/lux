@@ -221,7 +221,7 @@ try {
           page.on("pageerror", (error) => errors.push(error.message));
           await page.goto(app.origin + path);
           await page
-            .getByRole("link", { name: "See the test run", exact: true })
+            .getByRole("heading", { level: 1, name: /^Lux is an autonomous/ })
             .waitFor();
           await page.waitForLoadState("networkidle");
           bytes[path] = await page.evaluate(() =>
@@ -240,12 +240,14 @@ try {
             await page.screenshot({ path: `${name}.png`, fullPage: true });
           };
           await audit("page");
-          await page
-            .getByRole("link", { name: "See the test run", exact: true })
+          const product = page.getByRole("region", { name: "Product" });
+          await product
+            .getByText("Discounts vanish at the bank check", { exact: true })
+            .first()
             .click();
-          await page
-            .getByRole("region", { name: "Product" })
-            .getByText("Open the same link as someone else", { exact: true })
+          // Only the finding itself has its evidence.
+          await product
+            .getByText("Checkout asks for $80, the bank approved $64")
             .waitFor();
           await audit("example");
           assert.deepEqual(errors, []);

@@ -18,7 +18,7 @@ export async function checkHomepageLayout(page: Page) {
     const loaded = [...document.fonts]
       .filter((font) => font.status === "loaded")
       .map((font) => font.family);
-    return [root, root.querySelector("h1")!, root.querySelector(".nav-link")!]
+    return [root, root.querySelector("h1")!, root.querySelector(".bar-link")!]
       .map(family)
       .map((used) => [used, loaded.includes(used)] as const);
   });
