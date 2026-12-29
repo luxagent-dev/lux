@@ -398,7 +398,7 @@ with urlopen(request) as response:
 
 </Operation>
 
-The answer is the run in its new state. The run ends a moment later, so read it again to see `stopped`.
+The answer is the run in its new state. The run ends a moment later, so read it again to see `stopped`. If the agent had already finished its report, Lux saves it and the state is `completed`.
 
 ## Cancel a waiting run
 
