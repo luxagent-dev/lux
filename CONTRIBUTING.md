@@ -43,7 +43,7 @@ If installation finds an existing custom Git hook directory, keep it and chain `
 
 Start with [the PR template](.github/pull_request_template.md). Use **ELI5** to explain who is affected, what they experience, and why it matters. Give reviewers an observable result to check.
 
-- Keep each pull request to one change. Open an issue first for large features.
+- Keep each pull request to one change, with at most 40 files and 1,000 changed lines. Lock files, pictures and generated files don't count. If a larger one must stay whole, a maintainer adds a label that says why, such as `large: moved files`. Open an issue first for large features.
 - Reuse existing modules, validation, and test helpers before adding new ones. `bun run lint` checks the conventions.
 - Add or update tests for behavior changes.
 - Make new user-facing features available to agents (API and MCP) as well as the dashboard, unless there is a reason not to.
