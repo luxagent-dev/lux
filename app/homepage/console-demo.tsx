@@ -231,12 +231,12 @@ export function ConsoleDemo() {
 
   // Links elsewhere on the page can open a place in the console.
   useEffect(() => {
-    const open = (to: Place) => {
+    const open = (to: Place, fromLink: boolean) => {
       setSearching(false);
       setPicked([]);
       setRunQuery("");
       setRunProject("");
-      moved.current = { keep: true, fromLink: true };
+      moved.current = { keep: true, fromLink };
       setTrail(
         (to.includes("/") ? [to.split("/")[0]!, to] : [to]).map((p) => ({
           place: p,
@@ -244,10 +244,12 @@ export function ConsoleDemo() {
         })),
       );
     };
-    const hear = (e: Event) =>
-      open(takeAskedView() ?? (e as CustomEvent<string>).detail);
+    const hear = (e: Event) => {
+      const asked = takeAskedView();
+      open(asked ?? (e as CustomEvent<string>).detail, asked !== undefined);
+    };
     const asked = takeAskedView();
-    if (asked) queueMicrotask(() => open(asked));
+    if (asked) queueMicrotask(() => open(asked, true));
     window.addEventListener(VIEW_EVENT, hear);
     return () => window.removeEventListener(VIEW_EVENT, hear);
   }, []);
