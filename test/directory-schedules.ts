@@ -27,6 +27,8 @@ export async function directorySchedules(
     ]);
   };
   let due = Date.now() - 1000;
+  // Twelve hours away, so no schedule becomes due again during this test.
+  const cronExpression = `0 ${(new Date().getUTCHours() + 12) % 24} * * *`;
   const seedSchedule = async (
     store: PostgresStore,
     automationId: string,
@@ -41,7 +43,7 @@ export async function directorySchedules(
     const { id } = await store.insert("agent", {
       ...agentSchema.parse({
         projectId: project.id,
-        cronExpression: "0 * * * *",
+        cronExpression,
         scheduleWindow: { maxRunsPerMonth: 2 },
         execution: "local_worker",
         maxCostCents: 100,
@@ -172,7 +174,7 @@ export async function directorySchedules(
     assert.equal(advanced.length, 20);
     for (const { data } of advanced) {
       assert.equal(data.scheduledRuns, 2);
-      assert.equal(data.cronExpression, "0 * * * *");
+      assert.equal(data.cronExpression, cronExpression);
       assert.ok(
         new Date(data.nextRunAt).toISOString().slice(0, 7) >
           data.scheduledMonth,
@@ -271,10 +273,12 @@ export async function directorySchedules(
           20,
           `${ms} ms: ${first} starts on the first tick, ${started.size} total`,
         );
-        if (ms === 200) assert.ok(first >= 15, `Only ${first} runs started.`);
+        // Each start needs four 200 ms requests. One at a time, no more than
+        // eleven starts fit in the nine seconds, so twelve show an overlap.
+        if (ms === 200) assert.ok(first >= 12, `Only ${first} runs started.`);
         // At most one schedule can hit the deadline mid-check and retry.
         const requests = directory.clerkRequests - before;
-        assert.ok(requests >= 80 && requests <= 84);
+        assert.ok(requests >= 80 && requests <= 84, `${requests} requests.`);
         const runs = await store.list("run");
         assert.equal(runs.length, 20);
         for (const run of runs) {
