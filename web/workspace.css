@@ -12806,7 +12806,7 @@ a.finding-log-row:hover {
 }
 [data-issue-settings] .hint,
 .issue-review .hint,
-.issue-mode,
+.issue-projects .settings-row-value,
 .issue-connections,
 .issue-actions > span {
   color: var(--console-nav);
@@ -12830,6 +12830,7 @@ a.finding-log-row:hover {
 .issue-rows .settings-row + .settings-row::before {
   inset: 0 0 auto;
   background: var(--console-line);
+  transform: none;
 }
 .issue-rows .settings-row-label,
 .issue-contents strong {
@@ -12837,7 +12838,7 @@ a.finding-log-row:hover {
   font-weight: var(--font-weight-medium);
   text-wrap: balance;
 }
-.issue-rows .settings-row-value {
+.issue-rows:not(.issue-projects) .settings-row-value {
   color: var(--console-text);
   text-wrap: pretty;
 }
@@ -12862,7 +12863,7 @@ a.finding-log-row:hover {
   padding-inline: var(--space-2);
 }
 .issue-projects .settings-row-action {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--space-4);
+  grid-template-columns: minmax(0, 1fr) var(--space-4);
   grid-template-rows: auto auto;
   row-gap: var(--space-1);
   padding: var(--space-3) var(--space-2);
@@ -12879,32 +12880,11 @@ a.finding-log-row:hover {
   background: var(--console-selected);
 }
 .issue-projects .settings-row-value {
-  display: contents;
-}
-.issue-projects .settings-row-label {
-  align-self: end;
-}
-.issue-mode {
   grid-area: 2 / 1;
-  align-self: start;
-}
-.issue-projects .issue-destination {
-  grid-area: 1 / 2 / 3;
 }
 .issue-projects .settings-row-chevron {
-  grid-area: 1 / 3 / 3;
+  grid-area: 1 / 2 / 3;
   justify-self: end;
-}
-.issue-destination {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  min-width: 0;
-  text-wrap: balance;
-  overflow-wrap: anywhere;
-}
-.issue-destination > .service-logo {
-  margin-block-start: calc((1lh - var(--space-4)) / 2);
 }
 .issue-connections,
 .issue-actions,
@@ -12931,8 +12911,12 @@ a.finding-log-row:hover {
 .issue-back .arc-button {
   margin-left: calc(-1 * var(--space-3));
 }
+.issue-permissions .hint {
+  margin: var(--space-1) 0 var(--space-2);
+  text-wrap: pretty;
+}
 .issue-permissions .settings-subheading {
-  margin: var(--space-2) 0;
+  margin: var(--space-2) 0 0;
   color: var(--console-name);
   font-size: var(--text-console);
 }
@@ -13069,20 +13053,6 @@ a.finding-log-row:hover {
   [data-issue-settings] .workspace-settings-content {
     gap: var(--space-3);
   }
-  .issue-projects .settings-row-action {
-    grid-template-columns: minmax(0, 1fr) var(--space-4);
-    grid-template-rows: auto auto auto;
-    column-gap: var(--space-3);
-  }
-  .issue-projects .issue-destination {
-    grid-area: 2 / 1;
-  }
-  .issue-mode {
-    grid-area: 3 / 1;
-  }
-  .issue-projects .settings-row-chevron {
-    grid-area: 1 / 2 / 4;
-  }
   .issue-rows:not(.issue-projects, .issue-permissions) .settings-row {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
@@ -13095,9 +13065,6 @@ a.finding-log-row:hover {
   .issue-permissions .settings-row {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--space-2);
-  }
-  .issue-permissions .settings-row:has(.issue-destination) {
-    grid-template-columns: minmax(0, 1fr);
   }
   .issue-rows:not(.issue-projects) .settings-row:has(.arc-select) {
     padding-block: var(--space-2);

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "./arc/button.tsx";
 import { Select } from "./arc/select.tsx";
 import { Disclosure, SettingsList, SettingsRow } from "./ui.tsx";
-import { PreviousIcon, ServiceLogo } from "./icons.tsx";
+import { PreviousIcon } from "./icons.tsx";
 import { readFailure } from "./read-error.tsx";
 import type { RequestFn } from "./model.ts";
 import type { issueSettings, projectIssues } from "../src/issue-tracking.ts";
@@ -25,25 +25,18 @@ const destinations = {
   jira: "Jira space",
   github: "GitHub repository",
 };
-export function DestinationName({ project: p }: { project: Project }) {
-  return (
-    <span className="issue-destination">
-      {p.tracker === "lux" ? (
-        p.revision ? (
-          "Lux only"
-        ) : (
-          "No default"
-        )
-      ) : (
-        <>
-          <ServiceLogo service={p.tracker} />
-          <span>
-            {trackers[p.tracker]} · {p.label}
-          </span>
-        </>
-      )}
-    </span>
-  );
+export function trackerName(project: Project) {
+  return project.tracker === "lux" && !project.revision
+    ? "No default"
+    : trackers[project.tracker];
+}
+
+function projectSummary(project: Project) {
+  const name = trackerName(project);
+  if (!project.active) return name + " · Connection changed";
+  if (project.tracker === "lux") return name;
+  if (project.tracker === "github") return name + " · Drafts only";
+  return name + (project.mode === "manual" ? " · Manual" : " · Automatic");
 }
 
 const modes = {
@@ -216,24 +209,7 @@ export function IssueSettings({
                     key={p.id}
                     label={p.name}
                     onClick={() => select(p)}
-                    value={
-                      <>
-                        <DestinationName project={p} />
-                        <span className="issue-mode">
-                          {!p.active
-                            ? "Connection changed"
-                            : p.tracker === "lux" && p.revision
-                              ? "No external issues"
-                              : p.tracker === "github"
-                                ? "Drafts only"
-                                : p.mode === "manual"
-                                  ? "Manual"
-                                  : p.mode === "high"
-                                    ? "Auto · High and critical"
-                                    : "Auto · All confirmed"}
-                        </span>
-                      </>
-                    }
+                    value={projectSummary(p)}
                   />
                 ))}
               </SettingsList>
@@ -396,10 +372,8 @@ function ProjectForm({
                     });
                   }}
                 />
-              ) : tracker === "lux" && !project.revision ? (
-                "No default"
               ) : (
-                trackers[tracker]
+                trackerName(project)
               )
             }
           />

@@ -145,12 +145,7 @@ export function RoutedIssue({
               <p role="status">Linked to {link.key}</p>
             ) : preview ? (
               <div className="issue-review">
-                <div className="issue-destination">
-                  <ServiceLogo service={tracker} />
-                  <span>
-                    {name} · {preview.route.label}
-                  </span>
-                </div>
+                <div className="issue-destination">{preview.route.label}</div>
                 {ready ? (
                   <IssueContents
                     issue={preview.issue}

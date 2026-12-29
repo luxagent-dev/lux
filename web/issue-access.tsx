@@ -1,10 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "./arc/button.tsx";
-import {
-  DestinationName,
-  EditActions,
-  useIssueEdits,
-} from "./issue-settings.tsx";
+import { trackerName, EditActions, useIssueEdits } from "./issue-settings.tsx";
 import { Select } from "./arc/select.tsx";
 import { SettingsList, SettingsRow } from "./ui.tsx";
 import { readFailure } from "./read-error.tsx";
@@ -176,12 +172,12 @@ export function IssueAccess({
         <p className="hint">This connection has read access only.</p>
       ) : null}
       <div className="issue-rows issue-permissions">
-        <h2 className="settings-subheading">Agent preview</h2>
+        <h2 className="settings-subheading">Agent permissions</h2>
+        <p className="hint">
+          {trackerName(project)}
+          {project.tracker === "lux" ? "" : " · " + project.label}
+        </p>
         <SettingsList>
-          <SettingsRow
-            label="Issue tracker"
-            value={<DestinationName project={project} />}
-          />
           <SettingsRow
             label="Create issues"
             value={enabled ? "Ask each time" : "Off"}

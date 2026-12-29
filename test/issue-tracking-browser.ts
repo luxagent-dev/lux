@@ -273,63 +273,66 @@ try {
               const box = (selector: string) =>
                 row.querySelector(selector)!.getBoundingClientRect();
               const label = box(".settings-row-label");
-              const mode = box(".issue-mode");
+              const summary = box(".settings-row-value");
               const chevron = box(".settings-row-chevron svg");
-              const destination = row.querySelector(".issue-destination")!;
-              const icon = destination.querySelector(".service-logo");
-              const text = document.createRange();
-              text.selectNodeContents(destination.lastChild!);
-              const firstLine = text.getClientRects()[0]!;
-              const target = destination.getBoundingClientRect();
-              const center = middle(row.getBoundingClientRect());
+              const bounds = row.getBoundingClientRect();
+              const range = document.createRange();
+              range.selectNodeContents(
+                row.querySelector(".settings-row-label")!,
+              );
               return {
-                title: label.left,
-                destination: target.left,
+                left: label.left,
                 right: chevron.right,
-                iconOffset: icon
-                  ? middle(icon.getBoundingClientRect()) - middle(firstLine)
-                  : 0,
-                chevronOffset: middle(chevron) - center,
-                contentOffset: (label.top + mode.bottom) / 2 - center,
-                destinationOffset: middle(target) - center,
-                fits:
-                  target.right <= chevron.left &&
-                  label.right <= chevron.left &&
-                  mode.left === label.left,
+                centered: Math.abs(middle(chevron) - middle(bounds)) <= 1.5,
+                balanced:
+                  Math.abs(
+                    label.top - bounds.top - (bounds.bottom - summary.bottom),
+                  ) <= 1.5,
                 stacked:
-                  target.left === label.left &&
-                  target.top >= label.bottom &&
-                  mode.top >= target.bottom &&
-                  label.right === target.right,
-                columns: target.left >= label.right && mode.top >= label.bottom,
-                wrapped: text.getClientRects().length > 1,
+                  label.left === summary.left &&
+                  label.right === summary.right &&
+                  label.right < chevron.left &&
+                  label.bottom < summary.top &&
+                  summary.top - label.bottom < label.top - bounds.top,
+                wrapped: range.getClientRects().length > 1,
               };
             });
           });
         assert.equal(geometry.length, 4);
         for (const item of geometry) {
           const context = width + "px " + JSON.stringify(item);
-          assert.equal(item.title, geometry[0]!.title, context);
-          assert.equal(item.destination, geometry[0]!.destination, context);
+          assert.equal(item.left, geometry[0]!.left, context);
           assert.equal(item.right, geometry[0]!.right, context);
-          assert(
-            item.fits &&
-              Math.abs(item.iconOffset) <= 1.5 &&
-              Math.abs(item.chevronOffset) <= 1.5 &&
-              Math.abs(item.contentOffset) <= 1.5,
-            context,
-          );
-          if (width < 640) assert(item.stacked, context);
-          else
-            assert(
-              item.columns && Math.abs(item.destinationOffset) <= 1.5,
-              context,
-            );
+          assert(item.centered && item.balanced && item.stacked, context);
         }
-        if (width < 640)
+        if (width === 320)
           assert(
             geometry.some((item) => item.wrapped),
-            "Exercise a wrapped destination",
+            "Exercise a wrapped project title",
+          );
+        const projects = main.getByRole("group", { name: "Projects" });
+        assert.equal(await projects.locator(".service-logo").count(), 0);
+        assert(
+          await projects
+            .getByRole("button", {
+              name: "International billing and subscriptions Linear · Automatic",
+              exact: true,
+            })
+            .isVisible(),
+        );
+        assert(
+          await projects
+            .getByRole("button", {
+              name: "Mobile app Linear · Manual",
+              exact: true,
+            })
+            .isVisible(),
+        );
+        if (!personal)
+          assert(
+            await projects
+              .getByRole("button", { name: "Website No default", exact: true })
+              .isVisible(),
           );
         const field = (name: string) =>
           main.getByRole("combobox", { name, exact: true });
