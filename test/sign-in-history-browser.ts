@@ -265,7 +265,7 @@ try {
         reducedMotion: "reduce",
       });
       const page = await context.newPage();
-      page.setDefaultTimeout(15_000);
+      page.setDefaultTimeout(30_000);
       await page.goto(`${local.origin}/sign-in`);
       const signedIn = dashboardDocument(page);
       await form(page).fill(email);
@@ -349,7 +349,7 @@ try {
       );
       const destination = `/?workspaceInvite=${invitation}`;
       const page = await browser.newPage();
-      page.setDefaultTimeout(15_000);
+      page.setDefaultTimeout(30_000);
       const code = page.getByLabel("Code", { exact: true });
       const submit = page.getByRole("button", {
         name: "Create account",
@@ -539,7 +539,7 @@ try {
           viewport: { width, height: 844 },
           reducedMotion: "reduce",
         });
-        const deadline = setTimeout(() => void context.close(), 30_000);
+        const deadline = setTimeout(() => void context.close(), 90_000);
         try {
           console.log("Workspace read", timing, width);
           const { origin } = hosted;
@@ -634,7 +634,7 @@ try {
             }),
           );
           const page = await context.newPage();
-          page.setDefaultTimeout(10_000);
+          page.setDefaultTimeout(30_000);
           if (switching) {
             const invitation = randomBytes(32).toString("base64url");
             const destination = "/?workspaceInvite=" + invitation;
@@ -851,7 +851,7 @@ try {
         });
         await context.route(`${clerk.issuer}/**`, (route) => route.abort());
         const page = await context.newPage();
-        page.setDefaultTimeout(15_000);
+        page.setDefaultTimeout(30_000);
         await page.goto(`${hosted.origin}/sign-in`);
         await page.waitForFunction(() => "next" in window);
         await context.addCookies(

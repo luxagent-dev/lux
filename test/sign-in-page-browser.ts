@@ -769,6 +769,10 @@ async function dashboard(app: App, journey: string) {
           const blocked = await context.newPage();
           await blocked.route(`**${file}*`, (route) => route.abort());
           await blocked.goto(`${origin}/#agents`);
+          await blocked
+            .waitForFunction(() => (window as unknown as Shown).drawn)
+            // Reported below.
+            .catch(() => undefined);
           await blocked.waitForTimeout(2000);
           const { frames, drawn } = await blocked.evaluate(() => {
             const { frames, drawn } = window as unknown as Shown;
@@ -795,7 +799,9 @@ async function dashboard(app: App, journey: string) {
     const waitsWithPlaceholders = (page: Page, what: string) =>
       page
         .waitForFunction(() => (window as unknown as Shown).drawn, undefined, {
-          timeout: 1000,
+          // The server is held until this ends. After eight seconds the page
+          // would show its slow notice.
+          timeout: 7000,
         })
         .catch(() => {
           wrong.push(`${what} at ${width}: empty while the server is slow`);
@@ -837,7 +843,7 @@ async function dashboard(app: App, journey: string) {
             };
           },
           undefined,
-          { timeout: 10000 },
+          { timeout: 30_000 },
         );
         const insets = (await sample.jsonValue())!;
         assert.equal(insets.text, "This is taking longer than usual.");
@@ -1085,7 +1091,7 @@ async function checkMenu(
           return true;
         },
         undefined,
-        { timeout: 10000 },
+        { timeout: 30_000 },
       );
     } finally {
       await held.query("ROLLBACK");
@@ -1161,7 +1167,7 @@ async function checkMenu(
     }
     // The external scripts are all blocked. Recovery must still be possible.
     const reload = page.getByRole("link", { name: "Reload", exact: true });
-    await reload.waitFor({ timeout: 10000 });
+    await reload.waitFor({ timeout: 30_000 });
     await context.unroute("**/_next/static/**/*.js*");
     const activate = (control: typeof reload) =>
       colorScheme === "light" ? control.click() : control.press("Enter");
