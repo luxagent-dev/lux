@@ -1,7 +1,11 @@
 import { auditWorkspaceDenial } from "./workspace-audit-events.ts";
 import { log } from "./operational-logs.ts";
 import { UserError } from "./domain.ts";
-import { actsForPerson, workspacePermission } from "./workspace-permissions.ts";
+import {
+  actsForPerson,
+  normalizeApiPath,
+  workspacePermission,
+} from "./workspace-permissions.ts";
 import { rolePermissions } from "./workspace-roles.ts";
 import type { WorkspaceRole } from "./workspace-roles.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -76,7 +80,7 @@ export async function withWorkspaceRequest<T>(
     scopes: access?.scopes || scopes,
     delegatedScopes: access?.scopes || scopes,
     method: request.method,
-    path: url.pathname,
+    path: normalizeApiPath(url.pathname),
     selectedOwner,
     chatConnectionId:
       owner === actor
