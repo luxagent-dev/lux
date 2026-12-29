@@ -914,8 +914,11 @@ async function keepTesting(
 }
 
 async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
+  // Reading code needs no browser, so only a missing session is waited for.
   const preparingBrowser = Boolean(
-    run.nativeBrowserStartedAt && !run.nativeBrowserReadyAt,
+    run.nativeBrowserStartedAt &&
+    !run.nativeBrowserReadyAt &&
+    !(run.investigation && !run.repair && run.sessionId),
   );
   const browserStartupExpired =
     preparingBrowser &&

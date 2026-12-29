@@ -156,6 +156,10 @@ test("MCP SDK discovery and tool schemas cover the customer guide with no arbitr
   });
   try {
     await sdk.connect(transport);
+    // An agent that only has this connection must learn where the docs are.
+    const docs = "https://docs.luxagent.dev/llms.txt";
+    assert(sdk.getInstructions()?.includes(docs));
+    assert(customerGuide.documentation.includes(docs));
     const listed = await sdk.listTools();
     assert(listed.tools.length > 5);
     assert(listed.tools.every((tool) => tool.annotations?.readOnlyHint));

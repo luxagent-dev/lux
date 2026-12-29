@@ -2,6 +2,10 @@ import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { ensure } from "./domain.ts";
 import { tokenOrigin } from "./administrator-access.ts";
+import {
+  AutomationDenied,
+  requireActiveAutomationGrant,
+} from "./automation-grants.ts";
 import { cancelInvitationsFrom } from "./invitation-access.ts";
 import type { Agent } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -229,7 +233,7 @@ export async function serviceAccountAPI(
 
 export async function workspaceAutomationAccess(
   store: PostgresStore,
-  agent?: Pick<Agent, "automationId">,
+  agent?: Pick<Agent, "id" | "automationId">,
 ): Promise<CustomerAccess | undefined> {
   if (!store.owner.startsWith("workspace:")) return;
   const row = (
@@ -240,13 +244,16 @@ export async function workspaceAutomationAccess(
       [store.owner, agent?.automationId || null],
     )
   ).rows[0];
-  ensure(row, "The workspace automation service account is unavailable.", 403);
+  if (!row)
+    throw new AutomationDenied(
+      "The workspace automation service account is unavailable.",
+    );
   const permissions = rolePermissions[row.role as WorkspaceRole];
-  ensure(
-    permissions.includes("run"),
-    "The workspace automation service account cannot start runs.",
-    403,
-  );
+  if (!permissions.includes("run"))
+    throw new AutomationDenied(
+      "The workspace automation service account cannot start runs.",
+    );
+  if (agent?.automationId) await requireActiveAutomationGrant(store, agent);
   return {
     id: `automation:${row.id}`,
     owner: store.owner,

@@ -7,6 +7,7 @@ import {
   requireRunDataWritable,
 } from "./workspace-data.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
+import { saveAutomationGrant } from "./automation-grants.ts";
 import { auditWorkspaceMutation } from "./workspace-audit-events.ts";
 import type { AuditedResource } from "./workspace-audit-events.ts";
 import {
@@ -537,6 +538,7 @@ export class PostgresStore implements Storage {
       "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4) RETURNING data->>'code' AS code",
       [this.owner, kind, row.id, JSON.stringify(saved)],
     );
+    if (kind === "agent") await saveAutomationGrant(this, row);
     // The database numbers findings as it saves them.
     if (kind === "finding")
       row = { ...row, code: inserted.rows[0]?.code ?? undefined };

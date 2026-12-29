@@ -53,6 +53,14 @@ export function workspaceAccess(
 // operations use the corresponding workspace role and policy below, bounded
 // by chat and automation scopes.
 
+// Within the open workspace, setup, quickstart, agent creation and copies,
+// agent and regression edits, archiving, restoration, verification defaults, project
+// edits and deployment rules also check any named automation identity.
+// Only administrators with run permission or that identity's own write/run
+// token may configure it. A rename keeps the existing authorization. A new
+// regression starts unscheduled with the workspace default. The spending
+// policy still applies at dispatch.
+//
 // The decision for each published operation. `bun run lint` fails when an
 // operation is missing here or the server enforces something else, so every
 // new operation gets an explicit answer for company workspaces. In a personal
@@ -168,6 +176,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /projects/{id}/linear": { roles: ["admin", "operator", "viewer"] },
   "PUT /projects/{id}/linear": { roles: ["admin"], policy: "credentials" },
   "POST /diagnostics/browser": { roles: ["admin", "operator"] },
+  "POST /feedback": { roles: ["admin", "operator"] },
   "GET /agents/{id}/verification-defaults": {
     roles: ["admin", "operator", "viewer"],
   },
