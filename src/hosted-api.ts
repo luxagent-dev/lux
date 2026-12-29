@@ -2386,7 +2386,11 @@ async function handleHostedAPI(
         existing ||
         (await createProject(store, hostedProject(input.project), projects));
       const agentInput = {
-        ...repositoryAgent(input.agent, project, await store.list("agent")),
+        ...repositoryAgent(
+          input.agent,
+          project,
+          await store.projectAgents(project.id),
+        ),
         projectId: project.id,
       };
       validateAgentProject(agentInput, project);
@@ -2464,11 +2468,10 @@ async function handleHostedAPI(
       await requirePayableModel(store, agentInput);
       requireHostedPolicy(agentInput);
       await validateTestAgent(store, agentInput);
-      const agents = await store.list("agent");
+      const agents = await store.projectAgents(project.id);
       const agent =
         agents.find(
           (item) =>
-            item.projectId === project.id &&
             repeatsAgent(item, agentInput, project) &&
             isDeepStrictEqual(item.software, agentInput.software),
         ) ||
@@ -2546,8 +2549,7 @@ async function handleHostedAPI(
     const project = await store.get("project", secretMatch[1]!);
     const input = credentialSchema.parse(await jsonBody(request));
     ensure(
-      (await store.list("agent"))
-        .filter((agent) => agent.projectId === project.id)
+      (await store.projectAgents(project.id))
         .flatMap(
           (agent) =>
             agent.software?.credentials.map((item) =>
@@ -2817,7 +2819,7 @@ async function handleHostedAPI(
           scheduleDisabledReason: undefined,
           nextRunAt: archivedAt ? undefined : initialScheduleTime(input),
         };
-        const agents = await store.list("agent");
+        const agents = await store.projectAgents(project.id);
         return sendAgent(
           before
             ? await store.update(

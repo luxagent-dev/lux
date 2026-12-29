@@ -378,6 +378,18 @@ export class PostgresStore implements Storage {
     ).rows.map((row) => row.data as HistoryRun);
     return { findings, runs };
   }
+  // An agent also holds its task, so read only the project's agents where the
+  // others don't matter.
+  async projectAgents(projectId: string): Promise<Records["agent"][]> {
+    const { rows } = await this.query(
+      `SELECT data FROM lux_records WHERE owner=$1 AND kind='agent'
+       AND data->>'projectId'=$2 ORDER BY sequence DESC`,
+      [this.owner, projectId],
+    );
+    return (rows as { data: Records["agent"] }[]).map(({ data }) =>
+      data.model ? { ...data, model: currentModel(data.model) } : data,
+    );
+  }
   async list<K extends keyof Records>(kind: K): Promise<Records[K][]> {
     const result = await this.query(
       "SELECT data FROM lux_records WHERE owner=$1 AND kind=$2 ORDER BY sequence DESC",
