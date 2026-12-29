@@ -237,6 +237,8 @@ esac
 `,
     { mode: 0o755 },
   );
+  // The build changes how much processor time containers get. Not here.
+  writeFileSync(join(root, "sudo"), "#!/bin/sh\n", { mode: 0o755 });
   const build = (runner: string, fail = "none") => {
     writeFileSync(calls, "");
     execFileSync(process.execPath, ["scripts/build-test-server.mjs"], {

@@ -943,11 +943,14 @@ async function backAndForward(
   const { context, page, errors } = await open("", options, engine);
   const scrollTop = (top: number) =>
     page.evaluate((top) => scrollTo({ top, behavior: "instant" }), top);
-  // Playwright's own click would scroll to the link first.
+  // Playwright's own click would scroll to the link first. A page that is still
+  // loading may not have the link yet.
   const follow = (link: string) =>
-    page.evaluate((link) => {
+    page.waitForFunction((link) => {
       const links = [...document.querySelectorAll("a")];
-      links.findLast((a) => a.textContent.trim() === link)!.click();
+      const found = links.findLast((a) => a.textContent.trim() === link);
+      found?.click();
+      return !!found;
     }, link);
   const toSection = async () => {
     // Next installs its history handlers after its first render. An earlier

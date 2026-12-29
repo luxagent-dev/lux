@@ -251,7 +251,10 @@ test("validation waits for its artifacts without starving builds or omitting rec
   );
   assert.equal(jobs.checks.steps[start].if, "matrix.shard == 1");
   assert.match(jobs.checks.steps[start].run, /scripts\/local\.ts test-unit/);
-  assert.equal(jobs.checks.steps[finish].if, "always() && matrix.shard == 1");
+  assert.equal(
+    jobs.checks.steps[finish].if,
+    "always() && steps.start-unit.outcome == 'success'",
+  );
   assert.deepEqual(jobs.unit.strategy.matrix.shard, [1]);
   assert(
     start < finish &&
@@ -309,7 +312,8 @@ test("a release needs a self-hosted server that starts", async () => {
   );
   assert.match(start.run, /bun run test:self-hosted/);
   assert.match(start.if, /^matrix\.shard == 2$/);
-  assert.match(finish.if, /^always\(\) && matrix\.shard == 2$/);
+  // It must not wait for a check that never started.
+  assert.equal(finish.if, `always() && steps.${start.id}.outcome == 'success'`);
   assert(checks.strategy.matrix.shard.includes(2));
   for (const { "continue-on-error": ignored } of [checks, start, finish])
     assert.equal(ignored, undefined);

@@ -334,7 +334,8 @@ jobs:
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
       LUX_TEST_SHARDS: "2"
-      LUX_TEST_CONCURRENCY: ${{ vars.LUX_CHECKS_RUNNER && 4 || 6 }}
+      # The second machine also builds the self-hosted server.
+      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_CHECKS_RUNNER || matrix.shard == 2) && 4 || 6 }}
       LUX_CI_SLOTS: ${{ vars.LUX_CHECKS_RUNNER && 5 || 6 }}
     steps:
       - *a1
@@ -349,6 +350,7 @@ jobs:
       # The unit machine has more work than this one, which otherwise waits for
       # the app.
       - name: Start the second part of the unit tests
+        id: start-unit
         if: matrix.shard == 1
         env:
           LUX_TEST_SHARD: 2
@@ -367,6 +369,7 @@ jobs:
       # does not show that the server can start. It mostly uses one processor and
       # does not need the app, so it runs beside the browser tests.
       - name: Start the self-hosted server check
+        id: start-server
         if: matrix.shard == 2
         run: |
           # Lets Compose reach Podman.
@@ -434,7 +437,7 @@ jobs:
       # The first machine also runs the checks that are not split.
       - run: bun run --parallel --no-exit-on-error ci:browser ${{ matrix.shard == 1 && 'ci:security ci:traces ci:review' || '' }}
       - name: Finish the second part of the unit tests
-        if: always() && matrix.shard == 1
+        if: always() && steps.start-unit.outcome == 'success'
         timeout-minutes: 5
         run: |
           until [ -s "$RUNNER_TEMP/unit-result" ]; do sleep 1; done
@@ -448,7 +451,7 @@ jobs:
       # After the receipt, so this result never counts as a browser failure.
       - name: Finish the self-hosted server check
         id: server
-        if: always() && matrix.shard == 2
+        if: always() && steps.start-server.outcome == 'success'
         timeout-minutes: 5
         run: |
           until [ -s "$RUNNER_TEMP/server-result" ]; do sleep 1; done
