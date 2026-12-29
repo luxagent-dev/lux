@@ -1,8 +1,8 @@
 "use client";
+import { CopyButton } from "../../../web/uiarc/copy-button/copy-button";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useRef, type RefObject } from "react";
 import { DIFF_LOOK } from "../console-parts.tsx";
-import { Icon } from "../icons.tsx";
 
 // Prompts and commands have a copy button. Examples are there to read, and can
 // mark the lines that contain `wrong` or `right`.
@@ -19,22 +19,6 @@ export function CodeBlock({
 }) {
   const text = useRef<HTMLElement>(null);
   const copy = kind !== "example";
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-
-  async function copyCode() {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-    } catch {
-      // Copying is blocked, so select the text for the visitor to copy.
-      getSelection()?.selectAllChildren(text.current!);
-    }
-  }
   const look = (line: string) =>
     wrong && line.includes(wrong)
       ? DIFF_LOOK["-"]
@@ -67,19 +51,16 @@ export function CodeBlock({
         </pre>
       )}
       {copy && (
-        <button
-          type="button"
-          aria-label={copied ? "Copied" : `Copy ${kind}`}
-          onClick={() => void copyCode()}
-          className="m-1.5 flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-[0.4375rem] px-2 font-ui text-[max(0.875rem,12px)] font-medium text-[#a4a4a2] transition-colors hover:bg-white/[0.07] hover:text-white max-lg:h-10"
-        >
-          <Icon
-            name={copied ? "check" : "copy"}
-            className="size-4"
-            stroke={copied ? 2 : 1.5}
-          />
-          {copied ? "Copied" : "Copy"}
-        </button>
+        <CopyButton
+          value={code}
+          iconOnly
+          variant="plain"
+          className="public-copy"
+          onFailure={() => {
+            if (text.current) getSelection()?.selectAllChildren(text.current);
+          }}
+          label={`Copy ${kind}`}
+        />
       )}
     </div>
   );

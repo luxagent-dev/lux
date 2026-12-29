@@ -70,7 +70,7 @@ const rest: TargetAndTransition = {
   opacity: 1,
   y: 0,
   scale: 1,
-  filter: "blur(0px)",
+  filter: "none",
 };
 const textIn: TargetAndTransition = { opacity: 0 };
 const textOut: TargetAndTransition = {
@@ -349,7 +349,6 @@ export function HoldToConfirm({
           data-state={done ? "done" : holding ? "holding" : "idle"}
           disabled={disabled}
           aria-disabled={done || undefined}
-          aria-label={text}
           aria-describedby={done ? undefined : hintId}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -369,24 +368,26 @@ export function HoldToConfirm({
             reduced={reduced}
             measure={measure}
           />
-          <motion.span
-            className={styles.fill}
-            style={{ clipPath }}
-            aria-hidden="true"
-          >
-            <Face
-              icon={icon}
-              text={text}
-              done={done}
-              width={width}
-              reduced={reduced}
-            />
-          </motion.span>
+          {(!reduced || holding || done) && (
+            <motion.span
+              className={styles.fill}
+              style={{ clipPath }}
+              aria-hidden="true"
+            >
+              <Face
+                icon={icon}
+                text={text}
+                done={done}
+                width={width}
+                reduced={reduced}
+              />
+            </motion.span>
+          )}
         </Button>
       </motion.span>
       <span
         id={hintId}
-        className={styles.srOnly}
+        hidden
       >{`Press and hold for ${seconds} seconds to confirm. With a keyboard, hold Space or Enter.`}</span>
       <span className={styles.srOnly} role="status">
         {done ? confirmedLabel : ""}

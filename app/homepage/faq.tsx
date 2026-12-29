@@ -1,3 +1,4 @@
+import { Icon } from "./icons.tsx";
 import { PublicLink } from "./action-link.tsx";
 import { ChangingName } from "./changing-name.tsx";
 import { faq } from "./content/site.ts";
@@ -45,13 +46,11 @@ export function Faq() {
                 ) : (
                   question
                 )}
-                {/* a plus, and a minus once the answer is open */}
                 <span
+                  className="shrink-0 text-muted transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none"
                   aria-hidden="true"
-                  className="relative size-[13px] shrink-0 text-muted transition-colors duration-200 group-hover:text-ink"
                 >
-                  <span className="absolute inset-x-0 top-[6px] h-px bg-current" />
-                  <span className="absolute inset-y-0 left-[6px] w-px bg-current transition-transform duration-200 group-open:scale-y-0 motion-reduce:transition-none" />
+                  <Icon name="open" className="size-5" />
                 </span>
               </summary>
               <p

@@ -3,7 +3,6 @@
 import {
   forwardRef,
   useCallback,
-  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -104,7 +103,6 @@ export const RadioCards = forwardRef<HTMLDivElement, RadioCardsProps>(
     forwardedRef,
   ) {
     const reduced = useReducedFlag();
-    const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
     const rootRef = useRef<HTMLDivElement>(null);
     useImperativeHandle(forwardedRef, () => rootRef.current as HTMLDivElement);
     const [internal, setInternal] = useState<string | null>(defaultValue);
@@ -251,8 +249,6 @@ export const RadioCards = forwardRef<HTMLDivElement, RadioCardsProps>(
         {options.map((option, index) => {
           const checked = index === selectedIndex,
             off = !usable(option);
-          const labelId = `${uid}-${index}-label`,
-            descriptionId = `${uid}-${index}-description`;
           const description =
             off && option.disabledReason
               ? option.disabledReason
@@ -265,8 +261,6 @@ export const RadioCards = forwardRef<HTMLDivElement, RadioCardsProps>(
               className={styles.card}
               aria-checked={checked}
               aria-disabled={off || undefined}
-              aria-labelledby={labelId}
-              aria-describedby={description ? descriptionId : undefined}
               tabIndex={index === tabStop ? 0 : -1}
               data-checked={checked || undefined}
               onClick={() => {
@@ -285,16 +279,14 @@ export const RadioCards = forwardRef<HTMLDivElement, RadioCardsProps>(
                 />
               </span>
               <span className={styles.body}>
-                <span id={labelId} className={styles.label}>
+                <span className={styles.label}>
                   {option.icon && (
                     <span className={styles.icon}>{option.icon}</span>
                   )}
                   <span className={styles.labelText}>{option.label}</span>
                 </span>
                 {description && (
-                  <span id={descriptionId} className={styles.description}>
-                    {description}
-                  </span>
+                  <span className={styles.description}>{description}</span>
                 )}
               </span>
               {option.meta && (
