@@ -15,8 +15,11 @@ import { EXECUTIONS } from "./execution.ts";
 import { DEFAULT_TEST } from "./test-defaults.ts";
 import { scopes } from "./customer-access.ts";
 
+export const DOCS_INDEX = "https://docs.luxagent.dev/llms.txt";
+
 export const customerGuide = {
   version: 1,
+  documentation: `Product docs: ${DOCS_INDEX} lists every page as Markdown, with a line on what each covers. Read a page there for setup steps, payment, limits, integrations, and API examples. This guide has the exact operations and schemas.`,
   administration:
     "Platform admins use /admin after signing in with their normal Clerk account. An administrator explicitly grants access by stable Clerk user ID. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. Read /operator/health for stage backlogs and successful reconciliation times. POST /operator/cleanup/acknowledge requires an operator with observe and cleanup scopes, a deleted customer account, closed compute and sessions, and independent confirmation of target cleanup. Reuse the same idempotency key and body after a lost response. The same operator authorization applies to every request.",
   basePath: "/api/v1",
