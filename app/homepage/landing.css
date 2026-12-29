@@ -19,6 +19,7 @@
 @import "./footer.css";
 
 @import "./nav.css";
+@import "./reading/legal.css";
 
 /*
  * What text shows in until its own font loads (typefaces.ts), scaled to the same width, so
@@ -131,7 +132,7 @@ html[data-smooth]:has(.landing) {
  * below 13px, so browser zoom still makes the text larger.
  */
 @media (min-width: 1024px) {
-  html:has(.landing) {
+  html:has(.landing):not(:has(.legal)) {
     font-size: clamp(81.25%, 40.625% + min(0.5556vw, 0.78125svh), 150%);
   }
 }

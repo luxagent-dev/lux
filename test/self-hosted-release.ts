@@ -236,7 +236,11 @@ try {
   // "/" is the workspace here, so nothing on a public page leads to sections of
   // a homepage.
   await phone.goto(`${origin}/privacy`);
-  await phone.getByRole("contentinfo").getByText("Company").waitFor();
+  await phone.getByRole("button", { name: "Open navigation" }).click();
+  await phone
+    .getByRole("dialog")
+    .getByRole("link", { name: "Contact support" })
+    .waitFor();
   assert.equal(await phone.locator('a[href^="/#"]').count(), 0);
   await phone.close();
   step(

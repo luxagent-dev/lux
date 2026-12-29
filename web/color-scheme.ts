@@ -33,14 +33,17 @@ export function savedColorScheme(): ColorScheme | "system" {
   return "system";
 }
 
-export function setColorScheme(mode: ColorScheme | "system") {
+export function setColorScheme(
+  mode: ColorScheme | "system",
+  { updateAddress = true } = {},
+) {
   try {
     if (mode === "system") localStorage.removeItem(THEME_STORAGE_KEY);
     else localStorage.setItem(THEME_STORAGE_KEY, mode);
   } catch {
     /* A URL choice still works when browser storage is unavailable. */
   }
-  applyColorScheme(mode);
+  if (updateAddress) applyColorScheme(mode);
   window.dispatchEvent(
     new CustomEvent(THEME_CHANGE_EVENT, { detail: { preference: mode } }),
   );

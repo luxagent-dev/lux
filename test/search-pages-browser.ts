@@ -899,7 +899,11 @@ async function looks(name: string, options: BrowserContextOptions) {
     });
     const file = `${output}/${path.replaceAll("/", " ")} ${name}`;
     await page.screenshot({ path: `${file}.png`, fullPage: true });
-    const report = await checkPage(page, policy);
+    const legal = path === "privacy" || path === "terms";
+    const report = await checkPage(
+      page,
+      legal ? { ...policy, colorSchemes: [options.colorScheme!] } : policy,
+    );
     await writeFile(`${file}.json`, JSON.stringify(report, null, 2));
     problems.push(
       ...report.findings.map(
@@ -1143,8 +1147,11 @@ async function plainHttp() {
       );
       await page.evaluate(() => scrollTo({ top: 900, behavior: "instant" }));
       await page.waitForTimeout(400);
-      await page
-        .getByRole("contentinfo")
+      await (
+        path === "privacy"
+          ? page.getByRole("navigation", { name: "Legal", exact: true })
+          : page.getByRole("contentinfo")
+      )
         .getByRole("link", { name: "Terms" })
         .click();
       await page.waitForURL(`${origin}/terms`);
@@ -1331,8 +1338,208 @@ async function signedIn(name: string, options: BrowserContextOptions) {
     })
     .filter({ visible: true })
     .waitFor();
+  if (name === "phone") {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto(`${app.origin}/privacy`);
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const menu = page.getByRole("dialog");
+    assert.equal(
+      await menu.getByRole("link", { name: /Sign in|Get started/ }).count(),
+      0,
+    );
+    await menu.getByRole("link", { name: "Dashboard" }).click();
+    await page.getByRole("heading", { name: "Dashboard" }).waitFor();
+  }
   await context.close();
   checks.push(`${name}: someone who is signed in gets one Dashboard button`);
+}
+
+async function legalTheme() {
+  const { page, context, errors } = await open("privacy", {
+    ...desktop,
+    colorScheme: "dark",
+  });
+  try {
+    const check = async (path: string, choice: "Dark" | "Light") => {
+      await page.getByRole("button", { name: choice, pressed: true }).waitFor();
+      assert.equal(page.url(), `${app.origin}/${path}`);
+      const light = choice === "Light";
+      const paper = light ? "rgb(255, 255, 255)" : "rgb(10, 10, 10)";
+      for (const selector of ["html", "body", ".landing", ".legal"])
+        assert.equal(
+          await page
+            .locator(selector)
+            .evaluate((node) => getComputedStyle(node).backgroundColor),
+          paper,
+          selector,
+        );
+      assert.equal(
+        await page.locator('meta[name="theme-color"]').getAttribute("content"),
+        light ? "#ffffff" : "#0a0a0a",
+      );
+    };
+    await page.getByRole("button", { name: "Dark" }).click();
+    await check("privacy", "Dark");
+    await page
+      .getByRole("navigation", { name: "Legal", exact: true })
+      .getByRole("link", { name: "Terms" })
+      .click();
+    await page.getByRole("heading", { name: "Beta terms" }).waitFor();
+    await page.getByRole("button", { name: "Light" }).click();
+    await check("terms", "Light");
+    await page.goBack();
+    await page.getByRole("heading", { name: "Privacy", exact: true }).waitFor();
+    await check("privacy", "Light");
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+  checks.push(
+    "Back keeps the latest theme on Privacy and Terms without changing either address",
+  );
+}
+
+async function legalLinks() {
+  const addresses = {
+    privacy: {
+      "account-and-payment-data": "Account and payments",
+      "test-data-and-evidence": "Projects and runs",
+      github: "GitHub",
+      "service-providers": "Who receives information",
+      "credentials-and-access": "Security and access",
+      "lux-support": "Lux support",
+      "retention-and-requests": "How long we keep information",
+    },
+    terms: {
+      "authorized-targets-only": "Authorized targets only",
+      "github-repositories": "GitHub repositories",
+      "your-test-scope": "Your test scope",
+      "results-need-review": "Results need review",
+      "payments-and-limits": "Payments and limits",
+      "beta-availability": "Beta availability",
+      "account-use": "Account use",
+    },
+  };
+  for (const width of [320, 390, 1440]) {
+    const { page, context, errors } = await open("privacy", {
+      viewport: { width, height: 844 },
+      reducedMotion: "reduce",
+    });
+    try {
+      if (width < 1024) {
+        await page.getByRole("button", { name: "Open navigation" }).click();
+        const menu = page.getByRole("dialog");
+        for (const [name, href] of [
+          ["Lux home", "/"],
+          ["Sign in", "/sign-in"],
+        ] as const)
+          assert.equal(
+            await menu.getByRole("link", { name }).getAttribute("href"),
+            href,
+          );
+        assert.equal(
+          await menu.getByRole("link", { name: "Dashboard" }).count(),
+          0,
+        );
+        assert.equal(
+          await menu.getByRole("link", { name: "Get started" }).count(),
+          width < 375 ? 1 : 0,
+        );
+        await page.keyboard.press("Escape");
+        assert.equal(
+          await page.getByRole("link", { name: "Get started" }).count(),
+          width < 375 ? 0 : 1,
+        );
+      }
+      const showOutline = async () => {
+        if (width < 1280)
+          await page.getByRole("button", { name: "On this page" }).click();
+      };
+      for (const [path, sections] of Object.entries(addresses)) {
+        for (const [id, title] of Object.entries(sections)) {
+          await page.goto(`${app.origin}/${path}#${id}`);
+          const heading = page.getByRole("heading", {
+            name: title,
+            exact: true,
+          });
+          await heading.waitFor();
+          assert.equal(
+            await heading.evaluate(
+              (el, id) => el.closest("section")?.id === id || el.id === id,
+              id,
+            ),
+            true,
+            id,
+          );
+          assert.ok(
+            await heading.evaluate((el) => {
+              const box = el.getBoundingClientRect();
+              return (
+                box.top >=
+                  document
+                    .querySelector(".legal header")!
+                    .getBoundingClientRect().bottom && box.bottom <= innerHeight
+              );
+            }),
+            `${width} ${id}`,
+          );
+        }
+        assert.equal(await sideways(page), 0);
+        await showOutline();
+        const outline = page.getByRole("navigation", { name: "On this page" });
+        await outline.getByRole("link").first().click();
+        assert.equal(await page.getByRole("dialog").count(), 0);
+        assert.equal(
+          new URL(page.url()).hash,
+          "#" + (await page.locator("main h2").first().getAttribute("id")),
+        );
+        await showOutline();
+        const last = outline.getByRole("link").last();
+        const hash = await last.getAttribute("href");
+        const jump =
+          width >= 1280 &&
+          (await last.evaluateHandle((link) => {
+            const state = { painted: false };
+            const landed = () => {
+              // Chrome can drop Home while it paints the fragment jump.
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  state.painted = true;
+                }),
+              );
+            };
+            link.addEventListener(
+              "click",
+              () =>
+                document.addEventListener("scrollend", landed, { once: true }),
+              { once: true },
+            );
+            return state;
+          }));
+        await last.click();
+        assert.equal(new URL(page.url()).hash, hash);
+        await showOutline();
+        const marked = outline.locator(
+          `a[href="${hash}"][aria-current="location"]`,
+        );
+        await marked.waitFor();
+        if (!jump) await page.keyboard.press("Escape");
+        else {
+          await page.waitForFunction((state) => state.painted, jump);
+          await page.keyboard.press("Home");
+          await marked.waitFor({ state: "hidden" });
+          await page.keyboard.press("End");
+          await marked.waitFor();
+        }
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  }
+  checks.push(
+    "Legal headings keep their old addresses and clear the bar on phones and desktops",
+  );
 }
 
 // The bar and the footer have the homepage's edges on every page, the text is one
@@ -1364,6 +1571,13 @@ async function layout() {
         const column = document.querySelector("main .reading-column");
         const footer = document.querySelector(".footer");
         return {
+          legal: document.querySelector(".legal") && {
+            left: box(".legal header").left,
+            right: box(".legal header").right,
+            side: box(".legal aside").width,
+            outline: box(".legal aside:last-child").width,
+            end: Math.round(box(".legal").bottom + scrollY),
+          },
           logo: box(".bar-logo").left,
           bar: [box(".bar-box").left, box(".bar-box").right].map(Math.round),
           footer: footer && [
@@ -1396,6 +1610,21 @@ async function layout() {
     ]) {
       const what = `/${path} at ${width} px`;
       const found = await edges(path);
+      if (path === "privacy" || path === "terms") {
+        const frame = found.legal!;
+        assert.equal(frame.left, frame.side, what);
+        assert.equal(frame.right, width! - frame.outline, what);
+        assert.equal(frame.side > 0, width! >= 1024, what);
+        assert.equal(frame.outline > 0, width! >= 1280, what);
+        assert.equal(frame.end, found.page, what);
+        assert.ok(found.page >= height!, what);
+        assert.ok(
+          Math.abs(found.middle! - (frame.left + frame.right) / 2) < 1,
+          what,
+        );
+        assert.deepEqual(found.starts, [found.title], what);
+        continue;
+      }
       assert.deepEqual(found.bar, home.bar, what);
       assert.deepEqual(found.footer, home.footer, what);
       assert.equal(found.end, found.page, `${what}: the footer ends the page`);
@@ -1532,6 +1761,8 @@ try {
     previews(),
     limits(),
     layout(),
+    legalTheme(),
+    legalLinks(),
     skipLink(),
     blog(),
     ...(engine === "chrome" ? [largeText()] : []),
@@ -1568,7 +1799,7 @@ try {
         backAndForward("desktop in Firefox", desktop, otherBrowser),
       ])),
     );
-  // The pages are dark whatever the visitor prefers.
+  // Legal pages follow the system choice. The other pages stay dark.
   for (const colorScheme of ["light", "dark"] as const)
     results.push(
       ...(await Promise.allSettled([
