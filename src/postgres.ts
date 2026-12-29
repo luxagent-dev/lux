@@ -3,6 +3,7 @@ import { LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import { recordRunAttribution, financialRunFields } from "./run-attribution.ts";
 import {
   dataPrivacy,
+  evidenceEmailPattern,
   retainedEvidence,
   requireRunDataWritable,
 } from "./workspace-data.ts";
@@ -54,7 +55,13 @@ import type {
   TraceCursor,
   RunSelection,
 } from "./storage.ts";
-import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
+import {
+  ACTIVE,
+  ensure,
+  evidenceSummary,
+  traceStepSchema,
+  TRACE_PART,
+} from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import {
   deleteEvidenceBatch,
@@ -64,7 +71,7 @@ import {
 import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
 import { queueDiscordRunThread } from "./discord-run-threads.ts";
 import { queueSlackRunThread } from "./slack-run-threads.ts";
-import { seal, digest } from "./secrets.ts";
+import { seal, digest, unseal } from "./secrets.ts";
 import {
   canTransitionRun,
   runFinished,
@@ -72,11 +79,15 @@ import {
 } from "./run-transitions.ts";
 
 type SavedEvidence = Records["evidence"] & {
-  blob?: { key: string; hash: string };
+  blob?: { key: string; hash: string; partReceipt?: string };
 };
 export type TraceFragments = Map<
   string,
-  { key: string; read: Promise<Records["evidence"]> }
+  {
+    key: string;
+    read: Promise<Records["evidence"]>;
+    original?: { receipt: string; body: string };
+  }
 >;
 let pool: Pool | undefined;
 let migrationPool: Pool | undefined;
@@ -139,7 +150,8 @@ export interface StagedEvidence {
   input: string;
   privacy: string;
   row: Records["evidence"];
-  saved: { blob: { key: string; hash: string } };
+  saved: { blob: NonNullable<SavedEvidence["blob"]> };
+  workerRequest?: string;
   // Set when an insert saves the staged object's record.
   used?: boolean;
 }
@@ -444,12 +456,29 @@ export class PostgresStore implements Storage {
     if ("projectId" in data) await this.get("project", String(data.projectId));
     return undefined;
   }
+  private async uploadEvidence(
+    row: Records["evidence"],
+    privacy: Awaited<ReturnType<typeof dataPrivacy>>,
+    workerRequest?: string,
+  ) {
+    const evidence = await retainedEvidence(this, row, privacy);
+    const blob = await putEvidence(this.owner, evidence);
+    // An older worker hashes the original text. Keep only a pointer to its
+    // existing, run-scoped write receipt when retention changed a fragment.
+    const partReceipt =
+      row.trace?.fragmentOf &&
+      row.observation.body !== evidence.observation.body
+        ? workerRequest?.toLowerCase()
+        : undefined;
+    return { ...evidenceSummary(evidence), blob: { ...blob, partReceipt } };
+  }
   // Uploads evidence before a transaction takes the account lock, so slow
   // storage never holds the lock or a pooled connection. Rejected and repeated
   // inserts upload nothing. Run the insert through withStagedEvidence so an
   // upload that the locked insert rejects or replaces is deleted again.
   async stageEvidence(
     data: Omit<Records["evidence"], keyof RecordBase>,
+    workerRequest?: string,
   ): Promise<StagedEvidence | undefined> {
     if (this.context.getStore()) return undefined;
     if (await this.insertable("evidence", data)) return undefined;
@@ -459,15 +488,12 @@ export class PostgresStore implements Storage {
       id: randomUUID(),
       createdAt: new Date().toISOString(),
     };
-    const evidence = await retainedEvidence(this, row, privacy);
     return {
       input: JSON.stringify(data),
       privacy: JSON.stringify(privacy),
       row,
-      saved: {
-        ...evidenceSummary(evidence),
-        blob: await putEvidence(this.owner, evidence),
-      },
+      workerRequest,
+      saved: await this.uploadEvidence(row, privacy, workerRequest),
     };
   }
   // Runs a transaction that may save a staged upload. When it saves no record
@@ -545,15 +571,11 @@ export class PostgresStore implements Storage {
       } else {
         // Callers already inside a transaction, or a staged upload made with
         // settings that changed since, upload while holding the lock.
-        const evidence = await retainedEvidence(
-          this,
+        saved = await this.uploadEvidence(
           row as Records["evidence"],
           privacy,
+          staged?.workerRequest,
         );
-        saved = {
-          ...evidenceSummary(evidence),
-          blob: await putEvidence(this.owner, evidence),
-        };
       }
     }
     const inserted = await this.query(
@@ -978,7 +1000,7 @@ export class PostgresStore implements Storage {
     if (part) fragments.set(id, { key, read });
     return read;
   }
-  async traceBody(
+  private async traceParts(
     item: Omit<Records["evidence"], keyof RecordBase>,
     fragments: TraceFragments,
     status: number,
@@ -1006,7 +1028,71 @@ export class PostgresStore implements Storage {
         )),
       );
     }
-    return joinTrace(item, parts, status);
+    return { rows, parts };
+  }
+  // Only the active worker save needs the original checksum. Ordinary reads
+  // use the retained text alone, even after the run's receipts are retired.
+  async workerTraceHash(
+    item: Omit<Records["evidence"], keyof RecordBase>,
+    fragments: TraceFragments,
+  ) {
+    const { rows, parts } = await this.traceParts(item, fragments, 403);
+    const changed = rows.flatMap((row, index) => {
+      const receipt = row.blob?.partReceipt;
+      if (!receipt) return [];
+      const part = parts[index]!;
+      checkTraceLink(item, part, 403);
+      checkTraceText(part, 403);
+      return [{ index, receipt, part, cached: fragments.get(row.id)! }];
+    });
+    const missing = changed.filter(
+      ({ receipt, cached }) => cached.original?.receipt !== receipt,
+    );
+    for (let offset = 0; offset < missing.length; offset += 8) {
+      const batch = missing.slice(offset, offset + 8);
+      const result = await this.query(
+        "SELECT request_id,response FROM lux_rpc WHERE run_id=$1 AND request_id=ANY($2::uuid[]) AND state='done' AND octet_length(response) <= $3",
+        [
+          item.runId,
+          batch.map(({ receipt }) => receipt),
+          TRACE_OBJECT_BYTES * 2,
+        ],
+      );
+      for (const { receipt, part, cached } of batch) {
+        const response = result.rows.find(
+          (row) => row.request_id === receipt,
+        )?.response;
+        const value =
+          response && JSON.parse(unseal(response, item.runId)).value;
+        const body = value?.observation?.body;
+        ensure(
+          value?.id === part.id &&
+            value.runId === item.runId &&
+            typeof body === "string" &&
+            body.length <= TRACE_PART &&
+            body.replace(evidenceEmailPattern, "[redacted]") ===
+              part.observation.body,
+          "Invalid trace content reference.",
+          403,
+        );
+        cached.original = { receipt, body };
+      }
+    }
+    const original = [...parts];
+    for (const { index, part, cached } of changed) {
+      original[index] = {
+        ...part,
+        observation: { body: cached.original!.body },
+      };
+    }
+    joinTrace(item, original, 403);
+    const first = item.observation.body!;
+    const head =
+      first.includes("@") && (await this.shouldRedactTraceEmails())
+        ? first.replace(evidenceEmailPattern, "[redacted]")
+        : first;
+    if (head === first && !changed.length) return item.trace!.payloadHash!;
+    return digest(head + parts.map((part) => part.observation.body).join(""));
   }
   async hydrate(
     data: Records[keyof Records] & { blob?: { key: string; hash: string } },
@@ -1028,12 +1114,10 @@ export class PostgresStore implements Storage {
         );
       const evidence = await this.readObject(row, fragments);
       if (evidence.trace?.fragmentOf) checkTraceText(evidence, 500);
-      if (evidence.trace?.parts)
-        evidence.observation.body = await this.traceBody(
-          evidence,
-          fragments,
-          500,
-        );
+      if (evidence.trace?.parts) {
+        const { parts } = await this.traceParts(evidence, fragments, 500);
+        evidence.observation.body = joinTrace(evidence, parts, 500);
+      }
       return evidence;
     }
     return data;

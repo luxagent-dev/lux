@@ -191,8 +191,14 @@ async function workerInsert(
         "Trace session is outside this run.",
         403,
       );
-    if (trace.parts) await store.traceBody(checked, fragments, 403);
-    else if (checked.kind === "trace" || trace.fragmentOf || trace.payloadHash)
+    if (trace.parts) {
+      const payloadHash = await store.workerTraceHash(checked, fragments);
+      data.trace = { ...trace, payloadHash };
+    } else if (
+      checked.kind === "trace" ||
+      trace.fragmentOf ||
+      trace.payloadHash
+    )
       checkTraceText(checked, 403);
   }
   return {
@@ -212,6 +218,7 @@ async function stageWorkerEvidence(
   run: Run,
   args: unknown[],
   fragments: TraceFragments,
+  requestId: string,
 ) {
   if (args[0] !== "evidence") return undefined;
   const { data } = await workerInsert(
@@ -223,6 +230,7 @@ async function stageWorkerEvidence(
   );
   return store.stageEvidence(
     data as Omit<Records["evidence"], keyof RecordBase>,
+    requestId,
   );
 }
 const writeSecrets = async (store: PostgresStore, run: Run) =>
@@ -1281,7 +1289,13 @@ async function handleWorkerOperation(
               const fragments: TraceFragments = new Map();
               const staged =
                 input.method === "insert"
-                  ? await stageWorkerEvidence(store, run, input.args, fragments)
+                  ? await stageWorkerEvidence(
+                      store,
+                      run,
+                      input.args,
+                      fragments,
+                      input.requestId,
+                    )
                   : undefined;
               return store.withStagedEvidence(staged, () =>
                 store.transaction(async () =>
