@@ -56,7 +56,10 @@ export function nativeIdentityFixture(user: string) {
         private_metadata: { luxWorkspaceOwner: state.connectionOwner },
         public_metadata: {},
       });
-    if (path === "/v1/organizations/org_fixture/memberships") {
+    const membership = path.match(
+      /^\/v1\/organizations\/(org_fixture\d*)\/memberships$/,
+    );
+    if (membership) {
       await state.waitForMembership?.();
       if (
         state.membershipFailureAfter !== undefined &&
@@ -78,7 +81,7 @@ export function nativeIdentityFixture(user: string) {
                 private_metadata: {},
                 organization: {
                   object: "organization",
-                  id: "org_fixture",
+                  id: membership[1],
                   name: "Company",
                   public_metadata: {},
                   private_metadata: {},
