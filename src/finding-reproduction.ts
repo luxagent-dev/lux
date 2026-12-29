@@ -17,9 +17,12 @@ async function linkedFindingEvidence(store: Storage, id: string) {
   const finding = await store.get("finding", id);
   // Only explicitly linked evidence can represent this finding, even when a run
   // reports several different bugs. Retention is enforced by the storage owner.
-  const available = (
-    await store.forRun("evidence", finding.runId, false)
-  ).filter((e) => finding.evidenceIds.includes(e.id));
+  const available = await store.forRun(
+    "evidence",
+    finding.runId,
+    false,
+    finding.evidenceIds,
+  );
   return { finding, available: available.slice(0, 50) };
 }
 export async function findingRecording(store: Storage, id: string) {

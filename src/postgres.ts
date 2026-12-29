@@ -799,15 +799,20 @@ export class PostgresStore implements Storage {
   }
   async forRun<
     K extends "event" | "evidence" | "finding" | "coverage" | "resource",
-  >(kind: K, runId: string, hydrate = true): Promise<Records[K][]> {
+  >(
+    kind: K,
+    runId: string,
+    hydrate = true,
+    ids?: string[],
+  ): Promise<Records[K][]> {
     ensure(validId(runId), "run not found.", 404);
     const result = await this.query(
       `SELECT related.data FROM lux_records AS run
        LEFT JOIN lux_records AS related ON related.owner=run.owner
-         AND related.kind=$2 AND related.data->>'runId'=$3
+         AND related.kind=$2 AND related.data->>'runId'=$3${ids ? " AND related.id=ANY($4::uuid[])" : ""}
        WHERE run.owner=$1 AND run.kind='run' AND run.id=$3::uuid
        ORDER BY related.sequence`,
-      [this.owner, kind, runId],
+      [this.owner, kind, runId, ...(ids ? [ids.filter(validId)] : [])],
     );
     ensure(result.rows.length, "run not found.", 404);
     if (kind === "evidence" && (await evidenceExpired(this, runId))) return [];
