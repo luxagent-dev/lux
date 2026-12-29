@@ -1889,8 +1889,7 @@ export function Dashboard({
           : undefined;
   const restartDialog =
     route.name === "agents" &&
-    restartProvider &&
-    restartProvider !== "repositories" &&
+    (restartProvider === "github" || restartProvider === "linear") &&
     (restartProvider === "linear" || state.hosted) &&
     can("credentials") &&
     session === "ready"
@@ -1904,16 +1903,27 @@ export function Dashboard({
     route.name === "finding" &&
     detailError?.id === route.id &&
     queueFinding?.finding.id !== route.id;
-  const connectionStart = (provider: "github" | "linear") => {
+  const connectionStart = (source: NonNullable<typeof restartProvider>) => {
     const params = new URLSearchParams();
-    if (provider === "github" && route.name === "agent")
+    if (
+      source === "fixes" &&
+      (route.name === "agent" || route.name === "finding")
+    ) {
+      params.set("restartFrom", route.name);
+      params.set("restartId", route.id);
+    } else if (source === "github" && route.name === "agent") {
       params.set("agentId", route.id);
-    if (route.name === "finding") params.set("findingId", route.id);
-    if (provider === "github" && returnTo) params.set("returnTo", returnTo);
+    } else if (source === "linear" && route.name === "finding") {
+      params.set("findingId", route.id);
+    } else if (source === "investigation") {
+      params.set("returnTo", "repositories");
+      if (route.name === "agents") params.set("restartFrom", "agents");
+    } else if (source !== "linear" && returnTo)
+      params.set("returnTo", returnTo);
     const path =
-      provider === "github"
-        ? "/api/integrations/github/start"
-        : "/api/integrations/linear/start";
+      source === "linear"
+        ? "/api/integrations/linear/start"
+        : "/api/integrations/github/start";
     return workspaceApi(params.size ? path + "?" + params : path);
   };
   const restartNotice =
@@ -1943,11 +1953,7 @@ export function Dashboard({
             pending={false}
             retry={() => {
               setRestartProvider(undefined);
-              leaveFor(
-                connectionStart(
-                  restartProvider === "linear" ? "linear" : "github",
-                ),
-              );
+              leaveFor(connectionStart(restartProvider));
             }}
           />
         ) : null}
@@ -2447,7 +2453,7 @@ export function Dashboard({
           close={() => setInvestigation(undefined)}
         >
           <InvestigationDialog
-            connect={() => connectGithub(route.name === "agents")}
+            connect={() => leaveFor(connectionStart("investigation"))}
             initial={investigation.initial}
             state={state}
             request={request}
@@ -2654,7 +2660,7 @@ export function Dashboard({
           close={() => setDialog(undefined)}
         >
           <FixSettingsDialog
-            githubStart={connectionStart("github")}
+            githubStart={connectionStart("fixes")}
             readOnly={!allowed(state, "admin")}
             projectId={fixProjectId}
             projectName={

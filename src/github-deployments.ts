@@ -1,4 +1,8 @@
-import { ConnectionRestart, connectionState } from "./integration-workspace.ts";
+import {
+  ConnectionRestart,
+  connectionState,
+  githubRestartPage,
+} from "./integration-workspace.ts";
 import { githubLimit } from "./github-limit.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import {
@@ -410,15 +414,15 @@ export function installationStart(
   agentId: string | undefined,
   actor: string,
   returnTo?: string,
-  findingId?: string,
+  restart?: z.infer<typeof githubRestartPage>,
 ) {
   ensure(configured(), "GitHub deployment connection is unavailable.", 503);
   if (agentId) agentId = z.string().uuid().parse(agentId);
-  if (findingId) findingId = z.string().uuid().parse(findingId);
+  if (restart) restart = githubRestartPage.parse(restart);
   const state = connectionState("github", owner, actor, {
     returnTo,
     agentId,
-    findingId,
+    restart,
   });
   const cookie = seal(
     JSON.stringify({

@@ -25,12 +25,20 @@ async function execute(request: NextRequest) {
       "repositories",
       "repositories-agents",
     ].find((page) => page === request.nextUrl.searchParams.get("returnTo"));
+    const restartFrom = request.nextUrl.searchParams.get("restartFrom");
     const { url, cookie } = installationStart(
       workspace,
       request.nextUrl.searchParams.get("agentId") || undefined,
       identity.owner,
       returnTo,
-      request.nextUrl.searchParams.get("findingId") || undefined,
+      restartFrom === "agent" || restartFrom === "finding"
+        ? {
+            kind: restartFrom,
+            id: request.nextUrl.searchParams.get("restartId") ?? "",
+          }
+        : restartFrom === "agents" && returnTo === "repositories"
+          ? { kind: "agents" }
+          : undefined,
     );
     const response = NextResponse.redirect(url);
     response.cookies.set("lux_github_install", cookie, {

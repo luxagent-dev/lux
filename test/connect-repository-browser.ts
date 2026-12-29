@@ -325,7 +325,8 @@ try {
       }
       await shot("saved");
 
-      // Both GitHub actions in New investigation return to Agents.
+      // Both GitHub actions restart on Agents. A completed connection
+      // still opens the picker on Findings.
       if (!role) {
         await page.goto(new URL("/#agents", page.url()).href);
         for (const [state, name] of [
@@ -338,13 +339,25 @@ try {
             page.waitForRequest("**/api/integrations/github/start*"),
             form.getByRole("button", { name }).click(),
           ]);
-          assert.equal(
-            new URL(request.url()).searchParams.get("returnTo"),
-            "repositories-agents",
-          );
+          const query = new URL(request.url()).searchParams;
+          assert.equal(query.get("returnTo"), "repositories");
+          assert.equal(query.get("restartFrom"), "agents");
           await page.keyboard.press("Escape");
           await form.waitFor({ state: "detached" });
         }
+        await page.goto(
+          new URL("/?github=restart&restartFrom=agents#agents", page.url())
+            .href,
+        );
+        await retry.waitFor();
+        assert.equal(new URL(page.url()).search, "");
+        const [again] = await Promise.all([
+          page.waitForRequest("**/api/integrations/github/start*"),
+          retry.click(),
+        ]);
+        const params = new URL(again.url()).searchParams;
+        assert.equal(params.get("returnTo"), "repositories");
+        assert.equal(params.get("restartFrom"), "agents");
       }
 
       // A link to a branch chooses it. A known repository keeps one project.

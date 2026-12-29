@@ -690,9 +690,11 @@ try {
       .getByRole("link", { name: "Connect GitHub" });
     const start = new URL((await link.getAttribute("href"))!, app.origin);
     assert.equal(start.pathname, "/api/integrations/github/start");
-    assert.equal(start.searchParams.get(kind + "Id"), id);
+    assert.equal(start.searchParams.has("agentId"), false);
+    assert.equal(start.searchParams.get("restartFrom"), kind);
+    assert.equal(start.searchParams.get("restartId"), id);
     await page.route(start.href, (route) => route.fulfill({ status: 204 }));
-    await page.goto(app.origin + "/?github=restart" + hash);
+    await page.goto(app.origin + "/?github=restart&restartFrom=" + kind + hash);
     await Promise.all([
       page.waitForRequest(start.href),
       page
