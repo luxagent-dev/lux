@@ -150,6 +150,9 @@ export class Store {
     }
     return record;
   }
+  shouldRedactTraceEmails() {
+    return false;
+  }
   insertTraces(
     _runId: string,
     steps: Omit<Records["evidence"], keyof RecordBase>[],
