@@ -11,6 +11,11 @@ export function generateStaticParams() {
 }
 
 type PageProps = { params: Promise<{ information: string }> };
+// Privacy and Terms supply their own theme color from the reader's preference.
+export async function generateViewport({ params }: PageProps) {
+  return (await params).information === "support" ? {} : { themeColor: null };
+}
+
 function publicPage(information: string) {
   if (!Object.hasOwn(informationPages, information)) notFound();
   return informationPages[information]!;

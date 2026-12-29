@@ -2,7 +2,11 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../../docs/components/icons.tsx";
-import { savedColorScheme, setColorScheme } from "../../../web/color-scheme.ts";
+import {
+  savedColorScheme,
+  setColorScheme,
+  useColorScheme,
+} from "../../../web/color-scheme.ts";
 import { THEME_CHANGE_EVENT } from "../../../web/theme-script.ts";
 import { PublicLink } from "../action-link.tsx";
 import { LogoMark } from "../ui.tsx";
@@ -40,7 +44,7 @@ function Theme() {
           key={value}
           type="button"
           aria-pressed={choice === value}
-          onClick={() => setColorScheme(value)}
+          onClick={() => setColorScheme(value, { updateAddress: false })}
           className="flex h-11 flex-1 items-center justify-center gap-1 rounded-[0.5rem] lg:h-8"
         >
           <Icon name={icon} className="size-3.5" />
@@ -123,6 +127,7 @@ export function LegalNavigation({
   headings: Heading[];
   children: ReactNode;
 }) {
+  const mode = useColorScheme();
   const [current, setCurrent] = useState(headings[0]?.id);
   useEffect(() => {
     const visible = new Set<string>();
@@ -187,6 +192,10 @@ export function LegalNavigation({
   );
   return (
     <div className="legal grid min-h-dvh grid-cols-[minmax(0,1fr)] lg:grid-cols-[15.5rem_minmax(0,1fr)] xl:grid-cols-[15.5rem_minmax(0,1fr)_17rem]">
+      <meta
+        name="theme-color"
+        content={mode === "light" ? "#ffffff" : "#0a0a0a"}
+      />
       <a className="bar-skip" href="#content">
         Skip to content
       </a>

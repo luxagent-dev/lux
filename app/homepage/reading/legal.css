@@ -2,8 +2,21 @@
 .landing:has(.legal) > :is(.bar, .footer) {
   display: none;
 }
+/* Keep the hidden fallback-font sample from extending the page by a line. */
+.landing:has(.legal)::after {
+  top: 0;
+}
+html:has(.landing .legal) {
+  --paper: #0a0a0a;
+  &,
+  body,
+  .landing {
+    background: var(--paper);
+  }
+}
 html[data-mode="light"]:has(.landing .legal) {
   color-scheme: light;
+  --paper: var(--console-bg);
 }
 html:has(.legal dialog[open]) {
   overflow: hidden;
@@ -11,7 +24,6 @@ html:has(.legal dialog[open]) {
 
 .landing.landing .legal {
   --color-accent: var(--console-focus);
-  --paper: #0a0a0a;
   --sidebar: #040404;
   background: var(--paper);
   color: var(--console-text);
@@ -182,7 +194,6 @@ html:has(.legal dialog[open]) {
   }
 }
 html[data-mode="light"] .landing.landing .legal {
-  --paper: var(--console-bg);
   --sidebar: var(--console-raised);
   img {
     filter: invert(1);

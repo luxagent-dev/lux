@@ -1284,6 +1284,51 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   checks.push(`${name}: someone who is signed in gets one Dashboard button`);
 }
 
+async function legalTheme() {
+  const { page, context, errors } = await open("privacy", {
+    ...desktop,
+    colorScheme: "dark",
+  });
+  try {
+    const check = async (path: string, choice: "Dark" | "Light") => {
+      await page.getByRole("button", { name: choice, pressed: true }).waitFor();
+      assert.equal(page.url(), `${app.origin}/${path}`);
+      const light = choice === "Light";
+      const paper = light ? "rgb(255, 255, 255)" : "rgb(10, 10, 10)";
+      for (const selector of ["html", "body", ".landing", ".legal"])
+        assert.equal(
+          await page
+            .locator(selector)
+            .evaluate((node) => getComputedStyle(node).backgroundColor),
+          paper,
+          selector,
+        );
+      assert.equal(
+        await page.locator('meta[name="theme-color"]').getAttribute("content"),
+        light ? "#ffffff" : "#0a0a0a",
+      );
+    };
+    await page.getByRole("button", { name: "Dark" }).click();
+    await check("privacy", "Dark");
+    await page
+      .getByRole("navigation", { name: "Legal", exact: true })
+      .getByRole("link", { name: "Terms" })
+      .click();
+    await page.getByRole("heading", { name: "Beta terms" }).waitFor();
+    await page.getByRole("button", { name: "Light" }).click();
+    await check("terms", "Light");
+    await page.goBack();
+    await page.getByRole("heading", { name: "Privacy", exact: true }).waitFor();
+    await check("privacy", "Light");
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+  checks.push(
+    "Back keeps the latest theme on Privacy and Terms without changing either address",
+  );
+}
+
 async function legalLinks() {
   const addresses = {
     privacy: {
@@ -1580,6 +1625,7 @@ try {
     previews(),
     limits(),
     layout(),
+    legalTheme(),
     legalLinks(),
     skipLink(),
     blog(),
