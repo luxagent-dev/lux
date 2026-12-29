@@ -3068,7 +3068,7 @@ async function handleHostedAPI(
           ...(await Promise.all(
             summaries
               .slice(offset, offset + 20)
-              .map((item) => store.hydrate(item) as Promise<Evidence>),
+              .map((item) => store.hydrate(item) as Promise<typeof item>),
           )),
         );
       return new Response(JSON.stringify(traceExport(run, records)), {
