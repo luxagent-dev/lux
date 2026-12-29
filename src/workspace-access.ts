@@ -40,6 +40,9 @@ export function workspaceAccess(
   return policy ? { roles, policy: policies[policy] } : { roles };
 }
 
+// POST /api/worker/store shouldRedactTraceEmails is for the authorized run
+// worker only. It reads the run owner's email policy, with no user role.
+
 // Infrastructure POST /api/release/discord allows no personal or company role.
 // It acts for the exact deployment through production release GitHub OIDC;
 // no workspace or workspace policy applies.
