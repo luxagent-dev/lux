@@ -5,6 +5,11 @@
 // - every write uses the app's token, and only for this repository
 // - someone who can't push there can't borrow the app's access to do it
 // - without an app token nothing is written, and the fix stays retryable
+import {
+  blockedAccounts,
+  externalAccounts,
+  savedAddresses,
+} from "./clerk-accounts.ts";
 import test from "node:test";
 import * as z from "zod";
 import {
@@ -22,7 +27,8 @@ import { Runner } from "../src/runner.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { retainNativeArtifacts } from "../src/native-artifacts.ts";
-import { prepareRepair } from "../src/repair.ts";
+import { prepareRepair, repairRequesterId } from "../src/repair.ts";
+import { withWorkspaceRequest } from "../src/workspace-request.ts";
 
 test(
   "native repair artifacts publish once and reject encoded credentials",
@@ -46,7 +52,7 @@ test(
       }).privateKey,
     });
     const pool = database(),
-      store = new PostgresStore(`native:${randomUUID()}`);
+      store = new PostgresStore(`workspace:${randomUUID()}`);
     const base = "a".repeat(40),
       commit = "b".repeat(40);
     let payload: unknown;
@@ -56,12 +62,15 @@ test(
     let appTokenFails = false;
     const appTokens: unknown[] = [];
     let pullBody = "";
+    let commitBody: unknown;
+    const transport = globalThis.fetch;
     t.mock.method(
       globalThis,
       "fetch",
       async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         const request = new Request(input, init),
           u = new URL(request.url);
+        if (u.hostname === "api.clerk.com") return transport(request);
         if (u.hostname === "api.openai.com")
           return u.pathname.endsWith("/content")
             ? new Response(JSON.stringify(payload))
@@ -113,6 +122,21 @@ test(
         }
         if (u.pathname.endsWith("/git/ref/heads/main"))
           return Response.json({ object: { sha: base } });
+        if (u.pathname.startsWith("/repos/acme/shop/rules/branches/")) {
+          assert.equal(request.method, "GET");
+          assert.equal(
+            request.headers.get("authorization"),
+            "Bearer app-access",
+          );
+          return Response.json([]);
+        }
+        if (u.pathname === "/user/73")
+          return Response.json({
+            id: 73,
+            login: "requester",
+            type: "User",
+            email: "private@example.test",
+          });
         if (u.pathname.includes("/git/commits/") && request.method === "GET")
           return Response.json({ tree: { sha: "tree" } });
         if (request.method === "POST") {
@@ -124,6 +148,8 @@ test(
           );
           if (u.pathname.endsWith("/pulls"))
             pullBody = (await request.json()).body;
+          if (u.pathname.endsWith("/git/commits"))
+            commitBody = await request.json();
           return Response.json(
             u.pathname.endsWith("/pulls")
               ? {
@@ -140,6 +166,14 @@ test(
     );
     try {
       await migrate(pool);
+      await store.query(
+        "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Shop','clerk:user_admin')",
+        [store.owner],
+      );
+      await store.query(
+        "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES(gen_random_uuid(),$1,'clerk:user_operator','operator'),(gen_random_uuid(),$1,'clerk:user_viewer','viewer')",
+        [store.owner],
+      );
       await store.query(
         "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,42,'gholtzap',1,$2)",
         [
@@ -179,11 +213,71 @@ test(
         assertion: { field: "body", operator: "contains", value: "green" },
         verifiedAt: new Date().toISOString(),
       });
+      const requester = (
+        actor = "clerk:user_operator",
+        installationId?: number,
+      ) =>
+        withWorkspaceRequest(
+          new Request(
+            `https://lux.example.test/api/findings/${finding.id}/repair`,
+            {
+              method: "POST",
+              headers: { "x-lux-workspace": store.owner },
+            },
+          ),
+          actor,
+          undefined,
+          (context) => repairRequesterId(store, context, installationId),
+        );
+      await assert.rejects(
+        requester("clerk:user_viewer", 42),
+        /role does not permit/,
+      );
+      const linked = {
+        object: "external_account",
+        id: "eac_1",
+        provider: "oauth_github",
+        provider_user_id: "73",
+        verification: { status: "verified" },
+      };
+      const operator = "user_operator";
+      blockedAccounts.add(operator);
+      await assert.rejects(
+        requester(undefined, 42),
+        /Account access is disabled/,
+      );
+      blockedAccounts.delete(operator);
+      savedAddresses.set(operator, "unavailable");
+      assert.equal(await requester(undefined, 42), undefined);
+      savedAddresses.delete(operator);
+      assert.equal(
+        await requester(undefined, 42),
+        undefined,
+        "Do not credit the installer",
+      );
+      externalAccounts.set(operator, [
+        { ...linked, verification: { status: "unverified" } },
+      ]);
+      assert.equal(await requester(undefined, 42), undefined);
+      externalAccounts.set(operator, [
+        linked,
+        { ...linked, provider_user_id: "75" },
+      ]);
+      assert.equal(await requester(undefined, 42), undefined);
+      externalAccounts.set(operator, [linked]);
+      assert.equal(
+        await requester(),
+        73,
+        "A linked profile needs no upstream installation",
+      );
+      const id = await requester(undefined, 42);
+      assert.equal(id, 73);
       let run = await new Runner(store).startRun(agent.id);
       run = await store.update("run", run.id, {
         execution: "openai_hosted",
         state: "running",
         sessionId: "native-session",
+        repairRequesterId: id,
         repair: {
           findingId: finding.id,
           repository: "acme/shop",
@@ -394,13 +488,30 @@ test(
       );
       const saved = await store.get("run", run.id);
       assert.equal(saved.repairResult?.number, 123);
+      assert.deepEqual(commitBody, {
+        author: {
+          name: "requester",
+          email: "73+requester@users.noreply.github.com",
+        },
+        committer: {
+          name: "Lux",
+          email: "334267249+luxagent-dev[bot]@users.noreply.github.com",
+        },
+        message:
+          "Keep the selected color\n\nCo-authored-by: Lux <334267249+luxagent-dev[bot]@users.noreply.github.com>",
+        parents: [base],
+        tree: commit,
+      });
       assert.deepEqual(appTokens, [
         {
           repositories: ["shop"],
           permissions: { contents: "write", pull_requests: "write" },
         },
       ]);
-      assert.match(pullBody, /\[Lux\]\(https:\/\/luxagent\.dev\)/);
+      assert.match(
+        pullBody,
+        /Found and fixed by \[Lux\]\(https:\/\/luxagent\.dev\)/,
+      );
       const checks = await store.forRun("evidence", run.id, false);
       assert.equal(
         checks.filter((item) => item.kind === "repair_check").length,

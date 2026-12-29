@@ -30,7 +30,7 @@ import { workspaceBillingAPI } from "./workspace-billing.ts";
 import { jsonBody } from "./request-body.ts";
 export { jsonBody };
 import { workspaceConnectorAPI } from "./connector-api.ts";
-import type { Agent, Project } from "./domain.ts";
+import type { Agent, Finding, Project } from "./domain.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
 import { runDataExport } from "./run-data-export.ts";
 import { workspaceDataAPI } from "./workspace-data-api.ts";
@@ -160,6 +160,7 @@ import {
 import {
   accountDefaultModel,
   payableModel,
+  requirePayableModel,
   withDefaultModel,
 } from "./default-model.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
@@ -521,6 +522,8 @@ export function refusal(message: string, status: number) {
 // owner and retention checks still run first. The shortest retention is one
 // day, so a private copy kept for five minutes adds little to it.
 const SCREENSHOT_CACHE = "private, max-age=300";
+// How many findings a finding page offers to group with.
+const GROUPING_FINDINGS = 100;
 async function screenshotResponse(
   store: PostgresStore,
   id: string,
@@ -1495,40 +1498,53 @@ async function handleHostedAPI(
       );
     if (queueItem[2] === "queue" && method === "GET") {
       const finding = await workspace.get("finding", id);
+      const root = finding.duplicateOf || finding.id;
+      const seen = ["confirmed", "duplicate"];
       // Deleting a project keeps its findings, so the project may be gone.
-      const [project, projectFindings, activity, workflow] = await Promise.all([
+      const [project, newest, related, activity, workflow] = await Promise.all([
         workspace
           .query(
             "SELECT data->>'name' AS name FROM lux_records WHERE owner=$1 AND kind='project' AND id=$2",
             [workspace.owner, finding.projectId],
           )
           .then((result) => result.rows[0] as { name: string } | undefined),
+        // The newest findings that this one can be grouped with.
         workspace.query(
           `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
            AND data->>'projectId'=$2 AND data->>'status'=ANY($3::text[])
+           ORDER BY sequence DESC LIMIT ${GROUPING_FINDINGS}`,
+          [workspace.owner, finding.projectId, seen],
+        ),
+        // Only this finding, its original and their duplicates decide its result.
+        workspace.query(
+          `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+           AND data->>'projectId'=$2 AND data->>'status'=ANY($3::text[])
+           AND (id=$4::uuid OR data->>'duplicateOf'=$4::text)
            ORDER BY sequence DESC`,
-          [workspace.owner, finding.projectId, ["confirmed", "duplicate"]],
+          [workspace.owner, finding.projectId, seen, root],
         ),
         findingQueueActivity(workspace, id),
         getFindingWorkflow(workspace),
       ]);
-      const findings = projectFindings.rows.map((row) => row.data);
-      if (!findings.some((item) => item.id === finding.id))
-        findings.push(finding);
-      const findingIds = findings
-        .filter((item) =>
-          ["confirmed", "suspected", "duplicate"].includes(item.status),
-        )
-        .map((item) => item.id);
-      const runs = findingIds.length
-        ? await workspace.query(
-            `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-             AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
-            [workspace.owner, findingIds],
-          )
-        : { rows: [] };
+      const withFinding = (rows: { data: Finding }[]) => {
+        const items = rows.map((row) => row.data);
+        return items.some((item) => item.id === finding.id)
+          ? items
+          : [...items, finding];
+      };
+      const family = withFinding(related.rows);
+      const runs = await workspace.query(
+        `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+         AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
+        [
+          workspace.owner,
+          family
+            .filter((item) => ["suspected", ...seen].includes(item.status))
+            .map((item) => item.id),
+        ],
+      );
       const resolved = findingResolutions(
-        findings,
+        family,
         runs.rows.map((row) => row.data),
       );
       return send({
@@ -1536,18 +1552,18 @@ async function handleHostedAPI(
         canVerify: workspace.owner === owner,
         finding: {
           ...presentFinding(
-            resolved.find((item) => item.id === id),
+            resolved.find((item) => item.id === id)!,
             userId,
           ),
           projectName: project?.name || REMOVED_PROJECT_NAME,
         },
-        groupingFindings: findings
+        groupingFindings: withFinding(newest.rows)
           .filter(
             (item) =>
               item.projectId === finding.projectId &&
               ["confirmed", "suspected", "duplicate"].includes(item.status),
           )
-          .slice(0, 100)
+          .slice(0, GROUPING_FINDINGS)
           .map(
             ({
               id: itemId,
@@ -2121,6 +2137,7 @@ async function handleHostedAPI(
           "Choose a model allowed by workspace policy.",
           403,
         );
+      if (patch.model) await requirePayableModel(store, { model: patch.model });
       return store.transaction(async () => {
         await requireAccountNotDeleted(store);
         const defaults = await patchLaunchDefaults(store, patch);
@@ -2164,11 +2181,13 @@ async function handleHostedAPI(
             store,
             identity,
           );
-          ensure(
-            response.ok,
-            "Could not update agent models.",
-            response.status,
-          );
+          if (!response.ok) {
+            const { error } = await response.json();
+            throw new UserError(
+              `Could not change ${agent.name}. ${error}`,
+              response.status,
+            );
+          }
           updated.push(item);
         }
         return send({ ...defaults, agentModels: { updated, skipped } });
@@ -2177,6 +2196,7 @@ async function handleHostedAPI(
     if (method === "GET") return send(await launchDefaults(store));
     if (method === "PUT") {
       const settings = launchDefaultsSchema.parse(await jsonBody(request));
+      const current = await launchDefaults(store);
       requireAvailableExecution(settings.execution);
       if (settings.model)
         ensure(
@@ -2185,6 +2205,12 @@ async function handleHostedAPI(
           ),
           "Choose a model allowed by workspace policy.",
           403,
+        );
+      if (settings.model)
+        await requirePayableModel(
+          store,
+          settings,
+          current.model ? current : undefined,
         );
       await store.query(
         "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
@@ -2214,6 +2240,7 @@ async function handleHostedAPI(
     };
     await requireAgentExecution(store, input.agent, input.project);
     requireSchedulePayment(input.agent);
+    await requirePayableModel(store, input.agent);
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -2340,6 +2367,7 @@ async function handleHostedAPI(
       });
       validateAgentProject(agentInput, project);
       requireSchedulePayment(agentInput);
+      await requirePayableModel(store, agentInput);
       requireHostedPolicy(agentInput);
       await validateTestAgent(store, agentInput);
       const agents = await store.list("agent");
@@ -2578,6 +2606,7 @@ async function handleHostedAPI(
         existing.execution !== input.execution
       )
         requireSchedulePayment(input);
+      await requirePayableModel(store, input, existing);
       if (access && input.software) {
         ensure(
           isCatalogPlan(input.software) ||

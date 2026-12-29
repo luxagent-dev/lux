@@ -1,3 +1,8 @@
+import {
+  releaseCases,
+  releaseShare,
+  releaseWidths,
+} from "../scripts/test-cases.mjs";
 import { pickInFindingMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -386,7 +391,7 @@ try {
     .getByRole("button", { name: "Technical details", exact: true })
     .waitFor();
   await screenshotPage.goBack();
-  for (const width of [320, 390, 1440]) {
+  for (const width of releaseWidths([320, 390, 1440])) {
     const actionsPage = await newPage({
       viewport: { width, height: width < 900 ? 844 : 900 },
       deviceScaleFactor: 2,
@@ -620,7 +625,7 @@ try {
   }
   // A long assignee email stays inside its dialog on a phone.
   app.store.update("finding", finding.id, { assigneeId: "user_long_email" });
-  for (const width of [320, 390]) {
+  for (const width of releaseShare([320, 390], 0)) {
     const page = await newPage({
       viewport: { width, height: 844 },
       hasTouch: true,
@@ -1022,12 +1027,10 @@ try {
     await page.locator(".run-cost-meter").getAttribute("data-spend"),
     "high",
   );
-  for (const [width, colorScheme] of [
-    [1440, "dark"],
-    [1440, "light"],
-    [390, "dark"],
-    [390, "light"],
-  ] as const) {
+  for (const [width, colorScheme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
     // A tall phone shows the whole report clear of the fixed phone bars,
     // as in agent-status-groups-browser.ts.
     await page.setViewportSize({ width, height: width > 600 ? 1000 : 2000 });

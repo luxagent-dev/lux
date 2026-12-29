@@ -3,13 +3,54 @@ import { ensure } from "./domain.ts";
 import type { Snapshot, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
-import { repairGithub, validateRepairRepository } from "./repair-github.ts";
+import { identityDirectory, isPersonOwner } from "./identity.ts";
+import type { WorkspaceRequest } from "./workspace-request.ts";
+import {
+  creditLookup,
+  repairGithub,
+  validateRepairRepository,
+} from "./repair-github.ts";
 import { gh } from "./github-deployments.ts";
 import type { GithubRequest } from "./github-deployments.ts";
 import { repairSettingsSchema, repairWorkspaceConfig } from "./repair-plan.ts";
 import type { RepairPlan, RepairRequestInput } from "./repair-plan.ts";
 export type RepairPreparation = { snapshot: Snapshot; repair: RepairPlan };
 export type RepairRequest = RepairRequestInput & { findingId: string };
+// A run's startedBy can be the owner of a schedule or shared credential.
+// Only a direct request from a signed-in person establishes authorship.
+export async function repairRequesterId(
+  store: PostgresStore,
+  context: WorkspaceRequest | undefined,
+  installationId?: number,
+) {
+  if (
+    !context ||
+    context.owner !== store.owner ||
+    context.accessKind ||
+    context.chatConnectionId ||
+    context.serviceAccountId ||
+    !isPersonOwner(context.actor)
+  )
+    return;
+  let id: string | undefined;
+  if (context.actor === store.owner && installationId) {
+    // In a personal workspace only this actor could complete GitHub OAuth.
+    // The installation's account_login may be an organization.
+    id = (
+      await store.query(
+        "SELECT github_user_id FROM lux_github_installations WHERE owner=$1 AND installation_id=$2",
+        [context.actor, installationId],
+      )
+    ).rows[0]?.github_user_id;
+  } else {
+    id = await creditLookup(async () => {
+      const directory = await identityDirectory();
+      return directory.githubUserId?.(context.actor);
+    });
+  }
+  if (id && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)))
+    return Number(id);
+}
 export async function prepareRepair(
   store: PostgresStore,
   input: RepairRequest,

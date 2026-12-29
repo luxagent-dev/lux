@@ -42,8 +42,10 @@ import {
 } from "./schedule/schedule-form.ts";
 import {
   creditsOffered,
+  ModelNeedsKey,
   SchedulePayment,
   suggestedPayment,
+  unpayable,
   type OpenProviderKeys,
 } from "./schedule/schedule-key.tsx";
 import { DialogFrame, FilterTabs, NativeSelect } from "./ui.tsx";
@@ -100,7 +102,9 @@ export function InvestigationDialog({
     time: DEFAULT_TIME,
   });
   const [zone, setZone] = useState(browserTimeZone);
-  const model = (state.defaultModel as ModelId) || DEFAULT_MODEL;
+  const defaultModel = (state.defaultModel as ModelId) || DEFAULT_MODEL;
+  const [model, setModel] = useState(defaultModel);
+  const needsKey = unpayable(state, { model });
   const [payment, setPayment] = useState<PaymentMethod>(() =>
     suggestedPayment(state, model),
   );
@@ -180,6 +184,7 @@ export function InvestigationDialog({
         // Lux names the agent of a repository after it, and decides where to look.
         ...(app ? { name: names.current[app] } : {}),
         ...(branch.trim() && !app ? { branch: branch.trim() } : {}),
+        ...(model !== defaultModel ? { model } : {}),
         maxFindings: DEFAULT_TEST.maxFindings,
         maxMinutes: Number(minutes),
         maxCostCents: Math.round(Number(cost) * 100),
@@ -258,7 +263,7 @@ export function InvestigationDialog({
                 className="primary-action"
                 form="investigation-form"
                 type="submit"
-                disabled={saving}
+                disabled={saving || needsKey}
               >
                 {saving
                   ? "Saving…"
@@ -451,15 +456,28 @@ export function InvestigationDialog({
                   choose={setSchedule}
                   setTimeZone={setZone}
                 />
-                <SchedulePayment
-                  state={state}
-                  model={model}
-                  open={openProviderKeys}
-                  method={payment}
-                  choose={setPayment}
-                  maxCostDollars={cost}
-                />
+                {needsKey ? null : (
+                  <SchedulePayment
+                    state={state}
+                    model={model}
+                    open={openProviderKeys}
+                    method={payment}
+                    choose={setPayment}
+                    maxCostDollars={cost}
+                  />
+                )}
               </>
+            ) : null}
+            {needsKey ? (
+              <ModelNeedsKey
+                state={state}
+                agent={{ model }}
+                open={openProviderKeys}
+                choose={(next) => {
+                  setModel(next);
+                  setPayment(suggestedPayment(state, next));
+                }}
+              />
             ) : null}
             {error ? (
               <p className="form-error" role="alert">

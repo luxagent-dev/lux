@@ -7143,6 +7143,15 @@ g[data-partial][data-dim] > .overview-bar {
     align-items: flex-start;
   }
 }
+.model-needs-key > p {
+  margin: 0;
+}
+.model-needs-key > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
 .settings-list-note {
   margin: 0;
   color: var(--color-subtle);

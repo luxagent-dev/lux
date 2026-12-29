@@ -11,10 +11,11 @@ import { migrate } from "./migrate.ts";
 
 // Starts a self-hosted Lux server. It checks the settings, updates the
 // database, prepares evidence storage, then serves the app and runs the
-// scheduled work once a minute. The container image runs this command.
+// scheduled work once a minute. The container image runs this command. The
+// release check sets LUX_SCHEDULE_MS, so it doesn't have to wait a minute.
 // "serve.ts env" prints a settings file with new secrets for compose.yaml.
 
-const SCHEDULE_MS = 60000;
+const SCHEDULE_MS = Number(process.env.LUX_SCHEDULE_MS) || 60000;
 // Matches the cron route's maximum duration, plus time to respond.
 const SCHEDULED_WORK_TIMEOUT_MS = 75000;
 

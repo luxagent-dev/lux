@@ -134,6 +134,7 @@ export async function selfHostedServer(
       "    environment:",
       `      NODE_OPTIONS: ${JSON.stringify(`--import=data:text/javascript,${encodeURIComponent(preload)}`)}`,
       `      LUX_TEST_PROVIDER_ORIGIN: http://${hostFromContainer}:${providerPort}`,
+      `      LUX_SCHEDULE_MS: "10000"`,
       "",
     ].join("\n"),
   );
@@ -168,7 +169,7 @@ export async function selfHostedServer(
       } catch {
         // Starting.
       }
-      await new Promise((done) => setTimeout(done, 1000));
+      await new Promise((done) => setTimeout(done, 200));
     }
     throw new Error(`The server did not become healthy.\n${await logs()}`);
   }

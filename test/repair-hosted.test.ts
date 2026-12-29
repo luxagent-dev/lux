@@ -6,7 +6,7 @@ import { randomUUID, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { migrate } from "../scripts/migrate.ts";
-import { hostedAPI, failure } from "../src/hosted-api.ts";
+import { hostedAPI, failure, csrf } from "../src/hosted-api.ts";
 import { workerAPI } from "../src/worker-api.ts";
 import {
   enqueueAutomaticRepairs,
@@ -45,7 +45,7 @@ test(
     delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
     const pool = database();
     await migrate(pool);
-    const owner = "repair-test:" + randomUUID();
+    const owner = "clerk:user_" + randomUUID();
     const store = new PostgresStore(owner);
     const originalFetch = globalThis.fetch;
     const base = "a".repeat(40),
@@ -265,6 +265,7 @@ test(
       const repairs = (await store.list("run")).filter((r) => r.repair);
       assert.equal(repairs.length, 1);
       const repair = repairs[0]!;
+      assert.equal(repair.repairRequesterId, undefined);
       assert.equal(repair.snapshot.agent.maxMinutes, 6);
       assert.equal(repair.snapshot.agent.maxCostCents, 50);
       assert.equal(repair.repair!.baseSha, base);
@@ -348,6 +349,16 @@ test(
           await rpc("store", "update", [
             "run",
             repair.id,
+            { repairRequesterId: 19 },
+          ])
+        ).status,
+        400,
+      );
+      assert.equal(
+        (
+          await rpc("store", "update", [
+            "run",
+            repair.id,
             {
               repairResult: {
                 number: 999,
@@ -385,12 +396,39 @@ test(
       assert.equal(updated[0]!.repair!.pullNumber, 123);
       assert.equal(updated[0]!.repair!.startSha, commit);
       assert.equal(updated[0]!.repair!.revision, 2);
+      assert.equal(updated[0]!.repairRequesterId, undefined);
       assert.equal(
         updated[0]!.repair!.feedback,
         "Keep the selected color on reload too.",
       );
       await enqueueRepairFeedback(store);
       assert.equal((await store.list("run")).filter((r) => r.repair).length, 2);
+      await store.update("run", updated[0]!.id, { state: "failed" });
+      await store.query("UPDATE lux_jobs SET state='retired' WHERE run_id=$1", [
+        updated[0]!.id,
+      ]);
+      const path = `/findings/${finding.id}/repair`;
+      assert.equal(
+        (await request(path, "POST", { retry: true, repairRequesterId: 19 }))
+          .status,
+        400,
+      );
+      const manual = await hostedAPI(
+        new Request("https://lux.example.test/api" + path, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://lux.example.test",
+            "x-lux-csrf": csrf(owner),
+          },
+          body: JSON.stringify({ retry: true }),
+        }),
+        owner,
+      );
+      assert.equal(manual.status, 201);
+      const retry = await store.get("run", (await manual.json()).id);
+      assert.equal(retry.repairRequesterId, 1);
+      assert.equal(retry.repair!.revision, 3);
       await mkdir("artifacts/repair", { recursive: true });
       await writeFile(
         "artifacts/repair/api-report.json",
