@@ -89,15 +89,10 @@ export async function enterpriseBrowser(
       // The phone Settings sheet acts after it closes.
       if (width === 390)
         await page.locator("#mobile-menu-panel").waitFor({ state: "hidden" });
-      if (width === 390)
-        await page
-          .getByLabel("Settings section", { exact: true })
-          .selectOption({ label });
-      else
-        await page
-          .getByRole("navigation", { name: "Workspace settings" })
-          .getByRole("link", { name: label, exact: true })
-          .click();
+      await page
+        .getByRole("navigation", { name: "Workspace settings" })
+        .getByRole("link", { name: label, exact: true })
+        .click();
       await page
         .locator("#workspace-settings-title", { hasText: label })
         .waitFor();

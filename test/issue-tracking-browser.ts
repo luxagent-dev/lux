@@ -265,6 +265,80 @@ try {
         await row.waitFor();
         await page.evaluate(() => document.fonts.ready.then(() => true));
         await shot("projects");
+        const navigation = page.getByRole("navigation", {
+          name: "Workspace settings",
+        });
+        if (!personal) {
+          for (const name of [
+            "Connections",
+            "Agent access",
+            "Lux API tokens",
+            "AI provider keys",
+            "Credentials",
+            "General",
+          ])
+            assert.equal(
+              await navigation.getByRole("link", { name, exact: true }).count(),
+              0,
+              name,
+            );
+        }
+        if (personal && (width === 390 || width === 1440)) {
+          const section = (name: string) =>
+            navigation.getByRole("link", { name, exact: true }).click();
+          await section("General");
+          const runs = main.getByRole("spinbutton", {
+            name: "Concurrent runs",
+          });
+          await runs.waitFor();
+          await shot("general");
+          await runs.fill("0");
+          assert.equal(
+            await runs.evaluate((el) =>
+              (el as HTMLInputElement).checkValidity(),
+            ),
+            false,
+          );
+          await main
+            .getByRole("button", { name: "Discard", exact: true })
+            .click();
+          const edit = main
+            .locator(".record-row")
+            .filter({ hasText: "Checkout" })
+            .getByRole("button", { name: "Edit", exact: true });
+          await edit.click();
+          const field = main
+            .getByRole("textbox", { name: /Project name/ })
+            .first();
+          await field.waitFor();
+          await page.reload();
+          assert.equal(await field.inputValue(), "Checkout");
+          await page.goBack();
+          await edit.waitFor();
+          const nav = await navigation.elementHandle();
+          await section("Connections");
+          const linearRow = main.getByRole("group", {
+            name: "Linear",
+            exact: true,
+          });
+          await linearRow
+            .getByRole("button", { name: "Linear options" })
+            .click();
+          await page
+            .getByRole("menuitem", { name: "Disconnect Linear" })
+            .waitFor();
+          await page.keyboard.press("Escape");
+          assert.ok(
+            await nav.evaluate(
+              (el) => el.isConnected && el.getBoundingClientRect().height > 0,
+            ),
+            "keep settings navigation mounted while switching sections",
+          );
+          await shot("connections");
+          await section("Issue tracking");
+          await row.waitFor();
+        }
+
         const geometry = await main
           .locator(".settings-row-action")
           .evaluateAll((rows) => {
@@ -336,6 +410,8 @@ try {
           );
         const field = (name: string) =>
           main.getByRole("combobox", { name, exact: true });
+        const radio = (name: string) =>
+          main.getByRole("radio", { name: new RegExp("^" + name + "(?: |$)") });
         const choose = async (name: string, option: string) => {
           await field(name).click();
           await page.getByRole("option", { name: option, exact: true }).click();
@@ -354,7 +430,7 @@ try {
           await main.getByRole("button", { name: /Website/ }).click();
           const keepTeam = main.getByRole("button", { name: "Use this team" });
           await keepTeam.waitFor();
-          await choose("Issue tracker", "Linear");
+          await radio("Linear").click();
           assert.equal(await field("Linear team").innerText(), "Engineering");
           assert.equal(await main.getByText("Unsaved changes").count(), 0);
           await keepTeam.click();
@@ -370,49 +446,46 @@ try {
         assert.equal(await button.count(), 0);
         if (personal) {
           if (width === 1440) {
-            await choose("Issue tracker", "Lux only");
+            await radio("None").click();
             assert(await button.isEnabled());
             await main.getByRole("button", { name: "Discard" }).click();
-            const tracker = field("Issue tracker");
-            assert.equal(await tracker.innerText(), "No default");
-            await tracker.focus();
-            await page.keyboard.press("Enter");
-            await page.locator('[role="option"]:focus').waitFor();
-            await page.keyboard.press("l");
-            await page.keyboard.press("i");
-            await page
-              .locator('[role="option"]:focus')
-              .filter({ hasText: "Linear" })
-              .waitFor();
-            await page.keyboard.press("Enter");
+            assert.equal(
+              await main.getByRole("radio", { checked: true }).count(),
+              0,
+            );
+            await radio("Linear").focus();
+            await page.keyboard.press("Space");
+            assert(await radio("Linear").isChecked());
             await choose("Linear team", "Engineering");
-            assert.equal(await field("Create issues").innerText(), "Manually");
-            await choose("Create issues", "High and critical");
+            assert(await radio("Manually").isChecked());
+            await radio("High and critical").click();
             await main.getByText(/1\sunlinked finding matched/).waitFor();
             await shot("edits");
             await button.click();
             await main.getByText("Changes saved.").waitFor();
           }
-          await choose("Create issues", "All confirmed");
+          await radio("All confirmed findings").click();
           await shot("unsaved");
           if (width === 390) {
-            const section = page.getByLabel("Settings section", {
-              exact: true,
+            const section = page.getByRole("navigation", {
+              name: "Workspace settings",
             });
             page.once("dialog", (dialog) => void dialog.dismiss());
-            await section.selectOption("issue-access");
-            assert.equal(await section.inputValue(), "issue-tracking");
+            await section.getByRole("link", { name: "MCP access" }).click();
             assert.equal(
-              await field("Create issues").innerText(),
-              "All confirmed",
+              await section
+                .getByRole("link", { name: "Issue tracking" })
+                .getAttribute("aria-current"),
+              "page",
             );
+            assert(await radio("All confirmed findings").isChecked());
           }
           await main.getByRole("button", { name: "Discard" }).click();
-          assert.equal(
-            await field("Create issues").innerText(),
-            "High and critical",
-          );
-        } else assert.equal(await main.getByRole("combobox").count(), 0);
+          assert(await radio("High and critical").isChecked());
+        } else {
+          assert.equal(await main.getByRole("combobox").count(), 0);
+          assert.equal(await main.getByRole("radio").count(), 0);
+        }
         await main.getByText("Preview issue contents").click();
         await main
           .getByText(width === 320 ? /No unlinked/ : /Lux finding /)
@@ -421,12 +494,11 @@ try {
         await shot("preview");
         if (personal) {
           await page.goto(app.origin + "/#workspace/issue-access");
-          const issueAccess = field("Issue access");
-          await issueAccess.waitFor();
-          assert.equal(
-            await issueAccess.innerText(),
+          const issueAccess = radio(
             width === 1440 ? "Read only" : "Ask each time",
           );
+          await issueAccess.waitFor();
+          assert(await issueAccess.isChecked());
           const permissions = main.getByRole("region", {
             name: "Agent permissions",
           });
@@ -435,7 +507,7 @@ try {
               await permissions.innerText(),
               /Can’t create or link issues/,
             );
-            await choose("Issue access", "Ask each time");
+            await radio("Ask each time").click();
             await button.click();
             await main.getByText("Changes saved.").waitFor();
           }

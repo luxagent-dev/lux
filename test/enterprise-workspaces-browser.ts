@@ -337,7 +337,9 @@ try {
       assert.match(await pending.innerText(), /Operator/);
       if (width === 390) {
         for (const control of [
-          page.getByLabel("Settings section", { exact: true }),
+          page
+            .getByRole("navigation", { name: "Workspace settings" })
+            .getByRole("link", { name: "Members", exact: true }),
           page.getByRole("button", { name: "Invite people", exact: true }),
           pending.getByRole("button", {
             name: `Actions for ${teammate.email}`,

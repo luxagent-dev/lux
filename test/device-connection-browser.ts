@@ -171,7 +171,8 @@ try {
       assert(await page.getByText(/Last used/).isVisible());
       await capture("initial");
       await page
-        .getByRole("button", { name: "Close Agent access", exact: true })
+        .getByRole("navigation", { name: "Workspace settings" })
+        .getByRole("link", { name: "General", exact: true })
         .click();
       // The owner changed the administrator to an operator with Settings open.
       await page.route(
@@ -192,7 +193,8 @@ try {
         0,
       );
       await page
-        .getByRole("button", { name: "Close Agent access", exact: true })
+        .getByRole("navigation", { name: "Workspace settings" })
+        .getByRole("link", { name: "General", exact: true })
         .click();
       await page.route(
         "**/api/connections",
@@ -276,7 +278,8 @@ try {
       assert(disconnected);
       await capture("disconnected");
       await page
-        .getByRole("button", { name: "Close Agent access", exact: true })
+        .getByRole("navigation", { name: "Workspace settings" })
+        .getByRole("link", { name: "General", exact: true })
         .click();
       proofStatus = "disconnected";
       await openSetting(page, "Agent access");

@@ -20,7 +20,7 @@ import {
 } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
-import { chromium, type Locator } from "playwright";
+import { chromium } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
 import { testPort } from "./test-port.ts";
 import { PostgresStore } from "../src/postgres.ts";
@@ -358,12 +358,6 @@ async function verify() {
         )
         .every((animation) => animation.playState === "finished");
     });
-  const choose = async (control: Locator, option: string) => {
-    await waitForMotion();
-    await control.click();
-    await waitForMotion();
-    await page.getByRole("option", { name: option, exact: true }).click();
-  };
   const openSetting = (name: string) => openSettingOn(page, name);
   page.on("pageerror", (e) => errors.push(e.message));
   let initialStateReads = 0;
@@ -473,7 +467,7 @@ async function verify() {
     };
     await page.route("**/api/account", deferReload);
     await page
-      .getByRole("button", { name: "Save limits", exact: true })
+      .getByRole("button", { name: "Save changes", exact: true })
       .click();
     try {
       assert.equal((await saved).status(), 200);
@@ -488,7 +482,7 @@ async function verify() {
       );
       assert.equal(
         await page
-          .getByRole("button", { name: "Save limits", exact: true })
+          .getByRole("button", { name: "Save changes", exact: true })
           .isDisabled(),
         true,
       );
@@ -518,21 +512,23 @@ async function verify() {
     "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2)",
     [owner, JSON.stringify({ maxMinutes: 5 })],
   );
-  const defaultModel = page.getByLabel("Default model", { exact: true });
+  const defaultModel = page.getByRole("button", { name: /^Default model:/ });
   await page.waitForFunction(() =>
     document
       .querySelector("#workspace-dialog")
       ?.textContent?.includes("GPT-6.2 Sol (OpenAI)"),
   );
-  await choose(defaultModel, "Claude Sonnet 5.5 (Anthropic)");
+  await defaultModel.click();
+  await page
+    .locator(".mp-options")
+    .getByRole("button", { name: "Claude Sonnet 5.5 (Anthropic)", exact: true })
+    .click();
   const modelSaved = page.waitForResponse(
     (r) =>
       r.url().endsWith("/api/account/launch-defaults") &&
       r.request().method() === "PATCH",
   );
-  await page
-    .getByRole("button", { name: "Save default model", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
   assert.equal((await modelSaved).status(), 200);
   assert.deepEqual(
     (
@@ -543,21 +539,23 @@ async function verify() {
     ).rows[0].settings,
     { maxMinutes: 5, model: "claude-sonnet-5-5" },
   );
-  await page.getByText("Default model saved.", { exact: true }).waitFor();
+  await page.getByText("Changes saved", { exact: true }).waitFor();
   assert.equal(
     (await page.evaluate(async () => (await fetch("/api/state")).json()))
       .defaultModel,
     "claude-sonnet-5-5",
   );
-  await choose(defaultModel, "GPT-6.2 Sol (OpenAI)");
+  await defaultModel.click();
+  await page
+    .locator(".mp-options")
+    .getByRole("button", { name: "GPT-6.2 Sol (OpenAI)", exact: true })
+    .click();
   const openaiSaved = page.waitForResponse(
     (r) =>
       r.url().endsWith("/api/account/launch-defaults") &&
       r.request().method() === "PATCH",
   );
-  await page
-    .getByRole("button", { name: "Save default model", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
   assert.equal((await openaiSaved).status(), 200);
   assert.deepEqual(
     (
@@ -579,11 +577,13 @@ async function verify() {
   );
   await page.getByRole("link", { name: "Agents", exact: true }).click();
   await openSetting("Lux API tokens");
-  await page.getByRole("button", { name: "New token", exact: true }).click();
+  await page.getByRole("button", { name: "Create token", exact: true }).click();
   await page
     .getByLabel("Token name", { exact: true })
     .fill("Browser access test");
-  await page.getByRole("button", { name: "Create token", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Generate token", exact: true })
+    .click();
   await page.waitForFunction(() =>
     (
       document.getElementById("new-token") as HTMLTextAreaElement
@@ -598,12 +598,16 @@ async function verify() {
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await openSetting("Lux API tokens");
   const browserToken = page
-    .locator(".token-row")
+    .locator(".token-entry")
     .filter({ hasText: "Browser access test" });
+  await browserToken.locator(".tk-trigger").click();
+  await browserToken.getByRole("button", { name: "Hold to revoke" }).focus();
+  await page.keyboard.down("Space");
   await browserToken
-    .getByRole("button", { name: "Revoke", exact: true })
-    .click();
-  await browserToken.getByText("Revoked", { exact: true }).waitFor();
+    .locator(".tk-trigger")
+    .getByText(/Revoked/)
+    .waitFor();
+  await page.keyboard.up("Space");
   assert.equal(
     (
       await fetch(`${origin}/api/v1/account`, {
@@ -612,9 +616,7 @@ async function verify() {
     ).status,
     401,
   );
-  await page
-    .getByRole("button", { name: "Close API tokens", exact: true })
-    .click();
+  await page.getByRole("link", { name: "Agents", exact: true }).click();
   assert.equal(await page.getByLabel("New token (shown once)").count(), 0);
   await openSetting("Add a running app");
   await page.getByRole("button", { name: /^Project options/ }).click();
@@ -895,10 +897,9 @@ async function verify() {
     .locator("#form-error")
     .filter({ hasText: "Stop this project's runs" })
     .waitFor();
-  await page
-    .getByRole("button", { name: "Close Save target credential", exact: true })
-    .click();
-  // Settings is a page of its own, so Back returns to the run.
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await page.goBack();
+  // Return through General to the run.
   await page.evaluate(() => history.back());
   await page
     .getByRole("button", { name: "Stop and clean up", exact: true })
@@ -1015,9 +1016,7 @@ async function verify() {
     .locator("#openai-error")
     .filter({ hasText: "Stop OpenAI runs" })
     .waitFor();
-  await page
-    .getByRole("button", { name: "Close AI provider keys", exact: true })
-    .click();
+
   await page.getByRole("link", { name: "Agents", exact: true }).click();
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
