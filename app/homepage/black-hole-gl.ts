@@ -127,6 +127,17 @@ function drawGlyphs(width: number, height: number) {
   return canvas;
 }
 
+/** Chrome can say that drawing is fast when the processor does it. The name of the renderer tells. */
+function drawsInSoftware(gl: WebGL2RenderingContext) {
+  let name = String(gl.getParameter(gl.RENDERER));
+  // Chrome and Safari keep the real name apart. Firefox warns when it is asked for that way.
+  if (name.startsWith("WebKit")) {
+    const real = gl.getExtension("WEBGL_debug_renderer_info");
+    if (real) name = String(gl.getParameter(real.UNMASKED_RENDERER_WEBGL));
+  }
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+}
+
 /**
  * Returns what draws one frame, or null when the browser cannot, or not without holding the page
  * back when `quick`.
@@ -139,7 +150,7 @@ export async function openHole(canvas: HTMLCanvasElement, quick: boolean) {
     powerPreference: "low-power",
     failIfMajorPerformanceCaveat: quick,
   });
-  if (!gl) return null;
+  if (!gl || (quick && drawsInSoftware(gl))) return null;
   const build = (fragment: string) => {
     const program = gl.createProgram();
     for (const [type, source] of [

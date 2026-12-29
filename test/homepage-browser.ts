@@ -713,6 +713,46 @@ try {
     await context.close();
   }
 
+  // Without a graphics card the processor would draw beside the form, and a press of its button
+  // would wait. So the form gets the still picture, also when the browser calls that fast.
+  for (const [renderer, state] of [
+    ["ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device), SwiftShader)", "plain"],
+    ["llvmpipe (LLVM 19.1.1, 256 bits)", "plain"],
+    ["ANGLE (Apple, ANGLE Metal Renderer: Apple M2)", "drawn"],
+  ] as const) {
+    const context = await browser.newContext(desktop);
+    await context.route(/\/npm\/@clerk\//, (route) => route.abort());
+    const page = await context.newPage();
+    await page.addInitScript((renderer) => {
+      const context = HTMLCanvasElement.prototype.getContext as any;
+      HTMLCanvasElement.prototype.getContext = function (
+        this: HTMLCanvasElement,
+        kind: string,
+        how: object,
+      ) {
+        // The machine that runs this may have no graphics card either.
+        return context.call(this, kind, {
+          ...how,
+          failIfMajorPerformanceCaveat: false,
+        });
+      } as typeof HTMLCanvasElement.prototype.getContext;
+      const gl = WebGL2RenderingContext.prototype;
+      const read = gl.getParameter;
+      const UNMASKED_RENDERER = 0x9246;
+      gl.getParameter = function (name) {
+        return name === UNMASKED_RENDERER || name === this.RENDERER
+          ? renderer
+          : read.call(this, name);
+      };
+    }, renderer);
+    await page.goto(`${app.origin}/sign-in`);
+    await page
+      .locator(`[data-black-hole=${state}]`)
+      .waitFor({ timeout: 10_000 });
+    await context.close();
+  }
+  checks.push("sign-in: without a graphics card the black hole is a picture");
+
   {
     const context = await browser.newContext(desktop);
     const page = await context.newPage();
