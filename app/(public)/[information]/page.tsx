@@ -1,12 +1,12 @@
 import { notFound } from "next/navigation";
 import {
   informationPages,
-  sectionMarkdown,
+
   SUPPORT_EMAIL,
 } from "../../information";
 import { publicPages } from "../../public-links";
-import { LINK, Prose } from "../../homepage/reading/prose";
-import { ReadingPage } from "../../homepage/reading/reading-page";
+import { LINK } from "../../homepage/reading/prose";
+import { LegalPage, ReadingPage } from "../../homepage/reading/reading-page";
 import { shareMetadata } from "../../share-metadata";
 
 export const dynamicParams = false;
@@ -27,12 +27,12 @@ export async function generateMetadata({ params }: PageProps) {
 export default async function Page({ params }: PageProps) {
   const information = (await params).information;
   const page = publicPage(information);
+  if (information !== "support") return <LegalPage key={information} path={information} page={page}/>;
   return (
     <ReadingPage
       path={information}
       title={page.title}
       lead={
-        information === "support" ? (
           <>
             <p>
               <a
@@ -50,14 +50,7 @@ export default async function Page({ params }: PageProps) {
               .
             </p>
           </>
-        ) : (
-          page.updated
-        )
       }
-    >
-      {page.sections.map((section) => (
-        <Prose key={section[0]}>{sectionMarkdown(section)}</Prose>
-      ))}
-    </ReadingPage>
+    />
   );
 }
