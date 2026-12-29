@@ -439,15 +439,24 @@ try {
     const links = await page
       .locator("a")
       .evaluateAll((all) => all.map((link) => link.getAttribute("href")));
+    const outside: string[] = [];
     for (const href of new Set(links)) {
       assert.ok(href && href !== "#", "Every link needs a destination.");
       if (href.startsWith("#"))
         assert.equal(await page.locator(href).count(), 1, `No part ${href}.`);
+      else if (new URL(href, app.origin).origin !== app.origin)
+        outside.push(href);
       else {
         const response = await fetch(new URL(href, app.origin));
         assert.equal(response.status, 200, href);
       }
     }
+    // Another site can be slow or down, so these are compared and not opened.
+    assert.deepEqual(outside.sort(), [
+      "https://docs.luxagent.dev",
+      "https://github.com/luxagent-dev/lux",
+      "https://github.com/luxagent-dev/lux/blob/main/LICENSE",
+    ]);
     // The guides wait for new words, so nothing on the site leads to them.
     assert.deepEqual(
       links.filter((href) => href!.startsWith("/guides")),
