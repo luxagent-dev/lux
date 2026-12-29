@@ -17,7 +17,11 @@ import {
 import { join } from "node:path";
 import { ACTIVE, ensure, evidenceSummary } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
-import type { TraceCursor, RunSelection } from "./storage.ts";
+import type {
+  RunRecordSelection,
+  TraceCursor,
+  RunSelection,
+} from "./storage.ts";
 import { canTransitionRun, runFinished } from "./run-transitions.ts";
 
 type TransactionScope = { state: "active" | "finished" };
@@ -318,13 +322,19 @@ export class Store {
     kind: K,
     runId: string,
     hydrate = true,
-    ids?: string[],
+    only: RunRecordSelection = {},
   ): Records[K][] {
+    const { ids, source, trace } = only;
     return this.db
       .prepare(
-        `SELECT data FROM records WHERE kind=? AND json_extract(data,'$.runId')=?${ids ? " AND id IN (SELECT value FROM json_each(?))" : ""} ORDER BY rowid`,
+        `SELECT data FROM records WHERE kind=? AND json_extract(data,'$.runId')=?${ids ? " AND id IN (SELECT value FROM json_each(?))" : ""}${source === undefined ? "" : " AND json_extract(data,'$.trace.source')=?"}${trace === false ? " AND json_extract(data,'$.kind') IS NOT 'trace'" : ""} ORDER BY rowid`,
       )
-      .all(kind, runId, ...(ids ? [JSON.stringify(ids)] : []))
+      .all(
+        kind,
+        runId,
+        ...(ids ? [JSON.stringify(ids)] : []),
+        ...(source === undefined ? [] : [source]),
+      )
       .map((row) => {
         const data = JSON.parse(String(row.data)) as Records[K];
         if (

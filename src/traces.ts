@@ -562,8 +562,8 @@ export async function captureProviderDiagnostics(
   // They can hold a private repository's code.
   if (run.investigation?.private) return;
   const source = `provider-diagnostics:${sessionId}`;
-  const saved = await store.forRun("evidence", run.id, false);
-  if (saved.some((e) => e.trace?.source === source)) return;
+  if ((await store.forRun("evidence", run.id, false, { source })).length)
+    return;
   let status = "completed";
   let payload: unknown;
   try {
@@ -604,6 +604,9 @@ export async function captureProviderDiagnostics(
         : {}),
     };
   }
+  const saved = run.blockers?.length
+    ? await store.forRun("evidence", run.id, false, { trace: false })
+    : [];
   await saveTrace(
     store,
     run,
