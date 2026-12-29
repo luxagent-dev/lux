@@ -146,7 +146,7 @@ async function refresh(
     },
   });
   await pause(pool, response);
-  if (response.status === 301 && work.github_id && !work.redirect_id) {
+  if (response.status === 301 && !work.redirect_id) {
     // Never follow a supplied URL. Reserve a new request for the numeric API
     // path, then verify the immutable pull ID and public base before adopting a name.
     await response.body?.cancel();
@@ -228,6 +228,15 @@ async function refresh(
     return;
   }
   const pull = publicPull.parse(await readPage(response));
+  if (!work.github_id) {
+    const base = pull.base.repo;
+    if (
+      work.redirect_id
+        ? String(base.id) !== work.redirect_id
+        : base.full_name.toLowerCase() !== work.repository
+    )
+      throw new Error("Mismatched pull base.");
+  }
   validate(work, pull);
   await pool.query(
     `UPDATE lux_outcome_pulls SET current_repository=$12,redirect_id=NULL,github_id=$3,state=$4,opened_at=$5,updated_at=$6,
@@ -253,8 +262,6 @@ async function refresh(
 function validate(work: Work, pull: ReturnType<typeof publicPull.parse>) {
   if (
     pull.number !== work.number ||
-    (!work.github_id &&
-      pull.base.repo.full_name.toLowerCase() !== work.repository) ||
     (work.github_id && work.github_id !== String(pull.id)) ||
     (work.notified_at &&
       Date.parse(pull.updated_at) < work.notified_at.getTime()) ||

@@ -37,9 +37,12 @@ test("an authorized batch reserves oldest work, shares quota and filters private
         const number = variables["number" + i];
         const continuation = variables["cursor" + i] === "next";
         data["p" + i] = {
-          nameWithOwner: "org/project",
+          id: "repo-id",
+          nameWithOwner:
+            number === 2 || number === 3 ? "org/renamed" : "org/project",
           visibility: number === 1 ? "PRIVATE" : "PUBLIC",
           pullRequest: {
+            baseRepository: { id: number === 3 ? "wrong-base" : "repo-id" },
             fullDatabaseId: String(5000000000 + number),
             number,
             state: "OPEN",
@@ -84,8 +87,8 @@ test("an authorized batch reserves oldest work, shares quota and filters private
   assert.ok(numbers.includes(1) && numbers.includes(13));
   const backlog = (await pool.query("SELECT * FROM lux_outcome_backlog"))
     .rows[0];
-  assert.equal(backlog.unchecked, "9976");
-  assert.equal(backlog.retrying, "1");
+  assert.equal(backlog.unchecked, "9977");
+  assert.equal(backlog.retrying, "2");
   assert.equal(backlog.anonymous_requests, 0);
   assert.equal(backlog.last_error, "rate_limit");
   assert.equal(backlog.resume_at.toISOString(), resetAt);
@@ -95,15 +98,17 @@ test("an authorized batch reserves oldest work, shares quota and filters private
         "SELECT FROM lux_outcome_decisions WHERE kind='approved'",
       )
     ).rowCount,
-    24,
+    23,
   );
   const rows = (
     await pool.query(
-      "SELECT * FROM lux_outcome_pulls WHERE number<=2 ORDER BY number",
+      "SELECT * FROM lux_outcome_pulls WHERE number<=3 ORDER BY number",
     )
   ).rows;
   assert.equal(rows[0].github_id, null);
+  assert.equal(rows[2].github_id, null);
   assert.equal(rows[1].github_id, "5000000002");
+  assert.equal(rows[1].current_repository, "org/renamed");
   assert.equal(rows[1].timeline_cursor, "next");
   assert.ok(rows[1].due_at <= new Date());
   await pool.query(

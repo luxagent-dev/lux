@@ -22,8 +22,8 @@ export function batchQuery(
       `$org${i}:String!,$repo${i}:String!,$number${i}:Int!,$cursor${i}:String`,
     );
     return `p${i}:repository(owner:$org${i},name:$repo${i}){
-  visibility nameWithOwner pullRequest(number:$number${i}){
-    fullDatabaseId number state createdAt updatedAt closedAt mergedAt headRefOid mergeCommit{oid}
+  id visibility nameWithOwner pullRequest(number:$number${i}){
+    baseRepository{id} fullDatabaseId number state createdAt updatedAt closedAt mergedAt headRefOid mergeCommit{oid}
     timelineItems(first:50,after:$cursor${i},itemTypes:[PULL_REQUEST_COMMIT PULL_REQUEST_REVIEW CLOSED_EVENT REOPENED_EVENT HEAD_REF_FORCE_PUSHED_EVENT MERGED_EVENT REVIEW_DISMISSED_EVENT]){
       pageInfo{endCursor hasNextPage}
       nodes{__typename ... on Node{id}
@@ -59,9 +59,11 @@ const kinds = {
   PullRequestCommit: "committed",
 };
 const repository = z.object({
+  id: z.string().min(1),
   visibility: z.literal("PUBLIC"),
   nameWithOwner: z.string(),
   pullRequest: z.object({
+    baseRepository: z.object({ id: z.string().min(1) }),
     fullDatabaseId: z.coerce.number().int().positive(),
     number: z.number(),
     state: z.enum(["OPEN", "CLOSED", "MERGED"]),
@@ -117,7 +119,10 @@ export const graphLimit = z.object({
 });
 
 export function batchItem(input: unknown) {
-  const { nameWithOwner, pullRequest: p } = repository.parse(input);
+  const { id, nameWithOwner, pullRequest: p } = repository.parse(input);
+  // The requested name may be an old alias. The resolved public repository
+  // and the pull's base must identify the same repository.
+  if (id !== p.baseRepository.id) throw new Error("Mismatched pull base.");
   const pull = publicPull.parse({
     id: p.fullDatabaseId,
     number: p.number,

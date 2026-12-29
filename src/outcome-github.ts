@@ -41,6 +41,7 @@ export const publicPull = z.object({
   head: z.object({ sha }),
   base: z.object({
     repo: z.object({
+      id: id.optional(),
       full_name: githubIssueRepositorySchema,
       private: z.literal(false),
     }),

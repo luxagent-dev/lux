@@ -256,3 +256,40 @@ test("repository redirects require a public pull with the same immutable identit
     reads.length,
   );
 });
+
+test("first lookup follows GitHub's numeric redirect only for the public base it names", async (t) => {
+  const db = await performanceDatabase();
+  t.after(db.close);
+  const pool = db.pool;
+  await pool.query(
+    "INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix) VALUES('__public_catalog__','org/old',42,'unknown','unknown','unknown')",
+  );
+  const tick = async (location: string, id: number, hidden = false) => {
+    await pool.query("UPDATE lux_outcome_pulls SET due_at=now()");
+    await refreshOutcomes(pool, Date.now() + 5000, async (url) => {
+      if (String(url).endsWith("old/pulls/42"))
+        return new Response(null, { status: 301, headers: { location } });
+      if (String(url).endsWith("/pulls/42")) {
+        assert.equal(url, "https://api.github.com/repositories/951/pulls/42");
+        return Response.json({
+          ...pull,
+          base: { repo: { ...repo, id, private: hidden } },
+        });
+      }
+      return Response.json(events);
+    });
+    return (await pool.query("SELECT * FROM lux_outcome_pulls")).rows[0];
+  };
+  const target = "https://api.github.com/repositories/951/pulls/42";
+  assert.equal(
+    (await tick(target.replace("api.github.com", "example.org"), 951))
+      .github_id,
+    null,
+  );
+  assert.equal((await tick(target, 950)).github_id, null);
+  assert.equal((await tick(target, 951, true)).github_id, null);
+  const result = await tick(target, 951);
+  assert.equal(result.repository, "org/old");
+  assert.equal(result.current_repository, "org/project");
+  assert.equal(result.github_id, "345");
+});
