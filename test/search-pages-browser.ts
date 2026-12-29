@@ -1322,10 +1322,18 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   await page.goto(`${app.origin}/home`);
   const product = page.getByRole("region", { name: "Product" });
   await product.waitFor();
-  await page
-    .getByRole("link", { name: "Dashboard", exact: true })
-    .first()
-    .waitFor();
+  const bar = page.getByRole("banner");
+  const dashboard = bar.getByRole("link", { name: "Dashboard", exact: true });
+  if (name === "phone") {
+    assert.equal(await dashboard.count(), 0);
+    await bar.getByRole("button", { name: "Menu" }).tap();
+  }
+  await dashboard.waitFor();
+  assert.equal(
+    await bar.getByRole("link", { name: /Sign in|Get started/ }).count(),
+    0,
+  );
+  if (name === "phone") await page.keyboard.press("Escape");
   await page
     .getByRole("link", { name: "Refuse API keys of removed users" })
     .click();
@@ -1720,12 +1728,12 @@ async function largeText() {
             : [];
         }),
       );
-      assert.equal(shown.length, 3, what);
+      assert.equal(shown.length, path ? 3 : 2, what);
       for (const { name, inside } of shown)
         assert.ok(inside, `${name} runs off ${what}.`);
       assert.equal(
         await bar.locator(".wordmark").isVisible(),
-        standard === 16,
+        !path || standard === 16,
         what,
       );
       if (path && path !== "sign-in")
