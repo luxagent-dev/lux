@@ -16,8 +16,14 @@ import {
 // Only one mode runs. Anonymous REST gets 48 slots/hour, an explicitly
 // selected operator connection gets one GraphQL batch per minute.
 // Reserve before I/O. Crashes consume a slot and the lease expires on its own.
+// Routine future polls can wait for the next existing wake (at most six
+// hours). Keep draining a due backlog and honor retries and lost leases.
 export const outcomeDueSql = `SELECT greatest((SELECT resume_at FROM lux_outcome_budget),p.due_at)
- FROM (SELECT due_at FROM lux_outcome_pulls ORDER BY due_at,id LIMIT 1) p`;
+ FROM (
+   (SELECT due_at FROM lux_outcome_pulls WHERE due_at<=now() ORDER BY due_at,id LIMIT 1)
+   UNION ALL
+   (SELECT due_at FROM lux_outcome_pulls WHERE urgent OR attempts>0 OR lease IS NOT NULL ORDER BY due_at,id LIMIT 1)
+ ) p`;
 type Work = {
   id: string;
   repository: string;

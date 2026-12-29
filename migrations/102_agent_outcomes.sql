@@ -91,6 +91,7 @@ CREATE TABLE lux_outcome_pulls (
 );
 CREATE INDEX lux_outcome_due ON lux_outcome_pulls(due_at,id);
 CREATE INDEX lux_outcome_urgent ON lux_outcome_pulls(due_at,id) WHERE urgent;
+CREATE INDEX lux_outcome_wake ON lux_outcome_pulls(due_at,id) WHERE urgent OR attempts>0 OR lease IS NOT NULL;
 CREATE INDEX lux_outcome_notification ON lux_outcome_pulls(github_id,number);
 
 CREATE TABLE lux_outcome_publications (
