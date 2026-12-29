@@ -1,5 +1,6 @@
 // Failures: a new browser test is in no list, so it never runs; a test outside
 // the release runs in it too; a machine that stopped counts as a pass; a
+// test split over machines counts more than once in a round; a
 // failure opens a second issue, or trusts an issue that someone else wrote; or a
 // manual run accepts a file or a number of rounds that the plan cannot have.
 import test from "node:test";
@@ -98,6 +99,22 @@ test("a machine without a usable report is neither a pass nor a failed test", ()
   const text = summaryText(results, commit);
   assert.match(text, /Failed: test\/c-browser\.ts \(1 of 2\)/);
   assert.match(text, /browser-result-chosen-1-3/);
+});
+
+test("a test whose cases run on several machines counts once in each round", () => {
+  const plan = outsidePlan({ release: ["test/a-browser.ts"] }, "2");
+  const bad = { file: "test/a-browser.ts", name: "a" };
+  const { tests } = countResults(
+    plan,
+    (name: string) => ({
+      sourceSha: commit,
+      files: ["test/a-browser.ts"],
+      failedTests: name === "browser-result-release-1-2" ? [bad] : [],
+      passed: name !== "browser-result-release-1-2",
+    }),
+    commit,
+  );
+  assert.deepEqual(tests, { "test/a-browser.ts": { runs: 2, failed: 1 } });
 });
 
 test("a failure opens one issue and then adds to it", () => {

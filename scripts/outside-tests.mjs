@@ -55,14 +55,15 @@ export const machineName = ({ group, shard, round }) =>
   `browser-result-${group}-${shard}-${round}`;
 
 /**
- * Counts the runs and failures of each test. `read` returns the suite report of
- * a machine, or undefined. A machine without a usable report is in `missing`,
- * and its tests count as neither passed nor failed.
+ * Counts the rounds of each test, and those in which it failed. Several machines
+ * can share the cases of one test. `read` returns the suite report of a machine,
+ * or undefined. A machine without a usable report is in `missing`, and its tests
+ * count as neither passed nor failed.
  *
  * @param {Machine[]} plan
  */
 export function countResults(plan, read, commit) {
-  const tests = {};
+  const rounds = {};
   const missing = [];
   for (const machine of plan) {
     const report = read(machineName(machine));
@@ -77,11 +78,19 @@ export function countResults(plan, read, commit) {
       continue;
     }
     for (const file of report.files) {
-      const test = (tests[file] ??= { runs: 0, failed: 0 });
-      test.runs++;
-      if (failed.has(file)) test.failed++;
+      const seen = (rounds[file] ??= {});
+      seen[machine.round] ||= failed.has(file);
     }
   }
+  const tests = Object.fromEntries(
+    Object.entries(rounds).map(([file, seen]) => {
+      const results = Object.values(seen);
+      return [
+        file,
+        { runs: results.length, failed: results.filter(Boolean).length },
+      ];
+    }),
+  );
   return { tests, missing };
 }
 
