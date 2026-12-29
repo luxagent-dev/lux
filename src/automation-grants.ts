@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import {
   activeAdministrator,
@@ -23,6 +24,13 @@ export class AutomationLookupError extends UserError {
   constructor() {
     super("Could not verify automation access. Try again later.", 503);
   }
+}
+
+// Schedules, waiting starts and follow-ups share a dispatch tick. Remember
+// only directory failures for that tick, never a successful authorization.
+const failedDirectories = new AsyncLocalStorage<Set<string>>();
+export function withAutomationDispatch<T>(work: () => Promise<T>) {
+  return failedDirectories.run(new Set(), work);
 }
 
 // A service token delegates its own identity only. A token on an administrator
@@ -138,10 +146,26 @@ export async function requireActiveAutomationGrant(
   const grant = rows[0];
   if (!grant) throw new AutomationDenied();
   if (grant.directory && !grant.actor.startsWith("service:")) {
+    const failed = failedDirectories.getStore();
+    if (failed?.has(store.owner)) throw new AutomationLookupError();
     const { workspaceOwnerActive } = await import("./workspace-directory.ts");
-    const active = await workspaceOwnerActive(store, grant.actor).catch(() => {
+    // The SDK has no abort option. Bound both read-only requests together
+    // so a late response cannot hold the transaction or authorize a run.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active: boolean;
+    try {
+      active = await Promise.race([
+        workspaceOwnerActive(store, grant.actor),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(reject, 1000);
+        }),
+      ]);
+    } catch {
+      failed?.add(store.owner);
       throw new AutomationLookupError();
-    });
+    } finally {
+      clearTimeout(timer);
+    }
     if (!active) throw new AutomationDenied();
   }
 }

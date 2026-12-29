@@ -20,6 +20,7 @@ export function nativeIdentityFixture(user: string) {
     deprovisioned: false as boolean | "unknown",
     membershipRole: "org:admin" as string | null,
     membershipFailureAfter: undefined as number | undefined,
+    waitForMembership: undefined as (() => Promise<void>) | undefined,
     sessionCreated: Date.now() - 60000,
     connectionOwner: "",
     clerkRequests: 0,
@@ -55,16 +56,16 @@ export function nativeIdentityFixture(user: string) {
         private_metadata: { luxWorkspaceOwner: state.connectionOwner },
         public_metadata: {},
       });
-    if (
-      path === "/v1/organizations/org_fixture/memberships" &&
-      state.membershipFailureAfter !== undefined &&
-      state.membershipFailureAfter-- <= 0
-    )
-      return clerkReply(
-        { errors: [{ code: "unavailable", message: "offline" }] },
-        503,
-      );
-    if (path === "/v1/organizations/org_fixture/memberships")
+    if (path === "/v1/organizations/org_fixture/memberships") {
+      await state.waitForMembership?.();
+      if (
+        state.membershipFailureAfter !== undefined &&
+        state.membershipFailureAfter-- <= 0
+      )
+        return clerkReply(
+          { errors: [{ code: "unavailable", message: "offline" }] },
+          503,
+        );
       return clerkReply({
         data: state.membershipRole
           ? [
@@ -91,6 +92,7 @@ export function nativeIdentityFixture(user: string) {
           : [],
         total_count: state.membershipRole ? 1 : 0,
       });
+    }
     if (path === `/v1/users/${user}`)
       return clerkReply({
         object: "user",

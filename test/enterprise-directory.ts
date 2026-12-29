@@ -92,6 +92,29 @@ try {
     "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
     [owner, seal("offline", `${owner}:openai`)],
   );
+  // Hold a valid membership response past the lookup deadline. Without the
+  // deadline the guard releases it and the schedule starts, failing the test.
+  const { withAutomationDispatch } =
+    await import("../src/automation-grants.ts");
+  await withAutomationDispatch(async () => {
+    const before = native.state.clerkRequests;
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    native.state.waitForMembership = () =>
+      new Promise<void>((resolve) => {
+        guard = setTimeout(resolve, 3000);
+      });
+    try {
+      await assert.rejects(enqueueScheduled(store, due.id), { status: 503 });
+    } finally {
+      clearTimeout(guard);
+      native.state.waitForMembership = undefined;
+    }
+    // A second start in this tick must not wait on the same directory.
+    await assert.rejects(enqueueScheduled(store, due.id), { status: 503 });
+    assert.equal(native.state.clerkRequests - before, 1);
+    assert.deepEqual(await store.get("agent", due.id), due);
+    assert.deepEqual(await store.list("run"), []);
+  });
   // Fail first at dispatch, then during admission. Neither consumes the run.
   for (const after of [0, 1]) {
     native.state.membershipFailureAfter = after;

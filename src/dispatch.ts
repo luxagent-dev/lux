@@ -4,6 +4,7 @@ import { processRunDataDeletions } from "./run-data-deletions.ts";
 import { deliverAuditStreams, pruneWorkspaceAudit } from "./workspace-audit.ts";
 import { pruneIdentityChecks } from "./workspace-identity-checks.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
+import { withAutomationDispatch } from "./automation-grants.ts";
 import { retryDeployments } from "./github-deployments.ts";
 import { settleFixRequests } from "./fix-request.ts";
 import { advancePreviewChecks, previewCheckDueSql } from "./preview-checks.ts";
@@ -337,7 +338,9 @@ async function dispatchLocked(
         const rows = changedRows(),
           errors = loggedErrors(),
           started = Date.now();
-        const result = await dispatchCurrent(host, injectedAPI, startWork);
+        const result = await withAutomationDispatch(() =>
+          dispatchCurrent(host, injectedAPI, startWork),
+        );
         const changed = changedRows() > rows;
         await recordReconciliation(health, "completed", changed);
         return {
