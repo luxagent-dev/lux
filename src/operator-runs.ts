@@ -37,11 +37,12 @@ export async function listOperatorRuns(
   const input = operatorRunsQuery.parse(raw);
   await admitOperatorRead(store, access);
   const since = input.since || new Date(Date.now() - WINDOW_MS).toISOString();
-  const matching = `kind='run' AND (data->>'createdAt')::timestamptz >= $1
+  // Saved times are UTC text in one format, so they compare in time order.
+  const matching = `kind='run' AND data->>'createdAt'>=$1
     AND ($2::text IS NULL OR data->>'state'=$2) AND ($3::text IS NULL OR owner=$3)
     AND (NOT $4::boolean OR ${RUN_PROBLEM_SQL})`;
   const values = [
-    since,
+    new Date(since).toISOString(),
     input.state ?? null,
     input.owner ?? null,
     input.problems,

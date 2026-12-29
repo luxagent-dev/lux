@@ -351,11 +351,14 @@ export class PostgresStore implements Storage {
     if (!rootIds.length) return { findings: [], runs: [] };
     const findings = (
       await this.query(
-        `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'projectId'=$2
-       AND (id=ANY($3::uuid[]) OR data->>'duplicateOf'=ANY($3::text[])) ORDER BY sequence DESC`,
-        [this.owner, projectId, rootIds],
+        // Asking for the project here would make Postgres read all of it.
+        `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+       AND (id=ANY($2::uuid[]) OR data->>'duplicateOf'=ANY($2::text[])) ORDER BY sequence DESC`,
+        [this.owner, rootIds],
       )
-    ).rows.map((row) => row.data as Records["finding"]);
+    ).rows
+      .map((row) => row.data as Records["finding"])
+      .filter((finding) => finding.projectId === projectId);
     const runs = (
       await this.query(
         // Many runs can find the same bug, and a saved run also holds its task
@@ -374,6 +377,28 @@ export class PostgresStore implements Storage {
       )
     ).rows.map((row) => row.data as HistoryRun);
     return { findings, runs };
+  }
+  // An agent also holds its task, so read only the project's agents where the
+  // others don't matter.
+  projectAgents(projectId: string) {
+    return this.agentsWhere("data->>'projectId'=$2", projectId);
+  }
+  regressionAgents(findingId?: string) {
+    return this.agentsWhere(
+      `(data->>'regression' IS NOT NULL OR data->>'nativeRegression' IS NOT NULL)
+       AND ($2::text IS NULL OR $2 IN (data#>>'{regression,findingId}',data#>>'{nativeRegression,findingId}'))`,
+      findingId,
+    );
+  }
+  private async agentsWhere(condition: string, value?: string) {
+    const { rows } = await this.query(
+      `SELECT data FROM lux_records WHERE owner=$1 AND kind='agent'
+       AND ${condition} ORDER BY sequence DESC`,
+      [this.owner, value ?? null],
+    );
+    return (rows as { data: Records["agent"] }[]).map(({ data }) =>
+      data.model ? { ...data, model: currentModel(data.model) } : data,
+    );
   }
   async list<K extends keyof Records>(kind: K): Promise<Records[K][]> {
     const result = await this.query(

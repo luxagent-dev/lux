@@ -161,9 +161,7 @@ export async function cleanupTest(store: PostgresStore, id: string) {
       "UPDATE lux_tests SET cleanup_requested_at=COALESCE(cleanup_requested_at,now()) WHERE owner=$1 AND id=$2",
       [store.owner, id],
     );
-    for (const agent of (await store.list("agent")).filter(
-      (a) => a.projectId === report.project_id,
-    ))
+    for (const agent of await store.projectAgents(report.project_id))
       await store.update("agent", agent.id, {
         intervalMinutes: 0,
         cronExpression: undefined,
@@ -346,9 +344,7 @@ export async function customerLifecycle(
         "This project changed. Review it again.",
         412,
       );
-      const agents = (await store.list("agent")).filter(
-        (a) => a.projectId === id,
-      );
+      const agents = await store.projectAgents(id);
       for (const agent of agents)
         requireAutomationAuthority(store, agent.automationId);
       const { next, accessChanged } = editProject(
@@ -385,7 +381,7 @@ export async function customerLifecycle(
       );
       if (kind === "project") {
         ensure(
-          !(await store.list("agent")).some((a) => a.projectId === id),
+          !(await store.projectAgents(id)).length,
           "Delete the project's agents first.",
           409,
         );

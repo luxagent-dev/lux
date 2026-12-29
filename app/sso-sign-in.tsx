@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Alert } from "./homepage/arc/alert.tsx";
 import { look } from "./homepage/account-look.ts";
-import { authUrl } from "./auth-redirect";
+import { LocalAuthLink } from "./local-auth-form";
 
 // Single sign-on on a self-hosted server's sign-in and account pages.
 
@@ -20,9 +20,9 @@ export function SsoButton({
   redirectUrl: string;
 }) {
   return (
-    <a className={look.quiet} href={authUrl("/sso/start", redirectUrl)}>
+    <LocalAuthLink className={look.quiet} redirectUrl={redirectUrl}>
       Continue with {name}
-    </a>
+    </LocalAuthLink>
   );
 }
 

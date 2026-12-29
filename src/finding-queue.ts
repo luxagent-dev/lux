@@ -105,12 +105,13 @@ export async function saveFindingWorkflow(store: PostgresStore, raw: unknown) {
   const { states } = workflowSchema.parse(raw);
   return store.transaction(async () => {
     await lockWorkspace(store);
-    const current = await store.list("finding");
-    const valid = new Set(states.map((state) => state.key));
+    const removed = await store.query(
+      `SELECT 1 FROM lux_records WHERE owner=$1 AND kind='finding'
+       AND data->>'queueState'<>'' AND data->>'queueState'<>ALL($2::text[]) LIMIT 1`,
+      [store.owner, states.map((state) => state.key)],
+    );
     ensure(
-      current.every(
-        (finding) => !finding.queueState || valid.has(finding.queueState),
-      ),
+      !removed.rowCount,
       "Move findings out of states that you plan to remove, then save the workflow.",
       409,
     );
