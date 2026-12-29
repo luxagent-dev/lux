@@ -6,7 +6,6 @@ import {
   repositoryPage,
   treePath,
 } from "../src/repository-address.ts";
-import { connectGithub } from "./connect-github.ts";
 import { ServiceLogo } from "./icons.tsx";
 import { PlaceholderRows } from "./loading.tsx";
 import type { RequestFn, State } from "./model.ts";
@@ -58,7 +57,7 @@ export const addPrivateMessage = (repository: string) =>
 export function RepositoryPicker({
   projects,
   request,
-  canConnect,
+  connect,
   busy,
   error,
   address,
@@ -68,7 +67,7 @@ export function RepositoryPicker({
   projects: State["projects"];
   request: RequestFn;
   /** Only some roles may connect GitHub. */
-  canConnect: boolean;
+  connect?: () => void;
   busy: boolean;
   /** Why the last choice was refused. */
   error: string;
@@ -190,7 +189,7 @@ export function RepositoryPicker({
       return choose({ repository: item.full_name });
     if (!connection?.privateRepositories)
       return setRefused(privateRepositoryMessage(item.full_name));
-    if (!canConnect) return setRefused(addPrivateMessage(item.full_name));
+    if (!connect) return setRefused(addPrivateMessage(item.full_name));
     choose({
       repository: item.full_name,
       add: { installationId: item.installationId, repositoryId: item.id },
@@ -254,14 +253,14 @@ export function RepositoryPicker({
         </section>
       ) : null}
       {readError ? <ReadError {...readError} /> : null}
-      {connection?.configured && !connected && canConnect ? (
+      {connection?.configured && !connected && connect ? (
         <section aria-labelledby="github-repositories">
           <h3 id="github-repositories">On GitHub</h3>
           <Button
             type="button"
             variant="secondary"
             icon={<ServiceLogo service="github" />}
-            onClick={() => connectGithub()}
+            onClick={connect}
           >
             Connect GitHub
           </Button>
@@ -271,13 +270,8 @@ export function RepositoryPicker({
         <section aria-labelledby="github-repositories">
           <div className="repository-picker-heading">
             <h3 id="github-repositories">On GitHub</h3>
-            {canConnect ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => connectGithub()}
-              >
+            {connect ? (
+              <Button type="button" variant="ghost" size="sm" onClick={connect}>
                 Change access
               </Button>
             ) : null}

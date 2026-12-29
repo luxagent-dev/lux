@@ -247,20 +247,31 @@ test("validation waits for its artifacts without starving builds or omitting rec
     assert(
       commands.some((run: string) => run.split(/[^\w:]+/).includes(check)),
     );
-  // The unit job runs the first part of the unit tests, and the last service
+  // The unit job runs the first part of the unit tests, and the first checks
   // machine the second. That machine must also be the one that reports it.
   assert.deepEqual(jobs.unit.strategy.matrix.shard, [1]);
   assert.equal(jobs.unit.env.LUX_TEST_SHARDS, "2");
-  const last = Math.max(...jobs.services.strategy.matrix.shard);
-  assert.equal(
-    jobs.services.env.LUX_UNIT_SHARD,
-    `\${{ matrix.shard == ${last} && '2/2' || '' }}`,
+  const { steps } = jobs.checks;
+  const at = (name: string) =>
+    steps.findIndex((step: any) => step.name === name);
+  const start = steps[at("Start the second part of the unit tests")];
+  const finish = steps[at("Finish the unit tests")];
+  assert.equal(start.if, "matrix.shard == 1");
+  assert.deepEqual(
+    [start.env.LUX_TEST_SHARD, start.env.LUX_TEST_SHARDS],
+    ["2", "2"],
+  );
+  // A failed browser test must not hide the result of the unit tests.
+  assert.equal(finish.if, "always() && steps.start-unit.outcome == 'success'");
+  const receipt = steps.findIndex((step: any) =>
+    step.run?.includes("matrix.shard == 1 && 'contracts 1 security 1 unit 2'"),
   );
   assert(
-    jobs.services.steps.some((step: any) =>
-      step.run?.includes(`matrix.shard == ${last} && 'unit 2'`),
-    ),
+    at("Start the second part of the unit tests") <
+      at("Wait until the app is built") &&
+      at("Finish the unit tests") < receipt,
   );
+  assert.equal(jobs.services.env.LUX_UNIT_SHARD, undefined);
 });
 
 // One failed upload once stopped all six machines that waited for the app.
