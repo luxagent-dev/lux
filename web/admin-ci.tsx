@@ -66,12 +66,6 @@ function runAxis(runs: CiRun[], local: boolean): Axis {
   };
 }
 
-function headline(change: number | undefined) {
-  if (change === undefined) return "CI times";
-  if (change === 0) return "CI takes the same time per line of code";
-  return `CI takes ${Math.abs(change)}% ${change < 0 ? "less" : "more"} time per line of code`;
-}
-
 function Charts({ runs, axis }: { runs: CiRun[]; axis: Axis }) {
   const [hover, setHover] = useState<number | null>(null);
   const [frame, width] = useWidth<HTMLDivElement>();
@@ -214,10 +208,9 @@ export default function AdminCi({ initial }: { initial: Ci | null }) {
   );
   const summary = useMemo(() => summarizeCi(runs), [runs]);
   const axis = useMemo(() => runAxis(runs, hydrated), [runs, hydrated]);
-  const rate = summary.minutesPerMillionLines;
   const problem = error || data?.error;
   const tiles = [
-    ["Per million lines", rate, minutes],
+    ["Per million lines", summary.minutesPerMillionLines, minutes],
     ["Per run", summary.seconds, (value: number) => minutes(value / 60)],
     ["All jobs", summary.jobSeconds, (value: number) => minutes(value / 60)],
     [
@@ -227,17 +220,13 @@ export default function AdminCi({ initial }: { initial: Ci | null }) {
     ],
   ] as const;
   return (
-    <main className="admin-main overview">
+    <main
+      className="admin-main overview"
+      data-checked-at={data?.checkedAt ?? undefined}
+    >
       <header className="overview-head">
         <div className="overview-status">
-          <div>
-            <h1>{headline(rate?.change)}</h1>
-            <p>
-              {rate
-                ? `Median of the last ${rate.compared} runs, compared with the first ${rate.compared} of ${runs.length}.`
-                : "There are not enough runs to compare."}
-            </p>
-          </div>
+          <h1>CI</h1>
         </div>
         <div className="overview-controls">
           <FilterTabs
@@ -247,19 +236,9 @@ export default function AdminCi({ initial }: { initial: Ci | null }) {
             options={PERIODS}
             onChange={setPeriod}
           />
-          <span className="overview-quiet" role="status">
-            {problem ? (
-              problem
-            ) : data?.checkedAt ? (
-              <>
-                Checked GitHub <LocalDate value={data.checkedAt} />
-              </>
-            ) : (
-              "Checking GitHub for new runs…"
-            )}
-          </span>
         </div>
       </header>
+      {problem && <p role="alert">{problem}</p>}
       {runs.length > 0 && (
         <div className="overview-grid-layout">
           <dl className="overview-vitals" data-count={tiles.length}>

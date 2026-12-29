@@ -604,7 +604,7 @@ try {
   const ciPage = await phone.newPage();
   watch(ciPage);
   await ciPage.goto(`${origin}/admin/ci`);
-  await ciPage.getByText("Checked GitHub").waitFor({ timeout: 30000 });
+  await ciPage.locator("main[data-checked-at]").waitFor({ timeout: 30000 });
   const readCi = async (query = "") => {
     const result = await fetch(`${origin}/api/operator/ci${query}`, {
       headers: cookies(adminId),
@@ -645,7 +645,7 @@ try {
     `${saved} earlier runs and 2 new ones; 3 GitHub requests for 4 reads`,
   );
 
-  // The page shows the same numbers, and the comparison follows the period.
+  // The page shows the same numbers, for each period.
   for (const [name, size] of [
     ["30 runs", 30],
     ["All runs", saved + 2],
@@ -654,19 +654,14 @@ try {
     await ciPage.getByRole("button", { name, exact: true }).click();
     const expected = (await readCi(`?limit=${Math.min(size, 500)}`)).summary
       .minutesPerMillionLines;
-    await headline(ciPage)
-      .filter({
-        hasText:
-          expected.change === 0
-            ? "CI takes the same time per line of code"
-            : `CI takes ${Math.abs(expected.change)}% ${expected.change < 0 ? "less" : "more"} time per line of code`,
-      })
-      .waitFor();
     await ciPage
       .locator(".overview-vitals")
       .getByText(`${expected.last.toFixed(1)} min`, { exact: true })
       .waitFor();
-    passed(`CI headline for ${name}`, (await headline(ciPage).textContent())!);
+    passed(
+      `CI metrics for ${name}`,
+      `${expected.last.toFixed(1)} min per million lines`,
+    );
   }
   const ciChart = ciPage.locator(".overview-chart").first();
   await ciChart.focus();
