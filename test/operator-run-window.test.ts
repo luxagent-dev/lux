@@ -23,6 +23,9 @@ test(
     process.env.LUX_OPERATOR_USER_IDS = "user_platform_owner";
     delete process.env.AXIOM_QUERY_TOKEN;
     const pool = database();
+    // Keep each query and its EXPLAIN on the same connection. PostgreSQL
+    // counts extra reads the first time a connection uses a sort.
+    pool.options.max = 1;
     const store = new PostgresStore("clerk:user_platform_owner", pool);
     const now = Date.now();
     const at = (age: number) => new Date(now - age).toISOString();
