@@ -261,20 +261,20 @@ export async function workspaceHistory(
   const sorted =
     input.kind === "agent" && (input.agentSort || (grouped && "custom"));
   const source = sorted ? "ordered_agents" : "lux_records";
+  // A saved run is large. Adding '{}' unpacks it once, not once for each field.
   const prefix = !sorted
     ? ""
     : grouped
       ? `WITH ordered_agents AS (SELECT h.owner,h.kind,h.id,h.data||jsonb_build_object('listGroup',g.grp) AS data,
         row_number() OVER (ORDER BY array_position(ARRAY['${agentListGroups.join("','")}']::text[],g.grp) DESC,${agentOrders[sorted]}) AS sequence
         FROM lux_records h
-        LEFT JOIN LATERAL (SELECT r.id,r.owner,r.data FROM lux_records r WHERE r.owner=h.owner AND r.kind='run' AND r.data->>'agentId'=h.id::text AND ${statusRunSql("r")} ORDER BY r.sequence DESC LIMIT 1) lr ON true
+        LEFT JOIN LATERAL (SELECT r.id,r.owner,r.data||'{}'::jsonb AS data FROM lux_records r WHERE r.owner=h.owner AND r.kind='run' AND r.data->>'agentId'=h.id::text AND ${statusRunSql("r")} ORDER BY r.sequence DESC LIMIT 1) lr ON true
         CROSS JOIN LATERAL (SELECT ${runOutcomeSql("lr", bugSeenSql("lr"))} AS outcome) o
         CROSS JOIN LATERAL (SELECT ${agentListGroupSql("h", "o.outcome")} AS grp) g
         WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=${ceilingSql}) `
       : `WITH ordered_agents AS (SELECT h.owner,h.kind,h.id,h.data,row_number() OVER (ORDER BY ${agentOrders[sorted]}) AS sequence FROM lux_records h WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=${ceilingSql}) `;
   // An ID matches from eight characters on, or "add" would find random records.
-  const where = `h.owner=$1 AND h.kind=$2 AND h.sequence<=${ceilingSql}
-    AND ($4::bigint IS NULL OR CASE WHEN $15::boolean THEN h.sequence>$4::bigint ELSE h.sequence<$4::bigint END)
+  const matching = `h.owner=$1 AND h.kind=$2 AND h.sequence<=${ceilingSql}
     AND ($5::text IS NULL OR CASE WHEN h.kind='run' THEN h.data#>>'{snapshot,project,id}' WHEN h.kind='project' THEN h.id::text ELSE h.data->>'projectId' END=$5)
     AND ($6::text IS NULL OR h.data->>'agentId'=$6)
     AND ($8='' OR strpos(lower(concat_ws(' ',CASE WHEN length($8)>=8 THEN h.id::text END,h.data->>'name',h.data->>'task',h.data->>'title',h.data->>'surface',h.data->>'state',h.data->>'stopReason',h.data#>>'{snapshot,agent,name}',h.data->>'origin')),lower($8))>0)
@@ -285,48 +285,51 @@ export async function workspaceHistory(
     AND ($14::text IS NULL OR lower(h.data->>'name')=lower($14))
     AND ($16::text IS NULL OR $16='all' OR (h.data->>'archivedAt' IS NOT NULL)=($16='archived'))
     AND ($17::text[] IS NULL OR (${runOutcomeSql("h", bugSeenSql("h"))})=ANY($17::text[]))`;
-  const parameters = (before: string | null) => [
-    store.owner,
-    input.kind,
-    position?.ceiling || null,
-    before,
-    input.projectId || null,
-    input.agentId || null,
-    input.pageSize + 1,
-    input.search,
-    input.rootId || null,
-    input.rootsOnly,
-    input.status || null,
-    input.activeOnly,
-    ACTIVE,
-    input.name || null,
-    position?.direction === "newer",
-    input.agentStatus || null,
-    input.runOutcomes || null,
-  ];
-  const [page, groups] = await Promise.all([
-    store.query(
-      `${prefix}SELECT h.sequence::text AS position,${ceilingSql}::text AS ceiling,${input.kind === "run" ? runSummary : input.kind === "finding" ? findingSummary : "h.data"} AS data
-    FROM ${source} h WHERE ${where}
-    ORDER BY h.sequence ${position?.direction === "newer" ? "ASC" : "DESC"} LIMIT $7`,
-      parameters(position?.before || null),
-    ),
-    // Group sizes cover every matching agent, not only this page.
+  const newer = position?.direction === "newer";
+  const order = newer ? "ASC" : "DESC";
+  const pageSql = `SELECT h.sequence::text AS position,${ceilingSql}::text AS ceiling,${input.kind === "run" ? runSummary : input.kind === "finding" ? findingSummary : "h.data"} AS data
+    FROM ${source} h WHERE ${matching}
+    AND ($4::bigint IS NULL OR CASE WHEN $15::boolean THEN h.sequence>$4::bigint ELSE h.sequence<$4::bigint END)
+    ORDER BY h.sequence ${order} LIMIT $7`;
+  const page = await store.query(
+    // Group sizes cover every matching agent, not only this page. They come
+    // back even when the page is empty.
     grouped
-      ? store.query(
-          `${prefix}SELECT h.data->>'listGroup' AS grp,count(*)::int AS size
-        FROM ${source} h WHERE ${where} AND $7::int>0 GROUP BY 1`,
-          parameters(null),
-        )
-      : undefined,
-  ]);
-  const rows = page.rows as (HistoryRow & { ceiling?: string })[];
+      ? `${prefix}SELECT page.*,sizes.groups FROM (
+          SELECT COALESCE(jsonb_object_agg(grp,size),'{}') AS groups FROM (
+            SELECT h.data->>'listGroup' AS grp,count(*)::int AS size
+            FROM ${source} h WHERE ${matching} GROUP BY 1) counted) sizes
+        LEFT JOIN (${pageSql}) page ON true ORDER BY page.position::bigint ${order}`
+      : prefix + pageSql,
+    [
+      store.owner,
+      input.kind,
+      position?.ceiling || null,
+      position?.before || null,
+      input.projectId || null,
+      input.agentId || null,
+      input.pageSize + 1,
+      input.search,
+      input.rootId || null,
+      input.rootsOnly,
+      input.status || null,
+      input.activeOnly,
+      ACTIVE,
+      input.name || null,
+      newer,
+      input.agentStatus || null,
+      input.runOutcomes || null,
+    ],
+  );
+  const groupCounts = page.rows[0]?.groups as
+    | Record<string, number>
+    | undefined;
+  const rows = page.rows.filter((row) => row.position) as (HistoryRow & {
+    ceiling?: string;
+  })[];
   // Cursors exist only for returned rows, so an empty page needs no watermark.
   const ceiling = position?.ceiling || rows[0]?.ceiling || "0";
   for (const row of rows) delete row.ceiling;
-  const groupCounts = groups
-    ? Object.fromEntries(groups.rows.map((row) => [row.grp, row.size]))
-    : undefined;
   if (input.kind === "run")
     for (const row of rows) row.data = decorateRun(row.data);
   // Only the paged Agents list shows run results, projects and reordering.
