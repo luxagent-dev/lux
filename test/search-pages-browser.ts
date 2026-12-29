@@ -547,12 +547,7 @@ async function replays() {
   await first.show();
   for (const playing of [1, 0, 1]) {
     await first.picture.click();
-    await page.waitForFunction(
-      ([replay, playing]) =>
-        (replay as Element).querySelectorAll('[aria-label^="Pause "]')
-          .length === playing,
-      [await first.replay.elementHandle(), playing] as const,
-    );
+    await page.waitForTimeout(500);
     assert.equal(await first.playing(), playing);
   }
   assert.deepEqual(errors, []);
@@ -588,13 +583,13 @@ async function playing(name: string, options: BrowserContextOptions) {
     (slider) => slider.getAttribute("aria-valuenow") === "3",
     await first.slider.elementHandle(),
     // A frame moves it on by a tenth of a second at most, so a busy machine takes longer.
-    { timeout: 60_000 },
+    { timeout: 30_000 },
   );
   await page.waitForFunction(
     (slider) => slider.getAttribute("aria-valuenow") === "1",
     await first.slider.elementHandle(),
     // A frame moves it on by a tenth of a second at most, so a busy machine takes longer.
-    { timeout: 60_000 },
+    { timeout: 30_000 },
   );
   assert.equal(
     await first.take("The bug").getAttribute("aria-pressed"),
@@ -643,6 +638,8 @@ async function playing(name: string, options: BrowserContextOptions) {
         ([part, opacity]) =>
           getComputedStyle(part as Element).opacity === opacity,
         [await button.elementHandle(), opacity] as const,
+        // A mouse that rests hides it after 1.6 seconds, and it fades for 0.2.
+        { timeout: 5000 },
       );
     // It goes with the mouse at once. The timer for a mouse that rests must not
     // hide it here, so that timer never ends meanwhile.
@@ -677,11 +674,13 @@ async function playing(name: string, options: BrowserContextOptions) {
     const top = await page.evaluate(() => scrollY);
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     await page.keyboard.press("Space");
-    await page
-      .waitForFunction((top) => scrollY > top, top)
-      .catch(() => {
-        throw new assert.AssertionError({ message: "Space scrolls." });
-      });
+    // The time counts from when the browser draws again.
+    await page.evaluate(async () => {
+      for (let frame = 0; frame < 2; frame++)
+        await new Promise((done) => requestAnimationFrame(done));
+    });
+    await page.waitForTimeout(700);
+    assert.ok((await page.evaluate(() => scrollY)) > top, "Space scrolls.");
     assert.equal(await first.playing(), 0);
   }
   assert.deepEqual(
@@ -783,6 +782,7 @@ async function postPage(name: string, options: typeof desktop) {
           return style.opacity === opacity && (!color || style.color === color);
         },
         [await link.elementHandle(), opacity, color] as const,
+        { timeout: 5000 },
       );
     const ink = await heading.evaluate((h) => getComputedStyle(h).color);
     await heading.scrollIntoViewIfNeeded();
@@ -1127,7 +1127,6 @@ async function oneSite(name: string, options: BrowserContextOptions) {
       name: "Six bugs Lux found in our own apps",
     })
     .waitFor();
-  await page.waitForFunction(() => scrollY === 0);
   await page.waitForTimeout(800);
   assert.equal(await page.evaluate(() => scrollY), 0);
   await footer.getByRole("link", { name: "Blog" }).click();
@@ -1257,33 +1256,14 @@ async function goingBack(
   };
   const near = (is: number, was: number, what: string) =>
     assert.ok(Math.abs(is - was) < 4, `${what}: ${is}, not ${was}.`);
-  /** The page comes to this place, and is still there after that time. */
-  const rests = async (was: number, what: string, time = 500) => {
-    await page
-      .waitForFunction((was) => Math.abs(scrollY - was) < 4, was)
-      // Where it is instead is reported below.
-      .catch(() => undefined);
-    await page.waitForTimeout(time);
-    near(await place(), was, what);
-  };
-  /** Next.js has started, and with it what keeps the place. */
-  const ready = async () => {
-    await home.waitFor();
-    await page.waitForFunction(() => history.state?.__NA);
-    await page.waitForTimeout(100);
-  };
-  /** The entry in the history has the place where the page is. */
-  const saved = () =>
-    page.waitForFunction(() => history.state?.top === scrollY);
 
   const toSection = () =>
     page.evaluate(() =>
       document.querySelector<HTMLElement>('main a[href="#console"]')!.click(),
     );
 
-  // A busy browser can report the same position twice mid-scroll, also a few
-  // pixels before the end. Check that the console has reached its target before
-  // recording the position.
+  // A busy browser can report the same position twice mid-scroll. Check that
+  // the console has reached its target before recording the position.
   const scrollEnd = async () => {
     const position = await page.evaluate(async () => {
       const until = performance.now() + 20_000;
@@ -1366,26 +1346,22 @@ async function goingBack(
         read(),
       );
       await lastPosition.dispose();
+      await page.waitForTimeout(round % 2 ? 400 : 100);
       const what = `${name}, ${link} from ${start}, round ${round + 1}`;
       assert.ok(clicked !== undefined, `${what}, no click recorded`);
       if (start !== "still scrolling") {
         near(clicked, before, `${what}, at the click`);
         near(left, clicked, `${what}, before leaving`);
       }
-      try {
-        await rests(0, `${what}, the top of the page`, round % 2 ? 400 : 100);
-      } catch (error) {
-        const trace = await moves?.evaluate((stop) => stop());
-        console.error(what, JSON.stringify(trace));
-        throw error;
-      }
-      await moves?.evaluate((stop) => {
-        stop();
-      });
+      const top = await place();
+      const trace =
+        moves && JSON.stringify(await moves.evaluate((stop) => stop()));
       await moves?.dispose();
+      near(top, 0, `${what}, the top of the page ${trace ?? ""}`);
       await page.goBack();
       await home.waitFor();
-      await rests(left, `${what}, back`);
+      await page.waitForTimeout(500);
+      near(await place(), left, `${what}, back`);
     }
 
   // Someone scrolls on while the next page is still on its way.
@@ -1396,9 +1372,9 @@ async function goingBack(
     await route.continue();
   });
   await page.goto(`${app.origin}/`);
-  await ready();
+  await home.waitFor();
   await scrollTop(500);
-  await saved();
+  await page.waitForTimeout(400);
   await follow("Support");
   await page.waitForTimeout(700);
   assert.equal(new URL(page.url()).pathname, "/");
@@ -1414,15 +1390,16 @@ async function goingBack(
   await page.waitForTimeout(300);
   await page.goBack();
   await home.waitFor();
-  await rests(1100, `${name}, back to where a late scroll ended`);
+  await page.waitForTimeout(500);
+  near(await place(), 1100, `${name}, back to where a late scroll ended`);
   await page.unroute(/\/support\?_rsc=/);
 
   // A link opened in another tab leaves this page as it is. Its saves must not use up the few that
   // Safari allows before the next link.
   await page.goto(`${app.origin}/`);
-  await ready();
+  await home.waitFor();
   await scrollTop(300);
-  await saved();
+  await page.waitForTimeout(400);
   await page.evaluate(() => {
     const link = [...document.querySelectorAll("a")].findLast(
       (link) => link.textContent.trim() === "Blog",
@@ -1451,21 +1428,23 @@ async function goingBack(
   await page.waitForTimeout(300);
   await page.goBack();
   await home.waitFor();
-  await rests(far, `${name}, back after a link in another tab`);
+  await page.waitForTimeout(500);
+  near(await place(), far, `${name}, back after a link in another tab`);
 
   // A link to a section is a step of its own, and Back from it doesn't reload.
   await page.goto(`${app.origin}/`);
-  await ready();
+  await home.waitFor();
+  await page.waitForTimeout(400);
   const trace = await page.evaluateHandle(traceSectionLinks);
   let section: number;
   try {
     await scrollTop(200);
-    await saved();
+    await page.waitForTimeout(200);
     await toSection();
     section = await scrollEnd();
     // The same link works again after the visitor scrolls on.
     await scrollTop(section + 700);
-    await saved();
+    await page.waitForTimeout(200);
     await toSection();
     await page.waitForTimeout(100);
     await scrollEnd();
@@ -1482,9 +1461,11 @@ async function goingBack(
   await leaveBy("Privacy");
   await page.goBack();
   await home.waitFor();
-  await rests(section, `${name}, back to a section`, 900);
+  await page.waitForTimeout(900);
+  near(await place(), section, `${name}, back to a section`);
   await page.goBack();
-  await rests(200, `${name}, back from a section`, 900);
+  await page.waitForTimeout(900);
+  near(await place(), 200, `${name}, back from a section`);
   assert.ok(await page.evaluate(() => "sameDocument" in window));
 
   // Each history entry keeps what Next.js needs to draw its page. That name is
@@ -1497,16 +1478,16 @@ async function goingBack(
   // Forward keeps the other page's place, and a page opened from a link starts
   // at its top.
   await leaveBy("Privacy");
-  await page.waitForFunction(() => scrollY === 0);
   await page.waitForTimeout(700);
   assert.equal(await place(), 0);
   await scrollTop(700);
-  await saved();
+  await page.waitForTimeout(400);
   await page.goBack();
   await home.waitFor();
   await page.goForward();
   await page.waitForURL(`${app.origin}/privacy`);
-  await rests(700, `${name}, forward`, 900);
+  await page.waitForTimeout(900);
+  near(await place(), 700, `${name}, forward`);
 
   // Sign-in has its own history listener and opens outside the public layout.
   await page.goto(`${app.origin}/`);
@@ -1527,13 +1508,13 @@ async function goingBack(
 
   // A link followed while Back is still loading opens its page at the top.
   await page.goto(`${app.origin}/`);
-  await ready();
+  await home.waitFor();
+  await page.waitForTimeout(400);
   await scrollTop(1e6);
-  await saved();
+  await page.waitForTimeout(200);
   await leaveBy("Privacy");
   // After a reload the browser has only this page, so Back has to load.
   await page.reload();
-  await page.waitForFunction(() => history.state?.__NA);
   await page.waitForTimeout(700);
   await page.route(/_rsc/, async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 700));
@@ -1543,7 +1524,8 @@ async function goingBack(
   await page.waitForTimeout(150);
   await follow("Terms");
   await page.waitForURL(`${app.origin}/terms`);
-  await rests(0, `${name}, a link followed during Back`, 1200);
+  await page.waitForTimeout(1200);
+  near(await place(), 0, `${name}, a link followed during Back`);
   await page.unrouteAll({ behavior: "ignoreErrors" });
   assert.deepEqual(errors, []);
   await context.close();
@@ -1566,7 +1548,6 @@ async function quickClicks(name: string, engine = browser) {
     }
   });
   await page.goto(`${app.origin}/`);
-  await page.waitForFunction(() => history.state?.__NA);
   await page.waitForTimeout(600);
   const changes = await page.evaluate(async () => {
     const seen = window as { changes?: number };
@@ -1651,9 +1632,6 @@ async function lateFonts() {
     });
     await page.goto(`${app.origin}/${path}`, { waitUntil: "commit" });
     await page.locator("footer").waitFor();
-    // The stand-ins are on screen, and the page has asked for the real ones.
-    for (const until = Date.now() + 30_000; !held && Date.now() < until;)
-      await page.waitForTimeout(100);
     await page.waitForTimeout(700);
     const places = () =>
       page.evaluate(() =>
@@ -1714,7 +1692,6 @@ async function signedIn(name: string, options: BrowserContextOptions) {
     look();
   });
   await page.goto(`${app.origin}/guides/test-mcp-server`);
-  await page.waitForFunction(() => (window as any).seen.size > 0);
   await page.waitForTimeout(600);
   const all = await page.evaluate(() => [
     ...((window as any).seen as Map<string, number>),
@@ -1894,7 +1871,7 @@ async function skipLink() {
     await page.waitForFunction(
       () => document.activeElement?.id === "content",
       undefined,
-      { timeout: 30_000 },
+      { timeout: 5000 },
     );
   }
   await context.close();

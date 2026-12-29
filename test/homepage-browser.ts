@@ -154,7 +154,7 @@ try {
         return (await drawn()) !== before;
       };
       const plays = async (page: Page, wanted: boolean, what: string) => {
-        const until = Date.now() + 30_000;
+        const until = Date.now() + 10_000;
         while ((await moves(page)) !== wanted)
           assert.ok(Date.now() < until, `${name}: ${what}`);
       };
@@ -751,7 +751,7 @@ try {
         return draws() !== before;
       });
     const plays = async (wanted: boolean, what: string) => {
-      const until = Date.now() + 30_000;
+      const until = Date.now() + 10_000;
       while ((await moves()) !== wanted) assert.ok(Date.now() < until, what);
     };
     await footer.scrollIntoViewIfNeeded();
@@ -849,12 +849,16 @@ try {
       // One round is five names of 1.5 seconds each.
       const round = async (how: string) => {
         const before = (await seen()).names.length;
-        // About eight seconds, and more on a busy machine.
-        await page.waitForFunction((before) => {
-          const { names } = window as any;
-          const fresh = (names as { name: string }[]).slice(before);
-          return new Set(fresh.map(({ name }) => name)).size >= 5;
-        }, before);
+        // Five names take 7.5 seconds, and each may take twice as long.
+        await page.waitForFunction(
+          (before) => {
+            const { names } = window as any;
+            const fresh = (names as { name: string }[]).slice(before);
+            return new Set(fresh.map(({ name }) => name)).size >= 5;
+          },
+          before,
+          { timeout: 15_000 },
+        );
         const { names, faults } = await seen();
         const fresh = names.slice(before);
         assert.deepEqual(faults, [], `${size}, ${how}`);
@@ -890,7 +894,7 @@ try {
 
       const stands = async (how: string) => {
         // A name that was on its way still arrives. Two would take longer.
-        const until = Date.now() + 30_000;
+        const until = Date.now() + 10_000;
         for (let before = -1; before !== (await seen()).names.length;) {
           assert.ok(Date.now() < until, `${size}, ${how}`);
           before = (await seen()).names.length;
@@ -1014,6 +1018,7 @@ try {
             await cells.nth(index).locator(".connection-logo").elementHandle(),
             filter,
           ] as const,
+          { timeout: 5000 },
         );
       if (await page.evaluate(() => matchMedia("(hover: hover)").matches)) {
         await cells.nth(3).hover();
@@ -1031,18 +1036,14 @@ try {
       }
 
       // One agent's logo at a time, sharp at rest.
-      const until = Date.now() + 60_000;
+      const until = Date.now() + 10_000;
       while ((await state()).loaded < 6) {
         assert.ok(Date.now() < until, `${size}: a logo did not load.`);
         await page.waitForTimeout(100);
       }
       const seen = new Set<number>();
       let melted = false;
-      for (
-        let i = 0;
-        i < 60 || (!(melted && seen.size >= 3) && Date.now() < until);
-        i++
-      ) {
+      for (let i = 0; i < 60; i++) {
         const now = await state();
         if (now.shown === 1) {
           assert.equal(now.filter, "", "A logo at rest is sharp.");
@@ -1066,7 +1067,7 @@ try {
         });
       await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
       const rests = async (fault: string) => {
-        const until = Date.now() + 30_000;
+        const until = Date.now() + 10_000;
         while (await changes()) assert.ok(Date.now() < until, fault);
       };
       await rests("It works while nobody can see it.");
@@ -1177,7 +1178,7 @@ try {
   {
     const { context, page, errors } = await homepage(desktop, "/#console");
     const at = (address: string) =>
-      page.waitForURL(app.origin + address, { timeout: 30_000 });
+      page.waitForURL(app.origin + address, { timeout: 10_000 });
     await page.evaluate(() =>
       (
         window as unknown as { next: { router: { push(url: string): void } } }
