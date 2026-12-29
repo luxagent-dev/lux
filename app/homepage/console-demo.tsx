@@ -164,9 +164,12 @@ export function ConsoleDemo() {
   const { place, only: project } = trail[trail.length - 1]!;
   const [view, id] = place.split("/") as [string, string?];
   /** How the last move was made: where to put focus and scroll once the new view is there. */
-  const moved = useRef<{ row?: string; top?: number; keep?: boolean } | null>(
-    null,
-  );
+  const moved = useRef<{
+    row?: string;
+    top?: number;
+    keep?: boolean;
+    fromLink?: boolean;
+  } | null>(null);
   const tops = useRef<Record<Place, number>>({});
   const opener = useRef<HTMLElement | null>(null);
 
@@ -233,7 +236,7 @@ export function ConsoleDemo() {
       setPicked([]);
       setRunQuery("");
       setRunProject("");
-      moved.current = { keep: true };
+      moved.current = { keep: true, fromLink: true };
       setTrail(
         (to.includes("/") ? [to.split("/")[0]!, to] : [to]).map((p) => ({
           place: p,
@@ -241,7 +244,8 @@ export function ConsoleDemo() {
         })),
       );
     };
-    const hear = (e: Event) => open((e as CustomEvent<string>).detail);
+    const hear = (e: Event) =>
+      open(takeAskedView() ?? (e as CustomEvent<string>).detail);
     const asked = takeAskedView();
     if (asked) queueMicrotask(() => open(asked));
     window.addEventListener(VIEW_EVENT, hear);
@@ -264,7 +268,9 @@ export function ConsoleDemo() {
           (move.row && seen(`[data-row="${move.row}"]`)) ||
           seen("[data-title]")
         )?.focus({ preventScroll: true });
-      // on phones the console is as tall as its content, so start the new view at its top
+      // A link outside the console already scrolls the page.
+      if (move.fromLink) return;
+      // On phones the console is as tall as its content, so start the new view at its top.
       const top = frame.current?.getBoundingClientRect().top ?? 0;
       if (!isWide() && top < 0 && !move.row)
         window.scrollBy({ top: top - 72, behavior: "instant" });
