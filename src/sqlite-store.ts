@@ -196,24 +196,46 @@ export class Store {
     }
     return row;
   }
+  private withRunWrite<T>(write: () => T): T {
+    // Check ownership before reusing the caller's BEGIN IMMEDIATE. Otherwise
+    // take the write lock before reading a run that another process can stop.
+    const db = this.db;
+    if (this.activeTransaction) return write();
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = write();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
   update<K extends keyof Records>(
     kind: K,
     id: string,
     changes: Partial<Omit<Records[K], keyof RecordBase>>,
   ): Records[K] {
+    const write = () => this.applyUpdate(kind, id, changes, this.get(kind, id));
+    return kind === "run" ? this.withRunWrite(write) : write();
+  }
+  private applyUpdate<K extends keyof Records>(
+    kind: K,
+    id: string,
+    changes: Partial<Omit<Records[K], keyof RecordBase>>,
+    current: Records[K],
+  ): Records[K] {
     if (kind === "run" && "state" in changes) {
       // oxlint-disable-next-line typescript/consistent-type-assertions -- `kind === "run"` does not narrow the generic K.
       const patch = { ...changes } as Partial<Run>;
-      if (
-        !canTransitionRun(this.get("run", id), patch.state!, patch.continuation)
-      ) {
+      if (!canTransitionRun(current as Run, patch.state!, patch.continuation)) {
         delete patch.state;
         delete patch.completedAt;
       }
       changes = patch as typeof changes;
     }
     const row = {
-      ...this.get(kind, id),
+      ...current,
       ...changes,
       id,
       updatedAt: new Date().toISOString(),
@@ -388,17 +410,19 @@ export class Store {
     this.db.close();
   }
   reserveAction(runId: string, cleanup: boolean) {
-    const run = this.get("run", runId);
-    ensure(
-      cleanup
-        ? run.state === "cleaning"
-        : ["running", "verifying"].includes(run.state),
-      "Run is not accepting actions.",
-    );
-    if (!cleanup) {
-      ensure(Date.now() < run.deadline, "Run limit reached.");
-      this.update("run", runId, { actions: run.actions + 1 });
-    }
-    return { state: run.state, deadline: run.deadline };
+    return this.withRunWrite(() => {
+      const run = this.get("run", runId);
+      ensure(
+        cleanup
+          ? run.state === "cleaning"
+          : ["running", "verifying"].includes(run.state),
+        "Run is not accepting actions.",
+      );
+      if (!cleanup) {
+        ensure(Date.now() < run.deadline, "Run limit reached.");
+        this.applyUpdate("run", runId, { actions: run.actions + 1 }, run);
+      }
+      return { state: run.state, deadline: run.deadline };
+    });
   }
 }
