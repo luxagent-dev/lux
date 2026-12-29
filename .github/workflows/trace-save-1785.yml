@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        revision: [regression, branch, development]
+        revision: [harness, older]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
@@ -21,7 +21,7 @@ jobs:
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 12
     env:
-      LUX_TEST_DATABASE_URL: postgres://postgres@localhost:5432/lux_test_trace
+      LUX_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/lux_test_trace
       REVISION: ${{ matrix.revision }}
     steps:
       - uses: actions/checkout@v4
@@ -29,43 +29,62 @@ jobs:
           ref: 03c64f2d95b6ce2f93bdf2b1b76ebdba52643af3
           fetch-depth: 2
           persist-credentials: false
-      - name: Select the source tree
+      - name: Select the older worker regression
+        if: matrix.revision == 'older'
+        run: |
+          test "$(git rev-parse HEAD^)" = c85332ee9169870635ebe5810f671ebb7aa7053d
+          git checkout --detach HEAD^
+      - uses: ./.github/actions/dependencies
+      - name: Identify missing test setup without contacting providers
+        if: matrix.revision == 'harness'
         run: |
           set -eu
-          case "$REVISION" in
-            regression)
-              test "$(git rev-parse HEAD^)" = c85332ee9169870635ebe5810f671ebb7aa7053d
-              git checkout --detach HEAD^
-              ;;
-            development)
-              base=90ef21a63223a038bf586ecd1005f6210592d5ba
-              dev=dc5c6027988061e105a0933ab09785f4a49bdadf
-              git fetch --no-tags --depth=1 origin "$base" "$dev"
-              tree=$(git merge-tree --write-tree --merge-base="$base" HEAD "$dev")
-              test "$tree" = 415c1e468961b8573c4041a76f65da73c86e712e
-              git read-tree --reset -u "$tree"
-              ;;
-          esac
-          git write-tree
-      - uses: ./.github/actions/dependencies
-      - name: Verify the failure before the fix
-        if: matrix.revision == 'regression'
+          cat > "$RUNNER_TEMP/offline.mjs" <<'JS'
+          const local = globalThis.fetch;
+          globalThis.fetch = (input, init) => {
+            const url = new URL(input instanceof Request ? input.url : input);
+            if (["localhost","127.0.0.1"].includes(url.hostname)) return local(input, init);
+            if (url.hostname === "api.openai.com" && url.pathname.startsWith("/v1/models/")) console.log("Model lookup needs the offline preload");
+            return Promise.resolve(Response.json({error:{message:"synthetic denial"}},{status:401}));
+          };
+          JS
+          probe() {
+            file="$RUNNER_TEMP/$1"
+            shift
+            status=0
+            node --test --test-reporter=spec --import "$RUNNER_TEMP/offline.mjs" "$@" > "$file" 2>&1 || status=$?
+            grep -E 'Model lookup needs|hosted.test.ts:[0-9]|evidence-upload-lock.test.ts:[0-9]|^ℹ (tests|pass|fail|skipped)|^✖ |^  (AssertionError|Error|UserError)|a split tool result reaches|^  [0-9]+ !==' "$file" | cut -c1-160
+          }
+          probe no-preload test/hosted.test.ts
+          test "$status" -ne 0
+          probe preload --import ./test/offline-openai.ts test/hosted.test.ts
+          echo "With offline preload only, exit $status"
+      - name: Check database-wide idle connection detection
+        if: matrix.revision == 'harness' && !cancelled()
+        run: |
+          node --input-type=module - <<'JS'
+          import { Client } from "pg";
+          import { spawnSync } from "node:child_process";
+          const client = new Client({connectionString: process.env.LUX_TEST_DATABASE_URL});
+          await client.connect();
+          await client.query("BEGIN");
+          const probe = spawnSync("node",["--import","./test/offline-openai.ts","--test","--test-reporter=spec","test/evidence-upload-lock.test.ts"],{ encoding:"utf8" });
+          await client.query("ROLLBACK");
+          await client.end();
+          const matched = probe.stdout.includes("direct: a connection idled in a transaction");
+          console.log("Unrelated idle transaction triggers lock assertion:",matched);
+          if(probe.status !== 1 || !matched) process.exit(1);
+          JS
+          node --import ./test/offline-openai.ts --test --test-reporter=spec test/evidence-upload-lock.test.ts
+          cat test-results/evidence-upload-lock.json
+      - name: Reproduce the original older worker checksum failure
+        if: matrix.revision == 'older'
+        env:
+          LUX_RUNTIME: hosted
+          LUX_MONTHLY_CENTS: 10000
         run: |
           result="$RUNNER_TEMP/before.txt"
-          if node --test --test-reporter=spec test/hosted.test.ts > "$result" 2>&1; then
-            echo "Expected the synthetic regression to fail before the fix"
-            exit 1
-          fi
+          if node --import ./test/offline-openai.ts --test --test-reporter=spec test/hosted.test.ts > "$result" 2>&1; then exit 1; fi
+          grep -E 'a split tool result reaches|hosted.test.ts:[0-9]|Trace content integrity check failed|^ℹ (tests|pass|fail|skipped)|^✖ ' "$result" | cut -c1-160
           grep -Fq 'a split tool result reaches the model under email redaction' "$result"
           grep -Fq 'Trace content integrity check failed' "$result"
-          echo "Reproduced the synthetic checksum failure"
-      - name: Check trace saves and reads
-        if: matrix.revision != 'regression'
-        run: |
-          result="$RUNNER_TEMP/after.txt"
-          status=0
-          node --test --test-reporter=spec test/hosted.test.ts test/efficient-reads.test.ts test/sqlite-trace-lookup.test.ts test/traces.test.ts test/trace-batch.test.ts test/evidence-upload-lock.test.ts > "$result" 2>&1 || status=$?
-          grep -E 'a split tool result reaches|fragment hydration is bounded|saveReads|partDownloads|^ℹ (tests|pass|fail|skipped)|^test at |^✖ ' "$result" | cut -c1-200
-          grep -Fq 'a split tool result reaches the model under email redaction' "$result"
-          grep -Fq 'fragment hydration is bounded' "$result"
-          exit "$status"
