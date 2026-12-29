@@ -518,6 +518,8 @@ async function recordRejectedRequest(
 
 class CostLimitError extends UserError {}
 
+// Stops a run that reached its cost limit. Returns the run's cost, or nothing
+// when the run has no limit.
 export async function enforceCostBudget(
   store: PostgresStore,
   run: Run,
@@ -527,23 +529,26 @@ export async function enforceCostBudget(
   const budget = runCostLimit(run);
   if (!budget) return;
   const report = await runCost(store, run);
-  const peak = (
-    await store.query(
-      `SELECT COALESCE(max(estimated_usd_micros),0)::bigint AS peak
-       FROM lux_model_usage WHERE owner=$1 AND run_id=$2 AND turn_id<>'__session__'`,
-      [store.owner, run.id],
-    )
-  ).rows[0]!.peak;
-  const projected =
-    report.totalEstimatedMicros +
-    (beforeInput ? Math.max(1000, Number(peak) * 2) : 0);
+  let projected = report.totalEstimatedMicros;
+  if (beforeInput) {
+    // Leave room for the next turn.
+    const { peak } = (
+      await store.query(
+        `SELECT COALESCE(max(estimated_usd_micros),0)::bigint AS peak
+         FROM lux_model_usage WHERE owner=$1 AND run_id=$2 AND turn_id<>'__session__'`,
+        [store.owner, run.id],
+      )
+    ).rows[0]!;
+    projected += Math.max(1000, Number(peak) * 2);
+  }
   const meteringUnknown =
     report.meteringUnknown &&
     (!allowUnknownModel ||
       report.workerAttempts.some(
         (attempt) => attempt.estimatedMicros === null,
       ));
-  if (projected < budget * 10000 && (!meteringUnknown || !beforeInput)) return;
+  if (projected < budget * 10000 && (!meteringUnknown || !beforeInput))
+    return report;
   await store.transaction(async () => {
     const current = await store.get("run", run.id);
     if (
@@ -573,6 +578,7 @@ export async function enforceCostBudget(
       "Projected cost limit reached. Cleanup is pending.",
       409,
     );
+  return report;
 }
 
 async function providerOperation(
@@ -786,8 +792,10 @@ async function providerOperation(
         sessionPhase,
       );
     }
-    await enforceCostBudget(store, run, false);
-    return (await runCost(store, run)).meteringUnknown ? null : turn;
+    const cost =
+      (await enforceCostBudget(store, run, false)) ??
+      (await runCost(store, run));
+    return cost.meteringUnknown ? null : turn;
   }
   if (method === "cancel") return api.cancel(sessionId);
   if (method === "message") {
