@@ -80,6 +80,12 @@ try {
     await page
       .getByRole("heading", { name: heading, exact: true })
       .waitFor({ timeout: 15000 });
+    // The server sends the buttons before React can answer a click on them.
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll("main button")].every((button) =>
+        Object.keys(button).some((key) => key.startsWith("__reactProps")),
+      ),
+    );
   };
   const save = async (page: Page, name: string, reason: string) => {
     await page.getByLabel("Reason", { exact: true }).fill(reason);
