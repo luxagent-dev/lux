@@ -185,7 +185,7 @@ function MessageRow({
         className={className}
         role={alert ? "alert" : undefined}
       >
-        <MotionText text={text} />
+        {alert && !reduced ? <MotionText text={text} /> : text}
       </span>
     </motion.span>
   );

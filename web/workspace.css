@@ -13731,7 +13731,7 @@ body {
   background: transparent;
   border: 1px solid var(--border-strong);
   font-family: var(--font-body);
-  font-size: var(--text-md);
+  font-size: var(--text-console);
   color: var(--foreground);
   padding: 0 var(--space-3);
   box-sizing: border-box;
@@ -14488,12 +14488,14 @@ body input[type="number"]::-webkit-outer-spin-button {
   border-radius: var(--radius-2xl);
   font-size: var(--text-sm);
   --control-height-md: 36px;
-  --text-field: 14px;
+  --text-field: 13px;
   --space-2: 8px;
   --space-3: 12px;
   --text-sm: 13px;
 }
-.mp-popup label,
+.mp-popup label {
+  display: none;
+}
 .integration-filter label {
   position: absolute;
   width: 1px;
@@ -14502,6 +14504,8 @@ body input[type="number"]::-webkit-outer-spin-button {
   clip-path: inset(50%);
 }
 .mp-popup .mp-options {
+  display: grid;
+  gap: var(--space-2);
   overflow: auto;
   overscroll-behavior: contain;
   min-height: 0;
@@ -14597,8 +14601,8 @@ body input[type="number"]::-webkit-outer-spin-button {
   .run-summary {
     flex-wrap: wrap;
   }
-  .mp-popup input {
-    font-size: var(--text-lg);
+  :root .mp-popup[role] input[type="search"] {
+    font-size: var(--text-console);
   }
 }
 
@@ -14822,6 +14826,7 @@ body input[type="number"]::-webkit-outer-spin-button {
 @supports (-webkit-touch-callout: none) {
   @media (max-width: 640px) {
     .workspace-settings-page #general-form input,
+    :root .mp-popup[role] input[type="search"],
     .tk-fields input#token-name {
       font-size: var(--text-lg);
     }
