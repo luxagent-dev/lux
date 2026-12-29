@@ -62,3 +62,40 @@ test("the backup wrapper forwards the variable by name", () => {
   );
   assert.match(workflow, /exec podman run .* -e PGPASSWORD /);
 });
+
+test("the restore server uses private, password-authenticated Unix sockets", () => {
+  const workflow = readFileSync(
+    ".github/workflows/database-backup.yml",
+    "utf8",
+  );
+  assert.doesNotMatch(
+    workflow,
+    /POSTGRES_HOST_AUTH_METHOD=trust|127\.0\.0\.1:54329/,
+  );
+  assert.match(workflow, /--network none/);
+  assert.match(workflow, /POSTGRES_INITDB_ARGS=--auth=scram-sha-256/);
+  assert.match(
+    workflow,
+    /unix_socket_directories=\/var\/run\/postgresql,\$work\/socket/,
+  );
+  assert.match(workflow, /mktemp -d "\$RUNNER_TEMP\/lux-check\.XXXXXXXX"/);
+  assert.match(
+    workflow,
+    /LUX_BACKUP_CHECK_SERVER_URL="postgres:\/\/backup:\$password@localhost\/postgres\?host=\$socket_uri"/,
+  );
+  assert.match(workflow, /trap cleanup EXIT/);
+});
+
+test("restore tools keep the Unix socket while removing the password from arguments", () => {
+  const host = encodeURIComponent("/tmp/lux-check.fixture/socket");
+  const password = "fixture-password";
+  const { argument, env } = toolConnection(
+    `postgres://backup:${password}@localhost/postgres?host=${host}`,
+    parent,
+  );
+  assert.equal(
+    argument,
+    `--dbname=postgres://backup@localhost/postgres?host=${host}`,
+  );
+  assert.equal(env.PGPASSWORD, password);
+});
