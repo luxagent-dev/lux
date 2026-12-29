@@ -1,18 +1,36 @@
-// Run against a local docs server with node --test test/docs-browser.ts.
+// Set DOCS_URL to reuse a running docs server locally.
 import assert from "node:assert/strict";
-import test from "node:test";
-import { chromium } from "playwright";
+import { execFileSync, spawn } from "node:child_process";
+import test, { type TestContext } from "node:test";
+import { nextReady } from "./next-ready.ts";
+import { launchSiteBrowser } from "./site-browser.ts";
 
-test("opening a low sidebar link keeps the clicked row in place", async () => {
-  const browser = await chromium.launch({ channel: "chrome" });
+async function docsServer(t: TestContext) {
+  if (process.env.DOCS_URL) return process.env.DOCS_URL;
+  // Browser jobs build the main app, but the docs have their own lockfile and build.
+  const options = { cwd: "docs", stdio: "inherit" } as const;
+  execFileSync("bun", ["install", "--frozen-lockfile"], options);
+  execFileSync("bun", ["run", "build"], options);
+  const server = spawn(
+    process.execPath,
+    ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "0"],
+    { cwd: "docs", stdio: ["ignore", "pipe", "pipe"] },
+  );
+  t.after(() => {
+    server.kill();
+  });
+  return nextReady(server, undefined, "/quickstart");
+}
+
+test("opening a low sidebar link keeps the clicked row in place", async (t) => {
+  const origin = await docsServer(t);
+  const browser = await launchSiteBrowser();
   try {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
     });
     const ready = page.waitForResponse("**/search.json");
-    await page.goto(
-      `${process.env.DOCS_URL ?? "http://127.0.0.1:3400"}/quickstart`,
-    );
+    await page.goto(`${origin}/quickstart`);
     await ready;
     await page.evaluate(() => document.fonts.ready);
     const list = page.getByRole("navigation", { name: "Documentation" });
