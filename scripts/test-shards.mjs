@@ -20,7 +20,7 @@ export function balancedTestShards(files, durations, count, suite = "") {
   //   needs the worker image, and its worker tests use most of its processor.
   const reserved =
     {
-      "unit/2": [0, 800_000],
+      "unit/2": [0, 900_000],
       "browser/2": [0, 100_000],
       "hosted/3": [800_000],
     }[`${suite}/${count}`] ?? [];
