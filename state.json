@@ -40378,7 +40378,8 @@
         "branch": "lux-queue/candidate/1808-5967e830575d-60abbf8fad73"
       },
       "integrationRunId": 52543719302,
-      "integrationConclusion": "success"
+      "integrationConclusion": "success",
+      "error": "GitHub PUT /pulls/1808/merge failed (502). Server Error."
     }
   ],
   "release": null,
