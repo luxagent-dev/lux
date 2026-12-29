@@ -1,0 +1,20 @@
+name: Branch unit tests
+on:
+  push:
+    branches: [ci/tests-unit-pr1759]
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c0c9fa8c203fcc0e16c50b1083f858d3d2798af5
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = c0c9fa8c203fcc0e16c50b1083f858d3d2798af5
+      - uses: ./.github/actions/dependencies
+      - run: node scripts/test-suite.mjs unit --concurrency=2 test/sqlite-transaction-ownership.test.ts test/sqlite-contention.test.ts test/run-transitions.test.ts
+      - run: cat test-results/suite-unit.json
+        if: always()
