@@ -142,7 +142,12 @@ try {
     run(["--test", "--test-concurrency=1", ...automationTests], url),
     run(["--test", "test/repository-investigation.test.ts"], url),
     run(["test/repository-finding-browser.ts"], url),
-    run(["test/connect-repository-browser.ts"], url),
+    // One after the other. A fourth test at once slows the schedule timing
+    // checks in enterprise-directory.ts below their limit.
+    run(["test/connect-repository-browser.ts"], url).then(
+      async (connected) =>
+        (await run(["test/credits-first-browser.ts"], url)) && connected,
+    ),
   ]);
   if (passed.includes(false)) process.exitCode = 1;
 } finally {

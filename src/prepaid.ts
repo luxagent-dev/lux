@@ -39,6 +39,18 @@ export function selectedPaymentMethod(
   }
   return selected;
 }
+/** Refuses a schedule that Lux credits can't pay for. */
+export function requireSchedulePayment(agent: {
+  schedulePaymentMethod?: PaymentMethod;
+  model?: string;
+  execution?: string;
+}) {
+  if (agent.schedulePaymentMethod !== "prepaid") return;
+  selectedPaymentMethod("prepaid", agent.model);
+  ensure(agent.execution !== "local_worker", CREDITS_NEED_HOSTED, 409);
+}
+export const CREDITS_NEED_HOSTED =
+  "Lux credits run in the hosted sandbox. Use your own key for a local worker.";
 export const PREPAID_MARKUP_PERCENT = HOSTED_MARKUP_PERCENT;
 // Credits pay the provider before markup. Keep a small margin under the
 // customer's limit, because the provider stops a few steps after its limit.

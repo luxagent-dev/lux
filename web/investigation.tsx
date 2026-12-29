@@ -10,7 +10,7 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
-import type { Agent } from "../src/domain.ts";
+import type { Agent, PaymentMethod } from "../src/domain.ts";
 import { DEFAULT_MODEL, type ModelId } from "../src/models.ts";
 import {
   freeName,
@@ -41,7 +41,9 @@ import {
   type SimpleSchedule,
 } from "./schedule/schedule-form.ts";
 import {
-  ScheduleKey,
+  creditsOffered,
+  SchedulePayment,
+  suggestedPayment,
   type OpenProviderKeys,
 } from "./schedule/schedule-key.tsx";
 import { DialogFrame, FilterTabs, NativeSelect } from "./ui.tsx";
@@ -74,7 +76,7 @@ export function InvestigationDialog({
   state: State;
   request: RequestFn;
   refresh: () => Promise<void>;
-  start: (agentId: string) => void;
+  start: (agent: Agent) => void;
   close: () => void;
   /** Opens the app test form, for a workspace that has a running app. */
   testApp?: () => void;
@@ -98,6 +100,10 @@ export function InvestigationDialog({
     time: DEFAULT_TIME,
   });
   const [zone, setZone] = useState(browserTimeZone);
+  const model = (state.defaultModel as ModelId) || DEFAULT_MODEL;
+  const [payment, setPayment] = useState<PaymentMethod>(() =>
+    suggestedPayment(state, model),
+  );
   const [app, setApp] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -181,6 +187,9 @@ export function InvestigationDialog({
           ? {
               cronExpression: cronFor(schedule),
               scheduleTimeZone: zone,
+              ...(creditsOffered(state, { model })
+                ? { model, schedulePaymentMethod: payment }
+                : {}),
               scheduleWindow: {
                 days: [...EVERY_DAY],
                 start: "00:00",
@@ -201,7 +210,7 @@ export function InvestigationDialog({
       await refresh();
       close();
       window.location.hash = `agent/${agent.id}`;
-      if (!scheduled) start(agent.id);
+      if (!scheduled) start(agent);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "";
       // The browser's own words for a lost connection help nobody.
@@ -218,7 +227,6 @@ export function InvestigationDialog({
     }
   }
 
-  const model = (state.defaultModel as ModelId) || DEFAULT_MODEL;
   const working = saving || checking;
   return (
     <Dialog.Root
@@ -443,10 +451,13 @@ export function InvestigationDialog({
                   choose={setSchedule}
                   setTimeZone={setZone}
                 />
-                <ScheduleKey
+                <SchedulePayment
                   state={state}
                   model={model}
                   open={openProviderKeys}
+                  method={payment}
+                  choose={setPayment}
+                  maxCostDollars={cost}
                 />
               </>
             ) : null}
