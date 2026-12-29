@@ -47,6 +47,9 @@ export function nativeBrowserSetupCommand(
     "fi",
   ].join("\n");
 }
+// The server starts the browser with this package. A sandbox can have another
+// Playwright on its path, which downloads a browser that this one can't use.
+const playwright = "node /workspace/lux-browser/node_modules/playwright/cli.js";
 export const nativeBrowserSetup = [
   "set -eu",
   "mkdir -p /workspace/lux-browser/node_modules",
@@ -57,10 +60,10 @@ export const nativeBrowserSetup = [
   // Sandboxes usually have every system package already, and installing them
   // again takes seconds. A newer version of one is not a missing package. The
   // check reads only the disk, so it runs while the browser downloads.
-  "playwright install --only-shell chromium ffmpeg &",
+  `${playwright} install --only-shell chromium ffmpeg &`,
   "download=$!",
   "printf 'APT::Get::Upgrade \"false\";\\n' >/workspace/lux-browser/apt.conf",
-  "APT_CONFIG=/workspace/lux-browser/apt.conf playwright install-deps --dry-run chromium || playwright install-deps chromium",
+  `APT_CONFIG=/workspace/lux-browser/apt.conf ${playwright} install-deps --dry-run chromium || ${playwright} install-deps chromium`,
   'wait "$download"',
   'if [ "$(id -u)" = 0 ]; then',
   "  id lux-browser >/dev/null 2>&1 || useradd --system --user-group --no-create-home --home-dir /tmp/lux-browser-home lux-browser",
