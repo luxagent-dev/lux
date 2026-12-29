@@ -50,17 +50,18 @@ export function Pane({ children }: { children: ReactNode }) {
   const path = usePathname();
   const { over } = useShell();
   const box = useRef<HTMLElement>(null);
+  // Each article mounts a new pane. Keep its initial position even if React
+  // runs the mount effect twice.
+  const [place] = useState(() => (back ? places.get(path) : undefined));
   useEffect(() => {
     const id = decodeURIComponent(location.hash.slice(1));
     const moved = movedSections.get(path + location.hash);
     if (moved) return location.replace(moved);
-    const place = back ? places.get(path) : undefined;
     back = false;
     letGo();
     if (place !== undefined) box.current!.scrollTop = place;
     else if (id) jump(id, false);
-    else box.current!.scrollTop = 0;
-  }, [path]);
+  }, [path, place]);
   return (
     <main
       ref={box}
