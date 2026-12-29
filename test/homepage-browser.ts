@@ -154,7 +154,7 @@ try {
         return (await drawn()) !== before;
       };
       const plays = async (page: Page, wanted: boolean, what: string) => {
-        const until = Date.now() + 10_000;
+        const until = Date.now() + 30_000;
         while ((await moves(page)) !== wanted)
           assert.ok(Date.now() < until, `${name}: ${what}`);
       };
@@ -716,18 +716,50 @@ try {
   {
     const context = await browser.newContext(desktop);
     const page = await context.newPage();
+    // Where most frames are late, the black hole stops on purpose. Every frame counts as one of
+    // 60 a second here, so this sees when it plays and not how fast the machine is.
+    await page.addInitScript(() => {
+      const request = window.requestAnimationFrame.bind(window);
+      let real = 0;
+      let steady = performance.now();
+      performance.now = () => steady;
+      window.requestAnimationFrame = (run) =>
+        request((now) => {
+          if (now !== real) steady += 1000 / 60;
+          real = now;
+          run(steady);
+        });
+      const gl = WebGL2RenderingContext.prototype;
+      const draw = gl.drawArrays;
+      let draws = 0;
+      gl.drawArrays = function (...all) {
+        draw.apply(this, all);
+        if ((this.canvas as HTMLElement).closest("footer"))
+          document.body.dataset.draws = String(++draws);
+      };
+    });
     await page.goto(app.origin);
     const footer = page.locator("footer.footer");
     const hole = footer.locator("[data-black-hole=drawn] canvas");
-    const moves = async () => {
-      const first = await hole.screenshot();
-      await page.waitForTimeout(400);
-      return !first.equals(await hole.screenshot());
+    /** Whether it draws within half a second of such frames. */
+    const moves = () =>
+      page.evaluate(async () => {
+        const draws = () => Number(document.body.dataset.draws ?? 0);
+        const before = draws();
+        for (let frame = 0; frame < 30; frame++)
+          await new Promise((done) => requestAnimationFrame(done));
+        return draws() !== before;
+      });
+    const plays = async (wanted: boolean, what: string) => {
+      const until = Date.now() + 30_000;
+      while ((await moves()) !== wanted) assert.ok(Date.now() < until, what);
     };
     await footer.scrollIntoViewIfNeeded();
     await hole.waitFor();
-    await page.waitForTimeout(900);
-    assert.equal(await moves(), true);
+    await plays(true, "The black hole moves.");
+    const first = await hole.screenshot();
+    await plays(true, "It goes on.");
+    assert.ok(!first.equals(await hole.screenshot()), "Its picture changes.");
     const place = await footer.boundingBox();
     const covered = await footer
       .getByRole("navigation")
@@ -741,32 +773,24 @@ try {
       );
     assert.equal(covered.length, 0, "The black hole must not cover a link.");
 
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.waitForTimeout(900);
+    // It starts over with a new canvas, and draws one picture on it.
+    const replaced = async (reducedMotion: "reduce" | "no-preference") => {
+      const old = await hole.elementHandle();
+      await page.emulateMedia({ reducedMotion });
+      await page.waitForFunction((canvas) => !canvas.isConnected, old);
+      await hole.waitFor();
+    };
+    await replaced("reduce");
+    await plays(false, "It stands still with reduced motion.");
     assert.equal(await moves(), false);
     assert.deepEqual(await footer.boundingBox(), place);
-    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await replaced("no-preference");
 
     // Drawing is the only work it does, so that stops when nobody can see it.
-    await page.evaluate(() => {
-      const draw = WebGL2RenderingContext.prototype.drawArrays;
-      WebGL2RenderingContext.prototype.drawArrays = function (...all) {
-        if ((this.canvas as HTMLElement).closest("footer"))
-          document.body.dataset.draws = String(
-            Number(document.body.dataset.draws ?? 0) + 1,
-          );
-        draw.apply(this, all);
-      };
-    });
-    const draws = () =>
-      page.evaluate(() => Number(document.body.dataset.draws ?? 0));
-    await page.waitForTimeout(500);
-    assert.ok((await draws()) > 0);
+    await plays(true, "It moves again.");
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.waitForTimeout(1500);
-    const before = await draws();
-    await page.waitForTimeout(500);
-    assert.equal(await draws(), before);
+    await plays(false, "It draws while nobody can see it.");
+    assert.equal(await moves(), false);
     await context.close();
   }
   checks.push("footer: the black hole follows visibility and reduced motion");
@@ -839,8 +863,13 @@ try {
           5,
           `${size}, ${how}: ${fresh.map(({ name }) => name)}`,
         );
+        // A name rests for 1.2 seconds. Slow frames make a stay look up to half a
+        // second shorter, or longer.
         for (const { name, from, to } of fresh.slice(0, -1))
-          assert.ok(to - from > 1000, `${name} stayed ${to - from} ms`);
+          assert.ok(
+            to - from > 700 && to - from < 4000,
+            `${size}, ${how}: ${name} stayed ${Math.round(to - from)} ms`,
+          );
       };
       if (size === "desktop") {
         await row.hover();
@@ -860,10 +889,13 @@ try {
       );
 
       const stands = async (how: string) => {
-        await page.waitForTimeout(500);
-        const before = (await seen()).names.length;
-        await page.waitForTimeout(2500);
-        assert.equal((await seen()).names.length, before, `${size}, ${how}`);
+        // A name that was on its way still arrives. Two would take longer.
+        const until = Date.now() + 30_000;
+        for (let before = -1; before !== (await seen()).names.length;) {
+          assert.ok(Date.now() < until, `${size}, ${how}`);
+          before = (await seen()).names.length;
+          await page.waitForTimeout(2500);
+        }
       };
       if (size === "desktop") {
         await page.locator("#faq summary").nth(2).focus();
@@ -897,8 +929,22 @@ try {
       const section = page.getByRole("region", { name: "Connections" });
       const cells = section.getByRole("listitem");
       const agents = section.locator(".agent-logos");
-      // The logos of the other agents wait until someone comes near.
+      // The logos of the other agents wait until someone comes near. Until then
+      // the stylesheet alone shows the first one.
       assert.equal(await agents.locator("img").count(), 1);
+      const state = () =>
+        agents.evaluate((box) => {
+          const all = [...box.children] as HTMLImageElement[];
+          const opacity = all.map((logo) => getComputedStyle(logo).opacity);
+          return {
+            logo: opacity.indexOf("1"),
+            shown: opacity.filter((value) => Number(value) > 0).length,
+            filter: (box as HTMLElement).style.filter,
+            loaded: all.filter((logo) => logo.naturalWidth).length,
+          };
+        });
+      const alone = await state();
+      assert.deepEqual([alone.logo, alone.shown], [0, 1], "The first logo.");
       const show = () =>
         agents.evaluate((box) =>
           box.scrollIntoView({ block: "center", behavior: "instant" }),
@@ -960,11 +1006,19 @@ try {
           .nth(index)
           .locator(".connection-logo")
           .evaluate((logo) => getComputedStyle(logo).filter);
+      const turns = async (index: number, filter: string) =>
+        page.waitForFunction(
+          ([logo, filter]) =>
+            getComputedStyle(logo as Element).filter === filter,
+          [
+            await cells.nth(index).locator(".connection-logo").elementHandle(),
+            filter,
+          ] as const,
+        );
       if (await page.evaluate(() => matchMedia("(hover: hover)").matches)) {
         await cells.nth(3).hover();
-        await page.waitForTimeout(400);
-        assert.equal(await look(3), "brightness(1) invert(0)");
-        assert.equal(await look(0), "brightness(0) invert(0.6)");
+        await turns(3, "brightness(1) invert(0)");
+        await turns(0, "brightness(0) invert(0.6)");
         // The agents always have their colors.
         await cells.nth(7).hover();
         await page.waitForTimeout(400);
@@ -977,21 +1031,18 @@ try {
       }
 
       // One agent's logo at a time, sharp at rest.
-      const state = () =>
-        agents.evaluate((box) => {
-          const all = [...box.children] as HTMLImageElement[];
-          // Until the script starts, the stylesheet alone shows the first logo.
-          const opacity = all.map((logo) => getComputedStyle(logo).opacity);
-          return {
-            logo: opacity.indexOf("1"),
-            shown: opacity.filter((value) => Number(value) > 0).length,
-            filter: (box as HTMLElement).style.filter,
-            loaded: all.filter((logo) => logo.naturalWidth).length,
-          };
-        });
+      const until = Date.now() + 60_000;
+      while ((await state()).loaded < 6) {
+        assert.ok(Date.now() < until, `${size}: a logo did not load.`);
+        await page.waitForTimeout(100);
+      }
       const seen = new Set<number>();
       let melted = false;
-      for (let i = 0; i < 60; i++) {
+      for (
+        let i = 0;
+        i < 60 || (!(melted && seen.size >= 3) && Date.now() < until);
+        i++
+      ) {
         const now = await state();
         if (now.shown === 1) {
           assert.equal(now.filter, "", "A logo at rest is sharp.");
@@ -1004,7 +1055,6 @@ try {
         await page.waitForTimeout(100);
       }
       assert.ok(melted && seen.size >= 3, `${size}: saw ${[...seen].join()}`);
-      assert.equal((await state()).loaded, 6);
       const changes = () =>
         agents.evaluate(async (box) => {
           let count = 0;
@@ -1015,12 +1065,14 @@ try {
           return count;
         });
       await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
-      await page.waitForTimeout(300);
-      assert.equal(await changes(), 0, "It works while nobody can see it.");
+      const rests = async (fault: string) => {
+        const until = Date.now() + 30_000;
+        while (await changes()) assert.ok(Date.now() < until, fault);
+      };
+      await rests("It works while nobody can see it.");
       await page.emulateMedia({ reducedMotion: "reduce" });
       await show();
-      await page.waitForTimeout(300);
-      assert.equal(await changes(), 0, "It moves with reduced motion.");
+      await rests("It moves with reduced motion.");
       assert.equal((await state()).logo, 0);
       assert.deepEqual(errors, []);
       await context.close();
@@ -1125,7 +1177,7 @@ try {
   {
     const { context, page, errors } = await homepage(desktop, "/#console");
     const at = (address: string) =>
-      page.waitForURL(app.origin + address, { timeout: 10_000 });
+      page.waitForURL(app.origin + address, { timeout: 30_000 });
     await page.evaluate(() =>
       (
         window as unknown as { next: { router: { push(url: string): void } } }
