@@ -22,6 +22,7 @@ export async function workspaceSummary(
     .filter((state) => state.category !== "open")
     .map((state) => state.key);
   const result = await store.query(
+    // OFFSET 0 looks up each bug's fix once, not once for each use of it.
     `WITH bugs AS (
        SELECT (f.data->>'createdAt')::timestamptz AS created,
          x.fixed_at IS NOT NULL AS fixed,
@@ -29,7 +30,7 @@ export async function workspaceSummary(
            WHEN coalesce(f.data->>'queueState','triage')=ANY($3::text[])
            THEN coalesce(f.data->>'updatedAt',f.data->>'createdAt')::timestamptz END) AS ended,
          f.data->>'severity' IN ('high','critical') AS high
-       FROM lux_records f CROSS JOIN LATERAL (SELECT ${findingFixedAtSql("f")} AS fixed_at) x
+       FROM lux_records f CROSS JOIN LATERAL (SELECT ${findingFixedAtSql("f")} AS fixed_at OFFSET 0) x
        WHERE f.owner=$1 AND f.kind='finding' AND ${bugFindingSql("f.data")}
      ), days AS (
        SELECT d::date AS day, d AT TIME ZONE $2 AS starts,
