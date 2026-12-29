@@ -24,13 +24,13 @@ verify_cache() {
   /usr/bin/python3 -I - "$cache" "$keyring" <<'PY'
 import hashlib, pathlib, re, subprocess, sys
 cache = pathlib.Path(sys.argv[1])
+# Every package goes unless a signed index lists its content under its name.
 unproven = {}
 for path in cache.glob("*.deb"):
-    if path.is_symlink() or not path.is_file():
-        path.unlink()
-        continue
-    with path.open("rb") as file:
-        unproven[hashlib.file_digest(file, "sha256").hexdigest().encode()] = path
+    sha256 = b""
+    if path.is_file() and not path.is_symlink():
+        sha256 = hashlib.sha256(path.read_bytes()).hexdigest().encode()
+    unproven.setdefault(sha256, {})[path.name] = path
 indexes = list(pathlib.Path("/var/lib/apt/lists").glob("*_Packages"))
 for release in (cache / "lists").glob("*_InRelease"):
     signed = subprocess.run(["gpgv", "--keyring", sys.argv[2], "--output", "-", release], capture_output=True)
@@ -44,15 +44,15 @@ for index in indexes:
     # In an entry the name, version and architecture come before the hash.
     before, *rest = index.read_bytes().split(b"\nSHA256: ")
     for after in rest:
-        path = unproven.get(after[:64])
-        if path:
+        paths = unproven.get(after[:64])
+        if paths:
             entry = before.rpartition(b"\n\n")[2].decode()
             field = dict(re.findall(r"^(Package|Version|Architecture): (.+)$", entry, re.M))
-            if path.name == f"{field['Package']}_{field['Version'].replace(':', '%3a')}_{field['Architecture']}.deb":
-                del unproven[after[:64]]
+            paths.pop(f"{field['Package']}_{field['Version'].replace(':', '%3a')}_{field['Architecture']}.deb", None)
         before = after
-for path in unproven.values():
-    path.unlink()
+for paths in unproven.values():
+    for path in paths.values():
+        path.unlink()
 PY
 }
 count() { find "$cache" -maxdepth 1 -name '*.deb' | wc -l; }

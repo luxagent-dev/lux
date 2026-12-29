@@ -671,7 +671,10 @@ try {
           ["All findings"],
         ],
       ];
-    for (const [name, address, change, rows, names] of steps)
+    for (const [name, address, change, rows, names] of releaseShare(
+      steps,
+      workspace ? 1 : 0,
+    ))
       for (const [reload, leave] of releaseShare(
         releaseCases([false, true], ["Back", "Escape"]),
         workspace ? 1 : 0,
@@ -759,10 +762,13 @@ try {
       await comeBack(page);
       await read;
     };
-    for (const [entry, field] of [
-      ["Priority, assignee and tags", "Add tag"],
-      ["Add note", "Note"],
-    ] as const) {
+    for (const [entry, field] of releaseShare(
+      [
+        ["Priority, assignee and tags", "Add tag"],
+        ["Add note", "Note"],
+      ] as const,
+      workspace ? 1 : 0,
+    )) {
       await pickInFindingMenu(page, entry);
       const input = page.getByRole("dialog").getByLabel(field, { exact: true });
       if (field === "Add tag") {
