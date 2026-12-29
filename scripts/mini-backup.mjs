@@ -17,19 +17,25 @@
 //     GitHub; branches deleted on GitHub are deleted here; a branch changed on
 //     both sides is reported and left alone. Nothing is ever force-pushed.
 //
+// The backup needs a local Podman engine and a trusted offline worker image.
+// See .github/mini-check.Containerfile before using check or merge.
+//
 // Other machines reach the backup over Tailscale SSH:
 //   git remote add mini gavinmini@gavinmini-1:git/gholtzap/lux.git
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { repository } from "../src/repository.ts";
 
@@ -134,11 +140,7 @@ export function sync(repo = BACKUP, github = GITHUB) {
 
 // The commands GitHub runs for a pull request, read from the workflow so the
 // Mac mini cannot drift from CI.
-export function ciCommands(directory, baseSha) {
-  const workflow = readFileSync(
-    join(directory, ".github/workflows/check.yml"),
-    "utf8",
-  );
+export function ciCommands(workflow, baseSha) {
   const line = workflow.match(/run: .*bun run --parallel ([^\n]+)/);
   if (!line) throw new Error("check.yml has no parallel bun run step.");
   /** @type {Array<[string, string[]]>} */
@@ -169,39 +171,260 @@ export function ciCommands(directory, baseSha) {
   return commands;
 }
 
-// GitHub installs the Bun version that the repository names. The Mac mini may
-// have another one, so put the same version in a folder of this check's own.
-export function useRepositoryBun(directory, tools, env = process.env) {
-  const { packageManager } = JSON.parse(
-    readFileSync(join(directory, "package.json"), "utf8"),
+const workerImage = "localhost/lux-mini-check:offline";
+const workerUser = "10001:10001";
+const workspace = "/worker/checkout";
+const exactSha = /^[a-f0-9]{40}$/;
+const workerEnv = [
+  "PATH=/usr/local/bin:/usr/bin:/bin",
+  "HOME=/worker/home",
+  "TMPDIR=/tmp",
+  "CI=true",
+  "GIT_CONFIG_NOSYSTEM=1",
+  "GIT_CONFIG_GLOBAL=/dev/null",
+  "BUN_INSTALL_CACHE_DIR=/worker/cache",
+  "PLAYWRIGHT_BROWSERS_PATH=/opt/playwright",
+  "LUX_OFFLINE_BROWSER_TOOLS=1",
+];
+
+// Rootless runtimes bind standard devices and mask some proc files with null.
+// Check both ends of each bind before sending the worker any Git objects.
+function standardDevice(source, path) {
+  if (path === `/dev${source}`)
+    return /^\/(null|zero|full|random|urandom|tty)$/.test(source);
+  return (
+    source === "/null" &&
+    /^\/proc\/(interrupts|kcore|keys|latency_stats|timer_list|timer_stats|sched_debug)$/.test(
+      path,
+    )
   );
-  const version = /^bun@(\d+\.\d+\.\d+)$/.exec(packageManager)?.[1];
-  if (!version) throw new Error("package.json names no exact Bun version.");
-  const own = spawnSync("bun", ["--version"], { encoding: "utf8", env });
-  if (own.status === 0 && own.stdout.trim() === version) return env;
-  execFileSync(
-    "npm",
-    ["install", "--silent", "--no-save", "--prefix", tools, `bun@${version}`],
-    { env, stdio: ["ignore", "ignore", "inherit"] },
-  );
-  const bin = join(tools, "node_modules/.bin");
-  return { ...env, PATH: `${bin}${delimiter}${env.PATH}` };
 }
 
-function run(directory, command, args, env = process.env) {
-  const started = Date.now();
-  const child = spawnSync(command, args, {
-    cwd: directory,
-    env,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return {
-    command: [command, ...args].join(" "),
-    exitCode: child.status ?? 1,
-    seconds: (Date.now() - started) / 1000,
-    outputTail: `${child.stdout}${child.stderr}`.slice(-4000),
+function runChecks(receipt) {
+  const { baseSha, head } = receipt;
+  // The controller chooses what to run from the base's workflow.
+  const commands = ciCommands(
+    git(root, "show", `${baseSha}:.github/workflows/check.yml`),
+    baseSha,
+  );
+  const dir = mkdtempSync(join(tmpdir(), "lux-mini-check-"));
+  const container = `lux-mini-check-${randomUUID()}`;
+  const podman = (args, stdin = "ignore") =>
+    spawnSync("podman", args, {
+      cwd: root,
+      // Podman needs its local machine connection. Neither that connection
+      // nor the rest of the controller environment is passed to the worker.
+      env: {
+        PATH: process.env.PATH,
+        HOME: homedir(),
+        XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
+      },
+      stdio: [stdin, "pipe", "pipe"],
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: 10 * 60 * 1000,
+    });
+  const requirePodman = (args, stdin) => {
+    const result = podman(args, stdin);
+    if (result.status !== 0)
+      throw new Error((result.error?.message ?? result.stderr).trim());
+    return result.stdout.trim();
   };
+  const workerArgs = (directory, args, interactive = []) => [
+    "exec",
+    ...interactive,
+    "--user",
+    workerUser,
+    "--workdir",
+    directory,
+    container,
+    "/usr/bin/env",
+    "-i",
+    ...workerEnv,
+    ...args,
+  ];
+  const exec = (directory, ...args) =>
+    requirePodman(workerArgs(directory, args));
+  const step = (command, args) => {
+    const started = Date.now();
+    const child = podman(workerArgs(workspace, [command, ...args]));
+    receipt.steps.push({
+      command: [command, ...args].join(" "),
+      exitCode: child.status ?? 1,
+      seconds: (Date.now() - started) / 1000,
+      outputTail:
+        `${child.stdout ?? ""}${child.stderr ?? ""}${child.error ?? ""}`.slice(
+          -4000,
+        ),
+    });
+    return child.status === 0;
+  };
+
+  let createAttempted = false;
+  try {
+    const image = requirePodman([
+      "image",
+      "inspect",
+      "--format",
+      "{{.Id}}",
+      process.env.LUX_MINI_CHECK_IMAGE ?? workerImage,
+    ]);
+    if (!/^(?:sha256:)?[a-f0-9]{64}$/.test(image))
+      throw new Error("The offline worker image has no local image ID.");
+
+    createAttempted = true;
+    requirePodman([
+      "create",
+      "--name",
+      container,
+      "--pull=never",
+      `--user=${workerUser}`,
+      "--network=none",
+      "--userns=nomap",
+      "--pid=private",
+      "--ipc=private",
+      "--image-volume=ignore",
+      "--http-proxy=false",
+      "--unsetenv-all",
+      "--cap-drop=ALL",
+      "--security-opt=no-new-privileges",
+      "--no-healthcheck",
+      "--read-only",
+      // Podman derives tmpfs ownership from --user with U.
+      "--tmpfs=/worker:rw,exec,nosuid,nodev,notmpcopyup,mode=0700,U,size=8g",
+      "--tmpfs=/tmp:rw,exec,nosuid,nodev,notmpcopyup,mode=1777,size=1g",
+      "--pids-limit=512",
+      "--log-driver=none",
+      "--entrypoint=/usr/bin/sleep",
+      image,
+      "infinity",
+    ]);
+    const mounts = JSON.parse(
+      requirePodman(["inspect", "--format", "{{json .Mounts}}", container]),
+    );
+    if (
+      mounts?.some(
+        ({ Type, Destination }) =>
+          Type !== "tmpfs" || !["/worker", "/tmp"].includes(Destination),
+      )
+    )
+      throw new Error("The backup worker has an unexpected filesystem mount.");
+
+    requirePodman(["start", container]);
+    // Podman's mounts.conf can add mounts when the container starts.
+    const runtimeMounts = new Map();
+    const generatedFiles = [
+      "/etc/hosts",
+      "/etc/hostname",
+      "/etc/resolv.conf",
+      "/run/.containerenv",
+    ];
+    for (const line of exec("/", "cat", "/proc/self/mountinfo").split("\n")) {
+      const [details, filesystem] = line.split(" - ");
+      const [, , , source, path] = details.split(" ");
+      const type = filesystem?.split(" ")[0];
+      runtimeMounts.set(path, type);
+      if (
+        path === "/" ||
+        generatedFiles.includes(path) ||
+        (type === "devtmpfs" && standardDevice(source, path)) ||
+        (["/worker", "/tmp", "/var/tmp", "/run"].includes(path) &&
+          type === "tmpfs") ||
+        (/^\/(proc|sys|dev)(\/|$)/.test(path) &&
+          [
+            "proc",
+            "sysfs",
+            "tmpfs",
+            "devpts",
+            "mqueue",
+            "cgroup",
+            "cgroup2",
+          ].includes(type))
+      )
+        continue;
+      throw new Error("The backup worker has an unexpected runtime mount.");
+    }
+    if (
+      runtimeMounts.get("/worker") !== "tmpfs" ||
+      runtimeMounts.get("/tmp") !== "tmpfs"
+    )
+      throw new Error("The backup worker has no disposable filesystem.");
+    exec("/worker", "mkdir", "home", "checkout");
+    exec("/worker", "cp", "-R", "/opt/bun-cache", "cache");
+    exec(workspace, "git", "-c", "init.templateDir=", "init", "-q");
+
+    // Copy only objects reachable from the selected commits. No host Git
+    // directory, checkout, credential file, or runtime socket is shared.
+    const pack = openSync(join(dir, "commits.pack"), "wx+", 0o600);
+    try {
+      execFileSync(
+        "git",
+        ["--no-replace-objects", "pack-objects", "--stdout", "--revs"],
+        {
+          cwd: root,
+          input: `${baseSha}\n${head}\n`,
+          stdio: ["pipe", pack, "pipe"],
+        },
+      );
+    } finally {
+      closeSync(pack);
+    }
+    const input = openSync(join(dir, "commits.pack"), "r");
+    try {
+      requirePodman(
+        workerArgs(workspace, ["git", "index-pack", "--stdin"], ["-i"]),
+        input,
+      );
+    } finally {
+      closeSync(input);
+    }
+    exec(workspace, "git", "checkout", "-q", "--detach", baseSha);
+    if (
+      !step("git", [
+        "-c",
+        "user.name=Lux Mac mini CI",
+        "-c",
+        "user.email=mini-ci@lux.invalid",
+        "merge",
+        "--no-ff",
+        "--no-edit",
+        head,
+      ])
+    )
+      return;
+    receipt.mergeSha = exec(workspace, "git", "rev-parse", "HEAD");
+    const { packageManager } = JSON.parse(
+      exec(workspace, "git", "show", "HEAD:package.json"),
+    );
+    const bunVersion = exec(workspace, "bun", "--version");
+    if (
+      !/^\d+\.\d+\.\d+$/.test(bunVersion) ||
+      packageManager !== `bun@${bunVersion}`
+    )
+      throw new Error(
+        "The offline worker image needs the Bun version named in package.json.",
+      );
+
+    if (!step("bun", ["install", "--frozen-lockfile", "--offline"])) return;
+    for (const [command, args] of commands) step(command, args);
+  } finally {
+    if (createAttempted) {
+      const cleanup = podman([
+        "rm",
+        "--force",
+        "--volumes",
+        "--ignore",
+        container,
+      ]);
+      if (cleanup.status !== 0)
+        receipt.steps.push({
+          command: "remove isolated backup worker",
+          exitCode: 1,
+          outputTail: `Could not remove backup worker ${container}.`,
+        });
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // GitHub refuses a status description longer than 140 characters.
@@ -243,11 +466,8 @@ export function check(args) {
     head = git(root, "rev-parse", `${remote}/${head}`);
   }
   const baseSha = git(root, "rev-parse", `${remote}/${base}`);
-  const directory = join(
-    homedir(),
-    "dev/worktrees/lux",
-    `mini-check-${head.slice(0, 12)}`,
-  );
+  if (!exactSha.test(head) || !exactSha.test(baseSha))
+    throw new Error("Backup checks require exact commit IDs.");
   const receipt = {
     host: hostname(),
     pr,
@@ -257,47 +477,19 @@ export function check(args) {
     started: new Date().toISOString(),
     steps: [],
   };
-  const tools = mkdtempSync(join(tmpdir(), "lux-mini-check-"));
-  git(root, "worktree", "add", "-q", "--detach", "--force", directory, baseSha);
   try {
-    const merge = run(directory, "git", [
-      "-c",
-      "user.name=Lux Mac mini CI",
-      "-c",
-      "user.email=mini-ci@lux.invalid",
-      "merge",
-      "--no-ff",
-      "--no-edit",
-      head,
-    ]);
-    receipt.steps.push(merge);
-    if (merge.exitCode === 0) {
-      receipt.mergeSha = git(directory, "rev-parse", "HEAD");
-      const env = useRepositoryBun(directory, tools);
-      for (const [command, commandArgs] of [
-        ["bun", ["install", "--frozen-lockfile"]],
-        ...ciCommands(directory, baseSha),
-      ]) {
-        const step = run(directory, command, commandArgs, env);
-        receipt.steps.push(step);
-        if (
-          step.exitCode !== 0 &&
-          command === "bun" &&
-          commandArgs[0] === "install"
-        )
-          break;
-      }
-    }
-  } finally {
-    receipt.finished = new Date().toISOString();
-    receipt.passed =
-      receipt.steps.length > 1 &&
-      receipt.steps.every((step) => step.exitCode === 0);
-    spawnSync("git", ["worktree", "remove", "--force", directory], {
-      cwd: root,
+    runChecks(receipt);
+  } catch (error) {
+    receipt.steps.push({
+      command: "prepare isolated backup worker",
+      exitCode: 1,
+      outputTail: String(error.message).slice(-4000),
     });
-    rmSync(tools, { recursive: true, force: true });
   }
+  receipt.finished = new Date().toISOString();
+  receipt.passed =
+    receipt.steps.length > 2 &&
+    receipt.steps.every((step) => step.exitCode === 0);
   const output = join(root, "test-results/mini-ci");
   mkdirSync(output, { recursive: true });
   const file = join(output, `${head}.json`);

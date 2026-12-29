@@ -1,0 +1,58 @@
+name: Offline backup worker
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/workflows/mini-check.yml
+      - .github/mini-check.Containerfile
+      - scripts/mini-backup.mjs
+      - test/mini-backup.test.ts
+permissions:
+  contents: read
+jobs:
+  podman:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Seed the offline image from the base dependencies
+        id: seed
+        shell: bash
+        run: |
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
+          podman --version
+          # Review the recipe before updating its digest. Keep the candidate
+          # checkout and its install scripts out of the networked build.
+          seed=$(mktemp -d)
+          git archive HEAD^1 package.json bun.lock bunfig.toml patches docs/package.json docs/bun.lock | tar -xC "$seed"
+          git show HEAD:.github/mini-check.Containerfile > "$seed/Containerfile"
+          echo "0c8ce97678cf02510027cf57825f4808120a1d1bc0a7dd67c33ca521955dc589  $seed/Containerfile" | sha256sum -c -
+          podman build --iidfile "$seed.id" "$seed"
+          image=$(podman image inspect --format '{{.Id}}' "$(cat "$seed.id")")
+          test -n "$image"
+          echo "LUX_MINI_TEST_FIXTURE_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Exercise the controller with local Git and simulated GitHub calls
+        run: node --test --test-name-pattern="^a real offline worker" test/mini-backup.test.ts
+      - name: Run the base docs samples offline
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
+        shell: bash
+        run: |
+          git archive HEAD^1 | podman run --rm -i --pull=never --network=none \
+            --userns=nomap --user=10001:10001 --cap-drop=ALL --read-only \
+            --security-opt=no-new-privileges --http-proxy=false \
+            --tmpfs=/worker:rw,exec,nosuid,nodev,notmpcopyup,mode=0700,U,size=8g \
+            --workdir=/worker --entrypoint=/bin/sh "$LUX_MINI_TEST_FIXTURE_IMAGE" -ec '
+              test "$(stat -c %u:%g:%a /worker)" = 10001:10001:700
+              mkdir home
+              export HOME=/worker/home BUN_INSTALL_CACHE_DIR=/worker/cache
+              cp -R /opt/bun-cache cache
+              tar -xf -
+              bun install --offline --ignore-scripts --frozen-lockfile
+              node --test test/docs-site.test.ts
+            '
