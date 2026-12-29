@@ -313,12 +313,13 @@ export class Store {
     kind: K,
     runId: string,
     hydrate = true,
+    ids?: string[],
   ): Records[K][] {
     return this.db
       .prepare(
-        "SELECT data FROM records WHERE kind=? AND json_extract(data,'$.runId')=? ORDER BY rowid",
+        `SELECT data FROM records WHERE kind=? AND json_extract(data,'$.runId')=?${ids ? " AND id IN (SELECT value FROM json_each(?))" : ""} ORDER BY rowid`,
       )
-      .all(kind, runId)
+      .all(kind, runId, ...(ids ? [JSON.stringify(ids)] : []))
       .map((row) => {
         const data = JSON.parse(String(row.data)) as Records[K];
         if (

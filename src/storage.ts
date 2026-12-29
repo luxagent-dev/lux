@@ -59,6 +59,8 @@ export interface Storage {
     kind: K,
     runId: string,
     hydrate?: boolean,
+    // Reads only these records of the run.
+    ids?: string[],
   ): Result<Records[K][]>;
   screenshotBytes(runId: string): Result<number>;
   event(runId: string, message: string): Result<Records["event"]>;
