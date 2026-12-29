@@ -1,8 +1,10 @@
 import { ReadError, useRead } from "./read-error.tsx";
 import {
   creditsOffered,
+  ModelNeedsKey,
   SchedulePayment,
   suggestedPayment,
+  unpayable,
   type OpenProviderKeys,
 } from "./schedule/schedule-key.tsx";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "../src/agent-brief.ts";
@@ -360,6 +362,18 @@ export function EditorDialog({
         })
       ? schedulePayment
       : draft.schedulePaymentMethod && "customer_key";
+  // A saved agent whose key went away can still be edited on its provider.
+  const saved = editingExisting
+    ? state.agents.find((item) => item.id === editor.id)
+    : undefined;
+  const needsKey =
+    (editor.type === "agent" || editor.type === "setup") &&
+    !(saved && modelProvider(saved.model) === modelProvider(selectedModel)) &&
+    unpayable(state, {
+      model: selectedModel,
+      execution: draft.execution,
+      providerKeyId: draft.providerKeyId,
+    });
   const rates = modelRates(selectedModel);
   const models = state.allowedModels ?? MODEL_IDS;
   const executions = state.availableExecutions ?? ["openai_hosted"];
@@ -874,7 +888,7 @@ export function EditorDialog({
                 id="save-editor"
                 form="editor-form"
                 type="submit"
-                disabled={saving || filesBusy}
+                disabled={saving || filesBusy || needsKey}
               >
                 {editor.type === "setup" ||
                 (editor.type === "agent" && !editor.id && !editor.copy)
@@ -890,7 +904,7 @@ export function EditorDialog({
                 className="primary-action"
                 form="editor-form"
                 type="submit"
-                disabled={saving || filesBusy}
+                disabled={saving || filesBusy || needsKey}
               >
                 {editor.rerun ? "Save and run now" : "Start testing"}
               </Button>
@@ -1109,7 +1123,20 @@ export function EditorDialog({
                       ) : null}
                     </div>
                   </div>
-                  {state.hosted ? (
+                  {needsKey ? (
+                    <ModelNeedsKey
+                      state={state}
+                      agent={{
+                        model: selectedModel,
+                        execution: draft.execution,
+                      }}
+                      open={openProviderKeys}
+                      choose={(next) => {
+                        update("providerKeyId", null);
+                        update("model", next);
+                      }}
+                    />
+                  ) : state.hosted ? (
                     <ProviderKeySelect
                       keys={state.billingKeys}
                       model={selectedModel}
@@ -1519,7 +1546,7 @@ export function EditorDialog({
                     />
                   ) : null}
                   <ScheduleSettings draft={draft} update={update}>
-                    {draft.scheduled ? (
+                    {draft.scheduled && !needsKey ? (
                       <SchedulePayment
                         state={state}
                         model={selectedModel}

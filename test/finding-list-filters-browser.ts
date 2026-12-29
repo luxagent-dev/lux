@@ -5,6 +5,7 @@
 // them someone believes they see every finding while some are hidden, so each
 // step compares the rows with what the chips on screen say.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
+import { releaseShare, testMatrix, testParts } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -27,6 +28,7 @@ type Seeded = {
 };
 type Queue = { projects: Record<string, string>; findings: Seeded[] };
 
+const parts = testParts("test/finding-list-filters-browser.ts");
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
@@ -559,12 +561,10 @@ try {
     await first.goBack();
     await shows("Back from a damaged address", ["Low"]);
     // A project that can't exist: typed, opened and reloaded.
-    for (const id of [
-      "",
-      "bad",
-      "9".repeat(5000),
-      "%00%22%3C%2F%F0%9F%90%9B",
-    ]) {
+    for (const id of releaseShare(
+      ["", "bad", "9".repeat(5000), "%00%22%3C%2F%F0%9F%90%9B"],
+      workspace ? 1 : 0,
+    )) {
       const says = async () => {
         await first
           .getByText("This finding view link has invalid filters")
@@ -825,20 +825,31 @@ try {
     await context.close();
   };
   // One person after the other, since reading a finding changes their list.
-  const people: Visit[][] = [
-    [
-      ["personal", user, "", 1440, true],
-      ["personal", user, "", 390, true],
-      ["personal", user, "", 1440, false],
-    ],
-    [
-      ["company viewer", viewer, company, 1440, true],
-      ["company viewer", viewer, company, 390, true],
-      ["company viewer", viewer, company, 390, false],
-    ],
-  ];
+  // A release covers each person, width and kind of browser, but not each mix.
+  const people: Visit[][] =
+    testMatrix() === "release"
+      ? [
+          [["personal", user, "", 1440, true]],
+          [["company viewer", viewer, company, 390, false]],
+        ]
+      : [
+          [
+            ["personal", user, "", 1440, true],
+            ["personal", user, "", 390, true],
+            ["personal", user, "", 1440, false],
+          ],
+          [
+            ["company viewer", viewer, company, 1440, true],
+            ["company viewer", viewer, company, 390, true],
+            ["company viewer", viewer, company, 390, false],
+          ],
+        ];
+  const [own, shared] = people;
   await Promise.all(
-    people.map(async (visits) => {
+    [
+      ...(parts.has("personal") ? [own!] : []),
+      ...(parts.has("viewer") ? [shared!] : []),
+    ].map(async (visits) => {
       for (const visit of visits) await walk(visit);
     }),
   );

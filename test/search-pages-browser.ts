@@ -18,6 +18,7 @@ import {
   type Locator,
   type Page,
 } from "playwright";
+import { releaseCases, testMatrix, testParts } from "../scripts/test-cases.mjs";
 import { longDay, readingMinutes, readPost } from "../app/blog.ts";
 import { desktop, engine, namedHost, outputFor, TAB } from "./site-browser.ts";
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
@@ -39,7 +40,11 @@ const output = outputFor("search-pages");
 await mkdir(output, { recursive: true });
 // Firefox scrolls and keeps its history in its own way, so a run in Chrome tries it too. scripts/test-suite.mjs
 // downloads it for a file that imports it itself.
-const otherBrowser = engine === "chrome" ? await firefox.launch() : undefined;
+const parts = testParts("test/search-pages-browser.ts");
+const otherBrowser =
+  engine === "chrome" && parts.has("firefox")
+    ? await firefox.launch({ firefoxUserPrefs: { "webgl.disabled": true } })
+    : undefined;
 const shared = JSON.parse(await readFile("ui-policy.json", "utf8"));
 // These pages use the homepage's fonts and sizes, from DESIGN.md. The sizes
 // follow the window, so they have no fixed list here.
@@ -938,11 +943,14 @@ async function backAndForward(
   const { context, page, errors } = await open("", options, engine);
   const scrollTop = (top: number) =>
     page.evaluate((top) => scrollTo({ top, behavior: "instant" }), top);
-  // Playwright's own click would scroll to the link first.
+  // Playwright's own click would scroll to the link first. A page that is still
+  // loading may not have the link yet.
   const follow = (link: string) =>
-    page.evaluate((link) => {
+    page.waitForFunction((link) => {
       const links = [...document.querySelectorAll("a")];
-      links.findLast((a) => a.textContent.trim() === link)!.click();
+      const found = links.findLast((a) => a.textContent.trim() === link);
+      found?.click();
+      return !!found;
     }, link);
   const toSection = async () => {
     // Next installs its history handlers after its first render. An earlier
@@ -965,17 +973,19 @@ async function backAndForward(
     await page.getByRole("heading", { level: 1 }).waitFor();
   };
 
-  for (const link of ["Support", "Privacy", "Terms", "Blog"])
-    for (const start of ["end", "still scrolling"]) {
-      await page.goto(`${app.origin}/`);
-      await home.waitFor();
-      if (start === "end") await scrollTop(1e6);
-      else await toSection();
-      await page.waitForTimeout(start === "end" ? 400 : 250);
-      await follow(link);
-      await arrives(link.toLowerCase());
-      await back(start === "end" ? "/" : "/#console");
-    }
+  for (const [link, start] of releaseCases(
+    ["Support", "Privacy", "Terms", "Blog"],
+    ["end", "still scrolling"],
+  )) {
+    await page.goto(`${app.origin}/`);
+    await home.waitFor();
+    if (start === "end") await scrollTop(1e6);
+    else await toSection();
+    await page.waitForTimeout(start === "end" ? 400 : 250);
+    await follow(link);
+    await arrives(link.toLowerCase());
+    await back(start === "end" ? "/" : "/#console");
+  }
 
   // Someone scrolls on while the next page is still on its way.
   let arrive!: () => void;
@@ -1744,62 +1754,77 @@ async function largeText() {
       await menu.click();
     }
   }
-  assert.deepEqual(errors, []);
+  // The loop can leave sign-in while its script, which only signs people in, loads.
+  assert.deepEqual(
+    errors.filter((message) => !message.includes("failed_to_load_clerk_js")),
+    [],
+  );
   await context.close();
   checks.push("With large text the bar and its menu stay on the screen");
 }
 
 try {
-  const results = await Promise.allSettled([
-    agentsAndSearch(),
-    previews(),
-    limits(),
-    layout(),
-    legalTheme(),
-    legalLinks(),
-    skipLink(),
-    blog(),
-    ...(engine === "chrome" ? [largeText()] : []),
-    logLine(),
-    pushes(),
-    copying(),
-    oneSite("phone", phone),
-    oneSite("desktop", desktop),
-    signedIn("phone", phone),
-    signedIn("desktop", desktop),
-    oneAddress(),
-    plainHttp(),
-    lateFonts(),
-    quickClicks(engine),
-    ...(otherBrowser ? [quickClicks("Firefox", otherBrowser)] : []),
-    backAndForward("phone", phone),
-    backAndForward("desktop", desktop),
-  ]);
+  const results: PromiseSettledResult<void>[] = [];
+  const run = async (...work: (() => Promise<void>)[]) => {
+    results.push(...(await Promise.allSettled(work.map((check) => check()))));
+  };
+  if (parts.has("pages"))
+    await run(
+      agentsAndSearch,
+      previews,
+      limits,
+      layout,
+      legalTheme,
+      legalLinks,
+      skipLink,
+      blog,
+      ...(engine === "chrome" ? [largeText] : []),
+      logLine,
+      pushes,
+      copying,
+      () => oneSite("phone", phone),
+      () => oneSite("desktop", desktop),
+      () => signedIn("phone", phone),
+      () => signedIn("desktop", desktop),
+      oneAddress,
+      plainHttp,
+      lateFonts,
+      () => quickClicks(engine),
+      () => backAndForward("phone", phone),
+      // In a release Firefox covers the desktop.
+      ...(testMatrix() === "full"
+        ? [() => backAndForward("desktop", desktop)]
+        : []),
+    );
   // On their own, so other work doesn't hold up what plays and fades.
-  results.push(
-    ...(await Promise.allSettled([
-      replays(),
-      playing("phone", phone),
-      playing("desktop", desktop),
-      postPage("phone", phone),
-      postPage("desktop", desktop),
-    ])),
-  );
+  if (parts.has("replays"))
+    await run(
+      replays,
+      () => playing("phone", phone),
+      () => playing("desktop", desktop),
+      () => postPage("phone", phone),
+      () => postPage("desktop", desktop),
+    );
   // On their own, as they start another browser.
   if (otherBrowser)
-    results.push(
-      ...(await Promise.allSettled([
-        backAndForward("phone in Firefox", phone, otherBrowser),
-        backAndForward("desktop in Firefox", desktop, otherBrowser),
-      ])),
+    await run(
+      () => quickClicks("Firefox", otherBrowser),
+      ...(testMatrix() === "full"
+        ? [() => backAndForward("phone in Firefox", phone, otherBrowser)]
+        : []),
+      () => backAndForward("desktop in Firefox", desktop, otherBrowser),
     );
   // Legal pages follow the system choice. The other pages stay dark.
-  for (const colorScheme of ["light", "dark"] as const)
-    results.push(
-      ...(await Promise.allSettled([
-        looks(`phone ${colorScheme}`, { ...phone, colorScheme }),
-        looks(`desktop ${colorScheme}`, { ...desktop, colorScheme }),
-      ])),
+  if (parts.has("looks"))
+    await run(
+      ...releaseCases(["phone", "desktop"], ["light", "dark"]).map(
+        ([size, colorScheme]) =>
+          () =>
+            looks(`${size} ${colorScheme}`, {
+              ...(size === "phone" ? phone : desktop),
+              colorScheme,
+            }),
+      ),
     );
   const failed = results.flatMap((result) =>
     result.status === "rejected" ? [result.reason] : [],

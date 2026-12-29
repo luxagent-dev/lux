@@ -1,7 +1,12 @@
 import { testInventory } from "./ci-plan.mjs";
 import { checkedSourceSha } from "./checked-source.mjs";
 import { balancedTestShards } from "./test-shards.mjs";
-import { caseTasks, caseWrappers, caseDurations } from "./test-cases.mjs";
+import {
+  caseTasks,
+  caseWrappers,
+  caseDurations,
+  testMatrix,
+} from "./test-cases.mjs";
 import { reuseProductionBuild } from "./ci-production-build.mjs";
 import { unitBrowserFiles, runtimeBrowserFiles } from "./ci-browser-lanes.mjs";
 import assert from "node:assert/strict";
@@ -132,24 +137,6 @@ for (let index = orderedFiles.length - 1; index > 0; index--) {
     orderedFiles[index],
   ];
 }
-// A release builds the app and its images on the same machine while unit tests
-// start. Browser tests have time limits that the build makes them miss, so they
-// run after the other unit files, which outlast the build. Each group stays
-// shuffled. If the build runs longer, a browser test only meets the same load as
-// before; a browser file this pattern misses keeps its random place.
-if (kind === "unit") {
-  const drivesBrowser = new Map(
-    executableFiles.map((file, index) => [
-      file,
-      /browserAction|\bchromium\b|native-browser/.test(
-        readFileSync(tasks[index].file, "utf8"),
-      ),
-    ]),
-  );
-  orderedFiles = [false, true].flatMap((browser) =>
-    orderedFiles.filter((file) => drivesBrowser.get(file) === browser),
-  );
-}
 // Browser processes already own separate state. Start long files first so a
 // seeded shuffle cannot leave one expensive check after the other slots empty.
 // Test order inside each file remains seeded, and unit file order stays shuffled.
@@ -211,7 +198,7 @@ if (
     },
   );
 const release = process.env.LUX_RELEASE_TESTS === "true";
-const environment = { ...process.env };
+const environment = { ...process.env, LUX_TEST_MATRIX: testMatrix() };
 delete environment.LUX_RELEASE_TESTS;
 delete environment.LUX_SANDBOX_CLI;
 // Only the unit shard that owns the sandbox test needs the pinned CLI.
@@ -367,27 +354,61 @@ const bunFiles =
     : [];
 const nodeFiles = orderedFiles.filter((file) => !bunFiles.includes(file));
 const bothRunners = bunFiles.length > 0 && nodeFiles.length > 0;
-const bunReport = "test-results/suite-unit-bun.xml";
+// Bun picks its own file order, so a long file can start last and leave the
+// machine waiting for it alone. The long files are less than half of the work and
+// get half of the workers, so they end first. The few Node files end long before.
+const longFiles = bunFiles.filter((file) => executionDurations[file] >= 15_000);
+const longWorkers = Math.floor(concurrency / 2);
+const bunGroups =
+  isolated &&
+  longWorkers > 0 &&
+  longFiles.length > 0 &&
+  longFiles.length < bunFiles.length
+    ? [
+        {
+          files: bunFiles.filter((file) => !longFiles.includes(file)),
+          concurrency: concurrency - longWorkers,
+          report: "test-results/suite-unit-bun.xml",
+        },
+        {
+          files: longFiles,
+          concurrency: longWorkers,
+          report: "test-results/suite-unit-bun-long.xml",
+        },
+      ]
+    : [
+        {
+          files: bunFiles,
+          concurrency,
+          report: "test-results/suite-unit-bun.xml",
+        },
+      ];
 let bunDurations = [];
 const bunRun = async () => {
-  const status = await runBunTests({
-    files: bunFiles,
-    concurrency: bothRunners ? Math.max(1, concurrency - 1) : concurrency,
-    seed,
-    env: environment,
-    signal: cancellation.signal,
-    report: bunReport,
-    rejectSkips: release,
-    onFailure: recordFailure,
-  });
-  code ||= status && 1;
-  bunDurations = bunTestDurations(bunReport, bunFiles, release);
+  const runs = await Promise.allSettled(
+    bunGroups.map(async (group) => {
+      const status = await runBunTests({
+        ...group,
+        seed,
+        env: environment,
+        signal: cancellation.signal,
+        rejectSkips: release,
+        onFailure: recordFailure,
+      });
+      code ||= status && 1;
+      return bunTestDurations(group.report, group.files, release);
+    }),
+  );
+  // Both have stopped by now, so nothing still uses the databases.
+  for (const run of runs) if (run.status === "rejected") throw run.reason;
+  bunDurations = runs.flatMap((run) => run.value);
 };
 let bunFinished = Promise.resolve();
 try {
   if (bunFiles.length) {
     delete process.env.NODE_TEST_CONTEXT;
-    rmSync(bunReport, { force: true });
+    for (const name of ["bun", "bun-long"])
+      rmSync(`test-results/suite-unit-${name}.xml`, { force: true });
     bunFinished = bunRun();
     // It is awaited below, after the Node files. Until then a rejection must not
     // stop this process, or the clean-up and the report would be lost.

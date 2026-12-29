@@ -3,7 +3,7 @@
 // prepaid, a short balance hides how to buy credits, the purchase sends the
 // wrong amount or skips Stripe, the return from Stripe shows no result,
 // switching to your own key keeps sending credits, an OpenAI agent is offered
-// credits, the key dialog asks for a separate alias or drops accented
+// credits without a change to Claude, the key dialog asks for a separate alias or drops accented
 // letters from it, a window opens with a big or outlined close button, or with
 // no visible focus after the keyboard opened it, a long title pushes that
 // button out, a window has uneven space or text, and the dialogs break at
@@ -11,6 +11,7 @@
 // Real app and dialogs; hosted account, billing and run responses are
 // intercepted, so no provider, Stripe or run work starts.
 // Evidence: test-results/credit-start/*.png, requests.json and ui.json.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -226,12 +227,10 @@ async function openingFocus(page: Page) {
 }
 
 try {
-  for (const [width, theme] of [
-    [1440, "dark"],
-    [1440, "light"],
-    [390, "dark"],
-    [390, "light"],
-  ] as const) {
+  for (const [width, theme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
     const context = await browser.newContext({
       viewport: { width, height: width === 390 ? 844 : 1000 },
       colorScheme: theme,
@@ -360,9 +359,17 @@ try {
     const preflight = page.locator("#preflight-dialog");
     const payWith = page.getByLabel("Pay with", { exact: true });
 
-    // An OpenAI agent without a key asks for a key, not credits.
+    // An OpenAI agent without a key offers Claude or a key. Credits can't pay
+    // for it as it is.
     const before = requests.length;
     await runNow(openai.id);
+    const offer = page.getByRole("dialog", {
+      name: "Use Claude with Lux credits?",
+    });
+    await offer.getByText("needs an OpenAI key").waitFor();
+    await audit(page, "switch-model", width, theme);
+    await offer.getByRole("button", { name: "Add OpenAI key" }).click();
+    await offer.waitFor({ state: "detached" });
     const keys = page.getByRole("dialog", { name: "AI provider keys" });
     await keys.waitFor();
     assert.equal(requests.length, before, "No run check without a key.");

@@ -37,7 +37,7 @@ export async function workspaceSummary(
        FROM generate_series(
          ((now() AT TIME ZONE $2)::date - ${SUMMARY_DAYS - 1})::timestamp,
          (now() AT TIME ZONE $2)::date::timestamp, interval '1 day') d
-     ), runs AS (
+     ), runs AS MATERIALIZED (
        SELECT (r.data->>'createdAt')::timestamptz AS created FROM lux_records r
        WHERE r.owner=$1 AND r.kind='run' AND ${statusRunSql("r")}
          AND (r.data->>'createdAt')::timestamptz >= (SELECT min(starts) FROM days)

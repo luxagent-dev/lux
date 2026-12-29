@@ -8,6 +8,7 @@
 //   at once, or through a service account. All accounts together send unlimited
 //   email.
 // - A report the provider refused is called sent, or uses up the day's reports.
+// - A database error halfway through counting uses up one of the person's reports.
 // - A read-only token or a viewer sends text out of a workspace.
 // - A report names a run from another account.
 // - Someone else's Lux server sends its customers' text to Lux support.
@@ -295,6 +296,29 @@ try {
   refuse = false;
   assert.equal((await report(unlucky, bug("It works again."))).status, 202);
   checks.push("A refused email is an error and does not use up a report");
+
+  // The shared count fails after the person's own count is saved.
+  const frank = person("frank");
+  const interrupted = await connect(await token(frank));
+  await pool.query(
+    `CREATE FUNCTION refuse_shared_count() RETURNS trigger LANGUAGE plpgsql AS
+       $$ BEGIN RAISE EXCEPTION 'count unavailable'; END $$`,
+  );
+  await pool.query(
+    `CREATE TRIGGER refuse_shared_count BEFORE INSERT OR UPDATE ON lux_request_rates
+       FOR EACH ROW WHEN (NEW.owner='feedback') EXECUTE FUNCTION refuse_shared_count()`,
+  );
+  before = sent();
+  assert((await report(interrupted, bug("Not counted."))).status >= 500);
+  await pool.query("DROP TRIGGER refuse_shared_count ON lux_request_rates");
+  await pool.query("DROP FUNCTION refuse_shared_count");
+  assert.equal(sent(), before);
+  const { rows: own } = await pool.query(
+    "SELECT count FROM lux_request_rates WHERE owner=$1",
+    [`feedback:clerk:${frank}`],
+  );
+  assert.equal(Number(own[0].count), 0);
+  checks.push("A database error does not use up a report");
 
   // One person, at once, from their own account and two workspaces.
   requests.length = 0;
