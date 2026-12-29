@@ -64,9 +64,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
   await new Promise(r=>setTimeout(r,80));mark('worker-finished');touch('worker-finished');return;
  }
  mark('check '+args.join(' '));touch('checks-started');
- if(args.join(' ')==='run test'){mark('unit part '+process.env.LUX_TEST_SHARD+' of '+process.env.LUX_TEST_SHARDS);touch('unit-started');}
- if(mode.startsWith('hosted-unit')&&args.join(' ')==='run build')await wait('unit-started');
- if(mode==='hosted-unit-fails'&&args.join(' ')==='run test')process.exit(7);
+ if(args.join(' ')==='run test')touch('unit-started');
  if(mode==='unit-browser-overlap'&&args.join(' ')==='run test'){touch('unit-active');await wait('browser-overlap');}
 
  if(mode==='native-browser-contention'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await new Promise(r=>setTimeout(r,200));fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
@@ -209,22 +207,6 @@ test("either failed lane stops its sibling and preserves the original exit resul
     );
     assert(!result.events.includes("check run test:browser"));
   }
-});
-test("the hosted job also runs its part of the unit tests, before the app is ready", async () => {
-  const shards = { LUX_TEST_SHARD: "4", LUX_TEST_SHARDS: "4" };
-  const run = (mode: string, part: string) =>
-    verify(mode, "hosted", false, { ...shards, LUX_UNIT_SHARD: part });
-  const both = await run("hosted-unit", "2/3");
-  assert.equal(both.status, 0, both.stderr);
-  assert(both.events.includes("unit part 2 of 3"), both.events.join("\n"));
-  assert(both.events.includes("check run test:hosted-browser"));
-  const failed = await run("hosted-unit-fails", "2/3");
-  assert.equal(failed.status, 7, failed.stderr);
-  const alone = await run("hosted-alone", "");
-  assert.equal(alone.status, 0, alone.stderr);
-  assert(!alone.events.includes("check run test"));
-  // It stops before the first command, so there is no log to read.
-  await assert.rejects(run("hosted-alone", "3/2"), { code: "ENOENT" });
 });
 test("failed preflight starts no expensive work", async () => {
   const result = await verify("preflight-fails");

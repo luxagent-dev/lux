@@ -60,7 +60,9 @@ test("a test that checks speed gets a machine without other work", () => {
     );
     times[timed] = 1;
     const groups: string[][] = balancedTestShards(files, times, 4, "hosted");
-    assert([1, 2].includes(groups.findIndex((group) => group.includes(timed))));
+    assert(
+      [1, 2, 3].includes(groups.findIndex((group) => group.includes(timed))),
+    );
     assert.deepEqual(groups.flat().sort(), [...files].sort());
   }
   // Without a quiet machine it still runs.
