@@ -420,6 +420,19 @@ async function goingBack(
   await page.waitForTimeout(500);
   near(await place(), far, `${name}, back after a link in another tab`);
 
+  // A reload can put the page back before the scroll listener starts.
+  await page.goto(`${app.origin}/`);
+  await home.waitFor();
+  await scrollTop(3000);
+  await page.reload({ waitUntil: "networkidle" });
+  near(await place(), 3000, `${name}, restored on reload`);
+  const start = await page.evaluate(() => {
+    document.querySelector<HTMLElement>('main a[href="#console"]')!.click();
+    return scrollY;
+  });
+  near(start, 3000, `${name}, glide after reload`);
+  await scrollEnd();
+
   // A link to a section is a step of its own, and Back from it doesn't reload.
   await page.goto(`${app.origin}/`);
   await home.waitFor();

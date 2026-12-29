@@ -88,6 +88,8 @@ export function useKeptPlace(path: string) {
       // A native section entry needs the page data Next uses on Back.
       else if (!event.state) save();
     };
+    // A reload can restore the position before the first scroll we hear.
+    afterScroll();
     window.addEventListener("popstate", onPop);
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("click", onClick, { capture: true });
