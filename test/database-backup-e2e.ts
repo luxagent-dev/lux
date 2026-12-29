@@ -34,6 +34,12 @@ const run = promisify(execFile);
 const admin = new URL(process.env.LUX_TEST_DATABASE_URL || "");
 assert.match(admin.pathname, /^\/lux_test_[a-z0-9_]+$/);
 admin.password ||= "";
+const restoreServer = new URL(admin);
+if (process.env.LUX_TEST_BACKUP_SOCKET_DIR)
+  restoreServer.searchParams.set(
+    "host",
+    process.env.LUX_TEST_BACKUP_SOCKET_DIR,
+  );
 const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
 const names = {
   source: `lux_test_backup_source_${suffix}`,
@@ -85,7 +91,7 @@ const backup = (source: string) =>
       ...process.env,
       PATH: `${directory}:${process.env.PATH}`,
       LUX_BACKUP_DATABASE_URL: source,
-      LUX_BACKUP_CHECK_SERVER_URL: admin.toString(),
+      LUX_BACKUP_CHECK_SERVER_URL: restoreServer.toString(),
       S3_BUCKET: "lux-evidence",
       AWS_REGION: "us-east-1",
       AWS_ENDPOINT_URL_S3: endpoint,
