@@ -16,6 +16,7 @@ import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
+import { testMatrix } from "../scripts/test-cases.mjs";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
@@ -257,14 +258,18 @@ try {
 
   // The same journey in the dashboard.
   await Promise.all(
-    (
-      [
-        ["personal", 1440, "dark"],
-        ["personal", 390, "dark"],
-        ["personal", 390, "light"],
-        ["company", 1440, "light"],
-        ["company", 390, "dark"],
-      ] as const
+    (testMatrix() === "release"
+      ? ([
+          ["personal", 1440, "dark"],
+          ["company", 390, "light"],
+        ] as const)
+      : ([
+          ["personal", 1440, "dark"],
+          ["personal", 390, "dark"],
+          ["personal", 390, "light"],
+          ["company", 1440, "light"],
+          ["company", 390, "dark"],
+        ] as const)
     ).map(async ([who, width, scheme]) => {
       const user = person();
       let owner = `clerk:${user}`;

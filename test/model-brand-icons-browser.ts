@@ -1,4 +1,4 @@
-import { releaseCases } from "../scripts/test-cases.mjs";
+import { releaseCases, releaseWidths } from "../scripts/test-cases.mjs";
 import { centsText } from "../src/pricing.ts";
 import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
@@ -40,10 +40,10 @@ let uiFindingCount = 0;
 let verified = 0;
 await mkdir(output, { recursive: true });
 try {
-  for (const [width, theme] of releaseCases([390, 1440, 320, 1024], [
-    "dark",
-    "light",
-  ] as const)) {
+  for (const [width, theme] of releaseCases(
+    releaseWidths([390, 1440, 320, 1024]),
+    ["dark", "light"] as const,
+  )) {
     const phone = width <= 390;
     const context = await browser.newContext({
       viewport: { width, height: phone ? 844 : 1000 },

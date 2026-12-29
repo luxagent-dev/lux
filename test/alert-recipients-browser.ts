@@ -918,13 +918,19 @@ try {
   )("Company bug");
   assert.equal(await deliver(), 1);
   assert.equal(sentTo(ivan).at(-1)!.message.subject, "Bug found: Company bug");
-  for (const width of [1440, 390]) {
-    const adminView = await open(admin, width, "light", workspace);
-    const panel = await openEmail(adminView.page);
-    await panel.getByText(ivan).waitFor();
-    await audit(adminView.page, `company-admin-${width}`);
-    await adminView.context.unrouteAll({ behavior: "ignoreErrors" });
-    await adminView.context.close();
+  for (const [who, width] of releaseCases(
+    ["admin", "member"] as const,
+    [1440, 390],
+  )) {
+    if (who === "admin") {
+      const adminView = await open(admin, width, "light", workspace);
+      const panel = await openEmail(adminView.page);
+      await panel.getByText(ivan).waitFor();
+      await audit(adminView.page, `company-admin-${width}`);
+      await adminView.context.unrouteAll({ behavior: "ignoreErrors" });
+      await adminView.context.close();
+      continue;
+    }
     const memberView = await open(member, width, "light", workspace);
     await memberView.page.goto(origin);
     await openSettingsMenu(memberView.page);

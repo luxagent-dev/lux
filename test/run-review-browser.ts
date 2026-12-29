@@ -1,4 +1,8 @@
-import { releaseCases } from "../scripts/test-cases.mjs";
+import {
+  releaseCases,
+  releaseShare,
+  releaseWidths,
+} from "../scripts/test-cases.mjs";
 import { pickInFindingMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -387,7 +391,7 @@ try {
     .getByRole("button", { name: "Technical details", exact: true })
     .waitFor();
   await screenshotPage.goBack();
-  for (const width of [320, 390, 1440]) {
+  for (const width of releaseWidths([320, 390, 1440])) {
     const actionsPage = await newPage({
       viewport: { width, height: width < 900 ? 844 : 900 },
       deviceScaleFactor: 2,
@@ -621,7 +625,7 @@ try {
   }
   // A long assignee email stays inside its dialog on a phone.
   app.store.update("finding", finding.id, { assigneeId: "user_long_email" });
-  for (const width of [320, 390]) {
+  for (const width of releaseShare([320, 390], 0)) {
     const page = await newPage({
       viewport: { width, height: 844 },
       hasTouch: true,

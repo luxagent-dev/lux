@@ -832,10 +832,7 @@ try {
     testMatrix() === "release"
       ? [
           [["personal", user, "", 1440, true]],
-          [
-            ["company viewer", viewer, company, 390, true],
-            ["company viewer", viewer, company, 390, false],
-          ],
+          [["company viewer", viewer, company, 390, false]],
         ]
       : [
           [

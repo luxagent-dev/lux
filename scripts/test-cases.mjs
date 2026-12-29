@@ -59,6 +59,35 @@ export function releaseCases(first, second, matrix = testMatrix()) {
   );
 }
 
+/**
+ * Splits values between journeys that otherwise do the same, such as one for each workspace. A
+ * release takes each value in one of them; the full matrix takes each value in all of them.
+ * @template T
+ * @param {readonly T[]} values
+ * @param {number} journey Which one this is, from 0.
+ */
+export function releaseShare(
+  values,
+  journey,
+  journeys = 2,
+  matrix = testMatrix(),
+) {
+  return matrix === "full"
+    ? values
+    : values.filter((_, i) => i % journeys === journey);
+}
+
+/**
+ * Screen widths. A release takes the narrowest, where most things break first, and the widest. The
+ * full matrix takes them all.
+ * @param {readonly number[]} widths
+ */
+export function releaseWidths(widths, matrix = testMatrix()) {
+  return matrix === "full"
+    ? widths
+    : [...new Set([Math.min(...widths), Math.max(...widths)])];
+}
+
 export function testMatrix(env = process.env) {
   const matrix =
     env.LUX_TEST_MATRIX ||

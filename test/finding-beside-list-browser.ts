@@ -11,7 +11,11 @@
 // save what they read, is told everything is unread; a narrow screen shows both.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/finding-beside-list-browser.
-import { releaseCases, testParts } from "../scripts/test-cases.mjs";
+import {
+  releaseCases,
+  releaseShare,
+  testParts,
+} from "../scripts/test-cases.mjs";
 import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -668,10 +672,9 @@ try {
         ],
       ];
     for (const [name, address, change, rows, names] of steps)
-      for (const [reload, leave] of releaseCases(
-        [false, true],
-        // In a release, each workspace takes two of the four pairs.
-        workspace ? ["Escape", "Back"] : ["Back", "Escape"],
+      for (const [reload, leave] of releaseShare(
+        releaseCases([false, true], ["Back", "Escape"]),
+        workspace ? 1 : 0,
       )) {
         const at = `${label}: ${name}, ${reload ? "reload, " : ""}${leave}`;
         await page.goto("about:blank");
@@ -786,7 +789,7 @@ try {
 
     // A refused note keeps its draft and its submit button. Retry and Escape
     // return to the control that opened the dialog.
-    for (const width of [390, 1440]) {
+    for (const width of releaseShare([390, 1440], workspace ? 1 : 0)) {
       await page.setViewportSize({ width, height: 900 });
       const id = ids[width === 390 ? 8 : 9]!;
       await page.goto(`${origin}/#finding/${id}`);
@@ -836,9 +839,9 @@ try {
           );
       });
     });
-    for (const [width, target] of releaseCases(
-      workspace ? [390, 1440] : [1440, 390],
-      ["runs", "workspace/general"],
+    for (const [width, target] of releaseShare(
+      releaseCases([1440, 390], ["runs", "workspace/general"]),
+      workspace ? 1 : 0,
     )) {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("about:blank");
