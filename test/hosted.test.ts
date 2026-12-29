@@ -3557,6 +3557,52 @@ test(
               );
             }
           }
+          await t.test("split messages preserve serialized masks", async () => {
+            const roundTrip = async (payload: object) => {
+              const expected = JSON.stringify(payload);
+              const before = objectReads;
+              const step = await saveTrace(
+                worker,
+                run,
+                traceStep(run, randomUUID(), {
+                  type: "tool",
+                  name: "Tool",
+                  status: "completed",
+                  timing: "observed",
+                }),
+                payload,
+              );
+              const reads = Math.ceil(expected.length / padding.length) - 1;
+              assert.equal(objectReads - before, reads);
+              assert.equal(step.trace?.payloadHash, digest(expected));
+              const saved = await store.get("evidence", step.id);
+              assert.equal(saved.observation.body, expected);
+            };
+            for (const first of [false, true]) {
+              const text = (line: string) =>
+                first ? `${line} ${padding}` : `${padding} ${line}`;
+              await roundTrip({
+                arguments: { text: text("token=[redacted]\nnext line") },
+              });
+              await roundTrip({
+                result: {
+                  success: false,
+                  error: text("exit code=[redacted]\r\nBearer [redacted]\nend"),
+                },
+              });
+            }
+            const output = (text: string) => ({
+              result: { success: true, output: JSON.stringify({ text }) },
+            });
+            const marker = "[redacted]";
+            const line = ` code=${marker} next`;
+            const offset = JSON.stringify(output(line)).indexOf(marker);
+            for (const cut of [padding.length, padding.length * 2]) {
+              for (let i = 0; i < marker.length; i++) {
+                await roundTrip(output("x".repeat(cut - offset - i) + line));
+              }
+            }
+          });
           for (const mode of ["off", "on", "older worker", "policy changed"]) {
             const enabled = mode !== "off";
             // Older images never ask. A current image can also see the old
@@ -3659,6 +3705,9 @@ test(
               );
             }
           }
+          t.diagnostic(
+            "Trace cases: serialized masks and worker compatibility passed",
+          );
         },
       );
     } finally {
