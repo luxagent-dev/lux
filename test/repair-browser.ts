@@ -673,6 +673,35 @@ try {
     attempts = [];
     await context.close();
   }
+  // Both the original connection and its retry must keep the open record.
+  for (const [kind, id, action] of [
+    ["agent", agent.id, /^Automatic fixes/],
+    ["finding", finding.id, /^Set up draft fixes$/],
+  ] as const) {
+    const page = await browser.newPage();
+    await page.route("**/api/deployments/github", (route) =>
+      route.fulfill({ json: { installations: [] } }),
+    );
+    const hash = "#" + kind + "/" + id;
+    await page.goto(app.origin + "/" + hash);
+    await page.getByRole("button", { name: action }).click();
+    const link = page
+      .getByRole("dialog")
+      .getByRole("link", { name: "Connect GitHub" });
+    const start = new URL((await link.getAttribute("href"))!, app.origin);
+    assert.equal(start.pathname, "/api/integrations/github/start");
+    assert.equal(start.searchParams.get(kind + "Id"), id);
+    await page.route(start.href, (route) => route.fulfill({ status: 204 }));
+    await page.goto(app.origin + "/?github=restart" + hash);
+    await Promise.all([
+      page.waitForRequest(start.href),
+      page
+        .locator("[data-connection-restart]")
+        .getByRole("button", { name: "Try again" })
+        .click(),
+    ]);
+    await page.close();
+  }
   // A slow read must not overlap another poll or restart polling after navigation.
   settings = repairSettingsSchema.parse({
     enabled: true,

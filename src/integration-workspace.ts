@@ -16,8 +16,11 @@ export function connectionState(
   provider: "github" | "linear",
   owner: string,
   actor: string,
-  returnTo = "",
-  recordId?: string,
+  {
+    returnTo = "",
+    agentId,
+    findingId,
+  }: { returnTo?: string; agentId?: string; findingId?: string },
 ) {
   return Buffer.from(
     seal(
@@ -25,9 +28,8 @@ export function connectionState(
         owner,
         actor,
         returnTo,
-        ...(provider === "github"
-          ? { agentId: recordId }
-          : { findingId: recordId }),
+        agentId,
+        findingId,
         nonce: randomBytes(32).toString("base64url"),
       }),
       provider + "-return",
@@ -112,8 +114,11 @@ export function connectionDestination(
   slug: string,
   attempt?: ReturnType<typeof connectionReturn>,
 ) {
-  if (destination.searchParams.get("github") === "restart" && attempt?.agentId)
-    destination.hash = "agent/" + attempt.agentId;
+  if (destination.searchParams.get("github") === "restart") {
+    if (attempt?.agentId) destination.hash = "agent/" + attempt.agentId;
+    else if (attempt?.findingId)
+      destination.hash = "finding/" + attempt.findingId;
+  }
   if (
     ["restart", "failed", "cancelled"].includes(
       destination.searchParams.get("linear") ?? "",

@@ -30,6 +30,7 @@ async function execute(request: NextRequest) {
       request.nextUrl.searchParams.get("agentId") || undefined,
       identity.owner,
       returnTo,
+      request.nextUrl.searchParams.get("findingId") || undefined,
     );
     const response = NextResponse.redirect(url);
     response.cookies.set("lux_github_install", cookie, {

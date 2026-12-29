@@ -1904,6 +1904,18 @@ export function Dashboard({
     route.name === "finding" &&
     detailError?.id === route.id &&
     queueFinding?.finding.id !== route.id;
+  const connectionStart = (provider: "github" | "linear") => {
+    const params = new URLSearchParams();
+    if (provider === "github" && route.name === "agent")
+      params.set("agentId", route.id);
+    if (route.name === "finding") params.set("findingId", route.id);
+    if (provider === "github" && returnTo) params.set("returnTo", returnTo);
+    const path =
+      provider === "github"
+        ? "/api/integrations/github/start"
+        : "/api/integrations/linear/start";
+    return workspaceApi(params.size ? path + "?" + params : path);
+  };
   const restartNotice =
     restartProvider && session === "ready" ? (
       <div
@@ -1931,18 +1943,11 @@ export function Dashboard({
             pending={false}
             retry={() => {
               setRestartProvider(undefined);
-              const params = new URLSearchParams();
-              if (restartProvider === "linear" && route.name === "finding")
-                params.set("findingId", route.id);
-              if (restartProvider === "github" && route.name === "agent")
-                params.set("agentId", route.id);
-              if (returnTo && restartProvider !== "linear")
-                params.set("returnTo", returnTo);
-              const path =
-                restartProvider === "linear"
-                  ? "/api/integrations/linear/start"
-                  : "/api/integrations/github/start";
-              leaveFor(workspaceApi(params.size ? path + "?" + params : path));
+              leaveFor(
+                connectionStart(
+                  restartProvider === "linear" ? "linear" : "github",
+                ),
+              );
             }}
           />
         ) : null}
@@ -2648,6 +2653,7 @@ export function Dashboard({
           close={() => setDialog(undefined)}
         >
           <FixSettingsDialog
+            githubStart={connectionStart("github")}
             readOnly={!allowed(state, "admin")}
             projectId={fixProjectId}
             projectName={

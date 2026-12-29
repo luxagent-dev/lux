@@ -410,10 +410,16 @@ export function installationStart(
   agentId: string | undefined,
   actor: string,
   returnTo?: string,
+  findingId?: string,
 ) {
   ensure(configured(), "GitHub deployment connection is unavailable.", 503);
   if (agentId) agentId = z.string().uuid().parse(agentId);
-  const state = connectionState("github", owner, actor, returnTo, agentId);
+  if (findingId) findingId = z.string().uuid().parse(findingId);
+  const state = connectionState("github", owner, actor, {
+    returnTo,
+    agentId,
+    findingId,
+  });
   const cookie = seal(
     JSON.stringify({
       owner,

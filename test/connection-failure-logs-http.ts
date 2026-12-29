@@ -221,6 +221,8 @@ async function connectionReturns(
   for (const [provider, step, kind] of [
     ["github", "setup", "agent"],
     ["github", "callback", "agent"],
+    ["github", "setup", "finding"],
+    ["github", "callback", "finding"],
     ["linear", "callback", "finding"],
   ] as const) {
     await pool.query(

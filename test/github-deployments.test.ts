@@ -1,6 +1,7 @@
 import {
   ConnectionRestart,
   connectionReturn,
+  connectionDestination,
 } from "../src/integration-workspace.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -433,8 +434,7 @@ test("repository connection returns to the review queue without changing agent s
     githubReturnDestination(undefined, "https://evil.example").hash,
     "#agents",
   );
-  const { connectionDestination } =
-    await import("../src/integration-workspace.ts");
+
   assert.equal(
     connectionDestination(
       githubReturnDestination(undefined, "repositories"),
@@ -566,8 +566,29 @@ test("GitHub can start again at setup or on return", async () => {
   }
 });
 
+test("a GitHub restart from automatic fixes keeps the original finding", () => {
+  const id = randomUUID();
+  const start = (findingId: string) =>
+    installationStart("owner", undefined, "actor", undefined, findingId);
+  const first = start(id);
+  const second = start(randomUUID());
+  const state = new URL(first.url).searchParams.get("state")!;
+  assert.throws(
+    () =>
+      installationAuthorization(second.cookie, "owner", state, "12", "actor"),
+    ConnectionRestart,
+  );
+  const destination = connectionDestination(
+    new URL("https://lux.example/?github=restart#agents"),
+    "personal",
+    connectionReturn("github", state),
+  );
+  assert.equal(destination.hash, "#finding/" + id);
+  assert.throws(() => start("https://example.com/"));
+});
+
 test("each GitHub tab keeps its own return page", async () => {
-  const { connectionReturn, connectionDestination, integrationRequest } =
+  const { integrationRequest } =
     await import("../src/integration-workspace.ts");
   const { githubReturnDestination } =
     await import("../src/github-deployments.ts");
