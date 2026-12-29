@@ -30,6 +30,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -186,6 +187,19 @@ const workerEnv = [
   "LUX_OFFLINE_BROWSER_TOOLS=1",
 ];
 
+// Rootless runtimes bind standard devices and mask some proc files with null.
+// Check both ends of each bind before sending the worker any Git objects.
+function standardDevice(source, path) {
+  if (path === `/dev${source}`)
+    return /^\/(null|zero|full|random|urandom|tty)$/.test(source);
+  return (
+    source === "/null" &&
+    /^\/proc\/(kcore|keys|latency_stats|timer_list|timer_stats|sched_debug)$/.test(
+      path,
+    )
+  );
+}
+
 function runChecks(receipt) {
   const { baseSha, head } = receipt;
   // The controller chooses what to run from the base's workflow.
@@ -275,7 +289,6 @@ function runChecks(receipt) {
       "--cap-drop=ALL",
       "--security-opt=no-new-privileges",
       "--no-healthcheck",
-      "--passwd=false",
       "--read-only",
       "--tmpfs=/worker:rw,exec,nosuid,nodev,notmpcopyup,mode=0700,uid=10001,gid=10001,size=8g",
       "--tmpfs=/tmp:rw,exec,nosuid,nodev,notmpcopyup,mode=1777,size=1g",
@@ -298,24 +311,22 @@ function runChecks(receipt) {
 
     requirePodman(["start", container]);
     // Podman's mounts.conf can add mounts when the container starts.
-    const runtimeMounts = new Map(
-      exec("/", "cat", "/proc/self/mountinfo")
-        .split("\n")
-        .map((line) => {
-          const [details, filesystem] = line.split(" - ");
-          return [details.split(" ")[4], filesystem?.split(" ")[0]];
-        }),
-    );
+    const runtimeMounts = new Map();
     const generatedFiles = [
       "/etc/hosts",
       "/etc/hostname",
       "/etc/resolv.conf",
       "/run/.containerenv",
     ];
-    for (const [path, type] of runtimeMounts) {
+    for (const line of exec("/", "cat", "/proc/self/mountinfo").split("\n")) {
+      const [details, filesystem] = line.split(" - ");
+      const [, , , source, path] = details.split(" ");
+      const type = filesystem?.split(" ")[0];
+      runtimeMounts.set(path, type);
       if (
         path === "/" ||
         generatedFiles.includes(path) ||
+        (type === "devtmpfs" && standardDevice(source, path)) ||
         (["/worker", "/tmp", "/var/tmp", "/run"].includes(path) &&
           type === "tmpfs") ||
         (/^\/(proc|sys|dev)(\/|$)/.test(path) &&

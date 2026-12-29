@@ -272,7 +272,6 @@ function checkFixture(t: { after: (fn: () => void) => void }) {
   );
   const base = s.commit("base");
   git(s.work, "push", "-q", "github", "main");
-  git(s.work, "remote", "add", "origin", s.github);
   git(s.work, "checkout", "-q", "-b", "candidate");
   // A proposed workflow change can't remove commands from the controller's plan.
   write(plan, "run: bun run --parallel lint\n");
@@ -297,18 +296,25 @@ for (const path of [${JSON.stringify(hostFile)}, "/worker/home/.git-credentials"
 assert.deepEqual(fs.readdirSync("/sys/class/net"), ["lo"]);
 assert.match(fs.readFileSync("/proc/self/status", "utf8"), /^NoNewPrivs:\\s+1$/m);
 assert.equal(execFileSync("git", ["remote"], { encoding: "utf8" }), "");
-if (phase === "install") fs.writeFileSync("/worker/home/install-ran", phase);
-else assert.equal(fs.readFileSync("/worker/home/install-ran", "utf8"), "install");
+if (phase === "install") {
+  execFileSync("curl", ["--version"]);
+  execFileSync("python3", ["--version"]);
+  assert.match(execFileSync("uuidgen", [], { encoding: "utf8" }), /^[0-9a-f-]{36}\\s*$/);
+  fs.writeFileSync("/worker/home/install-ran", phase);
+} else assert.equal(fs.readFileSync("/worker/home/install-ran", "utf8"), "install");
 console.log(phase + " ran in isolation");
 if (fs.readFileSync("failure", "utf8").trim() === phase) process.exit(42);
 `,
   );
-  const controller = join(s.work, "scripts/mini-backup.mjs");
-  mkdirSync(join(s.work, "scripts"));
-  mkdirSync(join(s.work, "src"));
+  const trusted = join(s.root, "controller");
+  git(s.root, "init", "-q", "-b", "main", trusted);
+  git(trusted, "remote", "add", "origin", s.github);
+  const controller = join(trusted, "scripts/mini-backup.mjs");
+  mkdirSync(join(trusted, "scripts"));
+  mkdirSync(join(trusted, "src"));
   writeFileSync(controller, readFileSync(script));
   writeFileSync(
-    join(s.work, "src/repository.ts"),
+    join(trusted, "src/repository.ts"),
     readFileSync(new URL("../src/repository.ts", import.meta.url)),
   );
 
@@ -326,16 +332,22 @@ if (fs.readFileSync("failure", "utf8").trim() === phase) process.exit(42);
     "npm",
     `require("node:fs").appendFileSync(${JSON.stringify(escapeLog)}, "host npm ran"); process.exit(90);`,
   );
+  let attempt = 0;
   const run = (
     failure: string,
     extra: Record<string, string> = {},
-    billingMerge = false,
-  ) => {
-    const head = (() => {
-      write("failure", `${failure}\n`);
-      return s.commit(failure);
-    })();
-    git(s.work, "push", "-q", "github", `+${head}:refs/pull/1/head`);
+    mode: "check" | "refs" | "merge" = "check",
+  ): { command: string; exitCode: number; outputTail: string }[] => {
+    write("failure", `${failure}\n`);
+    const head = s.commit(`${++attempt}: ${failure}`);
+    git(
+      s.work,
+      "push",
+      "-q",
+      "github",
+      `+${head}:refs/pull/1/head`,
+      "candidate",
+    );
     fake(
       "gh",
       `
@@ -363,24 +375,30 @@ if (args[0] === "pr" && args[1] === "view") {
   }]));
 } else if (args[0] === "api" && args[1] === "repos/luxagent-dev/lux/actions/jobs/2") {
   console.log('{"runner_id":0,"steps":[]}');
+} else if (args[0] === "api" && args[1] === "repos/luxagent-dev/lux/rules/branches/main") {
+  console.log("[]");
+} else if (args[0] === "pr" && args[1] === "merge") {
+  assert.equal(args.at(-1), "${head}");
+} else if (args[0] === "pr" && args[1] === "comment") {
+  assert.match(args.at(-1), /bun run check/);
 } else assert.equal(args[1], "repos/luxagent-dev/lux/statuses/${head}");
 `,
     );
-    git(s.work, "fetch", "-q", "github", "main");
     if (existsSync(ghLog)) rmSync(ghLog);
     const result = spawnSync(
       process.execPath,
       [
         realpathSync(controller),
-        ...(billingMerge
-          ? ["merge", "1"]
-          : ["check", "1", "--remote", "github"]),
+        ...(mode === "refs"
+          ? ["check", "--head", "candidate", "--base", "main"]
+          : [mode, "1"]),
       ],
       {
-        cwd: s.work,
+        cwd: trusted,
         encoding: "utf8",
         env: {
           PATH: `${bin}:${process.env.PATH}`,
+          XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
           NODE_ENV: "test",
           GH_TOKEN: "fake-gh-token",
           OPERATOR_SENTINEL: "fake-secret",
@@ -395,7 +413,7 @@ if (args[0] === "pr" && args[1] === "view") {
     assert.ok(result.stdout, result.stderr);
     const receipt = JSON.parse(
       readFileSync(
-        join(s.work, "test-results/mini-ci", `${head}.json`),
+        join(trusted, "test-results/mini-ci", `${head}.json`),
         "utf8",
       ),
     );
@@ -407,14 +425,19 @@ if (args[0] === "pr" && args[1] === "view") {
     assert.equal(receipt.head, head);
     assert.equal(receipt.baseSha, base);
     assert.equal(receipt.passed, failure === "none");
+    if (mode === "refs") {
+      assert.equal(existsSync(ghLog), false);
+      return receipt.steps;
+    }
     const calls = readFileSync(ghLog, "utf8")
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    if (billingMerge) {
+    if (mode === "merge") {
       const summary = JSON.parse(result.stdout);
-      assert.equal(summary.merged, false);
-      assert.match(summary.reason, /Mac mini check failed/);
+      assert.equal(summary.merged, receipt.passed);
+      if (!receipt.passed)
+        assert.match(summary.reason, /Mac mini check failed/);
       assert.deepEqual(
         calls.map((args) => args.slice(0, 2)),
         [
@@ -423,6 +446,13 @@ if (args[0] === "pr" && args[1] === "view") {
           ["api", "repos/luxagent-dev/lux/actions/jobs/2"],
           ["pr", "view"],
           ["api", `repos/luxagent-dev/lux/statuses/${head}`],
+          ...(receipt.passed
+            ? [
+                ["api", "repos/luxagent-dev/lux/rules/branches/main"],
+                ["pr", "merge"],
+                ["pr", "comment"],
+              ]
+            : []),
         ],
       );
     } else {
@@ -430,13 +460,11 @@ if (args[0] === "pr" && args[1] === "view") {
       assert.deepEqual(calls[0].slice(0, 3), ["pr", "view", "1"]);
     }
     assert.ok(
-      calls.at(-1).includes(`state=${receipt.passed ? "success" : "failure"}`),
+      calls
+        .find((args) => args[1] === `repos/luxagent-dev/lux/statuses/${head}`)
+        .includes(`state=${receipt.passed ? "success" : "failure"}`),
     );
-    return receipt.steps as {
-      command: string;
-      exitCode: number;
-      outputTail: string;
-    }[];
+    return receipt.steps;
   };
   return { ...s, fake, run };
 }
@@ -464,7 +492,7 @@ if (command === "image") {
 } else if (command === "create") {
   for (const flag of ["--pull=never", "--network=none", "--user=10001:10001", "--cap-drop=ALL",
     "--security-opt=no-new-privileges", "--read-only", "--no-healthcheck", "--http-proxy=false",
-    "--image-volume=ignore", "--unsetenv-all", "--pid=private", "--ipc=private"]) {
+    "--image-volume=ignore", "--unsetenv-all", "--pid=private", "--ipc=private", "--userns=nomap"]) {
     assert.ok(options.includes(flag), flag);
   }
   assert.ok(!options.some(arg => /^(--mount|--volume|--env|--privileged)/.test(arg)));
@@ -485,9 +513,10 @@ if (command === "image") {
     console.log("11 0 0:1 / / ro - overlay overlay ro");
     console.log("12 11 0:2 / /worker rw - tmpfs tmpfs rw");
     console.log("13 11 0:3 / /tmp rw - tmpfs tmpfs rw");
-    if (fs.existsSync(${JSON.stringify(cleanMounts)} + "-runtime")) {
-      console.log("14 11 8:1 /operator /run/secrets rw - ext4 /dev/sda rw");
-    }
+    const extra = fs.readFileSync(${JSON.stringify(cleanMounts)}, "utf8");
+    if (extra) console.log(extra);
+    console.log("15 11 0:4 /null /dev/null rw - devtmpfs udev rw");
+    console.log("16 11 0:4 /null /proc/keys rw - devtmpfs udev rw");
   }
   if (cmd.includes("rev-parse")) console.log("b".repeat(40));
   if (cmd.includes("HEAD:package.json")) console.log('{"packageManager":"bun@1.5.0"}');
@@ -517,17 +546,24 @@ if (command === "image") {
     ],
   );
   assert.match(readFileSync(log, "utf8"), /exec\nbun run check\nrm\n$/);
-  writeFileSync(cleanMounts + "-runtime", "");
-  const refused = fixture.run(
-    "runtime-mount",
-    { LUX_MINI_CHECK_IMAGE: "fixture" },
-    true,
-  );
-  assert.match(refused[0]?.outputTail ?? "", /unexpected runtime mount/);
-  assert.match(
-    readFileSync(log, "utf8"),
-    /exec\ncat \/proc\/self\/mountinfo\nrm\n$/,
-  );
+  for (const mount of [
+    "8:1 /operator /run/secrets rw - ext4 /dev/sda rw",
+    "0:4 /sda /dev/sda rw - devtmpfs udev rw",
+    "0:4 /sda /dev/null rw - devtmpfs udev rw",
+    "0:4 /null /proc/unknown rw - devtmpfs udev rw",
+  ]) {
+    writeFileSync(cleanMounts, `14 11 ${mount}`);
+    const refused = fixture.run(
+      "runtime-mount",
+      { LUX_MINI_CHECK_IMAGE: "fixture" },
+      "merge",
+    );
+    assert.match(refused[0]?.outputTail ?? "", /unexpected runtime mount/);
+    assert.match(
+      readFileSync(log, "utf8"),
+      /exec\ncat \/proc\/self\/mountinfo\nrm\n$/,
+    );
+  }
 });
 
 const integrationImage = process.env.LUX_MINI_TEST_FIXTURE_IMAGE;
@@ -541,11 +577,15 @@ test(
     assert.match(passed[1]?.outputTail ?? "", /install ran in isolation/);
     assert.match(passed[2]?.outputTail ?? "", /lint ran in isolation/);
     assert.match(passed[3]?.outputTail ?? "", /check ran in isolation/);
+    for (const mode of ["refs", "merge"] as const) {
+      const steps = fixture.run("none", env, mode);
+      assert.match(steps[3]?.outputTail ?? "", /check ran in isolation/);
+    }
     const install = fixture.run("install", env);
     assert.equal(install.length, 2);
     assert.notEqual(install[1]?.exitCode, 0);
     assert.match(install[1]?.outputTail ?? "", /install ran in isolation/);
-    const check = fixture.run("lint", env, true);
+    const check = fixture.run("lint", env, "merge");
     assert.deepEqual(
       check.map((step) => step.exitCode === 0),
       [true, true, false, true],
