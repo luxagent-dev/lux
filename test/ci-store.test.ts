@@ -461,12 +461,25 @@ test("pruning and replacement preserve other files and active writes", async () 
     await symlink(other, join(runs, "100/receipt/nested"), "dir");
     const active = join(f.store, "tmp", "b".repeat(24));
     const unrelated = join(f.store, "tmp", "other");
+    const notes = join(runs, "100/notes");
     await mkdir(active);
     await mkdir(unrelated);
+    await mkdir(notes);
+    await writeFile(join(notes, "keep.txt"), "keep");
     const yesterday = new Date(Date.now() - 86400000);
     await utimes(unrelated, yesterday, yesterday);
+    await utimes(notes, yesterday, yesterday);
     await cli(f, ["put"], { ...input, INPUT_OVERWRITE: "true" });
     await cli(f, ["prune"], { LUX_CI_STORE_MAX_BYTES: "0" });
+    await assert.rejects(
+      cli(f, ["put"], {
+        ...input,
+        INPUT_NAME: "notes",
+        INPUT_OVERWRITE: "true",
+      }),
+      /ENOENT/,
+    );
+    assert.equal(await readFile(join(notes, "keep.txt"), "utf8"), "keep");
     assert.equal(await readFile(join(other, "note"), "utf8"), "keep");
     assert.deepEqual((await readdir(join(f.store, "tmp"))).sort(), [
       "b".repeat(24),
