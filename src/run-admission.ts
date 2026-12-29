@@ -415,7 +415,7 @@ export async function startQueuedRun(store: PostgresStore, agentId: string) {
       const reason = waiting(error);
       if (reason) {
         await store.query(
-          "UPDATE lux_run_admissions SET reason=$3,last_attempt_at=now(),next_attempt_at=now()+interval '15 seconds' WHERE owner=$1 AND id=$2",
+          "UPDATE lux_run_admissions SET reason=$3,failures=0,last_attempt_at=now(),next_attempt_at=now()+interval '15 seconds' WHERE owner=$1 AND id=$2",
           [store.owner, row.id, reason],
         );
         await publish(store, { ...row, reason });
