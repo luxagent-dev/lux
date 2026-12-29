@@ -1,8 +1,10 @@
 "use client";
+import { SettingRoot } from "./ui";
+
 import { ReadError, readFailure } from "./read-error.tsx";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import {
   AppIcon,
@@ -626,7 +628,7 @@ export function AgentConnectionDialog({
     }
   }
   return (
-    <Dialog.Root
+    <SettingRoot
       open
       onOpenChange={(open) => {
         if (!open) close();
@@ -831,6 +833,6 @@ export function AgentConnectionDialog({
         </section>
         <AgentApprovals request={request} />
       </DialogFrame>
-    </Dialog.Root>
+    </SettingRoot>
   );
 }

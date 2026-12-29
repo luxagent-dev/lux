@@ -1,3 +1,8 @@
+import { useUnsavedChanges } from "./use-unsaved-changes";
+import { MODELS } from "../src/models.ts";
+import { SettingRoot } from "./ui";
+import { useContext as useInline } from "react";
+import { InlineId } from "./ui";
 import { ReadError, useRead } from "./read-error.tsx";
 import {
   creditsOffered,
@@ -29,7 +34,7 @@ import {
 import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Collapsible } from "./ui.tsx";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
 import { PlusIcon, TrashIcon } from "./icons.tsx";
@@ -79,7 +84,6 @@ import {
   currentModel,
   DEFAULT_MODEL,
   MODEL_IDS,
-  MODELS,
   modelProvider,
   modelRates,
   type ModelId,
@@ -346,6 +350,9 @@ export function EditorDialog({
     );
   const [defaults] = useState(() => draftFor(editor, state));
   const [draft, setDraft] = useState(defaults);
+  const inline = useInline(InlineId) === "editor",
+    dirty = JSON.stringify(defaults) !== JSON.stringify(draft);
+
   const selectedModel =
     draft.model ||
     // The account default is only for new agents.
@@ -840,6 +847,7 @@ export function EditorDialog({
     }
   }
 
+  useUnsavedChanges(inline && dirty && !saving);
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     void save(
@@ -860,7 +868,7 @@ export function EditorDialog({
   };
 
   return (
-    <Dialog.Root
+    <SettingRoot
       open
       onOpenChange={(open) => {
         if (!open && !saving) close();
@@ -874,42 +882,44 @@ export function EditorDialog({
         closeDisabled={saving}
         wide={editor.type === "agent" || editor.type === "setup"}
         footer={
-          <>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={saving}
-              onClick={close}
-            >
-              Cancel
-            </Button>
-            {!editor.rerun ? (
+          inline && !dirty ? null : (
+            <>
               <Button
-                id="save-editor"
-                form="editor-form"
-                type="submit"
-                disabled={saving || filesBusy || needsKey}
+                type="button"
+                variant="secondary"
+                disabled={saving}
+                onClick={inline ? () => setDraft(defaults) : close}
               >
-                {editor.type === "setup" ||
-                (editor.type === "agent" && !editor.id && !editor.copy)
-                  ? "Save without running"
-                  : actionFor(editor)}
+                {inline ? "Discard" : "Cancel"}
               </Button>
-            ) : null}
-            {editor.rerun ||
-            editor.type === "setup" ||
-            (editor.type === "agent" && (!editor.id || editor.copy)) ? (
-              <Button
-                id="save-run-editor"
-                className="primary-action"
-                form="editor-form"
-                type="submit"
-                disabled={saving || filesBusy || needsKey}
-              >
-                {editor.rerun ? "Save and run now" : "Start testing"}
-              </Button>
-            ) : null}
-          </>
+              {!editor.rerun ? (
+                <Button
+                  id="save-editor"
+                  form="editor-form"
+                  type="submit"
+                  disabled={saving || filesBusy || needsKey}
+                >
+                  {editor.type === "setup" ||
+                  (editor.type === "agent" && !editor.id && !editor.copy)
+                    ? "Save without running"
+                    : actionFor(editor)}
+                </Button>
+              ) : null}
+              {editor.rerun ||
+              editor.type === "setup" ||
+              (editor.type === "agent" && (!editor.id || editor.copy)) ? (
+                <Button
+                  id="save-run-editor"
+                  className="primary-action"
+                  form="editor-form"
+                  type="submit"
+                  disabled={saving || filesBusy || needsKey}
+                >
+                  {editor.rerun ? "Save and run now" : "Start testing"}
+                </Button>
+              ) : null}
+            </>
+          )
         }
       >
         <form
@@ -1612,7 +1622,7 @@ export function EditorDialog({
         </form>
       </DialogFrame>
       {providerKeyDialog}
-    </Dialog.Root>
+    </SettingRoot>
   );
 }
 

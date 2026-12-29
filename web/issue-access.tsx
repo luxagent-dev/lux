@@ -1,6 +1,8 @@
+import { useUnsavedChanges } from "./use-unsaved-changes";
+import RadioCards from "./uiarc/radio-cards/radio-cards";
 import { useEffect, useState } from "react";
 import { Button } from "./arc/button.tsx";
-import { trackerName, EditActions, useIssueEdits } from "./issue-settings.tsx";
+import { trackerName, EditActions } from "./issue-settings.tsx";
 import { Select } from "./arc/select.tsx";
 import { SettingsList, SettingsRow } from "./ui.tsx";
 import { readFailure } from "./read-error.tsx";
@@ -49,7 +51,7 @@ export function IssueAccess({
   const client = clients?.find((c) => c.id === clientId) ?? clients?.[0];
   const allowed = !!(project && client?.projects.includes(project.id));
   const dirty = change !== undefined && change !== allowed;
-  useIssueEdits(dirty);
+  useUnsavedChanges(dirty);
   if (!clients || !overview)
     return error ? (
       <p role="alert">{error}</p>
@@ -142,25 +144,25 @@ export function IssueAccess({
               />
             }
           />
-          <SettingsRow
-            label="Issue access"
-            value={
-              <Select
-                aria-label="Issue access"
-                value={(change ?? allowed) ? "approve" : "read"}
-                disabled={
-                  busy || (!allowed && (!supported || !client.writable))
+          <div className="arc-choices">
+            <h2>Issue access</h2>
+            <RadioCards
+              layout="list"
+              aria-label="Issue access"
+              value={(change ?? allowed) ? "approve" : "read"}
+              disabled={busy || (!allowed && (!supported || !client.writable))}
+              options={[
+                { value: "read", label: "Read only" },
+                { value: "approve", label: "Ask each time" },
+              ]}
+              onValueChange={(value) => {
+                if (value) {
+                  setChange(value === "approve");
+                  setSaved(false);
                 }
-                items={{ read: "Read only", approve: "Ask each time" }}
-                onValueChange={(value) => {
-                  if (value) {
-                    setChange(value === "approve");
-                    setSaved(false);
-                  }
-                }}
-              />
-            }
-          />
+              }}
+            />
+          </div>
         </SettingsList>
       </div>
       {!supported ? (

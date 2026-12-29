@@ -1,3 +1,10 @@
+import { useUnsavedChanges } from "./use-unsaved-changes";
+import { Handoff } from "./direct-connection";
+import { JiraConnection } from "./jira";
+const ignoreSummary = () => {};
+import RadioCards from "./uiarc/radio-cards/radio-cards";
+import { openDetail, detailId, backToList } from "./settings-detail";
+import Skeleton from "./uiarc/skeleton/skeleton";
 import { useEffect, useState } from "react";
 import { Button } from "./arc/button.tsx";
 import { Select } from "./arc/select.tsx";
@@ -16,10 +23,10 @@ type Overview = Awaited<ReturnType<typeof issueSettings>>;
 type Detail = Awaited<ReturnType<typeof projectIssues>>;
 type Project = Overview["projects"][number];
 export const trackers = {
-  lux: "Lux only",
+  lux: "None",
   linear: "Linear",
   jira: "Jira",
-  github: "GitHub",
+  github: "GitHub Issues",
 };
 const destinations = {
   linear: "Linear team",
@@ -43,40 +50,9 @@ function projectSummary(project: Project) {
 const modes = {
   manual: "Manually",
   high: "High and critical",
-  all: "All confirmed",
+  all: "All confirmed findings",
 };
 
-export function useIssueEdits(dirty: boolean) {
-  useEffect(() => {
-    if (!dirty) return;
-    const leave = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    const navigate = (event: Event) => {
-      if (
-        event.target instanceof Element &&
-        (event.type === "click"
-          ? event.target.closest('a[href]:not([target="_blank"])')
-          : event.target.matches("#workspace-settings-section")) &&
-        !window.confirm("Discard unsaved changes?")
-      ) {
-        event.preventDefault();
-        if (event.target instanceof HTMLSelectElement)
-          event.target.value = window.location.hash.split("/")[1] ?? "";
-        event.stopPropagation();
-      }
-    };
-    window.addEventListener("beforeunload", leave);
-    document.addEventListener("click", navigate, true);
-    document.addEventListener("change", navigate, true);
-    return () => {
-      window.removeEventListener("beforeunload", leave);
-      document.removeEventListener("click", navigate, true);
-      document.removeEventListener("change", navigate, true);
-    };
-  }, [dirty]);
-}
 export function EditActions({
   save,
   discard,
@@ -153,7 +129,7 @@ export function IssueSettings({
 }) {
   const [retry, setRetry] = useState(0),
     [data, setData] = useState<Overview>(),
-    [selected, select] = useState<Project>(),
+    selected = data?.projects.find((p) => p.id === detailId()),
     [error, setError] = useState("");
   useEffect(() => {
     if (connecting) return;
@@ -178,7 +154,8 @@ export function IssueSettings({
         project={selected}
         connect={connect}
         connecting={connecting}
-        back={() => select(undefined)}
+        key={selected.id}
+        back={() => backToList("issue-tracking")}
         saved={(project) => {
           setData({
             ...data,
@@ -186,7 +163,6 @@ export function IssueSettings({
               p.id === project.id ? project : p,
             ),
           });
-          select(project);
         }}
       />
     );
@@ -199,7 +175,7 @@ export function IssueSettings({
           <Button onClick={() => setRetry(retry + 1)}>Try again</Button>
         </div>
       ) : !data ? (
-        <p role="status">Loading projects…</p>
+        <Skeleton label="Loading projects" lines={4} />
       ) : (
         <>
           {data.projects.length ? (
@@ -214,7 +190,8 @@ export function IssueSettings({
                         <ItemDescription>{projectSummary(p)}</ItemDescription>
                       </ItemContent>
                     }
-                    onClick={() => select(p)}
+                    returnKey={p.id}
+                    onClick={() => openDetail("issue-tracking", p.id)}
                   />
                 ))}
               </SettingsList>
@@ -258,7 +235,6 @@ function ProjectForm({
   request,
   edit,
   project,
-  connect,
   back,
   saved,
   connecting,
@@ -278,6 +254,8 @@ function ProjectForm({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [success, setSuccess] = useState(false);
+  const [revision, refresh] = useState(0);
+  const resume = () => refresh((x) => x + 1);
   const { tracker, mode } = draft;
   const [explicit, setExplicit] = useState(false);
   const dirty =
@@ -285,7 +263,7 @@ function ProjectForm({
   // An older Linear default has a selected tracker even without a revision.
   const selectedTracker =
     !project.revision && project.tracker === "lux" && !dirty ? null : tracker;
-  useIssueEdits(dirty);
+  useUnsavedChanges(dirty);
   useEffect(() => {
     let live = true;
     void request<Detail>(path)
@@ -303,11 +281,22 @@ function ProjectForm({
     if (!edit || tracker === "lux" || connecting) return;
     let live = true;
     setOptions(undefined);
+    setError("");
     void request<Destination[]>(
       "/api/issue-tracking/destinations?tracker=" + tracker,
     )
       .then((value) => {
-        if (live) setOptions(value);
+        if (live) {
+          setOptions(value);
+          if (revision > 0 && value.length === 1 && !draft.destination) {
+            const target = value[0]!;
+            setDraft((d) => ({
+              ...d,
+              destination: target.destination,
+              connection: target.connection,
+            }));
+          }
+        }
       })
       .catch((e) => {
         if (live) setError(readFailure(e).message);
@@ -315,8 +304,9 @@ function ProjectForm({
     return () => {
       live = false;
     };
-  }, [tracker, request, edit, connecting]);
+  }, [tracker, request, edit, connecting, revision, project.active]);
   const change = (value: Partial<Settings>) => {
+    if (value.tracker) refresh(0);
     setDraft({ ...draft, ...value });
     setError("");
     setSuccess(false);
@@ -362,98 +352,152 @@ function ProjectForm({
       </h1>
       <div className="issue-rows">
         <SettingsList>
-          <SettingsRow
-            label="Issue tracker"
-            value={
-              edit ? (
-                <Select
-                  aria-label="Issue tracker"
-                  disabled={busy}
-                  placeholder="No default"
-                  items={trackers}
-                  value={selectedTracker}
-                  onValueChange={(next) => {
-                    if (!next || next === selectedTracker) return;
-                    setExplicit(!project.revision && project.tracker === "lux");
-                    change({
-                      tracker: next as Tracker,
-                      destination: "",
-                      connection: "",
-                      mode: "manual",
-                    });
-                  }}
-                />
-              ) : (
-                trackerName(project)
-              )
-            }
-          />
+          <div className="arc-choices">
+            <h2 id="tracker">External issue tracker</h2>
+            <p>
+              Every finding stays in Lux. Choose where to also create issues.
+            </p>
+            {edit ? (
+              <RadioCards
+                layout="list"
+                aria-labelledby="tracker"
+                disabled={busy}
+                value={selectedTracker}
+                options={["linear", "jira", "github", "lux"].map((value) => ({
+                  value,
+                  label: trackers[value as Tracker],
+                }))}
+                onValueChange={(next) => {
+                  if (!next || next === selectedTracker) return;
+                  setExplicit(!project.revision && project.tracker === "lux");
+                  change({
+                    tracker: next as Tracker,
+                    destination: "",
+                    connection: "",
+                    mode: "manual",
+                  });
+                }}
+              />
+            ) : (
+              <span>{trackerName(project)}</span>
+            )}
+          </div>
           {tracker !== "lux" ? (
             <>
-              <SettingsRow
-                label={destinations[tracker]}
-                value={
-                  edit ? (
-                    <Select
-                      aria-label={destinations[tracker]}
-                      disabled={busy || !options?.length}
-                      value={selected?.destination ?? null}
-                      placeholder={
-                        options
-                          ? "Choose a destination"
-                          : error
-                            ? "Unavailable"
-                            : "Loading…"
-                      }
-                      items={Object.fromEntries(
-                        (options ?? []).map((o) => [o.destination, o.label]),
-                      )}
-                      onValueChange={(next) => {
-                        const o = options?.find((o) => o.destination === next);
-                        if (o && o !== selected)
-                          change({
-                            destination: o.destination,
-                            connection: o.connection,
-                            mode: "manual",
-                          });
-                      }}
+              {edit && options && !options.length ? (
+                <div className="inline-setup">
+                  {tracker === "jira" ? (
+                    <JiraConnection
+                      compact
+                      direct
+                      request={request}
+                      onSummary={ignoreSummary}
+                      afterSave={resume}
                     />
                   ) : (
-                    project.label
-                  )
-                }
-              />
-              <SettingsRow
-                label="Create issues"
-                value={
-                  edit && tracker !== "github" ? (
-                    <Select
-                      aria-label="Create issues"
+                    <>
+                      <span className="hint">
+                        {tracker === "github"
+                          ? "Choose a private repository on GitHub."
+                          : "Connect a workspace with a private Linear team."}
+                      </span>
+                      <Handoff
+                        label="Connect"
+                        service={trackers[tracker]}
+                        path={
+                          tracker === "linear"
+                            ? "/api/integrations/linear/start"
+                            : "/api/integrations/github/start"
+                        }
+                        refresh={resume}
+                      />
+                    </>
+                  )}
+                </div>
+              ) : (
+                <SettingsRow
+                  label={destinations[tracker]}
+                  value={
+                    edit ? (
+                      <Select
+                        aria-label={destinations[tracker]}
+                        disabled={busy || !options?.length}
+                        value={selected?.destination ?? null}
+                        placeholder={
+                          options
+                            ? "Choose a destination"
+                            : error
+                              ? "Unavailable"
+                              : "Loading…"
+                        }
+                        items={Object.fromEntries(
+                          (options ?? []).map((o) => [o.destination, o.label]),
+                        )}
+                        onValueChange={(next) => {
+                          const o = options?.find(
+                            (o) => o.destination === next,
+                          );
+                          if (o && o !== selected)
+                            change({
+                              destination: o.destination,
+                              connection: o.connection,
+                              mode: "manual",
+                            });
+                        }}
+                      />
+                    ) : (
+                      project.label
+                    )
+                  }
+                />
+              )}
+              {(!edit || !!options?.length) && (
+                <div className="arc-choices">
+                  <h2 id="rule">Create issues</h2>
+                  {edit && tracker !== "github" ? (
+                    <RadioCards
+                      aria-labelledby="rule"
+                      layout="list"
                       value={mode}
                       disabled={busy || !selected}
-                      items={modes}
-                      onValueChange={(next) => {
-                        if (next) change({ mode: next as Settings["mode"] });
-                      }}
+                      options={[
+                        {
+                          value: "manual",
+                          label: modes.manual,
+                          description: "Choose which findings become issues.",
+                        },
+                        {
+                          value: "high",
+                          label: modes.high,
+                          description:
+                            "Automatically create issues for confirmed high and critical bugs.",
+                        },
+                        {
+                          value: "all",
+                          label: modes.all,
+                          description:
+                            "Automatically create an issue for every confirmed bug.",
+                        },
+                      ]}
+                      onValueChange={(next) =>
+                        change({ mode: next as Settings["mode"] })
+                      }
                     />
                   ) : tracker === "github" ? (
-                    "Drafts only"
+                    <p>
+                      Manual drafts only. Review and submit each issue on
+                      GitHub.
+                    </p>
                   ) : (
                     modes[mode]
-                  )
-                }
-              />
+                  )}
+                </div>
+              )}
             </>
           ) : null}
         </SettingsList>
       </div>
-      {tracker === "lux" ? (
-        <p className="hint">
-          {project.revision || dirty
-            ? "Findings stay in Lux."
-            : "You can file issues manually from a finding."}
-        </p>
-      ) : (
+      {tracker === "lux" ? null : (
         <>
           {edit &&
           !project.revision &&
@@ -469,19 +513,10 @@ function ProjectForm({
               </Button>
             </div>
           ) : null}
-          {edit && options && !options.length ? (
-            <div className="issue-connections">
-              <p className="hint">
-                {tracker === "linear"
-                  ? "Connect a private Linear team or choose another tracker."
-                  : tracker === "github"
-                    ? "Give Lux access to a private repository or choose another tracker."
-                    : "Connect Jira to choose a space."}
-              </p>
-              <Button onClick={connect}>Manage connections</Button>
-            </div>
-          ) : null}
-          {!project.active && tracker === project.tracker && !selected ? (
+          {!project.active &&
+          tracker === project.tracker &&
+          !selected &&
+          (!edit || !!options?.length) ? (
             <p role="status">
               {edit
                 ? "The connection changed. Choose a destination again."

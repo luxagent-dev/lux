@@ -1,9 +1,13 @@
+import { useUnsavedChanges } from "./use-unsaved-changes";
+import { SettingRoot } from "./ui";
+import { useContext as useInline } from "react";
+import { InlineId } from "./ui";
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { workspaceApi } from "./workspace-api.ts";
 import { flushSync } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+
 import { Input } from "@cloudflare/kumo/components/input";
 import type { RequestFn } from "./model.ts";
 import type { RepairSettings } from "../src/repair-plan.ts";
@@ -137,6 +141,8 @@ export function FixSettingsDialog({
   onSaved: () => void;
   onClose: () => void;
 }) {
+  const inline = useInline(InlineId) === "project-fix-settings";
+  const [original, setOriginal] = useState<RepairSettings>();
   const [settings, setSettings] = useState<RepairSettings>();
   const [installations, setInstallations] = useState<Installation[]>();
   const [repositories, setRepositories] = useState<string[]>([]);
@@ -151,7 +157,10 @@ export function FixSettingsDialog({
       const value = await request<{ settings: RepairSettings }>(
         `/api/projects/${projectId}/repairs`,
       );
-      if (!signal.aborted) setSettings(value.settings);
+      if (!signal.aborted) {
+        setSettings(value.settings);
+        setOriginal(value.settings);
+      }
     },
     [projectId, request],
   );
@@ -189,6 +198,8 @@ export function FixSettingsDialog({
   const firstFailure =
     failures.find((failure) => failure.status !== 403) ?? failures[0];
 
+  const dirty = JSON.stringify(original) !== JSON.stringify(settings);
+  useUnsavedChanges(inline && dirty && !saving);
   const update = (change: Partial<RepairSettings>) =>
     setSettings((current) => current && { ...current, ...change });
 
@@ -226,7 +237,7 @@ export function FixSettingsDialog({
   ];
 
   return (
-    <Dialog.Root
+    <SettingRoot
       open
       onOpenChange={(open) => {
         if (!open) onClose();
@@ -238,10 +249,14 @@ export function FixSettingsDialog({
         description={`For every agent in ${projectName || "this project"}.`}
         onClose={onClose}
         footer={
-          readOnly ? undefined : (
+          readOnly || (inline && !dirty) ? undefined : (
             <>
-              <Button type="button" variant="secondary" onClick={onClose}>
-                Cancel
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={inline ? () => setSettings(original) : onClose}
+              >
+                {inline ? "Discard" : "Cancel"}
               </Button>
               <Button
                 type="submit"
@@ -467,6 +482,6 @@ export function FixSettingsDialog({
           </form>
         )}
       </DialogFrame>
-    </Dialog.Root>
+    </SettingRoot>
   );
 }

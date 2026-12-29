@@ -1,4 +1,9 @@
 "use client";
+import { FindingActivity } from "./finding-activity";
+import { RunSteps } from "./run-steps";
+import { InlineId } from "./ui";
+import { ProjectDetail, openDetail, backToList } from "./settings-detail";
+
 import {
   creditsModel,
   creditsOffered,
@@ -1480,31 +1485,6 @@ export function Dashboard({
     },
     [refresh],
   );
-  // The workspace list holds project summaries; load the full project first.
-  const editProject = async (id: string) => {
-    try {
-      const project = await request<State["projects"][number]>(
-        `/api/projects/${id}`,
-      );
-      setState((current) =>
-        current
-          ? {
-              ...current,
-              projects: [
-                ...current.projects.filter((p) => p.id !== project.id),
-                project,
-              ],
-            }
-          : current,
-      );
-      closeSettings();
-      setEditor({ type: "project", id });
-    } catch (cause) {
-      setNotice(
-        cause instanceof Error ? cause.message : "Cannot load project.",
-      );
-    }
-  };
   // A link can open the form for someone who may only look.
   const refused = !!investigation && !!state && !allowed(state, "write");
   useEffect(() => {
@@ -1844,7 +1824,7 @@ export function Dashboard({
             label: "Last 30 days",
             icon: <ActivityIcon />,
             separator: true,
-            select: () => setDialog("activity"),
+            select: () => navigate("workspace/activity"),
           },
         ]
       : []),
@@ -2062,47 +2042,117 @@ export function Dashboard({
         }
       />
     ) : null;
+  const sectionDetail = route.name === "workspace" ? route.detail : undefined;
+  const [action, pid] = sectionDetail?.split(":") ?? [];
+  const toGeneral = () => backToList("general");
+  const inline = (id: string, content: ReactNode) => (
+    <InlineId.Provider value={id}>{settingsSurface(content)}</InlineId.Provider>
+  );
   const settingsPage =
     route.name === "workspace" ? (
       <DeferredContent>
         <WorkspaceSettingsPage
+          key={currentWorkspace?.owner}
           section={route.section}
           notice={noticeBanner}
           more={settings.filter(
             ({ label, theme }) =>
               !theme &&
+              ![
+                "Connections",
+                "Agent access",
+                "AI provider keys",
+                "Credentials",
+                "Last 30 days",
+                "Lux API tokens",
+              ].includes(label) &&
               label !== "Workspace settings" &&
               !(label === "Usage and billing" && state.hosted),
           )}
           workspaceName={
             currentWorkspace ? workspaceName(currentWorkspace) : "Lux"
           }
+          detail={sectionDetail}
           sections={[
             ...(can("admin")
               ? [
                   {
                     id: "general" as const,
                     label: "General",
-                    content: settingsSurface(
-                      <>
-                        {companyAdmin ? (
-                          <WorkspaceRename
-                            request={request}
-                            renamed={() => location.reload()}
-                          />
-                        ) : null}
-                        <WorkspaceDialog
-                          openProjectFixSettings={openProjectFixSettings}
-                          editProject={(id) => void editProject(id)}
-                          state={state}
+                    ownHeading: !!pid && /^(edit|fix)$/.test(action!),
+                    content:
+                      pid && /^(edit|fix)$/.test(action!) ? (
+                        <ProjectDetail
+                          key={sectionDetail}
+                          id={pid}
                           request={request}
-                          close={closeSettings}
-                          refresh={refresh}
-                          notify={notify}
-                          confirmChoice={confirmChoice}
+                          render={(project) =>
+                            action === "edit"
+                              ? inline(
+                                  "editor",
+                                  <EditorDialog
+                                    editor={{ type: "project", id: pid }}
+                                    openProviderKeys={openProviderKeys}
+                                    providerKeyDialog={providerKeyDialog}
+                                    state={{
+                                      ...state,
+                                      projects: [
+                                        project,
+                                        ...state.projects.filter(
+                                          (x) => x.id !== pid,
+                                        ),
+                                      ],
+                                    }}
+                                    request={request}
+                                    close={toGeneral}
+                                    refresh={refresh}
+                                    start={startSaved}
+                                    notify={notify}
+                                    confirmChoice={confirmChoice}
+                                    onCreated={() => {}}
+                                  />,
+                                )
+                              : inline(
+                                  "project-fix-settings",
+                                  <FixSettingsDialog
+                                    projectName={project.name}
+                                    projectId={pid}
+                                    request={request}
+                                    readOnly={!can("admin")}
+                                    onSaved={() =>
+                                      setFixesRevision((v) => v + 1)
+                                    }
+                                    onClose={toGeneral}
+                                  />,
+                                )
+                          }
                         />
-                      </>,
-                    ),
+                      ) : (
+                        settingsSurface(
+                          <>
+                            {companyAdmin ? (
+                              <WorkspaceRename
+                                request={request}
+                                renamed={() => location.reload()}
+                              />
+                            ) : null}
+                            <WorkspaceDialog
+                              openProjectFixSettings={(id) =>
+                                openDetail("general", "fix:" + id)
+                              }
+                              editProject={(id) =>
+                                openDetail("general", "edit:" + id)
+                              }
+                              state={state}
+                              request={request}
+                              close={closeSettings}
+                              refresh={refresh}
+                              notify={notify}
+                              confirmChoice={confirmChoice}
+                            />
+                          </>,
+                        )
+                      ),
                   },
                 ]
               : []),
@@ -2118,7 +2168,7 @@ export function Dashboard({
                         request={request}
                         edit={can("credentials")}
                         connecting={dialog === "integrations"}
-                        connect={() => setDialog("integrations")}
+                        connect={() => navigate("workspace/connections")}
                       />
                     ),
                   },
@@ -2133,7 +2183,7 @@ export function Dashboard({
                       <IssueAccess
                         key={currentWorkspace?.owner}
                         request={request}
-                        connect={() => setDialog("connections")}
+                        connect={() => navigate("workspace/agent-access")}
                       />
                     ),
                   },
@@ -2182,8 +2232,136 @@ export function Dashboard({
                   },
                 ]
               : []),
+            ...(can("credentials")
+              ? [
+                  {
+                    id: "connections" as const,
+                    label: "Connections",
+                    content: inline(
+                      "connections-dialog",
+                      <ConnectionsDialog
+                        manageTrackers={can("credentials")}
+                        manageLinear={can("run") || can("admin")}
+                        hosted={!!state.hosted}
+                        agents={state.agents}
+                        projects={state.projects}
+                        canManageEmail={can("admin")}
+                        request={request}
+                        close={closeSettings}
+                        notify={notify}
+                      />,
+                    ),
+                  },
+                ]
+              : []),
+            ...(state.hosted
+              ? [
+                  ...(can("admin")
+                    ? [
+                        {
+                          id: "agent-access" as const,
+                          label: "Agent access",
+                          content: inline(
+                            "agent-connections",
+                            <AgentConnectionDialog
+                              request={request}
+                              close={closeSettings}
+                            />,
+                          ),
+                        },
+                      ]
+                    : []),
+                  ...(!state.permissions
+                    ? [
+                        {
+                          id: "api-tokens" as const,
+                          label: "Lux API tokens",
+                          ownHeading: true,
+                          content: inline(
+                            "token-editor",
+                            <TokenDialog
+                              inline
+                              operator={state.operator}
+                              request={request}
+                              close={closeSettings}
+                            />,
+                          ),
+                        },
+                      ]
+                    : []),
+                  ...(can("credentials")
+                    ? [
+                        {
+                          id: "provider-keys" as const,
+                          label: "AI provider keys",
+                          content: inline(
+                            "openai-editor",
+                            <OpenAISettingsDialog
+                              initialProvider={keyProvider}
+                              model={state.model}
+                              request={request}
+                              close={closeSettings}
+                              refresh={refresh}
+                            />,
+                          ),
+                        },
+                        {
+                          id: "credentials" as const,
+                          label: "Credentials",
+                          content: inline(
+                            "editor",
+                            <EditorDialog
+                              editor={{ type: "credential" }}
+                              openProviderKeys={openProviderKeys}
+                              providerKeyDialog={providerKeyDialog}
+                              state={state}
+                              request={request}
+                              close={() => navigate("workspace/agent-access")}
+                              refresh={refresh}
+                              start={startSaved}
+                              notify={notify}
+                              confirmChoice={confirmChoice}
+                              onCreated={() => {}}
+                            />,
+                          ),
+                        },
+                      ]
+                    : []),
+                ]
+              : []),
+            ...(can("read") && state.role !== "billing"
+              ? [
+                  {
+                    id: "activity" as const,
+                    label: "Last 30 days",
+                    content: inline(
+                      "activity",
+                      <ActivityDialog
+                        state={state}
+                        request={request}
+                        close={closeSettings}
+                      />,
+                    ),
+                  },
+                ]
+              : []),
             ...(state.hosted && can("billing")
-              ? [{ id: "usage" as const, label: "Usage and billing" }]
+              ? [
+                  {
+                    id: "usage" as const,
+                    label: "Usage and billing",
+                    ownHeading: true,
+                    content: settingsSurface(
+                      <UsagePage
+                        inline
+                        state={state}
+                        request={request}
+                        manageCredits={() => setDialog("billing")}
+                        manageLimits={() => navigate("workspace/general")}
+                      />,
+                    ),
+                  },
+                ]
               : []),
             ...(companyAdmin
               ? [
@@ -3417,7 +3595,7 @@ function workspaceSettingsActions(
     {
       label: "Usage and billing",
       icon: <BillingIcon />,
-      select: () => navigate("usage"),
+      select: () => navigate(state.hosted ? "workspace/usage" : "usage"),
     },
     {
       label: "Workspace settings",
@@ -3429,7 +3607,7 @@ function workspaceSettingsActions(
           {
             label: "Agent access",
             icon: <AgentIcon />,
-            select: () => setDialog("connections"),
+            select: () => navigate("workspace/agent-access"),
           },
           ...(state.permissions
             ? []
@@ -3437,25 +3615,25 @@ function workspaceSettingsActions(
                 {
                   label: "Lux API tokens",
                   icon: <TokenIcon />,
-                  select: () => setDialog("tokens"),
+                  select: () => navigate("workspace/api-tokens"),
                 },
               ]),
           {
             label: "AI provider keys",
             icon: <KeyIcon />,
-            select: () => setDialog("openai"),
+            select: () => navigate("workspace/provider-keys"),
           },
           {
             label: "Credentials",
             icon: <KeyIcon />,
-            select: () => openEditor({ type: "credential" }),
+            select: () => navigate("workspace/credentials"),
           },
         ]
       : []),
     {
       label: "Connections",
       icon: <ConnectionIcon />,
-      select: () => setDialog("integrations"),
+      select: () => navigate("workspace/connections"),
     },
     // On a self-hosted server the owner's password is a server setting.
     ...(state.identity === "local" && !state.operator
@@ -6494,32 +6672,11 @@ function FindingView({
           </DeferredContent>
         ) : null}
 
-        <Collapsible.Root>
-          <Collapsible.DefaultTrigger>Activity</Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel className="options-panel" keepMounted>
-            {activity.length ? (
-              activity
-                // Older releases saved the closing reason as its own row.
-                .filter((event) => event.kind !== "closeReason")
-                .map((event) => (
-                  <div className="queue-activity-row" key={event.id}>
-                    <span className="queue-activity-change">
-                      {queueActivityLabel(event, workflow, memberItems)}
-                    </span>
-                    <span className="sub">
-                      {event.actor || event.actorUserId} ·{" "}
-                      {date(event.createdAt)}
-                    </span>
-                    {event.reason ? (
-                      <p className="queue-activity-reason">{event.reason}</p>
-                    ) : null}
-                  </div>
-                ))
-            ) : (
-              <p className="sub">No queue changes yet.</p>
-            )}
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
+        <FindingActivity
+          key={"activity:" + finding.id}
+          activity={activity}
+          label={(event) => queueActivityLabel(event, workflow, memberItems)}
+        />
         <FindingHistoryPanel
           key={`${finding.id}:${finding.duplicateOf || ""}`}
           finding={finding}
@@ -8044,6 +8201,7 @@ function RunOverview({
   ));
   return (
     <div className="run-overview">
+      {run.state === "completed" && <RunSteps detail={detail} />}
       {run.stopReason &&
       !repeats.length &&
       (["failed", "blocked"].includes(run.state) ||
