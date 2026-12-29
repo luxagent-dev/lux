@@ -185,9 +185,10 @@ async function rotatingSelection(
 // Fill a short page from the front of each queue, so removing a singleton
 // between ticks doesn't strand its neighbour just before the page boundary.
 //
-// Larger queues occupy a whole page. Plain intervals can start in order.
-// When a wait or a deadline needs attention, keep the oldest five and one
-// new arrival. The other rows get checked in groups of at least 14 per visit.
+// Larger queues occupy a whole page. Keep the oldest five and one new
+// arrival. Rotate the rest in groups of at least 14. Plain intervals have
+// no missed-time deadline, so give each group two visits to start in order.
+// Once anyone is waiting or has a deadline, rotate on every visit.
 export async function dueSchedules(tick: number) {
   const result = await database().query<{
     owner: string;
@@ -209,9 +210,8 @@ export async function dueSchedules(tick: number) {
        FROM due
      ), ranked AS (
        SELECT *,(count(*) FILTER (WHERE place<=$2::bigint) OVER ()+$2-1)/$2 AS pages,
-         CASE WHEN bool_and(waiting IS NULL AND NOT timed) OVER w THEN $2
-              WHEN bool_or(waiting IS NULL AND place>$3::bigint) OVER w THEN $3+1
-              ELSE $3 END AS reserved,
+         CASE WHEN bool_and(waiting IS NULL AND NOT timed) OVER w THEN 2 ELSE 1 END AS visits,
+         CASE WHEN bool_or(waiting IS NULL AND place>$3::bigint) OVER w THEN $3+1 ELSE $3 END AS reserved,
          row_number() OVER (PARTITION BY owner ORDER BY (place<=$3) DESC,(waiting IS NULL) DESC,place) AS choice
        FROM queues
        WINDOW w AS (PARTITION BY owner)
@@ -220,7 +220,7 @@ export async function dueSchedules(tick: number) {
          $1::bigint % pages AS page, $1::bigint / pages AS cycle
        FROM ranked
        WHERE CASE WHEN size<=$2 OR choice<=reserved THEN true
-         ELSE (choice-reserved-1 + ($1::bigint/pages)*($2-reserved)) % (size-reserved) < $2-reserved END
+         ELSE (choice-reserved-1 + ($1::bigint/pages/visits)*($2-reserved)) % (size-reserved) < $2-reserved END
      ), selected AS (
        SELECT * FROM places ORDER BY (batch=page) DESC,place,size,owner LIMIT $2
      )
