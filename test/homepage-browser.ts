@@ -229,7 +229,7 @@ try {
           .locator("[data-hero-background] canvas")
           .elementHandle();
         await page.emulateMedia({ reducedMotion: "reduce" });
-        await page.waitForFunction((canvas) => !canvas!.isConnected, old);
+        await page.waitForFunction((canvas) => !canvas.isConnected, old);
         await background(page, "drawn");
         await plays(page, false, "it stands still with reduced motion");
 
