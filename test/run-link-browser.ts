@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
+import { homepageSignIn } from "./homepage-sign-in.ts";
 import { performanceNext } from "./performance-next.ts";
 
 // Failure cases: fragments never reach the server; sign-in loses the run or
@@ -55,10 +56,6 @@ try {
     // the redirect contract, then use the real server session verifier.
     await context.route(`${app.clerkIssuer}/**`, (route) => route.abort());
     const page = await context.newPage();
-    // The landing page also links to sign-in from its footer.
-    const headerSignIn = page
-      .getByRole("navigation", { name: "Primary" })
-      .getByRole("link", { name: "Sign in", exact: true });
     // A signed-out person who opens an emailed invitation must keep it.
     const invitation = `/?workspaceInvite=${"a".repeat(43)}`;
     for (const suffix of ["", "&tracking=" + "a".repeat(2048)]) {
@@ -78,7 +75,7 @@ try {
         queue + "&findingInvite=" + queueToken,
       ]) {
         await page.goto(app.origin + path);
-        await headerSignIn.waitFor();
+        await homepageSignIn(page);
         assert.equal(new URL(page.url()).pathname, "/");
       }
       for (const suffix of ["", "&tracking=" + "a".repeat(2048)]) {
@@ -106,7 +103,7 @@ try {
     }
     for (const hash of ["", "#home", "#unknown"]) {
       await page.goto(app.origin + "/" + hash);
-      await headerSignIn.waitFor();
+      await homepageSignIn(page);
       assert.equal(new URL(page.url()).pathname, "/");
     }
     for (const hash of [
@@ -129,7 +126,7 @@ try {
       );
     }
     await page.goto(app.origin);
-    await headerSignIn.waitFor();
+    await homepageSignIn(page);
     await page.evaluate((id) => {
       window.location.hash = `run/${id}`;
     }, run.id);

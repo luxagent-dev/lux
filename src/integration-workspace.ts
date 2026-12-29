@@ -1,4 +1,60 @@
-import { unseal } from "./secrets.ts";
+import * as z from "zod";
+import { randomBytes } from "node:crypto";
+import { UserError } from "./user-error.ts";
+import { seal, unseal } from "./secrets.ts";
+
+export class ConnectionRestart extends UserError {
+  constructor() {
+    super("Connection expired. Start again.");
+  }
+}
+
+// Each tab gets its own return address from the provider. The address only
+// selects a page. Completing a connection requires the matching cookie
+// and a current workspace grant.
+export function connectionState(
+  provider: "github" | "linear",
+  owner: string,
+  actor: string,
+  returnTo = "",
+  recordId?: string,
+) {
+  return Buffer.from(
+    seal(
+      JSON.stringify({
+        owner,
+        actor,
+        returnTo,
+        ...(provider === "github"
+          ? { agentId: recordId }
+          : { findingId: recordId }),
+        nonce: randomBytes(32).toString("base64url"),
+      }),
+      provider + "-return",
+    ),
+    "base64",
+  ).toString("base64url");
+}
+
+export function connectionReturn(
+  provider: "github" | "linear",
+  state: string | null,
+) {
+  if (!state || state.length > 1024) return;
+  try {
+    return z
+      .object({
+        owner: z.string(),
+        actor: z.string(),
+        returnTo: z.string(),
+        agentId: z.string().uuid().optional(),
+        findingId: z.string().uuid().optional(),
+      })
+      .parse(JSON.parse(unseal(state, provider + "-return")));
+  } catch {
+    // Use the default page when the state has no return address.
+  }
+}
 
 // A callback returns from the provider without the original query. Read the
 // same sealed state as the provider handler, then check the current grant
@@ -6,12 +62,25 @@ import { unseal } from "./secrets.ts";
 export function integrationRequest(
   request: Request,
   cookie: (name: string) => string | undefined,
+  actor?: string,
 ) {
   const url = new URL(request.url);
   const route = url.pathname.match(
     /^\/api\/integrations\/(github|linear|notifications\/(slack|discord))\/(setup|callback)$/,
   );
   if (!route) return request;
+  const provider = route[1];
+  if (actor && (provider === "github" || provider === "linear")) {
+    const target = connectionReturn(provider, url.searchParams.get("state"));
+    if (target) {
+      const headers = new Headers(request.headers);
+      headers.set(
+        "x-lux-workspace",
+        target.actor === actor ? target.owner : actor,
+      );
+      return new Request(url, { headers });
+    }
+  }
   const [name, context] =
     route[1] === "github"
       ? (["lux_github_install", "github-install-state"] as const)
@@ -38,7 +107,20 @@ export function integrationRequest(
   }
 }
 
-export function connectionDestination(destination: URL, slug: string) {
+export function connectionDestination(
+  destination: URL,
+  slug: string,
+  attempt?: ReturnType<typeof connectionReturn>,
+) {
+  if (destination.searchParams.get("github") === "restart" && attempt?.agentId)
+    destination.hash = "agent/" + attempt.agentId;
+  if (
+    ["restart", "failed", "cancelled"].includes(
+      destination.searchParams.get("linear") ?? "",
+    ) &&
+    attempt?.findingId
+  )
+    destination.hash = "finding/" + attempt.findingId;
   const section = destination.hash.slice(1);
   if (["reviews", "checks", "agents", "findings"].includes(section)) {
     destination.pathname = "/" + slug + "/" + section;

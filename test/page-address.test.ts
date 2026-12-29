@@ -209,6 +209,15 @@ test(
         );
         assert.equal(target.href, "https://lux.example/northwind/" + name);
       }
+      for (const provider of ["github", "linear"]) {
+        const query = "?" + provider + "=restart";
+        const page = await openPage(
+          identity(actor),
+          pageAddress("/northwind/agents", query)!,
+        );
+        assert.equal(page?.path, "/northwind/agents" + query);
+        assert.equal(page?.address, "#agents");
+      }
       const id = crypto.randomUUID();
       await f.pool.query(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'project',$2,$3)",
@@ -392,6 +401,48 @@ test(
     }
   },
 );
+
+test("removing a connection result keeps the Agents page and its filters", async (t) => {
+  const { installPage, dashboardAddress, knownPath } =
+    await import("../web/address.ts");
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "location");
+  });
+  for (const [provider, result] of [
+    ["github", "restart"],
+    ["linear", "restart"],
+    ["github", "restart-repositories"],
+    ["github", "connected"],
+    ["linear", "connected"],
+    ["linear", "cancelled"],
+    ["linear", "failed"],
+    ["github", "repositories"],
+    ["github", "cancelled"],
+    ["github", "failed"],
+  ] as const) {
+    const url = new URL(
+      "https://lux.example/northwind/agents?mode=dark&sort=name",
+    );
+    url.searchParams.set(provider, result);
+    const record = provider === "github" ? "agentId" : "findingId";
+    if (result === "connected")
+      url.searchParams.set(record, crypto.randomUUID());
+    Object.assign(globalThis, { location: url });
+    const remove = installPage({
+      path: url.pathname + url.search,
+      requested: url.pathname,
+      slug: "northwind",
+      owner: "workspace",
+      address: "#agents?sort=name",
+    });
+    url.searchParams.delete(provider);
+    url.searchParams.delete(record);
+    assert.equal(dashboardAddress(), "#agents?sort=name");
+    url.searchParams.delete("sort");
+    assert.equal(knownPath(), false);
+    remove();
+  }
+});
 
 test("messages leave titles out and recognize an earlier workspace name and run link", async () => {
   const { messageLinks, mentionsRun } = await import("../src/message-links.ts");

@@ -169,9 +169,10 @@ function checkDeclaration(property, value, selector) {
 
 function checkCss(file) {
   const source = readFileSync(join(root, file), "utf8");
-  // Comments may mention values; blank them without moving line numbers.
-  const code = source.replace(/\/\*[\s\S]*?\*\//g, (comment) =>
-    comment.replace(/[^\n]/g, " "),
+  // Comments may mention values, and an import is not part of the selector
+  // after it; blank them without moving line numbers.
+  const code = source.replace(/\/\*[\s\S]*?\*\/|@import[^;]*;/g, (text) =>
+    text.replace(/[^\n]/g, " "),
   );
   const module = file.endsWith(".module.css");
   let first = true;

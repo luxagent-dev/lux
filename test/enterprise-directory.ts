@@ -3,6 +3,7 @@
 // and cross-organization membership must not grant access.
 import assert from "node:assert/strict";
 import { randomUUID, createHmac } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 const user = `user_directory_${randomUUID().replaceAll("-", "")}`;
 process.env.CLERK_SECRET_KEY = "sk_test_offline_fixture";
 process.env.LUX_OPERATOR_USER_IDS = user;
@@ -62,6 +63,74 @@ try {
       })
     ).status,
     200,
+  );
+
+  // A removal that was authorized while membership was manual has to respect
+  // directory activation that commits while it waits for the workspace lock.
+  assert.equal(
+    (
+      await call("/workspace/directory", "PUT", {
+        enabled: false,
+        roles: { "org:admin": "admin", "org:member": "viewer" },
+      })
+    ).status,
+    200,
+  );
+  const pendingMember = randomUUID();
+  await f.pool.query(
+    "INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,$3,$4,'viewer')",
+    [
+      pendingMember,
+      owner,
+      "clerk:directory_fixture_member",
+      "member@example.test",
+    ],
+  );
+  const activation = await f.pool.connect();
+  await activation.query("BEGIN");
+  await activation.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+    [owner],
+  );
+  const removal = call(`/workspace/members/${pendingMember}`, "DELETE");
+  let committed = false;
+  try {
+    let waiting = false;
+    for (let attempt = 0; attempt < 100 && !waiting; attempt++) {
+      waiting = Boolean(
+        (
+          await activation.query(
+            "SELECT 1 FROM pg_stat_activity WHERE wait_event='advisory' AND pg_backend_pid()=ANY(pg_blocking_pids(pid))",
+          )
+        ).rowCount,
+      );
+      if (!waiting) await delay(20);
+    }
+    assert(waiting, "The removal must be waiting for the workspace lock.");
+    await activation.query(
+      "UPDATE lux_workspace_directory SET enabled=true,revision=$2 WHERE owner=$1",
+      [owner, randomUUID()],
+    );
+    await activation.query("COMMIT");
+    committed = true;
+  } finally {
+    if (!committed) await activation.query("ROLLBACK");
+    activation.release();
+    await removal;
+  }
+  assert.equal((await removal).status, 409);
+  assert.equal(
+    (
+      await f.pool.query(
+        "SELECT revoked_at FROM lux_workspace_members WHERE owner=$1 AND id=$2",
+        [owner, pendingMember],
+      )
+    ).rows[0].revoked_at,
+    null,
+  );
+  await f.pool.query(
+    "DELETE FROM lux_workspace_members WHERE owner=$1 AND id=$2",
+    [owner, pendingMember],
   );
   assert.equal(
     (

@@ -1,3 +1,4 @@
+import { clearConnectionResult } from "../src/page-address.ts";
 import type { OpenPage } from "../src/open-page.ts";
 /**
  * Changes the address without telling Next. Next replaces these functions on
@@ -34,6 +35,7 @@ function routeKey(path: string = location.pathname + location.search) {
   const url = new URL(path, location.origin);
   url.searchParams.delete("mode");
   url.searchParams.delete("findingInvite");
+  clearConnectionResult(url.searchParams);
   return url.pathname + url.search;
 }
 export function installPage(page: OpenPage & { requested: string }) {

@@ -54,8 +54,7 @@ for (const file of [
 // here with the reason it does not need to.
 const ROUTES_WITHOUT_REQUEST_LOGS = {
   "app/llms.txt/route.ts": "Static text.",
-  "app/results.csv/route.ts": "Static data.",
-  "app/results.json/route.ts": "Static data.",
+  "app/(public)/blog/rss.xml/route.ts": "Static text.",
   "app/markdown/[...path]/route.ts": "Static text.",
   "app/api/route.ts": "Reuses a route that logs.",
   "app/api/health/route.ts": "Fixed liveness answer.",
@@ -98,7 +97,7 @@ const listed = execFileSync(
   .split("\n")
   .filter(Boolean);
 for (const file of listed)
-  // The public evidence pages and guides are built from these files.
+  // The blog and guides are built from these files.
   if (!MARKDOWN.has(file) && !file.startsWith("content/"))
     problems.push(
       `${file} adds a Markdown file. Put the content in code, a test, or your reply.`,
@@ -174,9 +173,14 @@ function readPaths(source, start) {
   return { end: index, paths };
 }
 
-// The demo app serves its own fake API; route handlers are server code.
+// The demo app serves its own fake API; route handlers are server code. The
+// homepage's content is words, and the code it quotes is never run.
 for (const file of [...files("web", /\.tsx?$/), ...files("app", /\.tsx?$/)]) {
-  if (file.startsWith("app/demo/") || /(^|\/)route\.ts$/.test(file)) continue;
+  if (
+    /^app\/(demo|homepage\/content)\//.test(file) ||
+    /(^|\/)route\.ts$/.test(file)
+  )
+    continue;
   const source = readFileSync(join(root, file), "utf8");
   for (const match of source.matchAll(/[`"']\/api[/`"']/g))
     for (const path of readPaths(source, match.index).paths.map(
