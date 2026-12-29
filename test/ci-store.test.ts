@@ -20,18 +20,20 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
   rm,
   stat,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const run = promisify(execFile);
 const script = join(process.cwd(), "scripts/ci-store.mjs");
@@ -267,7 +269,7 @@ test("expired entries, abandoned writes, and excess size are removed", async () 
     await writeFile(meta, JSON.stringify(record));
     await assert.rejects(cli(f, ["get", "old"]), /expired/);
     assert.deepEqual(JSON.parse((await cli(f, ["list", "100"])).stdout), []);
-    const abandoned = join(f.store, "tmp/abandoned");
+    const abandoned = join(f.store, "tmp", "a".repeat(24));
     await mkdir(abandoned, { recursive: true });
     const yesterday = new Date(Date.now() - 86400000);
     await utimes(abandoned, yesterday, yesterday);
@@ -288,6 +290,130 @@ test("expired entries, abandoned writes, and excess size are removed", async () 
     });
     assert.deepEqual(JSON.parse((await cli(f, ["list", "200"])).stdout), []);
     assert.equal(JSON.parse((await cli(f, ["list", "201"])).stdout).length, 1);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("publishing requires real store, staging, run and artifact directories", async () => {
+  for (const path of ["", "tmp", "runs", "runs/100", "runs/100/receipt"]) {
+    const f = await fixture();
+    try {
+      const outside = join(f.base, "other");
+      await mkdir(outside, { mode: 0o700 });
+      const original = await stat(outside);
+      const link = path ? join(f.store, path) : join(f.base, "link");
+      await mkdir(dirname(link), { recursive: true });
+      await symlink(outside, link, "dir");
+      await assert.rejects(
+        cli(f, ["put"], {
+          LUX_CI_STORE: path ? f.store : link,
+          INPUT_NAME: "receipt",
+          INPUT_PATH: "receipt.json",
+          INPUT_OVERWRITE: "true",
+        }),
+        /ENOTDIR|ELOOP/,
+      );
+      assert.deepEqual(await readdir(outside), []);
+      assert.equal((await stat(outside)).mode, original.mode);
+      assert((await lstat(link)).isSymbolicLink());
+    } finally {
+      await rm(f.base, { recursive: true, force: true });
+    }
+  }
+});
+
+test("removal stays within a run and unlinks only the named artifact", async () => {
+  const f = await fixture();
+  try {
+    await cli(f, ["put"], {
+      INPUT_NAME: "receipt",
+      INPUT_PATH: "receipt.json",
+    });
+    const run = join(f.store, "runs/100");
+    await symlink(run, join(f.store, "runs/101"), "dir");
+    await symlink("missing", join(f.store, "runs/102"), "dir");
+    for (const id of ["101", "102"])
+      await assert.rejects(
+        cli(f, ["remove", "--run", id, "receipt"]),
+        /ENOTDIR|ELOOP/,
+      );
+    await symlink("receipt", join(run, "alias"), "dir");
+    await cli(f, ["remove", "alias"]);
+    assert.deepEqual(await readdir(run), ["receipt"]);
+    assert.equal(
+      await readFile(join(run, "receipt/receipt.json"), "utf8"),
+      '{"ok":true}\n',
+    );
+    await cli(f, ["remove", "receipt"]);
+    await cli(f, ["remove", "receipt"]);
+    assert.deepEqual(await readdir(run), []);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("pruning and replacement preserve other files and active writes", async () => {
+  const f = await fixture();
+  try {
+    const input = { INPUT_NAME: "receipt", INPUT_PATH: "receipt.json" };
+    await cli(f, ["put"], input);
+    const runs = join(f.store, "runs");
+    const outside = join(f.base, "other");
+    const other = join(outside, "receipt");
+    await mkdir(other, { recursive: true });
+    await writeFile(join(other, "note"), "keep");
+    const record = JSON.parse(
+      await readFile(join(runs, "100/receipt/.lux-store.json"), "utf8"),
+    );
+    record.expiresAt = new Date(0).toISOString();
+    record.runId = 101;
+    await writeFile(join(other, ".lux-store.json"), JSON.stringify(record));
+    await symlink(outside, join(runs, "101"), "dir");
+    await symlink(other, join(runs, "100/receipt/nested"), "dir");
+    const active = join(f.store, "tmp", "b".repeat(24));
+    const unrelated = join(f.store, "tmp", "other");
+    await mkdir(active);
+    await mkdir(unrelated);
+    const yesterday = new Date(Date.now() - 86400000);
+    await utimes(unrelated, yesterday, yesterday);
+    await cli(f, ["put"], { ...input, INPUT_OVERWRITE: "true" });
+    await cli(f, ["prune"], { LUX_CI_STORE_MAX_BYTES: "0" });
+    assert.equal(await readFile(join(other, "note"), "utf8"), "keep");
+    assert.deepEqual((await readdir(join(f.store, "tmp"))).sort(), [
+      "b".repeat(24),
+      "other",
+    ]);
+    assert((await lstat(join(runs, "101"))).isSymbolicLink());
+    await assert.rejects(stat(join(runs, "100/receipt")), { code: "ENOENT" });
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("a failed replacement discards only its own staging directory", async () => {
+  const f = await fixture();
+  try {
+    const input = { INPUT_NAME: "receipt", INPUT_PATH: "receipt.json" };
+    await cli(f, ["put"], input);
+    const active = "c".repeat(24);
+    await mkdir(join(f.store, "tmp", active));
+    // A file with the reserved manifest name conflicts with the final write.
+    await writeFile(join(f.workspace, ".lux-store.json"), "{}");
+    await assert.rejects(
+      cli(f, ["put"], {
+        ...input,
+        INPUT_OVERWRITE: "true",
+        INPUT_INCLUDE_HIDDEN_FILES: "true",
+        INPUT_PATH: ".lux-store.json",
+      }),
+      /EEXIST/,
+    );
+    assert.deepEqual(await readdir(join(f.store, "tmp")), [active]);
+    assert.equal(
+      await readFile(join(f.store, "runs/100/receipt/receipt.json"), "utf8"),
+      '{"ok":true}\n',
+    );
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }
