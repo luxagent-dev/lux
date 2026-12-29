@@ -1,5 +1,5 @@
 # Build from a trusted commit with an up-to-date dependency cache.
-# git archive <trusted-commit> | podman build -f .github/mini-check.Containerfile -t localhost/lux-mini-check:offline -
+# git archive <trusted-commit> .github/mini-check.Containerfile package.json bun.lock bunfig.toml patches docs/package.json docs/bun.lock | podman build -f .github/mini-check.Containerfile -t localhost/lux-mini-check:offline -
 # On macOS use a running local machine with its rootless connection selected.
 # Use a worker engine without default host mounts.
 # LUX_MINI_CHECK_IMAGE can select a different trusted image in local storage.
@@ -18,7 +18,7 @@ RUN groupadd --gid 10001 lux-check \
     && bun install --frozen-lockfile --ignore-scripts \
     && bun install --cwd docs --frozen-lockfile --ignore-scripts \
     && apt-get update \
-    && apt-get install -y --no-install-recommends git libnss3-tools postgresql \
+    && apt-get install -y --no-install-recommends curl git libnss3-tools postgresql python3 uuid-runtime \
     && node node_modules/playwright/cli.js install --with-deps chromium firefox \
     && chmod -R a+rX /opt/bun-cache /opt/playwright \
     && rm -rf /tmp/seed /var/lib/apt/lists/*
