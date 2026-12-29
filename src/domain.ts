@@ -1511,6 +1511,12 @@ function environmentSecrets() {
   return environment.variants;
 }
 export function redact<T>(value: T, extraSecrets: string[] = []): T {
+  return redactor(extraSecrets)(value);
+}
+// Finding the environment's secrets takes longer than cleaning a short text. To
+// clean many texts at once, make one of these and use it for all of them.
+export type Redact = <T>(value: T) => T;
+export function redactor(extraSecrets: string[] = []): Redact {
   const reference = (v: unknown) => {
     if (typeof v !== "string") return false;
     try {
@@ -1560,7 +1566,7 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
       );
     return v;
   };
-  return walk(value) as T;
+  return <T>(value: T) => walk(value) as T;
 }
 export function checkAssertion(
   evidence: Evidence,
