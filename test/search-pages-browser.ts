@@ -1496,26 +1496,6 @@ async function legalLinks() {
         await showOutline();
         const last = outline.getByRole("link").last();
         const hash = await last.getAttribute("href");
-        const jump =
-          width >= 1280 &&
-          (await last.evaluateHandle((link) => {
-            const state = { painted: false };
-            const landed = () => {
-              // Chrome can drop Home while it paints the fragment jump.
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() => {
-                  state.painted = true;
-                }),
-              );
-            };
-            link.addEventListener(
-              "click",
-              () =>
-                document.addEventListener("scrollend", landed, { once: true }),
-              { once: true },
-            );
-            return state;
-          }));
         await last.click();
         assert.equal(new URL(page.url()).hash, hash);
         await showOutline();
@@ -1523,12 +1503,26 @@ async function legalLinks() {
           `a[href="${hash}"][aria-current="location"]`,
         );
         await marked.waitFor();
-        if (!jump) await page.keyboard.press("Escape");
+        if (width < 1280) await page.keyboard.press("Escape");
         else {
-          await page.waitForFunction((state) => state.painted, jump);
-          await page.keyboard.press("Home");
+          const scroll = async (to: "top" | "bottom") => {
+            const { before, expected, actual } = await page.evaluate((to) => {
+              const before = scrollY;
+              const expected =
+                to === "top"
+                  ? 0
+                  : document.documentElement.scrollHeight - innerHeight;
+              scrollTo({ top: expected, behavior: "instant" });
+              return { before, expected, actual: scrollY };
+            }, to);
+            assert.ok(
+              actual !== before && actual === expected,
+              `${path}: scrolling from ${before} px to the ${to} reached ${actual} px, expected ${expected} px`,
+            );
+          };
+          await scroll("top");
           await marked.waitFor({ state: "hidden" });
-          await page.keyboard.press("End");
+          await scroll("bottom");
           await marked.waitFor();
         }
       }
