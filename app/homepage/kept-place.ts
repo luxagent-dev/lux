@@ -7,6 +7,21 @@ const entry = () =>
   (window as { navigation?: { currentEntry: NavigationHistoryEntry | null } })
     .navigation?.currentEntry?.key;
 
+// Chrome can drop a smooth scroll while it is still painting a jump. Let the
+// browser go straight to the section until it has drawn the new position.
+let painted = 0;
+function afterScroll() {
+  const top = scrollY;
+  requestAnimationFrame(() => requestAnimationFrame(() => (painted = top)));
+}
+
+export function smoothSectionLink() {
+  const root = document.documentElement;
+  root.toggleAttribute("data-smooth", painted === scrollY);
+  // Only the link should scroll smoothly. Focus and Back can follow at once.
+  requestAnimationFrame(() => root.removeAttribute("data-smooth"));
+}
+
 // Firefox lets a smooth scroll run on into the next page unless the position changes.
 export function holdStill() {
   const top = scrollY;
@@ -33,10 +48,12 @@ export function useKeptPlace(path: string) {
       const item = entry();
       if (item && location.pathname === address) places.set(item, scrollY);
     };
+    window.addEventListener("scrollend", afterScroll);
     window.addEventListener("popstate", onPop);
     window.addEventListener("scroll", save, { passive: true });
     window.addEventListener("click", save, { capture: true });
     return () => {
+      window.removeEventListener("scrollend", afterScroll);
       window.removeEventListener("popstate", onPop);
       window.removeEventListener("scroll", save);
       window.removeEventListener("click", save, { capture: true });
