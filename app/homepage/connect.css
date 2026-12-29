@@ -1,9 +1,19 @@
 .landing.landing {
   /* A tool Lux connects to: its logo, its name and one line. */
   .connection {
+    display: block;
+    height: 100%;
     position: relative;
     padding: 2px 0.875rem 2px 1rem;
     border-left: 1px solid #1d1d1d;
+  }
+  .connection-arrow {
+    position: absolute;
+    top: 0.5rem;
+    right: 1rem;
+    width: 1.25rem;
+    height: 1.25rem;
+    color: #f4f4f2;
   }
   .connection-logo {
     display: block;
@@ -113,7 +123,15 @@
     .connection-name {
       color: #c4c4c2;
     }
-    .connection:hover {
+    .connection-arrow {
+      opacity: 0;
+      transition: opacity 100ms ease;
+    }
+    .connection:hover,
+    .connection:focus-visible {
+      .connection-arrow {
+        opacity: 1;
+      }
       .connection-logo:not(.connection-agents) {
         filter: brightness(1) invert(0);
       }

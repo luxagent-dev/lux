@@ -130,7 +130,7 @@ Monospace is only for code and commands. Each family has a stand-in of the same 
 
 **L5.** Breakpoints are 640 (`sm`), 768 (`md`) and 1024px (`lg`). Below 1024px, lists and details must stack or become separate screens, as in `console-demo.tsx`. No page may scroll sideways at any width from 320px.
 
-**L5a.** The connections above the pricing are cells with a line at their left and no box (`connect.tsx`): four in a row from 1024px, two below that. Names stand at one distance under the logos, so they line up. Where a pointer can hover, a logo is one flat gray, and its cell's own colors fade in under the pointer. Elsewhere it always has its colors, and so do the logos of the coding agents. A cell is not a link. One that isn't there yet says "Coming soon" at its top right.
+**L5a.** The connections above the pricing are cells with a line at their left and no box (`connect.tsx`): four in a row from 1024px, two below that. Names stand at one distance under the logos, so they line up. Where a pointer can hover, a logo is one flat gray, and its cell's own colors fade in under the pointer. Elsewhere it always has its colors, and so do the logos of the coding agents. Each available connection links to its guide across the whole cell. An arrow appears at the top right on hover or keyboard focus and stays visible on touch screens. Upcoming connections say "Coming soon" there and have no link.
 
 **L6.** Titles must keep one left edge in every state. A marker, such as an unread dot, must have its own fixed column, even when it is empty. Copy the finding rows in `console-demo.tsx`.
 
