@@ -69,10 +69,18 @@ export const isSecondCheck = (
 ) =>
   !!finding.verificationAutoAttemptedAt &&
   run.createdAt <= finding.verificationAutoAttemptedAt;
-type ResolutionRun = Pick<
+export type ResolutionRun = Pick<
   Run,
   "id" | "createdAt" | "updatedAt" | "state" | "uncertainWrite" | "fixResult"
 > & { fixCheck?: { findingId: string }; nativeCheck?: { findingId: string } };
+// The finding a run checks, native or legacy. Matches an index.
+export const checkedFindingSql =
+  "COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')";
+// A ResolutionRun in SQL, without the run's report, prompts and task.
+export const resolutionRunSql = `jsonb_strip_nulls(jsonb_build_object(
+  'id',data->'id','createdAt',data->'createdAt','updatedAt',data->'updatedAt',
+  'state',data->'state','uncertainWrite',data->'uncertainWrite','fixResult',data->'fixResult',
+  'fixCheck',jsonb_build_object('findingId',${checkedFindingSql})))`;
 
 // findingResolutions in SQL, for a finding row `f` that SQL filters on. Keep
 // the two in step: the latest valid check of the finding or its duplicates
