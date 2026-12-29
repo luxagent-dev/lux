@@ -42028,11 +42028,19 @@
       "number": 1899,
       "head": "16c2f362a2388d633949fe54a440b28abd33bbc0",
       "devSha": "16c2f362a2388d633949fe54a440b28abd33bbc0",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-29T22:05:06.476Z",
       "requestedAt": "2026-12-29T22:04:53.000Z",
       "separateRelease": true,
-      "checkId": 162844543026
+      "checkId": 162844543026,
+      "base": "c3deb07a07fe4cc9bd553c656648ea136aa42bd1",
+      "candidate": {
+        "sha": "4027ec484b00030992503aabade4398564617045",
+        "tree": "025be39e0850f111d0af621265d1f553e333762f",
+        "base": "c3deb07a07fe4cc9bd553c656648ea136aa42bd1",
+        "head": "16c2f362a2388d633949fe54a440b28abd33bbc0",
+        "branch": "lux-queue/candidate/1899-16c2f362a238-c3deb07a07fe"
+      }
     }
   ],
   "release": null,
