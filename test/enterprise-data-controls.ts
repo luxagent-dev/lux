@@ -12,6 +12,8 @@ import { enterpriseStorage } from "./enterprise-storage.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
+import { saveTrace, traceStep } from "../src/traces.ts";
+import { describeTrace } from "../web/trace-model.ts";
 const f = await enterpriseFixture("data-controls");
 const storage = await enterpriseStorage();
 const user = `user_data_${randomUUID().replaceAll("-", "")}`;
@@ -365,6 +367,23 @@ try {
   console.log(
     "Workspace retention, text redaction, omitted media, and live tool delivery passed.",
   );
+  const traceRun = await new Runner(store).startRun(agent.id);
+  // Read back the uploaded bodies, including a decorator in a later part.
+  for (const padding of ["", " ".repeat(30000)]) {
+    const code = `import pytest\n@pytest.fixture\n${padding}\n@app.route`;
+    const trace = traceStep(traceRun, `code:${padding.length}`, {
+      type: "message",
+      name: "Message",
+      timing: "observed",
+      status: "completed",
+    });
+    const saved = await saveTrace(store, traceRun, trace, {
+      content: [{ text: `${code}\nuser@example.test` }],
+    });
+    const loaded = await store.get("evidence", saved.id);
+    assert.equal(loaded.trace?.parts?.length ?? 0, padding ? 1 : 0);
+    assert.equal(describeTrace(loaded).output, `${code}\n[redacted]`);
+  }
 } finally {
   await storage.close();
   await f.close();

@@ -8,6 +8,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "./sqlite-store.ts";
+import { retainedEvidence } from "../src/workspace-data.ts";
+import { dataPrivacyInput } from "../src/workspace-data-inputs.ts";
 import { describeTrace } from "../web/trace-model.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
@@ -48,14 +50,21 @@ test("small and split messages round-trip under the workspace email policy", asy
       },
     });
     const boundary = 30000;
+    const retention = {
+      owner: "workspace:test",
+      query: async () =>
+        assert.fail("The fixture supplies the privacy settings"),
+    };
     // Place the first @ at the start of the second part before redaction.
     const padding = " ".repeat(
       boundary - JSON.stringify(message(text)).indexOf("@"),
     );
     for (const enabled of [false, true]) {
       if (enabled) store.shouldRedactTraceEmails = () => true;
+      const privacy = dataPrivacyInput.parse({ redactEmails: enabled });
       for (const prefix of ["", padding]) {
-        const payload = message(prefix + text);
+        const code = " @scope/pkg\n@pytest.fixture\t@app.route\u0001@demo.test";
+        const payload = message(prefix + text + code);
         const original = JSON.stringify(payload);
         if (prefix) assert.equal(original[boundary], "@");
         const trace = traceStep(run, `email:${prefix.length}:${enabled}`, {
@@ -65,21 +74,30 @@ test("small and split messages round-trip under the workspace email policy", asy
           status: "completed",
           timing: "observed",
         });
-        const expectedText = prefix + (enabled ? redacted : text);
+        const expectedText = prefix + (enabled ? redacted : text) + code;
         const expected = message(expectedText, enabled);
-        const body = JSON.stringify(expected);
         const saved = await saveTrace(store, run, trace, payload);
         const loaded = store.get("evidence", saved.id);
+        const body = JSON.stringify(expected);
+        // PostgreSQL applies retention to each upload before reassembly.
+        const retained = await retainedEvidence(retention, saved, privacy);
+        assert.equal(retained.observation.body, saved.observation.body);
         assert.equal(JSON.stringify(payload), original);
         assert.deepEqual(JSON.parse(loaded.observation.body!), expected);
-        assert.equal(loaded.observation.body, body);
+        const encoded = enabled
+          ? body
+              .replace("@pytest", "\\u0040pytest")
+              .replace("@app", "\\u0040app")
+              .replace("@demo", "\\u0040demo")
+          : original;
+        assert.equal(loaded.observation.body, encoded);
         assert.equal(describeTrace(loaded).output, expectedText);
         assert.equal(loaded.id, saved.id);
         assert.equal(loaded.runId, run.id);
         assert.equal(loaded.trace?.traceId, trace.traceId);
         assert.equal(loaded.trace?.spanId, trace.spanId);
         assert.equal(loaded.trace?.itemId, payload.id);
-        assert.equal(saved.observation.body, body.slice(0, boundary));
+        assert.equal(saved.observation.body, encoded.slice(0, boundary));
         if (!prefix) {
           assert.equal(loaded.trace?.parts, undefined);
           assert.equal(loaded.trace?.payloadHash, undefined);
@@ -89,10 +107,11 @@ test("small and split messages round-trip under the workspace email policy", asy
         assert.equal(loaded.trace.parts.length, 1);
         const part = store.get("evidence", loaded.trace.parts[0]!);
         assert.equal(part.trace?.fragmentOf, trace.spanId);
-        assert.equal(part.observation.body, body.slice(boundary));
+        const retainedPart = await retainedEvidence(retention, part, privacy);
+        assert.equal(retainedPart.observation.body, encoded.slice(boundary));
         assert.equal(
           loaded.trace.payloadHash,
-          createHash("sha256").update(body).digest("hex"),
+          createHash("sha256").update(encoded).digest("hex"),
         );
       }
     }

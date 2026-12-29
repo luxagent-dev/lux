@@ -106,7 +106,13 @@ async function traceBody(store: Storage, payload: unknown, secrets: string[]) {
   // An address can cross a part boundary. Split and hash the retained text.
   if (!serialized.includes("@") || !(await store.shouldRedactTraceEmails()))
     return serialized;
-  const body = JSON.stringify(redactTraceEmails(safe));
+  // Retention also checks raw worker evidence. An escape next to a decorator
+  // can look like an address (\n@pytest.fixture). Escape that @ in the JSON
+  // before splitting so even a part starting at the n stays intact.
+  const body = JSON.stringify(redactTraceEmails(safe)).replace(
+    /(\\(?:[bfnrt]|u[\da-f]{4}))@(?=[a-z\d.-])/gi,
+    "$1\\u0040",
+  );
   checkTraceSize(body);
   return body;
 }
