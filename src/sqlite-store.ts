@@ -22,6 +22,26 @@ import { canTransitionRun, runFinished } from "./run-transitions.ts";
 
 type TransactionScope = { state: "active" | "finished" };
 
+function openDatabaseFile(path: string) {
+  try {
+    return openSync(path, "wx", 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  try {
+    return openSync(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+  } catch (error) {
+    ensure(
+      (error as NodeJS.ErrnoException).code !== "ELOOP",
+      "lux.sqlite cannot be a symbolic link.",
+    );
+    throw error;
+  }
+}
+
 export class Store {
   private database: DatabaseSync;
   private transactionQueue = Promise.resolve();
@@ -51,16 +71,7 @@ export class Store {
       "Choose a local database directory that only you can write to.",
     );
     const path = join(directory, "lux.sqlite");
-    let file;
-    try {
-      file = openSync(path, "wx", 0o600);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      file = openSync(
-        path,
-        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-      );
-    }
+    const file = openDatabaseFile(path);
     try {
       ensure(
         fstatSync(file).isFile(),

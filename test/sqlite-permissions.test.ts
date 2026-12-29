@@ -41,7 +41,7 @@ test(
       await symlink(fixture, join(linked, "lux.sqlite"));
       assert.throws(() => {
         new Store(linked).close();
-      }, /symlink|symbolic link/i);
+      }, /lux\.sqlite cannot be a symbolic link/);
       assert.equal(await readFile(fixture, "utf8"), "untouched");
       assert.equal((await stat(fixture)).mode & 0o777, 0o644);
 
