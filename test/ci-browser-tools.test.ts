@@ -292,6 +292,8 @@ test("hosted downloads have a deadline and install offline once", async (t) => {
     });
   await stub("dpkg", 'echo "$ARCH"');
   await stub("mktemp", 'echo "$RUNNER_TEMP/test.list"');
+  // The real indexes of the machine are large.
+  await stub("cp", 'echo "cp $*"');
   await stub(
     "sudo",
     `
@@ -333,6 +335,8 @@ fi`,
       assert.match(commands[0]!, /--download-only install .*ffmpeg/);
       assert.match(commands[1]!, /update --error-on=any/);
       assert.match(commands[2]!, /--download-only install .*ffmpeg/);
+      // The next job checks its cached packages against these indexes.
+      assert.equal(/^cp .*\/cache\/lists\/$/m.test(result.stdout), !code);
       assert.ok(
         result.stdout.includes("https://" + mirror + " noble main universe"),
       );
