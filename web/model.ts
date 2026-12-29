@@ -409,6 +409,13 @@ export type RequestFn = <T>(
 ) => Promise<T>;
 
 export const workspaceSections = [
+  "connections",
+  "agent-access",
+  "api-tokens",
+  "provider-keys",
+  "credentials",
+  "activity",
+  "usage",
   "issue-tracking",
   "issue-access",
   "general",
@@ -425,7 +432,7 @@ export type WorkspaceSection = (typeof workspaceSections)[number];
 export type Route =
   | { name: "agents" | "runs" | "findings" | "usage" | "checks" | "search" }
   | { name: "new-workspace"; step: "name" | "invite" }
-  | { name: "workspace"; section: WorkspaceSection }
+  | { name: "workspace"; section: WorkspaceSection; detail?: string }
   | ({ name: "reviews" } & ReviewLocation)
   // A pull request test, by its own ID or its run's.
   | { name: "agent" | "run" | "finding" | "check"; id: string }
@@ -481,6 +488,8 @@ export const routeFromHash = (hash: string): Route => {
   if (name === "workspace")
     return {
       name,
+      detail:
+        new URLSearchParams(hash.split("?")[1]).get("detail") || undefined,
       section: workspaceSections.includes(id as WorkspaceSection)
         ? (id as WorkspaceSection)
         : "general",

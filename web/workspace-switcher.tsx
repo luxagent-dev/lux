@@ -1,3 +1,4 @@
+import Kbd from "./uiarc/kbd/kbd";
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useState } from "react";
 import { useSidebar } from "@cloudflare/kumo/components/sidebar";
@@ -136,7 +137,7 @@ export function WorkspaceMenu({
           {isMobile ? null : (
             <Menu.Item onClick={toggleSidebar} aria-keyshortcuts="[">
               {expanded ? "Collapse sidebar" : "Expand sidebar"}
-              <kbd className="arc-item-value">[</kbd>
+              <Kbd listen size="sm" keys="[" />
             </Menu.Item>
           )}
           {changePassword ? (

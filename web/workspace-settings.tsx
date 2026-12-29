@@ -1,9 +1,40 @@
+import { DeferredContent } from "./deferred";
+import { Pending, Placeholder } from "./loading";
+import {
+  AgentIcon,
+  AdminIcon,
+  BugIcon,
+  SettingsIcon,
+  TokenIcon,
+  HistoryIcon,
+  ConnectionIcon,
+  KeyIcon,
+  UserPlusIcon,
+  BillingIcon,
+  FilesIcon,
+} from "./icons";
+const symbols: Record<string, typeof SettingsIcon> = {
+  general: SettingsIcon,
+  "issue-tracking": BugIcon,
+  "issue-access": TokenIcon,
+  connections: ConnectionIcon,
+  "agent-access": AgentIcon,
+  "api-tokens": TokenIcon,
+  "provider-keys": KeyIcon,
+  credentials: KeyIcon,
+  activity: HistoryIcon,
+  usage: BillingIcon,
+  members: UserPlusIcon,
+  security: AdminIcon,
+  data: FilesIcon,
+};
+import { useRef, useLayoutEffect } from "react";
+import { SettingsIndicator, restoreSettings } from "./settings-detail";
 import type { ReactNode } from "react";
 import { Button } from "./arc/button.tsx";
 import type { WorkspaceSection } from "./model.ts";
-import { navigate } from "./model.ts";
-import { NativeSelect, SettingsPageContext } from "./ui.tsx";
-import { WorkspaceTile } from "./workspace-switcher.tsx";
+
+import { SettingsPageContext } from "./ui.tsx";
 
 export type WorkspaceSettingsSection = {
   id: WorkspaceSection | "usage";
@@ -16,12 +47,13 @@ export type WorkspaceSettingsSection = {
 /** Settings for the selected workspace, one section at a time. */
 export function WorkspaceSettingsPage({
   section,
+  detail,
   sections,
-  workspaceName,
   notice,
   more,
 }: {
   section: WorkspaceSection;
+  detail?: string;
   sections: WorkspaceSettingsSection[];
   workspaceName: string;
   /** What opens over the page instead of in it. */
@@ -33,6 +65,29 @@ export function WorkspaceSettingsPage({
     sections.find(
       (item) => item.id === section && item.content !== undefined,
     ) ?? sections.find((item) => item.content !== undefined);
+  const previous = useRef({ section, detail });
+  useLayoutEffect(() => {
+    const old = previous.current;
+    previous.current = { section, detail };
+    if (!detail && old.detail && section === old.section)
+      return restoreSettings(section, old.detail);
+    if (!detail) return;
+    const focus = () => {
+      const el = document.querySelector<HTMLElement>(
+        ".workspace-settings-content h1,.workspace-settings-content .connections-back",
+      );
+      if (!el) return false;
+      el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+      return true;
+    };
+    if (focus()) return;
+    const obs = new MutationObserver(() => {
+      if (focus()) obs.disconnect();
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, [section, detail]);
   const issues =
     current?.id === "issue-tracking" || current?.id === "issue-access";
   return (
@@ -42,19 +97,39 @@ export function WorkspaceSettingsPage({
         data-issue-settings={issues || undefined}
       >
         <nav className="workspace-settings-nav" aria-label="Workspace settings">
-          <div className="workspace-settings-name">
-            <WorkspaceTile name={workspaceName} />
-            <span>{workspaceName}</span>
+          <div className="workspace-settings-name">Settings</div>
+          <div className="arc-sections">
+            {sections.map((item) => (
+              <a
+                key={item.id}
+                ref={(el) => {
+                  if (
+                    el &&
+                    item.id === current?.id &&
+                    el.parentElement &&
+                    el.parentElement.scrollWidth > el.parentElement.clientWidth
+                  ) {
+                    const list = el.parentElement;
+                    if (
+                      el.offsetLeft < list.scrollLeft ||
+                      el.offsetLeft + el.offsetWidth >
+                        list.scrollLeft + list.clientWidth
+                    )
+                      list.scrollLeft = Math.max(0, el.offsetLeft - 12);
+                  }
+                }}
+                href={`#workspace/${item.id}`}
+                aria-current={item.id === current?.id ? "page" : undefined}
+              >
+                {current?.id === item.id && <SettingsIndicator />}
+                {(() => {
+                  const Mark = symbols[item.id] ?? SettingsIcon;
+                  return <Mark aria-hidden size={16} />;
+                })()}
+                {item.label}
+              </a>
+            ))}
           </div>
-          {sections.map((item) => (
-            <a
-              key={item.id}
-              href={item.id === "usage" ? "#usage" : `#workspace/${item.id}`}
-              aria-current={item.id === current?.id ? "page" : undefined}
-            >
-              {item.label}
-            </a>
-          ))}
           {more.length ? (
             <div className="workspace-settings-more">
               {more.map((item) => (
@@ -65,33 +140,10 @@ export function WorkspaceSettingsPage({
             </div>
           ) : null}
         </nav>
-        <div className="workspace-settings-picker">
-          <label
-            className={issues ? "sr-only" : undefined}
-            htmlFor="workspace-settings-section"
-          >
-            Settings section
-          </label>
-          <NativeSelect
-            id="workspace-settings-section"
-            value={current?.id}
-            onChange={(event) =>
-              navigate(
-                event.target.value === "usage"
-                  ? "usage"
-                  : `workspace/${event.target.value}`,
-              )
-            }
-          >
-            {sections.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
         <section
           className="workspace-settings-content"
+          data-section={current?.id}
+          key={current?.id}
           aria-labelledby="workspace-settings-title"
         >
           {notice}
@@ -99,7 +151,16 @@ export function WorkspaceSettingsPage({
             <h1 id="workspace-settings-title">{current?.label}</h1>
           )}
           <SettingsPageContext.Provider value>
-            {current?.content}
+            <DeferredContent
+              placeholder={
+                <Pending label={`Loading ${current?.label}`}>
+                  <Placeholder width="64%" />
+                  <Placeholder width="42%" />
+                </Pending>
+              }
+            >
+              {current?.content}
+            </DeferredContent>
           </SettingsPageContext.Provider>
         </section>
       </div>

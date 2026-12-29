@@ -1,3 +1,5 @@
+import Switch from "./uiarc/switch/switch";
+import Tooltip from "./uiarc/tooltip/tooltip";
 import {
   cloneElement,
   createContext,
@@ -251,7 +253,19 @@ export function IconLabelButton({
   );
 }
 
-export function ControlTooltip({
+export function ControlTooltip(props: Parameters<typeof LegacyTooltip>[0]) {
+  return props.onlyWhenClipped || props.portal ? (
+    <LegacyTooltip {...props} />
+  ) : (
+    <Tooltip
+      content={props.label}
+      side={props.placement === "below" ? "bottom" : "top"}
+    >
+      {props.children}
+    </Tooltip>
+  );
+}
+function LegacyTooltip({
   label,
   children,
   portal = false,
@@ -603,6 +617,7 @@ export function containTabFocus(
 }
 
 /** True inside a settings page, where settings surfaces render inline. */
+export const InlineId = createContext("");
 export const SettingsPageContext = createContext(false);
 
 /**
@@ -656,6 +671,19 @@ type DialogFrameProps = {
 };
 
 export function DialogFrame({ wide, container, ...frame }: DialogFrameProps) {
+  if (useContext(InlineId) === frame.id)
+    return (
+      <InlineId.Provider value="">
+        <div id={frame.id} className="settings-surface connected-panel">
+          {frame.headingAction}
+          {frame.description && <p className="hint">{frame.description}</p>}
+          {frame.children}
+          {frame.footer && (
+            <div className="connected-footer">{frame.footer}</div>
+          )}
+        </div>
+      </InlineId.Provider>
+    );
   return (
     <Dialog
       size={wide ? "xl" : "lg"}
@@ -863,17 +891,13 @@ export function SettingsSwitch({
   disabled?: boolean;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      className="settings-row settings-row-action settings-switch"
+    <Switch
+      className="settings-row arc-switch"
+      label={label}
+      checked={checked}
       disabled={disabled}
-      onClick={() => onCheckedChange(!checked)}
-    >
-      <span className="settings-row-label">{label}</span>
-      <span className="settings-switch-track" aria-hidden="true" />
-    </button>
+      onCheckedChange={onCheckedChange}
+    />
   );
 }
 
@@ -947,6 +971,7 @@ export function SettingsList({
 }
 
 export function SettingsRow({
+  returnKey,
   label,
   value,
   onClick,
@@ -957,6 +982,7 @@ export function SettingsRow({
 }: {
   label: ReactNode;
   value?: ReactNode;
+  returnKey?: string;
   onClick?: () => void;
   icon?: ReactNode;
   tone?: "danger";
@@ -990,6 +1016,7 @@ export function SettingsRow({
     <button
       type="button"
       className={classes}
+      data-return={returnKey}
       disabled={disabled}
       onClick={onClick}
     >
@@ -1069,5 +1096,16 @@ export function SpendMeter({
         />
       </div>
     </div>
+  );
+}
+
+export function SettingRoot({
+  children,
+  ...props
+}: ComponentProps<typeof Dialog.Root>) {
+  return useContext(InlineId) ? (
+    <>{children}</>
+  ) : (
+    <Dialog.Root {...props}>{children}</Dialog.Root>
   );
 }
