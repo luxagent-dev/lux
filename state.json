@@ -38356,11 +38356,19 @@
       "number": 1755,
       "head": "14f8ce710525eb107828de4057ca0345e2b0aa3a",
       "devSha": "14f8ce710525eb107828de4057ca0345e2b0aa3a",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-29T07:55:57.428Z",
       "requestedAt": "2026-12-29T07:55:43.000Z",
       "separateRelease": true,
-      "checkId": 162341947818
+      "checkId": 162341947818,
+      "base": "6718704b420f87dc5b6eb343851815c6b1d2df60",
+      "candidate": {
+        "sha": "9f4168b852f0f80b3e47a7d4a554799b87cb21da",
+        "tree": "b6374c79d01a7c748459ba107a46fac56d176b47",
+        "base": "6718704b420f87dc5b6eb343851815c6b1d2df60",
+        "head": "14f8ce710525eb107828de4057ca0345e2b0aa3a",
+        "branch": "lux-queue/candidate/1755-14f8ce710525-6718704b420f"
+      }
     }
   ],
   "release": null,
