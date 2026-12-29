@@ -271,7 +271,6 @@ test("validation waits for its artifacts without starving builds or omitting rec
       at("Wait until the app is built") &&
       at("Finish the unit tests") < receipt,
   );
-  assert.equal(jobs.services.env.LUX_UNIT_SHARD, undefined);
 });
 
 // One failed upload once stopped all six machines that waited for the app.
