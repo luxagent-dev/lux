@@ -315,7 +315,7 @@ try {
     assert.equal(stopped.intervalMinutes, 0);
     assert.match(
       stopped.scheduleDisabledReason!,
-      /automation service account/i,
+      /administrator.*save.*schedule/i,
     );
     assert.equal((await store.list("run")).length, 0);
   };

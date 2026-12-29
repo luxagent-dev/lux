@@ -2,12 +2,27 @@ import {
   activeAdministrator,
   TOKEN_CREATOR_ACTIVE,
 } from "./administrator-conditions.ts";
-import { ensure } from "./domain.ts";
+import { ensure, UserError } from "./domain.ts";
 import type { Agent } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 
 type Selection = Pick<Agent, "id" | "automationId">;
+
+// Only a confirmed denial can turn off an existing schedule.
+export class AutomationDenied extends UserError {
+  constructor(
+    message = "Ask an administrator to save the agent and set its schedule again.",
+  ) {
+    super(message, 403);
+  }
+}
+
+export class AutomationLookupError extends UserError {
+  constructor() {
+    super("Could not verify automation access. Try again later.", 503);
+  }
+}
 
 // A service token delegates its own identity only. A token on an administrator
 // account does not carry the administrator's other permissions by default.
@@ -98,17 +113,12 @@ export async function requireActiveAutomationGrant(
     [store.owner, agent.id, agent.automationId],
   );
   const grant = rows[0];
-  ensure(
-    grant,
-    "The workspace automation service account is unavailable.",
-    403,
-  );
+  if (!grant) throw new AutomationDenied();
   if (grant.directory && !grant.actor.startsWith("service:")) {
     const { workspaceOwnerActive } = await import("./workspace-directory.ts");
-    ensure(
-      await workspaceOwnerActive(store, grant.actor).catch(() => false),
-      "The workspace automation service account is unavailable.",
-      403,
-    );
+    const active = await workspaceOwnerActive(store, grant.actor).catch(() => {
+      throw new AutomationLookupError();
+    });
+    if (!active) throw new AutomationDenied();
   }
 }

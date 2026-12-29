@@ -6,14 +6,20 @@ import { randomUUID, createHmac } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 const user = `user_directory_${randomUUID().replaceAll("-", "")}`;
 process.env.CLERK_SECRET_KEY = "sk_test_offline_fixture";
+process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_offline";
 process.env.LUX_OPERATOR_USER_IDS = user;
 process.env.CLERK_WEBHOOK_SIGNING_SECRET = `whsec_${Buffer.alloc(32, 3).toString("base64")}`;
 const { nativeIdentityFixture } = await import("./enterprise-identity.ts");
 const native = nativeIdentityFixture(user);
 const { enterpriseFixture } = await import("./enterprise-fixture.ts");
+const { enterpriseStorage } = await import("./enterprise-storage.ts");
+const { PostgresStore } = await import("../src/postgres.ts");
+const { enqueueScheduled } = await import("../src/hosted-runs.ts");
+const { seal } = await import("../src/secrets.ts");
 const { clerkWebhook } = await import("../src/clerk-webhook.ts");
 const { digest } = await import("../src/secrets.ts");
 const f = await enterpriseFixture("directory");
+const storage = await enterpriseStorage();
 const publish = async (type: string, id = randomUUID(), signature = true) => {
   const body = JSON.stringify({
     type,
@@ -64,6 +70,54 @@ try {
     ).status,
     200,
   );
+
+  const store = new PostgresStore(owner, f.pool);
+  const project = await call("/projects", "POST", {
+    origin: "https://directory.example.test",
+  });
+  const account = await call("/workspace/service-accounts", "POST", {
+    name: "Checks",
+    role: "operator",
+  });
+  const scheduled = await call("/agents", "POST", {
+    projectId: project.data.id,
+    automationId: account.data.id,
+    cronExpression: "0 * * * *",
+    maxCostCents: 100,
+  });
+  assert.equal(scheduled.status, 201);
+  const due = await store.update("agent", scheduled.data.id, {
+    nextRunAt: Date.now() - 1000,
+  });
+  await store.query(
+    "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+    [owner, seal("offline", `${owner}:openai`)],
+  );
+  // Fail first at dispatch, then during admission. Neither consumes the run.
+  for (const after of [0, 1]) {
+    native.state.membershipFailureAfter = after;
+    await assert.rejects(enqueueScheduled(store, due.id), { status: 503 });
+    assert.deepEqual(await store.get("agent", due.id), due);
+    assert.equal((await store.list("run")).length, 0);
+  }
+  native.state.membershipFailureAfter = undefined;
+  await enqueueScheduled(store, due.id);
+  assert.deepEqual(
+    (await store.list("run")).map((run) => run.startedBy),
+    [`service:${account.data.id}`],
+  );
+  await store.update("agent", due.id, { nextRunAt: Date.now() - 1000 });
+  native.state.membershipRole = "org:member";
+  await enqueueScheduled(store, due.id);
+  const disabled = await store.get("agent", due.id);
+  assert.equal(disabled.cronExpression, undefined);
+  assert.equal(disabled.nextRunAt, undefined);
+  assert.equal((await store.list("run")).length, 1);
+  assert.match(
+    disabled.scheduleDisabledReason!,
+    /administrator.*save.*schedule/i,
+  );
+  native.state.membershipRole = "org:admin";
 
   // A removal that was authorized while membership was manual has to respect
   // directory activation that commits while it waits for the workspace lock.
@@ -262,6 +316,7 @@ try {
     "Signed directory events, role mapping, replay safety, stale-event protection, and deprovision denial passed.",
   );
 } finally {
+  await storage.close();
   native.close();
   await f.close();
 }

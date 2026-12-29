@@ -19,6 +19,7 @@ export function nativeIdentityFixture(user: string) {
     otherAddress: "",
     deprovisioned: false,
     membershipRole: "org:admin" as string | null,
+    membershipFailureAfter: undefined as number | undefined,
     sessionCreated: Date.now() - 60000,
     connectionOwner: "",
     clerkRequests: 0,
@@ -54,6 +55,15 @@ export function nativeIdentityFixture(user: string) {
         private_metadata: { luxWorkspaceOwner: state.connectionOwner },
         public_metadata: {},
       });
+    if (
+      path === "/v1/organizations/org_fixture/memberships" &&
+      state.membershipFailureAfter !== undefined &&
+      state.membershipFailureAfter-- <= 0
+    )
+      return clerkReply(
+        { errors: [{ code: "unavailable", message: "offline" }] },
+        503,
+      );
     if (path === "/v1/organizations/org_fixture/memberships")
       return clerkReply({
         data: state.membershipRole
