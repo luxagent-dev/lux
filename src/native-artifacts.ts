@@ -332,20 +332,7 @@ async function retainArtifactPass(
           },
         });
       }
-      const project = await store.get("project", run.snapshot.project.id);
-      ensure(
-        project.repairSettings?.enabled &&
-          project.repairSettings.repository === run.repair.repository &&
-          project.repairSettings.installationId ===
-            run.snapshot.project.repairSettings?.installationId,
-        "Repair access changed. Review the project before publishing.",
-        409,
-      );
-      const github = await repairPublisher(
-        store,
-        project.repairSettings,
-        run.repair.repository,
-      );
+      const github = await repairPublisher(store, run);
       await publishRepair(store, run, raw, github);
     }
   }

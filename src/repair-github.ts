@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { stripVTControlCharacters } from "node:util";
-import { ensure } from "./domain.ts";
+import { ensure, UserError } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -12,7 +12,7 @@ import {
   userAccessToken,
 } from "./github-deployments.ts";
 import type { GithubRequest } from "./github-deployments.ts";
-import { HOSTED_SERVER, LUX_CO_AUTHOR } from "./hosted-service.ts";
+import { HOSTED_SERVER, LUX_AUTHOR } from "./hosted-service.ts";
 import { localRuntime } from "./runtime.ts";
 import {
   regressionPath,
@@ -135,18 +135,105 @@ export async function validateRepairRepository(
  */
 export async function repairPublisher(
   store: PostgresStore,
-  settings: RepairSettings,
-  repository: string,
+  run: Run,
 ): Promise<GithubRequest> {
+  const project = await store.get("project", run.snapshot.project.id);
+  const settings = project.repairSettings;
+  const repository = run.repair?.repository;
+  ensure(
+    repository &&
+      settings?.enabled &&
+      settings.repository === repository &&
+      settings.installationId ===
+        run.snapshot.project.repairSettings?.installationId,
+    "Repair access changed. Review the project before publishing.",
+    409,
+  );
   const person = await repairGithub(store, settings);
-  if (!settings.installationId) return person;
   await validateRepairRepository(person, repository);
+  if (!settings.installationId) return person;
   return githubClient(
     await installationAccessToken(settings.installationId, repository, {
       contents: "write",
       pull_requests: "write",
     }),
   );
+}
+// Only for optional attribution reads. A missing profile must not stall the
+// workspace transaction or discard a finished fix. Never mask an access denial.
+export async function creditLookup<T>(read: () => Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read(),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), 2000);
+      }),
+    ]);
+  } catch (error) {
+    if (error instanceof UserError && error.status === 403) throw error;
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// A signing rule on the base can also block merging an unsigned fix. GitHub
+// returns active rulesets even for a branch that hasn't been created yet.
+async function requiresSignature(
+  api: GithubRequest,
+  prefix: string,
+  branch: string,
+) {
+  const path = `${prefix}/rules/branches/${encodeURIComponent(branch)}`;
+  for (let page = 1; page <= 10; page++) {
+    const rules = gh.branchRules.safeParse(
+      await creditLookup(() => api(`${path}?per_page=100&page=${page}`)),
+    );
+    if (
+      !rules.success ||
+      rules.data.some((rule) => rule.type === "required_signatures")
+    )
+      return true;
+    if (rules.data.length < 100) return false;
+  }
+  // Keep app signing if the list is too large to check in full.
+  return true;
+}
+
+async function commitCredit(
+  run: Run,
+  api: GithubRequest,
+  prefix: string,
+  baseBranch: string,
+) {
+  const id = run.repairRequesterId;
+  let requester;
+  if (id && Number.isSafeInteger(id) && id > 0) {
+    const account = gh.contributor.safeParse(
+      await creditLookup(() => api(`/user/${id}`)),
+    );
+    if (account.success && account.data.id === id) {
+      const name = account.data.login;
+      requester = { name, email: `${id}+${name}@users.noreply.github.com` };
+    }
+  }
+  // GitHub signs app commits only when it sets both identities. Keep that
+  // default for unattended work and when either branch requires signing.
+  const signAsApp =
+    run.snapshot.project.repairSettings?.installationId &&
+    (!requester ||
+      (await requiresSignature(api, prefix, baseBranch)) ||
+      (await requiresSignature(api, prefix, run.repair!.branch)));
+  const coauthor = signAsApp ? requester : requester && LUX_AUTHOR;
+  return {
+    identities: signAsApp
+      ? {}
+      : { author: requester ?? LUX_AUTHOR, committer: LUX_AUTHOR },
+    trailer: coauthor
+      ? `\n\nCo-authored-by: ${coauthor.name} <${coauthor.email}>`
+      : "",
+  };
 }
 export async function publishRepair(
   store: Storage,
@@ -258,6 +345,7 @@ export async function publishRepair(
   const parent = gh.commit.parse(
     await api(prefix + `/git/commits/${plan.startSha}`),
   );
+  const credit = await commitCredit(run, api, prefix, baseBranch);
   // Claim after every read and just before the first write. A failed read leaves
   // the fix retryable; a failed write may have reached GitHub, so it does not.
   const claimed = await store.transaction(async () => {
@@ -287,8 +375,12 @@ export async function publishRepair(
   }
   // Name the fix, not the bug, unless the agent wrote more than a title.
   const summary = payload.summary.replace(/\.$/, "");
+  // Both the summary and the original finding are untrusted. Only Lux may
+  // append Git trailers after the single subject line.
   const title =
-    summary.length <= 100 && !summary.includes("\n") ? summary : plan.title;
+    summary.length <= 100 && !/[\r\n]/.test(summary)
+      ? summary
+      : plan.title.replace(/[\r\n]+/g, " ");
   const tree = gh.sha.parse(
     await api(prefix + "/git/trees", "POST", {
       base_tree: parent.tree.sha,
@@ -297,7 +389,8 @@ export async function publishRepair(
   );
   const commit = gh.sha.parse(
     await api(prefix + "/git/commits", "POST", {
-      message: `${title}\n\n${LUX_CO_AUTHOR}`,
+      ...credit.identities,
+      message: title + credit.trailer,
       tree: tree.sha,
       parents: [plan.startSha],
     }),
