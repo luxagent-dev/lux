@@ -109,6 +109,7 @@ function traceSectionLinks() {
       path: location.pathname,
       hash: location.hash,
       y: scrollY,
+      saved: history.state?.top,
       bottom: sections && document.documentElement.scrollHeight - innerHeight,
       sections,
     });

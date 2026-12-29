@@ -1113,6 +1113,14 @@ async function plainHttp() {
   const { context, page, errors } = await open("", { proxy: host.proxy });
   await page.addInitScript(() => {
     Object.defineProperty(window, "navigation", { value: undefined });
+    performance.getEntriesByType = () => undefined as never;
+    // Keep the Terms round trip working even if Safari refuses the write.
+    const replace = history.replaceState;
+    history.replaceState = function (state, ...rest) {
+      if (state && "top" in state && !("canSave" in window))
+        throw new Error("Too many changes");
+      return replace.call(this, state, ...rest);
+    };
     addEventListener(
       "scrollend",
       (event) => event.stopImmediatePropagation(),
@@ -1145,6 +1153,7 @@ async function plainHttp() {
         const home = page.getByRole("region", { name: "Product" });
         await home.waitFor();
         const end = await page.evaluate(() => {
+          Object.assign(window, { canSave: true });
           scrollTo({ top: 1e6, behavior: "instant" });
           return scrollY;
         });
