@@ -317,13 +317,7 @@ export function JiraFindingDialog({
             </p>
           </>
         ) : project && state?.pending ? (
-          <>
-            <p>
-              Check {project.key} for the original issue. If you find it, enter
-              its key.
-            </p>
-            <JiraRecovery busy={busy} link={(key) => void create(key)} />
-          </>
+          <JiraRecovery busy={busy} link={(key) => void create(key)} />
         ) : project ? (
           <p>
             Lux will create an issue in {project.name} ({project.key}) with the

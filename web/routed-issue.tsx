@@ -161,7 +161,7 @@ export function RoutedIssue({
                     Automatic filing failed. You can file this issue manually.
                   </p>
                 ) : null}
-                {preview.pending ? (
+                {preview.pending && tracker !== "jira" ? (
                   <p className="hint">
                     A previous request is unconfirmed. Check for the original
                     issue before linking.

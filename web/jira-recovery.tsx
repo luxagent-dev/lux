@@ -18,6 +18,10 @@ export function JiraRecovery({
         if (!busy && key.trim()) link(key.trim());
       }}
     >
+      <p className="hint">
+        Check Jira for the original issue. If you confirm it wasn’t created,
+        file it in the same space and enter its key.
+      </p>
       <Input
         label="Jira issue key"
         placeholder="WEB-123"
