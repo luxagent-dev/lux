@@ -108,18 +108,21 @@ test("validation waits for its artifacts without starving builds or omitting rec
     (step: any) => step.with?.path === "worker-image.json",
   );
   const services = jobs.worker_services.steps;
-  const position = (match: (step: any) => boolean) => {
+  const position = (match: (step: any) => boolean, only?: string) => {
     const at = services.findIndex(match);
-    assert.equal(services[at]?.if, "matrix.shard == 1");
+    assert(at >= 0);
+    assert.equal(services[at].if, only);
     return at;
   };
+  const first = "matrix.shard == 1";
   const sequence = [
     position((step) => /test-integration/.test(step.run)),
-    position((step) => step.env?.JOB === "images (worker)"),
-    position((step) => step.with?.key === saved.with.key),
+    position((step) => step.env?.JOB === "images (worker)", first),
+    position((step) => step.with?.key === saved.with.key, first),
     position(
       (step) =>
         step.with?.name === "queue-image-worker-${{ inputs.candidate }}",
+      first,
     ),
     position((step) => /services-result"\)" = success/.test(step.run)),
   ];
@@ -222,11 +225,13 @@ test("validation waits for its artifacts without starving builds or omitting rec
     );
     const order = [
       "Give a GitHub machine its own artifact store",
+      // These tests wait for the app themselves, so their database starts first.
+      ...(name === "checks" ? [] : ["Start the service and worker tests"]),
       "Wait until the app is built",
       "queue-app-${{ inputs.candidate }}",
       name === "checks"
         ? "node scripts/ci-artifact.mjs app"
-        : "node scripts/local.ts test-hosted",
+        : "Finish the service and worker tests",
     ].map((step) => names.indexOf(step));
     assert(order[0] >= 0 && order.every((at, i) => !i || at > order[i - 1]));
   }

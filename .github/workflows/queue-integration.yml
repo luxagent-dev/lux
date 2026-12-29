@@ -255,12 +255,17 @@ jobs:
         with:
           mode: full
       - run: bun scripts/ci-partitions.mjs plan
-      - run: scripts/ci-clean-local.sh
+      # GitHub's machines start empty and are thrown away.
+      - &clean
+        run: scripts/ci-clean-local.sh
+        if: runner.environment == 'self-hosted'
       - run: node scripts/local.ts test-unit
-      - run: bun run local:stop
-        if: always()
-      - run: scripts/ci-clean-local.sh
-        if: always()
+      - &stop
+        run: bun run local:stop
+        if: always() && runner.environment == 'self-hosted'
+      - &clean-after
+        run: scripts/ci-clean-local.sh
+        if: always() && runner.environment == 'self-hosted'
       - run: bun scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
         if: always()
         env:
@@ -536,22 +541,20 @@ jobs:
         with:
           mode: services
       - run: bun scripts/ci-partitions.mjs plan
-      - run: scripts/ci-clean-local.sh
+      - *clean
       - *own-store
+      # The database and storage start while the app and the worker image are
+      # still being built. The tests wait for the app, and the first machine's
+      # worker and local checks wait for the image.
+      - name: Start the service and worker tests
+        run: |
+          (
+            node scripts/local.ts ${{ matrix.shard == 1 && 'test-integration' || 'test-hosted' }} && result=success || result=failure
+            echo "$result" > "$RUNNER_TEMP/services-result"
+          ) > "$RUNNER_TEMP/services.log" 2>&1 &
       - *wait-app
       - *copy-app
       - *store-app
-      - run: node scripts/local.ts test-hosted
-        if: matrix.shard != 1
-      # The first machine also runs the worker and local checks. The other tests
-      # do not need the worker image, so they start while it is still being built.
-      - name: Start the service and worker tests
-        if: matrix.shard == 1
-        run: |
-          (
-            node scripts/local.ts test-integration && result=success || result=failure
-            echo "$result" > "$RUNNER_TEMP/services-result"
-          ) > "$RUNNER_TEMP/services.log" 2>&1 &
       - name: Wait until the worker image is built
         if: matrix.shard == 1
         env:
@@ -572,17 +575,14 @@ jobs:
           if-no-files-found: error
           overwrite: "true"
           retention-days: 3
-      # Without the image this is skipped, as the worker tests would only wait.
+      # Without the app or the image this is skipped, as the tests would only wait.
       - name: Finish the service and worker tests
-        if: matrix.shard == 1
         run: |
           until [ -s "$RUNNER_TEMP/services-result" ]; do sleep 1; done
           cat "$RUNNER_TEMP/services.log"
           test "$(cat "$RUNNER_TEMP/services-result")" = success
-      - run: bun run local:stop
-        if: always()
-      - run: scripts/ci-clean-local.sh
-        if: always()
+      - *stop
+      - *clean-after
       - run: bun scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
         if: always()
         env:
