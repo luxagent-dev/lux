@@ -304,9 +304,10 @@ try {
   // Most reports of the full check only say it is waiting for a deployment.
   // The time shown is when it last checked anything.
   const { full } = overview.synthetics.data.latest;
-  assert.equal(
-    Date.parse(full.checkedAt) % (6 * 3600000),
-    0,
+  // A real check starts every 6 hours. Until the next report it is the latest
+  // result itself, and its time is when it reported, 41 seconds after its start.
+  assert(
+    Date.parse(full.checkedAt) % (6 * 3600000) < 60000,
     `Not the last real check: ${JSON.stringify(full)}`,
   );
   const succeeded = Date.parse(overview.work.data.runs.lastSucceededAt);

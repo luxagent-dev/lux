@@ -2,7 +2,12 @@ import type { NextConfig } from "next";
 import { markdownPages } from "./app/content-pages.ts";
 const config: NextConfig = {
   agentRules: false,
-  experimental: { agentUpgrade: false, inlineCss: true },
+  experimental: {
+    agentUpgrade: false,
+    inlineCss: true,
+    // A server image is built once, so its compiler cache would only be thrown away.
+    turbopackFileSystemCacheForBuild: process.env.LUX_BUILD_CACHE !== "off",
+  },
   // Only the homepage uses Tailwind. Every other stylesheet skips it.
   turbopack: {
     rules: {

@@ -19,11 +19,17 @@ assert(
   "LUX_SITE_BROWSER must be chrome, firefox or webkit.",
 );
 
-export const launchSiteBrowser = () =>
+/**
+ * A machine without a graphics card draws the black hole and the flight behind
+ * the headline with its processor, which takes most of its time. A test of
+ * something else asks for `still`, and gets the pictures that replace them.
+ */
+export const launchSiteBrowser = ({ still = false } = {}) =>
   engine === "chrome"
-    ? chromium.launch(
-        process.platform === "darwin" ? { channel: "chrome" } : {},
-      )
+    ? chromium.launch({
+        ...(process.platform === "darwin" ? { channel: "chrome" } : {}),
+        ...(still ? { args: ["--disable-3d-apis"] } : {}),
+      })
     : { firefox, webkit }[engine].launch();
 
 /** Results of the other browsers don't replace Chrome's. */

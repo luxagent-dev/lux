@@ -54,7 +54,7 @@ test("the workflow matrix and receipt contract require the same complete partiti
     {
       unit: ["test/a.test.ts", "test/d.test.ts"],
       browser: ["test/b.ts", "test/e.ts", "test/h.ts"],
-      hosted: ["test/c.ts", "test/f.ts", "test/g.ts"],
+      hosted: ["test/c.ts", "test/f.ts", "test/g.ts", "test/i.ts"],
     },
     counts,
   );
@@ -96,23 +96,38 @@ test("validation waits for its artifacts without starving builds or omitting rec
   for (const name of ["prepare", "images", "unit", "checks"])
     assert.equal(jobs[name].needs, "admit");
   assert.equal(jobs.services.needs, "admit");
-  assert.deepEqual(jobs.services.strategy.matrix.shard, [2, 3]);
-  assert.deepEqual(jobs.worker_services.needs, ["admit", "images"]);
+  assert.deepEqual(jobs.services.strategy.matrix.shard, [2, 3, 4]);
+  assert.equal(jobs.worker_services.needs, "admit");
   assert.deepEqual(jobs.worker_services.strategy.matrix.shard, [1]);
   assert.deepEqual(jobs.worker_services.concurrency, jobs.services.concurrency);
   for (const name of ["images", "services", "worker_services"])
     assert(jobs.gate.needs.includes(name));
-  const receipt = jobs.worker_services.steps.find(
-    (step: any) => step.name === "Read the worker image receipt",
+  // The worker tests start before their image is built. They must run it, and
+  // the job must report their failure.
+  const saved = jobs.images.steps.find(
+    (step: any) => step.with?.path === "worker-image.json",
   );
-  assert.equal(receipt.if, "matrix.shard == 1");
-  assert.match(receipt.run, /test -n "\$RECEIPT"/);
-  assert.equal(
-    jobs.services.steps.find(
-      (step: any) => step.with?.path === "worker-image.json",
-    ).if,
-    "matrix.shard == 1",
-  );
+  const services = jobs.worker_services.steps;
+  const position = (match: (step: any) => boolean, only?: string) => {
+    const at = services.findIndex(match);
+    assert(at >= 0);
+    assert.equal(services[at].if, only);
+    return at;
+  };
+  const first = "matrix.shard == 1";
+  const sequence = [
+    position((step) => /test-integration/.test(step.run)),
+    position((step) => step.env?.JOB === "images (worker)", first),
+    position((step) => step.with?.key === saved.with.key, first),
+    position(
+      (step) =>
+        step.with?.name === "queue-image-worker-${{ inputs.candidate }}",
+      first,
+    ),
+    position((step) => /services-result"\)" = success/.test(step.run)),
+  ];
+  assert.equal(services[sequence[1]!].env.KEY, saved.with.key);
+  assert(sequence.every((at, i) => !i || at > sequence[i - 1]!));
   assert.equal(jobs.admit.needs, undefined);
   assert(
     jobs.admit.steps.some(
@@ -210,11 +225,13 @@ test("validation waits for its artifacts without starving builds or omitting rec
     );
     const order = [
       "Give a GitHub machine its own artifact store",
+      // These tests wait for the app themselves, so their database starts first.
+      ...(name === "checks" ? [] : ["Start the service and worker tests"]),
       "Wait until the app is built",
       "queue-app-${{ inputs.candidate }}",
       name === "checks"
         ? "node scripts/ci-artifact.mjs app"
-        : "node scripts/local.ts ${{ matrix.shard == 1 && 'test-integration' || 'test-hosted' }}",
+        : "Finish the service and worker tests",
     ].map((step) => names.indexOf(step));
     assert(order[0] >= 0 && order.every((at, i) => !i || at > order[i - 1]));
   }
@@ -230,7 +247,27 @@ test("validation waits for its artifacts without starving builds or omitting rec
     assert(
       commands.some((run: string) => run.split(/[^\w:]+/).includes(check)),
     );
-  assert(!commands.some((run: string) => run.includes("scripts/local.ts")));
+  // The unit job runs the first part of the unit tests and this one the second.
+  // Without the last step, a failure there would leave the job green.
+  const [start, finish] = ["Start", "Finish"].map((verb) =>
+    jobs.checks.steps.findIndex(
+      (step: any) => step.name === `${verb} the second part of the unit tests`,
+    ),
+  );
+  assert.equal(jobs.checks.steps[start].if, "matrix.shard == 1");
+  assert.match(jobs.checks.steps[start].run, /scripts\/local\.ts test-unit/);
+  assert.equal(
+    jobs.checks.steps[finish].if,
+    "always() && steps.start-unit.outcome == 'success'",
+  );
+  assert.deepEqual(jobs.unit.strategy.matrix.shard, [1]);
+  assert(
+    start < finish &&
+      finish <
+        commands.findIndex((run: string) =>
+          /receipt browser .*unit 2/.test(run),
+        ),
+  );
 });
 
 test("the gate refuses a failed service or a missing worker image before publishing", async () => {
@@ -272,18 +309,31 @@ test("a release needs a self-hosted server that starts", async () => {
   const { jobs } = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
-  const last = jobs.server.steps.at(-1);
-  assert.equal(last.run, "bun run test:self-hosted");
-  for (const { "continue-on-error": ignored } of [jobs.server, last])
+  const { checks } = jobs;
+  const [start, finish] = ["Start", "Finish"].map((verb) =>
+    checks.steps.find(
+      (step: any) => step.name === `${verb} the self-hosted server check`,
+    ),
+  );
+  assert.match(start.run, /bun run test:self-hosted/);
+  assert.match(start.if, /^matrix\.shard == 2$/);
+  // It must not wait for a check that never started.
+  assert.equal(finish.if, `always() && steps.${start.id}.outcome == 'success'`);
+  assert(checks.strategy.matrix.shard.includes(2));
+  for (const { "continue-on-error": ignored } of [checks, start, finish])
     assert.equal(ignored, undefined);
-  assert(jobs.gate.needs.includes("server"));
+  assert.equal(
+    checks.outputs.server,
+    `\${{ steps.${finish.id}.outputs.result }}`,
+  );
+  assert(jobs.gate.needs.includes("checks"));
   const at = (match: (step: any) => boolean) =>
     jobs.gate.steps.findIndex(match);
   const required = at(
     (step) => step.name === "Require the self-hosted server check",
   );
   const step = jobs.gate.steps[required];
-  assert.equal(step.if, "always() && needs.server.result != 'success'");
+  assert.equal(step.if, "always() && needs.checks.outputs.server != 'success'");
   assert(
     required <
       at((step) => step.with?.name === "queue-receipt-${{ inputs.candidate }}"),
@@ -297,7 +347,7 @@ test("a release needs a self-hosted server that starts", async () => {
     const file = join(cwd, "test-results/integration-failure.json");
     for (const [RESULT, kind] of [
       ["failure", "test-failure"],
-      ["cancelled", "missing"],
+      ["", "missing"],
     ]) {
       await writeFile(file, '{"partitions":[]}');
       const { status } = spawnSync("bash", ["-e", "-c", step.run], {

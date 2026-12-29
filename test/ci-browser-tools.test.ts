@@ -9,12 +9,18 @@ import {
   mkdir,
   writeFile,
   readFile,
+  readdir,
   rm,
   symlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  execFileSync,
+  spawnSync,
+  type SpawnSyncReturns,
+} from "node:child_process";
 
 // Concurrent cache restores must never overwrite another job's live Chromium.
 test("browser setup gives concurrent jobs independent caches and exports their location", async () => {
@@ -292,6 +298,8 @@ test("hosted downloads have a deadline and install offline once", async (t) => {
     });
   await stub("dpkg", 'echo "$ARCH"');
   await stub("mktemp", 'echo "$RUNNER_TEMP/test.list"');
+  // The real indexes of the machine are large.
+  await stub("cp", 'echo "cp $*"');
   await stub(
     "sudo",
     `
@@ -333,6 +341,8 @@ fi`,
       assert.match(commands[0]!, /--download-only install .*ffmpeg/);
       assert.match(commands[1]!, /update --error-on=any/);
       assert.match(commands[2]!, /--download-only install .*ffmpeg/);
+      // The next job checks its cached packages against these indexes.
+      assert.equal(/^cp .*\/cache\/lists\/$/m.test(result.stdout), !code);
       assert.ok(
         result.stdout.includes("https://" + mirror + " noble main universe"),
       );
@@ -340,4 +350,50 @@ fi`,
         assert.match(commands[3]!, /^apt-get .*--no-download install .*ffmpeg/);
     }
   }
+});
+
+// Failure cases: a package that Ubuntu did not list stays in the cache, also as
+// a copy under a second name; a listed package counts under another package's
+// name; a link counts as a package; a listed package is thrown away.
+test("only packages that a package list names stay in the cache", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "lux-apt-check-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cache = join(root, "cache");
+  const lists = join(root, "lists");
+  await mkdir(cache);
+  await mkdir(lists);
+  const script = (
+    await readFile(".github/actions/browser-tools/packages.sh", "utf8")
+  )
+    .match(/<<'PY'\n([\s\S]+?)\nPY\n/)![1]!
+    .replace("/var/lib/apt/lists", lists);
+  const entry = (name: string, version: string, content: string) =>
+    `Package: ${name}\nArchitecture: arm64\nVersion: ${version}\nSize: 1\nSHA256: ${createHash("sha256").update(content).digest("hex")}\nDescription: A package\n\n`;
+  await writeFile(
+    join(lists, "ports_noble_main_binary-arm64_Packages"),
+    entry("first", "1.0", "first") +
+      entry("tool", "7:6.1-3", "tool") +
+      entry("last", "2", "last"),
+  );
+  for (const [name, content] of [
+    ["first_1.0_arm64.deb", "first"],
+    ["tool_7%3a6.1-3_arm64.deb", "tool"],
+    ["last_2_arm64.deb", "last"],
+    ["other_1.0_arm64.deb", "first"],
+    ["evil_1_arm64.deb", "evil"],
+    ["evil-copy_1_arm64.deb", "evil"],
+  ] as const)
+    await writeFile(join(cache, name), content);
+  await symlink(
+    join(cache, "last_2_arm64.deb"),
+    join(cache, "link_2_arm64.deb"),
+  );
+  execFileSync("python3", ["-I", "-", cache, join(root, "no-key")], {
+    input: script,
+  });
+  assert.deepEqual((await readdir(cache)).sort(), [
+    "first_1.0_arm64.deb",
+    "last_2_arm64.deb",
+    "tool_7%3a6.1-3_arm64.deb",
+  ]);
 });
