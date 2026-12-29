@@ -171,5 +171,5 @@ FROM lux_outcome_budget b CROSS JOIN (
     min(checked_at) AS oldest_check
   FROM lux_outcome_pulls
 ) q;
-INSERT INTO lux_migrations(version) VALUES(105);
+INSERT INTO lux_migrations(version) VALUES(106);
 COMMIT;
