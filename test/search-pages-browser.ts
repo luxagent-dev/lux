@@ -34,7 +34,6 @@ import {
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
 import { PREVIEW_CHECKS_PER_PULL } from "../src/preview-checks.ts";
 import { checkPage } from "./typeface-audit.ts";
-import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 
 const output = outputFor("search-pages");
 await mkdir(output, { recursive: true });
@@ -159,20 +158,38 @@ async function agentsAndSearch() {
         .locator('link[rel="alternate"][type="text/markdown"]')
         .getAttribute("href");
       assert.equal(new URL(href!, app.origin).pathname, address);
-      if (path === "home") {
-        // The page puts pictures between its words, and shows a question another way.
-        const words = plain((await page.locator("main").textContent())!);
-        for (const line of text.split("\n"))
-          assert.ok(words.includes(plain(line)), `${address}: ${line}`);
-      } else {
-        const visible = await page
-          .locator(path === "blog" ? "main" : "main header, main article")
-          .allTextContents();
-        assert.ok(
-          plain(text) === plain(visible.join(" ")),
-          `${address} differs from the page`,
-        );
-      }
+      // Read the page's own copy in order, excluding the interactive demos, pictures, and what
+      // only shows a question another way.
+      const visible = await page.evaluate(
+        (path) =>
+          (path === "home"
+            ? [...document.querySelector("main")!.children].map((part) =>
+                part.matches("#product, #features, #fixes")
+                  ? part.querySelector("h2")!.parentElement!
+                  : part,
+              )
+            : [
+                ...document.querySelectorAll(
+                  path === "blog" ? "main" : "main header, main article",
+                ),
+              ]
+          )
+            .map((block) => {
+              const copy = block.cloneNode(true) as Element;
+              if (path === "home")
+                for (const part of copy.querySelectorAll(
+                  "noscript, [aria-hidden=true]",
+                ))
+                  part.remove();
+              return copy.textContent;
+            })
+            .join(" "),
+        path,
+      );
+      assert.ok(
+        plain(text) === plain(visible),
+        `${address} differs from the page`,
+      );
     } finally {
       await context.close();
     }
@@ -949,24 +966,12 @@ async function looks(name: string, options: BrowserContextOptions) {
     const file = `${output}/${path.replaceAll("/", " ")} ${name}`;
     await page.screenshot({ path: `${file}.png`, fullPage: true });
     const report = await checkPage(page, policy);
-    // The checker can't measure text whose box touches the edge of another. Measure
-    // it where it is read; text that is covered or too faint fails there.
-    const contrastProof = await reviewUnmeasuredContrast(page, report.findings);
-    const measured = new Set(contrastProof.map((proof) => proof.selector));
-    await writeFile(
-      `${file}.json`,
-      JSON.stringify({ ...report, contrastProof }, null, 2),
-    );
+    await writeFile(`${file}.json`, JSON.stringify(report, null, 2));
     problems.push(
-      ...report.findings
-        .filter(
-          ({ rule, selector }) =>
-            rule !== "text-contrast" || !measured.has(selector),
-        )
-        .map(
-          ({ rule, message, selector }) =>
-            `${path}: ${rule}: ${message} ${selector}`,
-        ),
+      ...report.findings.map(
+        ({ rule, message, selector }) =>
+          `${path}: ${rule}: ${message} ${selector}`,
+      ),
       ...errors.map((error) => `${path}: ${error}`),
     );
     if ((await sideways(page)) > 0) problems.push(`${path} scrolls sideways`);
@@ -1234,15 +1239,8 @@ async function goingBack(
 ) {
   const { context, page, errors } = await open("", options, engine);
   const place = () => page.evaluate(() => scrollY);
-  // Chrome drops the way to a section that starts before it has drawn a jump,
-  // also on a page without any of our code. A visitor can't be that quick.
   const scrollTop = (top: number) =>
-    page.evaluate(async (top) => {
-      scrollTo({ top, behavior: "instant" });
-      for (let frame = 0; frame < 2; frame++)
-        await new Promise((done) => requestAnimationFrame(done));
-      await new Promise((done) => setTimeout(done, 50));
-    }, top);
+    page.evaluate((top) => scrollTo({ top, behavior: "instant" }), top);
   // Playwright's own click would scroll to the link first.
   const follow = (link: string) =>
     page.evaluate((link) => {
@@ -1269,12 +1267,10 @@ async function goingBack(
       const until = performance.now() + 20_000;
       const box = (part: Element) => part.getBoundingClientRect();
       const target = document.getElementById("console")!;
-      const bar = document.querySelector(".bar-box")!;
-      // It rests a little under the top bar.
-      const atConsole = () => {
-        const gap = box(target).top - box(bar).bottom;
-        return gap > 0 && gap < 64;
-      };
+      // On a wide screen the console is zoomed, and the space above it with it.
+      const { scrollMarginTop } = getComputedStyle(target);
+      const margin = parseFloat(scrollMarginTop) * target.currentCSSZoom;
+      const atConsole = () => Math.abs(box(target).top - margin) < 4;
       // A whole second in one place, in which the page was drawn.
       for (let still = 0, last = -1; still < 10;) {
         if (performance.now() > until) return null;
@@ -1673,38 +1669,29 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   );
   // What the bar shows at each paint, from the first one.
   await page.addInitScript(() => {
-    const seen = new Map<string, number>();
+    const seen = new Set<string>();
     Object.assign(window, { seen });
     const look = () => {
       const bar = document.querySelector(".bar-box");
-      if (bar && document.readyState !== "loading") {
-        const now = [...bar.querySelectorAll("a")]
-          .filter((link) => link.getClientRects().length)
-          .map((link) => {
-            const { x, width } = link.getBoundingClientRect();
-            return `${link.textContent} ${Math.round(x)} ${Math.round(width)}`;
-          })
-          .join("; ");
-        if (!seen.has(now)) seen.set(now, performance.now());
-      }
+      if (bar && document.readyState !== "loading")
+        seen.add(
+          [...bar.querySelectorAll("a")]
+            .filter((link) => link.getClientRects().length)
+            .map((link) => {
+              const { x, width } = link.getBoundingClientRect();
+              return `${link.textContent} ${Math.round(x)} ${Math.round(width)}`;
+            })
+            .join("; "),
+        );
       requestAnimationFrame(look);
     };
     look();
   });
   await page.goto(`${app.origin}/guides/test-mcp-server`);
   await page.waitForTimeout(600);
-  const all = await page.evaluate(() => [
-    ...((window as any).seen as Map<string, number>),
+  const seen = await page.evaluate(() => [
+    ...((window as any).seen as Set<string>),
   ]);
-  // Firefox reads the stand-in fonts from the disk after its first layout, and
-  // shows the system's font for a moment. That is all it may do: lateFonts
-  // checks the stand-ins themselves.
-  const seen = all
-    .filter(
-      ([, from], at) =>
-        engine !== "firefox" || at > 0 || !(all[1] && all[1][1] - from < 150),
-    )
-    .map(([bar]) => bar);
   for (const bar of seen)
     assert.match(
       bar,
@@ -1958,11 +1945,6 @@ try {
     layout(),
     skipLink(),
     blog(),
-    replays(),
-    playing("phone", phone),
-    playing("desktop", desktop),
-    postPage("phone", phone),
-    postPage("desktop", desktop),
     ...(engine === "chrome" ? [largeText()] : []),
     logLine(),
     pushes(),
@@ -1979,6 +1961,16 @@ try {
     goingBack("phone", phone),
     goingBack("desktop", desktop),
   ]);
+  // On their own, so other work doesn't hold up what plays and fades.
+  results.push(
+    ...(await Promise.allSettled([
+      replays(),
+      playing("phone", phone),
+      playing("desktop", desktop),
+      postPage("phone", phone),
+      postPage("desktop", desktop),
+    ])),
+  );
   // On their own, so other work doesn't change how far a scroll has come.
   if (otherBrowser)
     results.push(
