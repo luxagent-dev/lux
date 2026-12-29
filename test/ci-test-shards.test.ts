@@ -34,7 +34,7 @@ test("the worker machine gets less hosted work and keeps its receipt", () => {
   const groups = balancedTestShards(files, times, 3, "hosted");
   assert.deepEqual(
     groups.map((group) => group.length),
-    [4, 7, 7],
+    [3, 8, 7],
   );
   assert.deepEqual(groups.flat().sort(), [...files].sort());
   assert.deepEqual(

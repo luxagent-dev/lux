@@ -812,10 +812,26 @@ try {
   if (parts.has("footer")) {
     // The black hole is as wide as the window, and a machine without a graphics
     // card has to draw every pixel of it.
-    const low = { viewport: { width: 800, height: 500 } };
+    const low = {
+      viewport: { width: 640, height: 400 },
+      deviceScaleFactor: 0.5,
+    };
+    // These checks are about when it plays. Fewer and shorter light rays make a
+    // rougher picture in less time.
+    const rough = () => {
+      const gl = WebGL2RenderingContext.prototype;
+      const source = gl.shaderSource;
+      gl.shaderSource = function (shader, text) {
+        const less = text
+          .replace("k < 4;", "k < 1;")
+          .replace("i < 150;", "i < 50;");
+        source.call(this, shader, less);
+      };
+    };
     {
       const context = await browser.newContext(low);
       const page = await context.newPage();
+      await page.addInitScript(rough);
       // Where most frames are late, the black hole stops on purpose. Every frame counts as one of
       // 60 a second here, so this sees when it plays and not how fast the machine is.
       await page.addInitScript(() => {
@@ -925,8 +941,12 @@ try {
     {
       // A busy browser tells the page in one go that a part was off the screen and is on it now.
       // Every report is like that here, and each part still has to start.
-      const context = await browser.newContext(desktop);
+      const context = await browser.newContext({
+        ...desktop,
+        deviceScaleFactor: 0.5,
+      });
       const page = await context.newPage();
+      await page.addInitScript(rough);
       await page.addInitScript(() => {
         const Watch = window.IntersectionObserver;
         window.IntersectionObserver = class extends Watch {
