@@ -821,6 +821,20 @@ export class PostgresStore implements Storage {
     }
     return updated;
   }
+  async orderAgents(ids: string[]): Promise<void> {
+    const { rows } = await this.query(
+      `UPDATE lux_records AS agent
+       SET data=jsonb_strip_nulls(agent.data || jsonb_build_object('listOrder',place.number,'updatedAt',$3::text))
+       FROM unnest($2::uuid[]) WITH ORDINALITY AS place(id,number)
+       WHERE agent.owner=$1 AND agent.kind='agent' AND agent.id=place.id
+         AND agent.data->'listOrder' IS DISTINCT FROM to_jsonb(place.number)
+       RETURNING agent.id::text`,
+      [this.owner, ids, new Date().toISOString()],
+    );
+    const changed = new Set(rows.map((row) => row.id as string));
+    for (const id of ids)
+      if (changed.has(id)) this.noteAuditResource("agent", id, "update");
+  }
   async forRun<
     K extends "event" | "evidence" | "finding" | "coverage" | "resource",
   >(

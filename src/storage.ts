@@ -59,6 +59,9 @@ export interface Storage {
     id: string,
     changes: Partial<Omit<Records[K], keyof RecordBase>>,
   ): Result<Records[K]>;
+  // Numbers these agents from 1 in the custom order. Agents that already have
+  // their number are not written.
+  orderAgents(ids: string[]): Result<void>;
   forRun<K extends "event" | "evidence" | "finding" | "coverage" | "resource">(
     kind: K,
     runId: string,
