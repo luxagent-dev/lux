@@ -206,6 +206,7 @@ import {
 } from "./repair-github.ts";
 import { runStartSchema, evidenceDetail } from "./domain.ts";
 import { runDetailSince } from "./run-detail-updates.ts";
+import { runRecordsSince } from "./run-records-since.ts";
 import {
   saveRegression,
   regressionDetail,
@@ -3204,16 +3205,19 @@ async function handleHostedAPI(
     if (method === "GET") {
       const [
         cost,
-        savedEvents,
-        evidence,
+        { events: savedEvents, evidence },
         findings,
         coverage,
         resources,
         threadUrl,
       ] = await Promise.all([
         runCost(store, run),
-        store.forRun("event", id),
-        store.forRun("evidence", id, false),
+        after
+          ? runRecordsSince(store, id, after)
+          : Promise.all([
+              store.forRun("event", id),
+              store.forRun("evidence", id, false),
+            ]).then(([events, evidence]) => ({ events, evidence })),
         store.forRun("finding", id),
         store.forRun("coverage", id),
         store.forRun("resource", id),
