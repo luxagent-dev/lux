@@ -883,7 +883,8 @@ try {
           await page
             .getByRole("menuitemcheckbox", { name: "Unread only" })
             .click();
-          await page.waitForURL(/unreadOnly=true/);
+          // The filter first goes behind the hash, then into the final address.
+          await page.waitForURL(/\/findings\?unreadOnly=true$/);
           const selected = page.url();
           await stepBack(page);
           await page.waitForURL("**/sign-in");
