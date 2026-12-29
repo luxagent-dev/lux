@@ -1152,12 +1152,19 @@ async function plainHttp() {
       if (!path) {
         const home = page.getByRole("region", { name: "Product" });
         await home.waitFor();
-        const end = await page.evaluate(() => {
+        const end = await page.evaluate(async () => {
           Object.assign(window, { canSave: true });
           scrollTo({ top: 1e6, behavior: "instant" });
-          return scrollY;
+          // Let the jump settle. Playwright's click can scroll the link
+          // into view between measuring the position and leaving.
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+          const top = scrollY;
+          document
+            .querySelector<HTMLAnchorElement>('footer a[href="/support"]')!
+            .click();
+          return top;
         });
-        await page.locator('footer a[href="/support"]').click();
         await page.waitForURL(`${origin}/support`);
         await page.goBack();
         await page.waitForURL(`${origin}/`);
