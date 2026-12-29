@@ -1,6 +1,7 @@
 import { CREDIT_PURCHASE_CENTS } from "../../src/pricing.ts";
 import { COST_LIMIT_OVERAGE } from "../../src/run-cost-copy.ts";
 import { DEFAULT_TEST } from "../../src/test-defaults.ts";
+import { readPosts } from "../blog.ts";
 import { contentPages, type ContentPath } from "../content-pages.ts";
 import { readPage } from "../content.ts";
 import { usd } from "../pricing-example.ts";
@@ -13,10 +14,16 @@ export const dynamic = "force-static";
 export function GET() {
   const credits = (cents: number) =>
     `$${(cents / 100).toLocaleString("en-US")}`;
-  const evidence = (Object.keys(contentPages) as ContentPath[])
+  const guides = (Object.keys(contentPages) as ContentPath[])
     .map(
       (path) =>
         `- [${contentPages[path]}](${siteOrigin}/${path}.md): ${readPage(path).description}`,
+    )
+    .join("\n");
+  const posts = readPosts()
+    .map(
+      ({ slug, title, description }) =>
+        `- [${title}](${siteOrigin}/blog/${slug}.md): ${description}`,
     )
     .join("\n");
   const text = `# Lux
@@ -87,9 +94,10 @@ Read the [API guide](${siteOrigin}/api/v1) with \`GET\` and the header \`Authori
 - [Home](${siteOrigin}/home.md): what Lux does, with its screens on sample data
 - [Demo](${siteOrigin}/demo): the Lux dashboard on sample data, no account needed
 - [Guides](${siteOrigin}/guides.md): how to test apps and MCP servers with Lux
-${evidence}
-- [Every report as data](${siteOrigin}/results.csv): the reports on the results page as CSV, or as JSON at ${siteOrigin}/results.json
-- [Pricing](${siteOrigin}/pricing): how model and sandbox usage is billed
+${guides}
+- [Blog](${siteOrigin}/blog.md): every post
+${posts}
+- [Pricing](${siteOrigin}/#pricing): the two ways to pay
 - [Privacy](${siteOrigin}/privacy.md): what Lux stores and which providers process it
 - [Terms](${siteOrigin}/terms.md)
 - [Support](${siteOrigin}/support.md)

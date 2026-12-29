@@ -200,7 +200,7 @@ try {
   const expired = app.headers(member, {
     exp: Math.floor(Date.now() / 1000) - 300,
   });
-  for (const path of ["/pricing", "/terms"]) {
+  for (const path of ["/privacy", "/terms"]) {
     const publicPage = await fetch(origin + path);
     const returning = await fetch(origin + path, {
       headers: {
@@ -759,7 +759,7 @@ try {
         // Pages Next renders itself, and Back to the list with its filters.
         await page.goto(`${origin}/#findings?severity=high&snooze=all`);
         await page.reload();
-        for (const path of ["/pricing", "/signed-out", "/admin"]) {
+        for (const path of ["/privacy", "/signed-out", "/admin"]) {
           await row.waitFor();
           const filteredUrl = page.url();
           assert.match(filteredUrl, /severity=high/);

@@ -19,13 +19,18 @@ export function LogoMark({ size = 30 }: { size?: number }) {
 
 export function Container({
   children,
+  wide,
   className = "",
 }: {
   children: ReactNode;
+  /** As wide as the sections of the homepage, which share their edges. */
+  wide?: boolean;
   className?: string;
 }) {
   return (
-    <div className={`mx-auto w-full max-w-[78rem] px-5 sm:px-6 ${className}`}>
+    <div
+      className={`${wide ? "wide" : "mx-auto w-full max-w-[78rem] px-5 sm:px-6"} ${className}`}
+    >
       {children}
     </div>
   );
@@ -34,11 +39,13 @@ export function Container({
 export function Section({
   id,
   label,
+  wide,
   className = "",
   children,
 }: {
   id?: string;
   label: string;
+  wide?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -48,7 +55,7 @@ export function Section({
       aria-label={label}
       className={`border-t border-[#1b1b1b] py-20 lg:py-[7.5rem] ${className}`}
     >
-      <Container>{children}</Container>
+      <Container wide={wide}>{children}</Container>
     </section>
   );
 }
@@ -109,13 +116,16 @@ export function SectionHeading({
 export function PillButton({
   href,
   variant = "cream",
+  newTab = false,
   chevron = false,
   className = "",
   children,
 }: {
   /** Without one it is a button that goes nowhere yet. */
   href?: string;
-  variant?: "cream" | "dark";
+  /** "outline" is for the second button of the hero, over the picture behind it. */
+  variant?: "cream" | "dark" | "outline";
+  newTab?: boolean;
   chevron?: boolean;
   className?: string;
   children: ReactNode;
@@ -123,7 +133,9 @@ export function PillButton({
   const look =
     variant === "cream"
       ? "bg-cream text-[#141414] hover:bg-white hover:shadow-[0_0_2.5rem_rgb(243_239_230/0.18)]"
-      : "border border-[#343434] bg-[#181818] text-ink hover:border-[#4a4a4a] hover:bg-[#222]";
+      : variant === "outline"
+        ? "border border-white/[0.1] bg-page/60 text-ink hover:border-white/[0.2] hover:bg-white/[0.05]"
+        : "border border-[#343434] bg-[#181818] text-ink hover:border-[#4a4a4a] hover:bg-[#222]";
   const props = {
     className: `group inline-flex h-[3.75rem] cursor-pointer items-center justify-center gap-[0.5rem] rounded-full text-[1.125rem] font-medium leading-none transition duration-200 active:scale-[0.97] ${look} ${className}`,
     children: (
@@ -140,17 +152,34 @@ export function PillButton({
     ),
   };
   return href ? (
-    <PublicLink href={href} {...props} />
+    <PublicLink
+      href={href}
+      {...(newTab && { target: "_blank", rel: "noopener" })}
+      {...props}
+    />
   ) : (
     <button type="button" {...props} />
   );
 }
 
-/** Headline text with fixed line breaks. `flow` keeps them on desktop only; below that the lines balance themselves. */
+/**
+ * Headline text with fixed line breaks. `flow` keeps them on desktop only; below that the lines
+ * balance themselves. The last two words are marked, so that landing.css can keep them together.
+ */
 export function Lines({ text, flow }: { text: string[]; flow?: boolean }) {
-  return text.map((line, i) => (
-    <span key={i} className={flow ? "lg:block" : "block"}>
-      {line}{" "}
-    </span>
-  ));
+  return text.map((line, i) => {
+    const end = line.split(" ").slice(-2).join(" ");
+    return (
+      <span key={i} className={flow ? "lg:block" : "block"}>
+        {flow && i === text.length - 1 ? (
+          <>
+            {line.slice(0, -end.length)}
+            <span className="lines-end">{end}</span>
+          </>
+        ) : (
+          line
+        )}{" "}
+      </span>
+    );
+  });
 }
