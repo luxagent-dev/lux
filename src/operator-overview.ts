@@ -28,6 +28,8 @@ const RECENT_MS = 15 * 60000;
 type Section<T> = { data: T } | { error: string };
 interface Check {
   at: string;
+  // When it last checked anything. A waiting full result only repeats that.
+  checkedAt: string;
   tier: "quick" | "full";
   passed: boolean;
   failed: string[];
@@ -184,6 +186,10 @@ async function checks(start: number, end: number, bucket: number, n: number) {
   }
   const results: Check[] = recent.rows.map((row) => ({
     at: String(row._time),
+    checkedAt:
+      /^Waiting: .*last full check at (\S+Z)\.$/.exec(
+        String(row.reason || ""),
+      )?.[1] ?? String(row._time),
     tier: row.tier === "full" ? "full" : "quick",
     passed: row.passed === true,
     failed: String(row.failed || "")
@@ -248,7 +254,7 @@ async function work(
   bucket: number,
   n: number,
 ) {
-  const [health, runs, current, problems] = await Promise.all([
+  const [health, runs, current, problems, succeeded] = await Promise.all([
     operationalHealth(store),
     store.query(
       `SELECT floor((extract(epoch FROM (data->>'createdAt')::timestamptz)*1000-$2)/($1*1000))::int slot,
@@ -274,6 +280,11 @@ async function work(
       GROUP BY 1 ORDER BY runs DESC,reason`,
       [start],
     ),
+    // In any period: a quiet window says nothing about whether runs work.
+    store.query(
+      `SELECT max(data->>'completedAt') AS at
+      FROM lux_records WHERE kind='run' AND data->>'state'='completed'`,
+    ),
   ]);
   const started = Array.from({ length: n }, () => ({ started: 0, failed: 0 }));
   for (const row of runs.rows) {
@@ -297,6 +308,7 @@ async function work(
     runs: {
       active: current.rows[0]?.active || 0,
       waiting: current.rows[0]?.waiting || 0,
+      lastSucceededAt: (succeeded.rows[0]?.at ?? null) as string | null,
       buckets: started,
       problems: problems.rows as {
         reason: string;
@@ -371,8 +383,9 @@ function assess(
         problems.push(
           `Synthetic check failing: ${check.failed.join(", ") || "time limit"}.`,
         );
-    if (full && now - Date.parse(full.at) > FULL_STALE_MS)
-      warnings.push("The 30-minute check is late.");
+    // An old result that passed is not read, so none at all is also late.
+    if (!full || now - Date.parse(full.at) > FULL_STALE_MS)
+      warnings.push("The API, MCP and sign-in check stopped reporting.");
   }
   if ("data" in requests) {
     const recentFrom = Math.floor((now - RECENT_MS - start) / (bucket * 1000));
@@ -431,7 +444,10 @@ function assess(
     headline:
       problems[0] ||
       warnings[0] ||
-      (missing ? "Some data is unavailable." : "Everything is working."),
+      // Says only what is checked. No check starts a run.
+      (missing
+        ? "Some data is unavailable."
+        : "Site, API, MCP and sign-in checks pass."),
     details: [...problems, ...warnings].slice(1),
   } as const;
 }
