@@ -358,6 +358,11 @@ export async function customerLifecycle(
         agents,
       );
       requirePublicProject(next);
+      ensure(
+        !current.privateRepository || current.origin === next.origin,
+        "This project reads a private repository. Start a new investigation for another one.",
+        409,
+      );
       if (accessChanged) await requireProjectAccessIdle(store, id);
       const saved = await store.update("project", id, next);
       return Response.json(saved, {
@@ -392,6 +397,11 @@ export async function customerLifecycle(
           "DELETE FROM lux_files WHERE owner=$1 AND project_id=$2",
           [store.owner, id],
         );
+        for (const table of ["lux_private_repositories", "lux_private_code"])
+          await store.query(
+            `DELETE FROM ${table} WHERE owner=$1 AND project_id=$2`,
+            [store.owner, id],
+          );
       }
       await store.query(
         "DELETE FROM lux_records WHERE owner=$1 AND kind=$2 AND id=$3",
