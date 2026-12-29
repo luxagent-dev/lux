@@ -38240,11 +38240,19 @@
       "number": 1751,
       "head": "96b81c2dd81e961b835db36dbd6a8b303ddd2c0d",
       "devSha": "96b81c2dd81e961b835db36dbd6a8b303ddd2c0d",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-29T07:36:34.985Z",
       "requestedAt": "2026-12-29T07:36:22.000Z",
       "separateRelease": false,
-      "checkId": 162332938060
+      "checkId": 162332938060,
+      "base": "e0cdfdcc171b6ffa830e37651afa35f9f9b7a58e",
+      "candidate": {
+        "sha": "48c3450ef4bc9c041006490138d49a0f8ec905fd",
+        "tree": "259248634c4e4d685b244a29e8b949d6d55cedc1",
+        "base": "e0cdfdcc171b6ffa830e37651afa35f9f9b7a58e",
+        "head": "96b81c2dd81e961b835db36dbd6a8b303ddd2c0d",
+        "branch": "lux-queue/candidate/1751-96b81c2dd81e-e0cdfdcc171b"
+      }
     }
   ],
   "release": null,
