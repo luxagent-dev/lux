@@ -2,15 +2,10 @@ import { useLayoutEffect } from "react";
 
 // The browser restores the position before Next replaces the old page. A short
 // page like Support can only scroll partway back down the homepage.
-const places = new WeakMap<NavigationHistoryEntry, number>();
-
-function entry() {
-  return (
-    window as Window & {
-      navigation?: { currentEntry: NavigationHistoryEntry | null };
-    }
-  ).navigation?.currentEntry;
-}
+const places = new Map<string, number>();
+const entry = () =>
+  (window as { navigation?: { currentEntry: NavigationHistoryEntry | null } })
+    .navigation?.currentEntry?.key;
 
 // Firefox lets a smooth scroll run on into the next page unless the position changes.
 export function holdStill() {
@@ -23,7 +18,7 @@ export function useKeptPlace(path: string) {
   useLayoutEffect(() => {
     const address = path === "/signed-out" ? "/" : path;
     const current = entry();
-    const top = current && places.get(current);
+    const top = current ? places.get(current) : undefined;
     if (top !== undefined && location.pathname === address)
       scrollTo({ top, behavior: "instant" });
 
