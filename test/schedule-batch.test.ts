@@ -95,13 +95,14 @@ test(
     // Queue local jobs so two companies can reserve ten slots without
     // changing the platform's five-run hosted cap. No worker consumes them.
     Object.assign(process.env, {
+      LUX_MONTHLY_CENTS: "100000",
       LUX_RUNTIME: "local",
       LUX_LOCAL_INSTANCE: `lux-local-${"a".repeat(16)}`,
       LUX_WORKER_IMAGE: `sha256:${"b".repeat(64)}`,
       LUX_WORKER_ORIGIN: "http://host.containers.internal:3100",
       LUX_WORKER_SECCOMP: "/offline/chromium.json",
     });
-    const company = async (count: number) => {
+    const company = async (count: number, slots = 5) => {
       const user = `user_${randomUUID().replaceAll("-", "")}`;
       const { data } = await f.call(user, "/workspaces", "POST", {
         name: "Acme",
@@ -109,10 +110,10 @@ test(
       const store = new PostgresStore(data.owner);
       assert.match(store.owner, /^workspace:/);
       await changeAllowance(store, `clerk:${user}`, {
-        concurrentRuns: 5,
+        concurrentRuns: slots,
         monthlyCents: 10000,
         applyToUserLimits: true,
-        reason: "Run five independent schedules",
+        reason: "Run independent schedules",
       });
       await store.query(
         "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
@@ -200,7 +201,7 @@ test(
             );
           },
         );
-      for (const shape of [[30], [15, 15]]) {
+      for (const shape of [[30], [15, 15], [13, 13, 13]]) {
         await t.test(
           `${shape.join("+")} waiting fill five slots each on tick ${start}`,
           async () => {
@@ -222,6 +223,68 @@ test(
           },
         );
       }
+    }
+    await t.test("ten local slots go to the ten oldest retries", async () => {
+      await clear();
+      const { store, ids } = await company(30, 10);
+      await run(await dueSchedules(1));
+      assert.deepEqual(
+        (await store.active()).reverse().map((r) => r.agentId),
+        ids.slice(0, 10),
+      );
+    });
+    for (const limit of ["project", "hosted"]) {
+      await t.test(`row 21 starts behind a full ${limit} limit`, async () => {
+        await clear();
+        const { store, ids } = await company(21);
+        const waiting = ids.slice(0, 20);
+        const last = ids[20]!;
+        const first = await store.get("agent", ids[0]!);
+        if (limit === "project") {
+          await store.query(
+            "INSERT INTO lux_project_limits(owner,project_id,concurrent_runs) VALUES($1,$2,1)",
+            [store.owner, first.projectId],
+          );
+          const active = await store.insert("agent", {
+            ...agentSchema.parse({ ...first, role: "independent" }),
+            nextRunAt: due,
+          });
+          await enqueueScheduled(store, active.id);
+          assert.equal((await store.active()).length, 1);
+        } else {
+          const fill = await company(5);
+          for (const id of fill.ids) {
+            await fill.store.update("agent", id, { execution: "openai_hosted" });
+            await enqueueScheduled(fill.store, id);
+          }
+          assert.equal((await fill.store.active()).length, 5);
+        }
+        for (const id of waiting)
+          await store.update("agent", id, {
+            ...(limit === "project"
+              ? { projectId: first.projectId }
+              : { execution: "openai_hosted" as const }),
+            scheduleWaitingSince: due - 60000,
+          });
+        await store.update("agent", last, {
+          intervalMinutes: 0,
+          cronExpression: "0 * * * *",
+          scheduleWaitingSince: undefined,
+        });
+        for (const tick of [0, 1]) {
+          const rows = await dueSchedules(tick);
+          assert.ok(rows.length <= 20);
+          await run(rows);
+          // Make the retries due again, as they would be one minute later.
+          for (const id of ids)
+            if ((await store.get("agent", id)).scheduleWaitingSince)
+              await store.update("agent", id, { nextRunAt: due });
+        }
+        const started = (await store.active()).filter((r) => ids.includes(r.agentId));
+        assert.deepEqual(started.map((r) => r.agentId), [last], limit);
+        assert.equal(started[0]!.execution, "local_worker");
+        assert.equal((await store.get("agent", last)).skippedScheduledRuns, undefined);
+      });
     }
   },
 );
