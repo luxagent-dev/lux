@@ -9,6 +9,7 @@ export async function ciStore(
   artifacts: Record<string, Record<string, unknown>> = {},
 ) {
   const store = await mkdtemp(join(directory, "ci-store-"));
+  await mkdir(store + "-control", { mode: 0o700 });
   const previous = process.env.LUX_CI_STORE;
   process.env.LUX_CI_STORE = store;
   try {

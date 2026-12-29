@@ -148,7 +148,7 @@ export async function releaseBundles(cloud, release) {
       acceptance: release.acceptance,
       outcome: release.outcome,
     });
-  const artifacts = (await cloud.artifacts(release.owner))
+  const artifacts = (await cloud.artifacts(release.owner, { release: true }))
     .filter(
       (a) =>
         !a.expired &&

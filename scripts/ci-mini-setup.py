@@ -4,6 +4,11 @@
 Use a new directory for each new registration. For repeat setup, keep the
 registered directory and its matching .runner file in place. Setup uses
 bin/runsvc.sh from that directory to restore the service start script.
+
+Before enabling releases, finish outstanding retries and prepare an empty
+sibling of STORE with the suffix -control. The control and production jobs
+must share its owner account. Use mode 0700 and a parent owned by root or
+that account without group or other write access. Keep old receipts separate.
 """
 import json
 import plistlib
