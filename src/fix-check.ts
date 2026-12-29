@@ -236,7 +236,9 @@ export async function prepareFix(
     "Original cleanup is incomplete.",
     409,
   );
-  const metadata = await store.forRun("evidence", source.id, false);
+  const metadata = await store.forRun("evidence", source.id, false, {
+    trace: false,
+  });
   const contexts = new Set(
     metadata
       .filter((e) => finding.evidenceIds.includes(e.id) && e.phase === "verify")
