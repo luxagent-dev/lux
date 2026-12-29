@@ -75,7 +75,6 @@ export function useKeptPlace(path: string) {
     let saves: number[] = [];
     const save = () => {
       clearTimeout(timer);
-      timer = 0;
       if (!drawn()) return;
       if (history.state?.__NA) page.current = history.state;
       else if (!page.current) return;
@@ -98,19 +97,17 @@ export function useKeptPlace(path: string) {
       }
     };
     const onScroll = () => {
-      if (!drawn()) return;
       // The next page can arrive at any moment after a link is pressed, and the scroll goes on
-      // until then.
-      const place = history.state?.place;
-      if (!place) return save();
-      places.set(place, scrollY);
-      // What the browser keeps is for a page that loads again. Saving less often after many saves
-      // leaves room for the save when a link is pressed.
-      timer ||= window.setTimeout(save, saves.length < 20 ? 100 : 500);
+      // until then. The press gave this entry its number.
+      if (drawn() && history.state?.place)
+        places.set(history.state.place, scrollY);
+      // The browser's history changes only once the scroll rests. It is for a page that loads
+      // again. Saving less often after many saves leaves room for the save when a link is pressed.
+      clearTimeout(timer);
+      timer = window.setTimeout(save, saves.length < 20 ? 100 : 500);
     };
     const onPop = () => {
       clearTimeout(timer);
-      timer = 0;
       if (!drawn()) holdStill();
       else if (!history.state) save();
     };
