@@ -46,13 +46,13 @@ Apply migration 102 before upgrading the server. The existing cron refreshes pub
 Use the internal database views only within an authorized workspace. Always filter by `owner`. There is no customer endpoint or external analytics feed.
 
 - `lux_outcome_runs` includes failed runs and runs without a pull request. It reads the available model and worker estimates in millionths of a US dollar. Missing values stay null. The control build identifies the server that created the run. Earlier runs have no recorded build.
-- `lux_outcome_findings` links findings to discovery runs. `lux_outcome_publications` links each published revision to its repair run and original finding. Tracking starts when Lux saves a publication or recovers one after a timeout. Earlier results remain on their runs. There is no automatic backfill. Recover an older link only if the retained repair record identifies the exact public pull and revision, finding and discovery run in the same workspace.
+- `lux_outcome_findings` links findings to discovery runs. Its `verified_at` records the latest completed check that reproduced the bug across the finding and its duplicates, or the original verification time if no check reproduced it. `lux_outcome_publications` links each published revision to its repair run and original finding. Tracking starts when Lux saves a publication or recovers one after a timeout. Earlier results remain on their runs. There is no automatic backfill. Recover an older link only if the retained repair record identifies the exact public pull and revision, finding and discovery run in the same workspace.
 - `lux_outcome_current` separates discovery credit, fix credit and context. Native fixes start with unknown context. `lux_outcome_decisions` stores event and review IDs, times, revisions and evidence references. A rejection applies only to its exact closure. A revert requires explicit evidence dated at or after a merge. Unexplained closures keep an unknown reason.
 - Run and finding views follow their source records. The evidence sweep removes publication links when either run expires. Deleting a run or finding removes its links. The last link removes the pull and its history. Account deletion clears the workspace's tracked pulls.
 
 ### Import a public catalog
 
-Keep the file outside the checkout. Use only reviewed public GitHub links. Dry runs validate the file and count entries offline. For a write, set `LUX_OUTCOME_DATABASE_URL` in the importing process to the intended migrated database. The importer prints counts only.
+Keep the file outside the checkout. Use current public GitHub links. If a repository moves, Lux follows GitHub’s redirect after verifying the public base repository. Once saved, the pull ID must match on every refresh. Dry runs validate the file and count entries offline. For a write, set `LUX_OUTCOME_DATABASE_URL` in the importing process to the intended migrated database. The importer prints counts only.
 
 ```sh
 node scripts/import-outcomes.ts "$CATALOG" --dry-run
@@ -95,6 +95,8 @@ Reopening the pull ends that rejection. Without explicit evidence, leave the rea
 With one successful batch of 25 pulls each minute and up to 50 selected timeline events per pull, 10,000 pulls take 400 batches or 6 hours 40 minutes. Extra pages, retries, rate limits and busy dispatchers extend that time. Up to 12 slots favor notifications. The rest take the oldest due work. Anonymous reads alternate priority with oldest due work.
 
 Open pulls come due after 12 hours, daily after a week without updates and every three days after a month. Closed pulls come due weekly and merged pulls every 30 days. Failed checks retry after five minutes with exponential backoff up to one day.
+
+Routine future checks leave an idle database asleep until the next scheduled wake, up to six hours later. A due backlog, webhook, retry or expired lease can wake it sooner. Sustained work can keep the database running. At a constant 0.25 compute units, a 400-minute sweep on an otherwise idle server adds about 1.67 compute unit hours before the idle timeout. See [Neon pricing](https://neon.com/pricing) and [scale to zero](https://neon.com/docs/introduction/scale-to-zero).
 
 Operators can run `SELECT * FROM lux_outcome_backlog` to inspect queue depth, oldest wait, retries and quota across workspaces. If `last_error` is `connection`, check the selected operator’s authorization. If it is `rate_limit`, check `resume_at`.
 
