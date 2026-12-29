@@ -420,8 +420,8 @@ test(
         ) {
           const result = await query.call(this, sql, values);
           for (const { data } of result.rows) {
-            if (data?.snapshot) runsRead++;
-            if (data?.fingerprint) findingsRead++;
+            if (data?.fixResult) runsRead++;
+            if (data?.title) findingsRead++;
           }
           return result;
         },

@@ -320,7 +320,11 @@ import {
   saveOpenAIKey,
   deleteOpenAIKey,
 } from "./account-openai.ts";
-import { findingResolutions, fixReview } from "./fix-check.ts";
+import {
+  findingResolutions,
+  fixReview,
+  resolutionRunSql,
+} from "./fix-check.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { guardLuxTestSchedule } from "./self-test.ts";
 import { preflight } from "./preflight.ts";
@@ -551,6 +555,27 @@ export function refusal(message: string, status: number) {
 const SCREENSHOT_CACHE = "private, max-age=300";
 // How many findings a finding page offers to group with.
 const GROUPING_FINDINGS = 100;
+// What a person needs to pick the finding that this one repeats.
+const groupingFields = [
+  "id",
+  "projectId",
+  "status",
+  "title",
+  "surface",
+  "createdAt",
+  "observedAt",
+  "duplicateOf",
+  "regressionOf",
+  "duplicateReason",
+] as const;
+type GroupingFinding = Pick<Finding, (typeof groupingFields)[number]>;
+const groupingFinding = (finding: Finding) =>
+  Object.fromEntries(
+    groupingFields.map((field) => [field, finding[field]]),
+  ) as GroupingFinding;
+const groupingFindingSql = `jsonb_strip_nulls(jsonb_build_object(${groupingFields
+  .map((field) => `'${field}',data->'${field}'`)
+  .join(",")}))`;
 async function screenshotResponse(
   store: PostgresStore,
   id: string,
@@ -1575,31 +1600,38 @@ async function handleHostedAPI(
           .then((result) => result.rows[0] as { name: string } | undefined),
         // The newest findings that this one can be grouped with.
         workspace.query(
-          `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+          `SELECT ${groupingFindingSql} AS data FROM lux_records WHERE owner=$1 AND kind='finding'
            AND data->>'projectId'=$2 AND data->>'status'=ANY($3::text[])
            ORDER BY sequence DESC LIMIT ${GROUPING_FINDINGS}`,
           [workspace.owner, finding.projectId, seen],
         ),
         // Only this finding, its original and their duplicates decide its result.
+        // They are all in one project. Asking for that here would make Postgres
+        // read the whole project.
         workspace.query(
           `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
-           AND data->>'projectId'=$2 AND data->>'status'=ANY($3::text[])
-           AND (id=$4::uuid OR data->>'duplicateOf'=$4::text)
+           AND data->>'status'=ANY($2::text[])
+           AND (id=$3::uuid OR data->>'duplicateOf'=$3::text)
            ORDER BY sequence DESC`,
-          [workspace.owner, finding.projectId, seen, root],
+          [workspace.owner, seen, root],
         ),
         findingQueueActivity(workspace, id),
         getFindingWorkflow(workspace),
       ]);
-      const withFinding = (rows: { data: Finding }[]) => {
-        const items = rows.map((row) => row.data);
+      const withFinding = <T extends GroupingFinding>(
+        rows: { data: T }[],
+        opened: T,
+      ) => {
+        const items = rows
+          .map((row) => row.data)
+          .filter((item) => item.projectId === finding.projectId);
         return items.some((item) => item.id === finding.id)
           ? items
-          : [...items, finding];
+          : [...items, opened];
       };
-      const family = withFinding(related.rows);
+      const family = withFinding<Finding>(related.rows, finding);
       const runs = await workspace.query(
-        `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+        `SELECT ${resolutionRunSql} AS data FROM lux_records WHERE owner=$1 AND kind='run'
              AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
         [
           workspace.owner,
@@ -1622,38 +1654,14 @@ async function handleHostedAPI(
           ),
           projectName: project?.name || REMOVED_PROJECT_NAME,
         },
-        groupingFindings: withFinding(newest.rows)
-          .filter(
-            (item) =>
-              item.projectId === finding.projectId &&
-              ["confirmed", "suspected", "duplicate"].includes(item.status),
+        groupingFindings: withFinding<GroupingFinding>(
+          newest.rows,
+          groupingFinding(finding),
+        )
+          .filter((item) =>
+            ["confirmed", "suspected", "duplicate"].includes(item.status),
           )
-          .slice(0, GROUPING_FINDINGS)
-          .map(
-            ({
-              id: itemId,
-              projectId,
-              status,
-              title,
-              surface,
-              createdAt,
-              observedAt,
-              duplicateOf,
-              regressionOf,
-              duplicateReason,
-            }) => ({
-              id: itemId,
-              projectId,
-              status,
-              title,
-              surface,
-              createdAt,
-              observedAt,
-              duplicateOf,
-              regressionOf,
-              duplicateReason,
-            }),
-          ),
+          .slice(0, GROUPING_FINDINGS),
         activity,
         workflow: workflow.states,
         fixStatus: await findingFixStatus(workspace, finding),
