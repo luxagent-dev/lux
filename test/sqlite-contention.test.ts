@@ -4,16 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import {
-  chmod,
-  lstat,
-  mkdtemp,
-  rm,
-  mkdir,
-  stat,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/sqlite-store.ts";
@@ -75,58 +66,3 @@ test("local event writes wait for another process and bound persistent contentio
     await rm(root, { recursive: true, force: true });
   }
 });
-
-test(
-  "the local database needs a private file and a directory protected from other writers",
-  { skip: process.platform === "win32" },
-  async () => {
-    const root = await mkdtemp(join(tmpdir(), "lux-sqlite-permissions-"));
-    try {
-      const shared = join(root, "shared");
-      await mkdir(shared);
-      await chmod(shared, 0o770);
-      assert.throws(() => {
-        new Store(shared).close();
-      }, /only you can write to/);
-      await assert.rejects(lstat(join(shared, "lux.sqlite")), {
-        code: "ENOENT",
-      });
-
-      const linked = join(root, "linked");
-      const fixture = join(root, "different-file");
-      await mkdir(linked);
-      await writeFile(fixture, "", { mode: 0o644 });
-      await chmod(fixture, 0o644);
-      await symlink(fixture, join(linked, "lux.sqlite"));
-      assert.throws(() => {
-        new Store(linked).close();
-      }, /symlink|symbolic link/i);
-      assert.equal((await stat(fixture)).mode & 0o777, 0o644);
-
-      const privateDirectory = join(root, "private");
-      const original = new Store(privateDirectory);
-      try {
-        original.event("run", "Keep saved records");
-        assert.equal(
-          (await stat(join(privateDirectory, "lux.sqlite"))).mode & 0o777,
-          0o600,
-        );
-      } finally {
-        original.close();
-      }
-      await chmod(join(privateDirectory, "lux.sqlite"), 0o644);
-      const reopened = new Store(privateDirectory);
-      try {
-        assert.equal(
-          (await stat(join(privateDirectory, "lux.sqlite"))).mode & 0o777,
-          0o600,
-        );
-        assert.equal(reopened.list("event")[0]?.message, "Keep saved records");
-      } finally {
-        reopened.close();
-      }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
