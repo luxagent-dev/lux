@@ -3073,7 +3073,7 @@ async function handleHostedAPI(
           ...(await Promise.all(
             summaries
               .slice(offset, offset + 20)
-              .map((item) => store.get("evidence", item.id)),
+              .map((item) => store.hydrate(item) as Promise<typeof item>),
           )),
         );
       return new Response(JSON.stringify(traceExport(run, records)), {
@@ -3148,7 +3148,7 @@ async function handleHostedAPI(
           );
           for (let i = 0; i < evidence.length; i += 20) {
             const chunk = await Promise.all(
-              evidence.slice(i, i + 20).map((e) => store.get("evidence", e.id)),
+              evidence.slice(i, i + 20).map((e) => store.hydrate(e)),
             );
             yield (
               (i ? "," : "") + chunk.map((e) => JSON.stringify(e)).join(",")
