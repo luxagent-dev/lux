@@ -41,10 +41,20 @@ export function Nav({
 
   useEffect(() => {
     const read = () => setScrolled(window.scrollY > 8);
-    read();
-    window.addEventListener("scroll", read, { passive: true });
-    return () => window.removeEventListener("scroll", read);
-  }, []);
+    const wide = window.matchMedia("(min-width: 1024px)");
+    const sync = () => {
+      window.removeEventListener("scroll", read);
+      if (atHome && !wide.matches) return;
+      read();
+      window.addEventListener("scroll", read, { passive: true });
+    };
+    sync();
+    wide.addEventListener("change", sync);
+    return () => {
+      wide.removeEventListener("change", sync);
+      window.removeEventListener("scroll", read);
+    };
+  }, [atHome]);
 
   useLayoutEffect(() => {
     setListed(false);
@@ -82,6 +92,7 @@ export function Nav({
   return (
     <header
       className="bar"
+      data-home={atHome || undefined}
       data-solid={scrolled || listed || undefined}
       data-listed={listed || undefined}
     >
@@ -148,7 +159,6 @@ export function Nav({
           <li className="for-visitors">
             <a href={signIn.href}>{signIn.label}</a>
           </li>
-          {/* With large text the button of the bar is smaller than the rest. */}
           <li className="bar-more for-visitors">
             <a href={start.href}>{start.label}</a>
           </li>
