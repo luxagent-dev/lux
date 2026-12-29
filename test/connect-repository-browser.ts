@@ -192,6 +192,14 @@ try {
       await restart.waitFor({ state: "hidden" });
       await oneEdge(page);
       if (!role) {
+        // Agents without an agent offers GitHub only in the notice too.
+        await page.goto(
+          new URL("/?github=restart&restartFrom=agents#agents", page.url())
+            .href,
+        );
+        await retry.waitFor();
+        await page.locator("#first-repository").waitFor();
+        assert.equal(await connect.count(), 0);
         await page.goto(callback.href);
         const path = "**/api/integrations/github/start*";
         await page.route(path, (r) => r.fulfill({ status: 204 }), { times: 1 });

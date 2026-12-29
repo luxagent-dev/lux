@@ -2327,7 +2327,10 @@ export function Dashboard({
             {route.name === "agents" && !state.agents.length && can("write") ? (
               <FirstInvestigation
                 agentsPage
-                restarting={restartProvider === "repositories"}
+                restarting={
+                  restartProvider === "repositories" ||
+                  restartProvider === "investigation"
+                }
                 request={request}
                 open={newInvestigation}
                 canConnect={can("credentials")}
