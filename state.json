@@ -39520,7 +39520,7 @@
       "number": 1783,
       "head": "c18858927e368f3ad46544cfe02a974bc526ed75",
       "devSha": "c18858927e368f3ad46544cfe02a974bc526ed75",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-29T11:17:07.708Z",
       "requestedAt": "2026-12-29T11:16:53.000Z",
       "separateRelease": true,
@@ -39532,7 +39532,64 @@
         "base": "c12aa48c02069fa19d980cb015e54fbbed52b49a",
         "head": "c18858927e368f3ad46544cfe02a974bc526ed75",
         "branch": "lux-queue/candidate/1783-c18858927e36-c12aa48c0206"
-      }
+      },
+      "integrationRunId": 52509101591,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "f24898fb49833c7abbbb89ffe481b16647c50d8b",
+        "runId": "52509101591",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 969494039,
+              "files": [
+                "test/agent-organization-http.ts",
+                "test/connect-repository-browser.ts",
+                "test/connection-failure-logs-http.ts",
+                "test/deletion-webhook-http.ts",
+                "test/enterprise-data-controls.ts",
+                "test/enterprise-private-connectors-browser.ts",
+                "test/enterprise-roles.ts",
+                "test/enterprise-rollback.ts",
+                "test/enterprise-service-accounts-browser.ts",
+                "test/enterprise-sso-browser.ts",
+                "test/enterprise-workspaces-http.ts",
+                "test/finding-beside-list-browser.ts",
+                "test/finding-github-issue-browser.ts",
+                "test/finding-linear-browser.ts",
+                "test/finding-search-browser.ts",
+                "test/finding-snooze-browser.ts",
+                "test/finding-views-browser.ts",
+                "test/hosted-browser.ts",
+                "test/invitation-dialogs-browser.ts",
+                "test/linear-sync-browser.ts",
+                "test/mcp-query-values-http.ts",
+                "test/page-crash-logs-http.ts",
+                "test/queue-invitation-browser.ts",
+                "test/repository-finding-browser.ts",
+                "test/run-closing-http.ts",
+                "test/search-page-browser.ts",
+                "test/sign-in-history-browser.ts",
+                "test/sign-in-page-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/sign-in-history-browser.ts",
+                  "name": "test/sign-in-history-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52509101591 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
