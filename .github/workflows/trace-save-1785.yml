@@ -1,0 +1,62 @@
+name: Check split trace saves
+on:
+  push:
+    branches: [zidankazi/verify-1785-177c-cases]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [branch, development]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: lux_test_trace
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      LUX_TEST_DATABASE_URL: postgres://postgres@localhost:5432/lux_test_trace
+      LUX_RUNTIME: hosted
+      LUX_MONTHLY_CENTS: 10000
+      REVISION: ${{ matrix.revision }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bc9ab7e86142ffd76d5f8424e6348abc4ad0f893
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify source and development trees
+        run: |
+          set -eu
+          tree=2eeb30f17f6c465875d2463d5d78281837908320
+          test "$(git write-tree)" = "$tree"
+          if [ "$REVISION" = development ]; then
+            base=90ef21a63223a038bf586ecd1005f6210592d5ba
+            dev=f2c23f6c00787b76b513842b612d1411dba0c2d3
+            git fetch --no-tags --depth=1 origin "$base" "$dev"
+            tree=$(git merge-tree --write-tree --merge-base="$base" HEAD "$dev")
+            test "$tree" = 809e7a3dfd1048abc88fb53f6c5668651e198f0b
+            git read-tree --reset -u "$tree"
+          fi
+          git write-tree
+      - uses: ./.github/actions/dependencies
+      - name: Verify synthetic saves and bounded reads
+        run: |
+          result="$RUNNER_TEMP/tests.txt"
+          status=0
+          node scripts/test-suite.mjs unit --concurrency=2 test/hosted.test.ts test/efficient-reads.test.ts test/sqlite-trace-lookup.test.ts test/traces.test.ts test/trace-batch.test.ts test/evidence-upload-lock.test.ts > "$result" 2>&1 || status=$?
+          grep -E '^\((pass|fail|skip)\)|saveReads|partDownloads|^[[:space:]]+at .*\.(ts|mjs):[0-9]|^[A-Za-z]*[Ee]rror:|^\s*[0-9]+ (pass|fail|skip)|^.*Trace cases:' "$result" | cut -c1-165 || true
+          test "$status" = 0
+          grep -q "Trace cases:" "$result"
+          grep -q 'saveReads' "$result"
+          grep -q 'partDownloads' "$result"
+          grep -q 'a slow evidence upload does not block' "$result"
+          if [ "$REVISION" = development ]; then
+            grep -Fq 'small and split messages round-trip under the workspace email policy' "$result"
+          fi
