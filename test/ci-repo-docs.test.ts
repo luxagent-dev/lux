@@ -63,6 +63,19 @@ test("renaming a section breaks the agent and PR links even if the file survives
     );
 });
 
+test("bun run checks file paths separately from package scripts", () => {
+  const commands = [
+    "`bun run scripts/docs-api.ts`",
+    "`bun run ./scripts/docs-api.ts`",
+    "`bun run scripts/missing.ts`",
+    "`bun run removed`",
+  ];
+  assert.deepEqual(check({ "SETUP.md": commands.join("\n\n") }), [
+    "SETUP.md:5 missing command file: scripts/missing.ts",
+    "SETUP.md:7 unknown script: bun run removed",
+  ]);
+});
+
 test("check local files, directories, duplicate headings and commands without executing examples", () => {
   const example = [
     "## Try `Lux`",

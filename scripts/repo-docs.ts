@@ -62,9 +62,17 @@ export function repositoryDocProblems(
         node.type === "inlineCode" ||
         (node.type === "code" && /^(sh|bash|shell)$/.test(node.lang ?? ""))
       ) {
-        for (const [, name] of node.value.matchAll(/\bbun run ([\w][\w:.-]*)/g))
-          if (name && !Object.hasOwn(scripts, name))
+        for (const [, name] of node.value.matchAll(
+          /\bbun run ([\w.][\w./:-]*)/g,
+        )) {
+          if (!name || Object.hasOwn(scripts, name)) continue;
+          if (name.includes("/")) {
+            if (!files.has(posix.normalize(name)))
+              problems.push(`${at} missing command file: ${name}`);
+          } else {
             problems.push(`${at} unknown script: bun run ${name}`);
+          }
+        }
         for (const [, path] of node.value.matchAll(
           /\bnode (?:--test )?((?:scripts|test)\/[\w./-]+\.[cm]?[jt]s)\b/g,
         ))
