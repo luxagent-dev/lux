@@ -3457,10 +3457,8 @@ test(
             agentSchema.parse({ projectId: project.id }),
           );
           const username = "private-fixture-user";
-          await saveLogin(store, project.id, {
-            username,
-            password: "private-fixture-pass",
-          });
+          const password = "tiny-pass";
+          await saveLogin(store, project.id, { username, password });
           const queued = await new Runner(store).startRun(agent.id);
           const sessionId = `test-${queued.id}`;
           const run = await store.update("run", queued.id, {
@@ -3492,6 +3490,8 @@ test(
             ["quoted link", link, safeLink],
             ["source", 'const code="a b"', 'const code=[redacted]"a b"'],
             ["login", username, "[redacted]"],
+            ["short login", password, "[redacted]"],
+            ["bearer", 'Bearer hidden" next', 'Bearer [redacted]" next'],
           ] as const) {
             for (const first of [false, true]) {
               await t.test(
@@ -3514,9 +3514,45 @@ test(
                   assert.equal(objectReads - before, 1);
                   const body = (await store.get("evidence", step.id))
                     .observation.body!;
-                  assert.equal(body, JSON.stringify({ text: text(expected) }));
+                  const masked = first && input === password ? "*" : expected;
+                  assert.equal(body, JSON.stringify({ text: text(masked) }));
                   assert.equal(step.trace?.payloadHash, digest(body));
                   assert(!JSON.stringify(step).includes(username));
+                  assert(!JSON.stringify(step).includes(password));
+                  if (label === "login" && !first) {
+                    const partId = step.trace.parts?.[0];
+                    assert(partId);
+                    const receipt = (
+                      await store.query(
+                        "SELECT request_id, response FROM lux_rpc JOIN lux_records ON request_id=(data#>>'{blob,partReceipt}')::uuid WHERE run_id=$1 AND owner=$2 AND id=$3",
+                        [run.id, workspace, partId],
+                      )
+                    ).rows[0];
+                    const journal = JSON.parse(
+                      unseal(receipt.response, run.id),
+                    );
+                    assert(journal.traceMasks);
+                    assert(!JSON.stringify(journal).includes(username));
+                    const replay = await workerAPI(
+                      new Request(`${origin}/api/worker/store`, {
+                        method: "POST",
+                        headers: {
+                          "content-type": "application/json",
+                          authorization: `Bearer ${token}`,
+                        },
+                        body: JSON.stringify({
+                          runId: run.id,
+                          requestId: receipt.request_id,
+                          method: "insert",
+                          args: ["evidence", journal.value],
+                        }),
+                      }),
+                      "store",
+                    );
+                    assert.deepEqual(await replay.json(), {
+                      value: journal.value,
+                    });
+                  }
                 },
               );
             }
