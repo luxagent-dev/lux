@@ -44,7 +44,13 @@ import {
   findingTeamInviteSchema,
   findingTeamInviteAcceptSchema,
 } from "./finding-team-inputs.ts";
-import { findingResolutionSql, findingResolutions } from "./fix-check.ts";
+import {
+  checkedFindingSql,
+  findingResolutionSql,
+  findingResolutions,
+  resolutionRunSql,
+} from "./fix-check.ts";
+import type { ResolutionRun } from "./fix-check.ts";
 import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import { findingTagsSchema, sameFindingTags } from "./finding-tags.ts";
 import {
@@ -315,11 +321,13 @@ export async function listFindingQueue(
     const runs = runIds.length
       ? (
           await store.query(
-            `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-         AND (id=ANY($2::uuid[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[]))`,
+            // Only fix checks decide a resolution.
+            `SELECT ${resolutionRunSql} AS data FROM lux_records WHERE owner=$1 AND kind='run'
+         AND (id=ANY($2::uuid[]) OR ${checkedFindingSql}=ANY($3::text[]))
+         AND ${checkedFindingSql} IS NOT NULL`,
             [store.owner, runIds, rootIds],
           )
-        ).rows.map(({ data }) => data as import("./domain.ts").Run)
+        ).rows.map(({ data }) => data as ResolutionRun)
       : [];
     return { findings, runs };
   };
