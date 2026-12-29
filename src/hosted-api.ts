@@ -116,7 +116,7 @@ import {
   providerKeyStatus,
   changeProviderKey,
 } from "./account-provider-keys.ts";
-import { modelProvider, PROVIDERS } from "./models.ts";
+import { modelProvider, PROVIDERS, supportsCredits } from "./models.ts";
 import { listGeneratedFiles, readGeneratedFile } from "./generated-files.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import {
@@ -2154,7 +2154,7 @@ async function handleHostedAPI(
                 // Credits can't pay for every model, and one schedule must not
                 // stop the change.
                 ...(agent.schedulePaymentMethod === "prepaid" &&
-                creditUnavailableReason(patch.model!)
+                !supportsCredits(patch.model!, agent.execution)
                   ? { schedulePaymentMethod: "customer_key" }
                   : {}),
               }),
@@ -2605,8 +2605,7 @@ async function handleHostedAPI(
             input.schedulePaymentMethod ??= current.schedulePaymentMethod;
           if (
             current.schedulePaymentMethod !== "prepaid" ||
-            current.model !== input.model ||
-            current.execution !== input.execution
+            !supportsCredits(input.model, input.execution)
           )
             requireSchedulePayment(input);
           // PUT keeps an omitted identity. Check it before the model-only

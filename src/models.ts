@@ -209,3 +209,8 @@ export function modelProvider(model: string = DEFAULT_MODEL): ProviderId {
       ? "anthropic"
       : "openai";
 }
+
+// Compatibility is independent of whether this server offers credits today.
+export function supportsCredits(model?: string, execution?: string) {
+  return modelProvider(model) === "anthropic" && execution !== "local_worker";
+}

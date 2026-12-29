@@ -80,6 +80,7 @@ import {
   MODELS,
   modelProvider,
   modelRates,
+  supportsCredits,
   type ModelId,
 } from "../src/models.ts";
 import { EXECUTIONS, type Execution } from "../src/execution.ts";
@@ -350,16 +351,16 @@ export function EditorDialog({
     (!editingExisting && (state.defaultModel as ModelId)) ||
     DEFAULT_MODEL;
   const schedulePayment =
-    draft.schedulePaymentMethod ?? suggestedPayment(state, selectedModel);
+    draft.schedulePaymentMethod ??
+    (creditsOffered(state, { model: selectedModel, execution: draft.execution })
+      ? suggestedPayment(state, selectedModel)
+      : "customer_key");
   // Credits can't pay for every model, so a schedule may have to change to a key.
-  const savedSchedulePayment = !draft.scheduled
-    ? undefined
-    : creditsOffered(state, {
-          model: selectedModel,
-          execution: draft.execution,
-        })
+  const savedSchedulePayment = !supportsCredits(selectedModel, draft.execution)
+    ? draft.schedulePaymentMethod && "customer_key"
+    : draft.scheduled
       ? schedulePayment
-      : draft.schedulePaymentMethod && "customer_key";
+      : undefined;
   const rates = modelRates(selectedModel);
   const models = state.allowedModels ?? MODEL_IDS;
   const executions = state.availableExecutions ?? ["openai_hosted"];

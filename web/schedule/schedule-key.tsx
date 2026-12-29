@@ -1,6 +1,10 @@
 import { Button } from "@cloudflare/kumo/components/button";
 import type { PaymentMethod } from "../../src/domain.ts";
-import { modelProvider, type ProviderId } from "../../src/models.ts";
+import {
+  modelProvider,
+  supportsCredits,
+  type ProviderId,
+} from "../../src/models.ts";
 import {
   scheduleCreditsShort,
   scheduleKeyRequired,
@@ -18,8 +22,7 @@ export const creditsOffered = (
 ) =>
   !!state.hosted &&
   !!state.prepaid &&
-  modelProvider(agent?.model) === "anthropic" &&
-  agent?.execution !== "local_worker";
+  supportsCredits(agent?.model, agent?.execution);
 
 /** What pays for a schedule that nobody has chosen a payment for yet. */
 export const suggestedPayment = (state: State, model: string): PaymentMethod =>

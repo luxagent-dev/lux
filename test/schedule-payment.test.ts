@@ -175,3 +175,19 @@ test("a local worker needs a provider key for the schedule", async () => {
     /Lux credits run in the hosted sandbox/,
   );
 });
+
+test("a compatible model change keeps credits while the server has them turned off", async () => {
+  delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
+  try {
+    const save = editor();
+    const saved = await save({ model: "claude-opus-5-5" });
+    assert.equal(saved.schedulePaymentMethod, "prepaid");
+    await save({ schedulePaymentMethod: "customer_key" });
+    await assert.rejects(
+      save({ schedulePaymentMethod: "prepaid" }),
+      /Lux credits are unavailable/,
+    );
+  } finally {
+    process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "offline-test";
+  }
+});

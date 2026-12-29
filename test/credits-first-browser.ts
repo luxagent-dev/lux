@@ -244,6 +244,37 @@ try {
       assert.equal(response.status, 409);
       assert.match(response.data.error, /Lux credits run Anthropic models/);
     }
+    // Turning off credits on the server leaves compatible schedules intact.
+    delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
+    const owner = `clerk:${user}`;
+    const bulk = await f.call(user, "/account/launch-defaults", "PATCH", {
+      model: "claude-opus-5-5",
+      applyToExistingAgents: true,
+    });
+    assert.equal(bulk.status, 200);
+    const changed = await agentRow(owner, id);
+    assert.equal(changed.model, "claude-opus-5-5");
+    assert.equal(changed.schedulePaymentMethod, "prepaid");
+    const { page, context } = await app.page(user, owner, 1440, "dark");
+    await page.goto(`${process.env.APP_ORIGIN}/#agent/${id}`);
+    await page
+      .getByRole("button", { name: "Edit agent settings", exact: true })
+      .click();
+    const editor = page.locator("#editor");
+    const more = editor.getByRole("button", {
+      name: "More options",
+      exact: true,
+    });
+    if ((await more.getAttribute("aria-expanded")) !== "true")
+      await more.click();
+    await editor.getByLabel("Agent name").fill("Daily review");
+    await editor.getByRole("button", { name: "Save settings" }).click();
+    await editor.waitFor({ state: "hidden" });
+    const renamed = await agentRow(owner, id);
+    assert.equal(renamed.name, "Daily review");
+    assert.equal(renamed.schedulePaymentMethod, "prepaid");
+    await context.close();
+    process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-offline-test";
     // One schedule on credits must not stop a change to every agent.
     const all = await f.call(user, "/account/launch-defaults", "PATCH", {
       model: "gpt-6-luna",
