@@ -96,6 +96,11 @@ test("refresh deduplicates pages, follows the public timeline and ignores stale 
   await notify(at, true);
   assert.equal((await current()).notified_at, null);
   await notify(at);
+  assert.equal(
+    (await pool.query("SELECT anonymous_requests FROM lux_outcome_backlog"))
+      .rows[0].anonymous_requests,
+    requests.length,
+  );
   const tags: string[] = [];
   await tick(async (_url, init) => {
     const tag = new Headers(init?.headers).get("If-None-Match");
@@ -106,6 +111,15 @@ test("refresh deduplicates pages, follows the public timeline and ignores stale 
   assert.deepEqual(tags, ['"pr"']);
   await notify(at);
   assert.ok((await current()).due_at > Date.now());
+  await due();
+  const unchanged: string[] = [];
+  await tick(async (url) => {
+    unchanged.push(String(url));
+    return new Response(null, { status: 304 });
+  });
+  assert.deepEqual(unchanged, [
+    "https://api.github.com/repos/org/project/pulls/42",
+  ]);
   await due();
   const merged = "2026-10-11T00:00:00Z";
   await tick(async (url) =>

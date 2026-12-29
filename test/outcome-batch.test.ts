@@ -33,8 +33,9 @@ test("an authorized batch reserves oldest work, shares quota and filters private
       const data: Record<string, unknown> = {
         rateLimit: { remaining: 499, resetAt },
       };
-      for (let i = 0; i < 25; i++) {
+      for (let i = 0; variables["number" + i]; i++) {
         const number = variables["number" + i];
+        const continuation = variables["cursor" + i] === "next";
         data["p" + i] = {
           nameWithOwner: "org/project",
           visibility: number === 1 ? "PRIVATE" : "PUBLIC",
@@ -49,11 +50,14 @@ test("an authorized batch reserves oldest work, shares quota and filters private
             headRefOid: "a".repeat(40),
             mergeCommit: null,
             timelineItems: {
-              pageInfo: { endCursor: "next", hasNextPage: number === 2 },
+              pageInfo: {
+                endCursor: "next",
+                hasNextPage: number === 2 && !continuation,
+              },
               nodes: [
                 {
                   __typename: "PullRequestReview",
-                  id: "review-id",
+                  id: continuation ? "next-review" : "review-id",
                   state: "APPROVED",
                   submittedAt: at,
                 },
@@ -102,10 +106,35 @@ test("an authorized batch reserves oldest work, shares quota and filters private
   assert.equal(rows[1].github_id, "5000000002");
   assert.equal(rows[1].timeline_cursor, "next");
   assert.ok(rows[1].due_at <= new Date());
+  await pool.query(
+    "UPDATE lux_outcome_pulls SET due_at=now()+interval '1 hour' WHERE number<>2",
+  );
+  await pool.query("UPDATE lux_outcome_budget SET resume_at=now()");
+  await tick();
+  assert.equal(requests.length, 2);
+  const resumed = (await requests[1]!.json()).variables;
+  assert.equal(resumed.number0, 2);
+  assert.equal(resumed.cursor0, "next");
+  const finished = (
+    await pool.query(
+      "SELECT timeline_cursor,due_at FROM lux_outcome_pulls WHERE number=2",
+    )
+  ).rows[0];
+  assert.equal(finished.timeline_cursor, null);
+  assert.ok(finished.due_at > new Date());
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT FROM lux_outcome_decisions WHERE evidence LIKE '%next-review%'",
+      )
+    ).rowCount,
+    1,
+  );
+  await pool.query("UPDATE lux_outcome_pulls SET due_at=now() WHERE number=2");
   await pool.query("UPDATE lux_outcome_budget SET resume_at=now()");
   process.env.LUX_OPERATOR_USER_IDS = "";
   await tick();
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 2);
   assert.equal(
     (await pool.query("SELECT last_error FROM lux_outcome_backlog")).rows[0]
       .last_error,
