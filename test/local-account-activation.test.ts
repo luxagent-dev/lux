@@ -177,6 +177,13 @@ test(
         assert.equal(rows[0].revoked_at, null);
         // The owner can still restore access without email.
         assert.equal(await personIn(await chooseWithLink(member)), member);
+        await assert.rejects(
+          localDirectory.requireActiveSession(
+            localOwner(member),
+            saved.sessionId,
+          ),
+          /session.*expired or been revoked/i,
+        );
         // Linking single sign-on leaves the password in place.
         assert.equal(await personIn(await sso("member@example.test")), member);
         await signIn("member@example.test", password);
