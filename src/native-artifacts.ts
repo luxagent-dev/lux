@@ -129,7 +129,7 @@ async function retainArtifactPass(
         linked.slice(offset, offset + 8).map(async (id) => {
           const summary = summaries.get(id);
           const source = summary
-            ? ((await store.hydrate(summary)) as typeof summary)
+            ? await store.hydrate(summary)
             : await store.get("evidence", id);
           return [id, String(source.observation.body || "")] as const;
         }),
