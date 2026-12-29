@@ -35,8 +35,9 @@ export async function saveRegression(store: Storage, findingId: string) {
     );
     if (nativeExecution(source)) {
       const prepared = await prepareNativeFix(store, findingId);
-      const existing = (await store.list("agent")).find(
-        (a) => a.nativeRegression?.findingId === prepared.nativeCheck.findingId,
+      const { findingId: checked } = prepared.nativeCheck;
+      const existing = (await store.regressionAgents(checked)).find(
+        (a) => a.nativeRegression?.findingId === checked,
       );
       if (existing) return existing;
       const input = agentSchema.parse({
@@ -64,7 +65,7 @@ export async function saveRegression(store: Storage, findingId: string) {
       "Only confirmed findings can be saved.",
       409,
     );
-    const existing = (await store.list("agent")).find(
+    const existing = (await store.regressionAgents(findingId)).find(
       (agent) => agent.regression?.findingId === findingId,
     );
     if (existing) return existing;

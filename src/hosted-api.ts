@@ -1859,11 +1859,7 @@ async function handleHostedAPI(
     return send(await saveRegression(store, regressionFinding), 201);
   }
   if (path === "/api/regressions" && method === "GET")
-    return send(
-      (await store.list("agent")).filter(
-        (agent) => agent.regression || agent.nativeRegression,
-      ),
-    );
+    return send(await store.regressionAgents());
   const regressionId = path.match(/^\/api\/regressions\/([a-f0-9-]{36})$/)?.[1];
   if (regressionId && method === "GET")
     return send(await regressionDetail(store, regressionId));
