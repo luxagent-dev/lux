@@ -30,7 +30,7 @@ import { dashboardDocument } from "./dashboard-document.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, type Page, type BrowserContext } from "playwright";
 import { remoteConnection } from "../src/remote.ts";
 import {
   apiFor,
@@ -337,6 +337,17 @@ console.log("Self-hosted release check passed.");
 
 // The owner invites a person, who makes an account and joins. The person
 // changes their password; the owner makes a reset link, then removes them.
+/**
+ * Lux sends someone whose session ended to sign-in. An open page may already be
+ * on its way there, which would interrupt opening another address in it.
+ */
+async function sessionEnded(context: BrowserContext) {
+  const page = await context.newPage();
+  await page.goto(origin);
+  await page.waitForURL(/\/sign-in(?:\?|$)/);
+  await page.close();
+}
+
 async function people(owner: Page, ownerApi: Api) {
   const created = await ownerApi("/workspaces", "POST", {
     name: "Release team",
@@ -415,8 +426,7 @@ async function people(owner: Page, ownerApi: Api) {
   await memberPage.getByRole("heading", { name: "Password changed" }).waitFor();
   await memberPage.goto(origin);
   await memberPage.waitForURL(`${origin}/`);
-  await otherPage.goto(origin);
-  await otherPage.waitForURL(/\/sign-in(?:\?|$)/);
+  await sessionEnded(otherSession);
   await otherSession.close();
   step("a password change kept this session and ended the others");
 
@@ -443,8 +453,7 @@ async function people(owner: Page, ownerApi: Api) {
   await resetPage.getByRole("button", { name: "Save password" }).click();
   await resetPage.waitForURL(`${origin}/`);
   await reset();
-  await memberPage.goto(origin);
-  await memberPage.waitForURL(/\/sign-in(?:\?|$)/);
+  await sessionEnded(member);
   await resetPage.goto(resetUrl);
   await resetPage
     .getByText("This reset link has expired or was already used.")
