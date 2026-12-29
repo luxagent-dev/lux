@@ -7,11 +7,12 @@ import { compactBrowserEvidence } from "./browser-observation.ts";
 import {
   ensure,
   redact,
+  redactor,
   activityDetailsSchema,
   traceStepSchema,
   evidenceText,
 } from "./domain.ts";
-import type { Evidence, Finding, Observation } from "./domain.ts";
+import type { Evidence, Finding, Observation, Redact } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 
 export const screenshotSchema = z
@@ -87,12 +88,12 @@ export type AttachmentSelection = z.infer<
   typeof attachmentSelectionSchema
 >["attachments"];
 
-function reportUrl(value: unknown): string {
+function reportUrl(value: unknown, clean: Redact = redact): string {
   if (typeof value !== "string") return "";
   try {
     const url = new URL(value);
     if (!["http:", "https:"].includes(url.protocol)) return "";
-    return redact(url.origin + url.pathname);
+    return clean(url.origin + url.pathname);
   } catch {
     return "";
   }
@@ -185,8 +186,8 @@ export async function findingReport(store: Storage, findingId: string) {
     ),
   };
 }
-export function findingReportFields(finding: Finding) {
-  return redact({
+export function findingReportFields(finding: Finding, clean = redactor()) {
+  return clean({
     id: finding.id,
     originalFindingId: finding.duplicateOf || finding.id,
     duplicateReason: finding.duplicateReason,
@@ -198,7 +199,7 @@ export function findingReportFields(finding: Finding) {
     verificationStatus: findingVerificationLabel(finding),
     verificationRunId: finding.verificationRunId,
     verifiedAt: finding.verifiedAt,
-    surface: reportUrl(finding.surface) || redact(finding.surface),
+    surface: reportUrl(finding.surface, clean) || clean(finding.surface),
     expected: finding.expected,
     basis: finding.basis,
     actual: finding.actual,
