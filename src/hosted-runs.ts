@@ -158,10 +158,10 @@ function scheduleRetry(agent: Agent, now: number) {
     ? { nextRunAt: retry, scheduleWaitingSince: since }
     : undefined;
 }
+const slotWaitExpired = "No run slot opened in time.";
 // Keep internal errors out of the schedule history.
 function scheduleFailure(error: unknown) {
-  if (error instanceof AdmissionCapacityError)
-    return "No run slot opened in time.";
+  if (error instanceof AdmissionCapacityError) return slotWaitExpired;
   if (error instanceof ProviderKeyRequiredError)
     return error.refused ? scheduleKeyRefused : scheduleKeyRequired;
   if (error instanceof OpenAIKeyError && error.code.endsWith("_key_invalid"))
@@ -171,7 +171,11 @@ function scheduleFailure(error: unknown) {
     : scheduleStartFailed;
 }
 
-export async function enqueueScheduled(store: PostgresStore, agentId: string) {
+export async function enqueueScheduled(
+  store: PostgresStore,
+  agentId: string,
+  defer = false,
+) {
   return store.transaction(async () => {
     const agent = await store.get("agent", agentId);
     if (!scheduleEnabled(agent)) {
@@ -286,6 +290,14 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
           ? "A matching run was still active."
           : "The scheduled time was missed.",
       );
+      return;
+    }
+    // A full batch left an earlier schedule out. Keep this time eligible
+    // under the same wait limits without reserving a slot ahead of it.
+    if (defer) {
+      const retry = scheduleRetry(agent, Date.now());
+      if (retry) await store.update("agent", agentId, retry);
+      else await advance(Date.now(), slotWaitExpired);
       return;
     }
     // Keep the account lock while rolling back a rejected reservation.

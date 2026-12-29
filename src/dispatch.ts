@@ -179,38 +179,56 @@ async function rotatingSelection(
   return result.rows;
 }
 
-// Rotate workspaces, never the schedules competing for the same run slot.
-// Order workspaces by their oldest due schedule. Estimate how many fit in
-// a batch from the average queue length, counting at most one batch per
-// workspace. When that stride repeats, advance one workspace so every
-// directory gets first use of the lookup budget.
+// Each workspace contributes at most one batch of places. Walk those places
+// in pages of 20, wrapping the last page to fill spare places. Every workspace
+// gets a turn within ceil(total/20) ticks for a stable set. Rotate the first
+// directory when a page repeats.
+//
+// The oldest schedule always goes first. If retries fill a queue, rotate the
+// remaining places so a new cron can enter the wait before it is too late.
+// A row selected beyond a gap may wait, but cannot take an older row's slot.
 export async function dueSchedules(tick: number) {
-  const result = await database().query(
+  const result = await database().query<{
+    owner: string;
+    id: string;
+    defer: boolean;
+  }>(
     `WITH due AS (
-       SELECT owner,id,sequence,(data->>'nextRunAt')::bigint AS due FROM lux_records
+       SELECT owner,id,sequence,(data->>'nextRunAt')::bigint AS due,
+         (data->>'scheduleWaitingSince')::bigint AS waiting
+       FROM lux_records
        WHERE kind='agent' AND data->>'archivedAt' IS NULL
          AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
          AND (data->>'nextRunAt')::bigint<=extract(epoch FROM now())*1000
      ), queues AS (
-       SELECT *,row_number() OVER (PARTITION BY owner ORDER BY due,sequence) AS place
+       SELECT *,row_number() OVER (PARTITION BY owner ORDER BY coalesce(waiting,due),sequence) AS place,
+         count(*) OVER (PARTITION BY owner) AS size,
+         bool_or(waiting IS NOT NULL) OVER (PARTITION BY owner) AS retrying
        FROM due
-     ), owners AS (
-       SELECT owner,row_number() OVER (ORDER BY due,sequence)-1 AS position,
-         count(*) OVER () AS total,
-         (SELECT count(*) FROM queues WHERE place<=$2::bigint) AS slots
-       FROM queues WHERE place=1
-     ), rotation AS (
-       SELECT *,CASE WHEN slots<=$2 THEN 1 ELSE $2::bigint * total / slots END AS stride
-       FROM owners
+     ), places AS (
+       SELECT owner,row_number() OVER (ORDER BY size DESC,owner,place)-1 AS position,
+         count(*) OVER () AS total,(count(*) OVER () + $2 - 1) / $2 AS pages
+       FROM queues WHERE place<=$2::bigint
      ), turns AS (
-       SELECT owner,position,total,
-         ($1::bigint * stride + $1 / (total / gcd(total,stride))) % total AS start
-       FROM rotation
+       SELECT owner,count(*) AS quota,row_number() OVER (ORDER BY owner)-1 AS position,
+         count(*) OVER () AS companies,$1::bigint / pages AS cycle
+       FROM places
+       WHERE (position + total - ($1::bigint % pages) * $2) % total < $2
+       GROUP BY owner,pages
+     ), batches AS (
+       SELECT owner,id,place,size,quota,
+         (position + companies - cycle % companies) % companies AS turn,
+         -- Place one is reserved. Page through the other size-1 rows in
+         -- groups of quota-1, filling the last group from the front.
+         CASE WHEN retrying AND size>quota AND quota>1 THEN
+           (cycle % ceil((size-1)::numeric/(quota-1))::bigint) * (quota-1)
+         ELSE 0 END AS skipped
+       FROM queues JOIN turns USING(owner)
      )
-     SELECT owner,id FROM queues JOIN turns USING(owner)
-     WHERE place<=$2
-     ORDER BY (position + total - start) % total,place
-     LIMIT $2`,
+     SELECT owner,id,place>row_number() OVER (PARTITION BY owner ORDER BY place) AS defer
+     FROM batches
+     WHERE place=1 OR (place-2 + size-1 - skipped) % nullif(size-1,0) < quota-1
+     ORDER BY turn,place`,
     [tick, 20],
   );
   return result.rows;
@@ -444,7 +462,7 @@ async function dispatchCurrent(
     await runScheduleBatch(scheduled, started + 9000, async (row) => {
       const store = new PostgresStore(row.owner);
       try {
-        await enqueueScheduled(store, row.id);
+        await enqueueScheduled(store, row.id, row.defer);
       } catch (error) {
         // A failure leaves this schedule due for the next dispatch.
         withLogContext({ owner: row.owner }, () =>
