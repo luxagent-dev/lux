@@ -955,7 +955,7 @@ export function SettingsRow({
   disabled,
   className,
 }: {
-  label: string;
+  label: ReactNode;
   value?: ReactNode;
   onClick?: () => void;
   icon?: ReactNode;

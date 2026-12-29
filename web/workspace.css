@@ -12806,7 +12806,7 @@ a.finding-log-row:hover {
 }
 [data-issue-settings] .hint,
 .issue-review .hint,
-.issue-projects .settings-row-value,
+.issue-projects [data-slot="item-description"],
 .issue-connections,
 .issue-actions > span {
   color: var(--console-nav);
@@ -12815,36 +12815,28 @@ a.finding-log-row:hover {
 }
 .issue-rows .settings-list {
   grid-template-columns: minmax(0, 1fr);
-  padding: 0;
-  gap: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
 }
 .issue-rows .settings-row {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  column-gap: var(--space-4);
-  padding: var(--space-3) 0;
   overflow-wrap: anywhere;
 }
 .issue-rows .settings-row + .settings-row::before {
-  inset: 0 0 auto;
-  background: var(--console-line);
   transform: none;
+}
+.issue-rows:not(.issue-projects) .settings-row {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
 }
 .issue-rows .settings-row-label,
 .issue-contents strong {
   color: var(--console-name);
   font-weight: var(--font-weight-medium);
-  text-wrap: balance;
 }
-.issue-rows:not(.issue-projects) .settings-row-value {
+.issue-rows .settings-row-value {
   color: var(--console-text);
   text-wrap: pretty;
 }
 .issue-rows .arc-select {
   display: flex;
-  min-height: calc(var(--u) * 2.5);
+  min-height: calc(var(--u) * 2.125);
   height: auto;
   padding-block: var(--space-1);
 }
@@ -12853,38 +12845,22 @@ a.finding-log-row:hover {
   overflow: visible;
   text-wrap: pretty;
 }
-/* Let the hit area extend into the gutter without moving the title. */
-[data-issue-settings] .workspace-settings-content:has(.issue-projects) {
-  box-sizing: content-box;
+.issue-projects [data-slot="item-content"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
-[data-issue-settings] .workspace-settings-content:has(.issue-projects),
-.issue-projects {
-  margin-inline: calc(-1 * var(--space-2));
-  padding-inline: var(--space-2);
+.issue-projects [data-slot="item-title"] {
+  text-wrap: balance;
 }
-.issue-projects .settings-row-action {
-  grid-template-columns: minmax(0, 1fr) var(--space-4);
-  grid-template-rows: auto auto;
-  row-gap: var(--space-1);
-  padding: var(--space-3) var(--space-2);
-  margin-inline: calc(-1 * var(--space-2));
-  border-radius: var(--radius-button);
+.issue-projects [data-slot="item-description"] {
+  font-weight: var(--font-weight-normal);
 }
-.issue-projects .settings-row + .settings-row::before {
-  inset-inline: var(--space-2);
-}
-.issue-projects .settings-row-action:hover {
-  background: var(--console-hover);
+.issue-projects .settings-row-action:focus-visible {
+  outline-color: var(--console-focus);
 }
 .issue-projects .settings-row-action:active {
   background: var(--console-selected);
-}
-.issue-projects .settings-row-value {
-  grid-area: 2 / 1;
-}
-.issue-projects .settings-row-chevron {
-  grid-area: 1 / 2 / 3;
-  justify-self: end;
 }
 .issue-connections,
 .issue-actions,
@@ -12968,8 +12944,10 @@ a.finding-log-row:hover {
   border: 0;
   padding: 0;
 }
-.issue-projects + .issue-connections {
-  margin-top: calc(-1 * var(--space-3));
+.issue-trackers {
+  border: 0;
+  padding-top: 0;
+  text-wrap: balance;
 }
 .issue-connections .arc-button {
   flex-shrink: 0;
@@ -12983,6 +12961,9 @@ a.finding-log-row:hover {
   padding-top: var(--space-3);
 }
 @media (max-width: 1023px) {
+  .issue-rows:not(.issue-projects) .settings-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .issue-rows .arc-select,
   [data-issue-settings] .workspace-settings-picker select,
   [data-issue-settings] .workspace-settings-content .arc-button,
@@ -13053,26 +13034,17 @@ a.finding-log-row:hover {
   [data-issue-settings] .workspace-settings-content {
     gap: var(--space-3);
   }
-  .issue-rows:not(.issue-projects, .issue-permissions) .settings-row {
+  .issue-rows:not(.issue-projects) .settings-row {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
   }
-  .issue-rows:not(.issue-projects)
-    .settings-row:has(.arc-select)
-    + .settings-row::before {
+  .issue-rows .settings-list:has(.arc-select) {
+    gap: var(--space-1);
+  }
+  .issue-rows .settings-list:has(.arc-select) .settings-row::before {
     display: none;
   }
-  .issue-permissions .settings-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-2);
-  }
-  .issue-rows:not(.issue-projects) .settings-row:has(.arc-select) {
-    padding-block: var(--space-2);
-  }
-  .issue-rows:not(.issue-projects) .settings-row:last-child:has(.arc-select) {
-    padding-bottom: 0;
-  }
-  .issue-connections,
+  .issue-connections:not(.issue-trackers),
   .issue-match {
     flex-direction: column;
     align-items: start;

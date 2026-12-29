@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "./arc/button.tsx";
 import { Select } from "./arc/select.tsx";
 import { Disclosure, SettingsList, SettingsRow } from "./ui.tsx";
+import { ItemContent, ItemDescription, ItemTitle } from "./shadcn/item.tsx";
 import { PreviousIcon } from "./icons.tsx";
 import { readFailure } from "./read-error.tsx";
 import type { RequestFn } from "./model.ts";
@@ -207,9 +208,13 @@ export function IssueSettings({
                 {data.projects.map((p) => (
                   <SettingsRow
                     key={p.id}
-                    label={p.name}
+                    label={
+                      <ItemContent>
+                        <ItemTitle>{p.name}</ItemTitle>
+                        <ItemDescription>{projectSummary(p)}</ItemDescription>
+                      </ItemContent>
+                    }
                     onClick={() => select(p)}
-                    value={projectSummary(p)}
                   />
                 ))}
               </SettingsList>
@@ -217,7 +222,7 @@ export function IssueSettings({
           ) : (
             <p>Add a project to choose its issue tracker.</p>
           )}
-          <div className="issue-connections">
+          <div className="issue-connections issue-trackers">
             <span>
               {Object.values(data.connected).some(Boolean)
                 ? "Connected to "
@@ -228,7 +233,13 @@ export function IssueSettings({
                 .join(", ") || "No trackers connected"}
             </span>
             {edit ? (
-              <Button onClick={connect}>Manage connections</Button>
+              <Button
+                variant="ghost"
+                aria-label="Manage connections"
+                onClick={connect}
+              >
+                Manage
+              </Button>
             ) : null}
           </div>
         </>

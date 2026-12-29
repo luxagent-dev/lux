@@ -272,13 +272,13 @@ try {
             return rows.map((row) => {
               const box = (selector: string) =>
                 row.querySelector(selector)!.getBoundingClientRect();
-              const label = box(".settings-row-label");
-              const summary = box(".settings-row-value");
+              const label = box('[data-slot="item-title"]');
+              const summary = box('[data-slot="item-description"]');
               const chevron = box(".settings-row-chevron svg");
               const bounds = row.getBoundingClientRect();
               const range = document.createRange();
               range.selectNodeContents(
-                row.querySelector(".settings-row-label")!,
+                row.querySelector('[data-slot="item-title"]')!,
               );
               return {
                 left: label.left,
