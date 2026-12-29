@@ -153,9 +153,20 @@ export async function directorySchedules(
       [owners],
     );
     const first = new Set<string>();
-    for (let tick = 0; tick < 40; tick++)
-      first.add((await dueSchedules(tick))[0]!.id);
-    assert.equal(first.size, 40);
+    const served = new Map<string, Set<string>>();
+    for (let tick = 0; tick < 20; tick++) {
+      const rows = await dueSchedules(tick);
+      assert.equal(rows.length, 20);
+      first.add(rows[0]!.owner);
+      if (tick >= 2) continue;
+      for (const { owner, id } of rows) {
+        const ids = served.get(owner) ?? new Set<string>();
+        ids.add(id);
+        served.set(owner, ids);
+      }
+    }
+    assert.deepEqual(first, new Set(owners));
+    for (const owner of owners) assert.equal(served.get(owner)?.size, 2);
     await personal.query(
       "DELETE FROM lux_records WHERE owner=ANY($1) AND kind='agent' AND id<>(data->>'id')::uuid",
       [owners],

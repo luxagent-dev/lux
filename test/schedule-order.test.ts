@@ -1,0 +1,113 @@
+// A rotating batch must not give a later schedule the last slot in a company.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { enterpriseStorage } from "./enterprise-storage.ts";
+import {
+  runScheduleBatch,
+  withAutomationDispatch,
+} from "../src/automation-grants.ts";
+import { dueSchedules } from "../src/dispatch.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import { enqueueScheduled } from "../src/hosted-runs.ts";
+import { PostgresStore } from "../src/postgres.ts";
+import { seal } from "../src/secrets.ts";
+
+test(
+  "the earliest schedule gets the company's only slot on odd and even ticks",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async (t) => {
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_offline";
+    process.env.CLERK_WEBHOOK_SIGNING_SECRET = "offline";
+    const f = await enterpriseFixture("schedule-order");
+    t.after(() => f.close());
+    const user = `user_${randomUUID().replaceAll("-", "")}`;
+    const { data } = await f.call(user, "/workspaces", "POST", {
+      name: "Acme",
+    });
+    const store = new PostgresStore(data.owner);
+    assert.match(store.owner, /^workspace:/);
+    const storage = await enterpriseStorage();
+    t.after(() => storage.close());
+    await store.query(
+      "INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents) VALUES($1,1,10000)",
+      [store.owner],
+    );
+    await store.query(
+      "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+      [store.owner, seal("offline", `${store.owner}:openai`)],
+    );
+    const create = async (index: number, nextRunAt: number) => {
+      const project = await store.insert(
+        "project",
+        projectSchema.parse({ origin: `https://order${index}.example.test` }),
+      );
+      return store.insert("agent", {
+        ...agentSchema.parse({
+          projectId: project.id,
+          intervalMinutes: 1440,
+          maxCostCents: 100,
+        }),
+        nextRunAt,
+      });
+    };
+
+    const due = Date.now() - 1000;
+    const first = await create(0, due);
+    const second = await create(1, due);
+    const results = [];
+    for (const tick of [0, 1, 2, 3]) {
+      // Give the newer record an earlier due time for the last two ticks.
+      const earlier = tick < 2 ? first : second;
+      const later = tick < 2 ? second : first;
+      await store.update("agent", first.id, { nextRunAt: due });
+      await store.update("agent", second.id, {
+        nextRunAt: tick < 2 ? due : due - 1,
+      });
+      const rows = await dueSchedules(tick);
+      assert.equal(rows.length, 2);
+      await withAutomationDispatch(() =>
+        runScheduleBatch(rows, Date.now() + 9000, (row) =>
+          enqueueScheduled(store, row.id),
+        ),
+      );
+      const active = await store.active();
+      assert.equal(active.length, 1);
+      results.push({
+        tick,
+        selected: rows[0]!.id === earlier.id && rows[1]!.id === later.id,
+        started: active[0]!.agentId === earlier.id ? "earlier" : "later",
+        waiting:
+          (await store.get("agent", later.id)).scheduleWaitingSince === due,
+      });
+      await store.update("run", active[0]!.id, { state: "completed" });
+      for (const agent of [first, second])
+        await store.update("agent", agent.id, {
+          scheduleWaitingSince: undefined,
+          lastScheduledRunAt: undefined,
+        });
+    }
+    // The limit must not admit a later row at the expense of an earlier one.
+    const ids = [];
+    for (let i = 0; i < 21; i++) ids.push((await create(i + 2, due)).id);
+    const batches = [];
+    for (const tick of [0, 1]) {
+      const rows = await dueSchedules(tick);
+      batches.push(rows.map((row) => ids.indexOf(row.id)));
+    }
+    const prefix = ids.slice(0, 20).map((_, index) => index);
+    assert.deepEqual(
+      { results, batches },
+      {
+        results: [0, 1, 2, 3].map((tick) => ({
+          tick,
+          selected: true,
+          started: "earlier",
+          waiting: true,
+        })),
+        batches: [prefix, prefix],
+      },
+    );
+  },
+);
