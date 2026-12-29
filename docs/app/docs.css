@@ -41,6 +41,7 @@
   --console-strong: light-dark(#1a1a19, #f3efe6);
   --console-strong-hover: light-dark(#000000, #ffffff);
   --console-strong-ink: light-dark(#ffffff, #141414);
+  --console-success: light-dark(#1f7a45, #4cb862);
   --console-focus: light-dark(#1d76ab, #5fb4e3);
   --console-shadow: 0 12px 32px light-dark(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.45));
   /* The page and the panel of the homepage. Light uses those of the dashboard. */
@@ -75,6 +76,7 @@
   --color-strong: var(--console-strong);
   --color-strong-hover: var(--console-strong-hover);
   --color-strong-ink: var(--console-strong-ink);
+  --color-success: var(--console-success);
   --color-accent: var(--console-focus);
   --color-accent-soft: var(--accent-soft);
   --color-shade: var(--shade);

@@ -58,25 +58,64 @@ export const fixes: Heading = {
  * site may name them as working.
  */
 export const connect: Heading & {
-  tools: { name: string; text: string; logo?: string; soon?: boolean }[];
+  tools: ({
+    name: string;
+    text: string;
+    logo?: string;
+  } & ({ docs: string; soon?: never } | { soon: true; docs?: never }))[];
   agents: { name: string; logo: string }[];
 } = {
   label: "Connections",
   title: "Lux works where you work",
   tools: [
-    { name: "Slack", text: "Start a run from a channel", logo: "slack" },
-    { name: "GitHub", text: "Get fixes as pull requests", logo: "github" },
+    {
+      name: "Slack",
+      docs: "/slack",
+      text: "Start a run from a channel",
+      logo: "slack",
+    },
+    {
+      name: "GitHub",
+      docs: "/github",
+      text: "Get fixes as pull requests",
+      logo: "github",
+    },
     {
       name: "Linear",
+      docs: "/linear",
       text: "Close an issue, and Lux checks the fix",
       logo: "linear",
     },
-    { name: "Jira", text: "Turn a bug into a ticket", logo: "jira" },
-    { name: "Discord", text: "See new bugs as they’re found", logo: "discord" },
-    { name: "Email", text: "Get bugs in your inbox", logo: "gmail" },
-    { name: "Webhooks", text: "Send bugs to your own tools", logo: "webhooks" },
+    {
+      name: "Jira",
+      docs: "/jira",
+      text: "Turn a bug into a ticket",
+      logo: "jira",
+    },
+    {
+      name: "Discord",
+      docs: "/discord",
+      text: "See new bugs as they’re found",
+      logo: "discord",
+    },
+    {
+      name: "Email",
+      docs: "/email",
+      text: "Get bugs in your inbox",
+      logo: "gmail",
+    },
+    {
+      name: "Webhooks",
+      docs: "/webhooks",
+      text: "Send bugs to your own tools",
+      logo: "webhooks",
+    },
     // Without a logo of its own, it shows those of the agents below.
-    { name: "Coding agents", text: "Fix bugs from your own agent" },
+    {
+      name: "Coding agents",
+      docs: "/coding-agents",
+      text: "Fix bugs from your own agent",
+    },
     {
       name: "PostHog",
       text: "See where real sessions went wrong",

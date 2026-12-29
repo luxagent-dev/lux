@@ -65,6 +65,7 @@ function CopyGlyph({ state, pulse }: { state: CopyState; pulse: number }) {
           >
             {state === "copied" ? (
               <motion.path
+                className="text-success"
                 d="M5.5 12.5l4 4 9-9"
                 initial={reduced ? false : { pathLength: 0 }}
                 animate={{ pathLength: 1 }}
@@ -92,12 +93,44 @@ function CopyGlyph({ state, pulse }: { state: CopyState; pulse: number }) {
   );
 }
 
+const pages = new Map<string, string | Promise<string>>();
+
+function markdown(from: string) {
+  const cached = pages.get(from);
+  if (cached !== undefined) return cached;
+  const request = fetch(from)
+    .then((response) => {
+      if (!response.ok)
+        throw new Error(`Markdown request returned ${response.status}`);
+      return response.text();
+    })
+    .then((text) => {
+      pages.set(from, text);
+      return text;
+    });
+  pages.set(from, request);
+  // A failed preload is silent. A click still receives the rejection.
+  void request.catch(() => pages.delete(from));
+  return request;
+}
+
 export function CopyMarkdown({ from }: { from: string }) {
   const [{ state, pulse }, setFeedback] = useState<{
     state: CopyState;
     pulse: number;
   }>({ state: "idle", pulse: 0 });
   const pending = useRef(false);
+
+  useEffect(() => {
+    if (!matchMedia("(any-pointer: coarse)").matches) return;
+    const preload = () => void markdown(from);
+    if ("requestIdleCallback" in window) {
+      const idle = requestIdleCallback(preload);
+      return () => cancelIdleCallback(idle);
+    }
+    const timer = setTimeout(preload, 500);
+    return () => clearTimeout(timer);
+  }, [from]);
 
   useEffect(() => {
     if (state === "idle") return;
@@ -110,12 +143,10 @@ export function CopyMarkdown({ from }: { from: string }) {
     pending.current = true;
     let next: CopyState = "copied";
     try {
-      await copyToClipboard(async () => {
-        const response = await fetch(from);
-        if (!response.ok)
-          throw new Error(`Markdown request returned ${response.status}`);
-        return response.text();
-      });
+      const text = markdown(from);
+      if (typeof text === "string" && navigator.clipboard?.writeText)
+        await navigator.clipboard.writeText(text);
+      else await copyToClipboard(() => Promise.resolve(text));
     } catch {
       next = "error";
     } finally {
@@ -130,6 +161,8 @@ export function CopyMarkdown({ from }: { from: string }) {
         type="button"
         aria-label={labels.idle}
         data-copy-state={state}
+        onPointerEnter={() => void markdown(from)}
+        onFocus={() => void markdown(from)}
         onClick={() => void copy()}
         className="flex min-h-7 cursor-pointer items-center gap-1.5 px-2 text-[max(0.75rem,12px)] font-normal text-nav transition-colors duration-200 hover:text-ink max-xl:min-h-11"
       >

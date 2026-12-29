@@ -7,28 +7,43 @@ export const keptPageScript = `(() => {
 // The server can show the loading frame before React handles shortcuts.
 // A hash survives the router starting and Search sets its path once loaded.
 // Hydration can stop the key at the document before it bubbles.
-let typed;
+let typed, written, timer;
 const fragment = () => typed ? "#search?" + new URLSearchParams({q: typed}) : "#search";
-window.addEventListener("popstate", () => { typed = undefined; });
+const stop = () => { clearTimeout(timer); timer = typed = undefined; };
+const flush = () => {
+  clearTimeout(timer);
+  timer = undefined;
+  if (typed === undefined || location.hash !== written) return;
+  const next = fragment();
+  if (written !== next)
+    History.prototype.replaceState.call(history, null, "", next);
+  written = next;
+};
+window.addEventListener("lux:search-ready", flush);
+window.addEventListener("popstate", stop);
 window.addEventListener("focusin", event => {
-  if (event.target.matches?.(".search-page input")) typed = undefined;
+  if (event.target.matches?.(".search-page input")) stop();
 });
 window.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.keyCode === 229 || event.metaKey || event.ctrlKey ||
       event.altKey || event.isComposing ||
       event.target.closest?.("input, textarea, select, [contenteditable], [role=combobox]") ||
       document.querySelector("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
-  if (typed !== undefined && location.hash === fragment()) {
+  if (typed !== undefined && location.hash === written) {
+    if (document.querySelector(".lux-workspace .load-failure") ||
+        !document.querySelector(".lux-workspace.starting, main.app-main[aria-busy=true], main.app-main .finding-inbox")) return stop();
     if (event.target !== document.body) return;
     if (event.key === "Backspace") typed = Array.from(typed).slice(0, -1).join("");
     else if (Array.from(event.key).length === 1) {
       if (typed.length + event.key.length <= 200) typed += event.key;
     } else return;
-    History.prototype.replaceState.call(history, null, "", fragment());
+    // Browsers limit how often a page can replace a history entry.
+    timer ??= setTimeout(flush, 200);
   } else {
     if (event.key !== "/" || !document.querySelector(".lux-workspace main.app-main[aria-busy=true]")) return;
     if (!/^#search(?:[?]|$)/.test(location.hash)) {
       location.hash = "search";
+      written = location.hash;
       typed = "";
     }
   }
@@ -68,7 +83,7 @@ export const elsewhereScript = `(() => {
 const mark = () => {
   const { hash, pathname } = location;
   const section = pathname.split("/")[2];
-  const elsewhere = ${otherPageHash}.test(hash) || (!hash && (pathname.startsWith("/reviews") || pathname === "/search" || /^(agents?|runs?|reviews?|checks?|usage|settings|finding|search)$/.test(section)))
+  const elsewhere = hash.startsWith("#?search=") || ${otherPageHash}.test(hash) || (!hash && (pathname.startsWith("/reviews") || pathname === "/search" || /^(agents?|runs?|reviews?|checks?|usage|settings|finding|search)$/.test(section)))
     ? "page" : !hash && section==="project" ? "project" : /^#(findings|feed)\\?.*projectId=/.test(hash) ? "project" : "";
   if (elsewhere) document.documentElement.dataset.elsewhere = elsewhere;
   else delete document.documentElement.dataset.elsewhere;

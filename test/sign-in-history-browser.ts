@@ -744,6 +744,14 @@ try {
             await homepageSignIn(page);
             continue;
           }
+          if (timing === "expired") {
+            await page.evaluate(() => {
+              location.hash = "findings?severity=high&snooze=all&search=cart";
+            });
+            await page.waitForURL(
+              /\/findings\?severity=high&snooze=all#\?search=cart$/,
+            );
+          }
           const returnTo = new URL(page.url());
           assert.match(returnTo.pathname, /^\/personal-[a-f0-9]+\/findings$/);
           // Hold the data response in this document. Navigating away discards
@@ -813,7 +821,7 @@ try {
               .waitFor();
             assert.equal(
               new URL(page.url()).searchParams.get("redirect_url"),
-              returnTo.pathname + returnTo.search + returnTo.hash,
+              returnTo.pathname + returnTo.search,
             );
             continue;
           }

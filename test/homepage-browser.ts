@@ -45,6 +45,17 @@ const HEADLINE =
   "Lux is an autonomous agent that finds and fixes bugs in your codebase.";
 
 // Where each link must lead. Links to a part of the page start with "#".
+const CONNECTION_GUIDES = [
+  "slack",
+  "github",
+  "linear",
+  "jira",
+  "discord",
+  "email",
+  "webhooks",
+  "coding-agents",
+].map((guide) => `https://docs.luxagent.dev/${guide}`);
+
 const LINKS: Record<string, string> = {
   "Get started": "/sign-up",
   "See what Lux finds": "/sign-up",
@@ -454,6 +465,7 @@ try {
     // Another site can be slow or down, so these are compared and not opened.
     assert.deepEqual(outside.sort(), [
       "https://docs.luxagent.dev",
+      ...CONNECTION_GUIDES.toSorted(),
       "https://github.com/luxagent-dev/lux",
       "https://github.com/luxagent-dev/lux/blob/main/LICENSE",
     ]);
@@ -1138,7 +1150,7 @@ try {
     "questions: the name keeps changing, and stands still when asked",
   );
 
-  // The connections: which ones are only coming, names that line up, no links,
+  // The connections: which ones are only coming, names that line up, docs links,
   // and logos that are gray only where a pointer can bring their color back.
   await Promise.all(
     Object.entries({ desktop, phone }).map(async ([size, options]) => {
@@ -1177,9 +1189,15 @@ try {
           (name) => `${name}, Coming soon`,
         ),
       );
+      assert.deepEqual(
+        await cells.evaluateAll((items) =>
+          items.map((cell) => cell.querySelector("a")?.href ?? null),
+        ),
+        [...CONNECTION_GUIDES, null, null, null, null],
+      );
       assert.equal(
         await section.locator("a, button, [tabindex='0']").count(),
-        0,
+        CONNECTION_GUIDES.length,
       );
       for (const width of size === "phone" ? [390, 360, 320] : [1512, 1024]) {
         await page.setViewportSize({ width, height: 860 });
