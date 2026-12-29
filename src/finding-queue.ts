@@ -840,8 +840,10 @@ export async function storeForFindingMember(
     return store;
   }
   const result = await store.query(
-    `SELECT r.owner FROM lux_records r WHERE r.kind='finding' AND r.id=$1 AND
-     (r.owner=$2 OR EXISTS (SELECT 1 FROM lux_finding_team_members m WHERE m.owner=r.owner AND m.user_id=$3))`,
+    // Name the owners to search. Without them, Postgres reads every customer's
+    // findings.
+    `SELECT r.owner FROM lux_records r WHERE r.kind='finding' AND r.id=$1 AND r.owner IN (
+       SELECT $2::text UNION SELECT owner FROM lux_finding_team_members WHERE user_id=$3)`,
     [z.string().uuid().parse(findingId), userOwner, userId],
   );
   ensure(result.rows[0], "Finding not found.", 404);
