@@ -42,8 +42,8 @@ test("the workflow matrix and receipt contract require the same complete partiti
               .replace("${{ matrix.shard }}", String(shard))
               // The first machine also owns the partitions that are not split.
               .replace(
-                /\$\{\{ matrix\.shard == 1 && '(.+?)' \|\| '' \}\}/,
-                shard === 1 ? "$1" : "",
+                /\$\{\{ matrix\.shard == 1 && '(.+?)' \|\| '(.*?)' \}\}/,
+                shard === 1 ? "$1" : "$2",
               )
               .match(/\w+ \d+/g)!
               .map((name: string) => name.replace(" ", "/")),
@@ -54,7 +54,7 @@ test("the workflow matrix and receipt contract require the same complete partiti
     {
       unit: ["test/a.test.ts", "test/d.test.ts"],
       browser: ["test/b.ts", "test/e.ts", "test/h.ts"],
-      hosted: ["test/c.ts", "test/f.ts", "test/g.ts"],
+      hosted: ["test/c.ts", "test/f.ts", "test/g.ts", "test/i.ts"],
     },
     counts,
   );
@@ -255,6 +255,15 @@ test("validation waits for its artifacts without starving builds or omitting rec
     jobs.checks.steps[finish].if,
     "always() && steps.start-unit.outcome == 'success'",
   );
+  // Its other machine runs the last part of the service tests.
+  const last = jobs.checks.steps.find(
+    (step: any) => step.name === "Run the last part of the service tests",
+  );
+  assert.equal(last.if, "!cancelled() && matrix.shard == 2");
+  assert.match(last.run, /scripts\/local\.ts test-hosted/);
+  for (const key of ["LUX_TEST_SHARD", "LUX_TEST_SHARDS"])
+    assert.equal(last.env[key], 4);
+  assert.equal(last["continue-on-error"], undefined);
   assert.deepEqual(jobs.unit.strategy.matrix.shard, [1]);
   assert(
     start < finish &&
