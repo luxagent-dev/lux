@@ -2,9 +2,8 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CopyMarkdown } from "./copy-markdown.tsx";
-import { Glide } from "./glide.tsx";
 import { Icon } from "./icons.tsx";
-import { LABEL, SIDEBAR_TEXT } from "./look.ts";
+import { SIDEBAR_TEXT } from "./look.ts";
 import {
   PANE,
   follow,
@@ -15,7 +14,7 @@ import {
 } from "./reading.ts";
 import { useShell } from "./shell.tsx";
 
-type Heading = { id: string; title: string; depth: number };
+type Heading = { id: string; title: string };
 const LEAST = 240;
 const MOST = 380;
 const fit = (width: number) => Math.min(MOST, Math.max(LEAST, width));
@@ -107,31 +106,28 @@ export function Rail({
       </button>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-8 pt-6 xl:w-[var(--inner)]">
         {headings.length > 0 && (
-          <Glide className="mb-4 border-b border-line pb-4">
-            <nav aria-label="On this page">
-              <h2 className={`mb-1.5 px-2 leading-5 ${LABEL}`}>On this page</h2>
-              <ul>
-                {headings.map(({ id, title, depth }) => (
-                  <li key={id}>
-                    <a
-                      href={`#${id}`}
-                      data-glide
-                      aria-current={id === heading ? "location" : undefined}
-                      onClick={(event) => {
-                        if (!isPlain(event)) return;
-                        event.preventDefault();
-                        letGo();
-                        go(`#${id}`);
-                      }}
-                      className={`flex min-h-7 items-center rounded-[0.5rem] py-1 pr-2 text-nav transition-colors duration-150 hover:text-ink aria-[current=location]:bg-active aria-[current=location]:text-ink max-xl:min-h-11 ${depth > 2 ? "pl-5" : "pl-2"}`}
-                    >
-                      {title}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </nav>
-          </Glide>
+          <nav aria-label="On this page" className="mb-4 font-normal text-nav">
+            <h2 className="mb-2 px-2 text-xs leading-5">On this page</h2>
+            <ul>
+              {headings.map(({ id, title }) => (
+                <li key={id}>
+                  <a
+                    href={`#${id}`}
+                    aria-current={id === heading ? "location" : undefined}
+                    onClick={(event) => {
+                      if (!isPlain(event)) return;
+                      event.preventDefault();
+                      letGo();
+                      go(`#${id}`);
+                    }}
+                    className="flex min-h-7 items-center px-2 py-1 transition-colors duration-100 hover:text-ink aria-[current=location]:text-ink max-xl:min-h-11"
+                  >
+                    {title}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
         )}
         <CopyMarkdown key={markdown} from={markdown} />
       </div>

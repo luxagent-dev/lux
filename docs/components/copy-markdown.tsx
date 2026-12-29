@@ -5,7 +5,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { copyToClipboard } from "./copy.tsx";
-import { TOOL } from "./look.ts";
 
 const labels = {
   idle: "Copy as Markdown",
@@ -40,7 +39,7 @@ function CopyGlyph({ state, pulse }: { state: CopyState; pulse: number }) {
   return (
     <span
       aria-hidden="true"
-      className="grid size-4 shrink-0 place-items-center"
+      className="grid size-3.5 shrink-0 place-items-center"
     >
       <AnimatePresence initial={false}>
         <motion.span
@@ -56,7 +55,7 @@ function CopyGlyph({ state, pulse }: { state: CopyState; pulse: number }) {
           transition={reduced ? instant : { ...settle, opacity: quick }}
         >
           <svg
-            className="size-4"
+            className="size-3.5"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -132,7 +131,7 @@ export function CopyMarkdown({ from }: { from: string }) {
         aria-label={labels.idle}
         data-copy-state={state}
         onClick={() => void copy()}
-        className={TOOL}
+        className="flex min-h-7 cursor-pointer items-center gap-1.5 px-2 text-[max(0.75rem,12px)] font-normal text-nav transition-colors duration-200 hover:text-ink max-xl:min-h-11"
       >
         <CopyGlyph state={state} pulse={pulse} />
         {/* Arc stacks the labels in one cell to reserve the widest state. */}
