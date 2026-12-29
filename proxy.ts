@@ -5,7 +5,12 @@ import {
   type NextRequest,
 } from "next/server";
 import { authUrl, homeReturnPath } from "./app/auth-redirect.ts";
-import { withoutPageTitle, workspaceRewrite } from "./src/page-address.ts";
+import {
+  listQuery,
+  pageAddress,
+  withoutPageTitle,
+  workspaceRewrite,
+} from "./src/page-address.ts";
 import { identityKind } from "./src/identity.ts";
 
 // Accept only session tokens issued to this site. Clerk skips the check when
@@ -74,15 +79,30 @@ export default function proxy(request: NextRequest, event: NextFetchEvent) {
   // Keep the original authenticated routes. A public page caught only by
   // the workspace matcher must retain its normal cache and sign-in behavior.
   if (
-    path !== "/" &&
-    !/^\/(?:api|admin|reviews|search|signed-out|sign-in|sign-up|finding-invite|approve|__clerk|oauth)(?:\/|$)/.test(
-      path,
-    )
+    path === "/search" ||
+    (path !== "/" &&
+      !/^\/(?:api|admin|reviews|search|signed-out|sign-in|sign-up|finding-invite|approve|__clerk|oauth)(?:\/|$)/.test(
+        path,
+      ))
   ) {
-    if (!workspaceRewrite(path)) return NextResponse.next();
+    if (path !== "/search" && !workspaceRewrite(path))
+      return NextResponse.next();
     // A session refresh can redirect before the authentication callback runs.
     const address = path + request.nextUrl.search;
-    const stable = withoutPageTitle(address);
+    let stable = withoutPageTitle(address);
+    const query = new URL(stable, request.url).searchParams;
+    const route = path === "/search" ? "search" : pageAddress(path)?.route;
+    if ((route === "findings" || route === "project") && query.has("search"))
+      stable = stable.split("?")[0] + listQuery(query);
+    if (route === "search" && query.has("q")) {
+      const words = query.get("q")!;
+      query.delete("q");
+      stable =
+        path +
+        (query.size ? "?" + query : "") +
+        "#search?" +
+        new URLSearchParams({ q: words });
+    }
     if (stable !== address) {
       const target = new URL(stable, request.url);
       const response = NextResponse.redirect(target);
