@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import * as z from "zod";
-import { ensure, TRACE_PART, TRACE_PIECES, traceStepSchema } from "./domain.ts";
+import {
+  ensure,
+  secretVariants,
+  TRACE_PART,
+  TRACE_PIECES,
+  traceStepSchema,
+} from "./domain.ts";
 import type { Evidence, RecordBase } from "./domain.ts";
 
 type Input = Omit<Evidence, keyof RecordBase>;
@@ -41,6 +47,56 @@ export function checkTraceText(item: Input, status: number) {
     invalid,
     status,
   );
+}
+
+// Only the server may know the project's login. Keep the indexes of
+// substitutions in the sealed write receipt, never the credentials. Include
+// literal masks so they survive a round trip alongside real replacements.
+export type TraceMasks = { compact: boolean; indexes: number[] };
+function replacements(secrets: string[], compact: boolean) {
+  return ["[redacted]", ...secretVariants(secrets), ...(compact ? ["*"] : [])];
+}
+
+export function traceMasks(
+  original: string,
+  clean: string,
+  secrets: string[],
+  compact: boolean,
+): TraceMasks | undefined {
+  if (original === clean) return undefined;
+  const variants = replacements(secrets, compact);
+  const indexes: number[] = [];
+  let offset = 0;
+  for (const match of clean.matchAll(compact ? /\*/g : /\[redacted\]/g)) {
+    const index = variants.findIndex((value) =>
+      original.startsWith(value, match.index + offset),
+    );
+    ensure(index >= 0, invalid, 403);
+    indexes.push(index);
+    offset += variants[index]!.length - match[0].length;
+  }
+  const masks = { compact, indexes };
+  ensure(workerTraceText(clean, masks, secrets) === original, invalid, 403);
+  return masks;
+}
+
+export function workerTraceText(
+  clean: string,
+  masks: TraceMasks | undefined,
+  secrets: string[],
+) {
+  if (!masks) return clean;
+  const variants = replacements(secrets, masks.compact);
+  const pieces = clean.split(masks.compact ? "*" : "[redacted]");
+  ensure(pieces.length === masks.indexes.length + 1, invalid, 403);
+  let original = pieces[0]!;
+  for (const [index, entry] of masks.indexes.entries()) {
+    const text = variants[entry];
+    ensure(text !== undefined, invalid, 403);
+    original += text + pieces[index + 1]!;
+    ensure(original.length <= TRACE_PART, invalid, 403);
+  }
+  return original;
 }
 
 // Reserve the worst case for every part before looking up the first one.

@@ -35,8 +35,10 @@ import {
   checkTraceText,
   joinTrace,
   tracePartIds,
+  workerTraceText,
   TRACE_OBJECT_BYTES,
 } from "./trace-parts.ts";
+import type { TraceMasks } from "./trace-parts.ts";
 import { Pool } from "pg";
 import type { PoolClient } from "pg";
 import {
@@ -151,7 +153,7 @@ export interface StagedEvidence {
   privacy: string;
   row: Records["evidence"];
   saved: { blob: NonNullable<SavedEvidence["blob"]> };
-  workerRequest?: string;
+  workerRequest?: { id: string; masks?: TraceMasks };
   // Set when an insert saves the staged object's record.
   used?: boolean;
 }
@@ -459,16 +461,16 @@ export class PostgresStore implements Storage {
   private async uploadEvidence(
     row: Records["evidence"],
     privacy: Awaited<ReturnType<typeof dataPrivacy>>,
-    workerRequest?: string,
+    workerRequest?: StagedEvidence["workerRequest"],
   ) {
     const evidence = await retainedEvidence(this, row, privacy);
     const blob = await putEvidence(this.owner, evidence);
-    // An older worker hashes the original text. Keep only a pointer to its
-    // existing, run-scoped write receipt when retention changed a fragment.
+    // Only a changed fragment needs the active run's write receipt.
     const partReceipt =
       row.trace?.fragmentOf &&
-      row.observation.body !== evidence.observation.body
-        ? workerRequest?.toLowerCase()
+      (workerRequest?.masks ||
+        row.observation.body !== evidence.observation.body)
+        ? workerRequest?.id.toLowerCase()
         : undefined;
     return { ...evidenceSummary(evidence), blob: { ...blob, partReceipt } };
   }
@@ -478,7 +480,7 @@ export class PostgresStore implements Storage {
   // upload that the locked insert rejects or replaces is deleted again.
   async stageEvidence(
     data: Omit<Records["evidence"], keyof RecordBase>,
-    workerRequest?: string,
+    workerRequest?: StagedEvidence["workerRequest"],
   ): Promise<StagedEvidence | undefined> {
     if (this.context.getStore()) return undefined;
     if (await this.insertable("evidence", data)) return undefined;
@@ -1034,6 +1036,8 @@ export class PostgresStore implements Storage {
   // use the retained text alone, even after the run's receipts are retired.
   async workerTraceHash(
     item: Omit<Records["evidence"], keyof RecordBase>,
+    first: string,
+    secrets: string[],
     fragments: TraceFragments,
   ) {
     const { rows, parts } = await this.traceParts(item, fragments, 403);
@@ -1062,20 +1066,24 @@ export class PostgresStore implements Storage {
         const response = result.rows.find(
           (row) => row.request_id === receipt,
         )?.response;
-        const value =
-          response && JSON.parse(unseal(response, item.runId)).value;
+        const journal = response && JSON.parse(unseal(response, item.runId));
+        const value = journal?.value;
         const body = value?.observation?.body;
         ensure(
           value?.id === part.id &&
             value.runId === item.runId &&
             typeof body === "string" &&
             body.length <= TRACE_PART &&
-            body.replace(evidenceEmailPattern, "[redacted]") ===
-              part.observation.body,
+            ((journal.traceMasks && body === part.observation.body) ||
+              body.replace(evidenceEmailPattern, "[redacted]") ===
+                part.observation.body),
           "Invalid trace content reference.",
           403,
         );
-        cached.original = { receipt, body };
+        cached.original = {
+          receipt,
+          body: workerTraceText(body, journal.traceMasks, secrets),
+        };
       }
     }
     const original = [...parts];
@@ -1086,12 +1094,12 @@ export class PostgresStore implements Storage {
       };
     }
     joinTrace(item, original, 403);
-    const first = item.observation.body!;
     const head =
       first.includes("@") && (await this.shouldRedactTraceEmails())
         ? first.replace(evidenceEmailPattern, "[redacted]")
         : first;
-    if (head === first && !changed.length) return item.trace!.payloadHash!;
+    if (head === item.observation.body && !changed.length)
+      return item.trace!.payloadHash!;
     return digest(head + parts.map((part) => part.observation.body).join(""));
   }
   async hydrate(

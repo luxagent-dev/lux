@@ -25,6 +25,7 @@ import { readLogin } from "./login-credentials.ts";
 import * as z from "zod";
 import {
   ensure,
+  TRACE_PART,
   canSendRunInput,
   redact,
   checkAssertion,
@@ -36,7 +37,8 @@ import { matchingFixEvidence } from "./fix-check.ts";
 import { runsUntrustedCode } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { PostgresStore, database } from "./postgres.ts";
-import { checkTraceText } from "./trace-parts.ts";
+import type { TraceMasks } from "./trace-parts.ts";
+import { checkTraceText, traceMasks } from "./trace-parts.ts";
 import type { StagedEvidence, TraceFragments } from "./postgres.ts";
 import { digest, seal, unseal } from "./secrets.ts";
 import { jsonBody } from "./hosted-api.ts";
@@ -191,15 +193,45 @@ async function workerInsert(
         "Trace session is outside this run.",
         403,
       );
-    if (trace.parts) {
-      const payloadHash = await store.workerTraceHash(checked, fragments);
-      data.trace = { ...trace, payloadHash };
-    } else if (
+    if (
       checked.kind === "trace" ||
+      trace.parts ||
       trace.fragmentOf ||
       trace.payloadHash
-    )
+    ) {
       checkTraceText(checked, 403);
+      // A validated trace has only text. Never truncate a piece to make
+      // room for a short login expanding to a longer redaction marker.
+      const clean = redactRecord(checked, secrets);
+      const compact = clean.observation.body!.length > TRACE_PART;
+      if (compact)
+        clean.observation.body = clean.observation.body!.replaceAll(
+          "[redacted]",
+          "*",
+        );
+      checkTraceText(clean, 403);
+      if (trace.parts) {
+        const payloadHash = await store.workerTraceHash(
+          checked,
+          clean.observation.body!,
+          secrets,
+          fragments,
+        );
+        clean.trace = { ...clean.trace!, payloadHash };
+      }
+      return {
+        kind,
+        data: clean,
+        masks: trace.fragmentOf
+          ? traceMasks(
+              checked.observation.body!,
+              clean.observation.body!,
+              secrets,
+              compact,
+            )
+          : undefined,
+      };
+    }
   }
   return {
     kind,
@@ -221,7 +253,7 @@ async function stageWorkerEvidence(
   requestId: string,
 ) {
   if (args[0] !== "evidence") return undefined;
-  const { data } = await workerInsert(
+  const { data, masks } = await workerInsert(
     store,
     run,
     args,
@@ -230,7 +262,7 @@ async function stageWorkerEvidence(
   );
   return store.stageEvidence(
     data as Omit<Records["evidence"], keyof RecordBase>,
-    requestId,
+    { id: requestId, masks },
   );
 }
 const writeSecrets = async (store: PostgresStore, run: Run) =>
@@ -1087,6 +1119,7 @@ async function handleWorkerOperation(
   };
   const run = await store.get("run", input.runId);
   let value: unknown;
+  let masks: TraceMasks | undefined;
   if (operation === "logs") {
     ensure(input.method === "batch", "Unsupported log operation.");
     value = receiveOperationalLogs(input.args[0], {
@@ -1252,7 +1285,9 @@ async function handleWorkerOperation(
         409,
       );
       return Response.json(
-        JSON.parse(unseal(prior.rows[0].response, input.runId)),
+        {
+          value: JSON.parse(unseal(prior.rows[0].response, input.runId)).value,
+        },
         { headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -1297,6 +1332,7 @@ async function handleWorkerOperation(
                       input.requestId,
                     )
                   : undefined;
+              masks = staged?.workerRequest?.masks;
               return store.withStagedEvidence(staged, () =>
                 store.transaction(async () =>
                   storeOperation(
@@ -1394,7 +1430,10 @@ async function handleWorkerOperation(
       [
         run.id,
         input.requestId,
-        seal(JSON.stringify({ value: value ?? null }), run.id),
+        seal(
+          JSON.stringify({ value: value ?? null, traceMasks: masks }),
+          run.id,
+        ),
       ],
     );
   }
