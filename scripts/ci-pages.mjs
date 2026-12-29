@@ -36,6 +36,7 @@ export async function pageSelector() {
       [
         "test/repository-finding-browser.ts",
         "test/connect-repository-browser.ts",
+        "test/credits-first-browser.ts",
         "test/repository-investigation.test.ts",
         ...automationTests,
       ],

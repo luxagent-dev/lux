@@ -130,7 +130,7 @@ export const informationPages: Record<string, PublicPage> = {
       ],
       [
         "GitHub repositories",
-        "Connect GitHub, preview checks, or draft fixes only for repositories you own or have permission to change this way. Lux adds comments, branches, and draft pull requests there under your GitHub account. You decide what to merge.",
+        "Connect GitHub, preview checks, or draft fixes only for repositories you own or have permission to change this way. Lux adds comments there under your GitHub account. The Lux GitHub app adds branches and draft pull requests under its own name. You decide what to merge.",
       ],
       [
         "Your test scope",

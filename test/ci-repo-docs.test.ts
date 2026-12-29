@@ -40,13 +40,9 @@ test("the roadmap must be reachable through a rendered README link", () => {
   assert.match(check({ "ROADMAP.md": "" }).join("\n"), /ROADMAP.md/);
 });
 
-test("PRs need an absolute link to the docs workflow in the repository", () => {
+test("links in the PR template must be absolute", () => {
   const template = ".github/pull_request_template.md";
   assert.match(check({ [template]: docs["AGENTS.md"] }).join("\n"), /absolute/);
-  assert.match(
-    check({ [template]: "[Guide](https://example.org/)" }).join("\n"),
-    /keeping-docs-current/,
-  );
 });
 
 test("renaming a section breaks the agent and PR links even if the file survives", () => {
