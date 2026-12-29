@@ -45,6 +45,17 @@ const HEADLINE =
   "Lux is an autonomous agent that finds and fixes bugs in your codebase.";
 
 // Where each link must lead. Links to a part of the page start with "#".
+const CONNECTION_GUIDES = [
+  "slack",
+  "github",
+  "linear",
+  "jira",
+  "discord",
+  "email",
+  "webhooks",
+  "coding-agents",
+].map((guide) => `https://docs.luxagent.dev/${guide}`);
+
 const LINKS: Record<string, string> = {
   "Get started": "/sign-up",
   "See what Lux finds": "/sign-up",
@@ -454,6 +465,7 @@ try {
     // Another site can be slow or down, so these are compared and not opened.
     assert.deepEqual(outside.sort(), [
       "https://docs.luxagent.dev",
+      ...CONNECTION_GUIDES.toSorted(),
       "https://github.com/luxagent-dev/lux",
       "https://github.com/luxagent-dev/lux/blob/main/LICENSE",
     ]);
@@ -1138,7 +1150,7 @@ try {
     "questions: the name keeps changing, and stands still when asked",
   );
 
-  // The connections: which ones are only coming, names that line up, no links,
+  // The connections: which ones are only coming, names that line up, docs links,
   // and logos that are gray only where a pointer can bring their color back.
   await Promise.all(
     Object.entries({ desktop, phone }).map(async ([size, options]) => {
@@ -1177,9 +1189,15 @@ try {
           (name) => `${name}, Coming soon`,
         ),
       );
+      assert.deepEqual(
+        await cells.evaluateAll((items) =>
+          items.map((cell) => cell.querySelector("a")?.href ?? null),
+        ),
+        [...CONNECTION_GUIDES, null, null, null, null],
+      );
       assert.equal(
         await section.locator("a, button, [tabindex='0']").count(),
-        0,
+        CONNECTION_GUIDES.length,
       );
       for (const width of size === "phone" ? [390, 360, 320] : [1512, 1024]) {
         await page.setViewportSize({ width, height: 860 });
@@ -1356,7 +1374,7 @@ try {
     const context = await browser.newContext(desktop);
     const page = await context.newPage();
     await page.goto(`${app.origin}/privacy`, { waitUntil: "networkidle" });
-    await page.locator("footer.footer").scrollIntoViewIfNeeded();
+    await page.locator("main section").last().scrollIntoViewIfNeeded();
     await page.waitForLoadState("networkidle");
     const scripts = await page.evaluate(() =>
       Promise.all(
@@ -1442,11 +1460,25 @@ try {
     }
     assert.equal((await fetch(`${app.origin}/dashboard/acme`)).status, 404);
     const { context, page } = await homepage(phone, "/support");
-    // Support, privacy and terms no longer list each other beside the text.
+    // Support stands alone. Legal pages put their links in the phone menu.
     for (const path of ["/support", "/privacy", "/terms"]) {
       await page.goto(app.origin + path);
       await page.locator("h1").waitFor();
       assert.equal(await page.locator("main nav").count(), 0, path);
+      if (path !== "/support") {
+        await page.getByRole("button", { name: "Open navigation" }).click();
+        const menu = page.getByRole("dialog");
+        assert.deepEqual(
+          await menu.getByRole("navigation").getByRole("link").allInnerTexts(),
+          ["Privacy", "Terms", "Docs", "Contact support", "Sign in"],
+        );
+        assert.equal(
+          await menu.locator('[aria-current="page"]').getAttribute("href"),
+          path,
+        );
+        await page.keyboard.press("Escape");
+        await menu.waitFor({ state: "hidden" });
+      }
     }
     for (const path of ["/no/such/page", "/No-Such-Page", "/blog/nothing"]) {
       const response = await page.goto(app.origin + path);

@@ -1028,6 +1028,7 @@ test(
         assert.equal((read as { id: string }).id, run.id);
         assert.equal((await remote.forRun("event", run.id)).length > 0, true);
         assert.equal(typeof (await remote.screenshotBytes(run.id)), "number");
+        assert.equal(await remote.shouldRedactTraceEmails(), false);
       } finally {
         await accountLock.query("ROLLBACK");
         accountLock.release();

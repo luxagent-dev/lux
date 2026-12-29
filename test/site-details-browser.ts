@@ -133,6 +133,107 @@ function traceSectionLinks() {
   };
 }
 
+// Next can write the original address over a section chosen during startup.
+async function earlySectionLink() {
+  const page = await browser.newPage(desktop);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await page.addInitScript(() => {
+      // Hold the render task until the browser follows the real click.
+      const send = MessagePort.prototype.postMessage;
+      const pending: (() => void)[] = [];
+      MessagePort.prototype.postMessage = function (...args) {
+        pending.push(() => Reflect.apply(send, this, args));
+        Object.assign(window, { renderPending: true });
+      };
+      let early = false;
+      addEventListener(
+        "click",
+        (event) => {
+          early = event.isTrusted && !history.state;
+        },
+        { capture: true, once: true },
+      );
+      addEventListener(
+        "popstate",
+        () => {
+          Object.assign(window, { earlySection: early && location.hash });
+          MessagePort.prototype.postMessage = send;
+          for (const resume of pending) resume();
+        },
+        { once: true },
+      );
+    });
+    await page.goto(`${app.origin}/`);
+    await page.waitForFunction(() => "renderPending" in window);
+    await page.locator('main a[href="#console"]').first().click();
+    assert.equal(
+      await page.evaluate(() => Reflect.get(window, "earlySection")),
+      "#console",
+    );
+    await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
+    await page.waitForTimeout(250);
+    assert.equal(page.url(), `${app.origin}/`);
+    await page.evaluate(() =>
+      document
+        .querySelector<HTMLAnchorElement>('footer a[href="/support"]')!
+        .click(),
+    );
+    await page.waitForURL(`${app.origin}/support`);
+    await page.goBack();
+    await page.getByRole("region", { name: "Product" }).waitFor();
+    assert.deepEqual(errors, []);
+    assert.notEqual(
+      page.url(),
+      `${app.origin}/#console`,
+      "The early section link is fixed. Remove the exception.",
+    );
+    assert.equal(page.url(), `${app.origin}/`);
+  } finally {
+    await page.close();
+  }
+}
+
+async function slowReload() {
+  const { context, page, errors } = await open("", desktop);
+  const scripts = /\.js(?:\?|$)/;
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => (resume = resolve));
+  try {
+    await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
+    await page.evaluate(() => scrollTo({ top: 3000, behavior: "instant" }));
+    await page.waitForFunction(() => history.state?.top === 3000);
+    await page.route(scripts, async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await page.reload({ waitUntil: "commit" });
+    await page.waitForFunction(
+      () => document.readyState !== "loading" && scrollY === 3000,
+    );
+    await page.mouse.move(300, 300);
+    await page.mouse.wheel(0, 500);
+    await page.waitForFunction(() => scrollY === 3500);
+    assert.equal(
+      await page.evaluate(() => Object.hasOwn(history, "pushState")),
+      false,
+    );
+    resume();
+    await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
+    await page.waitForLoadState("networkidle");
+    assert.equal(
+      await page.evaluate(() => scrollY),
+      3500,
+      "Keep the place the reader reached before the scripts loaded",
+    );
+    assert.deepEqual(errors, []);
+  } finally {
+    resume();
+    await context.close();
+  }
+}
+
 // Back returns to the place the visitor left, though the page they come from is
 // shorter. The mistake depends on timing, so this tries many times.
 async function goingBack(
@@ -165,8 +266,8 @@ async function goingBack(
 
   // A busy browser can report the same position twice mid-scroll. Check that
   // the console has reached its target before recording the position.
-  const scrollEnd = async () => {
-    const position = await page.evaluate(async () => {
+  const scrollEnd = async (expectTop = false) => {
+    const position = await page.evaluate(async (expectTop) => {
       const until = performance.now() + 20_000;
       const box = (part: Element) => part.getBoundingClientRect();
       const atConsole = () => {
@@ -182,15 +283,22 @@ async function goingBack(
         if (performance.now() > until) return null;
         await new Promise((done) => setTimeout(done, 100));
         await new Promise((done) => requestAnimationFrame(done));
-        still = last === scrollY && atConsole() ? still + 1 : 0;
+        const reached = atConsole() || (expectTop && scrollY === 0);
+        still = last === scrollY && reached ? still + 1 : 0;
         last = scrollY;
       }
       return scrollY;
-    });
+    }, expectTop);
     assert.ok(
       position !== null,
       `${name}: 20 seconds after a section link, the page is at ${await place()} and not at rest in the section.`,
     );
+    if (expectTop)
+      assert.equal(
+        position,
+        0,
+        `${name}: the link reached the section after reload. The bug is fixed. Remove the exception.`,
+      );
     return position;
   };
 
@@ -212,6 +320,17 @@ async function goingBack(
       else if (start === "middle") await scrollTop(2500);
       else {
         await scrollTop(0);
+        // Leave during a smooth scroll. The immediate press after a jump is
+        // a separate case below.
+        if (start === "still scrolling")
+          await page.evaluate(
+            () =>
+              new Promise<void>((done) =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => done()),
+                ),
+              ),
+          );
         await toSection();
       }
       if (start === "section") await scrollEnd();
@@ -221,13 +340,15 @@ async function goingBack(
       const lastPosition = await page.evaluateHandle(() => {
         const before = scrollY;
         let clicked: number | undefined;
+        let press: MouseEvent | undefined;
         let top = before;
         const record = () => {
           if (document.querySelector("#product")) top = scrollY;
         };
         addEventListener(
           "click",
-          () => {
+          (event) => {
+            press = event;
             clicked = scrollY;
             record();
           },
@@ -236,20 +357,37 @@ async function goingBack(
         addEventListener("scroll", record);
         return () => {
           removeEventListener("scroll", record);
-          return { before, clicked, left: top };
+          return {
+            before,
+            clicked,
+            left: top,
+            prevented: press?.defaultPrevented,
+          };
         };
       });
       const moves =
         start === "still scrolling"
           ? await page.evaluateHandle(traceSectionLinks)
           : undefined;
-      await leaveBy(link);
+      const what = `${name}, ${link} from ${start}, round ${round + 1}`;
+      try {
+        await leaveBy(link);
+      } catch (error) {
+        console.error(
+          what,
+          page.url(),
+          errors,
+          await lastPosition
+            .evaluate((read) => read())
+            .catch(() => "Document changed"),
+        );
+        throw error;
+      }
       const { before, clicked, left } = await lastPosition.evaluate((read) =>
         read(),
       );
       await lastPosition.dispose();
       await page.waitForTimeout(round % 2 ? 400 : 100);
-      const what = `${name}, ${link} from ${start}, round ${round + 1}`;
       assert.ok(clicked !== undefined, `${what}, no click recorded`);
       if (start !== "still scrolling") {
         near(clicked, before, `${what}, at the click`);
@@ -265,6 +403,22 @@ async function goingBack(
       await page.waitForTimeout(500);
       near(await place(), left, `${what}, back`);
     }
+
+  // The homepage's place must outlive the document that opened Support.
+  await page.goto(`${app.origin}/`);
+  await home.waitFor();
+  await scrollTop(1e6);
+  await page.waitForTimeout(400);
+  const end = await place();
+  assert.ok(end > 2500, `${name}: expected the end of the homepage`);
+  await leaveBy("Support");
+  await page.reload();
+  await page.waitForTimeout(700);
+  await page.goBack();
+  await page.waitForURL(`${app.origin}/`);
+  await home.waitFor();
+  await page.waitForTimeout(500);
+  near(await place(), end, `${name}, back after reloading Support`);
 
   // Someone scrolls on while the next page is still on its way.
   let arrive!: () => void;
@@ -374,6 +528,24 @@ async function goingBack(
   await page.waitForTimeout(500);
   near(await place(), far, `${name}, back after a link in another tab`);
 
+  // A reload can put the page back before the scroll listener starts.
+  await page.goto(`${app.origin}/`);
+  await home.waitFor();
+  await scrollTop(3000);
+  await page.reload({ waitUntil: "networkidle" });
+  near(await place(), 3000, `${name}, restored on reload`);
+  const start = await page.evaluate(() => {
+    document.querySelector<HTMLElement>('main a[href="#console"]')!.click();
+    return scrollY;
+  });
+  near(start, 3000, `${name}, glide after reload`);
+  // On phones in Firefox the section link returns to the top after reload.
+  const firefoxPhone = name === "phone in Firefox";
+  await scrollEnd(firefoxPhone);
+  const passed = (what: string) => {
+    if (firefoxPhone) checks.push(`${name}: ${what}`);
+  };
+
   // A link to a section is a step of its own, and Back from it doesn't reload.
   await page.goto(`${app.origin}/`);
   await home.waitFor();
@@ -392,6 +564,19 @@ async function goingBack(
     await page.waitForTimeout(100);
     await scrollEnd();
     near(await place(), section, `${name}, the same section again`);
+    passed("the same section again");
+
+    // A jump and a press can reach Chrome before it paints another frame.
+    await scrollTop(200);
+    await toSection();
+    near(await scrollEnd(), section, `${name}, immediately after a jump`);
+    passed("immediately after a jump");
+
+    // Focusing the link brings it into view. Enter must win over that move.
+    await page.locator('main a[href="#console"]').first().focus();
+    await page.keyboard.press("Enter");
+    near(await scrollEnd(), section, `${name}, Enter after focus`);
+    passed("Enter after focus");
   } catch (error) {
     console.error(name, JSON.stringify(await trace.evaluate((stop) => stop())));
     throw error;
@@ -410,13 +595,15 @@ async function goingBack(
   await page.waitForTimeout(900);
   near(await place(), 200, `${name}, back from a section`);
   assert.ok(await page.evaluate(() => "sameDocument" in window));
+  passed("Back to and from the section");
 
-  // Each history entry keeps what Next.js needs to draw its page. That name is
-  // private to Next.js, so an update can change it.
-  assert.ok(
-    await page.evaluate(() => history.state?.__NA),
-    "Next.js moved it.",
-  );
+  await page.goForward();
+  await page.waitForURL(`${app.origin}/#console`);
+  near(await scrollEnd(), section, `${name}, forward to a section`);
+  passed("Forward to the section");
+  await page.goBack();
+  await page.waitForURL(`${app.origin}/`);
+  assert.ok(await page.evaluate(() => "sameDocument" in window));
 
   // Forward keeps the other page's place, and a page opened from a link starts
   // at its top.
@@ -477,6 +664,7 @@ async function goingBack(
 
 try {
   const results = await Promise.allSettled([
+    ...(engine === "chrome" ? [earlySectionLink(), slowReload()] : []),
     headingLinks(),
     footerStays("phone", phone),
     footerStays("desktop", desktop),

@@ -132,7 +132,16 @@ export function findingFilters(query: URLSearchParams, project = false) {
     params.delete("snooze");
     params.delete("feedStatus");
   }
-  return params.size ? "?" + params : "";
+  return listQuery(params);
+}
+
+export function listQuery(params: URLSearchParams) {
+  const words = params.get("search");
+  params.delete("search");
+  return (
+    (params.size ? "?" + params : "") +
+    (words ? "#?" + new URLSearchParams({ search: words }) : "")
+  );
 }
 
 export function pagePath(
@@ -213,7 +222,7 @@ export function sharedViewPath(here: URL, current: string, link: string) {
   const selected = new URLSearchParams(current.split("?")[1]);
   const project = query.get("projectId");
   if (
-    here.hash ||
+    (here.hash && !here.hash.startsWith("#?search=")) ||
     !page ||
     page.route !== (project ? "project" : "findings") ||
     project !== selected.get("projectId") ||
