@@ -22,7 +22,8 @@ import type { PostgresStore } from "./postgres.ts";
 import { jsonBody } from "./request-body.ts";
 
 const directory = () => import("./clerk-identity.ts");
-const knownEmails = async (userIds: string[]) => {
+export const knownEmails = async (userIds: string[]) => {
+  if (identityKind() !== "clerk") return new Map<string, string | undefined>();
   try {
     return await (await directory()).accountEmails(userIds);
   } catch (error) {
@@ -131,8 +132,11 @@ export async function operatorChangeFacts(
 }
 
 // Each person has their own limit, so nobody's log reads or lookups can keep
-// someone else from removing a person.
-async function admit(store: PostgresStore, access?: CustomerAccess) {
+// someone else from removing a person or raising a limit.
+export async function admitOperator(
+  store: PostgresStore,
+  access?: CustomerAccess,
+) {
   await requireOperatorRead(store, access);
   await admitOperationalUsage(
     store,
@@ -154,7 +158,7 @@ export async function operatorAdminsAPI(
   const send = (data: unknown) =>
     Response.json(data, { headers: { "Cache-Control": "no-store" } });
   if (path === "/api/operator/admins" && request.method === "GET") {
-    await admit(store, access);
+    await admitOperator(store, access);
     return send(await readOperators(store));
   }
   if (path === "/api/operator/admins/match" && request.method === "POST") {
@@ -164,7 +168,7 @@ export async function operatorAdminsAPI(
       "On a self-hosted server, the server owner is the only admin.",
       404,
     );
-    await admit(store, access);
+    await admitOperator(store, access);
     const { email } = operatorMatchSchema.parse(await jsonBody(request));
     return send(await (await directory()).accountWithEmail(email));
   }

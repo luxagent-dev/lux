@@ -19,6 +19,7 @@ import {
   invoicesQuery,
 } from "./workspace-billing-inputs.ts";
 import { workspaceAllowanceInput } from "./workspace-billing-inputs.ts";
+import { platformLimitChangeSchema } from "./platform-limit-inputs.ts";
 import { connectorInput } from "./connector-inputs.ts";
 import {
   runDataDeletionInput,
@@ -368,6 +369,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /tokens": tokenSchema,
   "POST /account/webhook/test": empty,
   "PUT /operator/accounts/{userId}/allowance": allowanceChangeSchema,
+  "PUT /operator/limits": platformLimitChangeSchema,
   "POST /operator/admins/match": operatorMatchSchema,
   "PUT /operator/admins/{userId}": operatorChangeSchema,
   "DELETE /operator/admins/{userId}": operatorRemovalSchema,
