@@ -17,13 +17,16 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
     )
   ).rows.map(({ data }) => data as Finding);
   if (!findings.length) return 0;
+  // Finding the fix runs opens every saved run, so do it once for all findings.
   const history = await store.query(
-    `SELECT f.id,source.data AS source,
-      EXISTS(SELECT 1 FROM lux_records r WHERE r.owner=$1 AND r.kind='run'
-        AND r.data#>>'{repair,findingId}'=f.id) AS attempted,
-      (SELECT count(*)::int FROM lux_records r WHERE r.owner=$1 AND r.kind='run'
-        AND r.data ? 'repair' AND r.data#>>'{snapshot,project,id}'=f.project_id
-        AND (r.data->>'createdAt')::timestamptz>$5::timestamptz) AS recent
+    `WITH repairs AS MATERIALIZED (
+      SELECT data#>>'{repair,findingId}' AS finding_id,
+        data#>>'{snapshot,project,id}' AS project_id,data->>'createdAt' AS created_at
+      FROM lux_records WHERE owner=$1 AND kind='run' AND data ? 'repair')
+     SELECT f.id,source.data AS source,
+      EXISTS(SELECT 1 FROM repairs r WHERE r.finding_id=f.id) AS attempted,
+      (SELECT count(*)::int FROM repairs r WHERE r.project_id=f.project_id
+        AND r.created_at::timestamptz>$5::timestamptz) AS recent
      FROM unnest($2::text[],$3::uuid[],$4::text[]) AS f(id,run_id,project_id)
      LEFT JOIN lux_records source ON source.owner=$1 AND source.kind='run' AND source.id=f.run_id`,
     [
