@@ -13161,10 +13161,9 @@ a.finding-log-row:hover {
 [data-issue-approval] .approval-facts div:last-child {
   padding-bottom: 0;
 }
-[data-issue-approval]
-  :is(.approval-facts dd, .approval-outcome, .consent-actions button) {
+[data-issue-approval] :is(.approval-facts dd, .approval-outcome) {
   color: var(--console-name);
-  font-size: var(--text-console);
+  font-size: var(--text-lg);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
