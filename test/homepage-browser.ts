@@ -926,7 +926,7 @@ try {
     {
       // A busy browser tells the page in one go that a part was off the screen and is on it now.
       // Every report is like that here, and each part still has to start.
-      const context = await browser.newContext(low);
+      const context = await browser.newContext(desktop);
       const page = await context.newPage();
       await page.addInitScript(() => {
         const Watch = window.IntersectionObserver;
@@ -990,6 +990,7 @@ try {
       const logos = page.locator(".agent-logos");
       await logos.scrollIntoViewIfNeeded();
       await logos.locator("img").nth(1).waitFor({ state: "attached" });
+      await page.setViewportSize(low.viewport);
       await page.locator("footer").scrollIntoViewIfNeeded();
       await starts("footer", 4);
       await context.close();
