@@ -1363,6 +1363,43 @@ async function goingBack(
   near(await place(), 1100, `${name}, back to where a late scroll ended`);
   await page.unroute(/\/support\?_rsc=/);
 
+  // A link opened in another tab leaves this page as it is. Its saves must not use up the few that
+  // Safari allows before the next link.
+  await page.goto(`${app.origin}/`);
+  await home.waitFor();
+  await scrollTop(300);
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const link = [...document.querySelectorAll("a")].findLast(
+      (link) => link.textContent.trim() === "Blog",
+    )!;
+    // Only what this page does with the press, without a new tab.
+    addEventListener("click", (event) => event.preventDefault(), {
+      once: true,
+    });
+    link.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        metaKey: true,
+        ctrlKey: true,
+      }),
+    );
+  });
+  const far = await page.evaluate(async () => {
+    for (let frame = 0; frame < 130; frame++) {
+      scrollBy({ top: 12, behavior: "instant" });
+      await new Promise((done) => requestAnimationFrame(done));
+    }
+    return scrollY;
+  });
+  await leaveBy("Blog");
+  await page.waitForTimeout(300);
+  await page.goBack();
+  await home.waitFor();
+  await page.waitForTimeout(500);
+  near(await place(), far, `${name}, back after a link in another tab`);
+
   // A link to a section is a step of its own, and Back from it doesn't reload.
   await page.goto(`${app.origin}/`);
   await home.waitFor();

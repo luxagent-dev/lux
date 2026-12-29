@@ -93,7 +93,11 @@ export function useKeptPlace(path: string) {
     };
     const onClick = (event: MouseEvent) => {
       const link = (event.target as Element).closest?.("a");
-      if (link && !link.getAttribute("href")?.startsWith("#"))
+      // A link that opens in another tab leaves this page as it is.
+      const here =
+        link?.target !== "_blank" &&
+        !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
+      if (link && here && !link.getAttribute("href")?.startsWith("#"))
         pressed.current = performance.now();
       save();
     };

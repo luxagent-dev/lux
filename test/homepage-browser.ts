@@ -224,10 +224,14 @@ try {
         await background(page, "drawn");
         assert.equal(await page.locator("[data-hero-still]").count(), 0);
 
+        // The hero starts over with a new canvas, and draws one picture on it.
+        const old = await page
+          .locator("[data-hero-background] canvas")
+          .elementHandle();
         await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.waitForFunction((canvas) => !canvas!.isConnected, old);
         await background(page, "drawn");
-        await page.waitForTimeout(500);
-        assert.equal(await moves(page), false, `${name}: reduced motion`);
+        await plays(page, false, "it stands still with reduced motion");
 
         const plain = await context.newPage();
         await plain.addInitScript(() => {
