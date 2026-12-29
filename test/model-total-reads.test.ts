@@ -72,6 +72,9 @@ test(
       const prepaid = await erased(facts("2026-12-04T00:00:00.000Z"));
       await usage(prepaid, 100);
       await check((total += 100));
+      await pool.query("INSERT INTO lux_prepaid_accounts(owner) VALUES($1)", [
+        store.owner,
+      ]);
       await pool.query(
         "INSERT INTO lux_prepaid_reservations(owner,run_id,reserved_usd_micros) VALUES($1,$2,1000)",
         [store.owner, prepaid],
