@@ -38008,11 +38008,19 @@
       "number": 1743,
       "head": "71cbf773eca3f348e94f857370679da2f5f4593b",
       "devSha": "71cbf773eca3f348e94f857370679da2f5f4593b",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-29T07:07:40.938Z",
       "requestedAt": "2026-12-29T07:07:26.000Z",
       "separateRelease": false,
-      "checkId": 162319346831
+      "checkId": 162319346831,
+      "base": "7e10fd1e411cf06645098441932996a64435ad3d",
+      "candidate": {
+        "sha": "47ea7995845deca341710f4e87fe6bf93bd02b46",
+        "tree": "521b5583f2fd78f7699d32e3de8a50fa58c5a2d1",
+        "base": "7e10fd1e411cf06645098441932996a64435ad3d",
+        "head": "71cbf773eca3f348e94f857370679da2f5f4593b",
+        "branch": "lux-queue/candidate/1743-71cbf773eca3-7e10fd1e411c"
+      }
     }
   ],
   "release": null,
