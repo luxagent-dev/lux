@@ -6,7 +6,7 @@ import { pruneIdentityChecks } from "./workspace-identity-checks.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
 import {
   withAutomationDispatch,
-  withScheduleLookupBudget,
+  runScheduleBatch,
 } from "./automation-grants.ts";
 import { retryDeployments } from "./github-deployments.ts";
 import { settleFixRequests } from "./fix-request.ts";
@@ -426,26 +426,22 @@ async function dispatchCurrent(
     } catch (error) {
       log.error(`Expired ${name} cleanup needs another attempt.`, error);
     }
-  if (startWork)
-    await withScheduleLookupBudget(async () => {
-      const scheduled = await dueSchedules(Math.floor(started / 60000));
-      for (const row of scheduled) {
-        const store = new PostgresStore(row.owner);
-        try {
-          await enqueueScheduled(store, row.id);
-        } catch (error) {
-          // A failure leaves this schedule due for the next dispatch.
-          withLogContext({ owner: row.owner }, () =>
-            log.error(
-              "A scheduled start needs another attempt.",
-              row.id,
-              error,
-            ),
-          );
-        }
+  if (startWork) {
+    const scheduled = await dueSchedules(Math.floor(started / 60000));
+    // Leave the last second before the admission deadline for waiting starts.
+    await runScheduleBatch(scheduled, started + 9000, async (row) => {
+      const store = new PostgresStore(row.owner);
+      try {
+        await enqueueScheduled(store, row.id);
+      } catch (error) {
+        // A failure leaves this schedule due for the next dispatch.
+        withLogContext({ owner: row.owner }, () =>
+          log.error("A scheduled start needs another attempt.", row.id, error),
+        );
       }
     });
-  if (startWork) await processRunAdmissions(20, started + 10000);
+    await processRunAdmissions(20, started + 10000);
+  }
   if (startWork) {
     const tick = Math.floor(started / 60000);
     const owners = await automationOwners("verification", tick).catch(

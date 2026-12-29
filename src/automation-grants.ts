@@ -33,15 +33,37 @@ export function withAutomationDispatch<T>(work: () => Promise<T>) {
   return failedDirectories.run(new Set(), work);
 }
 
-// Schedules run serially before the ten-second admission deadline. Bound
-// their combined directory wait, including slow successes and rechecks.
-// Later stages still get their own attempts and keep their retry policies.
+// Parallel checks share a wall clock deadline. Reserve one possible failure
+// per in-flight schedule so even a complete outage costs at most three tries.
 const scheduleBudget = new AsyncLocalStorage<{
-  remainingMs: number;
-  failures: number;
+  deadline: number;
+  failuresLeft: number;
 }>();
-export function withScheduleLookupBudget<T>(work: () => Promise<T>) {
-  return scheduleBudget.run({ remainingMs: 3000, failures: 0 }, work);
+const scheduleDeadline = Symbol();
+type Schedule = { owner: string; id: string };
+export function runScheduleBatch(
+  rows: Schedule[],
+  deadline: number,
+  start: (row: Schedule) => Promise<void>,
+) {
+  const budget = { deadline, failuresLeft: 3 };
+  return scheduleBudget.run(budget, async () => {
+    const pending = [...rows];
+    while (pending.length) {
+      // Keep workspace order. Starts in the same workspace would just
+      // hold extra database connections waiting on the same lock.
+      const batch: Schedule[] = [];
+      // After three failures, schedules without a directory still run.
+      while (batch.length < Math.max(1, budget.failuresLeft)) {
+        const index = pending.findIndex(
+          (row) => !batch.some((other) => other.owner === row.owner),
+        );
+        if (index < 0) break;
+        batch.push(...pending.splice(index, 1));
+      }
+      await Promise.all(batch.map(start));
+    }
+  });
 }
 
 // A service token delegates its own identity only. A token on an administrator
@@ -160,31 +182,34 @@ export async function requireActiveAutomationGrant(
     const failed = failedDirectories.getStore();
     if (failed?.has(store.owner)) throw new AutomationLookupError();
     const budget = scheduleBudget.getStore();
-    if (budget && (budget.failures >= 3 || budget.remainingMs <= 0))
-      throw new AutomationLookupError();
     const { workspaceOwnerActive } = await import("./workspace-directory.ts");
+    const remaining = budget ? budget.deadline - Date.now() : Infinity;
+    if (budget && (!budget.failuresLeft || remaining <= 0))
+      throw new AutomationLookupError();
     // The SDK has no abort option. Bound both read-only requests together
     // so a late response cannot hold the transaction or authorize a run.
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active: boolean;
-    const started = performance.now();
     try {
       active = await Promise.race([
         workspaceOwnerActive(store, grant.actor),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            reject,
-            Math.min(1000, budget?.remainingMs ?? 1000),
-          );
+          timer =
+            remaining < 1000
+              ? setTimeout(reject, remaining, scheduleDeadline)
+              : setTimeout(reject, 1000);
         }),
       ]);
-    } catch {
-      failed?.add(store.owner);
-      if (budget) budget.failures++;
+    } catch (error) {
+      // Running out of schedule time says nothing about this directory.
+      // Waiting starts and follow-ups can still check it in this tick.
+      if (error !== scheduleDeadline) {
+        failed?.add(store.owner);
+        if (budget) budget.failuresLeft--;
+      }
       throw new AutomationLookupError();
     } finally {
       clearTimeout(timer);
-      if (budget) budget.remainingMs -= performance.now() - started;
     }
     if (!active) throw new AutomationDenied();
   }
