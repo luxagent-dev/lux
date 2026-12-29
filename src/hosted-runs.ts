@@ -400,13 +400,16 @@ export async function activeRunCount(store: PostgresStore) {
   ).rows[0]!.count as number;
 }
 
-async function requireWorkspaceCapacity(store: PostgresStore, limit?: number) {
-  const maximum = limit ?? (await accountLimits(store)).concurrent_runs;
-  if ((await activeRunCount(store)) >= maximum)
+// Returns the account's limits. They and its number of runs stay as they are
+// until the caller's transaction ends, because it holds the account lock.
+async function requireWorkspaceCapacity(store: PostgresStore) {
+  const limits = await accountLimits(store);
+  if ((await activeRunCount(store)) >= limits.concurrent_runs)
     throw new AdmissionCapacityError(
       "workspace_capacity",
       "Your concurrent run limit is reached.",
     );
+  return limits;
 }
 
 // Every account's starts wait for this lock, so take it only after the provider
@@ -419,17 +422,13 @@ async function admitHostedRun(store: PostgresStore, local: boolean) {
 async function reserveAllowance(
   store: PostgresStore,
   reservedCents: number,
-  _replay = false,
-  _paymentMethod?: PaymentMethod,
+  limits: Awaited<ReturnType<typeof accountLimits>>,
 ) {
   // Provider access is checked for the selected model before admission.
-  const defaults = await accountLimits(store);
   await store.query(
     "INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-    [store.owner, defaults.concurrent_runs, defaults.monthly_cents],
+    [store.owner, limits.concurrent_runs, limits.monthly_cents],
   );
-  const limits = await accountLimits(store);
-  await requireWorkspaceCapacity(store, limits.concurrent_runs);
   const { monthlyCents: globalLimit } = await platformLimits(store);
   const globalUsage = await store.query(
     `INSERT INTO lux_usage(owner,month,cents) VALUES('__platform__',date_trunc('month',now() AT TIME ZONE 'UTC')::date,$1) ON CONFLICT(owner,month) DO UPDATE SET cents=lux_usage.cents+EXCLUDED.cents WHERE lux_usage.cents+EXCLUDED.cents<=$2 RETURNING cents`,
@@ -447,7 +446,7 @@ async function reserveAllowance(
     throw new AllowanceError(
       "This run's cost limit is more than the rest of your monthly spending limit.",
     );
-  return { limits, usage, globalUsage, globalLimit };
+  return { usage, globalUsage, globalLimit };
 }
 
 export async function enqueue(
@@ -557,7 +556,7 @@ export async function enqueue(
     const reservedMinutes = agent.maxMinutes + 10;
     const reservedCents = agent.maxCostCents;
     await requireProjectAllowance(store, agent.projectId, reservedCents);
-    await requireWorkspaceCapacity(store);
+    const limits = await requireWorkspaceCapacity(store);
     const selectedKey =
       method === "prepaid"
         ? undefined
@@ -575,11 +574,10 @@ export async function enqueue(
       selectedKey?.id,
     );
     await admitHostedRun(store, local);
-    const { limits, usage, globalUsage, globalLimit } = await reserveAllowance(
+    const { usage, globalUsage, globalLimit } = await reserveAllowance(
       store,
       reservedCents,
-      false,
-      method,
+      limits,
     );
     let run = await reservePrepaid(
       store,
@@ -591,10 +589,36 @@ export async function enqueue(
         method,
       ),
     );
+    const attemptId = randomUUID();
     run = await store.update("run", run.id, {
       ...(requesterId ? { repairRequesterId: requesterId } : {}),
       startedBy:
         currentWorkspaceRequest()?.actor || automation?.actor || store.owner,
+      ...(selectedKey
+        ? {
+            providerKeyId: selectedKey.id,
+            providerKeyRevision: selectedKey.revision,
+            providerKeyName: selectedKey.name,
+          }
+        : {}),
+      ...(local
+        ? { execution: "local_worker" }
+        : {
+            execution: "openai_hosted",
+            snapshot: {
+              ...run.snapshot,
+              agent: {
+                ...run.snapshot.agent,
+                mode: "vanilla",
+                maxFindings: agent.maxFindings,
+              },
+            },
+            model: runModel(agent.model),
+            sessionAttempt: attemptId,
+            ...(agent.nativeRegression
+              ? { nativeCheck: agent.nativeRegression }
+              : {}),
+          }),
     });
     if (automation)
       await recordWorkspaceAudit(store, {
@@ -602,36 +626,12 @@ export async function enqueue(
         action: "run.started",
         resourceId: run.id,
       });
-    if (selectedKey)
-      run = await store.update("run", run.id, {
-        providerKeyId: selectedKey.id,
-        providerKeyRevision: selectedKey.revision,
-        providerKeyName: selectedKey.name,
-      });
-    const attemptId = randomUUID();
-    if (local) {
-      run = await store.update("run", run.id, { execution: "local_worker" });
+    if (local)
       await queueLocalWorker(store, run, reservedMinutes, reservedCents);
-    } else {
-      run = await store.update("run", run.id, {
-        execution: "openai_hosted",
-        snapshot: {
-          ...run.snapshot,
-          agent: {
-            ...run.snapshot.agent,
-            mode: "vanilla",
-            maxFindings: agent.maxFindings,
-          },
-        },
-        model: runModel(agent.model),
-        sessionAttempt: attemptId,
-        ...(agent.nativeRegression
-          ? { nativeCheck: agent.nativeRegression }
-          : {}),
-      });
+    else {
       await recordReservation(
         store,
-        run.id,
+        run,
         attemptId,
         reservedMinutes,
         reservedCents,
@@ -1013,6 +1013,7 @@ export async function continueRun(
       run.snapshot.project.id,
       reservedCents,
     );
+    const limits = await requireWorkspaceCapacity(store);
     await checkModelAccess(
       store,
       currentModel(run.model) || MODEL,
@@ -1021,7 +1022,7 @@ export async function continueRun(
       run.providerKeyRevision || 1,
     );
     await admitHostedRun(store, local);
-    await reserveAllowance(store, reservedCents, false, runBillingMode(run));
+    await reserveAllowance(store, reservedCents, limits);
     const candidate = run.candidateId
       ? await store.get("finding", run.candidateId)
       : null;
@@ -1056,7 +1057,7 @@ export async function continueRun(
       stopReason: undefined,
     });
     const attemptId = randomUUID();
-    await store.update("run", runId, {
+    const queued = await store.update("run", runId, {
       sessionAttempt: attemptId,
       vanillaStartedAt: undefined,
       vanillaResult: undefined,
@@ -1066,16 +1067,11 @@ export async function continueRun(
       completedAt: undefined,
     });
     if (local)
-      await queueLocalWorker(
-        store,
-        await store.get("run", runId),
-        reservedMinutes,
-        reservedCents,
-      );
+      await queueLocalWorker(store, queued, reservedMinutes, reservedCents);
     else {
       await recordReservation(
         store,
-        runId,
+        queued,
         attemptId,
         reservedMinutes,
         reservedCents,

@@ -90,15 +90,14 @@ export async function changeAllowance(
 
 export async function recordReservation(
   store: PostgresStore,
-  runId: string,
+  run: Pick<Run, "id" | "model">,
   attemptId: string,
   minutes: number,
   cents: number,
   execution: "worker" | "hosted" | "connector" = "worker",
 ) {
   const googleBrowser =
-    execution === "hosted" &&
-    modelProvider((await store.get("run", runId)).model) === "google";
+    execution === "hosted" && modelProvider(run.model) === "google";
   const price =
     execution === "connector"
       ? {
@@ -111,7 +110,7 @@ export async function recordReservation(
         ? MANAGED_BROWSER_PRICE
         : execution === "hosted"
           ? {
-              region: modelProvider((await store.get("run", runId)).model),
+              region: modelProvider(run.model),
               size: "small",
               version: "hosted-sandbox-separate",
               nanos: 0,
@@ -124,7 +123,7 @@ export async function recordReservation(
     VALUES($1,$2,$3,date_trunc('month',now() AT TIME ZONE 'UTC')::date,$4,$5,$6,$7,$8,$9,$10,$11)`,
     [
       attemptId,
-      runId,
+      run.id,
       store.owner,
       minutes,
       cents,
