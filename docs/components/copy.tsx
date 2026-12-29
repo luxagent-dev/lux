@@ -82,7 +82,7 @@ export function CopyButton({
         name={
           state === "copied" ? "check" : state === "failed" ? "close" : "copy"
         }
-        className={`size-4 ${state === "copied" ? "text-ink" : ""}`}
+        className={`size-4 ${state === "copied" ? "text-success" : ""}`}
       />
       {children && <span>{said || children}</span>}
       <span role="status" className="sr-only">

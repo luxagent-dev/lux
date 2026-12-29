@@ -26,6 +26,38 @@ test("sidebar navigation and reading position", async (t) => {
   const origin = await docsServer(t);
   const browser = await launchSiteBrowser();
   try {
+    await t.test(
+      "hover prepares the page Markdown for one-click copy",
+      async () => {
+        const page = await browser.newPage({
+          viewport: { width: 1440, height: 900 },
+          permissions: ["clipboard-read", "clipboard-write"],
+        });
+        const requests: string[] = [];
+        page.on("request", (request) => {
+          if (request.url().endsWith(".md")) requests.push(request.url());
+        });
+        const ready = page.waitForResponse("**/search.json");
+        await page.goto(`${origin}/quickstart`);
+        await ready;
+        const button = page.getByRole("button", { name: "Copy as Markdown" });
+        const url = `${origin}/quickstart.md`;
+        assert.deepEqual(requests, []);
+        const response = page.waitForResponse(url);
+        await button.hover();
+        const expected = await (await response).text();
+        assert.match(expected, /^# Find your first bug/);
+        await button.click();
+        await page.locator('[data-copy-state="copied"]').waitFor();
+        assert.equal(
+          await page.evaluate(() => navigator.clipboard.readText()),
+          expected,
+        );
+        assert.deepEqual(requests, [url]);
+        await page.close();
+      },
+    );
+
     for (const entry of ["search", "bookmark", "article"]) {
       await t.test(
         `the selected row clears both fades from ${entry}`,
