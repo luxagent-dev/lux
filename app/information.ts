@@ -42,7 +42,13 @@ export const informationPages: Record<string, PublicPage> = {
       ],
       [
         "How we use information",
-        "We use information to run tests, show results, process payments, prevent abuse, provide support, and send service messages.",
+        "We use information to:",
+        [
+          "run Lux and show you the results",
+          "process payments and prevent abuse",
+          "provide support and send service messages",
+          "maintain, develop, and improve Lux",
+        ],
       ],
       [
         "Improving Lux",
@@ -50,6 +56,7 @@ export const informationPages: Record<string, PublicPage> = {
       ],
       [
         "Who receives information",
+        "We share information with the companies that help us run Lux:",
         {
           rows: [
             ["Purpose", "Company"],
@@ -86,7 +93,7 @@ export const informationPages: Record<string, PublicPage> = {
       ],
       [
         "Lux support",
-        "Lux staff can see service logs, run times, status, stop reasons, models, and estimated costs. They can see account IDs, last activity, which providers have keys, and counts of projects, runs, connected coding agents, and API tokens.",
+        "To keep the service working, Lux staff can see service logs, errors, run times, status, stop reasons, models, and estimated costs. They can see account IDs, last activity, which providers have keys, and counts of projects, runs, connected coding agents, and API tokens.",
         "To open a run’s tasks, activity, evidence, and findings in Lux, support needs permission for that run. You control access in a personal workspace. In a company workspace, an admin controls it. Whoever grants access can choose up to 7 days, end it early, and see what support opened.",
       ],
       [
@@ -102,7 +109,7 @@ export const informationPages: Record<string, PublicPage> = {
       [
         "Your choices",
         [
-          "Disconnecting GitHub in Connections removes the tokens Lux saved for that workspace. In a company workspace, an admin or operator can disconnect it. Pull requests and comments stay on GitHub.",
+          "Disconnecting GitHub in Connections removes the tokens Lux saved for that workspace. Pull requests and comments stay on GitHub.",
           "You or your company workspace admin can set evidence retention to 1–365 days. A shorter period applies to past runs. Extending it cannot restore deleted evidence.",
           "Delete your account or [contact support](/support) to request a copy or deletion of your data.",
         ],
