@@ -104,3 +104,18 @@ test("a repeated investigation finds the same bugs", (t) => {
   assert(found.length && found.every((item) => item.status === "duplicate"));
   assert.equal(run.stopReason, "Finished reading the code.");
 });
+
+test("connecting GitHub from empty Agents returns to the repository choice", async () => {
+  const { createServer } = await import("../app/demo/demo-server.ts");
+  const db = createDb();
+  db.agents.length = 0;
+  const server = createServer(db, () => {});
+  assert.deepEqual(
+    server.connect(
+      new URL(
+        "https://lux.example/api/integrations/github/start?returnTo=repositories-agents",
+      ),
+    ),
+    { search: "?github=repositories", hash: "agents" },
+  );
+});

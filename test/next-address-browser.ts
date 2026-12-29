@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { publicRoots } from "../src/page-address.ts";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
@@ -42,6 +42,7 @@ try {
   assert.equal(created.status, 201);
   const company = (await created.json()).owner as string;
   let companyAgent = "";
+  const records = new Map<string, { agent: string; finding: string }>();
   for (const workspace of [owner, company]) {
     const store = new PostgresStore(workspace);
     const project = await store.insert(
@@ -56,6 +57,7 @@ try {
     const now = new Date().toISOString();
     const runId = randomUUID();
     const findingId = randomUUID();
+    records.set(workspace, { agent: agent.id, finding: findingId });
     for (const [kind, record] of [
       [
         "run",
@@ -114,6 +116,130 @@ try {
     "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES(gen_random_uuid(),$1,$2,'viewer')",
     [company, "clerk:" + member],
   );
+  // The callback must stay on Agents after consuming the one-time query.
+  // Intercept the new start before it can send the browser to the provider.
+  async function restartConnection(
+    page: Page,
+    slug: string,
+    workspace?: string,
+  ) {
+    const agents = origin + "/" + slug + "/agents";
+    const notice = page.locator("[data-connection-restart]");
+    const retry = notice.getByRole("button", { name: "Try again" });
+    const row = page.locator(".agent-list-copy .name").first();
+    const title = page.locator("main h1").filter({ hasText: /^Agents$/ });
+    const left = (item: typeof row) =>
+      item.evaluate((el) => el.getBoundingClientRect().left);
+    for (const provider of ["github", "linear"]) {
+      const callback = agents + "?" + provider + "=restart&mode=dark";
+      await page.goto(callback);
+      await notice.waitFor();
+      await row.waitFor();
+      assert.equal(page.url(), agents + "?mode=dark");
+      assert.match(await notice.innerText(), new RegExp(provider, "i"));
+      const edge = await left(title);
+      assert.equal(await left(row), edge);
+      const panel = page.locator(
+        "#connections-dialog .connection-panel:visible",
+      );
+      if (workspace) await panel.waitFor();
+      assert.equal(
+        await left(notice.locator("[role=alert], [role=status]")),
+        workspace ? await left(panel.locator("h3")) : edge,
+      );
+      const verticalOffset = await notice.evaluate((el) => {
+        const middle = (item: Element) => {
+          const box = item.getBoundingClientRect();
+          return box.top + box.height / 2;
+        };
+        return (
+          middle(el.querySelector(".dialog-close svg")!) -
+          middle(el.querySelector("[role=alert], [role=status]")!)
+        );
+      });
+      assert(Math.abs(verticalOffset) <= 1);
+      if (!workspace) await notice.locator(".muted").waitFor();
+      assert.equal(await retry.count(), workspace ? 1 : 0);
+      await notice.getByRole("button", { name: "Close notice" }).press("Enter");
+      await notice.waitFor({ state: "hidden" });
+      if (workspace) {
+        await panel.waitFor();
+        await page.keyboard.press("Escape");
+        await panel.waitFor({ state: "hidden" });
+      }
+      assert.equal(await left(title), edge);
+      assert.equal(await left(row), edge);
+      await page.reload();
+      await row.waitFor();
+      assert.equal(await notice.count(), 0);
+      if (!workspace) continue;
+      const start = origin + "/api/integrations/" + provider + "/start**";
+      await page.route(start, (route) => route.fulfill({ body: "" }), {
+        times: 1,
+      });
+      await page.goto(callback);
+      const [request] = await Promise.all([
+        page.waitForRequest(start),
+        retry.click(),
+      ]);
+      assert.equal(
+        new URL(request.url()).searchParams.get("workspace"),
+        workspace,
+      );
+      const kind = provider === "github" ? "agent" : "finding";
+      const id = records.get(workspace)![kind];
+      await page.route(start, (r) => r.fulfill({ body: "" }), { times: 1 });
+      const read =
+        kind === "finding"
+          ? page.waitForResponse(
+              (response) =>
+                new URL(response.url()).pathname ===
+                  `/api/findings/${id}/read` &&
+                response.request().method() === "PUT",
+            )
+          : undefined;
+      await page.goto(callback + "#" + kind + "/" + id);
+      await notice.waitFor();
+      assert.equal(await notice.count(), 1);
+      if (read) {
+        assert((await read).ok());
+        const heading = page.locator("[data-finding-title]");
+        await heading.waitFor();
+        assert.equal(
+          await left(notice.locator("[role=alert], [role=status]")),
+          await left(heading),
+        );
+      }
+      const [again] = await Promise.all([
+        page.waitForRequest(start),
+        retry.click(),
+      ]);
+      const query = new URL(again.url()).searchParams;
+      assert.equal(query.get("workspace"), workspace);
+      assert.equal(query.get(kind + "Id"), id);
+      if (kind === "finding") {
+        const missing = randomUUID();
+        await page.goto(callback + "#finding/" + missing);
+        await page.getByText("Finding not found", { exact: true }).waitFor();
+        assert.equal(await notice.count(), 1);
+        assert.match(await notice.innerText(), /Couldn’t connect to Linear\./);
+        assert.equal(
+          await left(notice.locator("[role=alert]")),
+          await left(page.locator(".finding-page-main .page-top h1")),
+        );
+        await page.route(start, (r) => r.fulfill({ body: "" }), { times: 1 });
+        const [restart] = await Promise.all([
+          page.waitForRequest(start),
+          retry.click(),
+        ]);
+        assert.equal(
+          new URL(restart.url()).searchParams.get("findingId"),
+          missing,
+        );
+      }
+    }
+  }
+
   const destination = "/northwind/finding/NOR-1";
   const titled = destination + "/the-order-is-lost";
   // Two tabs must keep their own downloads without changing the saved selection.
@@ -324,6 +450,7 @@ try {
         { name: "__session", value: app.token(member), url: origin },
       ]);
       const page = await context.newPage();
+      await restartConnection(page, "northwind");
       const title = page.locator("[data-finding-title]");
       const { id, run } = (
         await pool.query(
@@ -434,12 +561,6 @@ try {
       ).rows[0].slug as string;
       const urlFor = (path: string) => origin + "/" + slug + "/" + path;
       const at = `${label} ${width}`;
-      // Each width starts with the same unread finding. Opening it on the
-      // desktop otherwise removes it from the phone's unread view.
-      await pool.query(
-        "UPDATE lux_records SET data=data-'readBy' WHERE owner=$1 AND kind='finding' AND data ? 'readBy'",
-        [workspace || owner],
-      );
       const context = await browser.newContext({
         viewport: { width, height: 844 },
         reducedMotion: "reduce",
@@ -455,6 +576,13 @@ try {
       );
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
+      await restartConnection(page, slug, workspace || owner);
+      // The Linear return opens the finding. Start the list tests with it
+      // unread again so the Unread only filter has a matching row.
+      await pool.query(
+        "UPDATE lux_records SET data=data-'readBy' WHERE owner=$1 AND kind='finding' AND data ? 'readBy'",
+        [workspace || owner],
+      );
       const list = page.locator('[data-inbox-ready="true"]');
       const row = page.getByRole("link", { name: "The order is lost" });
       const go = (hash: string) =>

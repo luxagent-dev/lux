@@ -22,9 +22,12 @@ export type GithubConnection = {
 };
 type GithubRepository = { id: number; full_name: string; private?: boolean };
 
-export const connectGithub = () =>
+export const connectGithub = (agentsPage = false) =>
   leaveFor(
-    workspaceApi("/api/integrations/github/start?returnTo=repositories"),
+    workspaceApi(
+      "/api/integrations/github/start?returnTo=repositories" +
+        (agentsPage ? "-agents" : ""),
+    ),
   );
 
 /** Reads "owner/name", "github.com/owner/name" or a full GitHub address. */
@@ -223,7 +226,7 @@ export function RepositoryPicker({
             type="button"
             variant="secondary"
             icon={<ServiceLogo service="github" />}
-            onClick={connectGithub}
+            onClick={() => connectGithub()}
           >
             Connect GitHub
           </Button>
@@ -238,7 +241,7 @@ export function RepositoryPicker({
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={connectGithub}
+                onClick={() => connectGithub()}
               >
                 Change access
               </Button>

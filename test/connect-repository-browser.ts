@@ -167,6 +167,39 @@ try {
       const report = await app.audit(page, `first-${who}-${width}-${scheme}`);
       assert.deepEqual(report.findings, []);
 
+      // Try again returns to the repository picker in the same workspace.
+      const restart = page.locator("[data-connection-restart]");
+      const retry = restart.getByRole("button", { name: "Try again" });
+      const callback = new URL(page.url());
+      callback.searchParams.set("github", "restart");
+      await page.goto(callback.href);
+      await restart.waitFor();
+      await page.locator("#first-repository").waitFor();
+      assert.doesNotMatch(page.url(), /github=/);
+      assert.equal(await retry.count(), role ? 0 : 1);
+      assert.equal(await connect.count(), 0);
+      assert.equal(await sideways(page), 0);
+      await restart
+        .getByRole("button", { name: "Close notice" })
+        .press("Enter");
+      await restart.waitFor({ state: "hidden" });
+      await oneEdge(page);
+      if (!role) {
+        await page.goto(callback.href);
+        const path = "**/api/integrations/github/start*";
+        await page.route(path, (r) => r.fulfill({ status: 204 }), { times: 1 });
+        const [request] = await Promise.all([
+          page.waitForRequest(path),
+          retry.click(),
+        ]);
+        assert.equal(
+          new URL(request.url()).searchParams.get("returnTo"),
+          "repositories",
+        );
+        await page.reload();
+      }
+      await page.locator("#first-repository").waitFor();
+      assert.equal(await restart.count(), 0);
       const address = page.locator("#first-repository");
       await address.fill("https://staging.example.com");
       await page.getByRole("button", { name: "Continue" }).click();

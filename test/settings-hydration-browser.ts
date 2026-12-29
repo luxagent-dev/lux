@@ -1,5 +1,6 @@
-// Delay the real Dashboard's hydration: Settings must not accept a click before
-// its handlers exist, then must open with the first click at either breakpoint.
+// Delay the real Dashboard's hydration: Settings, Search and "Run an agent" must
+// not accept a click before their handlers exist, then must open with the first
+// click at either breakpoint.
 import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
@@ -117,7 +118,23 @@ try {
           await settings.isDisabled(),
           "Server Settings must wait for its event handlers.",
         );
+        // The styles that hide the other header are held back too.
+        const header = page.locator(
+          width === 390 ? ".mobile-topbar" : ".lux-sidebar",
+        );
+        const button = (name: string) =>
+          header.getByRole("button", { name, exact: true });
+        for (const name of ["Search", "Run an agent"])
+          assert(
+            await button(name).isDisabled(),
+            `Server ${name} must wait for its event handlers.`,
+          );
         release();
+        await button("Run an agent").click();
+        await page
+          .getByRole("menuitem", { name: "New investigation" })
+          .waitFor();
+        await page.keyboard.press("Escape");
         await openSetting(page, "AI provider keys");
         await page.getByLabel("Provider", { exact: true }).waitFor();
         await page.getByLabel("Saved key", { exact: true }).waitFor();

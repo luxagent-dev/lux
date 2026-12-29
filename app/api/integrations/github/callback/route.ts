@@ -1,4 +1,9 @@
+import { failure } from "../../../../../src/hosted-api";
 import { withIntegrationWorkspace } from "../../workspace-request";
+import {
+  ConnectionRestart,
+  connectionReturn,
+} from "../../../../../src/integration-workspace";
 import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { currentIdentity } from "../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
@@ -6,9 +11,9 @@ import { appOrigin } from "../../../../../src/agent-oauth";
 import { ensure } from "../../../../../src/domain";
 import {
   finishInstallation,
+  installationState,
   githubReturnDestination,
 } from "../../../../../src/github-deployments";
-import { failure } from "../../../../../src/hosted-api";
 import { PostgresStore } from "../../../../../src/postgres";
 import { requireCurrentSchema } from "../../../../../src/schema";
 
@@ -16,18 +21,34 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 async function execute(request: NextRequest) {
-  const returnTo = request.cookies.get("lux_github_return")?.value;
+  const returnTo =
+    connectionReturn("github", request.nextUrl.searchParams.get("state"))
+      ?.returnTo ?? request.cookies.get("lux_github_return")?.value;
   try {
     const identity = await currentIdentity();
     ensure(identity, "Sign in to connect GitHub.", 401);
-    if (request.nextUrl.searchParams.has("error"))
-      return goTo(githubReturnDestination(undefined, returnTo, "cancelled"));
     const owner = await withWorkspaceRequest(
       request,
       identity.owner,
       undefined,
       async (context) => context.owner,
     );
+    if (request.nextUrl.searchParams.has("error")) {
+      const cancelled = githubReturnDestination(
+        undefined,
+        returnTo,
+        "cancelled",
+      );
+      const state = request.nextUrl.searchParams.get("state");
+      if (!state) return NextResponse.redirect(cancelled);
+      installationState(
+        request.cookies.get("lux_github_install")?.value,
+        owner,
+        state,
+        identity.owner,
+      );
+      return goTo(cancelled);
+    }
     const store = new PostgresStore(owner);
     await requireCurrentSchema(store);
     const agentId = await finishInstallation(
@@ -35,9 +56,14 @@ async function execute(request: NextRequest) {
       request.cookies.get("lux_github_install")?.value,
       request.nextUrl.searchParams.get("state"),
       request.nextUrl.searchParams.get("code"),
+      identity.owner,
     );
     return goTo(githubReturnDestination(agentId, returnTo));
   } catch (error) {
+    if (error instanceof ConnectionRestart)
+      return NextResponse.redirect(
+        githubReturnDestination(undefined, returnTo, "restart"),
+      );
     const refusal = failure(error);
     // Signing in comes first. Anything else can be tried again in Lux.
     return refusal.status === 401

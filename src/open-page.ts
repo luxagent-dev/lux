@@ -3,7 +3,12 @@ import { PostgresStore } from "./postgres.ts";
 import { isPersonOwner } from "./identity.ts";
 import { withWorkspaceRequest } from "./workspace-request.ts";
 import { pageRecord } from "./page-records.ts";
-import { pagePath, type PageAddress, type PageKind } from "./page-address.ts";
+import {
+  clearConnectionResult,
+  pagePath,
+  type PageAddress,
+  type PageKind,
+} from "./page-address.ts";
 import type { SignedIn } from "../app/identity.ts";
 
 export class WorkspaceRefusal extends UserError {
@@ -84,6 +89,7 @@ export async function openPage(
       } else if (record) address = route + "/" + record.id;
       const external = new URLSearchParams(params);
       params.delete("findingInvite");
+      clearConnectionResult(params);
       const mode = page.query.get("mode");
       if (mode === "light" || mode === "dark") external.set("mode", mode);
       if (route === "logs" && params.has("finding")) {
