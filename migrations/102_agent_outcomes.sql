@@ -35,24 +35,32 @@ WHERE r.kind='run'
 
 CREATE VIEW lux_outcome_findings AS
 SELECT r.owner,r.run_id,f.id AS finding_id,f.data->>'status' AS status,
-  -- Snapshot of findingResolutionSql("f") in src/fix-check.ts. Keep parity in agent-outcomes.test.ts.
-  (CASE WHEN f.data->>'status' NOT IN ('confirmed','suspected') THEN f.data->>'resolution' ELSE (
-    SELECT CASE WHEN c.status IS NULL THEN 'open'
-      WHEN (SELECT max(COALESCE(o.data->>'observedAt',o.data->>'verifiedAt',o.data->>'createdAt') COLLATE "C")
+  -- Keep resolution and verification time in step with src/fix-check.ts.
+  CASE WHEN f.data->>'status' NOT IN ('confirmed','suspected') THEN f.data->>'resolution'
+    WHEN c.status IS NULL THEN 'open'
+    WHEN (SELECT max(COALESCE(o.data->>'observedAt',o.data->>'verifiedAt',o.data->>'createdAt') COLLATE "C")
         FROM lux_records o WHERE o.owner=f.owner AND o.kind='finding'
           AND (o.id=f.id OR o.data->>'duplicateOf'=f.id::text)
           AND o.data->>'status' IN ('confirmed','suspected','duplicate')) > c.checked_at THEN 'still_failing'
-      ELSE c.status END
-    FROM (SELECT 1) one LEFT JOIN LATERAL (
-      SELECT r.data#>>'{fixResult,status}' AS status,
-        COALESCE(r.data#>>'{fixResult,observedAt}',r.data->>'updatedAt',r.data->>'createdAt') COLLATE "C" AS checked_at
-      FROM lux_records r WHERE r.owner=f.owner AND r.kind='run'
-        AND COALESCE(r.data->'nativeCheck'->>'findingId',r.data->'fixCheck'->>'findingId') IN (SELECT o.id::text FROM lux_records o WHERE o.owner=f.owner AND o.kind='finding' AND (o.id=f.id OR o.data->>'duplicateOf'=f.id::text))
-        AND r.data->>'state'='completed' AND r.data->>'uncertainWrite' IS DISTINCT FROM 'true'
-        AND jsonb_typeof(r.data->'fixResult')='object'
-      ORDER BY checked_at DESC LIMIT 1) c ON true) END) AS resolution,f.data->>'verifiedAt' AS verified_at
+    ELSE c.status END AS resolution,
+  COALESCE(c.verified_at,f.data->>'verifiedAt') AS verified_at
 FROM lux_outcome_runs r JOIN lux_records f ON f.owner=r.owner AND f.kind='finding'
-  AND f.data->>'runId'=r.run_id::text;
+  AND f.data->>'runId'=r.run_id::text
+LEFT JOIN LATERAL (
+  -- A later passing check changes resolution but keeps the last reproduction.
+  SELECT status,checked_at,max(checked_at) FILTER (WHERE status='still_failing') OVER () AS verified_at
+  FROM (
+    SELECT x.data#>>'{fixResult,status}' AS status,
+      COALESCE(x.data#>>'{fixResult,observedAt}',x.data->>'updatedAt',x.data->>'createdAt') COLLATE "C" AS checked_at
+    FROM lux_records x WHERE x.owner=f.owner AND x.kind='run'
+      AND COALESCE(x.data->'nativeCheck'->>'findingId',x.data->'fixCheck'->>'findingId') IN (
+        SELECT o.id::text FROM lux_records o WHERE o.owner=f.owner AND o.kind='finding'
+          AND (o.id::text=COALESCE(f.data->>'duplicateOf',f.id::text)
+            OR o.data->>'duplicateOf'=COALESCE(f.data->>'duplicateOf',f.id::text)))
+      AND x.data->>'state'='completed' AND x.data->>'uncertainWrite' IS DISTINCT FROM 'true'
+      AND jsonb_typeof(x.data->'fixResult')='object'
+  ) checks ORDER BY checked_at DESC LIMIT 1
+) c ON f.data->>'status' IN ('confirmed','suspected','duplicate');
 
 -- The external catalog has a reserved scope and never participates in a
 -- workspace join. Its references are historical claims, not foreign keys.

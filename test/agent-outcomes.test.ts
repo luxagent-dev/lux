@@ -28,7 +28,10 @@ test("the denominator includes failed runs and previews, and only a published fi
     await insert("run", randomUUID(), { state: "failed", error: "private" });
     await insert("finding", finding, {
       runId: source,
-      status: "confirmed",
+      status: "suspected",
+      verifiedAt: owner.startsWith("workspace:")
+        ? "2026-01-01T00:00:00Z"
+        : undefined,
       title: "private",
       resolution: "still_failing",
       observedAt: "2026-01-01T00:00:00Z",
@@ -100,13 +103,35 @@ test("the denominator includes failed runs and previews, and only a published fi
       assert.deepEqual(row, { resolution: expected, dashboard: expected });
     };
     await checkResolution("fixed");
-    await insert("finding", randomUUID(), {
+    // A later fix does not erase the most recent successful reproduction.
+    assert.equal(findings[0].verified_at, "2026-01-02T00:00:00Z");
+    const duplicate = randomUUID();
+    await insert("finding", duplicate, {
       runId: source,
       status: "duplicate",
       duplicateOf: finding,
       observedAt: "2026-01-04T00:00:00Z",
     });
     await checkResolution("still_failing");
+    for (const uncertainWrite of [false, true]) {
+      await insert("run", randomUUID(), {
+        state: "completed",
+        uncertainWrite,
+        fixCheck: { findingId: duplicate },
+        fixResult: { status: "still_failing" },
+        updatedAt: uncertainWrite
+          ? "2026-01-06T00:00:00Z"
+          : "2026-01-05T00:00:00Z",
+      });
+    }
+    const confirmed = await store.query(
+      "SELECT verified_at FROM lux_outcome_findings WHERE owner=$1",
+      [owner],
+    );
+    assert.deepEqual(
+      confirmed.rows.map((row) => row.verified_at),
+      Array(2).fill("2026-01-05T00:00:00Z"),
+    );
     assert.doesNotMatch(JSON.stringify([runs, findings]), /private/);
     assert.equal(
       (
