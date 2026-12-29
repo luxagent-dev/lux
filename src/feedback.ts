@@ -51,7 +51,12 @@ async function reserveReport(store: PostgresStore) {
     try {
       await enforceRate(database, item, now);
     } catch (error) {
-      if (!(error instanceof RateLimitError)) throw error;
+      if (!(error instanceof RateLimitError)) {
+        // Nobody knows if this count was saved. Only an earlier one goes back.
+        counted.pop();
+        await giveBack().catch(() => {});
+        throw error;
+      }
       await giveBack();
       throw new UserError(
         `Lux can't take more reports today. Email ${SUPPORT_EMAIL} instead.`,
