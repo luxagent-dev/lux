@@ -128,20 +128,27 @@ export function LegalNavigation({
   children: ReactNode;
 }) {
   const mode = useColorScheme();
+  const end = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState(headings[0]?.id);
   useEffect(() => {
     const visible = new Set<string>();
+    let atEnd = false;
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) visible.add(entry.target.id);
+          if (entry.target === end.current) atEnd = entry.isIntersecting;
+          else if (entry.isIntersecting) visible.add(entry.target.id);
           else visible.delete(entry.target.id);
         }
-        const first = headings.find(({ id }) => visible.has(id));
-        if (first) setCurrent(first.id);
+        // The last heading may never reach the top of the window.
+        const section = atEnd
+          ? headings.at(-1)
+          : headings.find(({ id }) => visible.has(id));
+        if (section) setCurrent(section.id);
       },
-      { rootMargin: "-64px 0px 0px" },
+      { rootMargin: "-64px 0px 1px" },
     );
+    observer.observe(end.current!);
     for (const { id } of headings)
       observer.observe(document.getElementById(id)!);
     return () => observer.disconnect();
@@ -155,6 +162,16 @@ export function LegalNavigation({
       {name}
     </PublicLink>
   ));
+  const account = (
+    <>
+      <div className="for-visitors">
+        <a href="/sign-up">Get started</a>
+      </div>
+      <div className="for-members">
+        <PublicLink href="/">Dashboard</PublicLink>
+      </div>
+    </>
+  );
   const sidebar = (
     <>
       <PublicLink
@@ -171,6 +188,12 @@ export function LegalNavigation({
         <p className="mt-6">Help</p>
         <a href="https://docs.luxagent.dev">Docs</a>
         <PublicLink href="/support">Contact support</PublicLink>
+      </nav>
+      <nav aria-label="Account" className="px-2 pb-6 lg:hidden">
+        <div className="for-visitors">
+          <a href="/sign-in">Sign in</a>
+        </div>
+        <div className="min-[23.4375rem]:hidden">{account}</div>
       </nav>
       <Theme />
     </>
@@ -210,19 +233,13 @@ export function LegalNavigation({
           <nav aria-label="Legal" className="flex gap-1">
             {links}
           </nav>
-          <div className="ml-auto">
-            <div className="for-visitors">
-              <a href="/sign-up">Get started</a>
-            </div>
-            <div className="for-members">
-              <PublicLink href="/">Dashboard</PublicLink>
-            </div>
-          </div>
+          <div className="ml-auto">{account}</div>
           <Drawer side="right" label="On this page">
             {outline}
           </Drawer>
         </header>
         {children}
+        <div ref={end} />
       </div>
       <aside className="sticky top-0 hidden h-dvh overflow-y-auto border-l xl:block">
         {outline}

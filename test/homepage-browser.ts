@@ -1452,7 +1452,7 @@ try {
         const menu = page.getByRole("dialog");
         assert.deepEqual(
           await menu.getByRole("navigation").getByRole("link").allInnerTexts(),
-          ["Privacy", "Terms", "Docs", "Contact support"],
+          ["Privacy", "Terms", "Docs", "Contact support", "Sign in"],
         );
         assert.equal(
           await menu.locator('[aria-current="page"]').getAttribute("href"),

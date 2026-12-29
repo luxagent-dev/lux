@@ -1280,6 +1280,18 @@ async function signedIn(name: string, options: BrowserContextOptions) {
     })
     .filter({ visible: true })
     .waitFor();
+  if (name === "phone") {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto(`${app.origin}/privacy`);
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const menu = page.getByRole("dialog");
+    assert.equal(
+      await menu.getByRole("link", { name: /Sign in|Get started/ }).count(),
+      0,
+    );
+    await menu.getByRole("link", { name: "Dashboard" }).click();
+    await page.getByRole("heading", { name: "Dashboard" }).waitFor();
+  }
   await context.close();
   checks.push(`${name}: someone who is signed in gets one Dashboard button`);
 }
@@ -1356,6 +1368,35 @@ async function legalLinks() {
       reducedMotion: "reduce",
     });
     try {
+      if (width < 1024) {
+        await page.getByRole("button", { name: "Open navigation" }).click();
+        const menu = page.getByRole("dialog");
+        for (const [name, href] of [
+          ["Lux home", "/"],
+          ["Sign in", "/sign-in"],
+        ] as const)
+          assert.equal(
+            await menu.getByRole("link", { name }).getAttribute("href"),
+            href,
+          );
+        assert.equal(
+          await menu.getByRole("link", { name: "Dashboard" }).count(),
+          0,
+        );
+        assert.equal(
+          await menu.getByRole("link", { name: "Get started" }).count(),
+          width < 375 ? 1 : 0,
+        );
+        await page.keyboard.press("Escape");
+        assert.equal(
+          await page.getByRole("link", { name: "Get started" }).count(),
+          width < 375 ? 0 : 1,
+        );
+      }
+      const showOutline = async () => {
+        if (width < 1280)
+          await page.getByRole("button", { name: "On this page" }).click();
+      };
       for (const [path, sections] of Object.entries(addresses)) {
         for (const [id, title] of Object.entries(sections)) {
           await page.goto(`${app.origin}/${path}#${id}`);
@@ -1386,8 +1427,7 @@ async function legalLinks() {
           );
         }
         assert.equal(await sideways(page), 0);
-        if (width < 1280)
-          await page.getByRole("button", { name: "On this page" }).click();
+        await showOutline();
         const outline = page.getByRole("navigation", { name: "On this page" });
         await outline.getByRole("link").first().click();
         assert.equal(await page.getByRole("dialog").count(), 0);
@@ -1395,6 +1435,23 @@ async function legalLinks() {
           new URL(page.url()).hash,
           "#" + (await page.locator("main h2").first().getAttribute("id")),
         );
+        await showOutline();
+        const last = outline.getByRole("link").last();
+        const hash = await last.getAttribute("href");
+        await last.click();
+        assert.equal(new URL(page.url()).hash, hash);
+        await showOutline();
+        const marked = outline.locator(
+          `a[href="${hash}"][aria-current="location"]`,
+        );
+        await marked.waitFor();
+        if (width < 1280) await page.keyboard.press("Escape");
+        else {
+          await page.keyboard.press("Home");
+          await marked.waitFor({ state: "hidden" });
+          await page.keyboard.press("End");
+          await marked.waitFor();
+        }
       }
       assert.deepEqual(errors, []);
     } finally {
