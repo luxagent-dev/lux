@@ -576,7 +576,11 @@ export class PostgresStore implements Storage {
         await this.get("run", (row as Records["event"]).runId),
       );
     if (kind === "run") {
-      await recordRunAttribution(this, row as Records["run"]);
+      await recordRunAttribution(
+        this,
+        row as Records["run"],
+        process.env.LUX_BUILD_SOURCE_SHA || process.env.VERCEL_GIT_COMMIT_SHA,
+      );
       await queueDiscordRunThread(this, row as Records["run"], true);
       await queueSlackRunThread(this, row as Records["run"], true);
     }

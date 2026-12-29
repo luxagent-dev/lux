@@ -30,15 +30,17 @@ export function financialFacts(run: Run) {
 export async function recordRunAttribution(
   store: Pick<PostgresStore, "query" | "owner">,
   run: Run,
+  creationSha?: string,
 ) {
   await store.query(
-    "INSERT INTO lux_run_attribution(owner,run_id,project_id,project_name,facts) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner,run_id) DO UPDATE SET facts=EXCLUDED.facts || jsonb_build_object('hasNativeSession',COALESCE((lux_run_attribution.facts->>'hasNativeSession')::boolean,false) OR (EXCLUDED.facts->>'hasNativeSession')::boolean) WHERE lux_run_attribution.facts IS DISTINCT FROM (EXCLUDED.facts || jsonb_build_object('hasNativeSession',COALESCE((lux_run_attribution.facts->>'hasNativeSession')::boolean,false) OR (EXCLUDED.facts->>'hasNativeSession')::boolean))",
+    "INSERT INTO lux_run_attribution(owner,run_id,project_id,project_name,facts,control_sha) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(owner,run_id) DO UPDATE SET facts=EXCLUDED.facts || jsonb_build_object('hasNativeSession',COALESCE((lux_run_attribution.facts->>'hasNativeSession')::boolean,false) OR (EXCLUDED.facts->>'hasNativeSession')::boolean) WHERE lux_run_attribution.facts IS DISTINCT FROM (EXCLUDED.facts || jsonb_build_object('hasNativeSession',COALESCE((lux_run_attribution.facts->>'hasNativeSession')::boolean,false) OR (EXCLUDED.facts->>'hasNativeSession')::boolean))",
     [
       store.owner,
       run.id,
       run.snapshot?.project?.id || "unattributed",
       run.snapshot?.project?.name || "Deleted project",
       JSON.stringify(financialFacts(run)),
+      creationSha && /^[a-f0-9]{40}$/.test(creationSha) ? creationSha : null,
     ],
   );
 }
@@ -60,7 +62,7 @@ export const financialRunFields = new Set([
 export async function prepareFinancialErasure(store: PostgresStore, run: Run) {
   await recordRunAttribution(store, run);
   await store.query(
-    "UPDATE lux_run_attribution a SET facts=jsonb_set(facts,'{hasNativeSession}',to_jsonb(COALESCE((facts->>'hasNativeSession')::boolean,false) OR EXISTS(SELECT 1 FROM lux_sessions s WHERE s.owner=$1 AND s.run_id=$2))) || jsonb_build_object('missingUsageSessions',(SELECT count(*)::int FROM lux_sessions s WHERE s.owner=$1 AND s.run_id=$2 AND NOT EXISTS(SELECT 1 FROM lux_model_usage u WHERE u.owner=s.owner AND u.run_id=s.run_id AND u.session_id=s.session_id))) WHERE a.owner=$1 AND a.run_id=$2",
+    "UPDATE lux_run_attribution a SET control_sha=NULL,facts=jsonb_set(facts,'{hasNativeSession}',to_jsonb(COALESCE((facts->>'hasNativeSession')::boolean,false) OR EXISTS(SELECT 1 FROM lux_sessions s WHERE s.owner=$1 AND s.run_id=$2))) || jsonb_build_object('missingUsageSessions',(SELECT count(*)::int FROM lux_sessions s WHERE s.owner=$1 AND s.run_id=$2 AND NOT EXISTS(SELECT 1 FROM lux_model_usage u WHERE u.owner=s.owner AND u.run_id=s.run_id AND u.session_id=s.session_id))) WHERE a.owner=$1 AND a.run_id=$2",
     [store.owner, run.id],
   );
 }

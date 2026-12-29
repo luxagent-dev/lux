@@ -1,17 +1,22 @@
 BEGIN;
 SELECT pg_advisory_xact_lock(hashtextextended('lux-schema-migration',0));
 
+ALTER TABLE lux_run_attribution ADD COLUMN control_sha text CHECK(control_sha ~ '^[a-f0-9]{40}$');
+
 -- Run and finding facts stay with their source. A missing cost is not zero.
 CREATE VIEW lux_outcome_runs AS
 SELECT r.owner,r.id AS run_id,r.data->>'state' AS state,r.data->>'createdAt' AS created_at,
   r.data->>'completedAt' AS completed_at,r.data->>'model' AS model,
-  r.data->>'discoveryVersion' AS discovery_version,r.data->>'agentReportVersion' AS report_version,
+  a.control_sha,r.data->>'execution' AS execution,r.data->>'discoveryVersion' AS discovery_version,r.data->>'agentReportVersion' AS report_version,
   r.data#>>'{billing,modelPrice,version}' AS price_version,
   CASE WHEN r.data ? 'repair' THEN 'repair' WHEN r.data ? 'fixCheck' THEN 'verification'
        WHEN r.data ? 'pullRequest' THEN 'preview' ELSE 'investigation' END AS purpose,
+  r.data#>>'{repair,revision}' AS repair_revision,
+  r.data#>>'{repairResult,number}' AS published_number,
   costs.model_usd_micros,costs.incomplete,
   w.worker_usd_micros
 FROM lux_records r
+LEFT JOIN lux_run_attribution a ON a.owner=r.owner AND a.run_id=r.id
 LEFT JOIN (SELECT owner,run_id,sum(worker_estimated_usd_micros) AS worker_usd_micros
   FROM lux_reservations GROUP BY owner,run_id) w ON w.owner=r.owner AND w.run_id=r.id
 LEFT JOIN LATERAL (

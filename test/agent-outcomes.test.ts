@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { PostgresStore } from "../src/postgres.ts";
+import { recordRunAttribution } from "../src/run-attribution.ts";
 import { performanceDatabase } from "./performance-database.ts";
 
 test("the denominator includes failed runs and previews, and only a published fix links a pull", async (t) => {
@@ -43,12 +44,20 @@ test("the denominator includes failed runs and previews, and only a published fi
  VALUES($1,$2,'s','__session__','explore','m','estimated',100),($1,$2,'s','turn','explore','m','estimated',80)`,
       [owner, source],
     );
+    const original = await store.get("run", source);
+    await recordRunAttribution(store, original, "b".repeat(40));
+    await recordRunAttribution(store, original, "c".repeat(40));
     const runs = (
       await store.query("SELECT * FROM lux_outcome_runs WHERE owner=$1", [
         owner,
       ])
     ).rows;
     assert.equal(runs.length, 3);
+    assert.equal(
+      runs.find((r) => r.run_id === source).control_sha,
+      "b".repeat(40),
+    );
+    assert.equal(runs.find((r) => r.run_id === fix).control_sha, null);
     assert.equal(runs.find((r) => r.state === "failed").model_usd_micros, null);
     assert.equal(
       runs.find((r) => r.purpose === "preview").model_usd_micros,
