@@ -33,6 +33,17 @@ export function withAutomationDispatch<T>(work: () => Promise<T>) {
   return failedDirectories.run(new Set(), work);
 }
 
+// Schedules run serially before the ten-second admission deadline. Bound
+// their combined directory wait, including slow successes and rechecks.
+// Later stages still get their own attempts and keep their retry policies.
+const scheduleBudget = new AsyncLocalStorage<{
+  remainingMs: number;
+  failures: number;
+}>();
+export function withScheduleLookupBudget<T>(work: () => Promise<T>) {
+  return scheduleBudget.run({ remainingMs: 3000, failures: 0 }, work);
+}
+
 // A service token delegates its own identity only. A token on an administrator
 // account does not carry the administrator's other permissions by default.
 export function requireAutomationAuthority(store: PostgresStore, id?: string) {
@@ -148,23 +159,32 @@ export async function requireActiveAutomationGrant(
   if (grant.directory && !grant.actor.startsWith("service:")) {
     const failed = failedDirectories.getStore();
     if (failed?.has(store.owner)) throw new AutomationLookupError();
+    const budget = scheduleBudget.getStore();
+    if (budget && (budget.failures >= 3 || budget.remainingMs <= 0))
+      throw new AutomationLookupError();
     const { workspaceOwnerActive } = await import("./workspace-directory.ts");
     // The SDK has no abort option. Bound both read-only requests together
     // so a late response cannot hold the transaction or authorize a run.
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active: boolean;
+    const started = performance.now();
     try {
       active = await Promise.race([
         workspaceOwnerActive(store, grant.actor),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(reject, 1000);
+          timer = setTimeout(
+            reject,
+            Math.min(1000, budget?.remainingMs ?? 1000),
+          );
         }),
       ]);
     } catch {
       failed?.add(store.owner);
+      if (budget) budget.failures++;
       throw new AutomationLookupError();
     } finally {
       clearTimeout(timer);
+      if (budget) budget.remainingMs -= performance.now() - started;
     }
     if (!active) throw new AutomationDenied();
   }

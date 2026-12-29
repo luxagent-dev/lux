@@ -4,7 +4,10 @@ import { processRunDataDeletions } from "./run-data-deletions.ts";
 import { deliverAuditStreams, pruneWorkspaceAudit } from "./workspace-audit.ts";
 import { pruneIdentityChecks } from "./workspace-identity-checks.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
-import { withAutomationDispatch } from "./automation-grants.ts";
+import {
+  withAutomationDispatch,
+  withScheduleLookupBudget,
+} from "./automation-grants.ts";
 import { retryDeployments } from "./github-deployments.ts";
 import { settleFixRequests } from "./fix-request.ts";
 import { advancePreviewChecks, previewCheckDueSql } from "./preview-checks.ts";
@@ -178,16 +181,27 @@ async function rotatingSelection(
 
 // Keep the original due time when access cannot be checked. Rotate the
 // batch so a full batch waiting on one directory cannot monopolize dispatch.
-export function dueSchedules(tick: number) {
-  return rotatingSelection(
+export async function dueSchedules(tick: number) {
+  const limit = 20;
+  const rows = await rotatingSelection(
     `SELECT owner,id,sequence,(data->>'nextRunAt')::bigint AS due FROM lux_records
      WHERE kind='agent' AND data->>'archivedAt' IS NULL
        AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
        AND (data->>'nextRunAt')::bigint<=extract(epoch FROM now())*1000`,
     "due,sequence",
     tick,
-    20,
+    limit,
   );
+  const total = Number(rows[0]?.rotation_total ?? 0);
+  if (total <= limit) return rows;
+  // When the same batch comes back, give another schedule first use of
+  // the lookup budget. Stepping by 20 repeats after total / gcd(total, 20)
+  // ticks. Rotate within the selection so no due row loses its usual turn.
+  let divisor = total,
+    step = limit;
+  while (step) [divisor, step] = [step, divisor % step];
+  const shift = Math.floor(tick / (total / divisor)) % divisor;
+  return rows.slice(shift).concat(rows.slice(0, shift));
 }
 
 export async function automationOwners(
@@ -412,20 +426,25 @@ async function dispatchCurrent(
     } catch (error) {
       log.error(`Expired ${name} cleanup needs another attempt.`, error);
     }
-  const scheduled = startWork
-    ? await dueSchedules(Math.floor(started / 60000))
-    : [];
-  for (const row of scheduled) {
-    const store = new PostgresStore(row.owner);
-    try {
-      await enqueueScheduled(store, row.id);
-    } catch (error) {
-      // A failure leaves this schedule due for the next dispatch.
-      withLogContext({ owner: row.owner }, () =>
-        log.error("A scheduled start needs another attempt.", row.id, error),
-      );
-    }
-  }
+  if (startWork)
+    await withScheduleLookupBudget(async () => {
+      const scheduled = await dueSchedules(Math.floor(started / 60000));
+      for (const row of scheduled) {
+        const store = new PostgresStore(row.owner);
+        try {
+          await enqueueScheduled(store, row.id);
+        } catch (error) {
+          // A failure leaves this schedule due for the next dispatch.
+          withLogContext({ owner: row.owner }, () =>
+            log.error(
+              "A scheduled start needs another attempt.",
+              row.id,
+              error,
+            ),
+          );
+        }
+      }
+    });
   if (startWork) await processRunAdmissions(20, started + 10000);
   if (startWork) {
     const tick = Math.floor(started / 60000);
