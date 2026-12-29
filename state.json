@@ -40951,7 +40951,7 @@
       "number": 1857,
       "head": "1d6e58a38632149e82138197f8bd46c852ca94a8",
       "devSha": "1d6e58a38632149e82138197f8bd46c852ca94a8",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-29T19:37:50.303Z",
       "requestedAt": "2026-12-29T19:37:35.000Z",
       "separateRelease": true,
@@ -40963,7 +40963,60 @@
         "base": "357d7f56c5631dc8b6ebd6e1bdda2a3a79dce1b0",
         "head": "1d6e58a38632149e82138197f8bd46c852ca94a8",
         "branch": "lux-queue/candidate/1857-1d6e58a38632-357d7f56c563"
-      }
+      },
+      "integrationRunId": 52598338527,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "9b56f344341f94800c1aaebab4fb413676db0745",
+        "runId": "52598338527",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 4,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 1058730975,
+              "files": [
+                "test/activity-browser.ts",
+                "test/admin-overview-browser.ts",
+                "test/admin-roles-browser.ts",
+                "test/agent-organization-http.ts",
+                "test/agent-status-groups-browser.ts",
+                "test/deletion-webhook-http.ts",
+                "test/enterprise-audit.ts",
+                "test/enterprise-data-controls-browser.ts",
+                "test/enterprise-directory.ts",
+                "test/enterprise-private-connectors-browser.ts",
+                "test/expired-connection-http.ts",
+                "test/finding-beside-list-browser.ts",
+                "test/finding-list-changes-browser.ts",
+                "test/findings-workspace-browser.ts",
+                "test/fix-feed-api.ts",
+                "test/linear-sync-browser.ts",
+                "test/mcp-query-values-http.ts",
+                "test/next-address-browser.ts",
+                "test/operational-health-http.ts",
+                "test/performance-hydration.ts",
+                "test/run-closing-http.ts",
+                "test/run-link-browser.ts",
+                "test/sign-in-history-browser.ts",
+                "test/workspace-invitation-email-http.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/admin-overview-browser.ts",
+                  "name": "test/admin-overview-browser.ts"
+                }
+              ],
+              "concurrency": 8,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52598338527 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
