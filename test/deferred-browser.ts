@@ -1,4 +1,5 @@
 import { releaseCases } from "../scripts/test-cases.mjs";
+import { nameAgent } from "./agent-actions.ts";
 import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -199,7 +200,7 @@ try {
           await audit("failed");
           if (view === "agent") {
             await control.click();
-            await page.getByLabel("Agent name").fill("Still editable");
+            await nameAgent(page, "Still editable");
             await page
               .getByRole("button", { name: "Cancel", exact: true })
               .click();
