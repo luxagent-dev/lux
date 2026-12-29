@@ -4,6 +4,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { enterpriseStorage } from "./enterprise-storage.ts";
+import { enqueueAutomaticVerification } from "../src/verification-dispatch.ts";
+import { seal } from "../src/secrets.ts";
 import { authenticateCustomer } from "../src/customer-access.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { PostgresStore } from "../src/postgres.ts";
@@ -12,6 +15,11 @@ import { workspaceAutomationAccess } from "../src/service-accounts.ts";
 import { revokeActorWorkspaces } from "../src/workspaces.ts";
 
 const f = await enterpriseFixture("service-accounts");
+const storage = await enterpriseStorage();
+Object.assign(process.env, {
+  NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_offline",
+  CLERK_WEBHOOK_SIGNING_SECRET: "offline",
+});
 const user = `user_owner_${randomUUID().replaceAll("-", "")}`;
 const authenticate = (token: string) =>
   authenticateCustomer(
@@ -401,6 +409,70 @@ try {
   await enqueueScheduled(store, agent.data.id);
   assert.equal((await store.get("agent", agent.data.id)).intervalMinutes, 0);
   assert.equal((await store.list("run")).length, 0);
+  // A finding belongs to the original run. A new check uses the agent's
+  // current authority, even if the first service account still exists.
+  assert.equal(
+    (await admin(path, "PATCH", { automationId: another.data.id })).status,
+    200,
+  );
+  const original = await saved();
+  const source = await store.insert("run", {
+    agentId: original.id,
+    snapshot: { project, agent: original },
+    execution: "openai_hosted",
+    state: "completed",
+    phase: "verify",
+    actions: 1,
+    deadline: Date.now(),
+    cleanPasses: 0,
+    discoveryVersion: 0,
+    verifierSessionIds: [],
+  });
+  const finding = await store.insert("finding", {
+    runId: source.id,
+    projectId: project.id,
+    status: "confirmed",
+    severity: "medium",
+    title: "Search returns no matches",
+    expected: "Results appear",
+    actual: "Nothing appears",
+    basis: "A matching item exists",
+    surface: "/",
+    steps: "Search for a known item",
+    impact: "Customers cannot find items",
+    suggestedFix: "Include matches in results",
+    evidenceIds: [randomUUID()],
+    fingerprint: "a".repeat(64),
+  });
+  assert.equal((await admin(path, "PATCH", { automationId: id })).status, 200);
+  await store.query(
+    "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+    [workspace, seal("offline", `${workspace}:openai`)],
+  );
+  assert.equal(await enqueueAutomaticVerification(store), 1);
+  const [check] = await store.active();
+  assert.equal(check?.nativeCheck?.findingId, finding.id);
+  assert.equal(check?.startedBy, `service:${id}`);
+  assert.equal(check?.snapshot.agent.automationId, id);
+  assert.equal(
+    (await store.get("run", source.id)).snapshot.agent.automationId,
+    another.data.id,
+  );
+  assert.equal(
+    (await admin(`/workspace/service-accounts/${another.data.id}`, "DELETE"))
+      .status,
+    200,
+  );
+  const regression = await admin(
+    `/findings/${finding.id}/regression`,
+    "POST",
+    {},
+  );
+  assert.equal(regression.status, 201);
+  assert.equal(regression.data.nativeRegression.findingId, finding.id);
+  assert.equal(regression.data.automationId, undefined);
+  assert.equal(regression.data.intervalMinutes, 0);
+  assert.equal(regression.data.nextRunAt, undefined);
   await revokeActorWorkspaces(`clerk:${user}`);
   assert.equal(
     (await f.call(user, "/state", "GET", undefined, undefined, renewed)).status,
@@ -416,5 +488,6 @@ try {
     "Service token, MCP, rotation, offboarding, and schedule revocation journey passed.",
   );
 } finally {
+  await storage.close();
   await f.close();
 }

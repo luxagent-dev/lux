@@ -474,6 +474,17 @@ export async function enqueue(
     }
 
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
+    // Checks and repairs replay the finding's workload. Only the new run
+    // uses the agent's current automation identity, under the workspace lock.
+    if (
+      (findingId || repairRequest) &&
+      !currentWorkspaceRequest() &&
+      store.owner.startsWith("workspace:")
+    ) {
+      const current = await store.get("agent", agent.id);
+      ensure(!current.archivedAt, "Restore this agent before running it.", 409);
+      agent.automationId = current.automationId;
+    }
     const automation = !currentWorkspaceRequest()
       ? await workspaceAutomationAccess(store, agent)
       : undefined;

@@ -54,7 +54,9 @@ export function workspaceAccess(
 // agent and regression edits, archiving, restoration, verification defaults, project
 // edits and deployment rules also check any named automation identity.
 // Only administrators with run permission or that identity's own write/run
-// token may configure it. The spending policy still applies at dispatch.
+// token may configure it. A rename keeps the existing authorization. A new
+// regression starts unscheduled with the workspace default. The spending
+// policy still applies at dispatch.
 //
 // The decision for each published operation. `bun run lint` fails when an
 // operation is missing here or the server enforces something else, so every
