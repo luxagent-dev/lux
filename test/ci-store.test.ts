@@ -75,8 +75,10 @@ function cli(
   f: { store: string; workspace: string },
   args: string[],
   env: Record<string, string> = {},
+  preload?: string,
 ) {
-  return run("node", [script, ...args], {
+  const options = preload ? ["--import", preload] : [];
+  return run("node", [...options, script, ...args], {
     cwd: f.workspace,
     env: {
       ...process.env,
@@ -86,6 +88,30 @@ function cli(
       ...env,
     },
   });
+}
+
+// Stop the child at a real filesystem operation without racing its next write.
+async function interrupt(
+  base: string,
+  operation: "open" | "unlink",
+  file: string,
+) {
+  const hook = join(base, "stop.mjs");
+  await writeFile(
+    hook,
+    `import fs from "node:fs/promises";
+     import { syncBuiltinESMExports } from "node:module";
+     import { basename } from "node:path";
+     process.umask(0o077);
+     const original = fs.${operation};
+     fs.${operation} = async (path, ...args) => {
+       const result = await original(path, ...args);
+       if (basename(path) === "${file}") process.exit(73);
+       return result;
+     };
+     syncBuiltinESMExports();`,
+  );
+  return hook;
 }
 
 async function files(directory: string): Promise<string[]> {
@@ -290,6 +316,68 @@ test("expired entries, abandoned writes, and excess size are removed", async () 
     });
     assert.deepEqual(JSON.parse((await cli(f, ["list", "200"])).stdout), []);
     assert.equal(JSON.parse((await cli(f, ["list", "201"])).stdout).length, 1);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("interrupted uploads leave group-writable folders for cleanup", async () => {
+  const f = await fixture();
+  try {
+    const hook = await interrupt(f.base, "open", "log.txt");
+    await assert.rejects(
+      cli(
+        f,
+        ["put"],
+        { INPUT_NAME: "logs", INPUT_PATH: "test-results/" },
+        hook,
+      ),
+      { code: 73 },
+    );
+    const tmp = join(f.store, "tmp");
+    const [name] = await readdir(tmp);
+    assert(name);
+    const staging = join(tmp, name);
+    const group = (await stat(f.store)).gid;
+    for (const path of [staging, join(staging, "nested")]) {
+      const info = await stat(path);
+      assert.equal(info.gid, group);
+      assert.equal(info.mode & 0o777, 0o770);
+    }
+    const yesterday = new Date(Date.now() - 86400000);
+    await utimes(staging, yesterday, yesterday);
+    await cli(f, ["prune"]);
+    assert.deepEqual(await readdir(tmp), []);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("interrupted deletions leave the name free and the files recoverable by prune", async () => {
+  const f = await fixture();
+  try {
+    const hook = await interrupt(f.base, "unlink", ".lux-store.json");
+    const input = { INPUT_NAME: "receipt", INPUT_PATH: "receipt.json" };
+    const tmp = join(f.store, "tmp");
+    const run = join(f.store, "runs/100");
+    const yesterday = new Date(Date.now() - 86400000);
+    for (const args of [["prune"], ["remove", "receipt"]]) {
+      await cli(f, ["put"], input);
+      await assert.rejects(
+        cli(f, args, { LUX_CI_STORE_MAX_BYTES: "0" }, hook),
+        { code: 73 },
+      );
+      await cli(f, ["put"], { ...input, GITHUB_RUN_ATTEMPT: "2" });
+      const [name] = await readdir(tmp);
+      assert(name);
+      const leftover = join(tmp, name);
+      assert.deepEqual(await readdir(leftover), ["receipt.json"]);
+      await utimes(leftover, yesterday, yesterday);
+      await cli(f, ["prune"]);
+      assert.deepEqual(await readdir(tmp), []);
+      assert.deepEqual(await readdir(run), ["receipt"]);
+      await cli(f, ["remove", "receipt"]);
+    }
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }
