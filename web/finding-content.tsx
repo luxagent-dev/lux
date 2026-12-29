@@ -4,6 +4,7 @@ import { Collapsible } from "./ui.tsx";
 import type { Evidence, Finding } from "../src/domain.ts";
 import { FindingSource } from "./finding-code.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
+import type { RequestFn } from "./model.ts";
 import { SeverityMark } from "./severity-mark.tsx";
 import { StatusBadge } from "./ui.tsx";
 import { FindingText, ReproductionSteps } from "./finding-links.tsx";
@@ -123,6 +124,7 @@ export function FindingSolution({
 }
 
 export function FindingContent({
+  request,
   finding,
   evidence,
   evidenceExpired,
@@ -130,6 +132,7 @@ export function FindingContent({
   facts = true,
   children,
 }: {
+  request: RequestFn;
   finding: Finding;
   evidence?: Evidence[];
   evidenceExpired?: boolean;
@@ -149,7 +152,7 @@ export function FindingContent({
     </section>
   ) : null;
   const saved = finding.sourceCode ? (
-    <FindingSource finding={finding} />
+    <FindingSource finding={finding} request={request} />
   ) : evidence ? (
     <FindingEvidence
       finding={finding}

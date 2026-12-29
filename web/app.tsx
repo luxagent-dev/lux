@@ -262,6 +262,7 @@ import {
 
 import { QuickStart } from "./quickstart.tsx";
 import { FirstInvestigation } from "./first-investigation.tsx";
+import { connectGithub } from "./connect-github.ts";
 import type { RepositoryChoice } from "./repository-picker.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
@@ -1947,6 +1948,25 @@ export function Dashboard({
         ) : null}
       </div>
     ) : null;
+  const connectionsDialog =
+    dialog === "integrations" || restartDialog ? (
+      <DeferredContent title="Connections" close={closeConnections}>
+        <ConnectionsDialog
+          restart={restartDialog}
+          notice={restartDialog ? restartNotice : null}
+          dismissNotice={dismissRestart}
+          request={request}
+          canManageEmail={allowed(state, "admin")}
+          agents={state?.agents || []}
+          projects={state?.projects || []}
+          hosted={!!state?.hosted}
+          close={closeConnections}
+          notify={notify}
+          agentId={alertAgentId}
+          deploymentAgentId={deploymentAgentId}
+        />
+      </DeferredContent>
+    ) : null;
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     restartNotice,
     route,
@@ -2438,6 +2458,7 @@ export function Dashboard({
             }
             openProviderKeys={openProviderKeys}
             providerKeyDialog={providerKeyDialog}
+            company={!!currentWorkspace && !currentWorkspace.personal}
           />
         </DeferredContent>
       ) : null}
@@ -2491,7 +2512,14 @@ export function Dashboard({
             key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : editor.rerun ? "rerun" : "edit"}`}
             editor={editor}
             openProviderKeys={openProviderKeys}
-            providerKeyDialog={providerKeyDialog}
+            openConnections={() => setDialog("integrations")}
+            windowOpen={Boolean(providerKeyDialog || connectionsDialog)}
+            windows={
+              <>
+                {providerKeyDialog}
+                {connectionsDialog}
+              </>
+            }
             state={state}
             request={request}
             close={() => setEditor(undefined)}
@@ -2613,24 +2641,7 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
-      {dialog === "integrations" || restartDialog ? (
-        <DeferredContent title="Connections" close={closeConnections}>
-          <ConnectionsDialog
-            restart={restartDialog}
-            notice={restartDialog ? restartNotice : null}
-            dismissNotice={dismissRestart}
-            request={request}
-            canManageEmail={allowed(state, "admin")}
-            agents={state?.agents || []}
-            projects={state?.projects || []}
-            hosted={!!state?.hosted}
-            close={closeConnections}
-            notify={notify}
-            agentId={alertAgentId}
-            deploymentAgentId={deploymentAgentId}
-          />
-        </DeferredContent>
-      ) : null}
+      {editor ? null : connectionsDialog}
       {dialog === "fixes" && fixProjectId ? (
         <DeferredContent
           title="Automatic fixes"
@@ -4838,6 +4849,8 @@ function AgentView({
   const project = state.projects.find((item) => item.id === agent.projectId);
   const repository = project && projectRepository(project);
   const target = repository ?? project?.origin;
+  const isPrivate = !!project?.privateRepository;
+  const accessLost = project?.privateRepository?.lost;
   const remove = async () => {
     if (
       !(await confirmChoice(
@@ -4867,7 +4880,7 @@ function AgentView({
           ) : null}
           <div className="agent-run-limits">
             <span>${(agent.maxCostCents / 100).toFixed(2)} cost limit</span>
-            <span>{scheduleSummary(agent)}</span>
+            {accessLost ? null : <span>{scheduleSummary(agent)}</span>}
           </div>
         </div>
         {canEdit || canRun ? (
@@ -4889,7 +4902,9 @@ function AgentView({
               <Button
                 variant="secondary"
                 disabled={
-                  editorOpen || settingsDisabled || Boolean(agent.archivedAt)
+                  editorOpen ||
+                  settingsDisabled ||
+                  Boolean(agent.archivedAt || accessLost)
                 }
                 onClick={() => start(id, true)}
               >
@@ -4899,7 +4914,7 @@ function AgentView({
             {canRun ? (
               <RunButton
                 agentId={id}
-                disabled={editorOpen || Boolean(agent.archivedAt)}
+                disabled={editorOpen || Boolean(agent.archivedAt || accessLost)}
                 progress={startProgress}
                 onClick={() => start(id)}
               />
@@ -4959,7 +4974,25 @@ function AgentView({
           title={agent.queuedStartError}
         />
       ) : null}
-      {agent.scheduleDisabledReason ? (
+      {accessLost ? (
+        <Banner
+          id="repository-access-lost"
+          className="agent-detail-banner"
+          variant="alert"
+          title={accessLost}
+          action={
+            allowed(state, "credentials") ? (
+              <Button
+                variant="secondary"
+                icon={<ServiceLogo service="github" />}
+                onClick={() => connectGithub()}
+              >
+                Connect GitHub
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : agent.scheduleDisabledReason ? (
         <Banner
           className="agent-detail-banner"
           variant="alert"
@@ -5016,7 +5049,7 @@ function AgentView({
               {repository ? (
                 <SettingsRow label="Branch" value={agent.branch || "Default"} />
               ) : null}
-              {repository ? (
+              {repository && !isPrivate ? (
                 <SettingsRow
                   label="Running app"
                   value={
@@ -5028,7 +5061,7 @@ function AgentView({
                     canEdit ? () => openRunningApp(repository) : undefined
                   }
                 />
-              ) : (
+              ) : repository ? null : (
                 <SettingsRow label="Role" value={agent.role} />
               )}
               {!canEdit ? (
@@ -5149,7 +5182,7 @@ function AgentView({
             <SettingsList label="When it runs">
               <SettingsRow
                 label="Schedule"
-                value={scheduleText(agent)}
+                value={accessLost ? "Off" : scheduleText(agent)}
                 onClick={
                   canEdit ? () => openEditor({ type: "agent", id }) : undefined
                 }
@@ -5194,17 +5227,21 @@ function AgentView({
                 projectId={agent.projectId}
                 request={request}
               />
-              <DeferredContent
-                placeholder={<AutomaticFixesPlaceholder readOnly={!canEdit} />}
-              >
-                <Repairs
-                  revision={fixesRevision}
-                  projectId={agent.projectId}
-                  request={request}
-                  readOnly={!canEdit}
-                  configure={() => openProjectFixSettings(agent.projectId)}
-                />
-              </DeferredContent>
+              {isPrivate ? null : (
+                <DeferredContent
+                  placeholder={
+                    <AutomaticFixesPlaceholder readOnly={!canEdit} />
+                  }
+                >
+                  <Repairs
+                    revision={fixesRevision}
+                    projectId={agent.projectId}
+                    request={request}
+                    readOnly={!canEdit}
+                    configure={() => openProjectFixSettings(agent.projectId)}
+                  />
+                </DeferredContent>
+              )}
             </SettingsList>
             <p className="settings-list-note">
               {project
@@ -6278,7 +6315,7 @@ function FindingView({
           <p className="queue-close-reason">{finding.closeReason}</p>
         ) : null}
         {finding.sourceCode ? (
-          <FindingSource finding={finding} />
+          <FindingSource finding={finding} request={request} />
         ) : (
           <section className="finding-screenshot" aria-label="Screenshot">
             <h3>Screenshot</h3>
@@ -6336,6 +6373,8 @@ function FindingView({
           fix={
             canVerify &&
             !finding.pullRequest &&
+            // Lux writes no fixes for a private repository yet.
+            !finding.sourceCode?.some(({ text }) => text === undefined) &&
             ["confirmed", "suspected"].includes(finding.status) ? (
               <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
@@ -8053,6 +8092,7 @@ function RunOverview({
             >
               <h3>{selected.title}</h3>
               <FindingContent
+                request={request}
                 finding={selected}
                 evidence={evidence}
                 evidenceExpired={detail.evidenceExpired}
@@ -8430,6 +8470,7 @@ function FindingReport({
         </h3>
       </header>
       <FindingContent
+        request={request}
         finding={finding}
         evidence={detail.evidence}
         evidenceExpired={detail.evidenceExpired}
