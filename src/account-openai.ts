@@ -1,5 +1,6 @@
 import { reportReserveCents, reportsFindings } from "./run-limits.ts";
 import { memberId } from "./identity.ts";
+import { endDeletedOperator } from "./operator-access.ts";
 import {
   cancelInvitationsTo,
   personAddresses,
@@ -416,6 +417,7 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
   });
 }
 export async function requestAccountDeletion(store: PostgresStore) {
+  await endDeletedOperator(store);
   const userId = memberId(store.owner);
   const memberOf = (
     await store.query(

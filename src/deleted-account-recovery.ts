@@ -19,7 +19,7 @@ export async function acknowledgeDeletedAccountCleanup(
   input: unknown,
   access?: CustomerAccess,
 ) {
-  requireCleanupAcknowledgementAccess(actor.owner, access);
+  await requireCleanupAcknowledgementAccess(actor, access);
   const data = cleanupAcknowledgementSchema.parse(input);
   ensure(
     personOwner(data.userId) !== actor.owner,

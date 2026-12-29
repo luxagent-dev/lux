@@ -1,6 +1,6 @@
 import { TOKEN_CREATOR_ACTIVE } from "./administrator-conditions.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
-import { isOperator } from "./account-allowances.ts";
+import { isOperator } from "./operator-access.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { database, PostgresStore } from "./postgres.ts";
@@ -123,7 +123,7 @@ export function requiredScope(
   if (path === "/operator/cleanup/acknowledge" && method === "POST")
     return "cleanup";
   if (
-    /\/operator\/(?:logs(?:\/|$)|health$|overview$|ci$|runs$|shared-runs(?:\/|$)|accounts(?:\/|$)|workspace-sso(?:\/|$))/.test(
+    /\/operator\/(?:logs(?:\/|$)|admins(?:\/|$)|health$|overview$|ci$|runs$|shared-runs(?:\/|$)|accounts(?:\/|$)|workspace-sso(?:\/|$))/.test(
       path,
     )
   )
@@ -189,13 +189,13 @@ export async function createToken(store: PostgresStore, input: unknown) {
     "Create workspace tokens under a service account.",
     409,
   );
-  ensure(
-    !data.scopes.includes("observe") || isOperator(store.owner),
-    "Operator access is required for platform logs.",
-    403,
-  );
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
+    ensure(
+      !data.scopes.includes("observe") || (await isOperator(store)),
+      "Operator access is required for platform logs.",
+      403,
+    );
     const count = await store.query(
       "SELECT count(*)::int AS n FROM lux_customer_tokens WHERE owner=$1 AND revoked_at IS NULL AND expires_at>now()",
       [store.owner],

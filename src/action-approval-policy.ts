@@ -59,6 +59,14 @@ export const approvalActions = {
     title: "Record a provider bill for an account",
     durations: ["once"],
   },
+  "operator.role": {
+    title: "Change who can use Lux admin",
+    durations: ["once"],
+  },
+  "operator.remove": {
+    title: "Remove someone from Lux admin",
+    durations: ["once"],
+  },
 } as const satisfies Record<
   string,
   {

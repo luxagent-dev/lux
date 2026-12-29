@@ -22,7 +22,7 @@ export const customerGuide = {
   version: 1,
   documentation: `Product docs: ${DOCS_INDEX} lists every page as Markdown, with a line on what each covers. Read a page there for setup steps, payment, limits, integrations, and API examples. This guide has the exact operations and schemas.`,
   administration:
-    "Platform admins use /admin after signing in with their normal Clerk account. An administrator explicitly grants access by stable Clerk user ID. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. Read /operator/health for stage backlogs and successful reconciliation times. POST /operator/cleanup/acknowledge requires an operator with observe and cleanup scopes, a deleted customer account, closed compute and sessions, and independent confirmation of target cleanup. Reuse the same idempotency key and body after a lost response. The same operator authorization applies to every request.",
+    "Platform admins use /admin after signing in with their normal Clerk account. Owners and admins manage who has access at /admin/admins, or with /operator/admins; changes apply on the next request. Viewers can read everything here and change nothing. Admins can do everything except change an owner or make someone an owner. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. Read /operator/health for stage backlogs and successful reconciliation times. POST /operator/cleanup/acknowledge requires an operator with observe and cleanup scopes, a deleted customer account, closed compute and sessions, and independent confirmation of target cleanup. Reuse the same idempotency key and body after a lost response. The same operator authorization applies to every request.",
   basePath: "/api/v1",
   model: MODEL,
   models: MODELS,
@@ -530,6 +530,30 @@ export const customerGuide = {
       "/operator/accounts/{userId}/allowance",
       "observe",
       "Operators: change an account's run allowance: {concurrentRuns, monthlyCents, reason, applyToUserLimits?}. Needs approval.",
+    ],
+    [
+      "GET",
+      "/operator/admins",
+      "observe",
+      "List the people who can use Lux admin, with each person's role (owner, admin or viewer), email, and who added them and when. you is your own user ID and role. email is null when the sign-in service did not answer. Requires a platform operator and observe scope. Not available on a self-hosted server.",
+    ],
+    [
+      "POST",
+      "/operator/admins/match",
+      "observe",
+      "Find the Lux account that has verified an email, before giving that person admin access: {email}. Returns userId, email and name. Changes nothing. Requires an owner or admin.",
+    ],
+    [
+      "PUT",
+      "/operator/admins/{userId}",
+      "observe",
+      "Give someone admin access or change their role: {role, reason, email?, transfer?}. role is owner, admin or viewer. To add someone, first use POST /operator/admins/match, then send the same email with the userId it returned. Only owners can make someone an owner or change an owner. transfer: true with role owner also makes you an admin. The last owner can't take a lower role without a transfer. Requires an owner or admin. Needs approval.",
+    ],
+    [
+      "DELETE",
+      "/operator/admins/{userId}",
+      "observe",
+      "Remove someone's admin access: {reason}. Their API tokens and agent connections with the observe scope are revoked. Only owners can remove an owner, and the last owner can't be removed. Requires an owner or admin. Needs approval.",
     ],
     [
       "PUT",
