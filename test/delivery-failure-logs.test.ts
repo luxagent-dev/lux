@@ -84,7 +84,8 @@ test(
       });
     };
     await deliver(0, refused);
-    assert.equal(lines.length, 0, "Lux will try this alert again.");
+    // Lux will try this alert again.
+    assert.deepEqual(lines, []);
     await deliver(DELIVERY_ATTEMPTS - 1, refused);
     assert.equal(lines.length, 1, JSON.stringify(lines));
     const alert = lines[0]!;
