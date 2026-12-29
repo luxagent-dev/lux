@@ -1060,6 +1060,9 @@ interface WorkerJob {
   machine_id: string | null;
   expires_at: string;
 }
+// The job $1 still belongs to the attempt $2 with the token hash $3.
+const currentAttemptSql = `run_id=$1 AND attempt_id=$2 AND token_hash=$3 AND state IN ('launching','active') AND expires_at>now()
+  AND (connector_id IS NULL OR EXISTS (SELECT 1 FROM lux_connectors c WHERE c.id=lux_jobs.connector_id AND c.revoked_at IS NULL))`;
 async function handleWorkerOperation(
   input: z.infer<typeof requestSchema>,
   operation: string,
@@ -1068,10 +1071,11 @@ async function handleWorkerOperation(
   api?: AgentsAPI,
 ) {
   const store = new PostgresStore(job.owner);
+  const attemptValues = [input.runId, job.attempt_id, digest(token)];
   const authorizeAttempt = async () => {
     const current = await store.query(
-      "SELECT 1 FROM lux_jobs WHERE run_id=$1 AND attempt_id=$2 AND token_hash=$3 AND state IN ('launching','active') AND expires_at>now() AND (connector_id IS NULL OR EXISTS (SELECT 1 FROM lux_connectors c WHERE c.id=lux_jobs.connector_id AND c.revoked_at IS NULL))",
-      [input.runId, job.attempt_id, digest(token)],
+      `SELECT 1 FROM lux_jobs WHERE ${currentAttemptSql}`,
+      attemptValues,
     );
     ensure(
       current.rowCount === 1,
@@ -1086,13 +1090,13 @@ async function handleWorkerOperation(
     // started. An attempt replaced since that update takes none.
     const next = (
       await store.query(
-        `WITH attempt AS (SELECT 1 FROM lux_jobs WHERE run_id=$1 AND attempt_id=$2 AND token_hash=$3 AND state IN ('launching','active')),
+        `WITH attempt AS (SELECT 1 FROM lux_jobs WHERE ${currentAttemptSql}),
         taken AS (UPDATE lux_commands SET state='started' WHERE state='pending' AND EXISTS(SELECT 1 FROM attempt)
           AND id=(SELECT id FROM lux_commands WHERE run_id=$1 AND state='pending' ORDER BY created_at LIMIT 1)
           RETURNING id,command,message)
         SELECT EXISTS(SELECT 1 FROM attempt) AS authorized,
           (SELECT jsonb_build_object('id',id,'command',command,'message',message) FROM taken) AS command`,
-        [input.runId, job.attempt_id, digest(token)],
+        attemptValues,
       )
     ).rows[0]!;
     ensure(next.authorized, "Worker authorization expired or invalid.", 401);
@@ -1239,33 +1243,37 @@ async function handleWorkerOperation(
       "Unknown operation.",
       404,
     );
-    // Journal before any effect. A lost response must not repeat a write.
-    const prior = await store.query(
-      "SELECT state,response FROM lux_rpc WHERE run_id=$1 AND request_id=$2",
-      [run.id, input.requestId],
+    // Journal before any effect. A lost response must not repeat a write. This
+    // needs no account lock: holding the job's row makes a change that stops
+    // this attempt wait until its receipt shows, and data deletion counts
+    // receipts only after the job stopped.
+    const started = await store.query(
+      `WITH attempt AS (SELECT 1 FROM lux_jobs WHERE ${currentAttemptSql} FOR SHARE)
+       INSERT INTO lux_rpc SELECT $1,$4,'started',NULL FROM attempt
+       ON CONFLICT DO NOTHING RETURNING 1`,
+      [...attemptValues, input.requestId],
     );
-    if (prior.rows[0]) {
-      if (prior.rows[0].state === "rejected") {
-        const error = JSON.parse(unseal(prior.rows[0].response, input.runId));
+    if (!started.rowCount) {
+      const prior = (
+        await store.query(
+          "SELECT state,response FROM lux_rpc WHERE run_id=$1 AND request_id=$2",
+          [run.id, input.requestId],
+        )
+      ).rows[0];
+      ensure(prior, "Worker authorization expired or invalid.", 401);
+      if (prior.state === "rejected") {
+        const error = JSON.parse(unseal(prior.response, input.runId));
         throw new UserError(error.message, error.status);
       }
       ensure(
-        prior.rows[0].state === "done",
+        prior.state === "done",
         "Previous operation has an unknown result.",
         409,
       );
-      return Response.json(
-        JSON.parse(unseal(prior.rows[0].response, input.runId)),
-        { headers: { "Cache-Control": "no-store" } },
-      );
+      return Response.json(JSON.parse(unseal(prior.response, input.runId)), {
+        headers: { "Cache-Control": "no-store" },
+      });
     }
-    await store.transaction(async () => {
-      await authorizeAttempt();
-      await store.query("INSERT INTO lux_rpc VALUES($1,$2,'started',NULL)", [
-        run.id,
-        input.requestId,
-      ]);
-    });
     value =
       operation === "repair"
         ? await (async () => {
