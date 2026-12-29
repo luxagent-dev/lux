@@ -295,6 +295,9 @@ function ProjectForm({
   const [explicit, setExplicit] = useState(false);
   const dirty =
     explicit || JSON.stringify(formValues(project)) !== JSON.stringify(draft);
+  // An older Linear default has a selected tracker even without a revision.
+  const selectedTracker =
+    !project.revision && project.tracker === "lux" && !dirty ? null : tracker;
   useIssueEdits(dirty);
   useEffect(() => {
     let live = true;
@@ -381,17 +384,9 @@ function ProjectForm({
                   disabled={busy}
                   placeholder="No default"
                   items={trackers}
-                  value={
-                    !project.revision && project.tracker === "lux" && !dirty
-                      ? null
-                      : tracker
-                  }
+                  value={selectedTracker}
                   onValueChange={(next) => {
-                    if (
-                      !next ||
-                      (next === tracker && (project.revision || dirty))
-                    )
-                      return;
+                    if (!next || next === selectedTracker) return;
                     setExplicit(!project.revision && project.tracker === "lux");
                     change({
                       tracker: next as Tracker,

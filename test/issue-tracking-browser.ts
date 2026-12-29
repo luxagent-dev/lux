@@ -349,7 +349,12 @@ try {
         }
         if (personal && width === 1440) {
           await main.getByRole("button", { name: /Website/ }).click();
-          await main.getByRole("button", { name: "Use this team" }).click();
+          const keepTeam = main.getByRole("button", { name: "Use this team" });
+          await keepTeam.waitFor();
+          await choose("Issue tracker", "Linear");
+          assert.equal(await field("Linear team").innerText(), "Engineering");
+          assert.equal(await main.getByText("Unsaved changes").count(), 0);
+          await keepTeam.click();
           await main.getByRole("button", { name: "Save changes" }).click();
           await main.getByText("Changes saved.").waitFor();
           await main.getByRole("button", { name: "All projects" }).click();
@@ -362,11 +367,20 @@ try {
         assert.equal(await button.count(), 0);
         if (personal) {
           if (width === 1440) {
+            await choose("Issue tracker", "Lux only");
+            assert(await button.isEnabled());
+            await main.getByRole("button", { name: "Discard" }).click();
             const tracker = field("Issue tracker");
+            assert.equal(await tracker.innerText(), "No default");
             await tracker.focus();
             await page.keyboard.press("Enter");
+            await page.locator('[role="option"]:focus').waitFor();
             await page.keyboard.press("l");
             await page.keyboard.press("i");
+            await page
+              .locator('[role="option"]:focus')
+              .filter({ hasText: "Linear" })
+              .waitFor();
             await page.keyboard.press("Enter");
             await choose("Linear team", "Engineering");
             assert.equal(await field("Create issues").innerText(), "Manually");
