@@ -10,6 +10,7 @@
 
 <!-- Describe what users saw before, what they see now and how the change works. -->
 <!-- Start a separate line with **Behavior change:** for each changed API response, default or stored value. -->
+<!-- Name the roadmap, docs, examples or generated files you checked. Link updates and give results, or explain why the existing docs still apply. -->
 
 ## Why
 
@@ -61,6 +62,7 @@
 
 - [ ] This PR addresses one problem.
 - [ ] I explained the change and why it helps.
+- [ ] I [checked the docs](https://github.com/luxagent-dev/lux/blob/dev/CONTRIBUTING.md#keeping-docs-current) and gave evidence or a reason for leaving them unchanged.
 - [ ] I described the risk and rollback.
 - [ ] I attached switchable before and after proof for UI or behavior changes.
 - [ ] All captures use seeded or mock data.

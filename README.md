@@ -1,28 +1,29 @@
 # Lux
 
-Lux runs software test agents with a specific assignment against a web app, HTTP API, MCP tool, or CLI. Each agent stays inside the scope and limits you set. A bug counts only after a separate verification session reproduces it. Every confirmed finding comes with its recorded evidence: requests, screenshots, recordings, and reproduction steps.
+Lux is an autonomous agent that finds and fixes bugs in your codebase.
 
-You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, Discord, or the command line.
+Start an investigation of a public GitHub repository or set a schedule. Lux can read the code even if nobody has pushed a change or opened a pull request. Each finding shows the relevant lines, explains the cause and suggests a fix.
 
-[Contribute to Lux](CONTRIBUTING.md) · [Find your way around the code](CONTRIBUTING.md#architecture)
+Lux can also test running web apps, HTTP APIs, MCP tools and CLIs. You can use the dashboard, REST API, MCP server, Slack, Discord or command line.
+
+[Investigate a repository](#investigate-a-repository) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [Find your way around the code](CONTRIBUTING.md#architecture)
 
 ## Features
 
-- **Scoped agents.** Set an assignment, role, method/path scope, stop rule, and limits on cost, time, actions, and findings.
-- **Multiple model providers.** OpenAI (default `gpt-6.2-sol`), Anthropic Claude, and Google Gemini managed agents. Usage is billed to your own provider key.
-- **Hosted or local execution.** Runs use a provider-hosted sandbox by default. A local Podman worker is also available.
-- **Verified findings.** A finding must quote an expectation and include an assertion that fails on observed evidence. An independent session must then reproduce the failure.
-- **Repository investigations.** Point an agent at a public GitHub repository and it reads the code for bugs, with no running app or pull request. See [Investigate a repository](#investigate-a-repository).
+- **Scoped app tests.** Set an assignment, role, allowed methods and paths, and limits on cost, time and findings.
+- **Model providers.** Use Lux credits for on-demand Claude runs where available, or use your own OpenAI, Anthropic or Google key.
+- **Hosted or local execution.** Repository investigations need a hosted sandbox. App tests can also run on a local Podman worker.
+- **Running app checks.** A separate session tries to reproduce a reported failure. See [Evidence and confirmation](#evidence-and-confirmation).
 - **Findings inbox.** Triage, grouping of repeat reports, history search, fix checks, and saved regression tests.
 - **Schedules.** Interval or cron schedules with time zones, run caps, budget caps, and stop-on-finding.
 - **Credentials and files.** Saved API tokens are delivered through host-restricted vaults. `{{login:*}}` placeholders supply login details. You can attach input files to an agent.
 - **Pinned CLI tools.** Sandboxes can install checksum-verified `gh`, `stripe`, and `jq`.
-- **Integrations.** Signed webhooks, Slack, Discord, Linear, and GitHub (PR visual review and deployment status).
+- **Integrations.** Signed webhooks, Slack, Discord, Linear and GitHub, including checks on pull request previews and deployments.
 - **Draft fixes.** Lux can open a draft PR with a fix and a regression check for a confirmed bug in a project's GitHub repository. See [Draft fixes](#draft-fixes).
 
 ## Quick start: standalone CLI
 
-The `lux` CLI needs no account, database, or server. It uses an installed [Codex CLI](https://github.com/openai/codex) signed in with your account or an `OPENAI_API_KEY`. It can also use a local model.
+Standalone runs test a running app without a Lux account, database or server. Use an installed [Codex CLI](https://github.com/openai/codex) signed in with your account, an `OPENAI_API_KEY` or a local model. Repository investigations need a Lux server.
 
 ```sh
 bun install
@@ -30,7 +31,7 @@ bun run lux run https://your-app.example --instructions "Invalid logins must ret
 bun run lux report .lux/runs/<run-id>
 ```
 
-Options include `--methods GET,HEAD`, `--allow-local`, `--max-minutes`, `--max-cost-cents`, `--max-findings`, `--max-actions`, `--model`, and `--local-provider ollama|lmstudio`. Run `bun run lux` with no arguments to see them all. Reports stay in the output directory.
+Run `bun run lux` with no arguments to see the options. Reports stay in the output directory.
 
 ## Run the full app locally
 
@@ -66,7 +67,7 @@ To test an app on your own computer, use its normal `localhost` URL and allow lo
 
 ## Create an agent
 
-1. Add a project with its application origin and expected behavior.
+1. For a running app, add a project with its application origin and expected behavior.
 2. Create an agent with an assignment, role, scope, stop rule, and limits.
 3. Start it. Open the run to review coverage, activity, findings, evidence, and cleanup.
 
@@ -94,9 +95,11 @@ Every browser request needs a matching scope rule, including scripts, styles, an
 
 ## Investigate a repository
 
-Choose **Connect GitHub**, or enter the address of a public repository, such as `https://github.com/owner/repository`. Then set the branch, the cost and time limits, and whether to start now or on a schedule. Without a branch, Lux reads the default one. Through the API or MCP, use the repository's address as a project's `origin`.
+In **Findings**, enter a public GitHub address such as `https://github.com/owner/repository`, or choose a repository through **Connect GitHub** if available. Through the API or MCP, use the address as the project's `origin`.
 
-When a run starts, Lux saves the newest commit of the branch, and the agent reads that commit. It does not install or run the code. Every finding quotes the lines that are wrong. Lux reads those lines from GitHub at the same commit and leaves out a finding when they are not there. The finding shows the code, the root cause, steps to reproduce and a suggested fix.
+Review the branch, cost and time limits, then choose **Start investigation** or **Schedule investigation**. Connecting GitHub alone doesn't start a run. Scheduled runs need your own provider key.
+
+Lux reads the latest commit on the selected branch without installing or running the code. It checks each quote against that commit and drops findings whose quotes don't match. The steps to reproduce are for you to try. A suggested fix is separate from a [tested draft pull request](#draft-fixes).
 
 You don't tell Lux what to look for. Each run reads how the code is laid out, starts with the parts where a bug would do the most harm, and saves what it covered. The next run on that branch starts with the rest. Later runs also get the bugs that are already known, so they can link a repeat to the first report.
 
@@ -134,7 +137,7 @@ Lux can open a draft pull request that fixes a confirmed bug. Set this up per pr
    - **Check scripts**: scripts that must pass after the fix (default `test`).
    - **Source folders**: folders the fix may change (default `src`).
 
-Fixes always run in your model provider's hosted sandbox, never on a local worker, and without the project's saved credentials, API tokens, test logins or input files. That's because they run the repository's own install, build and test scripts. The repository needs a committed `package-lock.json` or `pnpm-lock.yaml`, and Playwright as a dev dependency. Lux first writes `scripts/lux-regression.mts`, a browser check that must fail before the fix and pass after it. It then opens a draft PR with before and after recordings. Lux never merges.
+Fixes always run in your model provider's hosted sandbox, never on a local worker, and without the project's saved credentials, API tokens, test logins or input files. That's because they run the repository's own install, build and test scripts. The repository needs a committed `package-lock.json`, `npm-shrinkwrap.json` or `pnpm-lock.yaml`, and Playwright as a dev dependency. Lux first writes `scripts/lux-regression.mts`, a browser check that must fail before the fix and pass after it. It then opens a draft PR with before and after recordings. Lux never merges.
 
 ## Hosted deployment
 

@@ -269,12 +269,15 @@ try {
           );
         }
         await save.scrollIntoViewIfNeeded();
+        // The message of the save before can still be on the page.
+        const saved = page.waitForResponse("**/api/account/launch-defaults");
         if (phone) await save.tap();
         else {
           await page.keyboard.press("Tab");
           await save.and(page.locator(":focus")).waitFor();
           await page.keyboard.press("Enter");
         }
+        await saved;
         await page.getByText("Default model saved.", { exact: true }).waitFor();
         assert.equal(savedModel, model);
         const form = page.locator(".workspace-model-form");
