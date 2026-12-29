@@ -82,7 +82,7 @@ test(
       assert.equal(second.agents[0].canMoveDown, false);
       assert.equal(second.agents[0].id, agent.id);
       assert.equal(
-        stateQueries.filter((sql) => sql.includes("CROSS JOIN LATERAL")).length,
+        stateQueries.filter((sql) => sql.includes("a(agent_id)")).length,
         0,
       );
       assert.equal(
