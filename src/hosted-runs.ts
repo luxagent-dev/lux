@@ -76,6 +76,7 @@ import {
   OpenAIKeyError,
 } from "./account-openai.ts";
 import {
+  CREDITS_NEED_HOSTED,
   reservePrepaid,
   selectedPaymentMethod,
   runBillingMode,
@@ -85,6 +86,7 @@ import {
   nextEligibleScheduleTime,
   nextScheduleTime,
   scheduleDue,
+  scheduleCreditsShort,
   scheduleKeyRequired,
   scheduleKeyRefused,
   scheduleStartFailed,
@@ -166,6 +168,8 @@ function scheduleFailure(error: unknown) {
     return error.refused ? scheduleKeyRefused : scheduleKeyRequired;
   if (error instanceof OpenAIKeyError && error.code.endsWith("_key_invalid"))
     return scheduleKeyRefused;
+  if (error instanceof UserError && error.status === 402)
+    return scheduleCreditsShort;
   return error instanceof UserError
     ? redact(error.message)
     : scheduleStartFailed;
@@ -291,7 +295,14 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
     // Keep the account lock while rolling back a rejected reservation.
     await store.query("SAVEPOINT scheduled_admission");
     try {
-      await enqueue(store, agentId, true);
+      await enqueue(
+        store,
+        agentId,
+        true,
+        undefined,
+        undefined,
+        agent.schedulePaymentMethod,
+      );
       await store.query("RELEASE SAVEPOINT scheduled_admission");
     } catch (error) {
       await store.query("ROLLBACK TO SAVEPOINT scheduled_admission");
@@ -497,11 +508,7 @@ export async function enqueue(
     ensure(!agent.archivedAt, "Restore this agent before running it.", 409);
     const method = selectedPaymentMethod(paymentMethod, agent.model);
     const local = agent.execution === "local_worker";
-    ensure(
-      !local || method !== "prepaid",
-      "Lux credits run in the hosted sandbox. Use your own key for a local worker.",
-      409,
-    );
+    ensure(!local || method !== "prepaid", CREDITS_NEED_HOSTED, 409);
     // Fix checks and repairs prepare their own execution; this guards agent runs.
     if (!fix || preview) requireHostedPolicy(agent, 409);
     await requireAgentExecution(store, agent, fix?.snapshot.project, true);

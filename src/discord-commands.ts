@@ -480,14 +480,18 @@ async function commandResult(
     }
     if (["models", "model", "default-model", "config"].includes(name)) {
       const text = modelCommandResult(advanced.path, result);
-      if (text && name === "default-model")
+      if (text && name === "default-model") {
+        const { model } = result as { model?: ModelId };
         return {
           text: safeText(text),
-          card: {
-            kind: "default-model",
-            model: runModel((result as { model?: ModelId }).model),
-          },
+          card: model
+            ? { kind: "default-model", model: runModel(model) }
+            : {
+                kind: "default-model-draft",
+                selection: { state: "needs-model", provider: "openai" },
+              },
         };
+      }
       if (text) return { text: safeText(text) };
     }
     const json = JSON.stringify(result, null, 2);

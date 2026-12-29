@@ -340,6 +340,11 @@ const agentFields = {
     .describe(
       "Saved billing key alias for this model provider. Omit or use null to follow the provider default.",
     ),
+  schedulePaymentMethod: paymentMethodSchema
+    .optional()
+    .describe(
+      "What pays for scheduled runs: customer_key (your provider key, the default) or prepaid (Lux credits, Claude models in the hosted sandbox only). With prepaid, Lux holds maxCostCents before each run and skips a run that the balance can't cover. Runs you start choose their own paymentMethod.",
+    ),
   inputFiles: z
     .array(z.string().uuid())
     .max(4)
@@ -369,7 +374,7 @@ const agentFields = {
   model: modelInput
     .optional()
     .describe(
-      "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or gpt-6.2-sol. Existing runs keep their saved model and prices.",
+      "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or a model that your saved key or Lux credits can pay for. Existing runs keep their saved model and prices.",
     ),
   name: short.default(DEFAULT_AGENT_NAME),
   task: z

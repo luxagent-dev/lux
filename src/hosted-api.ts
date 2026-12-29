@@ -155,8 +155,12 @@ import {
   launchDefaultsSchema,
   launchDefaultsPatchSchema,
   patchLaunchDefaults,
-  withDefaultModel,
 } from "./launch-defaults.ts";
+import {
+  accountDefaultModel,
+  payableModel,
+  withDefaultModel,
+} from "./default-model.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
 import { futureModelSettings } from "./agent-model-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
@@ -165,13 +169,7 @@ import { logFailure, observe, recordRequestFailure } from "./observability.ts";
 import { receiveBrowserDiagnostic } from "./browser-diagnostics.ts";
 import { sendFeedback } from "./feedback.ts";
 import { readRunDiagnostics } from "./run-diagnostics.ts";
-import {
-  DEFAULT_MODEL,
-  MODELS,
-  MODEL_IDS,
-  modelPrice,
-  runModel,
-} from "./models.ts";
+import { MODELS, MODEL_IDS, modelPrice, runModel } from "./models.ts";
 import {
   reviewGithub,
   listReviews,
@@ -239,7 +237,11 @@ import {
   installationRepositories,
   saveDeploymentRule,
 } from "./github-deployments.ts";
-import { creditUnavailableReason, hostedCreditsEnabled } from "./prepaid.ts";
+import {
+  creditUnavailableReason,
+  hostedCreditsEnabled,
+  requireSchedulePayment,
+} from "./prepaid.ts";
 import {
   endActionGrant,
   gateAgentAction,
@@ -2031,7 +2033,9 @@ async function handleHostedAPI(
       role: currentWorkspaceRequest()?.role,
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
-      defaultModel: launch.model || MODEL,
+      defaultModel:
+        launch.model ||
+        payableModel(catalog.keys, allowedWorkspaceModels(policy)),
       prepaid: hostedCreditsEnabled(),
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
@@ -2088,7 +2092,7 @@ async function handleHostedAPI(
   if (path === "/api/models" && method === "GET") {
     const allowed = allowedWorkspaceModels(await workspacePolicy(store));
     return send({
-      defaultModel: DEFAULT_MODEL,
+      defaultModel: await accountDefaultModel(store),
       models: MODEL_IDS.map((id) => ({
         id,
         name: MODELS[id].name,
@@ -2144,6 +2148,12 @@ async function handleHostedAPI(
                 ...(modelProvider(agent.model) !== modelProvider(patch.model!)
                   ? { providerKeyId: null }
                   : {}),
+                // Credits can't pay for every model, and one schedule must not
+                // stop the change.
+                ...(agent.schedulePaymentMethod === "prepaid" &&
+                creditUnavailableReason(patch.model!)
+                  ? { schedulePaymentMethod: "customer_key" }
+                  : {}),
               }),
             }),
             owner,
@@ -2184,22 +2194,23 @@ async function handleHostedAPI(
     const raw = await jsonBody(request);
     const validated = setupSchema.parse(raw);
     const defaults = validated.start ? await launchDefaults(store) : {};
-    const input = validated.start
+    const planned = validated.start
       ? setupSchema.parse({
           ...validated,
           agent: {
-            model: defaults.model,
             execution: defaults.execution,
             maxMinutes: defaults.maxMinutes,
             maxCostCents: defaults.maxCostCents,
             ...(raw as { agent?: object }).agent,
           },
         })
-      : {
-          ...validated,
-          agent: await withDefaultModel(store, validated.agent),
-        };
+      : validated;
+    const input = {
+      ...planned,
+      agent: await withDefaultModel(store, planned.agent),
+    };
     await requireAgentExecution(store, input.agent, input.project);
+    requireSchedulePayment(input.agent);
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -2325,6 +2336,7 @@ async function handleHostedAPI(
         projectId: project.id,
       });
       validateAgentProject(agentInput, project);
+      requireSchedulePayment(agentInput);
       requireHostedPolicy(agentInput);
       await validateTestAgent(store, agentInput);
       const agents = await store.list("agent");
@@ -2478,6 +2490,7 @@ async function handleHostedAPI(
         ...(copying
           ? {
               name: `${source.name} copy`.slice(0, 200),
+              schedulePaymentMethod: undefined,
               intervalMinutes: 0,
               cronExpression: undefined,
               scheduleStartAt: undefined,
@@ -2555,6 +2568,13 @@ async function handleHostedAPI(
       if (!input.connectorId) requireAvailableExecution(input.execution);
       await requireAgentExecution(store, input);
       const existing = id ? await store.get("agent", id) : undefined;
+      // An agent already on credits stays editable if this server turns them off.
+      if (
+        existing?.schedulePaymentMethod !== "prepaid" ||
+        existing.model !== input.model ||
+        existing.execution !== input.execution
+      )
+        requireSchedulePayment(input);
       if (access && input.software) {
         ensure(
           isCatalogPlan(input.software) ||
@@ -2651,6 +2671,7 @@ async function handleHostedAPI(
           // The verification time limit has its own endpoint, and the settings
           // editor does not send it, so a PUT that omits it keeps it.
           providerKeyId: input.providerKeyId ?? undefined,
+          schedulePaymentMethod: input.schedulePaymentMethod,
           inputFiles: input.inputFiles,
           apiCredentials: input.apiCredentials,
           execution: input.execution,

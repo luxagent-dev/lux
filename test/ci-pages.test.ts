@@ -40,6 +40,7 @@ test("only affected page checks run", async () => {
   for (const path of [
     "test/repository-finding-browser.ts",
     "test/connect-repository-browser.ts",
+    "test/credits-first-browser.ts",
     "test/repository-investigation.test.ts",
     "test/enterprise-service-accounts.ts",
     "test/enterprise-directory.ts",
@@ -168,6 +169,7 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
     "test/review-browser.ts",
     "test/repository-finding-browser.ts",
     "test/connect-repository-browser.ts",
+    "test/credits-first-browser.ts",
     "test/repository-investigation.test.ts",
     ...automationTests,
     "web/style.css",

@@ -1,5 +1,7 @@
 "use client";
 import {
+  creditsOffered,
+  ScheduleCredits,
   ScheduleKey,
   type OpenProviderKeys,
 } from "./schedule/schedule-key.tsx";
@@ -36,6 +38,7 @@ import { renewSession } from "./session-renewal.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 
 import {
+  scheduleCreditsShort,
   scheduleEnabled,
   scheduleKeyRequired,
   scheduleKeyRefused,
@@ -1561,16 +1564,14 @@ export function Dashboard({
     if (regression) return setRegressionEditorId(regression.id);
     setEditor(next);
   };
-  const start = (agentId: string, review = false) => {
-    const agent = state?.agents.find((a) => a.id === agentId);
+  // An agent that was just saved is not in this render's workspace yet.
+  const startSaved = (agent: Agent) => start(agent.id, false, agent);
+  const start = (agentId: string, review = false, saved?: Agent) => {
+    const agent = saved ?? state?.agents.find((a) => a.id === agentId);
     const provider = modelProvider(agent?.model);
     const ready = state?.providerKeys?.[provider];
     // Lux credits pay for hosted runs on Claude models.
-    const creditsOffered =
-      !!state?.hosted &&
-      !!state.prepaid &&
-      provider === "anthropic" &&
-      agent?.execution !== "local_worker";
+    const credits = !!state && creditsOffered(state, agent);
     const missingKey =
       state?.hosted &&
       !agent?.providerKeyId &&
@@ -1580,14 +1581,14 @@ export function Dashboard({
       !(ready
         ? ready.configured && ready.validated
         : provider === "openai" && state.keyPresent);
-    if (missingKey && !creditsOffered) {
+    if (missingKey && !credits) {
       openProviderKeys(provider);
     } else if (!preflightRef.current) {
       preflightRef.current = agentId;
       setNotice("");
       setStartPhase("checking");
       setReviewBillingKey(review);
-      setPreflightCredits({ offered: creditsOffered, preferred: !!missingKey });
+      setPreflightCredits({ offered: credits, preferred: !!missingKey });
       setPreflightAgent(agentId);
     }
   };
@@ -1978,6 +1979,7 @@ export function Dashboard({
     openEditor,
     newInvestigation,
     openRunningApp: setRunningAppFor,
+    buyCredits: () => setDialog("billing"),
     openProviderKeys,
     editorOpen: Boolean(editor),
     start,
@@ -2415,7 +2417,7 @@ export function Dashboard({
             state={state}
             request={request}
             refresh={refresh}
-            start={start}
+            start={startSaved}
             close={() => setInvestigation(undefined)}
             testApp={
               state.projects.some((project) => !projectRepository(project))
@@ -2452,7 +2454,7 @@ export function Dashboard({
           sites={state.projects
             .filter((project) => !projectRepository(project))
             .map((project) => project.origin)}
-          start={start}
+          start={startSaved}
           close={() => setQuickStartOpen(false)}
           manual={({ task, origin }) => {
             setQuickStartOpen(false);
@@ -2485,7 +2487,7 @@ export function Dashboard({
             request={request}
             close={() => setEditor(undefined)}
             refresh={refresh}
-            start={start}
+            start={startSaved}
             notify={notify}
             confirmChoice={confirmChoice}
             onCreated={(agentId) => {
@@ -2652,11 +2654,15 @@ export function Dashboard({
             review={reviewBillingKey}
             credits={preflightCredits.offered}
             preferCredits={preflightCredits.preferred}
-            buyCredits={() => {
-              preflightRef.current = "";
-              setPreflightAgent("");
-              setDialog("billing");
-            }}
+            buyCredits={
+              allowed(state, "billing")
+                ? () => {
+                    preflightRef.current = "";
+                    setPreflightAgent("");
+                    setDialog("billing");
+                  }
+                : undefined
+            }
             onProgress={setStartPhase}
             request={request}
             close={() => {
@@ -3574,6 +3580,7 @@ function WorkspaceView(props: {
   newInvestigation: (initial?: RepositoryChoice) => void;
   /** Opens the running app settings of a repository. */
   openRunningApp: (repository: string) => void;
+  buyCredits: () => void;
   editorOpen: boolean;
   start: (id: string, review?: boolean) => void;
   startProgress?: RunStartProgress;
@@ -4776,6 +4783,7 @@ function AgentView({
   editorOpen,
   openProjectFixSettings,
   openRunningApp,
+  buyCredits,
   fixesRevision,
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
   const [refreshRuns, setRefreshRuns] = useState<HTMLElement | null>(null);
@@ -5122,6 +5130,14 @@ function AgentView({
               ) : null}
             </SettingsList>
             {scheduleEnabled(agent) &&
+            agent.schedulePaymentMethod === "prepaid" &&
+            agent.lastScheduleSkipReason === scheduleCreditsShort ? (
+              <ScheduleCredits
+                buy={allowed(state, "billing") ? buyCredits : undefined}
+              />
+            ) : null}
+            {scheduleEnabled(agent) &&
+            agent.schedulePaymentMethod !== "prepaid" &&
             (agent.lastScheduleSkipReason === scheduleKeyRequired ||
               agent.lastScheduleSkipReason === scheduleKeyRefused) ? (
               <ScheduleKey
@@ -5291,7 +5307,8 @@ function scheduleText(agent: Agent) {
       : "",
     agent.lastScheduleSkipReason &&
     agent.lastScheduleSkipReason !== scheduleKeyRequired &&
-    agent.lastScheduleSkipReason !== scheduleKeyRefused
+    agent.lastScheduleSkipReason !== scheduleKeyRefused &&
+    agent.lastScheduleSkipReason !== scheduleCreditsShort
       ? `last skipped: ${agent.lastScheduleSkipReason}`
       : "",
   ]
