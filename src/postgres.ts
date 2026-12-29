@@ -381,9 +381,16 @@ export class PostgresStore implements Storage {
     if (kind === "agent" && data.model) data.model = currentModel(data.model);
     return data;
   }
-  async listRuns(selection: RunSelection): Promise<Run[]> {
+  async listRuns<K extends keyof Run = keyof Run>(
+    selection: RunSelection,
+    fields?: readonly K[],
+  ): Promise<Pick<Run, K>[]> {
     const result = await this.query(
-      `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+      `SELECT ${
+        fields
+          ? "(SELECT jsonb_object_agg(key,value) FROM jsonb_each(data) WHERE key=ANY($5))"
+          : "data"
+      } AS data FROM lux_records WHERE owner=$1 AND kind='run'
        AND ($2::text IS NULL OR data->>'agentId'=$2)
        AND ($3::text IS NULL OR data#>>'{snapshot,project,id}'=$3)
        AND (NOT $4::boolean OR jsonb_typeof(data->'repair')='object')
@@ -393,9 +400,10 @@ export class PostgresStore implements Storage {
         selection.agentId ?? null,
         selection.projectId ?? null,
         !!selection.repairOnly,
+        ...(fields ? [fields] : []),
       ],
     );
-    return result.rows.map((row) => row.data as Run);
+    return result.rows.map((row) => row.data as Pick<Run, K>);
   }
   // Checks that an insert may proceed. Returns the saved record when this trace
   // step was already saved.

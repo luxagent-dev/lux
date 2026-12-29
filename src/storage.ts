@@ -38,7 +38,11 @@ export interface Storage {
   ): Result<Records["finding"][]>;
   findingHistory(projectId: string, rootIds: string[]): Result<FindingHistory>;
   list<K extends keyof Records>(kind: K): Result<Records[K][]>;
-  listRuns(selection: RunSelection): Result<Run[]>;
+  // Name the fields a list needs. A saved run also holds its settings and report.
+  listRuns<K extends keyof Run = keyof Run>(
+    selection: RunSelection,
+    fields?: readonly K[],
+  ): Result<Pick<Run, K>[]>;
   get<K extends keyof Records>(kind: K, id: string): Result<Records[K]>;
   insert<K extends keyof Records>(
     kind: K,
