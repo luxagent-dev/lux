@@ -255,14 +255,16 @@ async function work(
   bucket: number,
   n: number,
 ) {
+  // Saved times are UTC text in one format, so they compare in time order.
+  const since = new Date(start).toISOString();
   const [health, runs, current, problems, succeeded] = await Promise.all([
     operationalHealth(store),
     store.query(
       `SELECT floor((extract(epoch FROM (data->>'createdAt')::timestamptz)*1000-$2)/($1*1000))::int slot,
         count(*)::int started,count(*) FILTER(WHERE data->>'state'='failed' OR ${RUN_PROBLEM_SQL})::int failed
-      FROM lux_records WHERE kind='run' AND (data->>'createdAt')::timestamptz >= to_timestamp($2/1000.0)
+      FROM lux_records WHERE kind='run' AND data->>'createdAt'>=$3
       GROUP BY 1`,
-      [bucket, start],
+      [bucket, start, since],
     ),
     // Paused runs and unfinished blocked runs do no work until someone
     // resumes or answers them. A blocked run with completedAt has ended.
@@ -276,10 +278,10 @@ async function work(
     store.query(
       `SELECT COALESCE(data->>'stopReason','The agent did not start') AS reason,
         count(*)::int AS runs,count(DISTINCT owner)::int AS accounts
-      FROM lux_records WHERE kind='run' AND (data->>'createdAt')::timestamptz >= to_timestamp($1/1000.0)
+      FROM lux_records WHERE kind='run' AND data->>'createdAt'>=$1
         AND ${RUN_PROBLEM_SQL}
       GROUP BY 1 ORDER BY runs DESC,reason`,
-      [start],
+      [since],
     ),
     // In any period: a quiet window says nothing about whether runs work.
     store.query(
