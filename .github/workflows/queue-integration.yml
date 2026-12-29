@@ -360,7 +360,7 @@ jobs:
           ) > "$RUNNER_TEMP/server.log" 2>&1 &
       - uses: ./.github/actions/browser-tools
         with:
-          mode: checks
+          mode: ${{ matrix.shard == 1 && 'checks' || 'pages' }}
       - run: bun scripts/ci-partitions.mjs plan
       - run: bun run --parallel --no-exit-on-error lint format:check check
         if: matrix.shard == 1
@@ -439,20 +439,6 @@ jobs:
       - run: node scripts/ci-production-build.mjs restore
       # The first machine also runs the checks that are not split.
       - run: bun run --parallel --no-exit-on-error ci:browser ${{ matrix.shard == 1 && 'ci:security ci:traces ci:review' || '' }}
-      # The service machines take the other three parts.
-      - name: Run the last part of the service tests
-        if: "!cancelled() && matrix.shard == 2"
-        env:
-          LUX_TEST_SHARD: 4
-          LUX_TEST_SHARDS: 4
-          LUX_TEST_CONCURRENCY: 6
-          LUX_CI_PRODUCTION_BUILD: "true"
-        run: |
-          scripts/ci-clean-local.sh
-          node scripts/local.ts test-hosted && result=0 || result=$?
-          bun run local:stop
-          scripts/ci-clean-local.sh
-          exit "$result"
       - name: Finish the second part of the unit tests
         if: always() && steps.start-unit.outcome == 'success'
         timeout-minutes: 5
@@ -460,7 +446,7 @@ jobs:
           until [ -s "$RUNNER_TEMP/unit-result" ]; do sleep 1; done
           cat "$RUNNER_TEMP/unit.log"
           test "$(cat "$RUNNER_TEMP/unit-result")" = success
-      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1 unit 2' || 'hosted 4' }}
+      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1 unit 2' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -508,7 +494,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [2, 3]
+        shard: [2, 3, 4]
     # Keep one service job at a time on the shared machine.
     concurrency: &service-limit
       group: lux-services-${{ github.run_id }}-${{ vars.LUX_SERVICES_RUNNER && 'shared' || matrix.shard }}
@@ -521,6 +507,7 @@ jobs:
     outputs:
       receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
       receipt-3: ${{ steps.receipt.outputs.receipt-3 }}
+      receipt-4: ${{ steps.receipt.outputs.receipt-4 }}
     timeout-minutes: 10
     env: &service-env
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
