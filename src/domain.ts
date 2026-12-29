@@ -976,6 +976,8 @@ export interface Evidence extends RecordBase {
   contextId: string;
   trace?: TraceStep;
 }
+export const TRACE_PART = 30000;
+export const TRACE_PIECES = 64;
 export const traceStepSchema = z
   .object({
     source: z.string().min(1).max(600),
@@ -1013,7 +1015,15 @@ export const traceStepSchema = z
     endedAt: z.number().int().nonnegative().optional(),
     timing: z.enum(["measured", "provider", "observed"]),
     preview: z.string().max(500).optional(),
-    parts: z.array(z.string().uuid()).max(63).optional(),
+    parts: z
+      .array(z.string().uuid())
+      .min(1)
+      .max(TRACE_PIECES - 1)
+      .refine(
+        (ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length,
+        "Invalid trace content reference.",
+      )
+      .optional(),
     fragmentOf: z
       .string()
       .regex(/^[a-f0-9]{16}$/)

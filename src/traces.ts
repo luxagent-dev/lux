@@ -4,7 +4,13 @@ import { unseal } from "./secrets.ts";
 import { APIError, APIConnectionTimeoutError } from "openai";
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { ensure, redact, traceStepSchema } from "./domain.ts";
+import {
+  ensure,
+  redact,
+  traceStepSchema,
+  TRACE_PART,
+  TRACE_PIECES,
+} from "./domain.ts";
 import type { Evidence, Run, TraceStep } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { AgentsAPI } from "./provider.ts";
@@ -83,7 +89,7 @@ function traceBody(payload: unknown, secrets: string[]) {
   // Bound each object and each capture operation. An oversized item stops model
   // work with an explicit capture error; it is not silently discarded.
   ensure(
-    body.length <= TRACE_PART * 64,
+    body.length <= TRACE_PART * TRACE_PIECES,
     "Trace item exceeds the private storage limit.",
     413,
   );
@@ -111,7 +117,6 @@ function traceEvidence(
     observation: { body: body.slice(0, TRACE_PART) },
   };
 }
-const TRACE_PART = 30000;
 export async function saveTrace(
   store: Storage,
   run: Run,

@@ -1,6 +1,7 @@
 // Failures: source deduplication reads every prior payload, crosses runs,
 // returns a summary instead of the original body, or loses fragment integrity.
 import test from "node:test";
+import { createHash, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -73,6 +74,78 @@ test("SQLite trace deduplication reads only its matching evidence", async (t) =>
         2,
       ),
     );
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("SQLite enforces the full trace limit before following references", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-trace-parts-"));
+  const store = new Store(directory);
+  try {
+    const runId = randomUUID();
+    const text = "界".repeat(30000);
+    const item = {
+      runId,
+      contextId: runId,
+      kind: "trace",
+      phase: "explore" as const,
+      action: { action: "Content" },
+      observation: { body: text },
+      trace: {
+        source: "parent",
+        traceId: runId.replaceAll("-", ""),
+        spanId: "a".repeat(16),
+        type: "evidence" as const,
+        name: "Content",
+        status: "completed",
+        timing: "observed" as const,
+      },
+    };
+    const parts = Array.from(
+      { length: 63 },
+      (_, index) =>
+        store.insert("evidence", {
+          ...item,
+          trace: {
+            ...item.trace,
+            source: `part-${index}`,
+            spanId: index.toString(16).padStart(16, "0"),
+            fragmentOf: item.trace.spanId,
+          },
+        }).id,
+    );
+    const body = text.repeat(64);
+    const trace = {
+      ...item.trace,
+      parts,
+      payloadHash: createHash("sha256").update(body).digest("hex"),
+    };
+    const parent = store.insert("evidence", { ...item, trace });
+    assert.equal(store.get("evidence", parent.id).observation.body, body);
+    assert.equal(
+      store.forRun("evidence", runId).at(-1)?.observation.body,
+      body,
+    );
+    for (const ids of [
+      [...parts, randomUUID()],
+      [parts[0]!, parts[0]!.toUpperCase()],
+      [parent.id],
+    ]) {
+      const malformed = { ...trace, source: "invalid", parts: ids };
+      assert.throws(
+        () => store.insert("evidence", { ...item, trace: malformed }),
+        /Invalid trace content reference/,
+      );
+      store.db
+        .prepare("UPDATE records SET data=? WHERE id=?")
+        .run(JSON.stringify({ ...parent, trace: malformed }), parent.id);
+      assert.throws(
+        () => store.get("evidence", parent.id),
+        /Invalid trace content reference/,
+      );
+    }
   } finally {
     store.close();
     await rm(directory, { recursive: true, force: true });
