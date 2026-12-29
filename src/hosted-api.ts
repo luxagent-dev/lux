@@ -3123,16 +3123,16 @@ async function handleHostedAPI(
     const id = runMatch[1]!;
     if (runMatch[2] === "revision" && method === "GET")
       return send(await runRevision(store, owner, id));
+    // Parse before reading, so a bad cursor costs no record reads.
+    const { after, view } =
+      !runMatch[2] && method === "GET"
+        ? runDetailQuery.parse(operationQuery(request))
+        : {};
     // Detail carries the revision read before its records, so a change that
     // lands during the read shows up as a newer revision on the next poll.
     const detailRevision =
-      !runMatch[2] && method === "GET"
+      !runMatch[2] && method === "GET" && !view
         ? (await runRevision(store, owner, id)).revision
-        : undefined;
-    // Parse before reading, so a bad cursor costs no record reads.
-    const after =
-      !runMatch[2] && method === "GET"
-        ? runDetailQuery.parse(operationQuery(request)).after
         : undefined;
     const run = await store.get("run", id);
     if (runMatch[2] === "diagnostics" && method === "GET")
@@ -3177,6 +3177,30 @@ async function handleHostedAPI(
     }
     if (runMatch[2] === "cost" && method === "GET")
       return send(await runCost(store, run));
+    // The run's findings, each with the result of its later fix checks.
+    const withResolutions = async (findings: Finding[]) => {
+      const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
+      const history = await store.findingHistory(
+        run.snapshot.project.id,
+        roots,
+      );
+      return findingResolutions(history.findings, history.runs).filter(
+        (f) => f.runId === id,
+      );
+    };
+    if (view === "results") {
+      const [findings, evidence, expired] = await Promise.all([
+        store.forRun("finding", id).then(withResolutions),
+        store.forRun("evidence", id, false, { trace: false }),
+        evidenceExpired(store, id),
+      ]);
+      return send({
+        run,
+        findings,
+        evidence: evidence.map(evidenceSummary),
+        evidenceExpired: expired,
+      });
+    }
     if (method === "GET") {
       const [
         cost,
@@ -3196,15 +3220,10 @@ async function handleHostedAPI(
         discordRunThreadUrl(store, id),
       ]);
       const events = displayActivity(savedEvents, evidence);
-      const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
-      const [diagnostics, history] = await Promise.all([
+      const [diagnostics, resolvedFindings] = await Promise.all([
         readRunDiagnostics(store, run, { evidence, resources, findings, cost }),
-        store.findingHistory(run.snapshot.project.id, roots),
+        withResolutions(findings),
       ]);
-      const resolvedFindings = findingResolutions(
-        history.findings,
-        history.runs,
-      ).filter((f) => f.runId === id);
       const worker = diagnostics.worker
         ? {
             state: diagnostics.worker.state,
