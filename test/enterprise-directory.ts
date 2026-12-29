@@ -47,7 +47,7 @@ const publish = async (type: string, id = randomUUID(), signature = true) => {
 };
 try {
   const { directorySchedules } = await import("./directory-schedules.ts");
-  await directorySchedules(native.state);
+  await directorySchedules(user, native.state);
   const owner = (
     await f.call(user, "/workspaces", "POST", { name: "Directory" })
   ).data.owner;

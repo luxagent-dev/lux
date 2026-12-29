@@ -3,23 +3,25 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { withAutomationDispatch } from "../src/automation-grants.ts";
 import { dispatch, dueSchedules } from "../src/dispatch.ts";
+import { scheduleWindowSchema } from "../src/domain.ts";
 import { enqueueScheduled } from "../src/hosted-runs.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { noHostedWorkers } from "../src/worker-host.ts";
 import type { nativeIdentityFixture } from "./enterprise-identity.ts";
 
 export async function directorySchedules(
+  user: string,
   directory: ReturnType<typeof nativeIdentityFixture>["state"],
 ) {
-  const personal = new PostgresStore("clerk:user_batch");
+  const personal = new PostgresStore(`clerk:${user}`);
   const owners = Array.from({ length: 20 }, () => `workspace:${randomUUID()}`);
   const due = Date.now() - 1000;
   for (const [index, owner] of owners.entries()) {
     const id = randomUUID(),
       automationId = randomUUID();
     await personal.query(
-      "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Offline',$2)",
-      [owner, personal.owner],
+      "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Offline','clerk:user_batch')",
+      [owner],
     );
     await personal.query(
       "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES(gen_random_uuid(),$1,$2,'admin')",
@@ -46,7 +48,10 @@ export async function directorySchedules(
           id,
           automationId,
           cronExpression: "0 * * * *",
+          scheduleTimeZone: "UTC",
           nextRunAt: due,
+          scheduleWindow: scheduleWindowSchema.parse({ maxRunsPerMonth: 2 }),
+          scheduledMonth: new Date().toISOString().slice(0, 7),
           scheduledRuns: 2,
         },
       ],
@@ -118,11 +123,37 @@ export async function directorySchedules(
     for (let tick = 0; tick < 40; tick++)
       first.add((await dueSchedules(tick))[0]!.id);
     assert.equal(first.size, 40);
+    await personal.query(
+      "DELETE FROM lux_records WHERE owner=ANY($1) AND id<>(data->>'id')::uuid",
+      [owners],
+    );
+
+    // Successful lookups are still required after recovery. All twenty
+    // schedules have spent their monthly allowance, so none can start.
+    directory.waitForMembership = undefined;
+    directory.membershipFailureAfter = undefined;
+    const recovered = directory.clerkRequests;
+    await dispatch(noHostedWorkers);
+    assert.equal(directory.clerkRequests - recovered, 40);
+    const advanced = await schedules();
+    assert.equal(advanced.length, 20);
+    for (const { data } of advanced) {
+      assert.equal(data.scheduledRuns, 2);
+      assert.equal(data.cronExpression, "0 * * * *");
+      assert.ok(
+        new Date(data.nextRunAt).toISOString().slice(0, 7) >
+          data.scheduledMonth,
+      );
+    }
   } finally {
     directory.waitForMembership = undefined;
     directory.membershipFailureAfter = undefined;
     await personal.query("DELETE FROM lux_records WHERE owner=ANY($1)", [
       owners,
     ]);
+    await personal.query(
+      "DELETE FROM lux_workspace_members WHERE owner=ANY($1)",
+      [owners],
+    );
   }
 }
