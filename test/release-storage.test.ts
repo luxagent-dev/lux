@@ -88,6 +88,7 @@ test("release promotion requires the staged identity's bounded evidence lifecycl
       return { applied: [] };
     },
     checkStorage: checkEvidenceStorage,
+    saveLines: async () => {},
   };
   const results = [];
   try {

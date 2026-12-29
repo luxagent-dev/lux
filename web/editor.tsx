@@ -1,6 +1,8 @@
 import { ReadError, useRead } from "./read-error.tsx";
 import {
-  ScheduleKey,
+  creditsOffered,
+  SchedulePayment,
+  suggestedPayment,
   type OpenProviderKeys,
 } from "./schedule/schedule-key.tsx";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "../src/agent-brief.ts";
@@ -35,6 +37,7 @@ import { bugAlertEvents, savedAlerts, shownAlerts } from "../src/bug-alerts.ts";
 import type {
   Agent,
   ContractExpectation,
+  PaymentMethod,
   ProjectInput,
 } from "../src/domain.ts";
 import { projectRevision } from "../src/project-revision.ts";
@@ -109,6 +112,7 @@ type ScopeRow = {
 type Draft = {
   model?: ModelId;
   providerKeyId?: string | null;
+  schedulePaymentMethod?: PaymentMethod;
   execution?: Execution;
   connectorId: string;
   projectId: string;
@@ -204,6 +208,12 @@ function draftFor(editor: EditorState, state: State): Draft {
     // A new agent omits its model so the account default applies.
     model: currentModel(source?.model),
     providerKeyId: source?.providerKeyId,
+    // A schedule from before this choice pays with a key.
+    schedulePaymentMethod:
+      source?.schedulePaymentMethod ??
+      (!editor.copy && (source?.intervalMinutes || source?.cronExpression)
+        ? "customer_key"
+        : undefined),
     execution: source?.execution,
     connectorId: source?.connectorId ?? "",
     projectId:
@@ -316,7 +326,7 @@ export function EditorDialog({
   request: RequestFn;
   close: () => void;
   refresh: () => Promise<void>;
-  start: (agentId: string) => void;
+  start: (agent: Agent) => void;
   notify: (message: string) => void;
   confirmChoice: (
     title: string,
@@ -335,7 +345,21 @@ export function EditorDialog({
   const [defaults] = useState(() => draftFor(editor, state));
   const [draft, setDraft] = useState(defaults);
   const selectedModel =
-    draft.model || (state.defaultModel as ModelId) || DEFAULT_MODEL;
+    draft.model ||
+    // The account default is only for new agents.
+    (!editingExisting && (state.defaultModel as ModelId)) ||
+    DEFAULT_MODEL;
+  const schedulePayment =
+    draft.schedulePaymentMethod ?? suggestedPayment(state, selectedModel);
+  // Credits can't pay for every model, so a schedule may have to change to a key.
+  const savedSchedulePayment = !draft.scheduled
+    ? undefined
+    : creditsOffered(state, {
+          model: selectedModel,
+          execution: draft.execution,
+        })
+      ? schedulePayment
+      : draft.schedulePaymentMethod && "customer_key";
   const rates = modelRates(selectedModel);
   const models = state.allowedModels ?? MODEL_IDS;
   const executions = state.availableExecutions ?? ["openai_hosted"];
@@ -527,6 +551,7 @@ export function EditorDialog({
               ? { providerKeyId }
               : {}),
             ...(execution !== defaults.execution ? { execution } : {}),
+            schedulePaymentMethod: savedSchedulePayment,
             ...(maxCostDollars !== defaults.maxCostDollars
               ? { maxCostCents: Math.round(Number(maxCostDollars) * 100) }
               : {}),
@@ -699,6 +724,7 @@ export function EditorDialog({
         mode: maxFindings === 1 ? "first" : "coverage",
         model: draft.model,
         providerKeyId: draft.providerKeyId,
+        schedulePaymentMethod: savedSchedulePayment,
         execution: draft.execution,
         connectorId:
           draft.execution === "local_worker" && draft.connectorId
@@ -769,7 +795,7 @@ export function EditorDialog({
       close();
       const created = editor.type === "setup" || !editor.id || editor.copy;
       if (created) window.location.hash = `agent/${savedAgent.id}`;
-      if (runNow) start(savedAgent.id);
+      if (runNow) start(savedAgent);
       else if (created) onCreated(savedAgent.id);
     } catch (cause) {
       const message =
@@ -1494,9 +1520,15 @@ export function EditorDialog({
                   ) : null}
                   <ScheduleSettings draft={draft} update={update}>
                     {draft.scheduled ? (
-                      <ScheduleKey
+                      <SchedulePayment
                         state={state}
                         model={selectedModel}
+                        execution={draft.execution}
+                        method={schedulePayment}
+                        choose={(method) =>
+                          update("schedulePaymentMethod", method)
+                        }
+                        maxCostDollars={draft.maxCostDollars}
                         selected={draft.providerKeyId}
                         open={openProviderKeys}
                       />

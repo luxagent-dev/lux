@@ -183,14 +183,14 @@ export const gh = {
 export async function github<T>(
   schema: z.ZodType<T>,
   path: string,
-  token: string,
+  token?: string, // Public data can be read without one.
   init?: Omit<RequestInit, "headers"> & { headers?: Record<string, string> },
 ): Promise<T> {
   const response = await fetch(`https://api.github.com${path}`, {
     ...init,
     headers: {
       Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       "X-GitHub-Api-Version": "2022-11-28",
       ...init?.headers,
     },

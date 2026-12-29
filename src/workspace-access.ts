@@ -203,6 +203,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "DELETE /projects/{id}/files": { roles: ["admin", "operator"] },
   "GET /files/{id}": { roles: ["admin", "operator", "viewer"] },
   "GET /operator/overview": { roles: [] },
+  "GET /operator/ci": { roles: [] },
   "GET /operator/health": { roles: [] },
   "GET /projects/{id}/api-tokens": { roles: ["admin", "operator", "viewer"] },
   "PUT /projects/{id}/api-tokens": { roles: ["admin"], policy: "credentials" },

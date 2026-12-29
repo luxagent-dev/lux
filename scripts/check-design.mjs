@@ -25,7 +25,7 @@ const COMPONENT_MODULE = "web/ui.tsx";
 const OWN_DESIGN = /^app\/homepage\//;
 // Illustrations and charts, not icons, may draw their own SVG.
 const ILLUSTRATIONS = new Set([
-  "web/admin-overview.tsx",
+  "web/admin-charts.tsx",
   "web/activity.tsx",
   "web/run-log-timeline.tsx",
 ]);
