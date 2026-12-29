@@ -3,11 +3,12 @@
  * an API page are its operations; a test compares them with the page.
  */
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-export type NavigationPage = {
+export type NavigationPage = (
+  | { icon: string; logo?: never }
+  | { logo: string; icon?: never }
+) & {
   title: string;
   href: string;
-  /** A name in components/icons.tsx. */
-  icon: string;
   /** An address with # is a part of the page above. */
   children?: { title: string; href: string; method?: Method }[];
 };
@@ -45,14 +46,14 @@ export const navigation: NavigationGroup[] = [
   {
     title: "Connections",
     pages: [
-      { title: "GitHub", href: "/github", icon: "branch" },
-      { title: "Slack and Discord", href: "/slack-and-discord", icon: "chat" },
-      { title: "Linear and Jira", href: "/linear-and-jira", icon: "task" },
-      {
-        title: "Webhooks and email",
-        href: "/webhooks-and-email",
-        icon: "mail",
-      },
+      { title: "Slack", href: "/slack", logo: "slack" },
+      { title: "GitHub", href: "/github", logo: "github" },
+      { title: "Linear", href: "/linear", logo: "linear" },
+      { title: "Jira", href: "/jira", logo: "jira" },
+      { title: "Discord", href: "/discord", logo: "discord" },
+      { title: "Email", href: "/email", logo: "gmail" },
+      { title: "Webhooks", href: "/webhooks", logo: "webhooks" },
+      { title: "Coding agents", href: "/coding-agents", logo: "claude" },
     ],
   },
   {
@@ -63,13 +64,8 @@ export const navigation: NavigationGroup[] = [
     ],
   },
   {
-    title: "Coding agents and terminal",
+    title: "MCP and command line",
     pages: [
-      {
-        title: "Connect a coding agent",
-        href: "/coding-agents",
-        icon: "code",
-      },
       { title: "MCP server", href: "/mcp", icon: "plug" },
       { title: "Command line", href: "/command-line", icon: "terminal" },
     ],
