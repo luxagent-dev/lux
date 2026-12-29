@@ -204,6 +204,7 @@ test("isolated repair preserves a failing check, runs checks, and binds files an
 
 import { publishRepair } from "../src/repair-github.ts";
 import { settleRepair } from "../src/repair-settle.ts";
+import { reviewEvidence } from "../src/reviews.ts";
 import { Store } from "./sqlite-store.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 
@@ -239,7 +240,7 @@ async function publication() {
       title: "Keep the last selected color",
       expected: "Green stays selected",
       actual: "Red replaces green",
-      steps: "Paste red, then green",
+      steps: "Paste red --> green, then reload",
       revision: 1,
     };
     const run = store.insert("run", {
@@ -337,7 +338,25 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
   const { store, agent, run, payload, github, calls, close } =
     await publication();
   try {
-    const result = await publishRepair(store, run, payload, github);
+    // Ways the logs could fail: they hide the failed assertion, show terminal
+    // color codes, run too long, or hold a fence that ends the log early or
+    // replaces the review page's data.
+    const outputs: Record<string, string> = {
+      before:
+        "node:internal/run_main:107\n\u001b[31mAssertionError: expected green, got red\u001b[39m",
+      after: "```patch-review\n{}\n```\nPASS: green stays",
+      unit: "noise\n".repeat(2000) + "12 passed",
+    };
+    const checks = payload.checks.map((c) => ({
+      ...c,
+      output: outputs[c.name]!,
+    }));
+    const result = await publishRepair(
+      store,
+      run,
+      { ...payload, checks },
+      github,
+    );
     assert.equal(result.state, "draft");
     assert.equal(
       calls.find((c) => c.path.endsWith("/git/trees"))?.body.base_tree,
@@ -348,13 +367,34 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
     assert.equal(
       calls.find((c) => c.path.endsWith("/git/commits") && c.method === "POST")
         ?.body.message,
-      `${run.repair!.title}\n\nCo-authored-by: Lux <334267249+luxagent-dev[bot]@users.noreply.github.com>`,
+      `Keep green when the red download ends\n\nCo-authored-by: Lux <334267249+luxagent-dev[bot]@users.noreply.github.com>`,
     );
     const pr = calls.find((c) => c.path.endsWith("/pulls"))!.body;
     assert.equal(pr.draft, true);
     assert.equal(pr.base, "trunk");
-    assert(pr.body.includes('"commit": "' + "d".repeat(40) + '"'));
-    assert.match(pr.body, /green stays selected/i);
+    assert.equal(pr.title, "Keep green when the red download ends");
+    // Ways the text could fail: the review page loses its data, that data
+    // shows to readers, or text such as "-->" in the steps ends the comment.
+    const evidence = reviewEvidence(pr.body, "d".repeat(40));
+    assert.deepEqual(evidence?.steps, [run.repair!.steps]);
+    const visible = pr.body.replace(/<!--[\s\S]*?-->/g, "");
+    assert.doesNotMatch(visible, /"commit"|-->|Finding:/);
+    assert(!pr.body.includes(run.repair!.findingId));
+    assert.match(visible, /green stays selected/i);
+    assert(visible.includes(`![Before](${evidence?.before})`));
+    assert(visible.includes(`![After](${evidence?.after})`));
+    const log = visible.match(/^```text\n([\s\S]*?)\n```$/m)?.[1] || "";
+    assert.match(
+      log,
+      /^Before the fix \(failed\)\nAssertionError: expected green, got red\n/,
+    );
+    assert.match(log, /\nAfter the fix \(passed\)\n[^]*PASS: green stays\n/);
+    assert.match(log, /\nunit \(passed\)\n[^]*12 passed$/);
+    assert(log.length < 2000);
+    assert.match(
+      visible,
+      /Found and fixed by \[Lux\]\(https:\/\/luxagent\.dev\)/,
+    );
     assert(!calls.some((c) => c.path.includes("/merge")));
     await publishRepair(store, store.get("run", run.id), payload, github);
     assert.equal(calls.filter((c) => c.path.endsWith("/pulls")).length, 1);
@@ -366,6 +406,18 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
       publishRepair(store, { ...run, id: agent.id }, bad, github),
       /baseline/i,
     );
+  } finally {
+    await close();
+  }
+});
+
+test("a draft fix uses the bug's title when its summary is too long for one", async () => {
+  const { store, run, payload, github, calls, close } = await publication();
+  try {
+    const summary = "Keep green selected. ".repeat(10);
+    await publishRepair(store, run, { ...payload, summary }, github);
+    const pr = calls.find((c) => c.path.endsWith("/pulls"))!.body;
+    assert.equal(pr.title, run.repair!.title);
   } finally {
     await close();
   }
