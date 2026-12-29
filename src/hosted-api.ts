@@ -160,6 +160,7 @@ import {
 import {
   accountDefaultModel,
   payableModel,
+  requirePayableModel,
   withDefaultModel,
 } from "./default-model.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
@@ -2121,6 +2122,7 @@ async function handleHostedAPI(
           "Choose a model allowed by workspace policy.",
           403,
         );
+      if (patch.model) await requirePayableModel(store, { model: patch.model });
       return store.transaction(async () => {
         await requireAccountNotDeleted(store);
         const defaults = await patchLaunchDefaults(store, patch);
@@ -2164,11 +2166,13 @@ async function handleHostedAPI(
             store,
             identity,
           );
-          ensure(
-            response.ok,
-            "Could not update agent models.",
-            response.status,
-          );
+          if (!response.ok) {
+            const { error } = await response.json();
+            throw new UserError(
+              `Could not change ${agent.name}. ${error}`,
+              response.status,
+            );
+          }
           updated.push(item);
         }
         return send({ ...defaults, agentModels: { updated, skipped } });
@@ -2177,6 +2181,7 @@ async function handleHostedAPI(
     if (method === "GET") return send(await launchDefaults(store));
     if (method === "PUT") {
       const settings = launchDefaultsSchema.parse(await jsonBody(request));
+      const current = await launchDefaults(store);
       requireAvailableExecution(settings.execution);
       if (settings.model)
         ensure(
@@ -2185,6 +2190,12 @@ async function handleHostedAPI(
           ),
           "Choose a model allowed by workspace policy.",
           403,
+        );
+      if (settings.model)
+        await requirePayableModel(
+          store,
+          settings,
+          current.model ? current : undefined,
         );
       await store.query(
         "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
@@ -2214,6 +2225,7 @@ async function handleHostedAPI(
     };
     await requireAgentExecution(store, input.agent, input.project);
     requireSchedulePayment(input.agent);
+    await requirePayableModel(store, input.agent);
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -2340,6 +2352,7 @@ async function handleHostedAPI(
       });
       validateAgentProject(agentInput, project);
       requireSchedulePayment(agentInput);
+      await requirePayableModel(store, agentInput);
       requireHostedPolicy(agentInput);
       await validateTestAgent(store, agentInput);
       const agents = await store.list("agent");
@@ -2578,6 +2591,7 @@ async function handleHostedAPI(
         existing.execution !== input.execution
       )
         requireSchedulePayment(input);
+      await requirePayableModel(store, input, existing);
       if (access && input.software) {
         ensure(
           isCatalogPlan(input.software) ||

@@ -202,6 +202,9 @@ export const PROVIDERS = {
   google: "Google",
 } as const;
 export type ProviderId = keyof typeof PROVIDERS;
+/** "an OpenAI key" or "a Google key", to read in a sentence. */
+export const providerKeyName = (provider: ProviderId) =>
+  `${/^[AEIOU]/.test(PROVIDERS[provider]) ? "an" : "a"} ${PROVIDERS[provider]} key`;
 export function modelProvider(model: string = DEFAULT_MODEL): ProviderId {
   return model.startsWith("gemini-")
     ? "google"

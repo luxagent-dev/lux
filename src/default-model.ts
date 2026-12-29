@@ -1,12 +1,15 @@
 import { launchDefaults } from "./launch-defaults.ts";
+import { UserError } from "./domain.ts";
 import {
   DEFAULT_MODEL,
+  MODELS,
   modelProvider,
+  providerKeyName,
   type ModelId,
   type ProviderId,
 } from "./models.ts";
 import type { PostgresStore } from "./postgres.ts";
-import { hostedCreditKey } from "./prepaid.ts";
+import { hostedCreditKey, hostedCreditsEnabled } from "./prepaid.ts";
 import {
   providerKeyCatalog,
   type SavedProviderKey,
@@ -63,4 +66,24 @@ export async function withDefaultModel<
   if (agent.execution === "local_worker") return agent;
   const picked = await accountDefaultModel(store);
   return picked === DEFAULT_MODEL ? agent : { ...agent, model: picked };
+}
+
+/** Refuses a model that nothing can pay for: its provider has no saved key and
+ * Lux credits don't cover it. Settings saved before their key went away still
+ * save. Without credits everyone needs a key, so an agent may come first. */
+export async function requirePayableModel(
+  store: PostgresStore,
+  agent: { model?: ModelId; execution?: string },
+  current?: { model?: ModelId },
+) {
+  const provider = modelProvider(agent.model);
+  if (!hostedCreditsEnabled()) return;
+  if (current && modelProvider(current.model) === provider) return;
+  if (hostedCreditKey(provider) && agent.execution !== "local_worker") return;
+  const { keys } = await providerKeyCatalog(store);
+  if (keys.some((key) => key.provider === provider)) return;
+  throw new UserError(
+    `${MODELS[agent.model ?? DEFAULT_MODEL].name} needs ${providerKeyName(provider)}. Save one first, or choose a Claude model in the hosted sandbox to pay with Lux credits.`,
+    409,
+  );
 }
