@@ -443,7 +443,7 @@ try {
       assert.ok(href && href !== "#", "Every link needs a destination.");
       if (href.startsWith("#"))
         assert.equal(await page.locator(href).count(), 1, `No part ${href}.`);
-      else if (href.startsWith("/")) {
+      else {
         const response = await fetch(new URL(href, app.origin));
         assert.equal(response.status, 200, href);
       }
@@ -586,13 +586,6 @@ try {
       // stands in for a button's text would be there with no width.
       const bars = page.getByRole("status").locator("span:empty");
       await bars.first().waitFor();
-      // It stands there while the form loads: the still picture without a graphics card.
-      if (name === "desktop")
-        await page
-          .locator(
-            "[data-black-hole=drawn] canvas, [data-black-hole=plain] img",
-          )
-          .waitFor();
       assert.deepEqual(
         await bars.evaluateAll((all) =>
           all.map((bar) => bar.getBoundingClientRect().width > 0),
@@ -681,7 +674,15 @@ try {
       }
       await page.setViewportSize(options.viewport);
       const failed = page.getByRole("alert").getByText(/didn’t load/);
+      const drawn = page.locator(
+        "[data-black-hole=drawn] canvas, [data-black-hole=plain] img",
+      );
+      const early = await drawn.count();
+      // Read second, so a form that arrives in between can't hide a failure.
+      if ((await failed.count()) === 0)
+        assert.equal(early, 0, "The black hole must wait for the form.");
       await failed.waitFor();
+      if (name === "desktop") await drawn.waitFor();
       const { failures } = await checkAccountPage(page, policy);
       assert.deepEqual(failures, [], `${path} on a ${name}`);
       await page.screenshot({ path: `${output}${path}-${name}.png` });
@@ -715,37 +716,49 @@ try {
 
   // Without a graphics card the processor would draw beside the form, and a press of its button
   // would wait. So the form gets the still picture, also when the browser calls that fast.
-  for (const [renderer, state] of [
-    ["ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device), SwiftShader)", "plain"],
-    ["llvmpipe (LLVM 19.1.1, 256 bits)", "plain"],
-    ["ANGLE (Apple, ANGLE Metal Renderer: Apple M2)", "drawn"],
+  // Chrome names the renderer only apart from its ordinary name, and Firefox in that one.
+  for (const [ordinary, real, state] of [
+    [
+      "WebKit WebGL",
+      "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device), SwiftShader)",
+      "plain",
+    ],
+    ["llvmpipe (LLVM 19.1.1, 256 bits)", "", "plain"],
+    ["WebKit WebGL", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2)", "drawn"],
   ] as const) {
     const context = await browser.newContext(desktop);
     await context.route(/\/npm\/@clerk\//, (route) => route.abort());
     const page = await context.newPage();
-    await page.addInitScript((renderer) => {
-      const context = HTMLCanvasElement.prototype.getContext as any;
-      HTMLCanvasElement.prototype.getContext = function (
-        this: HTMLCanvasElement,
-        kind: string,
-        how: object,
-      ) {
-        // The machine that runs this may have no graphics card either.
-        return context.call(this, kind, {
-          ...how,
-          failIfMajorPerformanceCaveat: false,
-        });
-      } as typeof HTMLCanvasElement.prototype.getContext;
-      const gl = WebGL2RenderingContext.prototype;
-      const read = gl.getParameter;
-      const UNMASKED_RENDERER = 0x9246;
-      gl.getParameter = function (name) {
-        return name === UNMASKED_RENDERER || name === this.RENDERER
-          ? renderer
-          : read.call(this, name);
-      };
-    }, renderer);
+    await page.addInitScript(
+      ([ordinary, real]) => {
+        const context = HTMLCanvasElement.prototype.getContext as any;
+        HTMLCanvasElement.prototype.getContext = function (
+          this: HTMLCanvasElement,
+          kind: string,
+          how: object,
+        ) {
+          // The machine that runs this may have no graphics card either.
+          return context.call(this, kind, {
+            ...how,
+            failIfMajorPerformanceCaveat: false,
+          });
+        } as typeof HTMLCanvasElement.prototype.getContext;
+        const gl = WebGL2RenderingContext.prototype;
+        const read = gl.getParameter;
+        const UNMASKED_RENDERER = 0x9246;
+        gl.getParameter = function (name) {
+          if (name === this.RENDERER) return ordinary;
+          return name === UNMASKED_RENDERER ? real : read.call(this, name);
+        };
+      },
+      [ordinary, real] as const,
+    );
     await page.goto(`${app.origin}/sign-in`);
+    // The black hole waits for the form, or for what says that it didn't load.
+    await page
+      .getByRole("alert")
+      .getByText(/didn’t load/)
+      .waitFor();
     await page
       .locator(`[data-black-hole=${state}]`)
       .waitFor({ timeout: 10_000 });
@@ -834,6 +847,67 @@ try {
     await context.close();
   }
   checks.push("footer: the black hole follows visibility and reduced motion");
+
+  // The same page on a computer that draws at once, on one with a 40 Hz
+  // screen, and on one that needs longer for each picture than there is time
+  // for.
+  for (const [cost, hertz] of [
+    [0, 0],
+    [0, 40],
+    [70, 0],
+  ] as const) {
+    const context = await browser.newContext(desktop);
+    await context.addInitScript(
+      ([cost, hertz]) => {
+        const count = window as unknown as { draws: number };
+        count.draws = 0;
+        const gl = WebGL2RenderingContext.prototype;
+        const draw = gl.drawArrays;
+        gl.drawArrays = function (...args) {
+          if (!(this.canvas as HTMLCanvasElement).closest("footer"))
+            return draw.apply(this, args);
+          // A picture takes two steps, and only the second one goes to the screen.
+          if (this.getParameter(this.FRAMEBUFFER_BINDING)) return;
+          count.draws++;
+          const end = performance.now() + cost;
+          while (performance.now() < end);
+        };
+        if (!hertz) return;
+        const beat = 1000 / hertz;
+        window.requestAnimationFrame = (callback) => {
+          const next = (Math.floor(performance.now() / beat) + 1) * beat;
+          return window.setTimeout(
+            () => callback(next),
+            next - performance.now(),
+          );
+        };
+        window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+      },
+      [cost, hertz] as const,
+    );
+    const page = await context.newPage();
+    await page.goto(app.origin);
+    await page.locator("footer").scrollIntoViewIfNeeded();
+    const draws = () =>
+      page.evaluate(() => (window as unknown as { draws: number }).draws);
+    await page.locator("footer [data-black-hole=drawn]").waitFor();
+    if (cost === 0)
+      await page.waitForFunction(
+        () => (window as unknown as { draws: number }).draws > 100,
+      );
+    else {
+      let before = -1;
+      for (let now = await draws(); now !== before; now = await draws()) {
+        assert.ok(now < 100, "The black hole must stop when frames are slow.");
+        before = now;
+        await page.waitForTimeout(1000);
+      }
+      assert.ok(before > 2, "It must try before it stops.");
+      await page.locator("footer [data-black-hole=drawn] canvas").waitFor();
+    }
+    await context.close();
+  }
+  checks.push("black hole: turns where it can, stands still where it can't");
 
   // The name at the end of one question keeps changing, under the pointer and
   // with the answer open. Each one is whole, and starts where the last one did.
