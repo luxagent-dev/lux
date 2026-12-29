@@ -335,8 +335,6 @@ try {
 }
 console.log("Self-hosted release check passed.");
 
-// The owner invites a person, who makes an account and joins. The person
-// changes their password; the owner makes a reset link, then removes them.
 /**
  * Lux sends someone whose session ended to sign-in. An open page may already be
  * on its way there, which would interrupt opening another address in it.
@@ -348,6 +346,8 @@ async function sessionEnded(context: BrowserContext) {
   await page.close();
 }
 
+// The owner invites a person, who makes an account and joins. The person
+// changes their password; the owner makes a reset link, then removes them.
 async function people(owner: Page, ownerApi: Api) {
   const created = await ownerApi("/workspaces", "POST", {
     name: "Release team",
