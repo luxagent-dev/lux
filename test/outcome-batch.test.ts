@@ -1,0 +1,114 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { seal } from "../src/secrets.ts";
+import { refreshOutcomes } from "../src/outcome-refresh.ts";
+import { performanceDatabase } from "./performance-database.ts";
+
+test("an authorized batch reserves oldest work, shares quota and filters private responses", async (t) => {
+  const db = await performanceDatabase();
+  t.after(db.close);
+  const pool = db.pool;
+  const owner = "clerk:user_operator";
+  Object.assign(process.env, {
+    LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+    LUX_IDENTITY: "clerk",
+    LUX_OPERATOR_USER_IDS: "user_operator",
+    LUX_OUTCOME_GITHUB_CONNECTION: owner + "/12",
+  });
+  await pool.query(
+    "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,12,'example',99,$2)",
+    [owner, seal("fixture", owner + ":12:github:access")],
+  );
+  await pool.query(`INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix,urgent)
+ SELECT '__public_catalog__','org/project',i,'organic','unknown','unknown',i>9900 FROM generate_series(1,10000) i`);
+  const at = new Date().toISOString();
+  const requests: Request[] = [];
+  const resetAt = new Date(Date.now() + 1800000).toISOString();
+  const tick = () =>
+    refreshOutcomes(pool, Date.now() + 5000, async (input, init) => {
+      const request = new Request(input, init);
+      requests.push(request);
+      const { variables } = await request.clone().json();
+      const data: Record<string, unknown> = {
+        rateLimit: { remaining: 499, resetAt },
+      };
+      for (let i = 0; i < 25; i++) {
+        const number = variables["number" + i];
+        data["p" + i] = {
+          nameWithOwner: "org/project",
+          visibility: number === 1 ? "PRIVATE" : "PUBLIC",
+          pullRequest: {
+            fullDatabaseId: String(5000000000 + number),
+            number,
+            state: "OPEN",
+            createdAt: at,
+            updatedAt: at,
+            closedAt: null,
+            mergedAt: null,
+            headRefOid: "a".repeat(40),
+            mergeCommit: null,
+            timelineItems: {
+              pageInfo: { endCursor: "next", hasNextPage: number === 2 },
+              nodes: [
+                {
+                  __typename: "PullRequestReview",
+                  id: "review-id",
+                  state: "APPROVED",
+                  submittedAt: at,
+                },
+              ],
+            },
+          },
+        };
+      }
+      return Response.json({ data });
+    });
+  await tick();
+  await tick();
+  assert.equal(requests.length, 1);
+  const request = requests[0]!;
+  assert.equal(request.url, "https://api.github.com/graphql");
+  assert.equal(request.headers.get("Authorization"), "Bearer fixture");
+  const { query, variables } = await request.json();
+  assert.doesNotMatch(query, /body|author|login|title|email/i);
+  const numbers = Object.keys(variables)
+    .filter((k) => k.startsWith("number"))
+    .map((k) => variables[k]);
+  assert.equal(numbers.length, 25);
+  assert.equal(numbers.filter((n) => n > 9900).length, 12);
+  assert.ok(numbers.includes(1) && numbers.includes(13));
+  const backlog = (await pool.query("SELECT * FROM lux_outcome_backlog"))
+    .rows[0];
+  assert.equal(backlog.unchecked, "9976");
+  assert.equal(backlog.retrying, "1");
+  assert.equal(backlog.anonymous_requests, 0);
+  assert.equal(backlog.last_error, "rate_limit");
+  assert.equal(backlog.resume_at.toISOString(), resetAt);
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT FROM lux_outcome_decisions WHERE kind='approved'",
+      )
+    ).rowCount,
+    24,
+  );
+  const rows = (
+    await pool.query(
+      "SELECT * FROM lux_outcome_pulls WHERE number<=2 ORDER BY number",
+    )
+  ).rows;
+  assert.equal(rows[0].github_id, null);
+  assert.equal(rows[1].github_id, "5000000002");
+  assert.equal(rows[1].timeline_cursor, "next");
+  assert.ok(rows[1].due_at <= new Date());
+  await pool.query("UPDATE lux_outcome_budget SET resume_at=now()");
+  process.env.LUX_OPERATOR_USER_IDS = "";
+  await tick();
+  assert.equal(requests.length, 1);
+  assert.equal(
+    (await pool.query("SELECT last_error FROM lux_outcome_backlog")).rows[0]
+      .last_error,
+    "connection",
+  );
+});

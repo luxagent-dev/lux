@@ -72,7 +72,7 @@ test("refresh deduplicates pages, follows the public timeline and ignores stale 
       (r) =>
         r.url.startsWith("https://api.github.com/repos/org/project/") &&
         !r.headers.has("authorization") &&
-        r.redirect === "error",
+        r.redirect === "manual",
     ),
   );
   const rows = await history();
@@ -98,10 +98,12 @@ test("refresh deduplicates pages, follows the public timeline and ignores stale 
   await notify(at);
   const tags: string[] = [];
   await tick(async (_url, init) => {
-    tags.push(new Headers(init?.headers).get("If-None-Match")!);
+    const tag = new Headers(init?.headers).get("If-None-Match");
+    if (!tag) return Response.json(events);
+    tags.push(tag);
     return new Response(null, { status: 304 });
   });
-  assert.deepEqual(tags, ['"pr"', '"events"']);
+  assert.deepEqual(tags, ['"pr"']);
   await notify(at);
   assert.ok((await current()).due_at > Date.now());
   await due();
@@ -164,5 +166,79 @@ test("budget, expired claims and deletion bound work during concurrent dispatch"
   assert.equal(
     (await pool.query("SELECT FROM lux_outcome_decisions")).rowCount,
     0,
+  );
+});
+
+test("a shorter timeline still reports decisions that moved to page one", async (t) => {
+  const db = await performanceDatabase();
+  t.after(db.close);
+  const pool = db.pool;
+  await pool.query(
+    "INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix) VALUES('__public_catalog__','org/project',42,'organic','unknown','unknown')",
+  );
+  const first = Array.from({ length: 100 }, () => ({ event: "commented" }));
+  const tick = (request: typeof fetch) =>
+    refreshOutcomes(pool, Date.now() + 5000, request);
+  await tick(async (url) =>
+    String(url).endsWith("/pulls/42")
+      ? Response.json(pull)
+      : String(url).endsWith("page=1")
+        ? Response.json(first, { headers: { link: '<next>; rel="next"' } })
+        : Response.json(first.slice(0, 5)),
+  );
+  await pool.query("UPDATE lux_outcome_pulls SET due_at=now()");
+  await tick(async (url) =>
+    String(url).endsWith("/pulls/42")
+      ? Response.json(pull)
+      : Response.json(
+          String(url).endsWith("page=1")
+            ? [...first.slice(0, 95), ...events.slice(0, 3)]
+            : [],
+        ),
+  );
+  assert.equal(
+    (await pool.query("SELECT FROM lux_outcome_decisions")).rowCount,
+    3,
+  );
+});
+
+test("repository redirects require a public pull with the same immutable identity", async (t) => {
+  const db = await performanceDatabase();
+  t.after(db.close);
+  const pool = db.pool;
+  await pool.query(
+    "INSERT INTO lux_outcome_pulls(owner,repository,number,github_id,context,discovery,fix) VALUES('__public_catalog__','org/old',42,345,'unknown','lux','lux')",
+  );
+  const reads: string[] = [];
+  const tick = (id: number) =>
+    refreshOutcomes(pool, Date.now() + 5000, async (url) => {
+      const path = String(url);
+      reads.push(path);
+      if (path.endsWith("old/pulls/42"))
+        return new Response(null, {
+          status: 301,
+          headers: {
+            location: "https://api.github.com/repositories/951/pulls/42",
+          },
+        });
+      if (path.endsWith("/pulls/42")) return Response.json({ ...pull, id });
+      return Response.json(events);
+    });
+  await tick(500);
+  assert.equal(
+    (await pool.query("SELECT state FROM lux_outcome_pulls")).rows[0].state,
+    null,
+  );
+  await pool.query("UPDATE lux_outcome_pulls SET due_at=now()");
+  await tick(345);
+  assert.equal(
+    (await pool.query("SELECT state FROM lux_outcome_pulls")).rows[0].state,
+    "open",
+  );
+  assert.ok(reads.some((p) => p.includes("org/project/issues/42/timeline")));
+  assert.equal(
+    (await pool.query("SELECT requests FROM lux_outcome_budget")).rows[0]
+      .requests,
+    reads.length,
   );
 });

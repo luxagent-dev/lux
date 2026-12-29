@@ -73,13 +73,17 @@ CREATE TABLE lux_outcome_pulls (
   head_sha text,merge_sha text,
   due_at timestamptz NOT NULL DEFAULT now(),
   checked_at timestamptz,attempts integer NOT NULL DEFAULT 0,
-  lease uuid,notified_at timestamptz,
+  lease uuid,notified_at timestamptz,urgent boolean NOT NULL DEFAULT false,
+  timeline_cursor text,history_checked_at timestamptz,
+  current_repository text CHECK(current_repository ~ '^[a-z0-9-]+/[a-z0-9_.-]+$'),
+  redirect_id bigint CHECK(redirect_id>0),
   pull_etag text,timeline_etag text,page integer NOT NULL DEFAULT 1,
   history_due boolean NOT NULL DEFAULT false,
   UNIQUE(owner,repository,number),UNIQUE(owner,github_id),UNIQUE(owner,id)
 );
 CREATE INDEX lux_outcome_due ON lux_outcome_pulls(due_at,id);
-CREATE INDEX lux_outcome_notification ON lux_outcome_pulls(repository,number);
+CREATE INDEX lux_outcome_urgent ON lux_outcome_pulls(due_at,id) WHERE urgent;
+CREATE INDEX lux_outcome_notification ON lux_outcome_pulls(github_id,number);
 
 CREATE TABLE lux_outcome_publications (
   owner text NOT NULL,pull_id bigint NOT NULL,
@@ -121,7 +125,7 @@ CREATE TABLE lux_outcome_decisions (
 -- Reopening invalidates a rejection for the previous close. An annotation
 -- cannot establish a merge or turn a closed pull into a revert.
 CREATE VIEW lux_outcome_current AS
-SELECT p.owner,p.id,p.github_id,p.number,p.repository,p.context,p.discovery,p.fix,
+SELECT p.owner,p.id,p.github_id,p.number,coalesce(p.current_repository,p.repository) AS repository,p.context,p.discovery,p.fix,
   p.updated_at,p.closed_at,p.merged_at,p.head_sha,p.merge_sha,
   CASE WHEN p.merged_at IS NOT NULL AND EXISTS (
     SELECT FROM lux_outcome_decisions d WHERE d.pull_id=p.id AND d.kind='revert'
@@ -140,8 +144,23 @@ FROM lux_outcome_pulls p LEFT JOIN LATERAL (
 CREATE TABLE lux_outcome_budget (
   singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
   window_start timestamptz NOT NULL DEFAULT now(),requests integer NOT NULL DEFAULT 0,
-  resume_at timestamptz NOT NULL DEFAULT now()
+  resume_at timestamptz NOT NULL DEFAULT now(),
+  graph_remaining integer,graph_reset_at timestamptz,
+  last_error text CHECK(last_error IN ('connection','rate_limit','request'))
 );
 INSERT INTO lux_outcome_budget DEFAULT VALUES;
+-- Read on demand, never count the whole queue on a cron tick.
+CREATE VIEW lux_outcome_backlog AS
+SELECT q.*,b.window_start,b.requests AS anonymous_requests,b.resume_at,
+  b.graph_remaining,b.graph_reset_at,b.last_error
+FROM lux_outcome_budget b CROSS JOIN (
+  SELECT count(*) AS tracked,count(*) FILTER(WHERE due_at<=now()) AS due,
+    count(*) FILTER(WHERE due_at<=now() AND urgent) AS urgent_due,
+    count(*) FILTER(WHERE attempts>0) AS retrying,
+    count(*) FILTER(WHERE checked_at IS NULL) AS unchecked,
+    now()-min(due_at) FILTER(WHERE due_at<=now()) AS oldest_wait,
+    min(checked_at) AS oldest_check
+  FROM lux_outcome_pulls
+) q;
 INSERT INTO lux_migrations(version) VALUES(100);
 COMMIT;

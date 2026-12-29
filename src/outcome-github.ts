@@ -20,8 +20,9 @@ export async function notifyPull(store: PostgresStore, payload: unknown) {
   if (!parsed.success) return;
   const { repository, pull_request: pull } = parsed.data;
   await store.query(
-    `UPDATE lux_outcome_pulls SET notified_at=$4,history_due=false,due_at=least(due_at,now()),lease=NULL
-   WHERE repository=$1 AND number=$2 AND github_id=$3
+    `UPDATE lux_outcome_pulls SET notified_at=$4,urgent=true,current_repository=$1,redirect_id=NULL,
+     due_at=CASE WHEN lease IS NULL AND attempts=0 THEN least(due_at,now()) ELSE due_at END
+   WHERE number=$2 AND github_id=$3
      AND (notified_at IS NULL OR notified_at<$4)
      AND (updated_at IS NULL OR updated_at<=$4)`,
     [repository.full_name.toLowerCase(), pull.number, pull.id, pull.updated_at],
@@ -55,13 +56,21 @@ const transition = z.object({
     "head_ref_force_pushed",
     "review_dismissed",
   ]),
-  id,
+  id: id.optional(),
+  node_id: z
+    .string()
+    .regex(/^[\w=-]{1,160}$/)
+    .optional(),
   created_at: time,
   commit_id: sha.nullish(),
 });
 const commit = z.object({ sha, committer: z.object({ date: time }).nullish() });
 const review = z.object({
-  id,
+  id: id.optional(),
+  node_id: z
+    .string()
+    .regex(/^[\w=-]{1,160}$/)
+    .optional(),
   state: z.string().toLowerCase(),
   submitted_at: time.nullish(),
   commit_id: sha.nullish(),
@@ -81,6 +90,7 @@ export function timeline(input: unknown) {
     const type = event.parse(raw).event;
     if (type === "reviewed") {
       const r = review.parse(raw);
+      if (!r.id && !r.node_id) throw new Error("Missing review ID.");
       if (
         ["approved", "changes_requested", "commented", "dismissed"].includes(
           r.state,
@@ -88,7 +98,7 @@ export function timeline(input: unknown) {
       )
         decisions.push({
           kind: r.state,
-          evidence: "review:" + r.id,
+          evidence: "review:" + (r.node_id ?? r.id),
           occurred_at: r.submitted_at,
           revision: r.commit_id,
         });
@@ -102,9 +112,10 @@ export function timeline(input: unknown) {
       });
     } else if (transition.shape.event.safeParse(type).success) {
       const e = transition.parse(raw);
+      if (!e.node_id && !e.id) throw new Error("Missing event ID.");
       decisions.push({
         kind: type === "review_dismissed" ? "dismissed" : type,
-        evidence: "event:" + e.id,
+        evidence: "event:" + (e.node_id ?? e.id),
         occurred_at: e.created_at,
         revision: e.commit_id,
       });
