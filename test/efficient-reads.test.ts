@@ -9,6 +9,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
+import { putEvidence } from "../src/evidence-bucket.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
@@ -510,6 +511,42 @@ test(
             `Expected 2–8 concurrent downloads, got ${peak}`,
           );
           receipt.fragmentPeakDownloads = peak;
+          // A full run contains both the parts and their parent.
+          downloads.length = 0;
+          await store.forRun("evidence", run.id);
+          const partDownloads = downloads.filter((file) =>
+            parts.some((part) => file === `${part.id}.json`),
+          ).length;
+          // Simulate a previously saved manifest without using today's writer.
+          const legacy = {
+            ...parent,
+            id: randomUUID(),
+            trace: {
+              ...parent.trace!,
+              parts: [parts[0]!.id, parts[0]!.id],
+              payloadHash: createHash("sha256")
+                .update("start;" + bodies[0]!.repeat(2))
+                .digest("hex"),
+            },
+          };
+          const blob = await putEvidence(owner, legacy);
+          downloads.length = 0;
+          const result = await Promise.allSettled([
+            store.hydrate({ ...legacy, blob }),
+          ]);
+          const repeatDownloads = downloads.filter(
+            (file) => file === `${parts[0]!.id}.json`,
+          ).length;
+          t.diagnostic(
+            JSON.stringify({
+              partDownloads,
+              repeatDownloads,
+              legacy: result[0].status,
+            }),
+          );
+          assert.equal(result[0].status, "rejected");
+          assert.equal(repeatDownloads, 0);
+          assert.equal(partDownloads, parts.length);
           const path = [...blobs.keys()].find((key) =>
             key.endsWith(`/${parts[0]!.id}.json`),
           )!;

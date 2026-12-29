@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
@@ -1001,6 +1001,60 @@ test(
         /outside this run/,
       );
       assert.equal((await alice.get("run", run.id)).candidateId, undefined);
+
+      // A valid split item goes through staging and the locked insert. Both
+      // checks see the same immutable part, even when an ID changes case.
+      const beforeTrace = objectReads;
+      const payload = { text: "x".repeat(30001) };
+      const split = await saveTrace(
+        remote,
+        run,
+        traceStep(run, "split", {
+          type: "message",
+          name: "Message",
+          status: "completed",
+          timing: "observed",
+        }),
+        payload,
+      );
+      const saveReads = objectReads - beforeTrace;
+      const [partId] = split.trace!.parts!;
+      assert(partId);
+      const first = JSON.stringify(payload).slice(0, 30000);
+      const tail = JSON.stringify(payload).slice(30000);
+      const beforeRepeat = objectReads;
+      const repeated = await Promise.allSettled([
+        remote.insert("evidence", {
+          runId: run.id,
+          phase: "explore",
+          contextId: run.id,
+          kind: "trace",
+          action: split.action,
+          observation: { body: first },
+          trace: {
+            ...split.trace!,
+            source: "repeated",
+            parts: [partId, partId.toUpperCase(), partId],
+            payloadHash: createHash("sha256")
+              .update(first + tail + tail + tail)
+              .digest("hex"),
+          },
+        }),
+      ]);
+      t.diagnostic(
+        JSON.stringify({
+          saveReads,
+          repeatReads: objectReads - beforeRepeat,
+          repeated: repeated[0].status,
+        }),
+      );
+      assert.equal(repeated[0].status, "rejected");
+      assert.equal(objectReads, beforeRepeat);
+      assert.equal(saveReads, 1);
+      assert.equal(
+        (await remote.get("evidence", split.id)).observation.body,
+        JSON.stringify(payload),
+      );
 
       // A worker checks its run about once a second. Reads have no effect to
       // replay, so they keep no receipt and do not wait for the account lock
