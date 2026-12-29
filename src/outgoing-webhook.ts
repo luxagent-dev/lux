@@ -570,11 +570,15 @@ export async function queueNotReproduced(store: PostgresStore, run: Run) {
       (id,owner,webhook_id,event_type,event_key,event_payload)
      SELECT gen_random_uuid(),$1,webhook_id,'finding.not_reproduced',$2,$3::jsonb
      FROM lux_webhook_deliveries WHERE owner=$1 AND finding_id::text=$2 AND status<>'failed'
+       AND NOT EXISTS (
+         SELECT 1 FROM lux_run_data_deletions WHERE owner=$1 AND run_id=$4
+       )
      ON CONFLICT DO NOTHING`,
     [
       store.owner,
       findingId,
       JSON.stringify({ summary: "", findingId, run: { id: run.id } }),
+      finding.runId,
     ],
   );
 }
@@ -1137,7 +1141,9 @@ export const sendableDeliveries = `lux_webhook_deliveries d
        JOIN lux_webhooks w ON w.id=d.webhook_id
        AND NOT EXISTS (SELECT 1 FROM lux_run_data_deletions x WHERE x.owner=d.owner AND
          (x.run_id::text=d.event_payload#>>'{run,id}' OR EXISTS
-           (SELECT 1 FROM lux_records f WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND f.data->>'runId'=x.run_id::text)))
+           (SELECT 1 FROM lux_records f WHERE f.owner=d.owner AND f.kind='finding'
+            AND (f.id=d.finding_id OR (d.event_type='finding.not_reproduced' AND f.id::text=d.event_payload->>'findingId'))
+            AND f.data->>'runId'=x.run_id::text)))
        WHERE NOT ${removedOwner("d.owner")}
        AND (w.kind<>'discord' OR d.finding_id IS NULL OR EXISTS (SELECT 1 FROM lux_records f JOIN lux_records r ON r.owner=f.owner AND r.kind='run' AND r.id=(f.data->>'runId')::uuid WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND (r.data->>'state' IN ('completed','stopped','failed') OR (r.data->>'state'='blocked' AND r.data ? 'completedAt')))) AND d.attempts<${DELIVERY_ATTEMPTS}`;
 async function claimDelivery() {
