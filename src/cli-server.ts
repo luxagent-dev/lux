@@ -7,11 +7,11 @@ import {
   removeCliConfig,
   writeCliConfig,
 } from "./cli-config.ts";
+import { HOSTED_SERVER } from "./hosted-service.ts";
 
 // Which Lux server the lux command talks to, and with which API token.
 // LUX_API_TOKEN (with LUX_URL) wins over the server saved by lux login, so
 // scripts and agents never depend on a person's saved sign-in.
-export const HOSTED_SERVER = "https://luxagent.dev";
 const FILE = "server.json";
 const TOKEN = /^lux_[A-Za-z0-9_-]{43}$/;
 

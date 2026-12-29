@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { parse } from "yaml";
 import { docsCommands } from "../scripts/ci-docs.mjs";
-import { pageSelector } from "../scripts/ci-pages.mjs";
+import { automationTests, pageSelector } from "../scripts/ci-pages.mjs";
 import { ciCommands } from "../scripts/mini-backup.mjs";
 
 test("only affected page checks run", async () => {
@@ -41,6 +41,8 @@ test("only affected page checks run", async () => {
     "test/repository-finding-browser.ts",
     "test/connect-repository-browser.ts",
     "test/repository-investigation.test.ts",
+    "test/enterprise-service-accounts.ts",
+    "test/enterprise-directory.ts",
     "test/enterprise-fixture.ts",
     "scripts/ci-repository.mjs",
     "scripts/build-native-browser.mjs",
@@ -49,6 +51,7 @@ test("only affected page checks run", async () => {
     assert.deepEqual(select([path]), ["ci:repository"], path);
   for (const path of [
     "src/github-source.ts",
+    "src/automation-grants.ts",
     "test/local-server.ts",
     "web/main.tsx",
     "web/style.css",
@@ -166,6 +169,7 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
     "test/repository-finding-browser.ts",
     "test/connect-repository-browser.ts",
     "test/repository-investigation.test.ts",
+    ...automationTests,
     "web/style.css",
     "scripts/build-web.mjs",
     "scripts/ci-browser-tools.sh",

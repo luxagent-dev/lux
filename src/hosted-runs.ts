@@ -7,6 +7,10 @@ import { requireAgentExecution } from "./connectors.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { isPersonRemoved } from "./account-status.ts";
 import { workspaceAutomationAccess } from "./service-accounts.ts";
+import {
+  AutomationDenied,
+  AutomationLookupError,
+} from "./automation-grants.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { prepareVerification } from "./verification.ts";
 import { launchDefaults } from "./launch-defaults.ts";
@@ -176,9 +180,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
       return;
     }
     if (!agent.nextRunAt || agent.nextRunAt > Date.now()) return;
-    try {
-      await workspaceAutomationAccess(store, agent);
-    } catch (error) {
+    const disable = async (error: AutomationDenied) => {
       logFailure("A schedule was turned off", error, {
         owner: store.owner,
         agentId,
@@ -187,13 +189,16 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
         intervalMinutes: 0,
         cronExpression: undefined,
         nextRunAt: undefined,
-        scheduleDisabledReason:
-          error instanceof Error
-            ? error.message
-            : "Workspace automation is unavailable.",
+        scheduleDisabledReason: error.message,
       });
       await queueScheduleCompletion(store, updated);
-      return;
+    };
+    try {
+      await workspaceAutomationAccess(store, agent);
+    } catch (error) {
+      if (error instanceof AutomationDenied) return disable(error);
+      // Roll back and leave the run due for the next dispatch.
+      throw error;
     }
     const advance = async (from: number, reason?: string) => {
       const nextRunAt = nextEligibleScheduleTime(agent, from);
@@ -290,6 +295,9 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
       await store.query("RELEASE SAVEPOINT scheduled_admission");
     } catch (error) {
       await store.query("ROLLBACK TO SAVEPOINT scheduled_admission");
+      // Admission rechecks the identity after the schedule checks above.
+      if (error instanceof AutomationLookupError) throw error;
+      if (error instanceof AutomationDenied) return disable(error);
       const full = error instanceof AdmissionCapacityError;
       const retry = full ? scheduleRetry(agent, Date.now()) : undefined;
       if (retry) {
@@ -466,6 +474,17 @@ export async function enqueue(
     }
 
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
+    // Checks and repairs replay the finding's workload. Only the new run
+    // uses the agent's current automation identity, under the workspace lock.
+    if (
+      (findingId || repairRequest) &&
+      !currentWorkspaceRequest() &&
+      store.owner.startsWith("workspace:")
+    ) {
+      const current = await store.get("agent", agent.id);
+      // Archiving stops new agent runs. Existing findings keep their snapshot.
+      agent.automationId = current.automationId;
+    }
     const automation = !currentWorkspaceRequest()
       ? await workspaceAutomationAccess(store, agent)
       : undefined;

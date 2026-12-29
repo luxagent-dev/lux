@@ -9,7 +9,7 @@ import {
   verifiedAddresses,
 } from "./clerk-identity.ts";
 import { personOwner, requirePersonId } from "./identity.ts";
-import { ensure } from "./domain.ts";
+import { ensure, UserError } from "./domain.ts";
 import {
   cancelInvitationsTo,
   endAdministratorAccess,
@@ -341,27 +341,36 @@ export async function directoryEnabled(
 export async function workspaceOwnerActive(
   store: PostgresStore,
   actor: string,
+  parallelReads = false,
 ) {
   const current = await policy(store);
   if (current?.enabled) {
-    const member = await nativeMember(current.organization_id, actor);
+    const readUser = async () =>
+      clerkClient()
+        .users.getUser(requirePersonId(actor))
+        .catch((error) => {
+          if (error.status === 404) return null;
+          throw error;
+        });
+    const membership = nativeMember(current.organization_id, actor);
+    const pendingUser = parallelReads ? readUser() : undefined;
+    // A revoked membership is decisive even if the user request fails.
+    // Handle early rejection here and await the original promise below.
+    pendingUser?.catch(() => {});
+    const member = await membership;
     if (
       !member ||
       directoryInput.shape.roles.parse(current.roles)[member.role] !== "admin"
     )
       return false;
-    const user = await clerkClient()
-      .users.getUser(requirePersonId(actor))
-      .catch((error) => {
-        if (error.status === 404) return null;
-        throw error;
-      });
+    const user = await (pendingUser ?? readUser());
     if (!user) return false;
     try {
       requireIdentityEnabled(user);
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      if (error instanceof UserError && error.status === 403) return false;
+      throw error;
     }
   }
   return !!(

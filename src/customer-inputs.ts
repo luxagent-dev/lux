@@ -1,5 +1,7 @@
 import { runLogQuery } from "./run-log-inputs.ts";
+import { feedbackSchema } from "./feedback-inputs.ts";
 import {
+  ciRunsQuery,
   operatorAccountsQuery,
   operatorRunsQuery,
   overviewQuery,
@@ -197,6 +199,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
   "GET /runs/{id}/logs": runLogQuery,
   "GET /workspace/usage": projectUsageQuery,
   "GET /operator/overview": overviewQuery,
+  "GET /operator/ci": ciRunsQuery,
   "GET /operator/runs": operatorRunsQuery,
   "GET /operator/accounts": operatorAccountsQuery,
   "GET /operator/shared-runs/{id}": supportReadQuery,
@@ -264,6 +267,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /workspace/transfer": workspaceTransferInput,
   "PATCH /workspace/members/{id}": workspaceRoleInput,
   "POST /diagnostics/browser": browserDiagnosticSchema,
+  "POST /feedback": feedbackSchema,
   "POST /findings/{id}/github-issue": githubIssueInputSchema,
   "POST /runs/{id}/budget": runBudgetSchema,
   "POST /runs/{id}/support-access": supportAccessSchema,

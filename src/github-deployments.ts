@@ -9,11 +9,15 @@ import {
 } from "node:crypto";
 import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
+import {
+  AutomationLookupError,
+  requireAutomationAuthority,
+} from "./automation-grants.ts";
 import { ensure, UserError } from "./domain.ts";
 import { logFailure } from "./observability.ts";
 import { enqueue } from "./hosted-runs.ts";
 import { checkFixesAfterDeploy } from "./fix-request.ts";
-import { PostgresStore } from "./postgres.ts";
+import { database, PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
 import { deploymentRuleSchema } from "./deployment-inputs.ts";
 import {
@@ -179,14 +183,14 @@ export const gh = {
 export async function github<T>(
   schema: z.ZodType<T>,
   path: string,
-  token: string,
+  token?: string, // Public data can be read without one.
   init?: Omit<RequestInit, "headers"> & { headers?: Record<string, string> },
 ): Promise<T> {
   const response = await fetch(`https://api.github.com${path}`, {
     ...init,
     headers: {
       Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       "X-GitHub-Api-Version": "2022-11-28",
       ...init?.headers,
     },
@@ -579,6 +583,7 @@ export async function installationRepositoryPage(
 export async function saveDeploymentRule(store: PostgresStore, input: unknown) {
   const data = deploymentRuleSchema.parse(input);
   const agent = await store.get("agent", data.agentId);
+  requireAutomationAuthority(store, agent.automationId);
   ensure(
     agent.maxCostCents && agent.maxCostCents > 0,
     "Set a cost limit on this agent first.",
@@ -603,6 +608,8 @@ export async function saveDeploymentRule(store: PostgresStore, input: unknown) {
   );
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
+    const selected = await store.get("agent", data.agentId);
+    requireAutomationAuthority(store, selected.automationId);
     const existing = await store.query(
       "SELECT 1 FROM lux_deployment_rules WHERE owner=$1 AND repository_id=$2 AND environment=$3",
       [store.owner, data.repositoryId, data.environment],
@@ -663,6 +670,7 @@ export async function changeDeploymentRule(
         );
         ensure(current.rows[0], "Deployment rule not found.", 404);
         const agent = await store.get("agent", current.rows[0].agent_id);
+        requireAutomationAuthority(store, agent.automationId);
         ensure(
           agent.maxCostCents && agent.maxCostCents > 0,
           "Set a cost limit on this agent first.",
@@ -785,112 +793,184 @@ export async function receiveGithubWebhook(
       });
       continue;
     }
-    let deployedProject: string | undefined;
-    await account.transaction(async () => {
-      const current = (
+    await startProductionDeployment(account, rule.id, event.deployment.id, {
+      statusId: event.deployment_status.id,
+      repository: event.repository.full_name,
+      installationId: event.installation.id,
+    });
+  }
+}
+
+// A duplicate webhook never claims a pending event. Only dispatch retries it,
+// under the same workspace lock and with the same admission checks.
+async function startProductionDeployment(
+  account: PostgresStore,
+  ruleId: string,
+  deploymentId: number,
+  delivery?: { statusId: number; repository: string; installationId: number },
+) {
+  let deployedProject: string | undefined;
+  await account.transaction(async () => {
+    const current = (
+      await account.query(
+        "SELECT agent_id,installation_id,repository_id,repository_name,max_runs_per_day FROM lux_deployment_rules WHERE owner=$1 AND id=$2 AND enabled AND environment='production'",
+        [account.owner, ruleId],
+      )
+    ).rows[0];
+    let repositoryName: string;
+    if (delivery) {
+      if (
+        !current ||
+        Number(current.installation_id) !== delivery.installationId
+      )
+        return;
+      const inserted = await account.query(
+        `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result) VALUES($1,$2,$3,'skipped')
+           ON CONFLICT DO NOTHING RETURNING rule_id`,
+        [ruleId, deploymentId, delivery.statusId],
+      );
+      if (!inserted.rowCount) return;
+      repositoryName = delivery.repository;
+    } else {
+      const retry = (
         await account.query(
-          "SELECT agent_id,installation_id,repository_id,repository_name,max_runs_per_day FROM lux_deployment_rules WHERE owner=$1 AND id=$2 AND enabled",
-          [rule.owner, rule.id],
+          `UPDATE lux_deployment_events e SET result='skipped',next_attempt_at=NULL,
+             retry_agent_id=NULL,retry_installation_id=NULL,retry_repository=NULL
+           FROM lux_deployment_events pending
+           WHERE e.rule_id=$1 AND e.deployment_id=$2 AND e.result='pending' AND e.next_attempt_at<=now()
+             AND pending.rule_id=e.rule_id AND pending.deployment_id=e.deployment_id
+           RETURNING pending.retry_agent_id,pending.retry_installation_id,pending.retry_repository`,
+          [ruleId, deploymentId],
         )
       ).rows[0];
-      if (!current) return;
-      const existing = await account.query(
-        `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result) VALUES($1,$2,$3,'skipped')
-         ON CONFLICT DO NOTHING RETURNING rule_id`,
-        [rule.id, event.deployment.id, event.deployment_status.id],
+      if (
+        !retry ||
+        !current ||
+        current.agent_id !== retry.retry_agent_id ||
+        current.installation_id !== retry.retry_installation_id
+      )
+        return;
+      repositoryName = retry.retry_repository;
+    }
+    const daily = await account.query(
+      "SELECT count(*)::int AS count FROM lux_deployment_events WHERE rule_id=$1 AND result='queued' AND created_at>now()-interval '24 hours'",
+      [ruleId],
+    );
+    if (daily.rows[0].count >= current.max_runs_per_day) {
+      const reason = "Daily deployment run limit reached.";
+      await account.query(
+        "UPDATE lux_deployment_events SET reason=$3 WHERE rule_id=$1 AND deployment_id=$2",
+        [ruleId, deploymentId, reason],
       );
-      if (!existing.rowCount) return;
-      const daily = await account.query(
-        "SELECT count(*)::int AS count FROM lux_deployment_events WHERE rule_id=$1 AND result='queued' AND created_at>now()-interval '24 hours'",
-        [rule.id],
+      await account.query(
+        "UPDATE lux_deployment_rules SET last_result=$2,updated_at=now() WHERE id=$1",
+        [ruleId, reason],
       );
-      if (daily.rows[0].count >= current.max_runs_per_day) {
-        const reason = "Daily deployment run limit reached.";
+      return;
+    }
+    await account.query("SAVEPOINT deployment_admission");
+    try {
+      const repository = await github(
+        gh.repositoryId,
+        `/repos/${repositoryName}`,
+        await userAccessToken(account, current.installation_id),
+      );
+      ensure(
+        repository.id === Number(current.repository_id),
+        "GitHub repository access changed.",
+        409,
+      );
+      if (current.repository_name !== repositoryName)
         await account.query(
-          "UPDATE lux_deployment_events SET reason=$3 WHERE rule_id=$1 AND deployment_id=$2",
-          [rule.id, event.deployment.id, reason],
+          "UPDATE lux_deployment_rules SET repository_name=$2 WHERE id=$1",
+          [ruleId, repositoryName],
         );
+      const agent = await account.get("agent", current.agent_id);
+      ensure(
+        agent.maxCostCents && agent.maxCostCents > 0,
+        "Set a cost limit on this agent first.",
+        409,
+      );
+      const run = await enqueue(
+        account,
+        current.agent_id,
+        false,
+        undefined,
+        "deployment",
+      );
+      await account.update("run", run.id, {
+        deployment: {
+          repository: repositoryName,
+          deploymentId,
+          environment: "production",
+          url: `https://github.com/${repositoryName}/deployments/${deploymentId}`,
+        },
+      });
+      await account.query(
+        "UPDATE lux_deployment_events SET run_id=$3,result='queued',created_at=now() WHERE rule_id=$1 AND deployment_id=$2",
+        [ruleId, deploymentId, run.id],
+      );
+      await account.query(
+        "UPDATE lux_deployment_rules SET last_run_id=$2,last_result='Run queued.',updated_at=now() WHERE id=$1",
+        [ruleId, run.id],
+      );
+      await account.query("RELEASE SAVEPOINT deployment_admission");
+      deployedProject = agent.projectId;
+    } catch (error) {
+      await account.query("ROLLBACK TO SAVEPOINT deployment_admission");
+      logFailure("A deployment could not start its run", error, {
+        owner: account.owner,
+      });
+      if (error instanceof AutomationLookupError) {
         await account.query(
-          "UPDATE lux_deployment_rules SET last_result=$2,updated_at=now() WHERE id=$1",
-          [rule.id, reason],
+          `UPDATE lux_deployment_events SET result='pending',next_attempt_at=now()+interval '1 minute',
+             retry_agent_id=$3,retry_installation_id=$4,retry_repository=$5
+             WHERE rule_id=$1 AND deployment_id=$2`,
+          [
+            ruleId,
+            deploymentId,
+            current.agent_id,
+            current.installation_id,
+            repositoryName,
+          ],
         );
         return;
       }
-      await account.query("SAVEPOINT deployment_admission");
-      try {
-        const repository = await github(
-          gh.repositoryId,
-          `/repos/${event.repository.full_name}`,
-          await userAccessToken(account, current.installation_id),
-        );
-        ensure(
-          repository.id === Number(current.repository_id),
-          "GitHub repository access changed.",
-          409,
-        );
-        if (current.repository_name !== event.repository.full_name)
-          await account.query(
-            "UPDATE lux_deployment_rules SET repository_name=$2 WHERE id=$1",
-            [rule.id, event.repository.full_name],
-          );
-        const agent = await account.get("agent", current.agent_id);
-        ensure(
-          agent.maxCostCents && agent.maxCostCents > 0,
-          "Set a cost limit on this agent first.",
-          409,
-        );
-        const run = await enqueue(
-          account,
-          current.agent_id,
-          false,
-          undefined,
-          "deployment",
-        );
-        await account.update("run", run.id, {
-          deployment: {
-            repository: event.repository.full_name,
-            deploymentId: event.deployment.id,
-            environment,
-            url: `https://github.com/${event.repository.full_name}/deployments/${event.deployment.id}`,
-          },
-        });
-        await account.query("RELEASE SAVEPOINT deployment_admission");
-        deployedProject = agent.projectId;
-        await account.query(
-          "UPDATE lux_deployment_events SET run_id=$3,result='queued' WHERE rule_id=$1 AND deployment_id=$2",
-          [rule.id, event.deployment.id, run.id],
-        );
-        await account.query(
-          "UPDATE lux_deployment_rules SET last_run_id=$2,last_result='Run queued.',updated_at=now() WHERE id=$1",
-          [rule.id, run.id],
-        );
-      } catch (error) {
-        await account.query("ROLLBACK TO SAVEPOINT deployment_admission");
-        logFailure("A deployment could not start its run", error, {
-          owner: account.owner,
-        });
-        const reason =
-          error instanceof UserError
-            ? error.message
-            : "Lux could not start this run.";
-        await account.query(
-          "UPDATE lux_deployment_events SET reason=$3 WHERE rule_id=$1 AND deployment_id=$2",
-          [rule.id, event.deployment.id, reason],
-        );
-        await account.query(
-          "UPDATE lux_deployment_rules SET last_result=$2,updated_at=now() WHERE id=$1",
-          [rule.id, reason],
-        );
-      }
-    });
-    // Findings someone marked fixed get one check after this deploy. Each
-    // check starts in its own transaction, after the deploy run is saved.
-    if (deployedProject)
-      await checkFixesAfterDeploy(
-        account,
-        deployedProject,
-        String(event.deployment.id),
+      const reason =
+        error instanceof UserError
+          ? error.message
+          : "Lux could not start this run.";
+      await account.query(
+        "UPDATE lux_deployment_events SET reason=$3 WHERE rule_id=$1 AND deployment_id=$2",
+        [ruleId, deploymentId, reason],
       );
+      await account.query(
+        "UPDATE lux_deployment_rules SET last_result=$2,updated_at=now() WHERE id=$1",
+        [ruleId, reason],
+      );
+    }
+  });
+  // Findings someone marked fixed get one check after this deploy. Each
+  // check starts in its own transaction, after the deploy run is saved.
+  if (deployedProject)
+    await checkFixesAfterDeploy(account, deployedProject, String(deploymentId));
+}
+
+export async function retryDeployments(deadline: number) {
+  const pool = database();
+  const pending = await pool.query(
+    `SELECT r.owner,e.rule_id,e.deployment_id FROM lux_deployment_events e
+     JOIN lux_deployment_rules r ON r.id=e.rule_id
+     WHERE e.result='pending' AND e.next_attempt_at<=now()
+     ORDER BY e.next_attempt_at,e.rule_id,e.deployment_id LIMIT 10`,
+  );
+  for (const row of pending.rows) {
+    if (Date.now() >= deadline) break;
+    await startProductionDeployment(
+      new PostgresStore(row.owner, pool),
+      row.rule_id,
+      Number(row.deployment_id),
+    );
   }
 }
 

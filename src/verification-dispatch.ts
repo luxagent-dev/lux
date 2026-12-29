@@ -5,10 +5,10 @@ import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import { enqueue, activeRunCount } from "./hosted-runs.ts";
 import { logFailure } from "./observability.ts";
 import { automaticCheckCents } from "./automatic-check.ts";
+import { AutomationLookupError } from "./automation-grants.ts";
 
 // Unattempted -> queued only after source cleanup, opt-in, and budget admission.
-// Queued -> terminal is the existing run lifecycle. No automatic retry or chain:
-// each root gets one attempt; rejected admission leaves a manual check available.
+// Each root gets one attempt. An unavailable directory has made no decision.
 // The account transaction serializes settings, counters, and run admission.
 export async function enqueueAutomaticVerification(store: PostgresStore) {
   if ((await activeRunCount(store)) > 0) return 0;
@@ -69,6 +69,7 @@ export async function enqueueAutomaticVerification(store: PostgresStore) {
         owner: store.owner,
         runId: candidate.runId,
       });
+      if (error instanceof AutomationLookupError) break;
       // enqueue only reserves/records work; rollback removes partial admission.
       // Persist the failed attempt separately so a cron cannot retry indefinitely.
       await store.transaction(async () => {

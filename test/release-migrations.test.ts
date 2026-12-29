@@ -1,6 +1,8 @@
 // Failures: a forged/expired token, another repo/workflow/branch/environment,
 // another artifact, or an unauthenticated request can run global migrations;
-// migration errors are reported as success; a release token enters a receipt.
+// migration errors are reported as success; a release token enters a receipt;
+// a refused or failed release saves its line count; a line count that cannot be
+// saved stops a release.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -59,6 +61,7 @@ test("only the production release workflow can migrate its exact staged source",
   );
   await assert.rejects(verifyReleaseIdentity(token, "b".repeat(40), keys));
   let migrations = 0;
+  const counted: string[] = [];
   const dependencies = {
     verify: (value: string, source: string) =>
       verifyReleaseIdentity(value, source, keys),
@@ -70,6 +73,9 @@ test("only the production release workflow can migrate its exact staged source",
       };
     },
     checkStorage: async () => ({ passed: true as const }),
+    saveLines: async (source: string) => {
+      counted.push(source);
+    },
   };
   const request = (authorization = `Bearer ${token}`, source = sha) =>
     new Request("https://staged.vercel.app/api/release/migrate", {
@@ -102,6 +108,7 @@ test("only the production release workflow can migrate its exact staged source",
     409,
   );
   assert.equal(migrations, 0);
+  assert.deepEqual(counted, []);
   const result = await releaseMigration(request(), sha, dependencies);
   assert.equal(result.status, 200);
   const receipt = await result.json();
@@ -116,6 +123,7 @@ test("only the production release workflow can migrate its exact staged source",
   });
   assert.equal(JSON.stringify(receipt).includes(token), false);
   assert.equal(migrations, 1);
+  assert.deepEqual(counted, [sha]);
   assert.equal(
     (
       await releaseMigration(request(), sha, {
@@ -126,5 +134,17 @@ test("only the production release workflow can migrate its exact staged source",
       })
     ).status,
     503,
+  );
+  assert.deepEqual(counted, [sha]);
+  assert.equal(
+    (
+      await releaseMigration(request(), sha, {
+        ...dependencies,
+        saveLines: async () => {
+          throw Error("Database unavailable");
+        },
+      })
+    ).status,
+    200,
   );
 });
