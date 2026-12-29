@@ -51,6 +51,7 @@ import type {
   Storage,
   TraceCursor,
   RunSelection,
+  RunRecordSelection,
 } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
@@ -841,16 +842,27 @@ export class PostgresStore implements Storage {
     kind: K,
     runId: string,
     hydrate = true,
-    ids?: string[],
+    only: RunRecordSelection = {},
   ): Promise<Records[K][]> {
+    const values: unknown[] = [this.owner, kind, runId];
+    const matching = [
+      only.ids &&
+        ` AND related.id=ANY($${values.push(only.ids.filter(validId))}::uuid[])`,
+      only.source !== undefined &&
+        ` AND related.data ? 'trace' AND related.data->'trace'->>'source'=$${values.push(only.source)}`,
+      only.trace === false &&
+        " AND related.data->>'kind' IS DISTINCT FROM 'trace'",
+    ]
+      .filter(Boolean)
+      .join("");
     ensure(validId(runId), "run not found.", 404);
     const result = await this.query(
       `SELECT related.data FROM lux_records AS run
        LEFT JOIN lux_records AS related ON related.owner=run.owner
-         AND related.kind=$2 AND related.data->>'runId'=$3${ids ? " AND related.id=ANY($4::uuid[])" : ""}
+         AND related.kind=$2 AND related.data->>'runId'=$3${matching}
        WHERE run.owner=$1 AND run.kind='run' AND run.id=$3::uuid
        ORDER BY related.sequence`,
-      [this.owner, kind, runId, ...(ids ? [ids.filter(validId)] : [])],
+      values,
     );
     ensure(result.rows.length, "run not found.", 404);
     if (kind === "evidence" && (await evidenceExpired(this, runId))) return [];

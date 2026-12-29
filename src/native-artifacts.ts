@@ -89,7 +89,9 @@ async function retainArtifactPass(
       a.path.startsWith(outputs),
   );
   await retainGeneratedFiles(store, run, api, turnId, artifacts, secrets);
-  const saved = await store.forRun("evidence", run.id, false);
+  const saved = await store.forRun("evidence", run.id, false, {
+    trace: false,
+  });
   const findings = await store.forRun("finding", run.id);
   // Evidence is immutable. Reuse only its body within this pass, without
   // retaining screenshots or recordings in the cache.
