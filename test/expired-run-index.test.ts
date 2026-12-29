@@ -4,7 +4,7 @@
 // is planned after a run expires.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { performanceDatabase } from "./performance-database.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { nextDispatchDue } from "../src/dispatch.ts";
