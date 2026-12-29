@@ -68,6 +68,5 @@ if (
     console.log(
       `${process.env.GITHUB_ACTIONS === "true" ? "::warning::" : ""}${warning}`,
     );
-  else
-    console.log(`${size.lines} lines in ${size.files} files outside tests.`);
+  else console.log(`${size.lines} lines in ${size.files} files outside tests.`);
 }
