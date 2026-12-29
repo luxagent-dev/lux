@@ -486,10 +486,6 @@ async function dispatchCurrent(
       log.error("Fix request settlement needs another attempt.", error),
     );
   if (startWork)
-    await retryDeployments(started + 15000).catch((error) =>
-      log.error("Deployment runs need another attempt.", error),
-    );
-  if (startWork)
     await advancePreviewChecks(10, started + 15000).catch((error) =>
       log.error("Preview checks need another attempt.", error),
     );
@@ -929,6 +925,12 @@ async function dispatchCurrent(
   } catch (error) {
     log.error("Hosted agent dispatch needs another attempt.", error);
   }
+  // Each retry waits for GitHub. Workers and hosted agents go first, so a slow
+  // answer cannot leave a silent worker running.
+  if (startWork)
+    await retryDeployments(started + 30000).catch((error) =>
+      log.error("Deployment runs need another attempt.", error),
+    );
   // Reconcile workers first. Rotate failed test cleanups so one unresolved
   // target cannot prevent other tests from being cleaned up.
   const expiredTests = await pool.query(
