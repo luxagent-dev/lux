@@ -451,6 +451,63 @@ test("a verified request on a public fork without an app installation credits bo
   }
 });
 
+test("the app keeps signing when the base or fix branch requires verified commits", async () => {
+  for (const protectedBranch of ["base", "fix"]) {
+    const { store, run, payload, github, calls, close } = await publication();
+    try {
+      run.snapshot.project.repairSettings = repairSettingsSchema.parse({
+        enabled: true,
+        repository: run.repair!.repository,
+        installationId: 42,
+      });
+      run.repairRequesterId = 73;
+      const rules = "/repos/acme/shop/rules/branches/";
+      const base = rules + "trunk?per_page=100&page=1";
+      const fix =
+        rules + encodeURIComponent(run.repair!.branch) + "?per_page=100&page=";
+      if (protectedBranch === "fix") {
+        await assert.rejects(
+          publishRepair(store, run, payload, async (path, method, body) => {
+            if (path === "/user/73")
+              return { id: 73, login: "requester", type: "User" };
+            if (path === base) return [];
+            if (path === fix + "1") throw new Error("Rules unavailable");
+            return github(path, method, body);
+          }),
+          /Rules unavailable/,
+        );
+        assert.deepEqual(writes(calls), []);
+        assert(!store.get("run", run.id).repairPublishing);
+      }
+      const reads: string[] = [];
+      await publishRepair(store, run, payload, async (path, method, body) => {
+        if (path === "/user/73")
+          return { id: 73, login: "requester", type: "User" };
+        if (path.startsWith(rules)) {
+          reads.push(path);
+          if (path === base && protectedBranch === "fix") return [];
+          if (path === fix + "1") return Array(100).fill({ type: "creation" });
+          return [{ type: "required_signatures" }];
+        }
+        return github(path, method, body);
+      });
+      assert.deepEqual(
+        reads,
+        protectedBranch === "base" ? [base] : [base, fix + "1", fix + "2"],
+      );
+      const commit = calls.find((c) => c.path.endsWith("/git/commits"))!.body;
+      assert.deepEqual(commit, {
+        message:
+          "Keep green when the red download ends\n\nCo-authored-by: requester <73+requester@users.noreply.github.com>",
+        parents: [run.repair!.startSha],
+        tree: "c".repeat(40),
+      });
+    } finally {
+      await close();
+    }
+  }
+});
+
 test("unknown requesters and untrusted titles cannot add authors to app commits", async () => {
   for (const account of [
     undefined,
@@ -487,6 +544,8 @@ test("unknown requesters and untrusted titles cannot add authors to app commits"
       const commit = calls.find((c) => c.path.endsWith("/git/commits"))!.body;
       assert.equal(commit.author, undefined);
       assert.equal(commit.committer, undefined);
+      assert.equal(commit.signature, undefined);
+      assert(!calls.some((c) => c.path.includes("/rules/branches/")));
       assert.doesNotMatch(commit.message, /[\r\n]/);
     } finally {
       await close();

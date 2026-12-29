@@ -118,6 +118,14 @@ test(
         }
         if (u.pathname.endsWith("/git/ref/heads/main"))
           return Response.json({ object: { sha: base } });
+        if (u.pathname.startsWith("/repos/acme/shop/rules/branches/")) {
+          assert.equal(request.method, "GET");
+          assert.equal(
+            request.headers.get("authorization"),
+            "Bearer app-access",
+          );
+          return Response.json([]);
+        }
         if (u.pathname === "/user/73")
           return Response.json({
             id: 73,
@@ -468,8 +476,16 @@ test(
       const saved = await store.get("run", run.id);
       assert.equal(saved.repairResult?.number, 123);
       assert.deepEqual(commitBody, {
+        author: {
+          name: "requester",
+          email: "73+requester@users.noreply.github.com",
+        },
+        committer: {
+          name: "Lux",
+          email: "334267249+luxagent-dev[bot]@users.noreply.github.com",
+        },
         message:
-          "Keep the selected color\n\nCo-authored-by: requester <73+requester@users.noreply.github.com>",
+          "Keep the selected color\n\nCo-authored-by: Lux <334267249+luxagent-dev[bot]@users.noreply.github.com>",
         parents: [base],
         tree: commit,
       });
@@ -479,7 +495,10 @@ test(
           permissions: { contents: "write", pull_requests: "write" },
         },
       ]);
-      assert.match(pullBody, /\[Lux\]\(https:\/\/luxagent\.dev\)/);
+      assert.match(
+        pullBody,
+        /Found and fixed by \[Lux\]\(https:\/\/luxagent\.dev\)/,
+      );
       const checks = await store.forRun("evidence", run.id, false);
       assert.equal(
         checks.filter((item) => item.kind === "repair_check").length,

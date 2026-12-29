@@ -159,7 +159,31 @@ export async function repairPublisher(
     }),
   );
 }
-async function commitCredit(run: Run, api: GithubRequest) {
+// A signing rule on the base can also block merging an unsigned fix. GitHub
+// returns active rulesets even for a branch that hasn't been created yet.
+async function requiresSignature(
+  api: GithubRequest,
+  prefix: string,
+  branch: string,
+) {
+  const path = `${prefix}/rules/branches/${encodeURIComponent(branch)}`;
+  for (let page = 1; page <= 10; page++) {
+    const rules = gh.branchRules.parse(
+      await api(`${path}?per_page=100&page=${page}`),
+    );
+    if (rules.some((rule) => rule.type === "required_signatures")) return true;
+    if (rules.length < 100) return false;
+  }
+  // Keep app signing if the list is too large to check in full.
+  return true;
+}
+
+async function commitCredit(
+  run: Run,
+  api: GithubRequest,
+  prefix: string,
+  baseBranch: string,
+) {
   const id = run.repairRequesterId;
   let requester;
   if (id && Number.isSafeInteger(id) && id > 0) {
@@ -169,12 +193,16 @@ async function commitCredit(run: Run, api: GithubRequest) {
       requester = { name, email: `${id}+${name}@users.noreply.github.com` };
     }
   }
-  // GitHub signs app commits only when it sets the author and committer.
-  // The local CLI's login, on the other hand, may just own the server.
-  const app = run.snapshot.project.repairSettings?.installationId;
-  const coauthor = app ? requester : requester && LUX_AUTHOR;
+  // GitHub signs app commits only when it sets both identities. Keep that
+  // default for unattended work and when either branch requires signing.
+  const signAsApp =
+    run.snapshot.project.repairSettings?.installationId &&
+    (!requester ||
+      (await requiresSignature(api, prefix, baseBranch)) ||
+      (await requiresSignature(api, prefix, run.repair!.branch)));
+  const coauthor = signAsApp ? requester : requester && LUX_AUTHOR;
   return {
-    identities: app
+    identities: signAsApp
       ? {}
       : { author: requester ?? LUX_AUTHOR, committer: LUX_AUTHOR },
     trailer: coauthor
@@ -292,7 +320,7 @@ export async function publishRepair(
   const parent = gh.commit.parse(
     await api(prefix + `/git/commits/${plan.startSha}`),
   );
-  const credit = await commitCredit(run, api);
+  const credit = await commitCredit(run, api, prefix, baseBranch);
   // Claim after every read and just before the first write. A failed read leaves
   // the fix retryable; a failed write may have reached GitHub, so it does not.
   const claimed = await store.transaction(async () => {
