@@ -33,9 +33,14 @@ export function WorkspaceSettingsPage({
     sections.find(
       (item) => item.id === section && item.content !== undefined,
     ) ?? sections.find((item) => item.content !== undefined);
+  const issues =
+    current?.id === "issue-tracking" || current?.id === "issue-access";
   return (
     <main className="app-main workspace-settings-page">
-      <div className="page-shell workspace-settings">
+      <div
+        className="page-shell workspace-settings"
+        data-issue-settings={issues || undefined}
+      >
         <nav className="workspace-settings-nav" aria-label="Workspace settings">
           <div className="workspace-settings-name">
             <WorkspaceTile name={workspaceName} />
@@ -61,7 +66,12 @@ export function WorkspaceSettingsPage({
           ) : null}
         </nav>
         <div className="workspace-settings-picker">
-          <label htmlFor="workspace-settings-section">Settings section</label>
+          <label
+            className={issues ? "sr-only" : undefined}
+            htmlFor="workspace-settings-section"
+          >
+            Settings section
+          </label>
           <NativeSelect
             id="workspace-settings-section"
             value={current?.id}

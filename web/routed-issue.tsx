@@ -6,7 +6,7 @@ import type { RequestFn } from "./model.ts";
 import { Button, LinkButton } from "./arc/button.tsx";
 import { Input } from "./arc/field.tsx";
 import { ServiceLogo } from "./icons.tsx";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, Disclosure } from "./ui.tsx";
 import { IssueContents, trackers } from "./issue-settings.tsx";
 import { readFailure } from "./read-error.tsx";
 
@@ -144,8 +144,13 @@ export function RoutedIssue({
             {link ? (
               <p role="status">Linked to {link.key}</p>
             ) : preview ? (
-              <div className="settings-surface">
-                <strong>{preview.route.label}</strong>
+              <div className="issue-review">
+                <div className="issue-destination">
+                  <ServiceLogo service={tracker} />
+                  <span>
+                    {name} · {preview.route.label}
+                  </span>
+                </div>
                 {ready ? (
                   <IssueContents
                     issue={preview.issue}
@@ -174,8 +179,10 @@ export function RoutedIssue({
                   />
                 ) : null}
                 {ready && tracker === "linear" ? (
-                  <details className="issue-preview">
-                    <summary>Link an existing issue</summary>
+                  <Disclosure
+                    className="issue-preview"
+                    label="Link an existing issue"
+                  >
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
@@ -205,14 +212,14 @@ export function RoutedIssue({
                       <p role="status">No issues found.</p>
                     ) : null}
                     {results?.map((item) => (
-                      <div className="issue-actions" key={item.id}>
+                      <div className="issue-match" key={item.id}>
                         <span>{item.title}</span>
                         <Button disabled={busy} onClick={() => submit(item.id)}>
                           Link {item.identifier}
                         </Button>
                       </div>
                     ))}
-                  </details>
+                  </Disclosure>
                 ) : null}
               </div>
             ) : busy ? (

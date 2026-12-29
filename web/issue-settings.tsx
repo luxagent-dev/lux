@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "./arc/button.tsx";
-import { NativeSelect, SettingsList, SettingsRow } from "./ui.tsx";
+import { Select } from "./arc/select.tsx";
+import { Disclosure, SettingsList, SettingsRow } from "./ui.tsx";
 import { PreviousIcon, ServiceLogo } from "./icons.tsx";
 import { readFailure } from "./read-error.tsx";
 import type { RequestFn } from "./model.ts";
@@ -24,6 +25,27 @@ const destinations = {
   jira: "Jira space",
   github: "GitHub repository",
 };
+export function DestinationName({ project: p }: { project: Project }) {
+  return (
+    <span className="issue-destination">
+      {p.tracker === "lux" ? (
+        p.revision ? (
+          "Lux only"
+        ) : (
+          "No default"
+        )
+      ) : (
+        <>
+          <ServiceLogo service={p.tracker} />
+          <span>
+            {trackers[p.tracker]} · {p.label}
+          </span>
+        </>
+      )}
+    </span>
+  );
+}
+
 const modes = {
   manual: "Manually",
   high: "High and critical",
@@ -74,7 +96,9 @@ export function EditActions({
 }) {
   return (
     <div className="issue-actions">
-      <span className="hint">Unsaved changes</span>
+      <span className="hint" role="status">
+        Unsaved changes
+      </span>
       <Button variant="ghost" disabled={busy} onClick={discard}>
         Discard
       </Button>
@@ -133,11 +157,13 @@ export function IssueSettings({
   edit: boolean;
   connect: () => void;
 }) {
-  const [data, setData] = useState<Overview>(),
+  const [retry, setRetry] = useState(0),
+    [data, setData] = useState<Overview>(),
     [selected, select] = useState<Project>(),
     [error, setError] = useState("");
   useEffect(() => {
     if (connecting) return;
+    setError("");
     let live = true;
     void request<Overview>("/api/issue-tracking")
       .then((value) => {
@@ -149,7 +175,7 @@ export function IssueSettings({
     return () => {
       live = false;
     };
-  }, [request, connecting]);
+  }, [request, connecting, retry]);
   if (data && selected)
     return (
       <ProjectForm
@@ -174,13 +200,16 @@ export function IssueSettings({
     <>
       <h1 id="workspace-settings-title">Issue tracking</h1>
       {error ? (
-        <p role="alert">{error}</p>
+        <div className="issue-connections">
+          <p role="alert">{error}</p>
+          <Button onClick={() => setRetry(retry + 1)}>Try again</Button>
+        </div>
       ) : !data ? (
         <p role="status">Loading projects…</p>
       ) : (
         <>
           {data.projects.length ? (
-            <div className="issue-rows">
+            <div className="issue-rows issue-projects">
               <SettingsList label="Projects">
                 {data.projects.map((p) => (
                   <SettingsRow
@@ -189,28 +218,19 @@ export function IssueSettings({
                     onClick={() => select(p)}
                     value={
                       <>
-                        <span className="issue-destination">
-                          {p.tracker === "lux" ? null : (
-                            <ServiceLogo service={p.tracker} />
-                          )}
-                          {p.tracker === "lux"
-                            ? p.revision
-                              ? "Lux only"
-                              : "No default"
-                            : trackers[p.tracker] + " · " + p.label}
-                        </span>
-                        <span className="hint issue-mode">
+                        <DestinationName project={p} />
+                        <span className="issue-mode">
                           {!p.active
                             ? "Connection changed"
                             : p.tracker === "lux" && p.revision
-                              ? "Automatic creation off"
+                              ? "No external issues"
                               : p.tracker === "github"
                                 ? "Drafts only"
                                 : p.mode === "manual"
-                                  ? "Manual creation"
+                                  ? "Manual"
                                   : p.mode === "high"
-                                    ? "High and critical confirmed findings"
-                                    : "All confirmed findings"}
+                                    ? "Auto · High and critical"
+                                    : "Auto · All confirmed"}
                         </span>
                       </>
                     }
@@ -219,10 +239,10 @@ export function IssueSettings({
               </SettingsList>
             </div>
           ) : (
-            <p className="hint">Add a project to choose its issue tracker.</p>
+            <p>Add a project to choose its issue tracker.</p>
           )}
-          <div className="issue-actions">
-            <span className="hint">
+          <div className="issue-connections">
+            <span>
               {Object.values(data.connected).some(Boolean)
                 ? "Connected to "
                 : ""}
@@ -232,9 +252,7 @@ export function IssueSettings({
                 .join(", ") || "No trackers connected"}
             </span>
             {edit ? (
-              <Button variant="ghost" onClick={connect}>
-                Manage connections
-              </Button>
+              <Button onClick={connect}>Manage connections</Button>
             ) : null}
           </div>
         </>
@@ -336,7 +354,7 @@ function ProjectForm({
   const example = tracker !== "lux" ? detail?.examples?.[tracker] : undefined;
   return (
     <>
-      <div>
+      <div className="issue-back">
         <Button
           variant="ghost"
           icon={<PreviousIcon />}
@@ -346,45 +364,45 @@ function ProjectForm({
             else setError("Save or discard your changes first.");
           }}
         >
-          Issue tracking
+          All projects
         </Button>
       </div>
-      <h1 id="workspace-settings-title">{project.name}</h1>
+      <h1 id="workspace-settings-title" className="issue-name">
+        {project.name}
+      </h1>
       <div className="issue-rows">
         <SettingsList>
           <SettingsRow
             label="Issue tracker"
             value={
               edit ? (
-                <NativeSelect
+                <Select
                   aria-label="Issue tracker"
                   disabled={busy}
+                  placeholder="No default"
+                  items={trackers}
                   value={
                     !project.revision && project.tracker === "lux" && !dirty
-                      ? ""
+                      ? null
                       : tracker
                   }
-                  onChange={(e) => {
+                  onValueChange={(next) => {
+                    if (
+                      !next ||
+                      (next === tracker && (project.revision || dirty))
+                    )
+                      return;
                     setExplicit(!project.revision && project.tracker === "lux");
                     change({
-                      tracker: e.target.value as Tracker,
+                      tracker: next as Tracker,
                       destination: "",
                       connection: "",
                       mode: "manual",
                     });
                   }}
-                >
-                  {!project.revision && project.tracker === "lux" ? (
-                    <option disabled value="">
-                      No default
-                    </option>
-                  ) : null}
-                  {Object.entries(trackers).map(([key, name]) => (
-                    <option key={key} value={key}>
-                      {name}
-                    </option>
-                  ))}
-                </NativeSelect>
+                />
+              ) : tracker === "lux" && !project.revision ? (
+                "No default"
               ) : (
                 trackers[tracker]
               )
@@ -396,31 +414,30 @@ function ProjectForm({
                 label={destinations[tracker]}
                 value={
                   edit ? (
-                    <NativeSelect
+                    <Select
                       aria-label={destinations[tracker]}
                       disabled={busy || !options?.length}
-                      value={selected?.destination ?? ""}
-                      onChange={(e) => {
-                        const o = options?.find(
-                          (o) => o.destination === e.target.value,
-                        );
-                        if (o)
+                      value={selected?.destination ?? null}
+                      placeholder={
+                        options
+                          ? "Choose a destination"
+                          : error
+                            ? "Unavailable"
+                            : "Loading…"
+                      }
+                      items={Object.fromEntries(
+                        (options ?? []).map((o) => [o.destination, o.label]),
+                      )}
+                      onValueChange={(next) => {
+                        const o = options?.find((o) => o.destination === next);
+                        if (o && o !== selected)
                           change({
                             destination: o.destination,
                             connection: o.connection,
                             mode: "manual",
                           });
                       }}
-                    >
-                      <option value="" disabled>
-                        {options ? "Choose a destination" : "Loading…"}
-                      </option>
-                      {options?.map((o) => (
-                        <option key={o.destination} value={o.destination}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </NativeSelect>
+                    />
                   ) : (
                     project.label
                   )
@@ -430,20 +447,15 @@ function ProjectForm({
                 label="Create issues"
                 value={
                   edit && tracker !== "github" ? (
-                    <NativeSelect
+                    <Select
                       aria-label="Create issues"
                       value={mode}
                       disabled={busy || !selected}
-                      onChange={(e) =>
-                        change({ mode: e.target.value as Settings["mode"] })
-                      }
-                    >
-                      {Object.entries(modes).map(([key, label]) => (
-                        <option key={key} value={key}>
-                          {label}
-                        </option>
-                      ))}
-                    </NativeSelect>
+                      items={modes}
+                      onValueChange={(next) => {
+                        if (next) change({ mode: next as Settings["mode"] });
+                      }}
+                    />
                   ) : tracker === "github" ? (
                     "Drafts only"
                   ) : (
@@ -459,7 +471,7 @@ function ProjectForm({
         <p className="hint">
           {project.revision || dirty
             ? "Findings stay in Lux."
-            : "Choose a tracker or file issues manually from a finding."}
+            : "You can file issues manually from a finding."}
         </p>
       ) : (
         <>
@@ -468,9 +480,9 @@ function ProjectForm({
           project.tracker === "linear" &&
           selected &&
           !dirty ? (
-            <div className="issue-actions">
+            <div className="issue-connections">
               <span className="hint">
-                Keep this team as the project's only destination?
+                Set this team as the project default?
               </span>
               <Button variant="ghost" onClick={() => setExplicit(true)}>
                 Use this team
@@ -478,10 +490,10 @@ function ProjectForm({
             </div>
           ) : null}
           {edit && options && !options.length ? (
-            <div>
+            <div className="issue-connections">
               <p className="hint">
                 {tracker === "linear"
-                  ? "Only private Linear teams are available here. Connect a workspace with a private team or choose another tracker."
+                  ? "Connect a private Linear team or choose another tracker."
                   : tracker === "github"
                     ? "Give Lux access to a private repository or choose another tracker."
                     : "Connect Jira to choose a space."}
@@ -491,19 +503,20 @@ function ProjectForm({
           ) : null}
           {!project.active && tracker === project.tracker && !selected ? (
             <p role="status">
-              The connection changed. Choose a destination again.
+              {edit
+                ? "The connection changed. Choose a destination again."
+                : "The tracker connection changed."}
             </p>
           ) : null}
           {mode !== "manual" ? (
             <p className="hint" role="status">
-              Only new confirmations qualify.{" "}
+              Only newly confirmed findings qualify.{" "}
               {detail
-                ? `${count} unlinked ${count === 1 ? "finding matched" : "findings matched"} in the last 30 days.`
+                ? `${count}\u00a0unlinked ${count === 1 ? "finding matched" : "findings matched"} in the last 30 days.`
                 : ""}
             </p>
           ) : null}
-          <details className="issue-preview">
-            <summary>Preview issue contents</summary>
+          <Disclosure className="issue-preview" label="Preview issue contents">
             {example ? (
               <IssueContents issue={example} jira={tracker === "jira"} />
             ) : (
@@ -513,7 +526,7 @@ function ProjectForm({
                   : "Loading preview…"}
               </p>
             )}
-          </details>
+          </Disclosure>
         </>
       )}
       {error ? <p role="alert">{error}</p> : null}

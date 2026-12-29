@@ -26,7 +26,7 @@ const browser = await chromium.launch(
 );
 const admin = "user_admin",
   operator = "user_operator";
-const misaligned: string[] = [];
+
 try {
   const company = (
     await f.call(admin, "/workspaces", "POST", { name: "Fieldwork" })
@@ -157,7 +157,7 @@ try {
       assert.equal(old.status, 200);
     }
     if (workspace) assert.equal((await save(id, "high")).status, 200);
-    for (const width of [1440, 390, 320]) {
+    for (const width of [1440, 768, 390, 320]) {
       const page = await browser.newPage({
         viewport: { width, height: width < 640 ? 844 : 900 },
         reducedMotion: "reduce",
@@ -191,30 +191,56 @@ try {
         });
       });
       const shot = async (label: string) => {
-        const offsets = await page
+        const aligned = await page
           .locator(".issue-rows .settings-row:not(.settings-row-action)")
           .evaluateAll((rows) =>
-            rows.map((row) => {
-              const middle = (selector: string) => {
-                const r = row.querySelector(selector)!.getBoundingClientRect();
-                return (r.top + r.bottom) / 2;
-              };
+            rows.every((row) => {
+              const box = (selector: string) =>
+                row.querySelector(selector)!.getBoundingClientRect();
+              const label = box(".settings-row-label"),
+                value = box(".settings-row-value");
+              if (value.top >= label.bottom) return value.left === label.left;
               return (
-                middle(".settings-row-label") - middle(".settings-row-value")
+                value.left >= label.right &&
+                Math.abs(label.top + label.bottom - value.top - value.bottom) <=
+                  2
               );
             }),
           );
-        assert(
-          offsets.every((offset) => Math.abs(offset) <= 1),
-          label + " has off-center values",
-        );
+        assert(aligned, label + " has misaligned fields");
+        const actions = page.locator(".issue-actions");
+        if (await actions.count()) {
+          const discard = await actions
+            .getByRole("button", { name: "Discard" })
+            .boundingBox();
+          const save = await actions
+            .getByRole("button", { name: "Save changes" })
+            .boundingBox();
+          assert(
+            discard &&
+              save &&
+              discard.y === save.y &&
+              discard.x + discard.width <= save.x,
+          );
+          assert(
+            await actions
+              .getByRole("button", { name: "Save changes" })
+              .evaluate((el) => {
+                const r = el.getBoundingClientRect();
+                return el.contains(
+                  document.elementFromPoint(r.x + r.width / 2, r.bottom - 1),
+                );
+              }),
+            "The bottom bar covers Save changes",
+          );
+        }
         assert(
           await page.evaluate(
             () =>
               document.documentElement.scrollWidth <= innerWidth &&
               [
                 ...document.querySelectorAll(
-                  ".issue-rows,.workspace-settings-content",
+                  ".issue-rows,.workspace-settings-content,.arc-select-value,.issue-destination,.issue-match",
                 ),
               ].every((e) => e.scrollWidth <= e.clientWidth + 1),
           ),
@@ -253,31 +279,64 @@ try {
               const icon = destination.querySelector(".service-logo");
               const text = document.createRange();
               text.selectNodeContents(destination.lastChild!);
-              const y = middle(row.getBoundingClientRect());
+              const firstLine = text.getClientRects()[0]!;
+              const target = destination.getBoundingClientRect();
+              const center = middle(row.getBoundingClientRect());
               return {
-                left: label.left,
+                title: label.left,
+                destination: target.left,
                 right: chevron.right,
-                centers: [
-                  middle(text.getBoundingClientRect()),
-                  middle(chevron),
-                  (label.top + mode.bottom) / 2,
-                  ...(icon ? [middle(icon.getBoundingClientRect())] : []),
-                ].map((v) => v - y),
+                iconOffset: icon
+                  ? middle(icon.getBoundingClientRect()) - middle(firstLine)
+                  : 0,
+                chevronOffset: middle(chevron) - center,
+                contentOffset: (label.top + mode.bottom) / 2 - center,
+                destinationOffset: middle(target) - center,
                 fits:
-                  destination.scrollWidth <= destination.clientWidth + 1 &&
+                  target.right <= chevron.left &&
+                  label.right <= chevron.left &&
                   mode.left === label.left,
+                stacked:
+                  target.left === label.left &&
+                  target.top >= label.bottom &&
+                  mode.top >= target.bottom &&
+                  label.right === target.right,
+                columns: target.left >= label.right && mode.top >= label.bottom,
+                wrapped: text.getClientRects().length > 1,
               };
             });
           });
         assert.equal(geometry.length, 4);
-        for (const row of geometry)
-          if (
-            row.left !== geometry[0]!.left ||
-            row.right !== geometry[0]!.right ||
-            !row.fits ||
-            row.centers.some((delta) => Math.abs(delta) > 1.5)
-          )
-            misaligned.push(`${width}px ${JSON.stringify(row)}`);
+        for (const item of geometry) {
+          const context = width + "px " + JSON.stringify(item);
+          assert.equal(item.title, geometry[0]!.title, context);
+          assert.equal(item.destination, geometry[0]!.destination, context);
+          assert.equal(item.right, geometry[0]!.right, context);
+          assert(
+            item.fits &&
+              Math.abs(item.iconOffset) <= 1.5 &&
+              Math.abs(item.chevronOffset) <= 1.5 &&
+              Math.abs(item.contentOffset) <= 1.5,
+            context,
+          );
+          if (width < 640) assert(item.stacked, context);
+          else
+            assert(
+              item.columns && Math.abs(item.destinationOffset) <= 1.5,
+              context,
+            );
+        }
+        if (width < 640)
+          assert(
+            geometry.some((item) => item.wrapped),
+            "Exercise a wrapped destination",
+          );
+        const field = (name: string) =>
+          main.getByRole("combobox", { name, exact: true });
+        const choose = async (name: string, option: string) => {
+          await field(name).click();
+          await page.getByRole("option", { name: option, exact: true }).click();
+        };
         if (!personal) {
           await main
             .getByRole("button", { name: /International billing/ })
@@ -286,14 +345,14 @@ try {
             .getByText("Billing and subscriptions engineering", { exact: true })
             .waitFor();
           await shot("long-destination");
-          await main.getByRole("button", { name: "Issue tracking" }).click();
+          await main.getByRole("button", { name: "All projects" }).click();
         }
         if (personal && width === 1440) {
           await main.getByRole("button", { name: /Website/ }).click();
           await main.getByRole("button", { name: "Use this team" }).click();
           await main.getByRole("button", { name: "Save changes" }).click();
           await main.getByText("Changes saved.").waitFor();
-          await main.getByRole("button", { name: "Issue tracking" }).click();
+          await main.getByRole("button", { name: "All projects" }).click();
           assert.equal(linear.created.length, 0);
         }
         await row.focus();
@@ -302,21 +361,23 @@ try {
         const button = main.getByRole("button", { name: "Save changes" });
         assert.equal(await button.count(), 0);
         if (personal) {
-          const tracker = main.getByLabel("Issue tracker", { exact: true });
           if (width === 1440) {
-            await tracker.selectOption("linear");
-            await main.getByLabel("Linear team").selectOption(linear.team.id);
-            assert.equal(
-              await main.getByLabel("Create issues").inputValue(),
-              "manual",
-            );
-            await main.getByLabel("Create issues").selectOption("high");
-            await main.getByText(/1 unlinked finding matched/).waitFor();
+            const tracker = field("Issue tracker");
+            await tracker.focus();
+            await page.keyboard.press("Enter");
+            await page.keyboard.press("l");
+            await page.keyboard.press("i");
+            await page.keyboard.press("Enter");
+            await choose("Linear team", "Engineering");
+            assert.equal(await field("Create issues").innerText(), "Manually");
+            await choose("Create issues", "High and critical");
+            await main.getByText(/1\sunlinked finding matched/).waitFor();
             await shot("edits");
             await button.click();
             await main.getByText("Changes saved.").waitFor();
           }
-          await main.getByLabel("Create issues").selectOption("all");
+          await choose("Create issues", "All confirmed");
+          await shot("unsaved");
           if (width === 390) {
             const section = page.getByLabel("Settings section", {
               exact: true,
@@ -325,14 +386,14 @@ try {
             await section.selectOption("issue-access");
             assert.equal(await section.inputValue(), "issue-tracking");
             assert.equal(
-              await main.getByLabel("Create issues").inputValue(),
-              "all",
+              await field("Create issues").innerText(),
+              "All confirmed",
             );
           }
           await main.getByRole("button", { name: "Discard" }).click();
           assert.equal(
-            await main.getByLabel("Create issues").inputValue(),
-            "high",
+            await field("Create issues").innerText(),
+            "High and critical",
           );
         } else assert.equal(await main.getByRole("combobox").count(), 0);
         await main.getByText("Preview issue contents").click();
@@ -343,18 +404,24 @@ try {
         await shot("preview");
         if (personal) {
           await page.goto(app.origin + "/#workspace/issue-access");
-          const issueAccess = main.getByLabel("Issue access", { exact: true });
+          const issueAccess = field("Issue access");
           await issueAccess.waitFor();
           assert.equal(
-            await issueAccess.inputValue(),
-            width === 1440 ? "read" : "approve",
+            await issueAccess.innerText(),
+            width === 1440 ? "Read only" : "Ask each time",
           );
           if (width === 1440) {
-            await issueAccess.selectOption("approve");
+            await choose("Issue access", "Ask each time");
             await button.click();
             await main.getByText("Changes saved.").waitFor();
           }
           await shot("mcp");
+          if (width === 320) {
+            const long = "International billing and subscriptions";
+            await choose("Project", long);
+            assert.equal(await field("Project").innerText(), long);
+            await shot("long-project");
+          }
         } else
           assert.equal(
             await page.getByText("MCP access", { exact: true }).count(),
@@ -386,11 +453,6 @@ try {
     assert.equal(linear.created.length, 1);
     linear.restore();
   }
-  assert.deepEqual(
-    misaligned,
-    [],
-    "Project labels, provider icons and chevrons should share the row center",
-  );
 } finally {
   await browser.close();
   await app.close();

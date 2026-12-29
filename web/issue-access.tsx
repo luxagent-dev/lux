@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { Button } from "./arc/button.tsx";
-import { EditActions, trackers, useIssueEdits } from "./issue-settings.tsx";
-import { SettingsList, SettingsRow, NativeSelect } from "./ui.tsx";
+import {
+  DestinationName,
+  EditActions,
+  useIssueEdits,
+} from "./issue-settings.tsx";
+import { Select } from "./arc/select.tsx";
+import { SettingsList, SettingsRow } from "./ui.tsx";
 import { readFailure } from "./read-error.tsx";
 import type { RequestFn } from "./model.ts";
 import type { issueSettings } from "../src/issue-tracking.ts";
@@ -57,7 +62,7 @@ export function IssueAccess({
     );
   if (!client)
     return (
-      <div>
+      <div className="issue-connections">
         <p>No agent connections with read access.</p>
         <Button onClick={connect}>Agent access</Button>
       </div>
@@ -99,65 +104,65 @@ export function IssueAccess({
           <SettingsRow
             label="Connection"
             value={
-              <NativeSelect
+              <Select
                 aria-label="Connection"
-                disabled={dirty || busy}
                 value={client.id}
-                onChange={(e) => {
-                  setClient(e.target.value);
-                  reset();
-                }}
-              >
-                {clients.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                    {clients.some(
+                disabled={dirty || busy}
+                items={Object.fromEntries(
+                  clients.map((c) => [
+                    c.id,
+                    clients.some(
                       (other) => other !== c && other.name === c.name,
                     )
-                      ? " · " + c.id.slice(0, 8)
-                      : ""}
-                  </option>
-                ))}
-              </NativeSelect>
+                      ? c.name + " · " + c.id.slice(0, 8)
+                      : c.name,
+                  ]),
+                )}
+                onValueChange={(value) => {
+                  if (value) {
+                    setClient(value);
+                    reset();
+                  }
+                }}
+              />
             }
           />
           <SettingsRow
             label="Project"
             value={
-              <NativeSelect
+              <Select
                 aria-label="Project"
-                disabled={dirty || busy}
                 value={project.id}
-                onChange={(e) => {
-                  setProject(e.target.value);
-                  reset();
+                disabled={dirty || busy}
+                items={Object.fromEntries(
+                  overview.projects.map((p) => [p.id, p.name]),
+                )}
+                onValueChange={(value) => {
+                  if (value) {
+                    setProject(value);
+                    reset();
+                  }
                 }}
-              >
-                {overview.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </NativeSelect>
+              />
             }
           />
           <SettingsRow
             label="Issue access"
             value={
-              <NativeSelect
+              <Select
                 aria-label="Issue access"
+                value={(change ?? allowed) ? "approve" : "read"}
                 disabled={
                   busy || (!allowed && (!supported || !client.writable))
                 }
-                value={(change ?? allowed) ? "approve" : "read"}
-                onChange={(e) => {
-                  setChange(e.target.value === "approve");
-                  setSaved(false);
+                items={{ read: "Read only", approve: "Ask each time" }}
+                onValueChange={(value) => {
+                  if (value) {
+                    setChange(value === "approve");
+                    setSaved(false);
+                  }
                 }}
-              >
-                <option value="read">Read only</option>
-                <option value="approve">Ask each time</option>
-              </NativeSelect>
+              />
             }
           />
         </SettingsList>
@@ -170,18 +175,12 @@ export function IssueAccess({
       ) : !client.writable ? (
         <p className="hint">This connection has read access only.</p>
       ) : null}
-      <h2 className="settings-subheading">Agent preview</h2>
-      <div className="issue-rows">
+      <div className="issue-rows issue-permissions">
+        <h2 className="settings-subheading">Agent preview</h2>
         <SettingsList>
           <SettingsRow
             label="Issue tracker"
-            value={
-              project.tracker === "lux"
-                ? project.revision
-                  ? "Lux only"
-                  : "No default"
-                : trackers[project.tracker] + " · " + project.label
-            }
+            value={<DestinationName project={project} />}
           />
           <SettingsRow
             label="Create issues"
