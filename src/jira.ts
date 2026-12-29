@@ -404,6 +404,11 @@ export async function requirePrivateJira(site: string, key: string) {
     },
   );
   ensure(
+    result.status !== 408 && result.status !== 429 && result.status < 500,
+    "Jira is unavailable. Try again.",
+    502,
+  );
+  ensure(
     [401, 403, 404].includes(result.status),
     "Choose a Jira space that blocks anonymous access.",
     409,

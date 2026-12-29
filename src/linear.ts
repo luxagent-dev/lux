@@ -129,6 +129,11 @@ async function tokenRequest(body: URLSearchParams) {
     body,
     signal: AbortSignal.timeout(12000),
   });
+  if (
+    body.get("grant_type") === "refresh_token" &&
+    [400, 401, 403].includes(response.status)
+  )
+    throw new UserError("Reconnect Linear in Settings.", 409);
   ensure(response.ok, "Linear could not complete the connection.", 502);
   return oauthToken.parse(await response.json());
 }
@@ -222,7 +227,8 @@ export async function accessToken(store: PostgresStore) {
         }),
       );
     } catch (cause) {
-      throw new UserError("Reconnect Linear in Settings.", 409, { cause });
+      if (cause instanceof UserError) throw cause;
+      throw new UserError("Linear is unavailable. Try again.", 502, { cause });
     }
     await store.query(
       "UPDATE lux_linear_connections SET access_box=$2,refresh_box=$3,expires_at=$4,updated_at=now() WHERE owner=$1",

@@ -45,6 +45,7 @@ test(
     const linear = await installLinearFixture({ owner, pool: f.pool });
     t.after(linear.restore);
     let publicSpace = true;
+    let probeStatus = 403;
     let outage = false;
     let attempts = 0;
     const sent: any[] = [];
@@ -53,7 +54,8 @@ test(
       for await (const chunk of req) body += chunk;
       res.setHeader("content-type", "application/json");
       if (req.url === "/rest/api/3/project/FW") {
-        if (!req.headers.authorization && !publicSpace) res.statusCode = 403;
+        if (!req.headers.authorization && !publicSpace)
+          res.statusCode = probeStatus;
         return res.end(
           JSON.stringify({
             key: "FW",
@@ -282,6 +284,47 @@ test(
     assert.equal(await deliverProjectIssue(f.pool), true);
     assert.equal((await preview(hosted)).data.delivery, "linked");
     assert.equal(linear.created.length, 4);
+    await t.test("a Linear refresh outage waits before retrying", async () => {
+      const expired = await finding();
+      const previous = process.env.LINEAR_CLIENT_ID;
+      process.env.LINEAR_CLIENT_ID = "test-client";
+      await f.pool.query(
+        "UPDATE lux_linear_connections SET expires_at=now() WHERE owner=$1",
+        [owner],
+      );
+      let refreshes = 0;
+      try {
+        globalThis.fetch = async (input, init) => {
+          assert.equal(
+            new Request(input, init).url,
+            "https://api.linear.app/oauth/token",
+          );
+          refreshes++;
+          return new Response("", { status: 503 });
+        };
+        await deliverProjectIssue(f.pool);
+        assert.equal(refreshes, 1);
+        assert.equal((await preview(expired)).data.delivery, "pending");
+        await f.pool.query(
+          "UPDATE lux_issue_deliveries SET due=now() WHERE finding_id=$1",
+          [expired],
+        );
+        globalThis.fetch = async () => {
+          throw new DOMException("Timed out", "TimeoutError");
+        };
+        await deliverProjectIssue(f.pool);
+        assert.equal((await preview(expired)).data.delivery, "pending");
+      } finally {
+        globalThis.fetch = transport;
+        if (previous === undefined) delete process.env.LINEAR_CLIENT_ID;
+        else process.env.LINEAR_CLIENT_ID = previous;
+        await f.pool.query(
+          "UPDATE lux_linear_connections SET expires_at=now()+interval '1 day' WHERE owner=$1",
+          [owner],
+        );
+      }
+      assert.equal(linear.created.length, 4);
+    });
     const next = await save(route(jira, saved.data.revision, "all"));
     assert.equal(next.status, 200);
     await deliverProjectIssue(f.pool);
@@ -309,6 +352,18 @@ test(
       JSON.stringify(sent),
       /private@|secret note|restricted body/,
     );
+    for (const status of [429, 503])
+      await t.test("Jira privacy check waits after " + status, async () => {
+        const waiting = await finding();
+        probeStatus = status;
+        try {
+          await deliverProjectIssue(f.pool);
+          assert.equal((await preview(waiting)).data.delivery, "pending");
+          assert.equal(attempts, 1);
+        } finally {
+          probeStatus = 403;
+        }
+      });
     const unknown = await finding();
     outage = true;
     assert.equal(await deliverProjectIssue(f.pool), true);
