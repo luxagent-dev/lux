@@ -106,7 +106,17 @@ async function erase(path, expected) {
     await unlink(path);
     return;
   }
-  await using folder = await directory(path);
+  // A restrictive umask can leave an empty folder inaccessible if the
+  // writer stops between mkdir and chmod. Only rmdir can clean that up
+  // from another account, and it cannot remove a nonempty folder.
+  await using folder = await directory(path).catch((error) => {
+    if (error.code !== "EACCES") throw error;
+    return null;
+  });
+  if (!folder) {
+    if (sameFile(info, await lstat(path, { bigint: true }))) await rmdir(path);
+    return;
+  }
   if (!sameFile(info, folder.info)) return;
   for (const child of await readdir(folder.path))
     await erase(join(folder.path, child));
@@ -368,9 +378,11 @@ export async function put(
       );
   }
   const staging = join(tmp.path, randomBytes(12).toString("hex"));
-  await mkdir(staging, { mode: 0o2700 });
+  await mkdir(staging, { mode: 0o2770 });
   await using pending = await directory(staging);
   try {
+    // Another account must be able to prune even the first partial file.
+    await pending.share();
     const files = [];
     let size = 0;
     for (const file of upload.files) {
@@ -394,7 +406,6 @@ export async function put(
       [META],
       Buffer.from(JSON.stringify(meta, null, 2) + "\n"),
     );
-    await pending.share();
     assert(sameFile(pending.info, await lstat(staging, { bigint: true })));
     const trash = `${staging}-old`;
     if (previous) {
