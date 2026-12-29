@@ -7,5 +7,5 @@ CREATE INDEX IF NOT EXISTS lux_runs_expiry ON lux_records((COALESCE(data->>'comp
   WHERE kind='run' AND data->>'evidenceSweptFor' IS DISTINCT FROM
     COALESCE(data->>'completedAt',data->>'updatedAt',data->>'createdAt');
 DROP INDEX IF EXISTS lux_runs_cleanup_pending;
-INSERT INTO lux_migrations VALUES(101) ON CONFLICT DO NOTHING;
+INSERT INTO lux_migrations VALUES(102) ON CONFLICT DO NOTHING;
 COMMIT;

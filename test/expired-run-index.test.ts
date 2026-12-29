@@ -73,7 +73,7 @@ test(
         }
       }
       for (const blocks of Object.values(read))
-        assert(blocks < 5000, `Blocks read: ${JSON.stringify(read)}`);
+        assert(blocks < 1000, `Blocks read: ${JSON.stringify(read)}`);
 
       // Each account's own time still decides.
       assert.equal(await pending(), 0);
