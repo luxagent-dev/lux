@@ -825,7 +825,12 @@ try {
       // One round is five names of 1.5 seconds each.
       const round = async (how: string) => {
         const before = (await seen()).names.length;
-        await page.waitForTimeout(8000);
+        // About eight seconds, and more on a busy machine.
+        await page.waitForFunction((before) => {
+          const { names } = window as any;
+          const fresh = (names as { name: string }[]).slice(before);
+          return new Set(fresh.map(({ name }) => name)).size >= 5;
+        }, before);
         const { names, faults } = await seen();
         const fresh = names.slice(before);
         assert.deepEqual(faults, [], `${size}, ${how}`);

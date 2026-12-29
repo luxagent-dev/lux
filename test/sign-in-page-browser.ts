@@ -201,6 +201,8 @@ async function forms({ origin, pool, token }: App) {
       }
       const host = page.locator("[data-waiting-for-form]");
       await host.waitFor({ state: "attached" });
+      // The page has started. What follows has eight seconds, until the page says that it is slow.
+      await session.send("Emulation.setCPUThrottlingRate", { rate: 1 });
       if (!(await link.evaluate((el) => el === document.activeElement)))
         focusFailures.push(`${path} at ${width}: link lost focus on hydration`);
       const waiting = page.getByRole("status", {
@@ -208,6 +210,7 @@ async function forms({ origin, pool, token }: App) {
       });
       assert.equal(await waiting.count(), 1, path);
       assert(await waiting.isVisible(), path);
+      await session.send("Emulation.setCPUThrottlingRate", { rate: 12 });
       if (path === "/sign-up" && width === 390) {
         // Switch both ways while waiting. Even after the timeout, a late
         // form must replace the error without a reload.
