@@ -179,29 +179,41 @@ async function rotatingSelection(
   return result.rows;
 }
 
-// Keep the original due time when access cannot be checked. Rotate the
-// batch so a full batch waiting on one directory cannot monopolize dispatch.
+// Rotate workspaces, never the schedules competing for the same run slot.
+// Order workspaces by their oldest due schedule. Estimate how many fit in
+// a batch from the average queue length, counting at most one batch per
+// workspace. When that stride repeats, advance one workspace so every
+// directory gets first use of the lookup budget.
 export async function dueSchedules(tick: number) {
-  const limit = 20;
-  const rows = await rotatingSelection(
-    `SELECT owner,id,sequence,(data->>'nextRunAt')::bigint AS due FROM lux_records
-     WHERE kind='agent' AND data->>'archivedAt' IS NULL
-       AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
-       AND (data->>'nextRunAt')::bigint<=extract(epoch FROM now())*1000`,
-    "due,sequence",
-    tick,
-    limit,
+  const result = await database().query(
+    `WITH due AS (
+       SELECT owner,id,sequence,(data->>'nextRunAt')::bigint AS due FROM lux_records
+       WHERE kind='agent' AND data->>'archivedAt' IS NULL
+         AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
+         AND (data->>'nextRunAt')::bigint<=extract(epoch FROM now())*1000
+     ), queues AS (
+       SELECT *,row_number() OVER (PARTITION BY owner ORDER BY due,sequence) AS place
+       FROM due
+     ), owners AS (
+       SELECT owner,row_number() OVER (ORDER BY due,sequence)-1 AS position,
+         count(*) OVER () AS total,
+         (SELECT count(*) FROM queues WHERE place<=$2::bigint) AS slots
+       FROM queues WHERE place=1
+     ), rotation AS (
+       SELECT *,CASE WHEN slots<=$2 THEN 1 ELSE $2::bigint * total / slots END AS stride
+       FROM owners
+     ), turns AS (
+       SELECT owner,position,total,
+         ($1::bigint * stride + $1 / (total / gcd(total,stride))) % total AS start
+       FROM rotation
+     )
+     SELECT owner,id FROM queues JOIN turns USING(owner)
+     WHERE place<=$2
+     ORDER BY (position + total - start) % total,place
+     LIMIT $2`,
+    [tick, 20],
   );
-  const total = Number(rows[0]?.rotation_total ?? 0);
-  if (total <= limit) return rows;
-  // When the same batch comes back, give another schedule first use of
-  // the lookup budget. Stepping by 20 repeats after total / gcd(total, 20)
-  // ticks. Rotate within the selection so no due row loses its usual turn.
-  let divisor = total,
-    step = limit;
-  while (step) [divisor, step] = [step, divisor % step];
-  const shift = Math.floor(tick / (total / divisor)) % divisor;
-  return rows.slice(shift).concat(rows.slice(0, shift));
+  return result.rows;
 }
 
 export async function automationOwners(
