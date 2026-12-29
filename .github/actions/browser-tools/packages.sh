@@ -14,12 +14,6 @@ apt=(apt-get -o Acquire::Retries=0 -o Acquire::Languages=none
   -o "Dir::Cache::archives=$cache" -o APT::Keep-Downloaded-Packages=true)
 install=(install -y --no-install-recommends --no-remove "$@")
 
-# These are the packages that the same job installed on the same runner image
-# before, all of them. APT would need 10 to 15 seconds to find that out.
-if [[ "${LUX_APT_EXACT:-}" == true ]] && compgen -G "$cache/*.deb" >/dev/null; then
-  if sudo dpkg --force-unsafe-io -i "$cache"/*.deb; then exit 0; fi
-fi
-
 # APT can reuse an archive based on its size. Check restored files against
 # the candidate in the runner's signed index before giving them to APT.
 verify_cache() {
@@ -37,7 +31,17 @@ for path in pathlib.Path(sys.argv[1]).glob("*.deb"):
     path.unlink()
 PY
 }
+count() { find "$cache" -maxdepth 1 -name '*.deb' | wc -l; }
+restored=$(count)
 verify_cache
+
+# An exact cache holds all the packages that this job installed on this runner
+# image before. If every one of them matches the signed index, install them
+# without APT, which would need 10 to 15 seconds to choose the same packages.
+if [[ "${LUX_APT_EXACT:-}" == true && "$restored" -gt 0 && "$(count)" -eq "$restored" ]]; then
+  if sudo dpkg --force-unsafe-io -i "$cache"/*.deb; then exit 0; fi
+fi
+
 if ! sudo timeout -k 2s 20s "${apt[@]}" --download-only "${install[@]}"; then
   # Refresh stale lists on a different mirror, without changing system sources.
   sources=$(mktemp --suffix=.list)
