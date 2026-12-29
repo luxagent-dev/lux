@@ -4,7 +4,7 @@
 // the word "[redacted]" garbles replacements; a saved reference is removed; the
 // environment's secrets are encoded again for each call; an environment secret
 // that was just added, changed or removed is handled as if it was not.
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { redact, secretVariants } from "../src/domain.ts";
 
@@ -34,36 +34,28 @@ test("text without secrets is checked, not rebuilt", () => {
   );
   const text = "The checkout total is wrong. ".repeat(300);
   // Splitting a string is how redact rebuilds it.
-  const split = String.prototype.split;
-  let splits = 0;
-  String.prototype.split = function (this: string, ...args: never[]) {
-    splits++;
-    return split.apply(this, args);
-  } as typeof split;
+  const split = mock.method(String.prototype, "split");
   try {
     assert.equal(redact(text, secrets), text);
+    const splits = split.mock.callCount();
     assert.equal(splits, 0, `Rebuilt text without secrets ${splits} times`);
     assert(redact(`${text}secret-7-value`, secrets).endsWith("[redacted]"));
-    assert(splits > 0);
+    assert(split.mock.callCount() > 0);
   } finally {
-    String.prototype.split = split;
+    split.mock.restore();
   }
 });
 
 test("environment secrets are encoded once until they change", () => {
   const name = "REDACT_SPEED_TOKEN";
-  const encode = globalThis.encodeURIComponent;
-  let encoded = 0;
-  globalThis.encodeURIComponent = (value) => {
-    encoded++;
-    return encode(value);
-  };
+  const encode = mock.method(globalThis, "encodeURIComponent");
   try {
     process.env[name] = "first value&";
     assert.equal(redact("a first value& b"), "a [redacted] b");
     assert.equal(redact("a first%20value%26 b"), "a [redacted] b");
-    encoded = 0;
+    encode.mock.resetCalls();
     for (let index = 0; index < 20; index++) redact("a first value& b");
+    const encoded = encode.mock.callCount();
     assert.equal(encoded, 0, `Encoded unchanged secrets ${encoded} times`);
     // One call's own secrets are used for that call only.
     assert.equal(
@@ -84,7 +76,7 @@ test("environment secrets are encoded once until they change", () => {
     delete process.env[name];
     assert.equal(redact("second value"), "second value");
   } finally {
-    globalThis.encodeURIComponent = encode;
+    encode.mock.restore();
     delete process.env[name];
   }
 });
