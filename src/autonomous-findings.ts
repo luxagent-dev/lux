@@ -75,10 +75,17 @@ export const huntReportSchema = knownBugsReportSchema.extend({
       "True only if the blockers kept you from testing most of the task, such as a failed sign-in. False if you tested most of it, or there are no blockers.",
     ),
 });
-// Sessions that started before the question was added do not answer it.
-const receivedHuntReportSchema = huntReportSchema.partial({
-  blockersStoppedTesting: true,
-});
+// Sessions that started before the question was added do not answer it. Agents
+// leave out duplicateOf when a bug is new, which must not lose the report.
+const receivedHuntReportSchema = huntReportSchema
+  .partial({ blockersStoppedTesting: true })
+  .extend({
+    findings: z
+      .array(
+        huntReportSchema.shape.findings.element.partial({ duplicateOf: true }),
+      )
+      .max(50),
+  });
 
 // A repository run has no running app to observe. Its findings quote the code,
 // and Lux reads the quoted lines itself before it saves them.
@@ -91,6 +98,16 @@ export const investigationReportSchema = huntReportSchema.extend({
           rootCause: text,
           code: z.array(quotedCodeSchema).min(1).max(4),
         }),
+    )
+    .max(50),
+});
+
+const receivedInvestigationReportSchema = investigationReportSchema.extend({
+  findings: z
+    .array(
+      investigationReportSchema.shape.findings.element.partial({
+        duplicateOf: true,
+      }),
     )
     .max(50),
 });
@@ -129,7 +146,7 @@ type Report =
   | z.infer<typeof evidenceReportSchema>
   | z.infer<typeof knownBugsReportSchema>
   | z.infer<typeof receivedHuntReportSchema>
-  | z.infer<typeof investigationReportSchema>;
+  | z.infer<typeof receivedInvestigationReportSchema>;
 type ReportFinding = Report["findings"][number];
 function worthwhileAssessment(
   finding: ReportFinding,
@@ -171,7 +188,7 @@ export function parseAutonomousReport(
   const json: unknown = JSON.parse(agentReportJSON(answer));
   if (source === "preview") return parseShortened(previewReportSchema, json);
   if (source === "repository")
-    return parseShortened(investigationReportSchema, json);
+    return parseShortened(receivedInvestigationReportSchema, json);
   // Only a hunt has coverage. Checking its own contract names the wrong field.
   if (typeof json === "object" && json && "coverage" in json)
     return parseShortened(receivedHuntReportSchema, json);

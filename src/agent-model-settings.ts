@@ -8,10 +8,11 @@ export function futureModelSettings(current: Agent, input: AgentInput) {
   const {
     model: _model,
     providerKeyId: _key,
+    schedulePaymentMethod: _payment,
     ...before
   } = agentSchema.parse(current);
-  const { model, providerKeyId, ...after } = input;
+  const { model, providerKeyId, schedulePaymentMethod, ...after } = input;
   return isDeepStrictEqual(before, after)
-    ? { model, providerKeyId }
+    ? { model, providerKeyId, schedulePaymentMethod }
     : undefined;
 }

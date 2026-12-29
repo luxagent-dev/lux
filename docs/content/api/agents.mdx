@@ -115,6 +115,8 @@ The answer has the `project` and the `agent`. To pay for the run with [Lux credi
       "A schedule with five fields, such as `0 2 * * *` for every day at 2:00.",
     scheduleTimeZone:
       "The time zone of the schedule, such as `Europe/Paris`. UTC unless you set it.",
+    schedulePaymentMethod:
+      "What pays for scheduled runs. `prepaid` uses Lux credits and needs a Claude model. `customer_key` uses your own AI key, and is the default.",
     maxScheduledRuns: "The schedule ends after this many runs.",
     maxScheduledCostCents:
       "The schedule ends when its runs have used this much, in cents.",

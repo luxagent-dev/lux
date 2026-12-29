@@ -6140,6 +6140,14 @@ ol.reproduction-steps li {
   fill: var(--chart-runs);
   background: var(--chart-runs);
 }
+.overview-ci {
+  fill: var(--chart-people);
+  background: var(--chart-people);
+}
+.overview-median {
+  color: var(--color-strong);
+  background: var(--color-strong);
+}
 .overview-p95 {
   color: var(--chart-latency);
   background: var(--chart-latency);
@@ -6199,6 +6207,10 @@ g[data-dim] > .overview-bar {
   position: relative;
   display: grid;
   gap: var(--space-5);
+}
+/* Lets a chart get narrower with the window. */
+.overview-track {
+  min-width: 0;
 }
 .overview-track > header {
   display: flex;
@@ -6331,6 +6343,18 @@ g[data-partial][data-dim] > .overview-bar {
 .overview-footnote {
   margin: var(--space-3) 0 0;
 }
+.overview-table {
+  grid-column: 1 / -1;
+}
+.overview-table > div {
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.overview-table a {
+  color: var(--color-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .overview-unavailable {
   margin: 0;
   padding: var(--space-6) 0;
@@ -6448,6 +6472,11 @@ g[data-partial][data-dim] > .overview-bar {
 .overview-work dd[data-level="warning"] {
   color: var(--chart-client);
 }
+@media (min-width: 901px) {
+  .overview-vitals[data-count="4"] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
 @media (max-width: 1100px) {
   .overview-problems,
   .overview-work {
@@ -6461,7 +6490,7 @@ g[data-partial][data-dim] > .overview-bar {
   .overview-vitals {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .overview-vitals > div:first-child {
+  .overview-vitals:not([data-count="4"]) > div:first-child {
     grid-column: 1 / -1;
   }
 }
