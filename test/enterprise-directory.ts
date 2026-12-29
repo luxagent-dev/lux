@@ -123,6 +123,33 @@ try {
   );
   native.state.membershipRole = "org:admin";
 
+  // A full batch stays due throughout the outage. The next tick must
+  // reach a later cron in another workspace before its time is missed.
+  const { dueSchedules } = await import("../src/dispatch.ts");
+  const blocked = `workspace:${randomUUID()}`;
+  const other = `workspace:${randomUUID()}`;
+  const later = randomUUID();
+  await store.query(
+    `INSERT INTO lux_records(owner,kind,id,data)
+     SELECT $1,'agent',gen_random_uuid(),$2::jsonb FROM generate_series(1,20)
+     UNION ALL SELECT $3,'agent',$4::uuid,$5::jsonb`,
+    [
+      blocked,
+      { cronExpression: due.cronExpression, nextRunAt: due.nextRunAt },
+      other,
+      later,
+      { cronExpression: "0 * * * *", nextRunAt: Date.now() - 1 },
+    ],
+  );
+  const first = await dueSchedules(0);
+  assert.equal(first.length, 20);
+  assert.ok(first.every((row) => row.owner === blocked));
+  assert.equal((await dueSchedules(1))[0]?.id, later);
+  await store.query(
+    "DELETE FROM lux_records WHERE kind='agent' AND owner IN ($1,$2)",
+    [blocked, other],
+  );
+
   const { directoryAutomation } = await import("./directory-automation.ts");
   await directoryAutomation(store, native.state);
 

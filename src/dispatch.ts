@@ -174,6 +174,20 @@ async function rotatingSelection(
   return result.rows;
 }
 
+// Keep the original due time when access cannot be checked. Rotate the
+// batch so a full batch waiting on one directory cannot monopolize dispatch.
+export function dueSchedules(tick: number) {
+  return rotatingSelection(
+    `SELECT owner,id,sequence,(data->>'nextRunAt')::bigint AS due FROM lux_records
+     WHERE kind='agent' AND data->>'archivedAt' IS NULL
+       AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
+       AND (data->>'nextRunAt')::bigint<=extract(epoch FROM now())*1000`,
+    "due,sequence",
+    tick,
+    20,
+  );
+}
+
 export async function automationOwners(
   stage: keyof typeof automationEligibility,
   tick = Math.floor(Date.now() / 60000),
@@ -394,12 +408,9 @@ async function dispatchCurrent(
       log.error(`Expired ${name} cleanup needs another attempt.`, error);
     }
   const scheduled = startWork
-    ? await pool.query(
-        "SELECT owner,id FROM lux_records WHERE kind='agent' AND data->>'archivedAt' IS NULL AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression') AND (data->>'nextRunAt')::bigint<=$1 ORDER BY (data->>'nextRunAt')::bigint,sequence LIMIT 20",
-        [Date.now()],
-      )
-    : { rows: [] };
-  for (const row of scheduled.rows) {
+    ? await dueSchedules(Math.floor(started / 60000))
+    : [];
+  for (const row of scheduled) {
     const store = new PostgresStore(row.owner);
     try {
       await enqueueScheduled(store, row.id);
