@@ -32,7 +32,7 @@ const MIN_CHECK_MS = 3000;
 export const stuckRepairDueAt = `GREATEST(
   COALESCE(data->>'completedAt',data->>'updatedAt')::timestamptz+interval '${SETTLE_AFTER_MS} milliseconds',
   to_timestamp((data->>'repairSettleAfter')::bigint/1000.0))`;
-export const stuckRepair = `kind='run' AND data->>'repairPublishing'='true'
+export const stuckRepair = `kind='run' AND data ? 'repair' AND data->>'repairPublishing'='true'
   AND jsonb_typeof(data->'repairResult') IS DISTINCT FROM 'object'
   AND (data->>'state' IN ('completed','stopped','failed')
     OR (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))`;
@@ -186,7 +186,7 @@ export async function settleRepairForRetry(
   const run = (
     await store.query(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-       AND data#>>'{repair,findingId}'=$2 ORDER BY data->>'createdAt' DESC,sequence DESC LIMIT 1`,
+       AND data ? 'repair' AND data#>>'{repair,findingId}'=$2 ORDER BY data->>'createdAt' DESC,sequence DESC LIMIT 1`,
       [store.owner, findingId],
     )
   ).rows[0]?.data as Run | undefined;

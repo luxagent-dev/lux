@@ -360,5 +360,5 @@ test("monthly source costs rate model sessions once and include worker use", asy
       sandboxEstimatedMicros: 0,
     },
   ]);
-  assert.equal(queries.length, 4);
+  assert.equal(queries.length, 3);
 });

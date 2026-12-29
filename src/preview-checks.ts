@@ -609,14 +609,13 @@ async function advanceRunning(store: PostgresStore, check: Check) {
   ];
   const pictures = await readPictures(store, named);
   const own = new Set(
-    (await store.forRun("evidence", run.id, false)).map((item) => item.id),
+    (
+      await store.forRun("evidence", run.id, false, {
+        ids: [...pictures.keys()],
+      })
+    ).map((item) => item.id),
   );
-  const result = previewResult(
-    run,
-    findings,
-    earlier,
-    new Set([...pictures.keys()].filter((id) => own.has(id))),
-  );
+  const result = previewResult(run, findings, earlier, own);
   const last = (finding: Finding | undefined) => {
     const picture = finding && findingPictures(finding, pictures).at(-1);
     return picture && checkPictureUrl(finding.runId, picture.evidenceId);

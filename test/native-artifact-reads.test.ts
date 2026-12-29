@@ -2,7 +2,8 @@
 // recording references or image links; shared evidence downloads repeatedly;
 // skipping output suppresses repair validation or records a failed pass as saved;
 // a login that is a common word loses evidence, or stays readable in a file name;
-// a finding links files it does not mention.
+// a finding links files it does not mention; linked steps are looked up again,
+// or read one at a time, or all at once.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { retainNativeArtifacts } from "../src/native-artifacts.ts";
@@ -246,4 +247,77 @@ test("a hidden name shared by several files links none of them", async () => {
   );
   assert.deepEqual(recordings.linked, ["bob-cart.mp4"]);
   assert.deepEqual(recordings.downloads, ["bob-cart.mp4"]);
+});
+
+test("linked steps are read a few at a time, without looking them up again", async () => {
+  const steps = Array.from({ length: 40 }, (_, index) => `step-${index}`);
+  const findings = [
+    { id: "first", evidenceIds: steps.slice(0, 25) },
+    { id: "second", evidenceIds: [...steps.slice(20), "earlier-run"] },
+  ] as Finding[];
+  const looked: string[] = [],
+    read: string[] = [];
+  let reading = 0,
+    most = 0;
+  const saved: string[] = [];
+  await retainNativeArtifacts(
+    {
+      forRun: async (kind: string) =>
+        kind === "finding"
+          ? findings
+          : steps.map((id) => ({ id, observation: { body: "summary" } })),
+      get: async (kind: string, id: string) => {
+        if (kind === "finding") return findings.find((f) => f.id === id);
+        looked.push(id);
+        return { id, observation: {} };
+      },
+      hydrate: async (item: Evidence) => {
+        read.push(item.id);
+        most = Math.max(most, ++reading);
+        await new Promise((done) => setTimeout(done, 1));
+        reading--;
+        const body =
+          item.id === "step-30" ? "/workspace/outputs/proof.png" : "";
+        return { ...item, observation: { body } };
+      },
+      insert: async (_kind: string, data: Evidence) => {
+        saved.push(String(data.action.path));
+        return { ...data, id: "retained" };
+      },
+      update: async (kind: string, id: string, patch: Partial<Finding>) => {
+        if (kind === "finding")
+          Object.assign(
+            findings.find((f) => f.id === id)!,
+            patch,
+          );
+      },
+    } as unknown as PostgresStore,
+    {
+      id: "run",
+      sessionId: "s",
+      snapshot: { project: { origin: "https://example.test" } },
+    } as Run,
+    {
+      listArtifacts: async () => ({
+        data: [
+          {
+            id: "artifact",
+            path: "/workspace/outputs/proof.png",
+            session_id: "s",
+            turn_id: "t",
+            size_bytes: 8,
+          },
+        ],
+      }),
+      artifactFile: async () => Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    } as unknown as AgentsAPI,
+    "t",
+    [],
+  );
+  assert.deepEqual(saved, ["/workspace/outputs/proof.png"]);
+  assert(!findings[0]!.evidenceIds.includes("retained"));
+  assert(findings[1]!.evidenceIds.includes("retained"));
+  assert.deepEqual(looked, ["earlier-run"]);
+  assert.deepEqual(read.toSorted(), steps.toSorted());
+  assert(most > 1 && most <= 8, `${most} steps read at once`);
 });
