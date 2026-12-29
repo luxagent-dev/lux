@@ -1,7 +1,7 @@
 import { requiredScope } from "./customer-access.ts";
 
 export function normalizeApiPath(path: string) {
-  return path.replace(/\/+$/, "");
+  return path.endsWith("//") ? path : path.replace(/\/$/, "");
 }
 
 // Listing workspaces and reading or accepting an invitation act for the
