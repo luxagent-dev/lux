@@ -341,6 +341,23 @@ jobs:
       - *a1
       - *a2
       - *a3
+      # Builds the image that self-hosters run and starts it with compose.yaml and
+      # empty volumes, then signs in, runs a test and restarts it. A build alone
+      # does not show that the server can start. It mostly uses one processor and
+      # does not need the app, so it runs beside the browser tests. It opens the
+      # browser that the next step installs only after its long build.
+      - name: Start the self-hosted server check
+        id: start-server
+        if: matrix.shard == 2
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
+        run: |
+          # Lets Compose reach Podman.
+          systemctl --user start podman.socket
+          (
+            bun run test:self-hosted && result=success || result=failure
+            echo "$result" > "$RUNNER_TEMP/server-result"
+          ) > "$RUNNER_TEMP/server.log" 2>&1 &
       - uses: ./.github/actions/browser-tools
         with:
           mode: ${{ matrix.shard == 1 && 'checks' || 'pages' }}
@@ -364,20 +381,6 @@ jobs:
             scripts/ci-clean-local.sh
             echo "$result" > "$RUNNER_TEMP/unit-result"
           ) > "$RUNNER_TEMP/unit.log" 2>&1 &
-      # Builds the image that self-hosters run and starts it with compose.yaml and
-      # empty volumes, then signs in, runs a test and restarts it. A build alone
-      # does not show that the server can start. It mostly uses one processor and
-      # does not need the app, so it runs beside the browser tests.
-      - name: Start the self-hosted server check
-        id: start-server
-        if: matrix.shard == 2
-        run: |
-          # Lets Compose reach Podman.
-          systemctl --user start podman.socket
-          (
-            bun run test:self-hosted && result=success || result=failure
-            echo "$result" > "$RUNNER_TEMP/server-result"
-          ) > "$RUNNER_TEMP/server.log" 2>&1 &
       - &own-store
         name: Give a GitHub machine its own artifact store
         if: runner.environment == 'github-hosted'
