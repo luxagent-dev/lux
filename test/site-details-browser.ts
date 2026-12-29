@@ -174,6 +174,7 @@ async function earlySectionLink() {
     );
     await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
     await page.waitForTimeout(250);
+    assert.equal(page.url(), `${app.origin}/`);
     await page.evaluate(() =>
       document
         .querySelector<HTMLAnchorElement>('footer a[href="/support"]')!
@@ -191,6 +192,46 @@ async function earlySectionLink() {
     assert.equal(page.url(), `${app.origin}/`);
   } finally {
     await page.close();
+  }
+}
+
+async function slowReload() {
+  const { context, page, errors } = await open("", desktop);
+  const scripts = /\.js(?:\?|$)/;
+  const gate = Promise.withResolvers<void>();
+  try {
+    await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
+    await page.evaluate(() => scrollTo({ top: 3000, behavior: "instant" }));
+    await page.waitForFunction(() => history.state?.top === 3000);
+    await page.route(scripts, async (route) => {
+      await gate.promise;
+      await route.continue();
+    });
+    await page.reload({ waitUntil: "commit" });
+    await page.waitForFunction(
+      () =>
+        document.readyState !== "loading" &&
+        document.documentElement.scrollHeight - innerHeight >= 3500,
+    );
+    assert.equal(
+      await page.evaluate(() => {
+        scrollTo({ top: 3500, behavior: "instant" });
+        return scrollY;
+      }),
+      3500,
+    );
+    gate.resolve();
+    await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
+    await page.waitForLoadState("networkidle");
+    assert.equal(
+      await page.evaluate(() => scrollY),
+      3500,
+      "Keep the place the reader reached before the scripts loaded",
+    );
+    assert.deepEqual(errors, []);
+  } finally {
+    gate.resolve();
+    await context.close();
   }
 }
 
@@ -607,7 +648,7 @@ async function goingBack(
 
 try {
   const results = await Promise.allSettled([
-    ...(engine === "chrome" ? [earlySectionLink()] : []),
+    ...(engine === "chrome" ? [earlySectionLink(), slowReload()] : []),
     headingLinks(),
     footerStays("phone", phone),
     footerStays("desktop", desktop),
