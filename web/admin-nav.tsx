@@ -8,11 +8,19 @@ const LINKS = [
 ] as const;
 
 // A self-hosted server keeps its own accounts, so its owner manages people.
-export default function AdminNav({ people = false }: { people?: boolean }) {
+// The release checks of Lux itself only matter to the people who run luxagent.dev.
+export default function AdminNav({
+  selfHosted = false,
+}: {
+  selfHosted?: boolean;
+}) {
   const path = usePathname();
-  const links = people
-    ? [...LINKS, ["/admin/people", "People"] as const]
-    : LINKS;
+  const links = [
+    ...LINKS,
+    selfHosted
+      ? (["/admin/people", "People"] as const)
+      : (["/admin/ci", "CI"] as const),
+  ];
   return (
     <nav aria-label="Admin tools">
       {links.map(([href, label]) => (

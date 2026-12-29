@@ -21,6 +21,7 @@ import {
   supportAccess,
 } from "./support-access.ts";
 import { listOperatorAccounts } from "./operator-accounts.ts";
+import { readCiRuns } from "./ci-runs.ts";
 import { listOperatorRuns } from "./operator-runs.ts";
 import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
@@ -793,6 +794,8 @@ async function handleHostedAPI(
     );
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
+  if (path === "/api/operator/ci" && method === "GET")
+    return send(await readCiRuns(store, operationQuery(request), access));
   if (path === "/api/operator/runs" && method === "GET")
     return send(await listOperatorRuns(store, operationQuery(request), access));
   if (path === "/api/operator/accounts" && method === "GET")

@@ -713,6 +713,12 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/operator/ci",
+      "observe",
+      "Read how long Lux's own release checks on GitHub take, oldest first: time from the first job's start to the last job's end, the time of all jobs together, lines of code, and minutes per million lines. summary compares the median of the newest runs with the oldest ones returned; change is a percentage. lines is null when nobody counted them, as for a version that was not released. limit is 200, up to 500. New runs are read from GitHub at most every 5 minutes; error says when GitHub did not answer. Requires a platform operator and observe scope. Not available on a self-hosted server.",
+    ],
+    [
+      "GET",
       "/operator/runs",
       "observe",
       "List runs from every account, newest first, to find who is affected by a problem: owner, state, why the run ended, agent, model, timing, actions and estimated cost. problem is true when Lux or its model provider caused the end, including runs that show as stopped. reasons counts problem, failed and blocked runs by reason. Filter by state, owner, problems=true or since (default 7 days); limit is 50, up to 100; pass nextCursor as cursor for more. It never returns what a run tested, was told or reported. Requires a platform operator and observe scope.",
