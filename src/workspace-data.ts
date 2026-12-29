@@ -16,15 +16,26 @@ export async function dataPrivacy(store: Store): Promise<DataPrivacy> {
 }
 const email =
   /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Z0-9.-]{1,253}\.[A-Z]{2,63}/gi;
+function redactEmailText(value: string): string;
+function redactEmailText(value: unknown): unknown;
 function redactEmailText(value: unknown): unknown {
   // Base64 attachments and integrity hashes contain no email separator.
   if (typeof value === "string")
     return value.includes("@") ? value.replace(email, "[redacted]") : value;
   if (Array.isArray(value)) return value.map((item) => redactEmailText(item));
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, redactEmailText(item)]),
-    );
+  if (value && typeof value === "object") {
+    // Reserve original keys even when they occur after a matching address.
+    const fields = new Map<string, unknown>();
+    let suffix = 2;
+    for (const [key, item] of Object.entries(value)) {
+      const masked = redactEmailText(key);
+      let name = masked;
+      while (name !== key && (Object.hasOwn(value, name) || fields.has(name)))
+        name = `${masked} ${suffix++}`;
+      fields.set(name, redactEmailText(item));
+    }
+    return Object.fromEntries(fields);
+  }
   return value;
 }
 export { email as evidenceEmailPattern };
@@ -37,6 +48,15 @@ export async function retainedEvidence(
   const copy = privacy.redactEmails
     ? {
         ...evidence,
+        ...(evidence.trace && {
+          trace: {
+            ...evidence.trace,
+            name: redactEmailText(evidence.trace.name).slice(0, 200),
+            ...(evidence.trace.preview && {
+              preview: redactEmailText(evidence.trace.preview).slice(0, 500),
+            }),
+          },
+        }),
         action: redactEmailText(evidence.action) as Evidence["action"],
         observation: redactEmailText(
           evidence.observation,
