@@ -62,7 +62,7 @@ gh pr create --repo luxagent-dev/lux --base dev --head YOUR_LOGIN:your-change --
 
 ### Keeping docs current
 
-Check the diff before opening a PR and again when its scope changes. Contributors and agents follow the same steps.
+Contributors and agents check the diff before opening a PR and again when its scope changes. `bun run lint` checks repository links, headings and command names. Reviewers check the claims.
 
 1. **Direction.** [ROADMAP.md](ROADMAP.md) is the single source for approved product goals. Discuss proposals in an issue first. When maintainers approve a change to a goal, revise that goal in the same PR. Keep implementation steps, progress and open questions in the issue. Shipping part of a goal alone doesn't change the roadmap.
 2. **Current behavior.** If a change affects what someone can do, needs to set up or should expect, update the affected instructions and examples in the same PR. Check [README](README.md), [product docs](docs/content/), [guides](content/guides/) and [deployment instructions](DEPLOYMENT.md) as relevant. Check defaults, permissions, costs and limitations against the implementation. Try the affected examples.

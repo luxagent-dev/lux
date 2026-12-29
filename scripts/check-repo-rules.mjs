@@ -2,15 +2,16 @@
 // Failure cases this catches:
 // - a script, workflow, or package script runs the Docker CLI instead of Podman;
 // - a change adds a Markdown file (tracked, or untracked and not ignored);
+// - a repository guide loses a link or mentions a retired command;
 // - the dashboard calls an API path that agents cannot reach through MCP;
 // - an operation has no recorded decision for company workspaces, or the
 //   server enforces something other than that decision;
 // - a route answers without a log line that explains a failure;
 // - a change commits PR evidence or a large screenshot or video.
-import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { repositoryMediaProblems } from "./repo-media.mjs";
+import { repositoryFiles, repositoryMediaProblems } from "./repo-media.mjs";
+import { repositoryDocProblems } from "./repo-docs.ts";
 import { customerGuide } from "../src/customer-guide.ts";
 import {
   workspaceAccess,
@@ -90,21 +91,32 @@ const MARKDOWN = new Set([
   "ROADMAP.md",
   "SECURITY.md",
 ]);
-const listed = execFileSync(
-  "git",
-  ["ls-files", "--cached", "--others", "--exclude-standard", "--", "*.md"],
-  { cwd: root, encoding: "utf8" },
-)
-  .split("\n")
-  .filter(Boolean);
+const listed = repositoryFiles(root);
 for (const file of listed)
   // The blog and guides are built from these files.
-  if (!MARKDOWN.has(file) && !file.startsWith("content/"))
+  if (
+    file.endsWith(".md") &&
+    !MARKDOWN.has(file) &&
+    !file.startsWith("content/")
+  )
     problems.push(
       `${file} adds a Markdown file. Put the content in code, a test, or your reply.`,
     );
 
-problems.push(...repositoryMediaProblems(root));
+const documents = Object.fromEntries(
+  [...MARKDOWN].map((file) => [
+    file,
+    listed.has(file) ? readFileSync(join(root, file), "utf8") : "",
+  ]),
+);
+problems.push(
+  ...repositoryDocProblems(
+    documents,
+    listed,
+    JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts,
+  ),
+);
+problems.push(...repositoryMediaProblems(root, listed));
 
 // Agent parity: every API path the dashboard calls is an MCP operation, or is
 // listed here with the reason agents should not have it.
