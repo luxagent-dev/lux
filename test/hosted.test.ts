@@ -18,7 +18,7 @@ import { migrate } from "../scripts/migrate.ts";
 import { PostgresStore, database } from "../src/postgres.ts";
 import { isDefaultScope } from "../src/scope.ts";
 import { projectSchema, agentSchema, MODEL } from "../src/domain.ts";
-import { seal, unseal } from "../src/secrets.ts";
+import { digest, seal, unseal } from "../src/secrets.ts";
 import {
   enqueue as nativeEnqueue,
   command,
@@ -3437,6 +3437,92 @@ test(
         /not found/,
       );
       assert.equal((await alice.get("run", sandboxRun.id)).state, "completed");
+
+      await t.test(
+        "a split tool result reaches the model under email redaction",
+        async () => {
+          const workspace = `workspace:${randomUUID()}`;
+          const store = new PostgresStore(workspace, pool);
+          await store.query(
+            "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Trace fixture',$2)",
+            [workspace, owner],
+          );
+          const project = await store.insert(
+            "project",
+            projectSchema.parse({ origin: "https://example.test" }),
+          );
+          const agent = await store.insert(
+            "agent",
+            agentSchema.parse({ projectId: project.id }),
+          );
+          const queued = await new Runner(store).startRun(agent.id);
+          const sessionId = `test-${queued.id}`;
+          const run = await store.update("run", queued.id, {
+            state: "running",
+            sessionId,
+          });
+          const token = randomUUID();
+          await store.query(
+            "INSERT INTO lux_jobs(run_id,owner,state,token_hash,token_box,attempt_id,expires_at) VALUES($1,$2,'active',$3,$4,gen_random_uuid(),now()+interval '5 minutes')",
+            [run.id, workspace, digest(token), seal(token, run.id)],
+          );
+          await store.query(
+            "INSERT INTO lux_sessions(session_id,run_id,owner,phase) VALUES($1,$2,$3,'explore')",
+            [sessionId, run.id, workspace],
+          );
+          const worker = remoteStore(remoteConnection(origin, run.id, token));
+          const api = new FakeAPI("test");
+          const delivered: string[] = [];
+          api.result = async (_id, action, result) => {
+            assert(result.success);
+            assert(result.output.includes("reader@example.test"));
+            delivered.push(action.call_id);
+          };
+          const runner = new Runner(worker, api);
+          const padding = "x".repeat(30000);
+          runner.tool = async () => ({
+            text: `${padding} reader@example.test`,
+          });
+          for (const enabled of [false, true]) {
+            await store.query(
+              "INSERT INTO lux_workspace_data_controls(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
+              [workspace, { redactEmails: enabled }],
+            );
+            const callId = randomUUID();
+            await runner.execute(run, {
+              type: "function_call",
+              turn_id: "turn",
+              call_id: callId,
+              name: "inspect_run",
+              arguments: {},
+            });
+            assert.equal(delivered.at(-1), callId);
+            assert.equal(
+              (await worker.call(run.id, `explore:${sessionId}`, callId))
+                ?.state,
+              "done",
+            );
+            const step = (await store.forRun("evidence", run.id, false)).find(
+              (item) =>
+                item.trace?.callId === callId &&
+                item.trace.status === "completed",
+            );
+            assert.equal(step?.trace?.parts?.length, 1);
+            const saved = await store.get("evidence", step.id);
+            const body = saved.observation.body!;
+            assert.equal(
+              JSON.parse(body).result.output,
+              JSON.stringify({
+                text: `${padding} ${enabled ? "[redacted]" : "reader@example.test"}`,
+              }),
+            );
+            assert.equal(
+              saved.trace?.payloadHash,
+              createHash("sha256").update(body).digest("hex"),
+            );
+          }
+        },
+      );
     } finally {
       await runner?.executor.close();
       await target.close();

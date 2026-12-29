@@ -10,6 +10,7 @@ import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { putEvidence } from "../src/evidence-bucket.ts";
+import { saveTrace, traceStep } from "../src/traces.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
@@ -568,6 +569,69 @@ test(
           );
           assert.deepEqual(downloads, [`${nested.id}.json`]);
           assert.equal(partDownloads, parts.length);
+          // The first parent fits in the first export chunk. The next one
+          // needs parts from both sides of the 20-record boundary.
+          const wide = await saveTrace(
+            store,
+            run,
+            traceStep(run, "wide", {
+              type: "message",
+              name: "Wide",
+              timing: "observed",
+              status: "completed",
+            }),
+            "x".repeat(21 * 30000),
+          );
+          const ids = [...parent.trace!.parts!, ...wide.trace!.parts!];
+          const get = store.get.bind(store);
+          const held: (number | undefined)[] = [];
+          store.get = (kind, id, fragments) => {
+            if (kind === "evidence") held.push(fragments?.size);
+            return get(kind, id, fragments);
+          };
+          try {
+            downloads.length = 0;
+            const records = (await (await api(`/runs/${run.id}/export`)).json())
+              .evidence;
+            assert.equal(
+              records.find((e: { id: string }) => e.id === parent.id)
+                .observation.body,
+              body,
+            );
+            const firstChunk = records
+              .slice(0, 20)
+              .filter((e: { id: string }) => wide.trace!.parts!.includes(e.id));
+            assert(firstChunk.length > 0);
+            const heldAfterChunk = held[20];
+            for (const id of ids)
+              assert.equal(
+                downloads.filter((file) => file === `${id}.json`).length,
+                1,
+              );
+
+            held.length = 0;
+            downloads.length = 0;
+            const trace = await (await api(`/runs/${run.id}/trace`)).json();
+            assert(JSON.stringify(trace).includes(body));
+            for (const id of ids)
+              assert.equal(
+                downloads.filter((file) => file === `${id}.json`).length,
+                1,
+              );
+            t.diagnostic(
+              JSON.stringify({
+                heldAfterChunk,
+                pending: firstChunk.length,
+                traceCaches: held.filter((size) => size !== undefined).length,
+              }),
+            );
+            assert.equal(heldAfterChunk, firstChunk.length);
+            assert(
+              held.length >= 2 && held.every((size) => size === undefined),
+            );
+          } finally {
+            store.get = get;
+          }
           const path = [...blobs.keys()].find((key) =>
             key.endsWith(`/${parts[0]!.id}.json`),
           )!;
