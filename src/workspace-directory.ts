@@ -9,7 +9,7 @@ import {
   verifiedAddresses,
 } from "./clerk-identity.ts";
 import { personOwner, requirePersonId } from "./identity.ts";
-import { ensure } from "./domain.ts";
+import { ensure, UserError } from "./domain.ts";
 import {
   cancelInvitationsTo,
   endAdministratorAccess,
@@ -360,8 +360,9 @@ export async function workspaceOwnerActive(
     try {
       requireIdentityEnabled(user);
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      if (error instanceof UserError && error.status === 403) return false;
+      throw error;
     }
   }
   return !!(

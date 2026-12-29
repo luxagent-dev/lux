@@ -17,7 +17,7 @@ export function nativeIdentityFixture(user: string) {
     primaryVerified: true,
     // Another address on the account, not verified.
     otherAddress: "",
-    deprovisioned: false,
+    deprovisioned: false as boolean | "unknown",
     membershipRole: "org:admin" as string | null,
     membershipFailureAfter: undefined as number | undefined,
     sessionCreated: Date.now() - 60000,

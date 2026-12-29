@@ -15,9 +15,8 @@ const { enterpriseFixture } = await import("./enterprise-fixture.ts");
 const { enterpriseStorage } = await import("./enterprise-storage.ts");
 const { PostgresStore } = await import("../src/postgres.ts");
 const { enqueueScheduled } = await import("../src/hosted-runs.ts");
-const { seal } = await import("../src/secrets.ts");
 const { clerkWebhook } = await import("../src/clerk-webhook.ts");
-const { digest } = await import("../src/secrets.ts");
+const { digest, seal } = await import("../src/secrets.ts");
 const f = await enterpriseFixture("directory");
 const storage = await enterpriseStorage();
 const publish = async (type: string, id = randomUUID(), signature = true) => {
@@ -101,6 +100,11 @@ try {
     assert.equal((await store.list("run")).length, 0);
   }
   native.state.membershipFailureAfter = undefined;
+  native.state.deprovisioned = "unknown";
+  await assert.rejects(enqueueScheduled(store, due.id), { status: 503 });
+  assert.deepEqual(await store.get("agent", due.id), due);
+  assert.equal((await store.list("run")).length, 0);
+  native.state.deprovisioned = false;
   await enqueueScheduled(store, due.id);
   assert.deepEqual(
     (await store.list("run")).map((run) => run.startedBy),
