@@ -39711,10 +39711,18 @@
       "number": 1788,
       "head": "8777a207d98865c9630674e4be1b07e3e6fba068",
       "devSha": "8777a207d98865c9630674e4be1b07e3e6fba068",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-29T11:38:07.825Z",
       "requestedAt": "2026-12-29T11:37:53.000Z",
-      "separateRelease": false
+      "separateRelease": false,
+      "base": "b2216d17f570a6b6a3ffe69a8c1786346b0b559e",
+      "candidate": {
+        "sha": "6e239e13a330a0d228c02a5f54d524b46a4254c6",
+        "tree": "2cf61034650b647678b485eb3f090b0750125263",
+        "base": "b2216d17f570a6b6a3ffe69a8c1786346b0b559e",
+        "head": "8777a207d98865c9630674e4be1b07e3e6fba068",
+        "branch": "lux-queue/candidate/1788-8777a207d988-b2216d17f570"
+      }
     }
   ],
   "release": null,
