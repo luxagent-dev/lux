@@ -85,9 +85,12 @@ echo NODE_OPTIONS=old > .env
         self.calls.write_text("")
         previous = self.root / "previous"
         previous.write_text("old unit")
+        self.assertFalse(self.unit.is_symlink())
+        self.unit.unlink()
         self.unit.symlink_to(previous)
         self.setup_runner()
         self.github.assert_called_once()
+        self.assertFalse(self.unit.is_symlink())
         self.assertEqual(previous.read_text(), "old unit")
         self.assertEqual(self.calls.read_text().splitlines(), [
             f"enable --now {SERVICE}", f"is-active --quiet {SERVICE}",
