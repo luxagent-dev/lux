@@ -2309,6 +2309,8 @@ export function Dashboard({
               </section>
             ) : null}
             {route.name !== "findings" &&
+            route.name !== "reviews" &&
+            route.name !== "checks" &&
             (route.name !== "finding" || findingUnavailable) &&
             !restartDialog
               ? restartNotice
@@ -3649,6 +3651,7 @@ function WorkspaceView(props: {
   if (props.route.name === "reviews")
     return (
       <Reviews
+        restartNotice={props.restartNotice}
         request={props.request}
         location={props.route}
         canDecide={
@@ -3661,6 +3664,7 @@ function WorkspaceView(props: {
   if (props.route.name === "checks")
     return (
       <CheckList
+        restartNotice={props.restartNotice}
         agents={props.state.agents}
         request={props.request}
         canEdit={canEdit}
