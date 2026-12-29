@@ -43,6 +43,7 @@ export async function saveRegression(store: Storage, findingId: string) {
         ...prepared.snapshot.agent,
         // A new test has its own schedule and no delegated identity.
         automationId: undefined,
+        schedulePaymentMethod: undefined,
         name: finding.title.slice(0, 200),
         task: `Regression check: ${finding.expected}`,
         maxMinutes: Math.min(10, prepared.snapshot.agent.maxMinutes),
@@ -79,6 +80,7 @@ export async function saveRegression(store: Storage, findingId: string) {
     const input = agentSchema.parse({
       ...prepared.snapshot.agent,
       automationId: undefined,
+      schedulePaymentMethod: undefined,
       name: finding.title.slice(0, 200),
       task: `Regression test: ${finding.expected}`,
       mode: "first",
