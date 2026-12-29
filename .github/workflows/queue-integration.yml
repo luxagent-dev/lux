@@ -260,7 +260,7 @@ jobs:
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
-      # The last service machine runs the other part.
+      # The first checks machine runs the other part.
       LUX_TEST_SHARDS: "2"
       LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 8 }}
     steps:
@@ -355,8 +355,9 @@ jobs:
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
       LUX_TEST_SHARDS: "2"
-      # The second machine also builds the self-hosted server.
-      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_CHECKS_RUNNER || matrix.shard == 2) && 4 || 6 }}
+      # The second machine also builds the self-hosted server, and the first one
+      # may still be running unit tests.
+      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_CHECKS_RUNNER || matrix.shard == 2) && 4 || 5 }}
       LUX_CI_SLOTS: ${{ vars.LUX_CHECKS_RUNNER && 5 || 6 }}
     steps:
       - *a1
@@ -383,6 +384,19 @@ jobs:
         with:
           mode: ${{ matrix.shard == 1 && 'checks' || 'pages' }}
       - run: bun scripts/ci-partitions.mjs plan
+      # These do not need the app, so they use the time until it is built.
+      - name: Start the second part of the unit tests
+        id: start-unit
+        if: matrix.shard == 1
+        env:
+          LUX_TEST_SHARD: "2"
+          LUX_TEST_SHARDS: "2"
+          LUX_TEST_CONCURRENCY: "3"
+        run: |
+          (
+            node scripts/local.ts test-unit && result=success || result=failure
+            echo "$result" > "$RUNNER_TEMP/unit-result"
+          ) > "$RUNNER_TEMP/unit.log" 2>&1 &
       - run: bun run --parallel --no-exit-on-error lint format:check check
         if: matrix.shard == 1
       - &own-store
@@ -444,7 +458,13 @@ jobs:
       - run: node scripts/ci-production-build.mjs restore
       # The first machine also runs the checks that are not split.
       - run: bun run --parallel --no-exit-on-error ci:browser ${{ matrix.shard == 1 && 'ci:security ci:traces ci:review' || '' }}
-      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
+      - name: Finish the unit tests
+        if: always() && steps.start-unit.outcome == 'success'
+        run: |
+          until [ -s "$RUNNER_TEMP/unit-result" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/unit.log"
+          test "$(cat "$RUNNER_TEMP/unit-result")" = success
+      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1 unit 2' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -481,6 +501,9 @@ jobs:
             test-results/suite-browser.json
             test-results/failures-browser.json
             test-results/durations-browser.json
+            test-results/suite-unit.json
+            test-results/failures-unit.json
+            test-results/durations-unit.json
             test-results/run-review/copy-denied-*.png
             test-results/run-review/copy-denied-*.json
           retention-days: 3
@@ -517,13 +540,10 @@ jobs:
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
       LUX_TEST_SHARDS: "4"
-      # The last machine also runs the second part of the unit tests, which do not
-      # wait for the app.
-      LUX_UNIT_SHARD: ${{ matrix.shard == 4 && '2/2' || '' }}
-      # These tests mostly wait. The first machine also runs four worker tests, and
-      # the last three unit tests. Some check speed, so do not crowd the machine.
-      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 1) && 4 || matrix.shard == 4 && 5 || 8 }}
-      LUX_CI_SLOTS: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 4) && 5 || 8 }}
+      # These tests mostly wait. The first machine also runs four worker tests. Some
+      # check speed, so do not crowd the machine.
+      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 1) && 4 || 8 }}
+      LUX_CI_SLOTS: ${{ vars.LUX_SERVICES_RUNNER && 5 || 8 }}
       LUX_CI_PRODUCTION_BUILD: "true"
       LUX_CI_WAIT_FOR_BUILD: "true"
       LUX_CI_WAIT_FOR_WORKER: "true"
@@ -533,7 +553,7 @@ jobs:
       - *a3
       - uses: ./.github/actions/browser-tools
         with:
-          mode: ${{ matrix.shard == 4 && 'checks' || 'services' }}
+          mode: services
       - run: bun scripts/ci-partitions.mjs plan
       - *clean
       - *own-store
@@ -577,7 +597,7 @@ jobs:
           test "$(cat "$RUNNER_TEMP/services-result")" = success
       - *stop
       - *clean-after
-      - run: bun scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || matrix.shard == 4 && 'unit 2' || '' }}
+      - run: bun scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -602,9 +622,6 @@ jobs:
             test-results/suite-hosted.json
             test-results/failures-hosted.json
             test-results/durations-hosted.json
-            test-results/suite-unit.json
-            test-results/failures-unit.json
-            test-results/durations-unit.json
             test-results/worker-cases-*.json
             test-results/local-browser.json
           retention-days: 3
