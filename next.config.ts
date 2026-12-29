@@ -32,6 +32,7 @@ const config: NextConfig = {
       process.env.LUX_BUILD_SOURCE_SHA ||
       process.env.VERCEL_GIT_COMMIT_SHA ||
       "",
+    LUX_BUILD_SOURCE_LINES: process.env.LUX_BUILD_SOURCE_LINES || "",
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
   async redirects() {

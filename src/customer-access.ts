@@ -120,7 +120,7 @@ export function requiredScope(
   if (path === "/operator/cleanup/acknowledge" && method === "POST")
     return "cleanup";
   if (
-    /\/operator\/(?:logs(?:\/|$)|health$|overview$|runs$|shared-runs(?:\/|$)|accounts(?:\/|$)|workspace-sso(?:\/|$))/.test(
+    /\/operator\/(?:logs(?:\/|$)|health$|overview$|ci$|runs$|shared-runs(?:\/|$)|accounts(?:\/|$)|workspace-sso(?:\/|$))/.test(
       path,
     )
   )
