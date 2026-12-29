@@ -12896,8 +12896,11 @@ a.finding-log-row:hover {
   color: var(--console-name);
   font-size: var(--text-console);
 }
-.issue-permissions .settings-row-label {
-  font-weight: var(--font-weight-normal);
+.issue-permissions .connection-permissions {
+  font-size: var(--text-console);
+  color: var(--console-text);
+  line-height: 1.45;
+  text-wrap: pretty;
 }
 .issue-review {
   display: grid;

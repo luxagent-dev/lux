@@ -427,11 +427,26 @@ try {
             await issueAccess.innerText(),
             width === 1440 ? "Read only" : "Ask each time",
           );
+          const permissions = main.getByRole("region", {
+            name: "Agent permissions",
+          });
           if (width === 1440) {
+            assert.match(
+              await permissions.innerText(),
+              /Can’t create or link issues/,
+            );
             await choose("Issue access", "Ask each time");
             await button.click();
             await main.getByText("Changes saved.").waitFor();
           }
+          assert.match(
+            await permissions.innerText(),
+            /Must ask to create or link issues/,
+          );
+          assert.match(
+            await permissions.innerText(),
+            /Can’t change issue settings/,
+          );
           await shot("mcp");
           if (width === 320) {
             const long = "International billing and subscriptions";

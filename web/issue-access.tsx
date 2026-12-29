@@ -165,32 +165,37 @@ export function IssueAccess({
       </div>
       {!supported ? (
         <p className="hint">
-          Choose a connected Linear team or Jira space in Issue tracking to
-          enable requests.
+          Choose a Linear team or Jira space in Issue tracking to enable
+          requests.
         </p>
       ) : !client.writable ? (
         <p className="hint">This connection has read access only.</p>
       ) : null}
-      <div className="issue-rows issue-permissions">
-        <h2 className="settings-subheading">Agent permissions</h2>
+      <section
+        className="issue-permissions"
+        aria-labelledby="issue-permissions-title"
+      >
+        <h2 id="issue-permissions-title" className="settings-subheading">
+          Agent permissions
+        </h2>
         <p className="hint">
           {trackerName(project)}
           {project.tracker === "lux" ? "" : " · " + project.label}
         </p>
-        <SettingsList>
-          <SettingsRow
-            label="Create issues"
-            value={enabled ? "Ask each time" : "Off"}
-          />
-          <SettingsRow
-            label="Link issues"
-            value={
-              enabled && project.tracker === "linear" ? "Ask each time" : "Off"
-            }
-          />
-          <SettingsRow label="Change issue settings" value="Off" />
-        </SettingsList>
-      </div>
+        <ul className="connection-permissions">
+          <li>
+            {enabled
+              ? project.tracker === "linear"
+                ? "Must ask to create or link issues."
+                : "Must ask to create issues."
+              : "Can’t create or link issues."}
+          </li>
+          {enabled && project.tracker === "jira" ? (
+            <li>Can’t link Jira issues.</li>
+          ) : null}
+          <li>Can’t change issue settings.</li>
+        </ul>
+      </section>
       {error ? <p role="alert">{error}</p> : null}
       {dirty ? (
         <EditActions save={() => void save()} discard={reset} busy={busy} />
