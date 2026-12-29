@@ -169,7 +169,7 @@ export async function selfHostedServer(
       } catch {
         // Starting.
       }
-      await new Promise((done) => setTimeout(done, 1000));
+      await new Promise((done) => setTimeout(done, 200));
     }
     throw new Error(`The server did not become healthy.\n${await logs()}`);
   }

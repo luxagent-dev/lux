@@ -14,6 +14,12 @@ apt=(apt-get -o Acquire::Retries=0 -o Acquire::Languages=none
   -o "Dir::Cache::archives=$cache" -o APT::Keep-Downloaded-Packages=true)
 install=(install -y --no-install-recommends --no-remove "$@")
 
+# These are the packages that the same job installed on the same runner image
+# before, all of them. APT would need 10 to 15 seconds to find that out.
+if [[ "${LUX_APT_EXACT:-}" == true ]] && compgen -G "$cache/*.deb" >/dev/null; then
+  if sudo dpkg --force-unsafe-io -i "$cache"/*.deb; then exit 0; fi
+fi
+
 # APT can reuse an archive based on its size. Check restored files against
 # the candidate in the runner's signed index before giving them to APT.
 verify_cache() {

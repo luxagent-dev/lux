@@ -28,7 +28,6 @@ runs:
         key: apt-v4-${{ runner.os }}-${{ runner.arch }}-${{ inputs.mode }}-${{ hashFiles('scripts/ci-browser-tools.sh') }}-${{ steps.image.outputs.version }}
         restore-keys: |
           apt-v4-${{ runner.os }}-${{ runner.arch }}-${{ inputs.mode }}-
-          apt-v3-${{ runner.os }}-${{ runner.arch }}-
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       id: browser
       if: inputs.mode != 'container' && runner.environment != 'self-hosted'
@@ -40,6 +39,7 @@ runs:
       env:
         TOOLS_MODE: ${{ inputs.mode }}
         LUX_APT_CACHE: ${{ runner.temp }}/lux-apt-cache
+        LUX_APT_EXACT: ${{ steps.apt.outputs.cache-hit }}
     - id: packages
       shell: bash
       run: |

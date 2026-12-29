@@ -22,7 +22,8 @@ const { services } = parse(await readFile("compose.yaml", "utf8"));
 await Promise.all([
   podman(
     "build",
-    ...(fresh ? ["--jobs=2", "--layers=false"] : []),
+    // Its containers go away with the machine, so nobody has to wait for that.
+    ...(fresh ? ["--jobs=2", "--layers=false", "--rm=false"] : []),
     "-f",
     "Containerfile",
     "--ignorefile",

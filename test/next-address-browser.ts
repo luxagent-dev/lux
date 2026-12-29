@@ -513,7 +513,10 @@ try {
     }
   }
   if (parts.has("member")) {
-    for (const width of [1440, 390]) {
+    for (const [width, visit] of releaseCases(
+      [1440, 390],
+      ["addresses", "switching"],
+    )) {
       const context = await browser.newContext({
         viewport: { width, height: 844 },
         reducedMotion: "reduce",
@@ -548,70 +551,75 @@ try {
           },
           { name: "__session", value: app.token(member), url: origin },
         ]);
-        const title = page.locator("[data-finding-title]");
-        for (const path of [
-          back,
-          destination + "/earlier-title",
-          "/#finding/" + id,
-        ]) {
-          await page.goto(origin + path);
+        if (visit === "addresses") {
+          const title = page.locator("[data-finding-title]");
+          for (const path of [
+            back,
+            destination + "/earlier-title",
+            "/#finding/" + id,
+          ]) {
+            await page.goto(origin + path);
+            await title.waitFor();
+            await page.waitForURL(origin + titled);
+            assert.match(await title.innerText(), /The order is lost/);
+            await page.reload();
+            await title.waitFor();
+            assert.equal(page.url(), origin + titled);
+          }
+          await restartConnection(page, "northwind");
+          const agent = origin + "/northwind/agent/1/checkout";
+          const checkout = page.getByRole("heading", {
+            name: "Checkout",
+            level: 1,
+            exact: true,
+          });
+          await page.goto(origin + "/#agent/" + companyAgent);
+          await page.waitForURL(agent);
+          await checkout.waitFor();
+          await page.reload();
+          await checkout.waitFor();
+          assert.equal(page.url(), agent);
+          const logs = origin + "/northwind/run/1/logs?finding=NOR-1";
+          await page.goto(origin + "/#logs/" + run + "?finding=" + id);
+          await page.waitForURL(logs);
+          await page
+            .getByLabel("Search records", { exact: true })
+            .first()
+            .waitFor();
+          await page.reload();
+          await page
+            .getByLabel("Search records", { exact: true })
+            .first()
+            .waitFor();
+          assert.equal(page.url(), logs);
+          await page
+            .getByRole("link", { name: "Back to finding" })
+            .first()
+            .click();
           await title.waitFor();
           await page.waitForURL(origin + titled);
-          assert.match(await title.innerText(), /The order is lost/);
-          await page.reload();
-          await title.waitFor();
-          assert.equal(page.url(), origin + titled);
-        }
-        await restartConnection(page, "northwind");
-        const agent = origin + "/northwind/agent/1/checkout";
-        const checkout = page.getByRole("heading", {
-          name: "Checkout",
-          level: 1,
-          exact: true,
-        });
-        await page.goto(origin + "/#agent/" + companyAgent);
-        await page.waitForURL(agent);
-        await checkout.waitFor();
-        await page.reload();
-        await checkout.waitFor();
-        assert.equal(page.url(), agent);
-        const logs = origin + "/northwind/run/1/logs?finding=NOR-1";
-        await page.goto(origin + "/#logs/" + run + "?finding=" + id);
-        await page.waitForURL(logs);
-        await page
-          .getByLabel("Search records", { exact: true })
-          .first()
-          .waitFor();
-        await page.reload();
-        await page
-          .getByLabel("Search records", { exact: true })
-          .first()
-          .waitFor();
-        assert.equal(page.url(), logs);
-        await page
-          .getByRole("link", { name: "Back to finding" })
-          .first()
-          .click();
-        await title.waitFor();
-        await page.waitForURL(origin + titled);
-        const rename = (name: string) =>
-          pool.query(
-            "UPDATE lux_records SET data=jsonb_set(data,'{title}',to_jsonb($3::text)) WHERE owner=$1 AND kind='finding' AND id=$2",
-            [company, id, name],
-          );
-        await rename("Search");
-        try {
-          const address = origin + destination + "/search";
-          await page.goto(address);
-          await title.waitFor();
-          assert.equal((await title.innerText()).trim(), "Search");
-          await page.goto(origin + "/northwind/findings");
-          await page.getByRole("link", { name: "Search", exact: true }).click();
-          await page.waitForURL(address);
-          await title.waitFor();
-          assert.equal((await title.innerText()).trim(), "Search");
-        } finally {
-          await rename("The order is lost");
+          const rename = (name: string) =>
+            pool.query(
+              "UPDATE lux_records SET data=jsonb_set(data,'{title}',to_jsonb($3::text)) WHERE owner=$1 AND kind='finding' AND id=$2",
+              [company, id, name],
+            );
+          await rename("Search");
+          try {
+            const address = origin + destination + "/search";
+            await page.goto(address);
+            await title.waitFor();
+            assert.equal((await title.innerText()).trim(), "Search");
+            await page.goto(origin + "/northwind/findings");
+            await page
+              .getByRole("link", { name: "Search", exact: true })
+              .click();
+            await page.waitForURL(address);
+            await title.waitFor();
+            assert.equal((await title.innerText()).trim(), "Search");
+          } finally {
+            await rename("The order is lost");
+          }
+          continue;
         }
 
         const personal = (

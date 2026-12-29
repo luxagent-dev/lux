@@ -811,8 +811,11 @@ try {
   }
 
   if (parts.has("footer")) {
+    // The black hole is as wide as the window, and a machine without a graphics
+    // card has to draw every pixel of it.
+    const low = { viewport: { width: 800, height: 500 } };
     {
-      const context = await browser.newContext(desktop);
+      const context = await browser.newContext(low);
       const page = await context.newPage();
       // Where most frames are late, the black hole stops on purpose. Every frame counts as one of
       // 60 a second here, so this sees when it plays and not how fast the machine is.
@@ -860,7 +863,8 @@ try {
       const first = await hole.screenshot();
       await plays(true, "It goes on.");
       assert.ok(!first.equals(await hole.screenshot()), "Its picture changes.");
-      const place = await footer.boundingBox();
+      await page.setViewportSize(desktop.viewport);
+      await footer.scrollIntoViewIfNeeded();
       const covered = await footer
         .getByRole("navigation")
         .getByRole("link")
@@ -875,6 +879,9 @@ try {
           }),
         );
       assert.equal(covered.length, 0, "The black hole must not cover a link.");
+      await page.setViewportSize(low.viewport);
+      await footer.scrollIntoViewIfNeeded();
+      const place = await footer.boundingBox();
 
       // It starts over with a new canvas, and draws one picture on it.
       const replaced = async (reducedMotion: "reduce" | "no-preference") => {
@@ -919,7 +926,7 @@ try {
     {
       // A busy browser tells the page in one go that a part was off the screen and is on it now.
       // Every report is like that here, and each part still has to start.
-      const context = await browser.newContext(desktop);
+      const context = await browser.newContext(low);
       const page = await context.newPage();
       await page.addInitScript(() => {
         const Watch = window.IntersectionObserver;
@@ -997,7 +1004,7 @@ try {
       [0, 40],
       [70, 0],
     ] as const) {
-      const context = await browser.newContext(desktop);
+      const context = await browser.newContext(low);
       await context.addInitScript(
         ([cost, hertz]) => {
           const count = window as unknown as { draws: number };

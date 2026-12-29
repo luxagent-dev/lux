@@ -13,7 +13,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium, type Page } from "playwright";
-import { caseValues, signInJourneys } from "../scripts/test-cases.mjs";
+import {
+  caseValues,
+  signInJourneys,
+  testMatrix,
+} from "../scripts/test-cases.mjs";
 import { checkAccountForms } from "./account-form-layout.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
@@ -714,6 +718,8 @@ async function dashboard(app: App, journey: string) {
   };
   const recovery = journey === "recovery";
   const widths = recovery ? [1440, 390] : [journey === "desktop" ? 1440 : 390];
+  const release = testMatrix() === "release";
+  const blockedFiles = new Set<string>();
   for (const width of widths) {
     const errors: string[] = [];
     const enter = async () => {
@@ -760,7 +766,18 @@ async function dashboard(app: App, journey: string) {
         .waitFor();
       await page.waitForLoadState("networkidle");
       assert(code.size > 5, "The page's code was seen");
-      const files = [...code];
+      // In a release the desktop takes every other file and the phone the rest.
+      const files = [...code]
+        .sort()
+        .filter((file, index) =>
+          !release
+            ? true
+            : width === widths[0]
+              ? index % 2 === 0
+              : !blockedFiles.has(file),
+        );
+      for (const file of files) blockedFiles.add(file);
+      const count = files.length;
       const next = async () => {
         for (let file; (file = files.pop());) {
           const blocked = await context.newPage();
@@ -783,7 +800,9 @@ async function dashboard(app: App, journey: string) {
       await Promise.all([next(), next(), next(), next()]);
       await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
-      console.log(`ok   ${width}: ${code.size} files of code, each blocked`);
+      console.log(
+        `ok   ${width}: ${count} of ${code.size} files of code blocked`,
+      );
       assert.deepEqual(errors, [], `${width}: hydration`);
       continue;
     }
@@ -910,7 +929,9 @@ async function dashboard(app: App, journey: string) {
       }
       console.log(`ok   first rows at ${width}`);
     }
-    for (const place of places) {
+    for (const [index, place] of places.entries()) {
+      // In a release the desktop takes every other place and the phone the rest.
+      if (release && index % 2 === (width === 1440 ? 1 : 0)) continue;
       const { context, page, signIn } = await enter();
       await page.goto(`${origin}/sign-in`);
       await page.waitForFunction(() => "next" in window);

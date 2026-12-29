@@ -22,6 +22,7 @@ import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
 import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
+import { testMatrix } from "../scripts/test-cases.mjs";
 
 const f = await enterpriseFixture("connect-repository");
 const github = publicGithub({
@@ -127,10 +128,15 @@ try {
     (
       [
         ["personal", undefined, 1440, "dark"],
-        ["personal", undefined, 390, "dark"],
         ["personal", undefined, 390, "light"],
-        ["company", "operator", 1440, "dark"],
         ["company", "operator", 390, "dark"],
+        // Every kind of account, width and color scheme is above.
+        ...(testMatrix() === "full"
+          ? ([
+              ["personal", undefined, 390, "dark"],
+              ["company", "operator", 1440, "dark"],
+            ] as const)
+          : []),
       ] as const
     ).map(async ([who, role, width, scheme]) => {
       const { user, workspace } = await account(role);

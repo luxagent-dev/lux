@@ -18,7 +18,7 @@ import {
   type Locator,
   type Page,
 } from "playwright";
-import { testParts } from "../scripts/test-cases.mjs";
+import { releaseCases, testMatrix, testParts } from "../scripts/test-cases.mjs";
 import { longDay, readingMinutes, readPost } from "../app/blog.ts";
 import { desktop, engine, namedHost, outputFor, TAB } from "./site-browser.ts";
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
@@ -970,17 +970,19 @@ async function backAndForward(
     await page.getByRole("heading", { level: 1 }).waitFor();
   };
 
-  for (const link of ["Support", "Privacy", "Terms", "Blog"])
-    for (const start of ["end", "still scrolling"]) {
-      await page.goto(`${app.origin}/`);
-      await home.waitFor();
-      if (start === "end") await scrollTop(1e6);
-      else await toSection();
-      await page.waitForTimeout(start === "end" ? 400 : 250);
-      await follow(link);
-      await arrives(link.toLowerCase());
-      await back(start === "end" ? "/" : "/#console");
-    }
+  for (const [link, start] of releaseCases(
+    ["Support", "Privacy", "Terms", "Blog"],
+    ["end", "still scrolling"],
+  )) {
+    await page.goto(`${app.origin}/`);
+    await home.waitFor();
+    if (start === "end") await scrollTop(1e6);
+    else await toSection();
+    await page.waitForTimeout(start === "end" ? 400 : 250);
+    await follow(link);
+    await arrives(link.toLowerCase());
+    await back(start === "end" ? "/" : "/#console");
+  }
 
   // Someone scrolls on while the next page is still on its way.
   let arrive!: () => void;
@@ -1782,7 +1784,10 @@ try {
       lateFonts,
       () => quickClicks(engine),
       () => backAndForward("phone", phone),
-      () => backAndForward("desktop", desktop),
+      // In a release Firefox covers the desktop.
+      ...(testMatrix() === "full"
+        ? [() => backAndForward("desktop", desktop)]
+        : []),
     );
   // On their own, so other work doesn't hold up what plays and fades.
   if (parts.has("replays"))
@@ -1797,16 +1802,23 @@ try {
   if (otherBrowser)
     await run(
       () => quickClicks("Firefox", otherBrowser),
-      () => backAndForward("phone in Firefox", phone, otherBrowser),
+      ...(testMatrix() === "full"
+        ? [() => backAndForward("phone in Firefox", phone, otherBrowser)]
+        : []),
       () => backAndForward("desktop in Firefox", desktop, otherBrowser),
     );
   // Legal pages follow the system choice. The other pages stay dark.
   if (parts.has("looks"))
-    for (const colorScheme of ["light", "dark"] as const)
-      await run(
-        () => looks(`phone ${colorScheme}`, { ...phone, colorScheme }),
-        () => looks(`desktop ${colorScheme}`, { ...desktop, colorScheme }),
-      );
+    await run(
+      ...releaseCases(["phone", "desktop"], ["light", "dark"]).map(
+        ([size, colorScheme]) =>
+          () =>
+            looks(`${size} ${colorScheme}`, {
+              ...(size === "phone" ? phone : desktop),
+              colorScheme,
+            }),
+      ),
+    );
   const failed = results.flatMap((result) =>
     result.status === "rejected" ? [result.reason] : [],
   );

@@ -256,7 +256,7 @@ esac
   assert.deepEqual(build("self-hosted"), ["build " + args]);
   const hosted = build("github-hosted");
   assert.equal(hosted.length, 3);
-  assert.equal(hosted[0], "build --jobs=2 --layers=false " + args);
+  assert.equal(hosted[0], "build --jobs=2 --layers=false --rm=false " + args);
   assert.match(hosted[1]!, /^pull docker\.io\/library\/postgres:/);
   assert.match(hosted[2]!, /^pull ghcr\.io\/coollabsio\/minio@/);
   for (const failure of ["build", "postgres", "minio"])
