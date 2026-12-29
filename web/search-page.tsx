@@ -140,6 +140,7 @@ export function SearchPage({
 
   useLayoutEffect(() => {
     // Keys can arrive between the first render and the field taking focus.
+    window.dispatchEvent(new Event("lux:search-ready"));
     const current = readSearch(window.location.hash);
     setSearch((initial) =>
       initial.query === current.query ? initial : current,
