@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   chmod,
-  lstat,
   mkdtemp,
   mkdir,
+  readdir,
   readFile,
   rm,
   stat,
@@ -13,6 +13,8 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { localCli } from "../src/local-cli.ts";
+import { DEFAULT_MODEL } from "../src/models.ts";
 import { Store } from "../src/sqlite-store.ts";
 
 test(
@@ -21,16 +23,27 @@ test(
   async () => {
     const root = await mkdtemp(join(tmpdir(), "lux-sqlite-permissions-"));
     try {
+      const fix = /chmod go-w <folder>/;
       const shared = join(root, "shared");
       await mkdir(shared);
       for (const mode of [0o770, 0o702]) {
         await chmod(shared, mode);
         assert.throws(() => {
           new Store(shared).close();
-        }, /only you can write to/);
-        await assert.rejects(lstat(join(shared, "lux.sqlite")), {
-          code: "ENOENT",
-        });
+        }, fix);
+        await assert.rejects(
+          localCli([
+            "run",
+            "https://example.com",
+            "--model",
+            DEFAULT_MODEL,
+            "--output",
+            shared,
+          ]),
+          fix,
+        );
+        assert.deepEqual(await readdir(shared), []);
+        assert.equal((await stat(shared)).mode & 0o777, mode);
       }
 
       const linked = join(root, "linked");
@@ -65,6 +78,10 @@ test(
         original.close();
       }
       await chmod(join(privateDirectory, "lux.sqlite"), 0o644);
+      await chmod(privateDirectory, 0o770);
+      for (const command of ["status", "stop"])
+        await assert.rejects(localCli([command, privateDirectory]), fix);
+      await chmod(privateDirectory, 0o750);
       const reopened = new Store(privateDirectory);
       try {
         assert.equal(

@@ -68,7 +68,7 @@ export class Store {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     ensure(
       process.platform === "win32" || !(statSync(directory).mode & 0o022),
-      "Choose a local database directory that only you can write to.",
+      "Other users can write to the run folder. Run chmod go-w <folder> and try again.",
     );
     const path = join(directory, "lux.sqlite");
     const file = openDatabaseFile(path);
