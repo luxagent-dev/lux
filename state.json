@@ -41144,11 +41144,19 @@
       "number": 1870,
       "head": "51688047ecfe7941116c8c4eb3857fa0fd76b28e",
       "devSha": "51688047ecfe7941116c8c4eb3857fa0fd76b28e",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-29T20:29:26.494Z",
       "requestedAt": "2026-12-29T20:29:11.000Z",
       "separateRelease": true,
-      "checkId": 162788576822
+      "checkId": 162788576822,
+      "base": "61db327e2495674f60b9f17fb38fc0f6385c5787",
+      "candidate": {
+        "sha": "13dd4f5b46200506949c7356e8052cab72b758e2",
+        "tree": "ce522a516eac3258f040024fe6b60a3e0a9d7db6",
+        "base": "61db327e2495674f60b9f17fb38fc0f6385c5787",
+        "head": "51688047ecfe7941116c8c4eb3857fa0fd76b28e",
+        "branch": "lux-queue/candidate/1870-51688047ecfe-61db327e2495"
+      }
     }
   ],
   "release": null,
