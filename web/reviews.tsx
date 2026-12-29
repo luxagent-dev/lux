@@ -1,3 +1,5 @@
+import { Progress } from "./uiarc/progress/progress";
+import ArcButton from "./uiarc/button/button";
 import { ReadError, readFailure, useRead } from "./read-error.tsx";
 import {
   useEffect,
@@ -756,22 +758,24 @@ function ReviewSession({
       {canDecide && (
         <div className="primary-actions">
           <ControlTooltip label="Request changes">
-            <Button
+            <ArcButton
+              size="sm"
               variant="secondary"
               disabled={unavailable}
               onClick={() => open("changes")}
             >
               Request changes
-            </Button>
+            </ArcButton>
           </ControlTooltip>
           <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
-            <Button
+            <ArcButton
+              size="sm"
               className="primary-action"
               disabled={unavailable || !bug?.evidence || bug.draft}
               onClick={() => open("merge")}
             >
               Merge to {feed?.targetBranch || "branch"}
-            </Button>
+            </ArcButton>
           </ControlTooltip>
         </div>
       )}
@@ -1074,6 +1078,13 @@ function ReviewSession({
                 />
               </ControlTooltip>
             </div>
+            {bugs.length > 0 && (
+              <Progress
+                aria-label="Position in review queue"
+                value={Math.max(0, index + 1)}
+                max={bugs.length}
+              />
+            )}
             {queue}
           </aside>
         )}
@@ -1097,6 +1108,13 @@ function ReviewSession({
               trigger.current?.focus();
             }}
           >
+            {bugs.length > 0 && (
+              <Progress
+                aria-label="Position in review queue"
+                value={Math.max(0, index + 1)}
+                max={bugs.length}
+              />
+            )}
             {queue}
           </DialogFrame>
         </Dialog.Root>

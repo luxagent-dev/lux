@@ -1,3 +1,4 @@
+import ArcButton from "./uiarc/button/button";
 import {
   dashboardHash,
   openedFindingQueue,
@@ -1185,7 +1186,8 @@ export function FindingInbox({
         </h1>
         {selecting ? (
           <>
-            <Button
+            <ArcButton
+              size="sm"
               variant="ghost"
               disabled={
                 busy || !items.length || withPage.length > FINDINGS_PAGE
@@ -1199,8 +1201,9 @@ export function FindingInbox({
               }
             >
               {pageSelected ? "Deselect page" : "Select page"}
-            </Button>
-            <Button
+            </ArcButton>
+            <ArcButton
+              size="sm"
               variant="ghost"
               disabled={busy}
               onClick={() => {
@@ -1209,7 +1212,7 @@ export function FindingInbox({
               }}
             >
               Done
-            </Button>
+            </ArcButton>
           </>
         ) : null}
         <Menu>
@@ -1561,27 +1564,30 @@ export function FindingInbox({
           aria-label="Selected findings"
         >
           <span>{selected.length} selected</span>
-          <Button
+          <ArcButton
+            size="sm"
             variant="secondary"
             disabled={busy}
             onClick={(e) => beginManage(selected, "assign", e)}
           >
             Assign
-          </Button>
-          <Button
+          </ArcButton>
+          <ArcButton
+            size="sm"
             variant="secondary"
             disabled={busy}
             onClick={(e) => beginManage(selected, "priority", e)}
           >
             Priority
-          </Button>
-          <Button
+          </ArcButton>
+          <ArcButton
+            size="sm"
             variant="primary"
             disabled={busy}
             onClick={() => void perform(selected, "read")}
           >
             {busy ? "Saving…" : "Mark read"}
-          </Button>
+          </ArcButton>
         </div>
       ) : null}
       <Dialog.Root

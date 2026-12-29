@@ -1,3 +1,4 @@
+import AnimatedCounter from "./uiarc/animated-counter/animated-counter";
 import { onPageReturn, pageAttended } from "./attention.ts";
 import { WorkspaceBilling } from "./workspace-billing.tsx";
 import { centsText } from "../src/pricing.ts";
@@ -11,7 +12,8 @@ import {
 import { Button } from "@cloudflare/kumo/components/button";
 import { Collapsible, SpendMeter } from "./ui.tsx";
 import { Grid } from "@cloudflare/kumo/components/grid";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Input } from "./uiarc/input/input";
+import { Button as ArcButton } from "./uiarc/button/button";
 import { Table } from "@cloudflare/kumo/components/table";
 import {
   dollars,
@@ -39,6 +41,7 @@ const sourceLabels: Record<string, string> = {
 const sourceLabel = (source: string) => sourceLabels[source] || source;
 
 export function UsagePage({
+  inline = false,
   state,
   request,
   manageCredits,
@@ -47,6 +50,7 @@ export function UsagePage({
   state: State;
   request: RequestFn;
   manageCredits: () => void;
+  inline?: boolean;
   manageLimits: () => void;
 }) {
   const [costs, setCosts] = useState<AccountCost>();
@@ -142,12 +146,15 @@ export function UsagePage({
       id="usage-ledger"
       data-usage-ready={!!costs || !!costError || undefined}
     >
+      {inline && <h1 id="workspace-settings-title">Usage and billing</h1>}
       <div className="usage-page-heading">
         {usage && <p>{monthLabel(usage.month)}</p>}
         <div className="usage-page-actions">
-          <Button variant="secondary" onClick={manageLimits}>
-            Manage limits
-          </Button>
+          {(!state.permissions || state.permissions.includes("admin")) && (
+            <Button variant="secondary" onClick={manageLimits}>
+              Manage limits
+            </Button>
+          )}
           {state.prepaid && (
             <Button variant="secondary" onClick={manageCredits}>
               Manage credits
@@ -177,7 +184,8 @@ export function UsagePage({
           <section className="metric">
             <h3 className="metric-label">Active runs</h3>
             <strong>
-              {usage.activeRuns} / {usage.concurrentRuns}
+              <AnimatedCounter value={usage.activeRuns} /> /{" "}
+              {usage.concurrentRuns}
             </strong>
           </section>
         </Grid>
@@ -312,6 +320,10 @@ export function UsagePage({
                       {costs.alert.thresholdCents === null ? "Off" : "On"}
                     </span>
                   </div>
+                  <p className="usage-help">
+                    An alert won’t stop runs. Your monthly spending limit still
+                    applies. Clear the amount to turn alerts off.
+                  </p>
                   <div className="usage-alert-row">
                     <Input
                       label="Alert threshold (USD)"
@@ -321,18 +333,34 @@ export function UsagePage({
                       step="0.01"
                       value={threshold}
                       disabled={saving}
-                      onValueChange={(value) => {
-                        setThreshold(value);
+                      onChange={(event) => {
+                        setThreshold(event.target.value);
                         setSaved(false);
                       }}
                     />
-                    <Button
-                      type="submit"
-                      variant="secondary"
-                      disabled={saving || !alertChanged}
-                    >
-                      <span>{saving ? "Saving…" : "Save alert"}</span>
-                    </Button>
+                    {alertChanged && (
+                      <>
+                        <ArcButton
+                          size="sm"
+                          type="button"
+                          variant="ghost"
+                          disabled={saving}
+                          onClick={() => {
+                            setThreshold(
+                              savedThreshold == null
+                                ? ""
+                                : (savedThreshold / 100).toFixed(2),
+                            );
+                            setSaveError("");
+                          }}
+                        >
+                          Discard
+                        </ArcButton>
+                        <ArcButton size="sm" type="submit" disabled={saving}>
+                          {saving ? "Saving…" : "Save alert"}
+                        </ArcButton>
+                      </>
+                    )}
                   </div>
                   {costs.alert.alertedMonth === `${costs.monthly.month}-01` &&
                     costs.alert.thresholdCents !== null && (

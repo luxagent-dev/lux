@@ -1,3 +1,4 @@
+import SegmentedControl from "./uiarc/segmented-control/segmented-control";
 import type { ReactNode } from "react";
 
 // Kept apart from ui.tsx so public pages such as /pricing can use it without
@@ -25,6 +26,25 @@ export function FilterTabs<T extends string>({
   disabled?: boolean;
   children?: ReactNode;
 }) {
+  if (
+    !disabled &&
+    options.length &&
+    options.every(([, label]) => typeof label === "string")
+  )
+    return (
+      <div className={"arc-filter " + (className || "")}>
+        <SegmentedControl
+          label={label}
+          value={value}
+          options={options.map(([value, label]) => ({
+            value,
+            label: label as string,
+          }))}
+          onValueChange={(v) => onChange(v as T)}
+        />
+        {children}
+      </div>
+    );
   return (
     <div
       className={`lux-filter-${variant}${className ? ` ${className}` : ""}`}
