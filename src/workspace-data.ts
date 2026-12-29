@@ -1,12 +1,8 @@
 import type { PostgresStore } from "./postgres.ts";
 import type { Evidence } from "./domain.ts";
 import { ensure } from "./domain.ts";
-import {
-  dataPrivacyInput,
-  workspaceDataInput,
-} from "./workspace-data-inputs.ts";
+import { dataPrivacyInput } from "./workspace-data-inputs.ts";
 import type { DataPrivacy } from "./workspace-data-inputs.ts";
-import { evidenceRetention } from "./evidence-retention.ts";
 type Store = Pick<PostgresStore, "owner" | "query">;
 export async function dataPrivacy(store: Store): Promise<DataPrivacy> {
   if (!store.owner.startsWith("workspace:")) return dataPrivacyInput.parse({});
@@ -17,13 +13,6 @@ export async function dataPrivacy(store: Store): Promise<DataPrivacy> {
     )
   ).rows[0];
   return dataPrivacyInput.parse(row?.settings || {});
-}
-export async function workspaceData(store: PostgresStore) {
-  const privacy = await dataPrivacy(store);
-  return workspaceDataInput.parse({
-    ...privacy,
-    evidenceDays: (await evidenceRetention(store)).days,
-  });
 }
 const email =
   /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Z0-9.-]{1,253}\.[A-Z]{2,63}/gi;
@@ -41,6 +30,7 @@ function redactEmailText(value: unknown, key = ""): unknown {
     );
   return value;
 }
+export { email as evidenceEmailPattern };
 export async function retainedEvidence(
   store: Store,
   evidence: Evidence,

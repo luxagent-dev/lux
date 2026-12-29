@@ -3,6 +3,7 @@
 // oversized payloads, and deletion before the final page is saved.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,8 +14,59 @@ import { projectSchema, agentSchema } from "../src/domain.ts";
 import {
   captureSessionTrace,
   captureProviderDiagnostics,
+  saveTrace,
   traceExport,
+  traceStep,
 } from "../src/traces.ts";
+
+test("trace parts and their hash use the workspace email policy", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-trace-email-"));
+  const store = new Store(directory);
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin: "https://example.test" }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({ projectId: project.id, mode: "vanilla" }),
+    );
+    const run = await new Runner(store).startRun(agent.id);
+    // The first @ starts the second part. A whole address follows it.
+    const prefix = " ".repeat(30000 - '{"text":"split'.length);
+    const payload = {
+      text: prefix + "split@example.test and next@example.test",
+    };
+    const original = JSON.stringify(payload);
+    assert.equal(original[30000], "@");
+    for (const enabled of [false, true]) {
+      if (enabled) store.shouldRedactTraceEmails = () => true;
+      const trace = traceStep(run, `email:${enabled}`, {
+        name: "Message",
+        type: "message",
+        status: "completed",
+        timing: "observed",
+      });
+      const expected = enabled
+        ? JSON.stringify({ text: prefix + "[redacted] and [redacted]" })
+        : original;
+      const saved = await saveTrace(store, run, trace, payload);
+      assert(saved.trace?.parts);
+      assert.equal(saved.trace.parts.length, 1);
+      const part = store.get("evidence", saved.trace.parts[0]!);
+      assert.equal(saved.observation.body, expected.slice(0, 30000));
+      assert.equal(part.observation.body, expected.slice(30000));
+      assert.equal(
+        saved.trace.payloadHash,
+        createHash("sha256").update(expected).digest("hex"),
+      );
+      assert.equal(store.get("evidence", saved.id).observation.body, expected);
+    }
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("session pages and tool execution produce a complete, private trace", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "lux-trace-"));

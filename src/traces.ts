@@ -9,6 +9,7 @@ import type { Evidence, Run, TraceStep } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { AgentsAPI } from "./provider.ts";
 import { redactRecord } from "./finding-report.ts";
+import { evidenceEmailPattern } from "./workspace-data.ts";
 
 export const traceContext = new AsyncLocalStorage<TraceStep>();
 // Browser callbacks run outside the tool's async context. Capture this value
@@ -59,7 +60,7 @@ function publicContent(value: unknown): unknown {
       .map(([key, item]) => [key, publicContent(item)]),
   );
 }
-function traceBody(payload: unknown, secrets: string[]) {
+async function traceBody(store: Storage, payload: unknown, secrets: string[]) {
   const safe = redactRecord({ value: publicContent(payload) }, secrets).value;
   if (
     safe &&
@@ -79,7 +80,16 @@ function traceBody(payload: unknown, secrets: string[]) {
         .map((key) => [key, usage[key]]),
     );
   }
-  const body = JSON.stringify(safe);
+  const serialized = JSON.stringify(safe);
+  checkTraceSize(serialized);
+  // An address can cross a part boundary. Split and hash the retained text.
+  if (!serialized.includes("@") || !(await store.shouldRedactTraceEmails()))
+    return serialized;
+  const body = serialized.replace(evidenceEmailPattern, "[redacted]");
+  checkTraceSize(body);
+  return body;
+}
+function checkTraceSize(body: string) {
   // Bound each object and each capture operation. An oversized item stops model
   // work with an explicit capture error; it is not silently discarded.
   ensure(
@@ -87,7 +97,6 @@ function traceBody(payload: unknown, secrets: string[]) {
     "Trace item exceeds the private storage limit.",
     413,
   );
-  return body;
 }
 function traceEvidence(
   run: Run,
@@ -119,7 +128,16 @@ export async function saveTrace(
   payload: unknown,
   secrets: string[] = [],
 ) {
-  const body = traceBody(payload, secrets);
+  const body = await traceBody(store, payload, secrets);
+  return saveTraceBody(store, run, trace, body, secrets);
+}
+async function saveTraceBody(
+  store: Storage,
+  run: Run,
+  trace: TraceStep,
+  body: string,
+  secrets: string[],
+) {
   const parts = [];
   for (let offset = TRACE_PART; offset < body.length; offset += TRACE_PART) {
     const source = `${trace.source}:part:${offset / TRACE_PART}`;
@@ -162,11 +180,11 @@ function traceBatch(store: Storage, run: Run, secrets: string[]) {
     if (batch.length) await store.insertTraces(run.id, batch);
   };
   const save = async (trace: TraceStep, payload: unknown) => {
-    const body = traceBody(payload, secrets);
+    const body = await traceBody(store, payload, secrets);
     if (body.length > TRACE_PART) {
       // Its parts are separate records that it refers to by ID.
       await flush();
-      await saveTrace(store, run, trace, payload, secrets);
+      await saveTraceBody(store, run, trace, body, secrets);
       return;
     }
     steps.push(traceEvidence(run, trace, body, secrets));
