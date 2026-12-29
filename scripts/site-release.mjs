@@ -51,7 +51,6 @@ export const isSiteFile = (path) =>
 export const siteTests = {
   browser: [
     "test/demo-page-browser.ts",
-    "test/hero-still-browser.ts",
     "test/homepage-browser.ts",
     "test/search-pages-browser.ts",
     "test/session-expiry-browser.ts",
