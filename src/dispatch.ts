@@ -4,6 +4,7 @@ import { processRunDataDeletions } from "./run-data-deletions.ts";
 import { deliverAuditStreams, pruneWorkspaceAudit } from "./workspace-audit.ts";
 import { pruneIdentityChecks } from "./workspace-identity-checks.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
+import { retryDeployments } from "./github-deployments.ts";
 import { settleFixRequests } from "./fix-request.ts";
 import { advancePreviewChecks, previewCheckDueSql } from "./preview-checks.ts";
 import { reportFixCheckToLinear } from "./linear-sync.ts";
@@ -218,6 +219,7 @@ export async function nextDispatchDue(changedSince: Date | null) {
       SELECT to_timestamp(min((data->>'nextRunAt')::bigint)/1000.0) FROM lux_records
         WHERE kind='agent' AND data->>'archivedAt' IS NULL AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
       UNION ALL SELECT min(next_attempt_at) FROM lux_run_admissions
+      UNION ALL SELECT min(next_attempt_at) FROM lux_deployment_events WHERE result='pending'
       UNION ALL SELECT now() WHERE
         EXISTS (SELECT 1 FROM lux_jobs WHERE state NOT IN ('retired','blocked'))
         OR EXISTS (SELECT 1 FROM lux_reservations r JOIN lux_jobs j ON j.run_id=r.run_id AND j.attempt_id=r.attempt_id WHERE r.settled_at IS NULL AND j.state='retired')
@@ -462,6 +464,10 @@ async function dispatchCurrent(
   if (startWork)
     await settleFixRequests(20, reportFixCheckToLinear).catch((error) =>
       log.error("Fix request settlement needs another attempt.", error),
+    );
+  if (startWork)
+    await retryDeployments(started + 15000).catch((error) =>
+      log.error("Deployment runs need another attempt.", error),
     );
   if (startWork)
     await advancePreviewChecks(10, started + 15000).catch((error) =>

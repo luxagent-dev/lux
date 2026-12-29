@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { organizeAgent } from "../src/agent-organization.ts";
 import { checkFixesAfterDeploy, markFindingFixed } from "../src/fix-request.ts";
+import {
+  receiveGithubWebhook,
+  retryDeployments,
+} from "../src/github-deployments.ts";
 import { enqueue } from "../src/hosted-runs.ts";
 import { workspaceAutomationAccess } from "../src/service-accounts.ts";
 import type { PostgresStore } from "../src/postgres.ts";
@@ -15,7 +19,7 @@ import { enqueueAutomaticVerification } from "../src/verification-dispatch.ts";
 import type { nativeIdentityFixture } from "./enterprise-identity.ts";
 
 // Continue the directory fixture's one real scheduled run through a check,
-// a draft fix and a requested revision. Only GitHub and Clerk are simulated.
+// a deployment, a draft fix and a requested revision with offline services.
 export async function directoryAutomation(
   store: PostgresStore,
   directory: ReturnType<typeof nativeIdentityFixture>["state"],
@@ -66,8 +70,6 @@ export async function directoryAutomation(
   assert.equal((await finish()).nativeCheck?.findingId, finding.id);
   assert.ok((await read()).verificationAutoAttemptedAt);
 
-  await organizeAgent(store, source.agentId, { action: "archive" });
-  await assert.rejects(enqueue(store, source.agentId), /Restore this agent/);
   const commit = "b".repeat(40);
   const url = "https://github.com/example/site/pull/7";
   await store.query(
@@ -121,6 +123,67 @@ export async function directoryAutomation(
     throw new Error("Unexpected GitHub request");
   };
   try {
+    const rule = randomUUID();
+    await store.query(
+      `INSERT INTO lux_deployment_rules(id,owner,installation_id,repository_id,repository_name,agent_id)
+       VALUES($1,$2,42,34,$3,$4)`,
+      [rule, store.owner, repository, source.agentId],
+    );
+    const deploy = (id: number) =>
+      receiveGithubWebhook(store, "deployment_status", {
+        installation: { id: 42 },
+        repository: { id: 34, full_name: repository },
+        deployment: { id, environment: "Production" },
+        deployment_status: { id: id + 100, state: "success" },
+      });
+    const result = async (id: number) =>
+      (
+        await store.query(
+          "SELECT result,run_id,reason FROM lux_deployment_events WHERE rule_id=$1 AND deployment_id=$2",
+          [rule, id],
+        )
+      ).rows[0];
+    const retry = async () => {
+      await store.query(
+        "UPDATE lux_deployment_events SET next_attempt_at=now() WHERE rule_id=$1 AND result='pending'",
+        [rule],
+      );
+      await retryDeployments(Date.now() + 5000);
+    };
+    directory.membershipFailureAfter = 0;
+    await deploy(10);
+    await retry();
+    assert.deepEqual(await result(10), {
+      result: "pending",
+      run_id: null,
+      reason: null,
+    });
+    directory.membershipFailureAfter = undefined;
+    await deploy(10);
+    assert.deepEqual(await store.active(), []);
+    await retry();
+    const deployed = await finish();
+    assert.equal(deployed.deployment?.deploymentId, 10);
+    assert.equal(deployed.startedBy, source.startedBy);
+    assert.equal((await result(10)).run_id, deployed.id);
+    await deploy(10);
+    assert.deepEqual(await store.active(), []);
+
+    // A confirmed loss of authority on retry is final.
+    directory.membershipFailureAfter = 0;
+    await deploy(11);
+    assert.equal((await result(11)).result, "pending");
+    directory.membershipFailureAfter = undefined;
+    directory.membershipRole = "org:member";
+    await retry();
+    assert.equal((await result(11)).result, "skipped");
+    directory.membershipRole = "org:admin";
+    await retry();
+    await deploy(11);
+    assert.deepEqual(await store.active(), []);
+
+    await organizeAgent(store, source.agentId, { action: "archive" });
+    await assert.rejects(enqueue(store, source.agentId), /Restore this agent/);
     directory.membershipFailureAfter = 0;
     assert.equal(await enqueueAutomaticRepairs(store), 0);
     assert.equal((await read()).repairAutoAttemptedAt, undefined);
