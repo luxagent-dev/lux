@@ -1109,6 +1109,7 @@ export async function createLux(
       ensure(request.method === "GET", "Method not allowed.", 405);
       const files: Record<string, [string, string]> = {
         "/": ["web/index.html", "text/html"],
+        "/app.css": ["dist/web/app.css", "text/css"],
         "/kumo.css": ["dist/web/kumo.css", "text/css"],
         "/style.css": ["web/style.css", "text/css"],
         "/workspace.css": ["web/workspace.css", "text/css"],
@@ -1120,6 +1121,22 @@ export async function createLux(
           ]),
         ),
         "/app.js": ["dist/web/app.js", "text/javascript"],
+        "/model-providers/openai-white.svg": [
+          "public/model-providers/openai-white.svg",
+          "image/svg+xml",
+        ],
+        "/model-providers/openai-black.svg": [
+          "public/model-providers/openai-black.svg",
+          "image/svg+xml",
+        ],
+        "/model-providers/claude.svg": [
+          "public/model-providers/claude.svg",
+          "image/svg+xml",
+        ],
+        "/model-providers/gemini.png": [
+          "public/model-providers/gemini.png",
+          "image/png",
+        ],
         "/logo.png": ["public/logo.png", "image/png"],
         "/brand/lux-logo-black.png": [
           "public/brand/lux-logo-black.png",

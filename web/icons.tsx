@@ -341,3 +341,169 @@ export function ServiceLogo({
     </svg>
   );
 }
+
+// Motion glyphs adapted from the free Arc controls. See uiarc/LICENSE.
+import { motion as iconMotion } from "motion/react";
+import { motionTokensV2 as glyphMotion } from "./uiarc/motion-tokens";
+export { HugeiconsIcon };
+export type { IconSvgElement } from "@hugeicons/react";
+export function ArcCopyGlyph({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="9" y="9" width="12" height="12" rx="2.5" />
+      <path d="M5 15c-1.1 0-2-.9-2-2V5c0-1.1.9-2 2-2h8c1.1 0 2 .9 2 2" />
+    </svg>
+  );
+}
+export function ArcCopiedGlyph({
+  size,
+  reduced,
+}: {
+  size: number;
+  reduced: boolean;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <iconMotion.path
+        d="M5.5 12.5l4 4 9-9"
+        initial={reduced ? false : { pathLength: 0 }}
+        animate={{ pathLength: 1 }}
+        transition={
+          reduced
+            ? { duration: 0 }
+            : {
+                duration: 0.15,
+                ease: [...glyphMotion.ease.enter] as [
+                  number,
+                  number,
+                  number,
+                  number,
+                ],
+                delay: 0.03,
+              }
+        }
+      />
+    </svg>
+  );
+}
+export function ArcCopyErrorGlyph({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7.5v5" />
+      <path d="M12 16.2h.01" />
+    </svg>
+  );
+}
+export function ArcCheckboxGlyph({
+  className,
+  mixed,
+  on,
+  reduced,
+}: {
+  className?: string;
+  mixed: boolean;
+  on: boolean;
+  reduced: boolean;
+}) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 18 18"
+      fill="none"
+      focusable="false"
+    >
+      <iconMotion.path
+        initial={false}
+        animate={{
+          d: mixed
+            ? "M4.75 9 L9 9 L13.25 9"
+            : "M4.25 9.25 L7.25 12.25 L13.75 5.75",
+          pathLength: on ? 1 : 0,
+          opacity: on ? 1 : 0,
+        }}
+        transition={
+          reduced
+            ? { duration: 0 }
+            : {
+                d: glyphMotion.spring.morph,
+                pathLength: glyphMotion.spring.snappy,
+                opacity: {
+                  duration: on
+                    ? glyphMotion.duration.instant
+                    : glyphMotion.duration.fast,
+                  ease: [...glyphMotion.ease.standard],
+                },
+              }
+        }
+        stroke="currentColor"
+        strokeWidth={1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+export function ArcHoldGlyph({ reduced }: { reduced: boolean }) {
+  return (
+    <svg
+      width={18}
+      height={18}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <iconMotion.path
+        d="M4 12.5l5 5L20 6.5"
+        initial={reduced ? false : { pathLength: 0, opacity: 0 }}
+        animate={{ pathLength: 1, opacity: 1 }}
+        transition={{
+          pathLength: {
+            duration: glyphMotion.duration.considered,
+            ease: [...glyphMotion.ease.enter],
+          },
+          opacity: { duration: glyphMotion.duration.instant / 2 },
+        }}
+      />
+    </svg>
+  );
+}
+export { default as ArcArrowDown01Icon } from "@hugeicons/core-free-icons/ArrowDown01Icon";
+export { default as ArcCancel01Icon } from "@hugeicons/core-free-icons/Cancel01Icon";
+export { default as ArcCommandIcon } from "@hugeicons/core-free-icons/CommandIcon";
+export { default as ArcDelete02Icon } from "@hugeicons/core-free-icons/Delete02Icon";
+export { default as ArcEraser01Icon } from "@hugeicons/core-free-icons/Eraser01Icon";
+export { default as ArcSearch01Icon } from "@hugeicons/core-free-icons/Search01Icon";
+export { default as ArcTick02Icon } from "@hugeicons/core-free-icons/Tick02Icon";
