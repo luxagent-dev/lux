@@ -8,6 +8,7 @@
 // whole artifact or none. All Lux runner accounts share the root's group;
 // entries are group-writable so any of them can replace or prune them.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
@@ -18,17 +19,15 @@ import {
   mkdir,
   readFile,
   readdir,
-  rename,
-  rm,
   stat,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 const META = ".lux-store.json";
 const DAY = 86400000;
-const ABANDONED_MS = 6 * 3600000;
 const MAX_BYTES = 4 * 1024 ** 3;
 
 export function storeRoot() {
@@ -168,14 +167,21 @@ function matchesGlob(name, pattern) {
   return new RegExp(`^${source}$`).test(name);
 }
 
+const runCleanup = promisify(execFile);
+const cleanupScript = fileURLToPath(
+  new URL("./ci-store-cleanup.py", import.meta.url),
+);
+
+async function cleanup(base, command, ...args) {
+  try {
+    await runCleanup("python3", ["-I", cleanupScript, base, command, ...args]);
+  } catch (error) {
+    throw Error(error.stderr?.trim() || error.message, { cause: error });
+  }
+}
+
 export async function remove(run, name) {
-  const directory = join(
-    await root(),
-    "runs",
-    String(runId(run)),
-    checkName(name),
-  );
-  await rm(directory, { recursive: true, force: true });
+  await cleanup(await root(), "remove", String(runId(run)), checkName(name));
 }
 
 async function walk(path) {
@@ -282,7 +288,7 @@ export async function put(
     return null;
   }
   const base = await root();
-  const runDirectory = join(base, "runs", String(run));
+  const runDirectory = join(base, "runs", String(runId(run)));
   const target = join(runDirectory, name);
   const existing = await readMeta(target);
   if (
@@ -330,12 +336,14 @@ export async function put(
       mode: 0o660,
     });
     await chmod(join(staging, META), 0o660);
-    if (existing) {
-      const trash = join(base, "tmp", `${basename(staging)}-old`);
-      await rename(target, trash);
-      await rename(staging, target);
-      await rm(trash, { recursive: true, force: true });
-    } else await rename(staging, target);
+    await cleanup(
+      base,
+      "publish",
+      String(runId(run)),
+      name,
+      basename(staging),
+      existing ? "replace" : "new",
+    );
     console.log(
       `Saved CI artifact ${name}: ${files.length} files, ${size} bytes.`,
     );
@@ -346,7 +354,7 @@ export async function put(
     );
     return publicEntry(meta);
   } catch (error) {
-    await rm(staging, { recursive: true, force: true });
+    await cleanup(base, "discard", basename(staging));
     throw error;
   }
 }
@@ -358,40 +366,7 @@ export async function prune({
   keep,
   maxBytes = Number(process.env.LUX_CI_STORE_MAX_BYTES || MAX_BYTES),
 } = {}) {
-  const base = await root(),
-    now = Date.now(),
-    live = [];
-  const quietly = (path) =>
-    rm(path, { recursive: true, force: true }).catch(() => {});
-  for (const item of await readdir(join(base, "tmp")).catch(() => [])) {
-    const path = join(base, "tmp", item);
-    const info = await stat(path).catch(() => null);
-    if (info && now - info.mtimeMs > ABANDONED_MS) await quietly(path);
-  }
-  for (const run of await readdir(join(base, "runs")).catch(() => [])) {
-    const runDirectory = join(base, "runs", run);
-    const names = await readdir(runDirectory).catch(() => []);
-    for (const name of names) {
-      const directory = join(runDirectory, name);
-      const meta = await readMeta(directory).catch(() => null);
-      if (!meta) {
-        const info = await stat(directory).catch(() => null);
-        if (info && now - info.mtimeMs > ABANDONED_MS) await quietly(directory);
-      } else if (expired(meta, now)) await quietly(directory);
-      else live.push({ directory, meta });
-    }
-    if (!(await readdir(runDirectory).catch(() => [null])).length)
-      await rm(runDirectory, { recursive: true, force: true }).catch(() => {});
-  }
-  let total = live.reduce((sum, item) => sum + item.meta.size, 0);
-  for (const item of live.sort((a, b) =>
-    a.meta.createdAt.localeCompare(b.meta.createdAt),
-  )) {
-    if (total <= maxBytes) break;
-    if (item.directory === keep) continue;
-    await quietly(item.directory);
-    total -= item.meta.size;
-  }
+  await cleanup(await root(), "prune", keep ?? "", String(maxBytes));
 }
 
 function option(args, name) {

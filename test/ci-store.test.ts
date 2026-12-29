@@ -26,6 +26,7 @@ import {
   readdir,
   rm,
   stat,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -288,6 +289,31 @@ test("expired entries, abandoned writes, and excess size are removed", async () 
     });
     assert.deepEqual(JSON.parse((await cli(f, ["list", "200"])).stdout), []);
     assert.equal(JSON.parse((await cli(f, ["list", "201"])).stdout).length, 1);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("cleanup requires real namespace directories and unlinks artifact links", async () => {
+  const f = await fixture();
+  try {
+    await cli(f, ["put"], {
+      INPUT_NAME: "receipt",
+      INPUT_PATH: "receipt.json",
+    });
+    const run = join(f.store, "runs/100");
+    // A dangling link is still a link, not a missing run directory.
+    await symlink("missing", join(f.store, "runs/101"), "dir");
+    await assert.rejects(
+      cli(f, ["remove", "--run", "101", "receipt"]),
+      /CI store cleanup/,
+    );
+    await cli(f, ["prune"]);
+    await symlink("receipt", join(run, "alias"), "dir");
+    await cli(f, ["remove", "alias"]);
+    assert.deepEqual(await readdir(run), ["receipt"]);
+    await cli(f, ["remove", "receipt"]);
+    assert.deepEqual(await readdir(run), []);
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }
