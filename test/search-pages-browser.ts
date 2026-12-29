@@ -1141,9 +1141,12 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   await page.waitForURL(`${app.origin}/`);
   await page.getByRole("region", { name: "Product" }).waitFor();
   await page.waitForTimeout(800);
-  const { bars, moved, visits, jumps } = await page.evaluate(() => {
+  const { bars, moved, visits, jumps, swaps } = await page.evaluate(() => {
     const { seen, shifts, swaps, visits, jumps } = window as any;
     return {
+      swaps: (swaps as { from: number; to: number }[]).map(
+        ({ from, to }) => `${Math.round(from)} to ${Math.round(to)}`,
+      ),
       jumps: jumps as string[],
       bars: [...(seen as Set<string>)],
       visits: visits as { frames: number; parts: number; moved: string[] }[],
@@ -1177,7 +1180,7 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   const shift = moved.reduce((sum, { value }) => sum + value, 0);
   assert.ok(
     shift < 0.01,
-    `The page jumped by ${shift}: ${JSON.stringify(moved)}`,
+    `The page jumped by ${shift}: ${JSON.stringify(moved)}. Pages changed at ${swaps.join(", ")}.`,
   );
   assert.equal(loads, 0, "A link between public pages reloaded the site.");
   assert.equal(fonts, 0, "The fonts loaded again.");
