@@ -25,6 +25,8 @@ Each operation of the [API](/api) is a tool. Its name is the method and the path
 
 `lux_get_guide` returns a guide to all of them. An agent should read it first.
 
+To look something up in these docs, an agent can read [the list of pages](https://docs.luxagent.dev/llms.txt). Each one is also Markdown: add `.md` to its address.
+
 A tool takes the values in the path by name, such as `id`, and the rest as `body` or `query`. Tools that start or create something also need an `idempotencyKey`, which stops the same action from happening twice.
 
 ## Permissions
@@ -39,6 +41,18 @@ You choose these when you sign in. An agent sees only the tools it has permissio
 | `credentials` | Change keys, connections and draft fix settings |
 | `review` | Ask for changes to a pull request, close it or merge it |
 | `cleanup` | Delete projects and agents |
+
+## Report a problem with Lux
+
+`lux_post_feedback` sends Lux support a bug in Lux or a feature you're missing. Your agent should show you the text before it sends it. For example:
+
+```text
+Tell Lux support that my last run stopped early, and include the run.
+```
+
+Support gets the text, your account ID, and the run and request if the agent adds them. Lux removes common forms of passwords and tokens, but check the text yourself. You can send 10 reports a day. To get an answer, write to [support@luxagent.dev](mailto:support@luxagent.dev).
+
+A server you host yourself doesn't send reports.
 
 ## Company workspaces
 

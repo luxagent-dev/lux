@@ -149,6 +149,18 @@ async function withAuthority<T>(
   );
   let delegated = [...saved.delegatedScopes];
   const { source } = requestInput.parse(row.request);
+  // An internal start stores the automation identity without a customer token.
+  if (saved.serviceAccountId && !saved.serviceTokenId) {
+    const automation = await workspaceAutomationAccess(
+      store,
+      await store.get("agent", row.agent_id),
+    );
+    ensure(
+      automation?.serviceAccountId === saved.serviceAccountId,
+      "The workspace automation service account is unavailable.",
+      403,
+    );
+  }
   if (
     store.owner.startsWith("workspace:") &&
     (source === "slack" || source === "discord")
