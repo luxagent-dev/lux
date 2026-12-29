@@ -271,7 +271,7 @@ export async function directorySchedules(
           20,
           `${ms} ms: ${first} starts on the first tick, ${started.size} total`,
         );
-        if (ms === 200) assert.ok(first >= 15);
+        if (ms === 200) assert.ok(first >= 15, `Only ${first} runs started.`);
         // At most one schedule can hit the deadline mid-check and retry.
         const requests = directory.clerkRequests - before;
         assert.ok(requests >= 80 && requests <= 84);

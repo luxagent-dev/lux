@@ -25,6 +25,13 @@ if (
 if (localWorker && ["browser", "unit"].includes(suite))
   throw new Error("Use --local-worker with all, core, or runtime.");
 
+// A hosted job can also run one part of the unit tests, such as "2/2". They do
+// not need the app, so they use the time until it is built.
+const unitPart = suite === "hosted" ? process.env.LUX_UNIT_SHARD : "";
+const [unitShard, unitShards] = (unitPart || "1/1").split("/").map(Number);
+if (!(unitShard >= 1 && unitShard <= unitShards))
+  throw new Error("LUX_UNIT_SHARD must name one part, such as 2/2.");
+
 const engine = process.env.LUX_CONTAINER_ENGINE || "podman";
 if (engine !== "podman")
   throw new Error("LUX_CONTAINER_ENGINE must be podman.");
@@ -340,6 +347,17 @@ try {
           : run(hosted[0]);
       lanes.push(prepared.then(() => sequence(hosted.slice(1))));
     }
+    if (unitPart)
+      lanes.push(
+        run([
+          ...tests,
+          {
+            LUX_TEST_SHARD: String(unitShard),
+            LUX_TEST_SHARDS: String(unitShards),
+            LUX_TEST_CONCURRENCY: "3",
+          },
+        ]),
+      );
     if (["worker", "services", "integration"].includes(suite))
       lanes.push(workerLane(Promise.resolve()));
     if (["all", "core", "runtime"].includes(suite)) {
