@@ -12,6 +12,7 @@ import {
   listActionApprovals,
 } from "../src/action-approvals.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
+import { hostedAPI } from "../src/hosted-api.ts";
 
 test(
   "a standing approval stops when its owner ends it or its time passes",
@@ -43,16 +44,33 @@ test(
       owner,
       scopes: ["read", "write"],
     };
-    const invite = (email: string) =>
-      gateAgentAction(
-        store,
-        access,
-        new Request("https://lux.example.test/api/v1/findings/team/invites", {
+    const inviteRequest = (email: string, ending = "") =>
+      new Request(
+        `https://lux.example.test/api/v1/findings/team/invites${ending}`,
+        {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ email, role: "member" }),
-        }),
+        },
       );
+    const invite = (email: string) =>
+      gateAgentAction(store, access, inviteRequest(email));
+    const canonical = await hostedAPI(
+      inviteRequest("single-slash@example.test", "/"),
+      owner,
+      access,
+      store,
+    );
+    assert.equal(canonical.status, 403);
+    await assert.rejects(
+      hostedAPI(
+        inviteRequest("double-slash@example.test", "//"),
+        owner,
+        access,
+        store,
+      ),
+      { status: 404 },
+    );
     const approve = async (email: string, duration: "once" | "hour") => {
       const asked = await invite(email);
       assert(asked.kind === "approval");
