@@ -60,6 +60,27 @@ function publicContent(value: unknown): unknown {
       .map(([key, item]) => [key, publicContent(item)]),
   );
 }
+
+// Match decoded text so JSON escapes such as \n and \t stay intact.
+function redactTraceEmails(value: unknown): unknown {
+  if (typeof value === "string")
+    return value.replace(evidenceEmailPattern, "[redacted]");
+  if (Array.isArray(value)) return value.map(redactTraceEmails);
+  if (!value || typeof value !== "object") return value;
+
+  // Addresses can also be field names. Keep every value if names collide.
+  const fields = new Map<string, unknown>();
+  let suffix = 2;
+  for (const [key, item] of Object.entries(value)) {
+    const masked = key.replace(evidenceEmailPattern, "[redacted]");
+    let name = masked;
+    while (name !== key && (Object.hasOwn(value, name) || fields.has(name)))
+      name = `${masked} ${suffix++}`;
+    fields.set(name, redactTraceEmails(item));
+  }
+  return Object.fromEntries(fields);
+}
+
 async function traceBody(store: Storage, payload: unknown, secrets: string[]) {
   const safe = redactRecord({ value: publicContent(payload) }, secrets).value;
   if (
@@ -85,7 +106,7 @@ async function traceBody(store: Storage, payload: unknown, secrets: string[]) {
   // An address can cross a part boundary. Split and hash the retained text.
   if (!serialized.includes("@") || !(await store.shouldRedactTraceEmails()))
     return serialized;
-  const body = serialized.replace(evidenceEmailPattern, "[redacted]");
+  const body = JSON.stringify(redactTraceEmails(safe));
   checkTraceSize(body);
   return body;
 }
