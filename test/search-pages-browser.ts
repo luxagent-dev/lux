@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import {
+  firefox,
   type BrowserContextOptions,
   type Locator,
   type Page,
@@ -27,7 +28,6 @@ import {
   facts,
   file,
   open,
-  otherBrowser,
   paths,
   phone,
   textPages,
@@ -37,6 +37,9 @@ import { checkPage } from "./typeface-audit.ts";
 
 const output = outputFor("search-pages");
 await mkdir(output, { recursive: true });
+// Firefox scrolls and keeps its history in its own way, so a run in Chrome tries it too. scripts/test-suite.mjs
+// downloads it for a file that imports it itself.
+const otherBrowser = engine === "chrome" ? await firefox.launch() : undefined;
 const shared = JSON.parse(await readFile("ui-policy.json", "utf8"));
 // These pages use the homepage's fonts and sizes, from DESIGN.md. The sizes
 // follow the window, so they have no fixed list here.

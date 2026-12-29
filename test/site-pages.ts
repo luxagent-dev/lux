@@ -2,7 +2,7 @@
 // and a walk through its pages.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { firefox, type BrowserContextOptions } from "playwright";
+import type { BrowserContextOptions } from "playwright";
 import { parse } from "yaml";
 import { contentPages } from "../app/content-pages.ts";
 import { startProductionApp } from "./production-app.ts";
@@ -14,9 +14,6 @@ import {
 
 export const app = await startProductionApp();
 export const browser = await launchSiteBrowser();
-// Firefox scrolls and keeps its history in its own way, so a run in Chrome tries it too.
-export const otherBrowser =
-  engine === "chrome" ? await firefox.launch() : undefined;
 export const phone =
   engine === "chrome" ? { ...phoneMode, isMobile: false } : phoneMode;
 export const paths = [...Object.keys(contentPages), "blog/bugs-lux-found"];

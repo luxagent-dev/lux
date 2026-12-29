@@ -6,12 +6,15 @@
 //
 //   bun run build && node test/site-details-browser.ts
 import assert from "node:assert/strict";
-import type { BrowserContextOptions } from "playwright";
-import { desktop, TAB } from "./site-browser.ts";
-import { app, browser, open, otherBrowser, phone, walk } from "./site-pages.ts";
+import { firefox, type BrowserContextOptions } from "playwright";
+import { desktop, engine, TAB } from "./site-browser.ts";
+import { app, browser, open, phone, walk } from "./site-pages.ts";
 
 const POST = "blog/bugs-lux-found";
 const checks: string[] = [];
+// Firefox scrolls and keeps its history in its own way, so a run in Chrome tries it too. scripts/test-suite.mjs
+// downloads it for a file that imports it itself.
+const otherBrowser = engine === "chrome" ? await firefox.launch() : undefined;
 
 // The link beside a post's heading: it fades in under the pointer, and keeps its colors.
 async function headingLinks() {
