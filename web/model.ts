@@ -142,6 +142,12 @@ export interface Detail {
   resources: Resource[];
 }
 
+// GET /api/runs/:id?view=results: what the run found.
+export type RunResults = Pick<
+  Detail,
+  "run" | "findings" | "evidence" | "evidenceExpired"
+>;
+
 export interface CostReport {
   externalWorker?: boolean;
   prepaid?: {

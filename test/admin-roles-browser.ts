@@ -14,6 +14,7 @@ import {
   accounts,
   adminFixture,
   clerkState,
+  openReady,
   type Account,
 } from "./admin-fixture.ts";
 // Real Next production server, Clerk session check, PostgreSQL and Chromium.
@@ -87,9 +88,7 @@ try {
       has: page.getByRole("cell", { name: new RegExp(`^${user.email}`) }),
     });
   const admins = async (page: Page) => {
-    await page.goto(`${origin}/admin/admins`, {
-      waitUntil: "domcontentloaded",
-    });
+    await openReady(page, `${origin}/admin/admins`);
     await page
       .getByRole("heading", { name: "Admins", exact: true })
       .waitFor({ timeout: 15000 });
@@ -487,7 +486,7 @@ try {
   const request = await addCy();
   assert.equal(request.status, 403);
   assert.equal((await roles(gavin)).Cy, undefined);
-  await gavinPage.goto(request.approval.url, { waitUntil: "domcontentloaded" });
+  await openReady(gavinPage, request.approval.url);
   await gavinPage
     .getByRole("heading", { name: "Change who can use Lux admin" })
     .waitFor();
@@ -502,7 +501,7 @@ try {
   assert.equal((await addCy()).status, 200);
   assert.equal((await roles(gavin)).Cy, "admin");
   const approve = async (approvalUrl: string) => {
-    await gavinPage.goto(approvalUrl, { waitUntil: "domcontentloaded" });
+    await openReady(gavinPage, approvalUrl);
     await button(gavinPage, "Approve").click();
     await gavinPage.getByRole("status").waitFor();
   };

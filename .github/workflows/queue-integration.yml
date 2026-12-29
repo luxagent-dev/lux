@@ -652,11 +652,13 @@ jobs:
     steps:
       - *a1
       - *a2
-      - *a3
+      # The scripts that build the image need no packages.
+      - uses: ./.github/actions/dependencies
+        with:
+          install: "false"
       - uses: ./.github/actions/browser-tools
         with:
           mode: container
-      - run: bun scripts/ci-partitions.mjs plan
       - run: node scripts/ci-images.mjs build "${{ matrix.kind }}"
       - id: worker
         run: printf 'receipt=%s\n' "$(node -p 'JSON.stringify(JSON.parse(fs.readFileSync("worker-image.json","utf8")))')" >> "$GITHUB_OUTPUT"

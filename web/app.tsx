@@ -226,6 +226,7 @@ import {
   scopePurposeLabels,
   scopeEffectLabels,
   type Detail,
+  type RunResults,
   type CostReport,
   type FindingQueueDetail,
   type FindingQueueHistoryItem,
@@ -6072,7 +6073,7 @@ function FindingView({
   const [evidenceAttempt, setEvidenceAttempt] = useState(0);
   const [evidenceState, setEvidenceState] = useState<
     | { state: "loading" }
-    | { state: "ready"; detail: Detail }
+    | { state: "ready"; detail: RunResults }
     | { state: "failed"; message: string }
   >({ state: "loading" });
   const runDetail =
@@ -6091,7 +6092,7 @@ function FindingView({
   useEffect(() => {
     let current = true;
     setEvidenceState({ state: "loading" });
-    void request<Detail>(`/api/runs/${finding.runId}`)
+    void request<RunResults>(`/api/runs/${finding.runId}?view=results`)
       .then((detail) => {
         if (current) setEvidenceState({ state: "ready", detail });
       })
