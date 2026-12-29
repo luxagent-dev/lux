@@ -22,36 +22,36 @@ install=(install -y --no-install-recommends --no-remove "$@")
 verify_cache() {
   compgen -G "$cache/*.deb" >/dev/null || return 0
   /usr/bin/python3 -I - "$cache" "$keyring" <<'PY'
-import apt, hashlib, pathlib, re, subprocess, sys
+import hashlib, pathlib, re, subprocess, sys
 cache = pathlib.Path(sys.argv[1])
-wanted = {path.name.split("_")[0] for path in cache.glob("*.deb")}
-allowed = {}
-def allow(name, version, architecture, sha256):
-    allowed.setdefault(f"{name}_{version.replace(':', '%3a')}_{architecture}.deb", set()).add(sha256)
+unproven = {}
+for path in cache.glob("*.deb"):
+    if path.is_symlink() or not path.is_file():
+        path.unlink()
+        continue
+    with path.open("rb") as file:
+        unproven[hashlib.file_digest(file, "sha256").hexdigest().encode()] = path
+indexes = list(pathlib.Path("/var/lib/apt/lists").glob("*_Packages"))
 for release in (cache / "lists").glob("*_InRelease"):
     signed = subprocess.run(["gpgv", "--keyring", sys.argv[2], "--output", "-", release], capture_output=True)
     if signed.returncode:
         continue
     for sha256, path in re.findall(r"^ ([0-9a-f]{64}) +\d+ (\S+/Packages)$", signed.stdout.decode(), re.M):
         index = release.with_name(release.name[:-len("InRelease")] + path.replace("/", "_"))
-        if not index.is_file() or hashlib.sha256(index.read_bytes()).hexdigest() != sha256:
-            continue
-        for entry in index.read_text().split("\n\n"):
-            if entry.partition("\n")[0].removeprefix("Package: ") not in wanted:
-                continue
-            field = dict(re.findall(r"^(Package|Version|Architecture|SHA256): (.+)$", entry, re.M))
-            if len(field) == 4:
-                allow(*(field[key] for key in ("Package", "Version", "Architecture", "SHA256")))
-packages = apt.Cache()
-for path in cache.glob("*.deb"):
-    name = path.name.split("_")[0]
-    version = packages[name].candidate if name in packages else None
-    if version:
-        allow(name, version.version, version.architecture, version.sha256)
-    if path.is_file() and not path.is_symlink():
-        with path.open("rb") as file:
-            if hashlib.file_digest(file, "sha256").hexdigest() in allowed.get(path.name, ()):
-                continue
+        if index.is_file() and hashlib.sha256(index.read_bytes()).hexdigest() == sha256:
+            indexes.append(index)
+for index in indexes:
+    # In an entry the name, version and architecture come before the hash.
+    before, *rest = index.read_bytes().split(b"\nSHA256: ")
+    for after in rest:
+        path = unproven.get(after[:64])
+        if path:
+            entry = before.rpartition(b"\n\n")[2].decode()
+            field = dict(re.findall(r"^(Package|Version|Architecture): (.+)$", entry, re.M))
+            if path.name == f"{field['Package']}_{field['Version'].replace(':', '%3a')}_{field['Architecture']}.deb":
+                del unproven[after[:64]]
+        before = after
+for path in unproven.values():
     path.unlink()
 PY
 }

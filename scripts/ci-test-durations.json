@@ -63,7 +63,7 @@
     "test/database-unavailable-http.ts": 8123,
     "test/deleted-account-recovery-http.ts": 10208,
     "test/deletion-webhook-http.ts": 13036,
-    "test/dispatch-idle-http.ts": 14006,
+    "test/dispatch-idle-http.ts": 31000,
     "test/enterprise-audit-browser.ts": 15792,
     "test/enterprise-audit.ts": 4649,
     "test/enterprise-billing-controls-browser.ts": 21500,
@@ -71,7 +71,7 @@
     "test/enterprise-data-controls-browser.ts": 19868,
     "test/enterprise-data-controls.ts": 7186,
     "test/enterprise-directory-browser.ts": 15601,
-    "test/enterprise-directory.ts": 21647,
+    "test/enterprise-directory.ts": 39000,
     "test/enterprise-operations.ts": 4434,
     "test/enterprise-private-connectors-browser.ts": 30548,
     "test/enterprise-private-connectors.ts": 6399,
@@ -127,7 +127,7 @@
     "test/repository-agents.ts": 4318,
     "test/repository-finding-browser.ts": 26093,
     "test/request-alerts-http.ts": 8354,
-    "test/run-closing-http.ts": 16639,
+    "test/run-closing-http.ts": 58000,
     "test/run-link-browser.ts": 87288,
     "test/run-logs-api.ts": 3733,
     "test/run-logs-browser.ts": 29156,
@@ -143,7 +143,7 @@
     "test/synthetics-report-http.ts": 7785,
     "test/triage-alerts-browser.ts": 64888,
     "test/viewer-details-browser.ts": 91798,
-    "test/workspace-invitation-email-http.ts": 8808
+    "test/workspace-invitation-email-http.ts": 16000
   },
   "unit": {
     "test/access-verification-workflow.test.ts": 46,
