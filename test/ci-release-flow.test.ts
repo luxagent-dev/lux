@@ -247,26 +247,19 @@ test("validation waits for its artifacts without starving builds or omitting rec
     assert(
       commands.some((run: string) => run.split(/[^\w:]+/).includes(check)),
     );
-  // The unit job runs the first part of the unit tests and this one the second.
-  // Without the last step, a failure there would leave the job green.
-  const [start, finish] = ["Start", "Finish"].map((verb) =>
-    jobs.checks.steps.findIndex(
-      (step: any) => step.name === `${verb} the second part of the unit tests`,
-    ),
-  );
-  assert.equal(jobs.checks.steps[start].if, "matrix.shard == 1");
-  assert.match(jobs.checks.steps[start].run, /scripts\/local\.ts test-unit/);
-  assert.equal(
-    jobs.checks.steps[finish].if,
-    "always() && steps.start-unit.outcome == 'success'",
-  );
+  // The unit job runs the first part of the unit tests, and the last service
+  // machine the second. That machine must also be the one that reports it.
   assert.deepEqual(jobs.unit.strategy.matrix.shard, [1]);
+  assert.equal(jobs.unit.env.LUX_TEST_SHARDS, "2");
+  const last = Math.max(...jobs.services.strategy.matrix.shard);
+  assert.equal(
+    jobs.services.env.LUX_UNIT_SHARD,
+    `\${{ matrix.shard == ${last} && '2/2' || '' }}`,
+  );
   assert(
-    start < finish &&
-      finish <
-        commands.findIndex((run: string) =>
-          /receipt browser .*unit 2/.test(run),
-        ),
+    jobs.services.steps.some((step: any) =>
+      step.run?.includes(`matrix.shard == ${last} && 'unit 2'`),
+    ),
   );
 });
 
