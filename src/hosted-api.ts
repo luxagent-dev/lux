@@ -46,6 +46,7 @@ import { workspaceAuditAPI } from "./workspace-audit.ts";
 import { auditWorkspaceExport } from "./workspace-audit-events.ts";
 import { serviceAccountAPI } from "./service-accounts.ts";
 import {
+  authorizeAutomationEdit,
   requireAutomationAuthority,
   saveAutomationGrant,
 } from "./automation-grants.ts";
@@ -1755,18 +1756,12 @@ async function handleHostedAPI(
     const input = regressionSettingsSchema.parse(await jsonBody(request));
     return store.transaction(async () => {
       const current = await store.get("agent", regressionId);
-      await saveAutomationGrant(store, current);
+      const next = { ...current, ...input };
+      delete next.cronExpression;
+      await authorizeAutomationEdit(store, current, next);
       requireSchedulePermission(access, current);
-      requireSchedulePermission(access, {
-        ...current,
-        ...input,
-        cronExpression: undefined,
-      });
-      await validateTestAgent(store, {
-        ...current,
-        ...input,
-        cronExpression: undefined,
-      });
+      requireSchedulePermission(access, next);
+      await validateTestAgent(store, next);
       return send(await updateRegression(store, regressionId, input));
     });
   }
@@ -2580,7 +2575,7 @@ async function handleHostedAPI(
           );
           // PUT keeps an omitted identity. Check it before the model-only
           // shortcut too, and authorize both sides of a replacement.
-          await saveAutomationGrant(store, current, input.automationId);
+          await authorizeAutomationEdit(store, current, input);
           const future = futureModelSettings(current, input);
           if (future) {
             requireHostedPolicy({ ...input, regression: current.regression });

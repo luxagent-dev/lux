@@ -1,9 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   activeAdministrator,
   TOKEN_CREATOR_ACTIVE,
 } from "./administrator-conditions.ts";
-import { ensure, UserError } from "./domain.ts";
-import type { Agent } from "./domain.ts";
+import { agentSchema, ensure, UserError } from "./domain.ts";
+import type { Agent, AgentInput } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 
@@ -41,6 +42,28 @@ export function requireAutomationAuthority(store: PostgresStore, id?: string) {
     403,
   );
   return context;
+}
+
+// A rename still requires permission, but it does not delegate the work to
+// the token or connected app that changed the label.
+export async function authorizeAutomationEdit(
+  store: PostgresStore,
+  current: Agent,
+  input: AgentInput,
+) {
+  const automationId = input.automationId ?? current.automationId;
+  if (!automationId || !store.owner.startsWith("workspace:")) return;
+  if (
+    input.name !== current.name &&
+    isDeepStrictEqual(
+      { ...agentSchema.parse(current), name: input.name },
+      { ...agentSchema.parse(input), automationId },
+    )
+  ) {
+    requireAutomationAuthority(store, automationId);
+    return;
+  }
+  await saveAutomationGrant(store, current, automationId);
 }
 
 // Keep the grant out of agent responses, snapshots and copies. The agent and

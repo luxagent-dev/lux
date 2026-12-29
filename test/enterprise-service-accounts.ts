@@ -296,6 +296,32 @@ try {
     403,
   );
   const delegated = await issue(id, ["write", "run"]);
+  const renamed = await f.call(
+    user,
+    path,
+    "PATCH",
+    { name: "New name" },
+    workspace,
+    delegated,
+  );
+  assert.equal(renamed.status, 200);
+  assert.equal((await saved()).name, "New name");
+  // A workload edit in the same request must still replace the grant.
+  const edited = await admin("/agents", "POST", named);
+  assert.equal(edited.status, 201);
+  assert.equal(
+    (
+      await f.call(
+        user,
+        `/agents/${edited.data.id}`,
+        "PATCH",
+        { name: "Changed", task: "Check the search results." },
+        workspace,
+        delegated,
+      )
+    ).status,
+    200,
+  );
   const authorized = await f.call(
     user,
     "/agents",
@@ -320,6 +346,7 @@ try {
     assert.equal((await store.list("run")).length, 0);
   };
   await expectStopped(authorized.data.id);
+  await expectStopped(edited.data.id);
   assert.equal(await identity(selected.data.id), id);
 
   // An existing selection without a grant must be saved again. Demoting the
