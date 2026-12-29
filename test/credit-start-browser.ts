@@ -3,7 +3,7 @@
 // prepaid, a short balance hides how to buy credits, the purchase sends the
 // wrong amount or skips Stripe, the return from Stripe shows no result,
 // switching to your own key keeps sending credits, an OpenAI agent is offered
-// credits, the key dialog asks for a separate alias or drops accented
+// credits without a change to Claude, the key dialog asks for a separate alias or drops accented
 // letters from it, a window opens with a big or outlined close button, or with
 // no visible focus after the keyboard opened it, a long title pushes that
 // button out, a window has uneven space or text, and the dialogs break at
@@ -360,9 +360,17 @@ try {
     const preflight = page.locator("#preflight-dialog");
     const payWith = page.getByLabel("Pay with", { exact: true });
 
-    // An OpenAI agent without a key asks for a key, not credits.
+    // An OpenAI agent without a key offers Claude or a key. Credits can't pay
+    // for it as it is.
     const before = requests.length;
     await runNow(openai.id);
+    const offer = page.getByRole("dialog", {
+      name: "Use Claude with Lux credits?",
+    });
+    await offer.getByText("needs an OpenAI key").waitFor();
+    await audit(page, "switch-model", width, theme);
+    await offer.getByRole("button", { name: "Add OpenAI key" }).click();
+    await offer.waitFor({ state: "detached" });
     const keys = page.getByRole("dialog", { name: "AI provider keys" });
     await keys.waitFor();
     assert.equal(requests.length, before, "No run check without a key.");

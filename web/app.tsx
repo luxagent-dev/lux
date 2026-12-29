@@ -1,6 +1,8 @@
 "use client";
 import {
+  creditsModel,
   creditsOffered,
+  keyMissing,
   ScheduleCredits,
   ScheduleKey,
   type OpenProviderKeys,
@@ -69,6 +71,7 @@ import {
   PROVIDERS,
   runModel,
   modelProvider,
+  type ModelId,
   type ProviderId,
 } from "../src/models.ts";
 import { EXECUTIONS } from "../src/execution.ts";
@@ -481,6 +484,11 @@ const OpenAISettingsDialog = lazy(() =>
     default: module.OpenAISettingsDialog,
   })),
 );
+const SwitchModelDialog = lazy(() =>
+  import("./dialogs.tsx").then((module) => ({
+    default: module.SwitchModelDialog,
+  })),
+);
 const PreflightDialog = lazy(() =>
   import("./dialogs.tsx").then((module) => ({
     default: module.PreflightDialog,
@@ -772,6 +780,10 @@ export function Dashboard({
   const [resumeLinearFindingId, setResumeLinearFindingId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
   const [reviewBillingKey, setReviewBillingKey] = useState(false);
+  const [modelSwitch, setModelSwitch] = useState<{
+    agent: Agent;
+    model: ModelId;
+  }>();
   const [preflightCredits, setPreflightCredits] = useState({
     offered: false,
     preferred: false,
@@ -1575,19 +1587,16 @@ export function Dashboard({
   const start = (agentId: string, review = false, saved?: Agent) => {
     const agent = saved ?? state?.agents.find((a) => a.id === agentId);
     const provider = modelProvider(agent?.model);
-    const ready = state?.providerKeys?.[provider];
     // Lux credits pay for hosted runs on Claude models.
     const credits = !!state && creditsOffered(state, agent);
-    const missingKey =
-      state?.hosted &&
-      !agent?.providerKeyId &&
-      !state.billingKeys?.some(
-        (k) => k.provider === provider && k.configured,
-      ) &&
-      !(ready
-        ? ready.configured && ready.validated
-        : provider === "openai" && state.keyPresent);
-    if (missingKey && !credits) {
+    const missingKey = !!state && keyMissing(state, agent);
+    const claude =
+      missingKey && !credits && state && agent && allowed(state, "write")
+        ? creditsModel(state, agent)
+        : undefined;
+    if (claude && agent) {
+      setModelSwitch({ agent, model: claude });
+    } else if (missingKey && !credits) {
       openProviderKeys(provider);
     } else if (!preflightRef.current) {
       preflightRef.current = agentId;
@@ -2676,6 +2685,33 @@ export function Dashboard({
             request={request}
             onSaved={() => setFixesRevision((value) => value + 1)}
             onClose={() => setDialog(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {modelSwitch ? (
+        <DeferredContent
+          title="Use Claude with Lux credits?"
+          close={() => setModelSwitch(undefined)}
+        >
+          <SwitchModelDialog
+            agent={modelSwitch.agent}
+            model={modelSwitch.model}
+            addKey={
+              allowed(state, "credentials")
+                ? () => {
+                    setModelSwitch(undefined);
+                    openProviderKeys(modelProvider(modelSwitch.agent.model));
+                  }
+                : undefined
+            }
+            switched={() => {
+              const { agent, model } = modelSwitch;
+              setModelSwitch(undefined);
+              void refresh();
+              startSaved({ ...agent, model, providerKeyId: undefined });
+            }}
+            request={request}
+            close={() => setModelSwitch(undefined)}
           />
         </DeferredContent>
       ) : null}
