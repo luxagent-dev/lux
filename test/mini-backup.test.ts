@@ -540,7 +540,10 @@ if (command === "image") {
     readFileSync(log, "utf8"),
     "image\nimage\ncreate\ninspect\nrm\n",
   );
-  writeFileSync(cleanMounts, "");
+  writeFileSync(
+    cleanMounts,
+    "14 11 0:4 /null /proc/interrupts rw - devtmpfs udev rw",
+  );
   const steps = fixture.run("none", { LUX_MINI_CHECK_IMAGE: "fixture" });
   assert.deepEqual(
     steps.slice(1).map((step) => step.command),
@@ -553,6 +556,9 @@ if (command === "image") {
   assert.match(readFileSync(log, "utf8"), /exec\nbun run check\nrm\n$/);
   for (const mount of [
     "8:1 /operator /run/secrets rw - ext4 /dev/sda rw",
+    "8:1 /null /proc/interrupts rw - ext4 /dev/sda rw",
+    "0:4 /zero /proc/interrupts rw - devtmpfs udev rw",
+    "0:4 /null /proc/interrupts-extra rw - devtmpfs udev rw",
     "0:4 /sda /dev/sda rw - devtmpfs udev rw",
     "0:4 /sda /dev/null rw - devtmpfs udev rw",
     "0:4 /null /proc/unknown rw - devtmpfs udev rw",

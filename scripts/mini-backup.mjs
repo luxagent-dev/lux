@@ -194,7 +194,7 @@ function standardDevice(source, path) {
     return /^\/(null|zero|full|random|urandom|tty)$/.test(source);
   return (
     source === "/null" &&
-    /^\/proc\/(kcore|keys|latency_stats|timer_list|timer_stats|sched_debug)$/.test(
+    /^\/proc\/(interrupts|kcore|keys|latency_stats|timer_list|timer_stats|sched_debug)$/.test(
       path,
     )
   );
