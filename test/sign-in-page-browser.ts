@@ -799,9 +799,7 @@ async function dashboard(app: App, journey: string) {
     const waitsWithPlaceholders = (page: Page, what: string) =>
       page
         .waitForFunction(() => (window as unknown as Shown).drawn, undefined, {
-          // The server is held until this ends. After eight seconds the page
-          // would show its slow notice.
-          timeout: 7000,
+          timeout: 1000,
         })
         .catch(() => {
           wrong.push(`${what} at ${width}: empty while the server is slow`);
@@ -843,7 +841,7 @@ async function dashboard(app: App, journey: string) {
             };
           },
           undefined,
-          { timeout: 30_000 },
+          { timeout: 10000 },
         );
         const insets = (await sample.jsonValue())!;
         assert.equal(insets.text, "This is taking longer than usual.");
@@ -1091,7 +1089,7 @@ async function checkMenu(
           return true;
         },
         undefined,
-        { timeout: 30_000 },
+        { timeout: 10000 },
       );
     } finally {
       await held.query("ROLLBACK");
@@ -1167,7 +1165,7 @@ async function checkMenu(
     }
     // The external scripts are all blocked. Recovery must still be possible.
     const reload = page.getByRole("link", { name: "Reload", exact: true });
-    await reload.waitFor({ timeout: 30_000 });
+    await reload.waitFor({ timeout: 10000 });
     await context.unroute("**/_next/static/**/*.js*");
     const activate = (control: typeof reload) =>
       colorScheme === "light" ? control.click() : control.press("Enter");

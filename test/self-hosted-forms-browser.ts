@@ -81,7 +81,7 @@ try {
       await page.getByLabel(label, { exact: true }).fill(value);
     const posted = page.waitForResponse(
       (response) => response.request().method() === "POST",
-      { timeout: 30_000 },
+      { timeout: 5000 },
     );
     await page.getByRole("button", { name: button }).click();
     const response = await posted;
