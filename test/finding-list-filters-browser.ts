@@ -5,6 +5,7 @@
 // them someone believes they see every finding while some are hidden, so each
 // step compares the rows with what the chips on screen say.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
+import { testMatrix } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -825,18 +826,28 @@ try {
     await context.close();
   };
   // One person after the other, since reading a finding changes their list.
-  const people: Visit[][] = [
-    [
-      ["personal", user, "", 1440, true],
-      ["personal", user, "", 390, true],
-      ["personal", user, "", 1440, false],
-    ],
-    [
-      ["company viewer", viewer, company, 1440, true],
-      ["company viewer", viewer, company, 390, true],
-      ["company viewer", viewer, company, 390, false],
-    ],
-  ];
+  // A release covers each person, width and kind of browser, but not each mix.
+  const people: Visit[][] =
+    testMatrix() === "release"
+      ? [
+          [["personal", user, "", 1440, true]],
+          [
+            ["company viewer", viewer, company, 390, true],
+            ["company viewer", viewer, company, 390, false],
+          ],
+        ]
+      : [
+          [
+            ["personal", user, "", 1440, true],
+            ["personal", user, "", 390, true],
+            ["personal", user, "", 1440, false],
+          ],
+          [
+            ["company viewer", viewer, company, 1440, true],
+            ["company viewer", viewer, company, 390, true],
+            ["company viewer", viewer, company, 390, false],
+          ],
+        ];
   await Promise.all(
     people.map(async (visits) => {
       for (const visit of visits) await walk(visit);

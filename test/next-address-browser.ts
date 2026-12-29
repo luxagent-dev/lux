@@ -4,6 +4,7 @@
 // renders, or from signing in elsewhere, or switching workspace, shows something
 // else.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
+import { releaseCases, testMatrix } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { keptPageScript } from "../web/kept-page.ts";
@@ -632,543 +633,540 @@ try {
       await context.close();
     }
   }
-  for (const [label, workspace] of [
-    ["personal", ""],
-    ["company", company],
-  ] as const)
-    for (const width of [1440, 390]) {
-      const slug = (
-        await pool.query("SELECT lux_workspace_slug($1) AS slug", [
-          workspace || owner,
-        ])
-      ).rows[0].slug as string;
-      const urlFor = (path: string) => origin + "/" + slug + "/" + path;
-      const at = `${label} ${width}`;
-      const context = await browser.newContext({
-        viewport: { width, height: 844 },
-        reducedMotion: "reduce",
-      });
-      await context.route(`${clerk.issuer}/**`, (route) => route.abort());
-      await context.addCookies(
-        [
-          // Not later than the session, or Clerk asks its own site again.
-          { name: "__client_uat", value: `${Math.floor(Date.now() / 1000)}` },
-          { name: "__session", value: app.token(user) },
-          ...(workspace ? [{ name: "lux_workspace", value: workspace }] : []),
-        ].map((cookie) => ({ ...cookie, url: origin })),
-      );
-      const page = await context.newPage();
-      page.setDefaultTimeout(15_000);
-      await restartConnection(page, slug, workspace || owner);
-      // The Linear return opens the finding. Start the list tests with it
-      // unread again so the Unread only filter has a matching row.
-      await pool.query(
-        "UPDATE lux_records SET data=data-'readBy' WHERE owner=$1 AND kind='finding' AND data ? 'readBy'",
-        [workspace || owner],
-      );
-      const list = page.locator('[data-inbox-ready="true"]');
-      const row = page.getByRole("link", { name: "The order is lost" });
-      const go = (hash: string) =>
-        page.evaluate((hash) => {
-          window.location.hash = hash;
-        }, hash);
+  for (const [[label, workspace], width] of releaseCases(
+    [
+      ["personal", ""],
+      ["company", company],
+    ] as const,
+    [1440, 390],
+  )) {
+    const slug = (
+      await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+        workspace || owner,
+      ])
+    ).rows[0].slug as string;
+    const urlFor = (path: string) => origin + "/" + slug + "/" + path;
+    const at = `${label} ${width}`;
+    const context = await browser.newContext({
+      viewport: { width, height: 844 },
+      reducedMotion: "reduce",
+    });
+    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.addCookies(
+      [
+        // Not later than the session, or Clerk asks its own site again.
+        { name: "__client_uat", value: `${Math.floor(Date.now() / 1000)}` },
+        { name: "__session", value: app.token(user) },
+        ...(workspace ? [{ name: "lux_workspace", value: workspace }] : []),
+      ].map((cookie) => ({ ...cookie, url: origin })),
+    );
+    const page = await context.newPage();
+    page.setDefaultTimeout(15_000);
+    await restartConnection(page, slug, workspace || owner);
+    // The Linear return opens the finding. Start the list tests with it
+    // unread again so the Unread only filter has a matching row.
+    await pool.query(
+      "UPDATE lux_records SET data=data-'readBy' WHERE owner=$1 AND kind='finding' AND data ? 'readBy'",
+      [workspace || owner],
+    );
+    const list = page.locator('[data-inbox-ready="true"]');
+    const row = page.getByRole("link", { name: "The order is lost" });
+    const go = (hash: string) =>
+      page.evaluate((hash) => {
+        window.location.hash = hash;
+      }, hash);
 
-      // A page chosen at any moment while the list loads opens and stays: with
-      // the usual filters, and with those a person chose before.
-      const settings = ["runs", "workspace/general", "usage"];
-      const moments = [0, 20, 60, 120, 200, 300, 450, 700];
-      for (const remembered of [false, true]) {
-        if (remembered) {
-          await page.goto("about:blank");
-          await page.goto(`${origin}/#findings`);
-          await row.waitFor();
-          await page.getByRole("button", { name: /^Filter and view/ }).click();
-          await page
-            .getByRole("menuitemcheckbox", { name: "Unread only" })
-            .click();
-          await page.waitForURL(/unreadOnly=true/);
-          await page.keyboard.press("Escape");
-        }
-        const from = remembered ? page.url() : origin;
-        for (const [index, wait] of moments.entries()) {
-          const to = settings[index % settings.length]!;
-          const what = `${at}: ${to} after ${wait}ms${remembered ? ", filtered" : ""}`;
-          await page.goto("about:blank");
-          await page.goto(from);
-          await page.locator(".finding-inbox").first().waitFor();
-          await page.waitForTimeout(wait);
-          await go(to);
-          await page.waitForTimeout(800);
-          assert.equal(
-            page.url(),
-            urlFor(to.replace("workspace/", "settings/")),
-            what,
-          );
-          await list.waitFor({ state: "detached" });
-        }
+    // A page chosen at any moment while the list loads opens and stays: with
+    // the usual filters, and with those a person chose before.
+    const settings = ["runs", "workspace/general", "usage"];
+    const moments = [0, 20, 60, 120, 200, 300, 450, 700];
+    for (const remembered of [false, true]) {
+      if (remembered) {
+        await page.goto("about:blank");
+        await page.goto(`${origin}/#findings`);
+        await row.waitFor();
+        await page.getByRole("button", { name: /^Filter and view/ }).click();
+        await page
+          .getByRole("menuitemcheckbox", { name: "Unread only" })
+          .click();
+        await page.waitForURL(/unreadOnly=true/);
+        await page.keyboard.press("Escape");
       }
-
-      // Links work before the page's code has started, and stay opened.
-      const press = page
-        .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
-        .getByRole("link", {
-          name: width === 1440 ? "Shop" : "Agents",
-          exact: true,
-        });
-      const opened = urlFor(width === 1440 ? "project/1" : "agents");
-      const canonical = width === 1440 ? opened + "/shop" : opened;
-      const stays = async (what: string, shown = page) => {
-        if (width === 1440)
-          await shown
-            .getByRole("button", { name: /project filter: Shop/ })
-            .waitFor();
-        else
-          await shown
-            .getByRole("heading", { name: "Agents", level: 1, exact: true })
-            .waitFor();
-        await shown.waitForTimeout(500);
-        assert.equal(shown.url(), canonical, `${at}: ${what}`);
-      };
-      let start = () => {};
-      const code = new Promise<void>((resolve) => (start = resolve));
-      await page.route("**/_next/static/**/*.js*", async (route) => {
-        await code;
-        await route.fallback();
-      });
-      await page.goto("about:blank");
-      await page.goto(urlFor("findings"), { waitUntil: "commit" });
-      await press.click();
-      await page.waitForURL((url) => url.href === opened, {
-        waitUntil: "commit",
-      });
-      start();
-      await stays("a link before the code starts");
-      await page.unroute("**/_next/static/**/*.js*");
-
-      if (width === 1440) {
-        const currentEntry = () =>
-          page.evaluate(
-            () =>
-              (
-                window as Window & {
-                  navigation: { currentEntry: { key: string } };
-                }
-              ).navigation.currentEntry.key,
-          );
-        const entry = await currentEntry();
-        assert.ok(entry);
-        await press.click();
-        await stays("pressing the open project again");
-        assert.equal(await currentEntry(), entry, at);
-      }
-      // One pressed just before Next writes the address it started with.
-      await page.goto("about:blank");
-      const other = await context.newPage();
-      await other.addInitScript(
-        (link) => {
-          if (location.pathname !== "/") return;
-          const { replaceState } = History.prototype;
-          History.prototype.replaceState = function (state, unused, url) {
-            History.prototype.replaceState = replaceState;
-            const source = location.href;
-            const anchor = document.querySelector<HTMLAnchorElement>(link)!;
-            const target = anchor.href.includes("/project/")
-              ? "project/1/shop"
-              : "runs";
-            anchor.click();
-            // A real path can load a new document before hydration. Record
-            // the click in this tab and never click again on the destination.
-            sessionStorage.setItem("pressed:" + source, target);
-            replaceState.call(this, state, unused, url);
-          };
-        },
-        width === 1440
-          ? '.sidebar-projects a[href*="/project/"], #runs-nav'
-          : '.mobile-menu-bar a[href$="runs"]',
-      );
-      for (const buffered of [false, true]) {
-        if (buffered)
-          await other.route(origin + "/", async (route) => {
-            const response = await route.fetch();
-            await route.fulfill({ response, body: await response.body() });
-          });
-        for (const from of ["", "/#findings?severity=high&snooze=all"]) {
-          const source = new URL(from || "/", origin).href;
-          await other.goto("about:blank");
-          await other.goto(source, { waitUntil: "commit" });
-          await other.waitForFunction(
-            (key) => sessionStorage.getItem(key),
-            "pressed:" + source,
-          );
-          await other.waitForTimeout(1500);
-          const target = await other.evaluate((key) => {
-            const result = sessionStorage.getItem(key);
-            sessionStorage.removeItem(key);
-            return result;
-          }, "pressed:" + source);
-          assert.ok(target);
-          assert.equal(
-            other.url(),
-            urlFor(target),
-            `${at}: a link as Next starts at ${from || "/"}, buffered ${buffered}`,
-          );
-        }
-      }
-      await other.close();
-
-      // Later a link stays in the page, or opens a new tab when asked to.
-      await page.goto(origin);
-      await row.waitFor();
-      await page.evaluate(() => Object.assign(window, { kept: true }));
-      for (const click of [
-        { modifiers: ["ControlOrMeta" as const] },
-        { button: "middle" as const },
-      ]) {
-        const [tab] = await Promise.all([
-          context.waitForEvent("page"),
-          press.click(click),
-        ]);
-        await tab.waitForURL(
-          (url) => url.href === opened || url.href === canonical,
+      const from = remembered ? page.url() : origin;
+      for (const [index, wait] of moments.entries()) {
+        // A release tries each moment once, with or without saved filters.
+        if (testMatrix() === "release" && !!(index % 2) !== remembered)
+          continue;
+        const to = settings[index % settings.length]!;
+        const what = `${at}: ${to} after ${wait}ms${remembered ? ", filtered" : ""}`;
+        await page.goto("about:blank");
+        await page.goto(from);
+        await page.locator(".finding-inbox").first().waitFor();
+        await page.waitForTimeout(wait);
+        await go(to);
+        await page.waitForTimeout(800);
+        assert.equal(
+          page.url(),
+          urlFor(to.replace("workspace/", "settings/")),
+          what,
         );
-        await stays("a link opened in a new tab", tab);
-        await tab.close();
-        assert.equal(page.url(), urlFor("findings"), at);
-      }
-      await press.click();
-      await stays("a link once the page has started");
-      assert(
-        await page.evaluate(() => "kept" in window),
-        `${at}: a link loaded the page again`,
-      );
-
-      // Next finishes a previous route after the click, even without the
-      // Navigation API. Replaying the old address must not move this entry.
-      await page.evaluate(() =>
-        history.replaceState(
-          { ...history.state, __NA: true },
-          "",
-          "/#findings",
-        ),
-      );
-      await stays("an old address after a click");
-
-      // Only a person's change is written to the address.
-      await page.goto("about:blank");
-      await page.goto(`${origin}/#findings`);
-      await row.waitFor();
-      await page.waitForTimeout(500);
-      assert.equal(page.url(), urlFor("findings"), at);
-
-      // Back and Forward must keep the list free of default filters.
-      for (const route of ["runs", "findings", "runs"]) {
-        await go(route);
-        await page.waitForURL(urlFor(route));
-        await list.waitFor({
-          state: route === "runs" ? "detached" : "visible",
-        });
-      }
-      await page.goBack();
-      await row.waitFor();
-      await page.waitForTimeout(500);
-      assert.equal(page.url(), urlFor("findings"), at);
-      await page.goBack();
-      await list.waitFor({ state: "detached" });
-      await page.goForward();
-      await row.waitFor();
-      await page.waitForTimeout(500);
-      assert.equal(page.url(), urlFor("findings"), at);
-
-      // The filter writes synchronously. A later Next render must not
-      // replay it over the next click, or over Back during that click.
-      await page.getByRole("button", { name: /^Filter and view/ }).click();
-      await page.getByRole("menuitemcheckbox", { name: "Unread only" }).click();
-      await page.waitForURL(/unreadOnly=true/);
-      const filtered = page.url();
-      await page.evaluate(() => {
-        location.hash = "runs";
-      });
-      await page.waitForTimeout(500);
-      assert.equal(page.url(), urlFor("runs"), at);
-      await page.goBack();
-      await page.waitForURL(filtered);
-      await page.evaluate(() => {
-        location.hash = "agents";
-        history.back();
-      });
-      await page.waitForURL(filtered);
-      await page.waitForTimeout(500);
-      assert.equal(page.url(), filtered, at);
-      await row.waitFor();
-
-      // Back from Runs to a list opened without an address keeps this page.
-      await page.goto("about:blank");
-      await page.goto(origin);
-      await row.waitFor();
-      await page.evaluate(() => Object.assign(window, { kept: true }));
-      await go("runs");
-      await list.waitFor({ state: "detached" });
-      await page.goBack();
-      await row.waitFor();
-      await page.waitForTimeout(500);
-      assert(
-        await page.evaluate(() => "kept" in window),
-        `${at}: Back loaded the page again`,
-      );
-
-      // Back to the list and on again.
-      await row.click();
-      await page.locator("[data-finding-title]").waitFor();
-      await page.goBack();
-      await row.waitFor();
-      await page.goForward();
-      await page.locator("[data-finding-title]").waitFor();
-      if (width === 1440) {
-        await page.goBack();
-        await row.waitFor();
-        await page.locator("#reviews-nav").click();
-        await page.waitForURL("**/reviews");
         await list.waitFor({ state: "detached" });
-        await page.goBack();
+      }
+    }
+
+    // Links work before the page's code has started, and stay opened.
+    const press = page
+      .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
+      .getByRole("link", {
+        name: width === 1440 ? "Shop" : "Agents",
+        exact: true,
+      });
+    const opened = urlFor(width === 1440 ? "project/1" : "agents");
+    const canonical = width === 1440 ? opened + "/shop" : opened;
+    const stays = async (what: string, shown = page) => {
+      if (width === 1440)
+        await shown
+          .getByRole("button", { name: /project filter: Shop/ })
+          .waitFor();
+      else
+        await shown
+          .getByRole("heading", { name: "Agents", level: 1, exact: true })
+          .waitFor();
+      await shown.waitForTimeout(500);
+      assert.equal(shown.url(), canonical, `${at}: ${what}`);
+    };
+    let start = () => {};
+    const code = new Promise<void>((resolve) => (start = resolve));
+    await page.route("**/_next/static/**/*.js*", async (route) => {
+      await code;
+      await route.fallback();
+    });
+    await page.goto("about:blank");
+    await page.goto(urlFor("findings"), { waitUntil: "commit" });
+    await press.click();
+    await page.waitForURL((url) => url.href === opened, {
+      waitUntil: "commit",
+    });
+    start();
+    await stays("a link before the code starts");
+    await page.unroute("**/_next/static/**/*.js*");
+
+    if (width === 1440) {
+      const currentEntry = () =>
+        page.evaluate(
+          () =>
+            (
+              window as Window & {
+                navigation: { currentEntry: { key: string } };
+              }
+            ).navigation.currentEntry.key,
+        );
+      const entry = await currentEntry();
+      assert.ok(entry);
+      await press.click();
+      await stays("pressing the open project again");
+      assert.equal(await currentEntry(), entry, at);
+    }
+    // One pressed just before Next writes the address it started with.
+    await page.goto("about:blank");
+    const other = await context.newPage();
+    await other.addInitScript(
+      (link) => {
+        if (location.pathname !== "/") return;
+        const { replaceState } = History.prototype;
+        History.prototype.replaceState = function (state, unused, url) {
+          History.prototype.replaceState = replaceState;
+          const source = location.href;
+          const anchor = document.querySelector<HTMLAnchorElement>(link)!;
+          const target = anchor.href.includes("/project/")
+            ? "project/1/shop"
+            : "runs";
+          anchor.click();
+          // A real path can load a new document before hydration. Record
+          // the click in this tab and never click again on the destination.
+          sessionStorage.setItem("pressed:" + source, target);
+          replaceState.call(this, state, unused, url);
+        };
+      },
+      width === 1440
+        ? '.sidebar-projects a[href*="/project/"], #runs-nav'
+        : '.mobile-menu-bar a[href$="runs"]',
+    );
+    for (const buffered of [false, true]) {
+      if (buffered)
+        await other.route(origin + "/", async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({ response, body: await response.body() });
+        });
+      for (const from of ["", "/#findings?severity=high&snooze=all"]) {
+        const source = new URL(from || "/", origin).href;
+        await other.goto("about:blank");
+        await other.goto(source, { waitUntil: "commit" });
+        await other.waitForFunction(
+          (key) => sessionStorage.getItem(key),
+          "pressed:" + source,
+        );
+        await other.waitForTimeout(1500);
+        const target = await other.evaluate((key) => {
+          const result = sessionStorage.getItem(key);
+          sessionStorage.removeItem(key);
+          return result;
+        }, "pressed:" + source);
+        assert.ok(target);
+        assert.equal(
+          other.url(),
+          urlFor(target),
+          `${at}: a link as Next starts at ${from || "/"}, buffered ${buffered}`,
+        );
+      }
+    }
+    await other.close();
+
+    // Later a link stays in the page, or opens a new tab when asked to.
+    await page.goto(origin);
+    await row.waitFor();
+    await page.evaluate(() => Object.assign(window, { kept: true }));
+    for (const click of [
+      { modifiers: ["ControlOrMeta" as const] },
+      { button: "middle" as const },
+    ]) {
+      const [tab] = await Promise.all([
+        context.waitForEvent("page"),
+        press.click(click),
+      ]);
+      await tab.waitForURL(
+        (url) => url.href === opened || url.href === canonical,
+      );
+      await stays("a link opened in a new tab", tab);
+      await tab.close();
+      assert.equal(page.url(), urlFor("findings"), at);
+    }
+    await press.click();
+    await stays("a link once the page has started");
+    assert(
+      await page.evaluate(() => "kept" in window),
+      `${at}: a link loaded the page again`,
+    );
+
+    // Next finishes a previous route after the click, even without the
+    // Navigation API. Replaying the old address must not move this entry.
+    await page.evaluate(() =>
+      history.replaceState({ ...history.state, __NA: true }, "", "/#findings"),
+    );
+    await stays("an old address after a click");
+
+    // Only a person's change is written to the address.
+    await page.goto("about:blank");
+    await page.goto(`${origin}/#findings`);
+    await row.waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(page.url(), urlFor("findings"), at);
+
+    // Back and Forward must keep the list free of default filters.
+    for (const route of ["runs", "findings", "runs"]) {
+      await go(route);
+      await page.waitForURL(urlFor(route));
+      await list.waitFor({
+        state: route === "runs" ? "detached" : "visible",
+      });
+    }
+    await page.goBack();
+    await row.waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(page.url(), urlFor("findings"), at);
+    await page.goBack();
+    await list.waitFor({ state: "detached" });
+    await page.goForward();
+    await row.waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(page.url(), urlFor("findings"), at);
+
+    // The filter writes synchronously. A later Next render must not
+    // replay it over the next click, or over Back during that click.
+    await page.getByRole("button", { name: /^Filter and view/ }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Unread only" }).click();
+    await page.waitForURL(/unreadOnly=true/);
+    const filtered = page.url();
+    await page.evaluate(() => {
+      location.hash = "runs";
+    });
+    await page.waitForTimeout(500);
+    assert.equal(page.url(), urlFor("runs"), at);
+    await page.goBack();
+    await page.waitForURL(filtered);
+    await page.evaluate(() => {
+      location.hash = "agents";
+      history.back();
+    });
+    await page.waitForURL(filtered);
+    await page.waitForTimeout(500);
+    assert.equal(page.url(), filtered, at);
+    await row.waitFor();
+
+    // Back from Runs to a list opened without an address keeps this page.
+    await page.goto("about:blank");
+    await page.goto(origin);
+    await row.waitFor();
+    await page.evaluate(() => Object.assign(window, { kept: true }));
+    await go("runs");
+    await list.waitFor({ state: "detached" });
+    await page.goBack();
+    await row.waitFor();
+    await page.waitForTimeout(500);
+    assert(
+      await page.evaluate(() => "kept" in window),
+      `${at}: Back loaded the page again`,
+    );
+
+    // Back to the list and on again.
+    await row.click();
+    await page.locator("[data-finding-title]").waitFor();
+    await page.goBack();
+    await row.waitFor();
+    await page.goForward();
+    await page.locator("[data-finding-title]").waitFor();
+    if (width === 1440) {
+      await page.goBack();
+      await row.waitFor();
+      await page.locator("#reviews-nav").click();
+      await page.waitForURL("**/reviews");
+      await list.waitFor({ state: "detached" });
+      await page.goBack();
+      await row.waitFor();
+      // Next marks a page it opened a moment after the address changes. On
+      // the way to a page without that mark it loads the page again, and a
+      // load still running would stop the next one. So see which it was.
+      await page.evaluate(() => {
+        Object.assign(window, { left: true });
+        sessionStorage.removeItem("forward");
+        window.addEventListener(
+          "popstate",
+          ({ state }) =>
+            sessionStorage.setItem(
+              "forward",
+              state && !state.__NA ? "loads" : "stays",
+            ),
+          { capture: true, once: true },
+        );
+      });
+      await page.goForward();
+      await page.waitForFunction(() => {
+        const forward = sessionStorage.getItem("forward");
+        return (
+          forward === "stays" ||
+          (forward === "loads" &&
+            !("left" in window) &&
+            document.readyState === "complete")
+        );
+      });
+      await page
+        .getByRole("heading", { name: "Reviews", level: 1, exact: true })
+        .waitFor();
+      await list.waitFor({ state: "detached" });
+      assert.equal(
+        page.url(),
+        urlFor("reviews"),
+        `${at}: Forward to a page Next renders`,
+      );
+
+      // Pages Next renders itself, and Back to the list with its filters.
+      await page.goto(`${origin}/#findings?severity=high&snooze=all`);
+      await page.reload();
+      for (const path of ["/privacy", "/signed-out", "/admin"]) {
         await row.waitFor();
-        // Next marks a page it opened a moment after the address changes. On
-        // the way to a page without that mark it loads the page again, and a
-        // load still running would stop the next one. So see which it was.
+        const filteredUrl = page.url();
+        assert.match(filteredUrl, /severity=high/);
+        await page.evaluate((path) => location.assign(path), path);
+        await page.waitForURL((url) => url.href !== filteredUrl && !url.hash);
+        await page.waitForLoadState();
+        // A signed-in person is sent on from /signed-out to the dashboard,
+        // which can add a page of its own once it starts.
+        if (path === "/signed-out") {
+          await row.waitFor();
+          await page.waitForURL(urlFor("findings"));
+        }
+        await page.goBack();
+        if (path === "/signed-out" && page.url() !== filteredUrl)
+          await page.goBack();
+        await row.waitFor();
+        assert.equal(page.url(), filteredUrl, `${at}: ${path}`);
+        await page.locator("#runs-nav").click();
+        await list.waitFor({ state: "detached" });
+        await page.waitForTimeout(500);
+        assert.equal(page.url(), urlFor("runs"), `${at}: ${path}`);
+        await page.goBack();
+      }
+    }
+
+    // Slash works in the loading frame before workspace data arrives.
+    await page.goto("about:blank");
+    const pressSlashWhileLoading = async (url: string, hash: string) => {
+      const held = await pool.connect();
+      await held.query("BEGIN");
+      try {
+        await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
+        await page.goto(url, { waitUntil: "commit" });
+        await page
+          .locator(
+            hash === "#search"
+              ? "main.app-main[aria-busy] .finding-inbox"
+              : ".lux-workspace.starting .starting-page",
+          )
+          .first()
+          .waitFor();
+        // During hydration a key can reach the document but never bubble.
         await page.evaluate(() => {
-          Object.assign(window, { left: true });
-          sessionStorage.removeItem("forward");
-          window.addEventListener(
-            "popstate",
-            ({ state }) =>
-              sessionStorage.setItem(
-                "forward",
-                state && !state.__NA ? "loads" : "stays",
-              ),
+          document.addEventListener(
+            "keydown",
+            (event) => event.stopPropagation(),
             { capture: true, once: true },
           );
         });
-        await page.goForward();
-        await page.waitForFunction(() => {
-          const forward = sessionStorage.getItem("forward");
-          return (
-            forward === "stays" ||
-            (forward === "loads" &&
-              !("left" in window) &&
-              document.readyState === "complete")
-          );
+        await page.keyboard.press("/");
+        await page.waitForURL((url) => url.hash === hash, {
+          waitUntil: "commit",
         });
-        await page
-          .getByRole("heading", { name: "Reviews", level: 1, exact: true })
-          .waitFor();
-        await list.waitFor({ state: "detached" });
-        assert.equal(
-          page.url(),
-          urlFor("reviews"),
-          `${at}: Forward to a page Next renders`,
-        );
-
-        // Pages Next renders itself, and Back to the list with its filters.
-        await page.goto(`${origin}/#findings?severity=high&snooze=all`);
-        await page.reload();
-        for (const path of ["/privacy", "/signed-out", "/admin"]) {
-          await row.waitFor();
-          const filteredUrl = page.url();
-          assert.match(filteredUrl, /severity=high/);
-          await page.evaluate((path) => location.assign(path), path);
-          await page.waitForURL((url) => url.href !== filteredUrl && !url.hash);
-          await page.waitForLoadState();
-          // A signed-in person is sent on from /signed-out to the dashboard,
-          // which can add a page of its own once it starts.
-          if (path === "/signed-out") {
-            await row.waitFor();
-            await page.waitForURL(urlFor("findings"));
-          }
-          await page.goBack();
-          if (path === "/signed-out" && page.url() !== filteredUrl)
-            await page.goBack();
-          await row.waitFor();
-          assert.equal(page.url(), filteredUrl, `${at}: ${path}`);
-          await page.locator("#runs-nav").click();
-          await list.waitFor({ state: "detached" });
-          await page.waitForTimeout(500);
-          assert.equal(page.url(), urlFor("runs"), `${at}: ${path}`);
-          await page.goBack();
-        }
-      }
-
-      // Slash works in the loading frame before workspace data arrives.
-      await page.goto("about:blank");
-      const pressSlashWhileLoading = async (url: string, hash: string) => {
-        const held = await pool.connect();
-        await held.query("BEGIN");
-        try {
-          await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
-          await page.goto(url, { waitUntil: "commit" });
-          await page
-            .locator(
-              hash === "#search"
-                ? "main.app-main[aria-busy] .finding-inbox"
-                : ".lux-workspace.starting .starting-page",
-            )
-            .first()
-            .waitFor();
-          // During hydration a key can reach the document but never bubble.
+        if (hash === "#search") {
+          await page.keyboard.type("NOR-1 m");
+          // Playwright's US keyboard has no umlaut key.
+          await page.locator("body").dispatchEvent("keydown", { key: "ü" });
+          await page.keyboard.type("lx");
+          await page.keyboard.press("Backspace");
+          // Model the gap after the busy frame goes away and before
+          // the lazy search field mounts, without racing the network.
           await page.evaluate(() => {
-            document.addEventListener(
-              "keydown",
-              (event) => event.stopPropagation(),
-              { capture: true, once: true },
-            );
+            const main = document.querySelector("main.app-main[aria-busy]")!;
+            main.removeAttribute("aria-busy");
+            for (const key of "ler")
+              document.body.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                  key,
+                  bubbles: true,
+                  cancelable: true,
+                }),
+              );
+            main.setAttribute("aria-busy", "true");
           });
-          await page.keyboard.press("/");
-          await page.waitForURL((url) => url.hash === hash, {
-            waitUntil: "commit",
-          });
-          if (hash === "#search") {
-            await page.keyboard.type("NOR-1 m");
-            // Playwright's US keyboard has no umlaut key.
-            await page.locator("body").dispatchEvent("keydown", { key: "ü" });
-            await page.keyboard.type("lx");
-            await page.keyboard.press("Backspace");
-            // Model the gap after the busy frame goes away and before
-            // the lazy search field mounts, without racing the network.
-            await page.evaluate(() => {
-              const main = document.querySelector("main.app-main[aria-busy]")!;
-              main.removeAttribute("aria-busy");
-              for (const key of "ler")
-                document.body.dispatchEvent(
-                  new KeyboardEvent("keydown", {
-                    key,
-                    bubbles: true,
-                    cancelable: true,
-                  }),
-                );
-              main.setAttribute("aria-busy", "true");
-            });
-          }
-        } finally {
-          await held.query("ROLLBACK");
-          held.release();
         }
-      };
-      await pressSlashWhileLoading(origin, "#search");
-      const search = page.getByRole("searchbox", {
-        name: "Search this workspace",
-      });
-      await search.waitFor();
-      assert.equal(await search.inputValue(), "NOR-1 müller", at);
-      await page.waitForURL(urlFor("search#search?q=NOR-1+m%C3%BCller"));
-      assert(
-        await search.evaluate((input) => document.activeElement === input),
-        at,
-      );
-      await page.keyboard.type("s");
-      assert.equal(await search.inputValue(), "NOR-1 müllers", at);
-      await search.fill("ord");
-      await page.keyboard.type("er");
-      assert.equal(await search.inputValue(), "order", at);
-      await page
-        .locator(".search-page [data-search-row]", {
-          hasText: "The order is lost",
-        })
-        .waitFor();
-
-      // A copied search opens on the production route, even after a reload.
-      const hash = "#search?q=order&type=finding";
-      await page.goto("about:blank");
-      await pressSlashWhileLoading(origin + "/search" + hash, hash);
-      await search.waitFor();
-      assert.equal(await search.inputValue(), "order");
-      await page
-        .locator(".search-page-top")
-        .getByRole("button", { name: "Findings", pressed: true })
-        .waitFor();
-      const match = page.locator(".search-page [data-search-row]", {
-        hasText: "The order is lost",
-      });
-      await match.waitFor();
-      await page.reload();
-      await match.waitFor();
-      await match.click();
-      const finding = await pool.query(
-        "SELECT data->>'code' AS code FROM lux_records WHERE owner=$1 AND kind='finding'",
-        [workspace || owner],
-      );
-      await page.waitForURL(
-        urlFor("finding/" + finding.rows[0].code + "/the-order-is-lost"),
-      );
-      await page.goBack();
-      await match.waitFor();
-      assert.equal(
-        page.url(),
-        urlFor("search#search?q=order&type=finding"),
-        at,
-      );
-
-      // Back from connecting an account elsewhere.
-      await page.goto(`${origin}/?github=connected#runs`);
-      await page.waitForURL(urlFor("runs"));
-      await page
-        .getByRole("dialog", { name: "Connections", exact: true })
-        .waitFor();
-      await page.reload();
-      await page.waitForTimeout(500);
-      assert.equal(page.url(), urlFor("runs"));
-
-      if (width === 1440) {
-        await page.locator(".lux-sidebar .workspace-switcher").click();
-        await page.getByRole("menuitem", { name: "Switch workspace" }).click();
-        await page
-          .getByRole("menuitemradio", {
-            name: workspace ? /^Personal/ : /^Northwind/,
-          })
-          .click();
-        await page
-          .locator(".lux-sidebar .workspace-switcher")
-          .filter({ hasText: workspace ? "Personal" : "Northwind" })
-          .waitFor();
-        const switched = (
-          await pool.query("SELECT lux_workspace_slug($1) AS slug", [
-            workspace ? owner : company,
-          ])
-        ).rows[0].slug;
-        assert.equal(page.url(), origin + "/" + switched + "/runs");
+      } finally {
+        await held.query("ROLLBACK");
+        held.release();
       }
-      if (width === 390) {
-        await pool.query(
-          `INSERT INTO lux_records(owner,kind,id,data)
+    };
+    await pressSlashWhileLoading(origin, "#search");
+    const search = page.getByRole("searchbox", {
+      name: "Search this workspace",
+    });
+    await search.waitFor();
+    assert.equal(await search.inputValue(), "NOR-1 müller", at);
+    await page.waitForURL(urlFor("search#search?q=NOR-1+m%C3%BCller"));
+    assert(
+      await search.evaluate((input) => document.activeElement === input),
+      at,
+    );
+    await page.keyboard.type("s");
+    assert.equal(await search.inputValue(), "NOR-1 müllers", at);
+    await search.fill("ord");
+    await page.keyboard.type("er");
+    assert.equal(await search.inputValue(), "order", at);
+    await page
+      .locator(".search-page [data-search-row]", {
+        hasText: "The order is lost",
+      })
+      .waitFor();
+
+    // A copied search opens on the production route, even after a reload.
+    const hash = "#search?q=order&type=finding";
+    await page.goto("about:blank");
+    await pressSlashWhileLoading(origin + "/search" + hash, hash);
+    await search.waitFor();
+    assert.equal(await search.inputValue(), "order");
+    await page
+      .locator(".search-page-top")
+      .getByRole("button", { name: "Findings", pressed: true })
+      .waitFor();
+    const match = page.locator(".search-page [data-search-row]", {
+      hasText: "The order is lost",
+    });
+    await match.waitFor();
+    await page.reload();
+    await match.waitFor();
+    await match.click();
+    const finding = await pool.query(
+      "SELECT data->>'code' AS code FROM lux_records WHERE owner=$1 AND kind='finding'",
+      [workspace || owner],
+    );
+    await page.waitForURL(
+      urlFor("finding/" + finding.rows[0].code + "/the-order-is-lost"),
+    );
+    await page.goBack();
+    await match.waitFor();
+    assert.equal(page.url(), urlFor("search#search?q=order&type=finding"), at);
+
+    // Back from connecting an account elsewhere.
+    await page.goto(`${origin}/?github=connected#runs`);
+    await page.waitForURL(urlFor("runs"));
+    await page
+      .getByRole("dialog", { name: "Connections", exact: true })
+      .waitFor();
+    await page.reload();
+    await page.waitForTimeout(500);
+    assert.equal(page.url(), urlFor("runs"));
+
+    if (width === 1440) {
+      await page.locator(".lux-sidebar .workspace-switcher").click();
+      await page.getByRole("menuitem", { name: "Switch workspace" }).click();
+      await page
+        .getByRole("menuitemradio", {
+          name: workspace ? /^Personal/ : /^Northwind/,
+        })
+        .click();
+      await page
+        .locator(".lux-sidebar .workspace-switcher")
+        .filter({ hasText: workspace ? "Personal" : "Northwind" })
+        .waitFor();
+      const switched = (
+        await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+          workspace ? owner : company,
+        ])
+      ).rows[0].slug;
+      assert.equal(page.url(), origin + "/" + switched + "/runs");
+    }
+    if (width === 390) {
+      await pool.query(
+        `INSERT INTO lux_records(owner,kind,id,data)
            SELECT owner,kind,extra.id,(data-'code'-'readBy') || jsonb_build_object('id',extra.id,'title','Another finding '||extra.id,'fingerprint',extra.id)
            FROM lux_records CROSS JOIN (SELECT gen_random_uuid() AS id FROM generate_series(1,50)) extra
            WHERE owner=$1 AND kind='finding'`,
-          [workspace || owner],
+        [workspace || owner],
+      );
+      for (const suffix of ["", "?severity=high&snooze=all"]) {
+        const plain = urlFor("findings" + suffix);
+        await page.goto(plain);
+        await page.getByRole("button", { name: "Next page" }).click();
+        const previous = page.getByRole("button", { name: "Previous page" });
+        await page.waitForFunction(
+          () => document.querySelectorAll("[data-finding-id]").length === 1,
         );
-        for (const suffix of ["", "?severity=high&snooze=all"]) {
-          const plain = urlFor("findings" + suffix);
-          await page.goto(plain);
-          await page.getByRole("button", { name: "Next page" }).click();
-          const previous = page.getByRole("button", { name: "Previous page" });
-          await page.waitForFunction(
-            () => document.querySelectorAll("[data-finding-id]").length === 1,
-          );
-          const last = await page
-            .locator("[data-finding-id]")
-            .first()
-            .getAttribute("data-finding-id");
-          assert.ok(last);
-          await go("runs");
-          await page.waitForURL(urlFor("runs"));
-          await page.reload();
-          await page.getByRole("heading", { name: "Runs", level: 1 }).waitFor();
-          await page.goBack();
-          await page.locator(`[data-finding-id="${last}"]`).waitFor();
-          assert.equal(await previous.isEnabled(), true);
-          assert.equal(page.url(), plain);
-        }
+        const last = await page
+          .locator("[data-finding-id]")
+          .first()
+          .getAttribute("data-finding-id");
+        assert.ok(last);
+        await go("runs");
+        await page.waitForURL(urlFor("runs"));
+        await page.reload();
+        await page.getByRole("heading", { name: "Runs", level: 1 }).waitFor();
+        await page.goBack();
+        await page.locator(`[data-finding-id="${last}"]`).waitFor();
+        assert.equal(await previous.isEnabled(), true);
+        assert.equal(page.url(), plain);
       }
-      await context.unrouteAll({ behavior: "ignoreErrors" });
-      await context.close();
-      console.log(`ok   ${at}`);
     }
+    await context.unrouteAll({ behavior: "ignoreErrors" });
+    await context.close();
+    console.log(`ok   ${at}`);
+  }
 } finally {
   await browser.close();
   await appDatabase().end();

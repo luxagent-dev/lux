@@ -1,3 +1,4 @@
+import { releaseCases } from "../scripts/test-cases.mjs";
 import { pickInFindingMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -1022,12 +1023,10 @@ try {
     await page.locator(".run-cost-meter").getAttribute("data-spend"),
     "high",
   );
-  for (const [width, colorScheme] of [
-    [1440, "dark"],
-    [1440, "light"],
-    [390, "dark"],
-    [390, "light"],
-  ] as const) {
+  for (const [width, colorScheme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
     // A tall phone shows the whole report clear of the fixed phone bars,
     // as in agent-status-groups-browser.ts.
     await page.setViewportSize({ width, height: width > 600 ? 1000 : 2000 });

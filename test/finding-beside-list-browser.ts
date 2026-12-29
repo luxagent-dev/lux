@@ -11,6 +11,7 @@
 // save what they read, is told everything is unread; a narrow screen shows both.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/finding-beside-list-browser.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -665,37 +666,40 @@ try {
         ],
       ];
     for (const [name, address, change, rows, names] of steps)
-      for (const reload of [false, true])
-        for (const leave of ["Back", "Escape"]) {
-          const at = `${label}: ${name}, ${reload ? "reload, " : ""}${leave}`;
-          await page.goto("about:blank");
-          await page.goto(`${origin}/${address}`);
-          await ready(page).waitFor();
-          await row(page, ids[10]!).getByRole("link").click();
-          await page.locator(".queue-detail-card h1").waitFor();
-          await change();
-          await settle(rows, names).catch(async () =>
-            assert.fail(
-              `${at}: ${JSON.stringify([await listed(), await chips()])}`,
-            ),
-          );
-          const before = await listed();
-          if (reload) {
-            await page.reload();
-            await page.locator(".queue-detail-card h1").waitFor();
-            await settle(rows, names);
-          }
-          if (leave === "Back") await page.goBack();
-          else await page.keyboard.press("Escape");
-          await page.locator(".finding-none").waitFor();
-          // Long enough for a list with the old filters to arrive.
-          await page.waitForTimeout(400);
-          assert.deepEqual(await chips(), names, at);
-          assert.deepEqual(await listed(), before, at);
-          // Its address says the same.
+      for (const [reload, leave] of releaseCases(
+        [false, true],
+        // In a release, each workspace takes two of the four pairs.
+        workspace ? ["Escape", "Back"] : ["Back", "Escape"],
+      )) {
+        const at = `${label}: ${name}, ${reload ? "reload, " : ""}${leave}`;
+        await page.goto("about:blank");
+        await page.goto(`${origin}/${address}`);
+        await ready(page).waitFor();
+        await row(page, ids[10]!).getByRole("link").click();
+        await page.locator(".queue-detail-card h1").waitFor();
+        await change();
+        await settle(rows, names).catch(async () =>
+          assert.fail(
+            `${at}: ${JSON.stringify([await listed(), await chips()])}`,
+          ),
+        );
+        const before = await listed();
+        if (reload) {
           await page.reload();
-          await settle(rows, names).catch(() => assert.fail(`${at}: address`));
+          await page.locator(".queue-detail-card h1").waitFor();
+          await settle(rows, names);
         }
+        if (leave === "Back") await page.goBack();
+        else await page.keyboard.press("Escape");
+        await page.locator(".finding-none").waitFor();
+        // Long enough for a list with the old filters to arrive.
+        await page.waitForTimeout(400);
+        assert.deepEqual(await chips(), names, at);
+        assert.deepEqual(await listed(), before, at);
+        // Its address says the same.
+        await page.reload();
+        await settle(rows, names).catch(() => assert.fail(`${at}: address`));
+      }
 
     // A finding that arrives takes the focus, unless someone went on: then the
     // menu they opened in the list stays.
@@ -830,29 +834,31 @@ try {
           );
       });
     });
-    for (const width of [1440, 390])
-      for (const target of ["runs", "workspace/general"]) {
-        await page.setViewportSize({ width, height: 844 });
-        await page.goto("about:blank");
-        const release = await hold(page, "**/api/findings/workspaces");
-        await page.goto(`${origin}/#findings`);
-        await page.getByRole("button", { name: /^Filter and view/ }).waitFor();
-        await page.evaluate((target) => {
-          (window as Late).late = true;
-          window.location.hash = target;
-        }, target);
-        await page.waitForFunction(() => (window as Late).announce);
-        release();
-        await ready(page).waitFor();
-        assert.equal(
-          new URL(page.url()).hash,
-          `#${target}`,
-          `${label}: ${target} at ${width}`,
-        );
-        await page.evaluate(() => (window as Late).announce!());
-        await page.locator(".finding-inbox").waitFor({ state: "detached" });
-        assert.equal(new URL(page.url()).hash, `#${target}`);
-      }
+    for (const [width, target] of releaseCases(
+      workspace ? [390, 1440] : [1440, 390],
+      ["runs", "workspace/general"],
+    )) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("about:blank");
+      const release = await hold(page, "**/api/findings/workspaces");
+      await page.goto(`${origin}/#findings`);
+      await page.getByRole("button", { name: /^Filter and view/ }).waitFor();
+      await page.evaluate((target) => {
+        (window as Late).late = true;
+        window.location.hash = target;
+      }, target);
+      await page.waitForFunction(() => (window as Late).announce);
+      release();
+      await ready(page).waitFor();
+      assert.equal(
+        new URL(page.url()).hash,
+        `#${target}`,
+        `${label}: ${target} at ${width}`,
+      );
+      await page.evaluate(() => (window as Late).announce!());
+      await page.locator(".finding-inbox").waitFor({ state: "detached" });
+      assert.equal(new URL(page.url()).hash, `#${target}`);
+    }
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // The list is read again while the next finding, on its next page, opens.

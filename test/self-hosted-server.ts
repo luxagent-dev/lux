@@ -134,6 +134,7 @@ export async function selfHostedServer(
       "    environment:",
       `      NODE_OPTIONS: ${JSON.stringify(`--import=data:text/javascript,${encodeURIComponent(preload)}`)}`,
       `      LUX_TEST_PROVIDER_ORIGIN: http://${hostFromContainer}:${providerPort}`,
+      `      LUX_SCHEDULE_MS: "10000"`,
       "",
     ].join("\n"),
   );

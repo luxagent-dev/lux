@@ -1,7 +1,12 @@
 import { testInventory } from "./ci-plan.mjs";
 import { checkedSourceSha } from "./checked-source.mjs";
 import { balancedTestShards } from "./test-shards.mjs";
-import { caseTasks, caseWrappers, caseDurations } from "./test-cases.mjs";
+import {
+  caseTasks,
+  caseWrappers,
+  caseDurations,
+  testMatrix,
+} from "./test-cases.mjs";
 import { reuseProductionBuild } from "./ci-production-build.mjs";
 import { unitBrowserFiles, runtimeBrowserFiles } from "./ci-browser-lanes.mjs";
 import assert from "node:assert/strict";
@@ -211,7 +216,7 @@ if (
     },
   );
 const release = process.env.LUX_RELEASE_TESTS === "true";
-const environment = { ...process.env };
+const environment = { ...process.env, LUX_TEST_MATRIX: testMatrix() };
 delete environment.LUX_RELEASE_TESTS;
 delete environment.LUX_SANDBOX_CLI;
 // Only the unit shard that owns the sandbox test needs the pinned CLI.

@@ -12,6 +12,42 @@ const dimensions = {
   "test/portrait-browser.ts": [390, 1440],
 };
 
+// A release checks every value of each list, such as each width and each color
+// scheme, but not every pair of them. The run outside releases and a run on your
+// own computer check every pair. LUX_TEST_MATRIX makes the choice.
+/**
+ * @template const A
+ * @template const B
+ * @param {readonly A[]} first
+ * @param {readonly B[]} second
+ * @returns {(readonly [A, B])[]}
+ */
+export function releaseCases(first, second, matrix = testMatrix()) {
+  if (matrix === "full")
+    return first.flatMap((a) =>
+      second.map((b) => /** @type {const} */ ([a, b])),
+    );
+  return Array.from(
+    { length: Math.max(first.length, second.length) },
+    (_, i) =>
+      /** @type {const} */ ([
+        first[i % first.length],
+        second[i % second.length],
+      ]),
+  );
+}
+
+export function testMatrix(env = process.env) {
+  const matrix =
+    env.LUX_TEST_MATRIX ||
+    (env.LUX_RELEASE_TESTS === "true" ? "release" : "full");
+  assert(
+    ["release", "full"].includes(matrix),
+    "LUX_TEST_MATRIX must be release or full.",
+  );
+  return matrix;
+}
+
 export function caseValues(
   key,
   values,
@@ -32,8 +68,8 @@ export function caseTasks(kind, files) {
   return files.flatMap((file) => {
     let cases = [{}];
     if (kind === "browser" && dimensions[file])
-      cases = dimensions[file].flatMap((width) =>
-        ["light", "dark"].map((theme) => ({ width, theme })),
+      cases = releaseCases(dimensions[file], ["light", "dark"]).map(
+        ([width, theme]) => ({ width, theme }),
       );
     if (kind === "hosted" && file === "test/hosted-browser.ts")
       cases = ["customer", "token", "named"].map((journey) => ({ journey }));

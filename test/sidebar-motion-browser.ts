@@ -1,3 +1,4 @@
+import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -193,129 +194,130 @@ try {
       );
       extras.push(added.id);
     }
-    for (const width of [1366, 1024, 820])
-      for (const colorScheme of ["light", "dark"] as const) {
-        const touch = await browser.newPage({
-          viewport: { width, height: 900 },
-          hasTouch: true,
-          colorScheme,
-          reducedMotion: "reduce",
-        });
-        await touch.goto(`${app.origin}/#agents`);
-        await touch
-          .getByRole("heading", { name: "Agents", exact: true })
-          .waitFor();
-        const sidebar = touch.locator(".lux-sidebar");
-        if (width === 820) await touch.keyboard.press("[");
-        const projects = sidebar.locator(".sidebar-projects");
-        const link = projects.getByRole("link", {
-          name: longName,
+    for (const [width, colorScheme] of releaseCases([1366, 1024, 820], [
+      "light",
+      "dark",
+    ] as const)) {
+      const touch = await browser.newPage({
+        viewport: { width, height: 900 },
+        hasTouch: true,
+        colorScheme,
+        reducedMotion: "reduce",
+      });
+      await touch.goto(`${app.origin}/#agents`);
+      await touch
+        .getByRole("heading", { name: "Agents", exact: true })
+        .waitFor();
+      const sidebar = touch.locator(".lux-sidebar");
+      if (width === 820) await touch.keyboard.press("[");
+      const projects = sidebar.locator(".sidebar-projects");
+      const link = projects.getByRole("link", {
+        name: longName,
+        exact: true,
+      });
+      await link.waitFor();
+      assert.equal(await projects.getByRole("link").count(), count);
+      if (count === 12) {
+        const held = projects.getByRole("link", {
+          name: clipped,
           exact: true,
         });
-        await link.waitFor();
-        assert.equal(await projects.getByRole("link").count(), count);
-        if (count === 12) {
-          const held = projects.getByRole("link", {
-            name: clipped,
-            exact: true,
-          });
-          await held.scrollIntoViewIfNeeded();
-          const help = touch.getByRole("tooltip", {
-            name: clipped,
-            exact: true,
-          });
-          await held.dispatchEvent("pointerdown", { pointerType: "touch" });
-          await help.waitFor();
-          await held.dispatchEvent("pointerup", { pointerType: "touch" });
-          await help.waitFor({ state: "hidden" });
-          await sidebar
-            .locator('[data-sidebar="viewport"]')
-            .evaluate((el) => el.scrollTo(0, 0));
-        }
-        for (const state of ["expanded", "collapsed"]) {
-          await touch
-            .locator(`.lux-sidebar[data-state="${state}"]`)
-            .waitFor({ state: "attached" });
-          if (width === 820 && state === "collapsed") {
-            assert.equal(await sidebar.getAttribute("aria-hidden"), "true");
-            break;
-          }
-          await settle(touch);
-          const problems = await touch.evaluate((longName) => {
-            const root = document.querySelector(".lux-sidebar")!;
-            const issues: string[] = [];
-            const name = root.querySelector(".workspace-switcher-name")!;
-            if (
-              root.getAttribute("data-state") === "expanded" &&
-              (name.textContent !== "Lux" ||
-                name.scrollWidth > name.clientWidth)
-            )
-              issues.push("The workspace name is clipped");
-            if (root.getAttribute("data-state") === "expanded") {
-              for (const label of root.querySelectorAll(".project-name")) {
-                const line = parseFloat(getComputedStyle(label).lineHeight);
-                const icon = label
-                  .closest("a")!
-                  .querySelector("svg")!
-                  .getBoundingClientRect();
-                if (
-                  label.clientHeight > Math.ceil(3 * line) ||
-                  Math.abs(
-                    icon.y +
-                      icon.height / 2 -
-                      label.getBoundingClientRect().y -
-                      line / 2,
-                  ) > 1
-                )
-                  issues.push("The project icon or line count is wrong");
-                if (
-                  label.textContent === longName &&
-                  (label.scrollWidth > label.clientWidth ||
-                    label.scrollHeight > label.clientHeight)
-                )
-                  issues.push("The name that fits three lines is clipped");
-              }
-            }
-            const controls = [
-              ...root.querySelectorAll<HTMLElement>("a,button,.sidebar-locked"),
-            ].filter((el) => el.checkVisibility({ visibilityProperty: true }));
-            for (const [i, control] of controls.entries()) {
-              const box = control.getBoundingClientRect();
-              if (box.width < 44 || box.height < 44)
-                issues.push("Small target " + control.outerHTML.slice(0, 100));
-              const row = control.closest("li");
-              if (
-                row &&
-                Math.abs(row.getBoundingClientRect().height - box.height) > 0.5
-              )
-                issues.push("Wrong row height for " + control.textContent);
-              for (const other of controls.slice(i + 1)) {
-                const next = other.getBoundingClientRect();
-                if (
-                  box.left < next.right &&
-                  box.right > next.left &&
-                  box.top < next.bottom &&
-                  box.bottom > next.top
-                )
-                  issues.push(
-                    control.textContent + " overlaps " + other.textContent,
-                  );
-              }
-            }
-            return issues;
-          }, longName);
-          assert.deepEqual(
-            problems,
-            [],
-            `${width} ${state} ${problems.join(", ")}`,
-          );
-          if (state === "expanded") {
-            await touch.locator("#agents-nav").click({ trial: true });
-            await touch.keyboard.press("[");
-          }
-        }
-        await touch.close();
+        await held.scrollIntoViewIfNeeded();
+        const help = touch.getByRole("tooltip", {
+          name: clipped,
+          exact: true,
+        });
+        await held.dispatchEvent("pointerdown", { pointerType: "touch" });
+        await help.waitFor();
+        await held.dispatchEvent("pointerup", { pointerType: "touch" });
+        await help.waitFor({ state: "hidden" });
+        await sidebar
+          .locator('[data-sidebar="viewport"]')
+          .evaluate((el) => el.scrollTo(0, 0));
       }
+      for (const state of ["expanded", "collapsed"]) {
+        await touch
+          .locator(`.lux-sidebar[data-state="${state}"]`)
+          .waitFor({ state: "attached" });
+        if (width === 820 && state === "collapsed") {
+          assert.equal(await sidebar.getAttribute("aria-hidden"), "true");
+          break;
+        }
+        await settle(touch);
+        const problems = await touch.evaluate((longName) => {
+          const root = document.querySelector(".lux-sidebar")!;
+          const issues: string[] = [];
+          const name = root.querySelector(".workspace-switcher-name")!;
+          if (
+            root.getAttribute("data-state") === "expanded" &&
+            (name.textContent !== "Lux" || name.scrollWidth > name.clientWidth)
+          )
+            issues.push("The workspace name is clipped");
+          if (root.getAttribute("data-state") === "expanded") {
+            for (const label of root.querySelectorAll(".project-name")) {
+              const line = parseFloat(getComputedStyle(label).lineHeight);
+              const icon = label
+                .closest("a")!
+                .querySelector("svg")!
+                .getBoundingClientRect();
+              if (
+                label.clientHeight > Math.ceil(3 * line) ||
+                Math.abs(
+                  icon.y +
+                    icon.height / 2 -
+                    label.getBoundingClientRect().y -
+                    line / 2,
+                ) > 1
+              )
+                issues.push("The project icon or line count is wrong");
+              if (
+                label.textContent === longName &&
+                (label.scrollWidth > label.clientWidth ||
+                  label.scrollHeight > label.clientHeight)
+              )
+                issues.push("The name that fits three lines is clipped");
+            }
+          }
+          const controls = [
+            ...root.querySelectorAll<HTMLElement>("a,button,.sidebar-locked"),
+          ].filter((el) => el.checkVisibility({ visibilityProperty: true }));
+          for (const [i, control] of controls.entries()) {
+            const box = control.getBoundingClientRect();
+            if (box.width < 44 || box.height < 44)
+              issues.push("Small target " + control.outerHTML.slice(0, 100));
+            const row = control.closest("li");
+            if (
+              row &&
+              Math.abs(row.getBoundingClientRect().height - box.height) > 0.5
+            )
+              issues.push("Wrong row height for " + control.textContent);
+            for (const other of controls.slice(i + 1)) {
+              const next = other.getBoundingClientRect();
+              if (
+                box.left < next.right &&
+                box.right > next.left &&
+                box.top < next.bottom &&
+                box.bottom > next.top
+              )
+                issues.push(
+                  control.textContent + " overlaps " + other.textContent,
+                );
+            }
+          }
+          return issues;
+        }, longName);
+        assert.deepEqual(
+          problems,
+          [],
+          `${width} ${state} ${problems.join(", ")}`,
+        );
+        if (state === "expanded") {
+          await touch.locator("#agents-nav").click({ trial: true });
+          await touch.keyboard.press("[");
+        }
+      }
+      await touch.close();
+    }
   }
   for (const id of extras) app.store.remove("project", id);
   const project = app.store.insert(

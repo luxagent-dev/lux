@@ -290,7 +290,7 @@ try {
     if (["failed", "stopped", "blocked"].includes(runState))
       throw new Error(`The run ended as ${runState}.`);
     if (runState !== "completed")
-      await new Promise((done) => setTimeout(done, 5000));
+      await new Promise((done) => setTimeout(done, 1000));
   }
   assert.equal(runState, "completed");
   step("test ran against the fixture and finished", { runId });
