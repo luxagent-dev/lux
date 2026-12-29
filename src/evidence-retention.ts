@@ -7,9 +7,15 @@ import { evidenceRetentionSchema, ensure } from "./domain.ts";
 const expiryBasis = `COALESCE(r.data->>'completedAt',r.data->>'updatedAt',r.data->>'createdAt')`;
 export const evidenceExpiresAt = `${expiryBasis}::timestamptz
     + make_interval(days => COALESCE(p.days,30))`;
-// Runs r that may still hold expired data. markCleanedRuns removes the others
-// by setting evidenceSweptFor; the lux_runs_cleanup_pending index matches this.
-export const cleanupPending = `r.data->>'evidenceSweptFor' IS DISTINCT FROM ${expiryBasis}`;
+// Runs r that may hold expired data, or will within a day. markCleanedRuns
+// removes the others by setting evidenceSweptFor. Runs newer than the shortest
+// retention any account has cannot have expired, and the lux_runs_expiry index
+// skips them. Saved times are UTC text, so they compare in time order; the
+// extra day covers any difference in format. nextDispatchDue relies on it too:
+// it plans at most six hours ahead.
+export const cleanupPending = `r.data->>'evidenceSweptFor' IS DISTINCT FROM ${expiryBasis}
+  AND ${expiryBasis} <= (SELECT to_char(now() AT TIME ZONE 'UTC'+interval '1 day'
+    -make_interval(days => LEAST(30,min(days))),'YYYY-MM-DD"T"HH24:MI:SS') FROM lux_evidence_retention)`;
 // Joins evidence e to its run r. Compare text, not uuid: the text form lets
 // Postgres look up an expired run's evidence through lux_records_run instead
 // of reading all of the account's evidence for every run.
