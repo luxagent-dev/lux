@@ -12,6 +12,7 @@ import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { caseTasks, caseDurations } from "./test-cases.mjs";
 import { balancedTestShards } from "./test-shards.mjs";
+import { siteSelection } from "./site-release.mjs";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
 
 export const workerCases = ["pause", "continuation", "lifecycle", "report"];
@@ -54,6 +55,7 @@ export async function fullInventory({
 } = {}) {
   const { unit, browser, hosted, ui } = testInventory(root);
   let selectedUi = ui;
+  let site;
   if (env.CANDIDATE) {
     assert.match(
       env.CANDIDATE,
@@ -74,7 +76,6 @@ export async function fullInventory({
     // Only the upgraded trusted workflow enables graph selection. Older
     // workflows have no dependencies in their gate and retain full UI coverage.
     if (
-      selectUi &&
       env.LUX_CI_UI_SCOPE === "candidate" &&
       env.VALIDATE_MAIN !== "true" &&
       env.LUX_CI_DIAGNOSTIC !== "true"
@@ -110,10 +111,15 @@ export async function fullInventory({
         } catch {
           // Missing history or an unreadable diff requires the full UI suite.
         }
-        if (changed) selectedUi = dependencyPlan({ root, changed }).ui;
+        // Every job must make this choice, because it also shortens the hosted
+        // tests. It needs no dependencies.
+        site = siteSelection(changed, { browser, hosted });
+        if (changed && !site && selectUi)
+          selectedUi = dependencyPlan({ root, changed }).ui;
       }
     }
   }
+  if (site) return { unit, ...site };
   return {
     unit,
     browser: [...new Set([...browser, ...selectedUi])].sort(),
