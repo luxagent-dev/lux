@@ -52,15 +52,14 @@ test("service machines with other work get less hosted work and keep their recei
 // On a machine with other work, this test starts fewer runs in time and fails.
 test("a test that checks speed gets a machine without other work", () => {
   const timed = "test/enterprise-directory.ts";
-  const files = [timed, ...Array.from({ length: 60 }, (_, i) => String(i))];
-  for (const mine of [1, 60_000, 900_000]) {
-    const times = Object.fromEntries(files.map((file) => [file, 60_000]));
-    const groups = balancedTestShards(
-      files,
-      { ...times, [timed]: mine },
-      4,
-      "hosted",
+  // A short test goes last, to whichever machine then has the least work.
+  for (let others = 56; others < 64; others++) {
+    const files = [timed, ...Array.from({ length: others }, (_, i) => `${i}`)];
+    const times: Record<string, number> = Object.fromEntries(
+      files.map((file) => [file, 60_000]),
     );
+    times[timed] = 1;
+    const groups: string[][] = balancedTestShards(files, times, 4, "hosted");
     assert([1, 2].includes(groups.findIndex((group) => group.includes(timed))));
     assert.deepEqual(groups.flat().sort(), [...files].sort());
   }
