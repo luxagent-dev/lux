@@ -170,6 +170,8 @@ test("validation waits for its artifacts without starving builds or omitting rec
     commands.indexOf("node scripts/ci-artifact.mjs app") < ready &&
       ready < commands.findIndex((run: string) => run.includes("ci:browser")),
   );
+  for (const name of ["admit", "gate"])
+    assert.equal(jobs[name].steps[0].name, "Validate the candidate identity");
   for (const name of [
     "prepare",
     "unit",
@@ -179,7 +181,15 @@ test("validation waits for its artifacts without starving builds or omitting rec
     "worker_services",
   ]) {
     const steps = jobs[name].steps;
-    assert.equal(steps[0].name, "Validate the candidate identity");
+    // Nothing starts until "admit" has checked the candidate. The jobs that have
+    // secrets or can publish check it again.
+    assert.deepEqual([jobs[name].needs].flat(), ["admit"]);
+    assert.equal(jobs[name].if, undefined);
+    assert.equal(
+      steps[0].name === "Validate the candidate identity",
+      !!jobs[name].environment,
+      name,
+    );
     assert(
       steps.some(
         (step: any) =>

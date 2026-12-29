@@ -114,7 +114,9 @@ export async function fullInventory({
         // Every job must make this choice, because it also shortens the hosted
         // tests. It needs no dependencies.
         site = siteSelection(changed, { browser, hosted });
-        if (changed && !site && selectUi)
+        // A changed screen needs every UI test, whatever else changed.
+        const screens = changed?.some((file) => /^(web|app)\//.test(file));
+        if (changed && !site && selectUi && !screens)
           selectedUi = dependencyPlan({ root, changed }).ui;
       }
     }
