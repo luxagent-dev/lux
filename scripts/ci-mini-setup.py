@@ -2,7 +2,8 @@
 """Install Lux's bounded GitHub Actions runner pool in the existing l9-ci VM.
 
 Use a new directory for each new registration. For repeat setup, keep the
-registered directory and its matching .runner file in place.
+registered directory and its matching .runner file in place. Setup uses
+bin/runsvc.sh from that directory to restore the service start script.
 """
 import json
 import plistlib
@@ -162,14 +163,16 @@ fi
         as_runner(f"""
 cd {directory}
 ./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name {name} --labels {','.join(labels)} --work _work </dev/null
-install -m 755 bin/runsvc.sh runsvc.sh
-printf '%s\\n' {service} > .service
 """)
     identity = json.loads(as_runner(f"cd {directory} && cat .runner").lstrip("\ufeff"))
     if identity["agentName"] != name or identity["gitHubUrl"] != f"https://github.com/{REPOSITORY}":
         raise RuntimeError("The runner directory belongs to another registration.")
     as_runner(f"""
 cd {directory}
+install -C -T -m 755 bin/runsvc.sh runsvc.sh
+if ! test -e .service; then
+    (set -C; printf '%s\\n' {service} > .service)
+fi
 sed -i '/^NODE_OPTIONS=/d' .env
 printf '%s\\n' 'NODE_OPTIONS=--max-old-space-size=1536' >> .env
 """)

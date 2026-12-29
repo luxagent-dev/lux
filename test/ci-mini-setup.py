@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 configure = runpy.run_path("scripts/ci-mini-setup.py")["configure_runner"]
 NAME = "lux-mini-feedback"
 SERVICE = f"actions.runner.luxagent-dev-lux.{NAME}.service"
+IDENTITY = {"agentName": NAME, "gitHubUrl": "https://github.com/luxagent-dev/lux"}
 
 SHELL = """
 runuser() {
@@ -25,6 +26,7 @@ tar() { test "$RUNNER_ACCOUNT" = lux-validation || exit 1; command tar "$@"; }
 systemctl() {
     test -z "$RUNNER_ACCOUNT" || exit 1
     echo "$*" >> calls
+    if test "$1" = enable; then test -x runner/runsvc.sh || exit 1; fi
     if test "$2" = "-p" && test "$3" = MainPID; then echo 42; fi
 }
 getent() { echo 'lux-ci:x:123:'; }
@@ -64,11 +66,10 @@ class RunnerSetup(unittest.TestCase):
         configure(NAME, [NAME], "lux-validation", str(self.runner))
 
     def test_install_and_repeat(self):
-        identity = {"agentName": NAME, "gitHubUrl": "https://github.com/luxagent-dev/lux"}
         config = self.root / "config.sh"
         config.write_text(f"""#!/bin/bash -e
 test "$RUNNER_ACCOUNT" = lux-validation
-echo '{json.dumps(identity)}' > .runner
+echo '{json.dumps(IDENTITY)}' > .runner
 echo NODE_OPTIONS=old > .env
 """)
         config.chmod(0o755)
@@ -106,6 +107,18 @@ echo NODE_OPTIONS=old > .env
         self.setup_runner()
         self.assertEqual(self.calls.read_text().splitlines().count(f"restart {SERVICE}"), 1)
 
+    def test_resume_after_registration(self):
+        (self.runner / "bin").mkdir(parents=True)
+        (self.runner / ".runner").write_text(json.dumps(IDENTITY))
+        (self.runner / ".env").touch()
+        source = self.runner / "bin/runsvc.sh"
+        source.write_text("#!/bin/bash\nexit 0\n")
+        self.setup_runner()
+        self.github.assert_not_called()
+        self.assertEqual((self.runner / "runsvc.sh").read_bytes(), source.read_bytes())
+        self.assertEqual((self.runner / ".service").read_text().strip(), SERVICE)
+        self.assertIn(f"enable --now {SERVICE}", self.calls.read_text().splitlines())
+
     def test_incomplete_or_mismatched_registration(self):
         self.runner.mkdir()
         with self.assertRaises(subprocess.CalledProcessError) as failure:
@@ -114,7 +127,12 @@ echo NODE_OPTIONS=old > .env
         (self.runner / ".runner").write_text('{"agentName":"another"}')
         with self.assertRaisesRegex(RuntimeError, "another registration"):
             self.setup_runner()
+        (self.runner / ".runner").write_text(json.dumps(IDENTITY))
+        (self.runner / ".env").touch()
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.setup_runner()
         self.github.assert_not_called()
+        self.assertFalse(self.unit.exists())
         self.assertFalse(self.calls.exists())
 
 
