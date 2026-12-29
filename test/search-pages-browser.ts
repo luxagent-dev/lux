@@ -1297,11 +1297,14 @@ async function goingBack(
     const position = await page.evaluate(async () => {
       const until = performance.now() + 20_000;
       const box = (part: Element) => part.getBoundingClientRect();
-      const target = document.getElementById("console")!;
-      // On a wide screen the console is zoomed, and the space above it with it.
-      const { scrollMarginTop } = getComputedStyle(target);
-      const margin = parseFloat(scrollMarginTop) * target.currentCSSZoom;
-      const atConsole = () => Math.abs(box(target).top - margin) < 4;
+      const atConsole = () => {
+        // The live console takes the place of the server's copy when its code arrives.
+        const target = document.getElementById("console")!;
+        // On a wide screen the console is zoomed, and the space above it with it.
+        const { scrollMarginTop } = getComputedStyle(target);
+        const margin = parseFloat(scrollMarginTop) * target.currentCSSZoom;
+        return Math.abs(box(target).top - margin) < 4;
+      };
       // A whole second in one place, in which the page was drawn.
       for (let still = 0, last = -1; still < 10;) {
         if (performance.now() > until) return null;
