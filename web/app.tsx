@@ -1896,7 +1896,9 @@ export function Dashboard({
   const restartNotice =
     restartProvider && session === "ready" ? (
       <div
-        className={findingUnavailable ? "read-error load-failure" : "read-error"}
+        className={
+          findingUnavailable ? "read-error load-failure" : "read-error"
+        }
         data-connection-restart
       >
         <div className="repository-picker-heading settings-heading-row">

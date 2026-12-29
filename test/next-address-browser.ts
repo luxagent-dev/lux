@@ -193,7 +193,8 @@ try {
         kind === "finding"
           ? page.waitForResponse(
               (response) =>
-                new URL(response.url()).pathname === `/api/findings/${id}/read` &&
+                new URL(response.url()).pathname ===
+                  `/api/findings/${id}/read` &&
                 response.request().method() === "PUT",
             )
           : undefined;
