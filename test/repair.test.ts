@@ -451,8 +451,8 @@ test("a verified request on a public fork without an app installation credits bo
   }
 });
 
-test("the app keeps signing when the base or fix branch requires verified commits", async () => {
-  for (const protectedBranch of ["base", "fix"]) {
+test("the app keeps signing when either branch requires it or rules are unavailable", async () => {
+  for (const protectedBranch of ["base", "fix", "unavailable"]) {
     const { store, run, payload, github, calls, close } = await publication();
     try {
       run.snapshot.project.repairSettings = repairSettingsSchema.parse({
@@ -465,26 +465,14 @@ test("the app keeps signing when the base or fix branch requires verified commit
       const base = rules + "trunk?per_page=100&page=1";
       const fix =
         rules + encodeURIComponent(run.repair!.branch) + "?per_page=100&page=";
-      if (protectedBranch === "fix") {
-        await assert.rejects(
-          publishRepair(store, run, payload, async (path, method, body) => {
-            if (path === "/user/73")
-              return { id: 73, login: "requester", type: "User" };
-            if (path === base) return [];
-            if (path === fix + "1") throw new Error("Rules unavailable");
-            return github(path, method, body);
-          }),
-          /Rules unavailable/,
-        );
-        assert.deepEqual(writes(calls), []);
-        assert(!store.get("run", run.id).repairPublishing);
-      }
       const reads: string[] = [];
       await publishRepair(store, run, payload, async (path, method, body) => {
         if (path === "/user/73")
           return { id: 73, login: "requester", type: "User" };
         if (path.startsWith(rules)) {
           reads.push(path);
+          if (protectedBranch === "unavailable")
+            throw new Error("Rules unavailable");
           if (path === base && protectedBranch === "fix") return [];
           if (path === fix + "1") return Array(100).fill({ type: "creation" });
           return [{ type: "required_signatures" }];
@@ -493,7 +481,7 @@ test("the app keeps signing when the base or fix branch requires verified commit
       });
       assert.deepEqual(
         reads,
-        protectedBranch === "base" ? [base] : [base, fix + "1", fix + "2"],
+        protectedBranch === "fix" ? [base, fix + "1", fix + "2"] : [base],
       );
       const commit = calls.find((c) => c.path.endsWith("/git/commits"))!.body;
       assert.deepEqual(commit, {
@@ -511,6 +499,8 @@ test("the app keeps signing when the base or fix branch requires verified commit
 test("unknown requesters and untrusted titles cannot add authors to app commits", async () => {
   for (const account of [
     undefined,
+    new Error("Account not found"),
+    new DOMException("GitHub timed out", "TimeoutError"),
     { id: 72, login: "wrong", type: "User" },
     { id: 73, login: "bot", type: "Bot" },
     { id: 73, login: "bad\nlogin", type: "User" },
@@ -536,6 +526,7 @@ test("unknown requesters and untrusted titles cannot add authors to app commits"
         async (path, method, body) => {
           if (path.startsWith("/user/")) {
             assert(account);
+            if (account instanceof Error) throw account;
             return account;
           }
           return github(path, method, body);

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { stripVTControlCharacters } from "node:util";
-import { ensure } from "./domain.ts";
+import { ensure, UserError } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -159,6 +159,25 @@ export async function repairPublisher(
     }),
   );
 }
+// Only for optional attribution reads. A missing profile must not stall the
+// workspace transaction or discard a finished fix. Never mask an access denial.
+export async function creditLookup<T>(read: () => Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read(),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), 2000);
+      }),
+    ]);
+  } catch (error) {
+    if (error instanceof UserError && error.status === 403) throw error;
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // A signing rule on the base can also block merging an unsigned fix. GitHub
 // returns active rulesets even for a branch that hasn't been created yet.
 async function requiresSignature(
@@ -168,11 +187,15 @@ async function requiresSignature(
 ) {
   const path = `${prefix}/rules/branches/${encodeURIComponent(branch)}`;
   for (let page = 1; page <= 10; page++) {
-    const rules = gh.branchRules.parse(
-      await api(`${path}?per_page=100&page=${page}`),
+    const rules = gh.branchRules.safeParse(
+      await creditLookup(() => api(`${path}?per_page=100&page=${page}`)),
     );
-    if (rules.some((rule) => rule.type === "required_signatures")) return true;
-    if (rules.length < 100) return false;
+    if (
+      !rules.success ||
+      rules.data.some((rule) => rule.type === "required_signatures")
+    )
+      return true;
+    if (rules.data.length < 100) return false;
   }
   // Keep app signing if the list is too large to check in full.
   return true;
@@ -187,7 +210,9 @@ async function commitCredit(
   const id = run.repairRequesterId;
   let requester;
   if (id && Number.isSafeInteger(id) && id > 0) {
-    const account = gh.contributor.safeParse(await api(`/user/${id}`));
+    const account = gh.contributor.safeParse(
+      await creditLookup(() => api(`/user/${id}`)),
+    );
     if (account.success && account.data.id === id) {
       const name = account.data.login;
       requester = { name, email: `${id}+${name}@users.noreply.github.com` };

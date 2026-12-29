@@ -30,7 +30,9 @@ Lux starts up to three fixes a day for a project. To ask for one yourself, open 
 
 When you request a fix in the dashboard, Lux lists you as the author and itself as co-author. It uses your GitHub no-reply address. In a personal workspace, it uses the GitHub account you connected. In a company workspace, it uses the GitHub account linked to your sign-in.
 
-GitHub doesn't automatically sign commits that name you as the author. If a ruleset requires signed commits on the fix or target branch, the app stays the author and lists you as co-author so GitHub can sign. Classic branch protection can still block a push or merge. Automatic fixes and requests without a verified GitHub account credit Lux alone.
+GitHub doesn't automatically sign these commits. If a ruleset requires signatures on either branch or Lux can't check the rules, the app lists you as co-author so GitHub can sign. Classic branch protection can still block a push or merge.
+
+Automatic fixes credit Lux alone. So do fixes you request if Lux can't verify your GitHub account.
 
 ## Review it
 

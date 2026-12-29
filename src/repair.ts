@@ -5,7 +5,11 @@ import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { identityDirectory, isPersonOwner } from "./identity.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
-import { repairGithub, validateRepairRepository } from "./repair-github.ts";
+import {
+  creditLookup,
+  repairGithub,
+  validateRepairRepository,
+} from "./repair-github.ts";
 import { gh } from "./github-deployments.ts";
 import type { GithubRequest } from "./github-deployments.ts";
 import { repairSettingsSchema, repairWorkspaceConfig } from "./repair-plan.ts";
@@ -39,8 +43,10 @@ export async function repairRequesterId(
       )
     ).rows[0]?.github_user_id;
   } else {
-    const directory = await identityDirectory();
-    id = await directory.githubUserId?.(context.actor);
+    id = await creditLookup(async () => {
+      const directory = await identityDirectory();
+      return directory.githubUserId?.(context.actor);
+    });
   }
   if (id && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)))
     return Number(id);

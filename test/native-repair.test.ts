@@ -5,7 +5,11 @@
 // - every write uses the app's token, and only for this repository
 // - someone who can't push there can't borrow the app's access to do it
 // - without an app token nothing is written, and the fix stays retryable
-import { externalAccounts } from "./clerk-accounts.ts";
+import {
+  blockedAccounts,
+  externalAccounts,
+  savedAddresses,
+} from "./clerk-accounts.ts";
 import test from "node:test";
 import * as z from "zod";
 import {
@@ -237,6 +241,15 @@ test(
         verification: { status: "verified" },
       };
       const operator = "user_operator";
+      blockedAccounts.add(operator);
+      await assert.rejects(
+        requester(undefined, 42),
+        /Account access is disabled/,
+      );
+      blockedAccounts.delete(operator);
+      savedAddresses.set(operator, "unavailable");
+      assert.equal(await requester(undefined, 42), undefined);
+      savedAddresses.delete(operator);
       assert.equal(
         await requester(undefined, 42),
         undefined,
