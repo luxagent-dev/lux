@@ -1,5 +1,6 @@
 // Failure cases: after signing in, Back to the sign-in page and Forward leave
-// the form on screen over the dashboard's address; the same after signing out;
+// the form on screen over the dashboard's address, also when Forward comes
+// before the page's scripts have run; the same after signing out;
 // the refresh Clerk asks for after signing in takes the dashboard's address
 // back to "/", so a reload loses the page and its filters.
 // Uses the production Next server and PostgreSQL. A server with its own
@@ -173,6 +174,66 @@ async function backDuringListUpdate(page: Page) {
     resume();
     await page.unroute(workspaces);
     await page.unroute(path);
+  }
+}
+
+// The sign-in form is on screen before the page's scripts run. Forward leads to
+// the dashboard then too, and also when its own page takes a while.
+async function forwardEarly(page: Page) {
+  // The dashboard writes the address of Findings itself, so Next ignores it.
+  await page.reload();
+  await heading(page, "Runs").waitFor();
+  const signInIsNext = () => {
+    const { navigation } = window as unknown as {
+      navigation: {
+        currentEntry: { index: number };
+        entries(): { url: string }[];
+      };
+    };
+    const before = navigation.entries()[navigation.currentEntry.index - 1]!;
+    return new URL(before.url).pathname === "/sign-in";
+  };
+  while (!(await page.evaluate(signInIsNext))) await stepBack(page);
+  const { pathname, search } = new URL(page.url());
+  assert.match(pathname, /\/findings$/);
+  assert.equal(await page.evaluate(() => history.state), null);
+
+  const scripts = "**/_next/static/**/*.js*";
+  const next = (url: URL) => url.pathname + url.search === pathname + search;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let arrive = () => {};
+  const late = new Promise<void>((resolve) => (arrive = resolve));
+  await page.route(scripts, async (route) => {
+    await held;
+    await route.continue().catch(() => {});
+  });
+  await page.route(next, async (route) => {
+    await late;
+    await route.continue();
+  });
+  try {
+    await page.evaluate(() => history.back());
+    await page.waitForURL("**/sign-in", { waitUntil: "commit" });
+    await heading(page, "Sign in to Lux").waitFor();
+    assert.equal(await page.evaluate(() => "next" in window), false);
+    const asked = page.waitForRequest(
+      (request) =>
+        request.isNavigationRequest() && next(new URL(request.url())),
+    );
+    await page.evaluate(() => history.forward());
+    await asked;
+    // The scripts of the page being left still start before the next arrives.
+    release();
+    await page.waitForTimeout(500);
+    arrive();
+    await page.locator(".lux-sidebar, .mobile-topbar").first().waitFor();
+    assert.ok(next(new URL(page.url())), page.url());
+  } finally {
+    release();
+    arrive();
+    await page.unroute(scripts);
+    await page.unroute(next);
   }
 }
 
@@ -845,6 +906,8 @@ try {
           await page.waitForURL(/unreadOnly=true/);
         }
         await lookAround(page);
+        // Here the filter left an entry that only the dashboard wrote.
+        if (width === 1440) await forwardEarly(page);
         await context.close();
         console.log(`ok   Clerk ${width}`);
       }

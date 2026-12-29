@@ -63,8 +63,15 @@ const authCopy: ComponentProps<typeof AuthProvider>["localization"] = {
   },
 };
 
-// Someone making an account needs the policies and a way to get help, not the
-// whole footer of the public pages.
+// The form shows before the page's scripts run, and Back or Forward can come then too. Next.js
+// finds that out later, but not for an address of the dashboard's, and the form would stay.
+const early = `{
+  const page = location.pathname;
+  onpopstate = (event) => {
+    if (!event.state && location.pathname !== page) location.reload();
+  };
+}`;
+
 export default function AuthPage({
   children,
   hostedFlow,
@@ -78,6 +85,7 @@ export default function AuthPage({
   const hosted = identityKind() !== "local";
   return (
     <AuthProvider localization={authCopy}>
+      <script dangerouslySetInnerHTML={{ __html: early }} />
       <AccountHistory />
       {/* The hosted service's site and policies do not apply to a self-hosted server. */}
       <AccountPage hosted={hosted} redirectUrl={redirectUrl}>
