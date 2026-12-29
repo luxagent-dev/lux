@@ -41,7 +41,7 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 
 ## Agent outcomes
 
-Apply migration 100 before upgrading the server. The existing cron refreshes public fixes through `api.github.com` over HTTPS. Subscribe the existing GitHub App to `pull_request` and `pull_request_review` for earlier checks. A signed delivery queues a known public pull by GitHub ID and costs no API requests. The subsequent refresh uses the same budget as a scheduled check. Public pulls without an installation rely on scheduled checks.
+Apply migration 102 before upgrading the server. The existing cron refreshes public fixes through `api.github.com` over HTTPS. Subscribe the existing GitHub App to `pull_request` and `pull_request_review` for earlier checks. A signed delivery queues a known public pull by GitHub ID and costs no API requests. The subsequent refresh uses the same budget as a scheduled check. Public pulls without an installation rely on scheduled checks.
 
 Use the internal database views only within an authorized workspace. Always filter by `owner`. There is no customer endpoint or external analytics feed.
 
@@ -90,7 +90,7 @@ Reopening the pull ends that rejection. Without explicit evidence, leave the rea
 ### Choose a refresh budget
 
 - **Anonymous REST** is the default. Lux reserves up to four requests per dispatch and 48 per hour across all workspaces. Each page, redirect and conditional request counts. An unchanged pull with a recent timeline check skips the timeline for up to a week unless a webhook requests a check. At 10,000 due pulls, one request each takes at least 8.7 days at that rate. A pull and one timeline page each take about 17.4 days.
-- **Batched GraphQL** uses an existing operator’s GitHub App user connection. With their consent, set `LUX_OUTCOME_GITHUB_CONNECTION` on the dispatcher to the operator’s workspace owner key and installation ID, for example `clerk:user_example/123`. The operator must be in `LUX_OPERATOR_USER_IDS` on hosted builds. This shares their GitHub quota. Lux accepts only public results and pauses until reset when 500 points or fewer remain. Unset the selector to restore anonymous reads.
+- **Batched GraphQL** uses an existing operator’s GitHub App user connection. With their consent, set `LUX_OUTCOME_GITHUB_CONNECTION` on the dispatcher to the operator’s workspace owner key and installation ID, for example `clerk:user_example/123`. Lux checks the current operator role before each batch. This shares their GitHub quota. Lux accepts only public results and pauses until reset when 500 points or fewer remain. Unset the selector to restore anonymous reads.
 
 With one successful batch of 25 pulls each minute and up to 50 selected timeline events per pull, 10,000 pulls take 400 batches or 6 hours 40 minutes. Extra pages, retries, rate limits and busy dispatchers extend that time. Up to 12 slots favor notifications. The rest take the oldest due work. Anonymous reads alternate priority with oldest due work.
 

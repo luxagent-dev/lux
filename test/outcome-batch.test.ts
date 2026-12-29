@@ -132,7 +132,9 @@ test("an authorized batch reserves oldest work, shares quota and filters private
   );
   await pool.query("UPDATE lux_outcome_pulls SET due_at=now() WHERE number=2");
   await pool.query("UPDATE lux_outcome_budget SET resume_at=now()");
-  process.env.LUX_OPERATOR_USER_IDS = "";
+  await pool.query("INSERT INTO lux_operators(owner,role) VALUES($1,NULL)", [
+    owner,
+  ]);
   await tick();
   assert.equal(requests.length, 2);
   assert.equal(

@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import { publicPull, timeline } from "./outcome-github.ts";
 import { githubLimit } from "./github-limit.ts";
 
-import { isOperator } from "./account-allowances.ts";
+import { isOperator } from "./operator-access.ts";
 import { PostgresStore } from "./postgres.ts";
 import { userAccessToken } from "./github-deployments.ts";
 import {
@@ -288,7 +288,6 @@ async function refreshBatch(
     const [owner, installation, extra] = connection.split("/");
     if (
       !owner ||
-      !isOperator(owner) ||
       !installation ||
       !/^[1-9]\d*$/.test(installation) ||
       !Number.isSafeInteger(Number(installation)) ||
@@ -298,11 +297,9 @@ async function refreshBatch(
     const signal = AbortSignal.timeout(
       Math.max(1, Math.min(5000, deadline - Date.now())),
     );
-    const token = await userAccessToken(
-      new PostgresStore(owner, pool),
-      Number(installation),
-      signal,
-    );
+    const store = new PostgresStore(owner, pool);
+    if (!(await isOperator(store))) throw new Error("Inactive operator.");
+    const token = await userAccessToken(store, Number(installation), signal);
     failure = "request";
     const response = await request("https://api.github.com/graphql", {
       method: "POST",
