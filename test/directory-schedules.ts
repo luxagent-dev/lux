@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { changeAllowance } from "../src/account-allowances.ts";
 import { withAutomationDispatch } from "../src/automation-grants.ts";
 import { dispatch, dueSchedules } from "../src/dispatch.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
@@ -16,7 +17,51 @@ export async function directorySchedules(
 ) {
   const personal = new PostgresStore(`clerk:${user}`);
   const owners = Array.from({ length: 20 }, () => `workspace:${randomUUID()}`);
-  const due = Date.now() - 1000;
+  const clearSchedules = async () => {
+    await personal.query("DELETE FROM lux_jobs WHERE owner=ANY($1)", [owners]);
+    await personal.query("DELETE FROM lux_reservations WHERE owner=ANY($1)", [
+      owners,
+    ]);
+    await personal.query("DELETE FROM lux_records WHERE owner=ANY($1)", [
+      owners,
+    ]);
+  };
+  let due = Date.now() - 1000;
+  const seedSchedule = async (
+    store: PostgresStore,
+    automationId: string,
+    index: number,
+    scheduledRuns: number,
+  ) => {
+    const { owner } = store;
+    const project = await store.insert(
+      "project",
+      projectSchema.parse({ origin: `https://directory${index}.example.test` }),
+    );
+    const { id } = await store.insert("agent", {
+      ...agentSchema.parse({
+        projectId: project.id,
+        cronExpression: "0 * * * *",
+        scheduleWindow: { maxRunsPerMonth: 2 },
+        execution: "local_worker",
+        maxCostCents: 100,
+      }),
+      nextRunAt: due,
+      scheduledMonth: new Date().toISOString().slice(0, 7),
+      scheduledRuns,
+    });
+    // Offline setup has no signed-in administrator, so it selects the account
+    // in the stored record. The grant below is what the schedule checks.
+    await store.query(
+      "UPDATE lux_records SET data=data||jsonb_build_object('automationId',$3::text) WHERE owner=$1 AND kind='agent' AND id=$2",
+      [owner, id, automationId],
+    );
+    await personal.query(
+      "INSERT INTO lux_automation_grants(owner,agent_id,service_account_id,actor) VALUES($1,$2,$3,$4)",
+      [owner, id, automationId, personal.owner],
+    );
+    return id;
+  };
   for (const [index, owner] of owners.entries()) {
     const store = new PostgresStore(owner);
     const automationId = randomUUID();
@@ -40,36 +85,11 @@ export async function directorySchedules(
       "INSERT INTO lux_workspace_service_accounts(id,owner,name,role,created_by) VALUES($1,$2,'Checks','operator',$3)",
       [automationId, owner, personal.owner],
     );
-    const project = await store.insert(
-      "project",
-      projectSchema.parse({ origin: "https://directory.example.test" }),
-    );
-    const { id } = await store.insert("agent", {
-      ...agentSchema.parse({
-        projectId: project.id,
-        cronExpression: "0 * * * *",
-        scheduleWindow: { maxRunsPerMonth: 2 },
-        execution: "local_worker",
-        maxCostCents: 100,
-      }),
-      nextRunAt: due,
-      scheduledMonth: new Date().toISOString().slice(0, 7),
-      scheduledRuns: 2,
-    });
-    // Offline setup has no signed-in administrator, so it selects the account
-    // in the stored record. The grant below is what the schedule checks.
-    await store.query(
-      "UPDATE lux_records SET data=data||jsonb_build_object('automationId',$3::text) WHERE owner=$1 AND kind='agent' AND id=$2",
-      [owner, id, automationId],
-    );
     await store.query(
       "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
       [owner, seal("offline", `${owner}:openai`)],
     );
-    await personal.query(
-      "INSERT INTO lux_automation_grants(owner,agent_id,service_account_id,actor) VALUES($1,$2,$3,$4)",
-      [owner, id, automationId, personal.owner],
-    );
+    await seedSchedule(store, automationId, index, 2);
   }
   const schedules = async () =>
     (
@@ -179,49 +199,133 @@ export async function directorySchedules(
       Object.keys(runtime).map((key) => [key, process.env[key]]),
     );
     const started = new Set<string>();
+    const machine = (id: string) => ({
+      id,
+      name: "offline",
+      state: "started",
+      config: {},
+    });
+    const tick = () =>
+      dispatchWithWaitingStart({
+        ...noHostedWorkers,
+        create: async (runId) => {
+          assert.ok(!started.has(runId));
+          started.add(runId);
+          return machine(runId);
+        },
+        get: async (id) => (started.has(id) ? machine(id) : null),
+      });
     const healthy = directory.clerkRequests;
     try {
       Object.assign(process.env, runtime);
       directory.clerkDelayMs = 100;
-      await dispatchWithWaitingStart({
-        ...noHostedWorkers,
-        create: async (runId) => {
-          started.add(runId);
-          return { id: runId, name: "offline", state: "started", config: {} };
-        },
+      await tick();
+      // Both checks read membership and the user for every start.
+      assert.equal(directory.clerkRequests - healthy, 80);
+      assert.equal(started.size, 20);
+      const completed = await schedules();
+      assert.equal(completed.length, 20);
+      for (const { owner, data } of completed) {
+        const runs = await new PostgresStore(owner).list("run");
+        assert.equal(runs.length, 1);
+        assert.ok(started.has(runs[0]!.id));
+        assert.equal(runs[0]!.startedBy, `service:${data.automationId}`);
+        assert.equal(runs[0]!.source, "schedule");
+        assert.equal(data.scheduledRuns, 2);
+        assert.equal(data.skippedScheduledRuns, undefined);
+        assert.ok(data.nextRunAt > data.lastScheduledRunAt);
+      }
+
+      // One company can use all twenty slots on distinct projects. Age any
+      // outstanding schedules by one minute before the next dispatcher tick.
+      const { owner, data } = completed[0]!;
+      const store = new PostgresStore(owner);
+      await changeAllowance(store, personal.owner, {
+        concurrentRuns: 20,
+        monthlyCents: 10000,
+        applyToUserLimits: true,
+        reason: "Run twenty independent schedules",
       });
+      for (const ms of [200, 300]) {
+        await clearSchedules();
+        started.clear();
+        due = Date.now() - 1000;
+        const agents = new Set<string>();
+        for (let i = 0; i < 20; i++)
+          agents.add(await seedSchedule(store, data.automationId, i, 1));
+        directory.clerkDelayMs = ms;
+        const before = directory.clerkRequests;
+        await tick();
+        const first = started.size;
+        for (const { data: agent } of await schedules()) {
+          if (agent.scheduledRuns === 1) {
+            assert.ok(agent.nextRunAt <= Date.now());
+            await store.update("agent", agent.id, {
+              nextRunAt: agent.nextRunAt - 60000,
+            });
+          }
+        }
+        if (first < 20) await tick();
+        assert.equal(
+          started.size,
+          20,
+          `${ms} ms: ${first} starts on the first tick, ${started.size} total`,
+        );
+        if (ms === 200) assert.ok(first >= 15);
+        // At most one schedule can hit the deadline mid-check and retry.
+        const requests = directory.clerkRequests - before;
+        assert.ok(requests >= 80 && requests <= 84);
+        const runs = await store.list("run");
+        assert.equal(runs.length, 20);
+        for (const run of runs) {
+          assert.ok(started.has(run.id));
+          assert.ok(agents.delete(run.agentId));
+          assert.equal(run.startedBy, `service:${data.automationId}`);
+          assert.equal(run.source, "schedule");
+        }
+        for (const { data: agent } of await schedules()) {
+          assert.equal(agent.scheduledRuns, 2);
+          assert.equal(agent.skippedScheduledRuns, undefined);
+          assert.ok(agent.nextRunAt > agent.lastScheduledRunAt);
+        }
+      }
+
+      // Revoke the administrator at admission for the second schedule.
+      // No check or start may reuse the earlier grant.
+      await clearSchedules();
+      started.clear();
+      directory.clerkDelayMs = 0;
+      due = Date.now() - 1000;
+      await seedSchedule(store, data.automationId, 0, 1);
+      await seedSchedule(store, data.automationId, 1, 1);
+      directory.membershipFailureAfter = 0;
+      const outage = directory.clerkRequests;
+      await tick();
+      assert.equal(directory.clerkRequests - outage, 1);
+      assert.equal(started.size, 0);
+      directory.membershipFailureAfter = undefined;
+      let checks = 0;
+      directory.waitForMembership = async () => {
+        if (++checks === 4) directory.membershipRole = "org:member";
+      };
+      await tick();
+      assert.equal(checks, 4);
+      assert.equal(started.size, 1);
+      const denied = (await schedules()).filter(({ data }) => !data.nextRunAt);
+      assert.equal(denied.length, 1);
+      assert.match(denied[0]!.data.scheduleDisabledReason, /administrator/i);
     } finally {
       directory.clerkDelayMs = 0;
+      directory.membershipRole = "org:admin";
       for (const [key, value] of previous) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
     }
-    // Both checks read membership and the user for every start.
-    assert.equal(directory.clerkRequests - healthy, 80);
-    assert.equal(started.size, 20);
-    const completed = await schedules();
-    assert.equal(completed.length, 20);
-    for (const { owner, data } of completed) {
-      const runs = await new PostgresStore(owner).list("run");
-      assert.equal(runs.length, 1);
-      assert.ok(started.has(runs[0]!.id));
-      assert.equal(runs[0]!.startedBy, `service:${data.automationId}`);
-      assert.equal(runs[0]!.source, "schedule");
-      assert.equal(data.scheduledRuns, 2);
-      assert.equal(data.skippedScheduledRuns, undefined);
-      assert.ok(data.nextRunAt > data.lastScheduledRunAt);
-    }
   } finally {
     directory.waitForMembership = undefined;
     directory.membershipFailureAfter = undefined;
-    await personal.query("DELETE FROM lux_jobs WHERE owner=ANY($1)", [owners]);
-    await personal.query("DELETE FROM lux_reservations WHERE owner=ANY($1)", [
-      owners,
-    ]);
-    await personal.query("DELETE FROM lux_records WHERE owner=ANY($1)", [
-      owners,
-    ]);
+    await clearSchedules();
     await personal.query(
       "DELETE FROM lux_workspace_members WHERE owner=ANY($1)",
       [owners],
