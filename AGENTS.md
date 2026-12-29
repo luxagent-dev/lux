@@ -30,6 +30,7 @@ When GitHub fails or a billing error stops CI, use the Mac mini (`gavinmini-1`) 
 ## Pull requests
 
 - Read the `pr-description` skill before running `gh pr create` or `gh pr edit` if available. For every new PR, including drafts, use [the Lux template](.github/pull_request_template.md). Keep every heading even if the skill suggests another format. Follow [the CLI instructions](CONTRIBUTING.md#pull-requests) and check only what you verified.
+- Follow [Keeping docs current](CONTRIBUTING.md#keeping-docs-current) before opening a PR and when its scope changes. Use [ROADMAP.md](ROADMAP.md) for approved goals. Include affected docs, examples and regenerated files in the same PR. Give evidence or a reason for leaving docs unchanged. After merge, update linked issues or hand that step to the maintainer.
 - Leave existing PRs in their original format. Never require the new template for edits, pushes or reviews on those PRs.
 - Write titles in sentence case, in 12 words or fewer. Name the behavior, not code: no identifiers, HTTP methods, status codes, or routes.
 - Open with what a user or operator sees. Keep reproduction steps and measured results with units and conditions. Leave routine check logs in CI.

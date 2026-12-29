@@ -899,7 +899,11 @@ async function looks(name: string, options: BrowserContextOptions) {
     });
     const file = `${output}/${path.replaceAll("/", " ")} ${name}`;
     await page.screenshot({ path: `${file}.png`, fullPage: true });
-    const report = await checkPage(page, policy);
+    const legal = path === "privacy" || path === "terms";
+    const report = await checkPage(
+      page,
+      legal ? { ...policy, colorSchemes: [options.colorScheme!] } : policy,
+    );
     await writeFile(`${file}.json`, JSON.stringify(report, null, 2));
     problems.push(
       ...report.findings.map(
@@ -940,10 +944,14 @@ async function backAndForward(
       const links = [...document.querySelectorAll("a")];
       links.findLast((a) => a.textContent.trim() === link)!.click();
     }, link);
-  const toSection = () =>
-    page.evaluate(() =>
+  const toSection = async () => {
+    // Next installs its history handlers after its first render. An earlier
+    // click can lose the fragment, covered in site-details-browser.ts.
+    await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
+    await page.evaluate(() =>
       document.querySelector<HTMLElement>('main a[href="#console"]')!.click(),
     );
+  };
   const home = page.getByRole("region", { name: "Product" });
   const back = async (address = "/") => {
     await page.goBack();
@@ -971,16 +979,22 @@ async function backAndForward(
 
   // Someone scrolls on while the next page is still on its way.
   let arrive!: () => void;
+  let held = false;
   const arrived = new Promise<void>((resolve) => (arrive = resolve));
   await page.route(/\/support\?_rsc=/, async (route) => {
+    held = true;
     await arrived;
     await route.continue();
   });
   await page.goto(`${app.origin}/`);
   await home.waitFor();
+  // Before Next takes over, the link opens a document and bypasses the
+  // request held above. This case needs a client navigation.
+  await page.waitForFunction(() => history.state !== null);
   await follow("Support");
   await page.waitForTimeout(700);
   assert.equal(new URL(page.url()).pathname, "/");
+  assert.ok(held, `${name}: the Support request was not held`);
   await scrollTop(1100);
   arrive();
   await arrives("support");
@@ -999,12 +1013,11 @@ async function backAndForward(
   await back("/#console");
   await back();
   assert.ok(await page.evaluate(() => "sameDocument" in window));
-  // Each history entry keeps what Next.js needs to draw its page. That name is
-  // private to Next.js, so an update can change it.
-  assert.ok(
-    await page.evaluate(() => history.state?.__NA),
-    "Next.js moved it.",
-  );
+  await page.goForward();
+  await page.waitForURL(`${app.origin}/#console`);
+  await home.waitFor();
+  await back();
+  assert.ok(await page.evaluate(() => "sameDocument" in window));
 
   await follow("Privacy");
   await arrives("privacy");
@@ -1102,18 +1115,25 @@ async function quickClicks(name: string, engine = browser) {
   checks.push(`${name}: quick clicks leave room for the next link`);
 }
 
-// A self-hosted server can be on plain http, where browsers leave out some
-// features. The pages open there, and also when keeping the place fails.
+// Public links still work on plain HTTP and in browsers without the Navigation API.
 async function plainHttp() {
   const host = await namedHost();
   const { context, page, errors } = await open("", { proxy: host.proxy });
   await page.addInitScript(() => {
+    Object.defineProperty(window, "navigation", { value: undefined });
     performance.getEntriesByType = () => undefined as never;
+    // Keep the Terms round trip working even if Safari refuses the write.
     const replace = history.replaceState;
     history.replaceState = function (state, ...rest) {
-      if (state && "top" in state) throw new Error("Too many changes");
+      if (state && "top" in state && !("canSave" in window))
+        throw new Error("Too many changes");
       return replace.call(this, state, ...rest);
     };
+    addEventListener(
+      "scrollend",
+      (event) => event.stopImmediatePropagation(),
+      true,
+    );
   });
   for (const origin of [
     app.origin,
@@ -1127,8 +1147,11 @@ async function plainHttp() {
       );
       await page.evaluate(() => scrollTo({ top: 900, behavior: "instant" }));
       await page.waitForTimeout(400);
-      await page
-        .getByRole("contentinfo")
+      await (
+        path === "privacy"
+          ? page.getByRole("navigation", { name: "Legal", exact: true })
+          : page.getByRole("contentinfo")
+      )
         .getByRole("link", { name: "Terms" })
         .click();
       await page.waitForURL(`${origin}/terms`);
@@ -1137,11 +1160,49 @@ async function plainHttp() {
       await page.getByRole("heading", { level: 1 }).waitFor();
       await page.waitForTimeout(300);
       assert.equal(await page.getByText("Could not load this view").count(), 0);
+      if (!path) {
+        const home = page.getByRole("region", { name: "Product" });
+        await home.waitFor();
+        const end = await page.evaluate(async () => {
+          Object.assign(window, { canSave: true });
+          scrollTo({ top: 1e6, behavior: "instant" });
+          // Let the jump settle. Playwright's click can scroll the link
+          // into view between measuring the position and leaving.
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+          const top = scrollY;
+          document
+            .querySelector<HTMLAnchorElement>('footer a[href="/support"]')!
+            .click();
+          return top;
+        });
+        await page.waitForURL(`${origin}/support`);
+        await page.goBack();
+        await page.waitForURL(`${origin}/`);
+        await home.waitFor();
+        await page.waitForTimeout(300);
+        const back = await page.evaluate(() => scrollY);
+        assert.ok(
+          end > 900 && Math.abs(back - end) < 4,
+          `${origin}: Back without the Navigation API returned to ${back} instead of ${end}`,
+        );
+        const start = await page.evaluate(() => {
+          document
+            .querySelector<HTMLAnchorElement>('main a[href="#console"]')!
+            .click();
+          return scrollY;
+        });
+        assert.ok(
+          Math.abs(start - end) < 4,
+          "A settled section link should glide.",
+        );
+        await page.waitForFunction((start) => scrollY < start, start);
+      }
     }
   assert.deepEqual(errors, []);
   await context.close();
   host.close();
-  checks.push("Pages open on plain http, and when a place can't be kept");
+  checks.push("Pages open on plain HTTP and without the Navigation API");
 }
 
 // Until the fonts arrive, stand-ins of the same width hold their place, so the
@@ -1159,7 +1220,11 @@ async function lateFonts() {
       await wait;
       await route.continue();
     });
-    await page.goto(`${app.origin}/${path}`, { waitUntil: "commit" });
+    // Start the measurement with a font request in flight.
+    await Promise.all([
+      page.waitForRequest(/\.woff2/),
+      page.goto(`${app.origin}/${path}`, { waitUntil: "commit" }),
+    ]);
     await page.locator("footer").waitFor();
     await page.waitForTimeout(700);
     const places = () =>
@@ -1172,7 +1237,7 @@ async function lateFonts() {
         }),
       );
     const early = await places();
-    assert.ok(held > 0, "The fonts were not held back.");
+    assert.ok(held > 0, `/${path}: The fonts were not held back.`);
     send();
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await page.waitForTimeout(500);
@@ -1273,8 +1338,202 @@ async function signedIn(name: string, options: BrowserContextOptions) {
     })
     .filter({ visible: true })
     .waitFor();
+  if (name === "phone") {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto(`${app.origin}/privacy`);
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const menu = page.getByRole("dialog");
+    assert.equal(
+      await menu.getByRole("link", { name: /Sign in|Get started/ }).count(),
+      0,
+    );
+    await menu.getByRole("link", { name: "Dashboard" }).click();
+    await page.getByRole("heading", { name: "Dashboard" }).waitFor();
+  }
   await context.close();
   checks.push(`${name}: someone who is signed in gets one Dashboard button`);
+}
+
+async function legalTheme() {
+  const { page, context, errors } = await open("privacy", {
+    ...desktop,
+    colorScheme: "dark",
+  });
+  try {
+    const check = async (path: string, choice: "Dark" | "Light") => {
+      await page.getByRole("button", { name: choice, pressed: true }).waitFor();
+      assert.equal(page.url(), `${app.origin}/${path}`);
+      const light = choice === "Light";
+      const paper = light ? "rgb(255, 255, 255)" : "rgb(10, 10, 10)";
+      for (const selector of ["html", "body", ".landing", ".legal"])
+        assert.equal(
+          await page
+            .locator(selector)
+            .evaluate((node) => getComputedStyle(node).backgroundColor),
+          paper,
+          selector,
+        );
+      assert.equal(
+        await page.locator('meta[name="theme-color"]').getAttribute("content"),
+        light ? "#ffffff" : "#0a0a0a",
+      );
+    };
+    await page.getByRole("button", { name: "Dark" }).click();
+    await check("privacy", "Dark");
+    await page
+      .getByRole("navigation", { name: "Legal", exact: true })
+      .getByRole("link", { name: "Terms" })
+      .click();
+    await page.getByRole("heading", { name: "Beta terms" }).waitFor();
+    await page.getByRole("button", { name: "Light" }).click();
+    await check("terms", "Light");
+    await page.goBack();
+    await page.getByRole("heading", { name: "Privacy", exact: true }).waitFor();
+    await check("privacy", "Light");
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+  checks.push(
+    "Back keeps the latest theme on Privacy and Terms without changing either address",
+  );
+}
+
+async function legalLinks() {
+  const addresses = {
+    privacy: {
+      "account-and-payment-data": "Account and payments",
+      "test-data-and-evidence": "Projects and runs",
+      github: "GitHub",
+      "service-providers": "Who receives information",
+      "credentials-and-access": "Security and access",
+      "lux-support": "Lux support",
+      "retention-and-requests": "How long we keep information",
+    },
+    terms: {
+      "authorized-targets-only": "Authorized targets only",
+      "github-repositories": "GitHub repositories",
+      "your-test-scope": "Your test scope",
+      "results-need-review": "Results need review",
+      "payments-and-limits": "Payments and limits",
+      "beta-availability": "Beta availability",
+      "account-use": "Account use",
+    },
+  };
+  for (const width of [320, 390, 1440]) {
+    const { page, context, errors } = await open("privacy", {
+      viewport: { width, height: 844 },
+      reducedMotion: "reduce",
+    });
+    try {
+      if (width < 1024) {
+        await page.getByRole("button", { name: "Open navigation" }).click();
+        const menu = page.getByRole("dialog");
+        for (const [name, href] of [
+          ["Lux home", "/"],
+          ["Sign in", "/sign-in"],
+        ] as const)
+          assert.equal(
+            await menu.getByRole("link", { name }).getAttribute("href"),
+            href,
+          );
+        assert.equal(
+          await menu.getByRole("link", { name: "Dashboard" }).count(),
+          0,
+        );
+        assert.equal(
+          await menu.getByRole("link", { name: "Get started" }).count(),
+          width < 375 ? 1 : 0,
+        );
+        await page.keyboard.press("Escape");
+        assert.equal(
+          await page.getByRole("link", { name: "Get started" }).count(),
+          width < 375 ? 0 : 1,
+        );
+      }
+      const showOutline = async () => {
+        if (width < 1280)
+          await page.getByRole("button", { name: "On this page" }).click();
+      };
+      for (const [path, sections] of Object.entries(addresses)) {
+        for (const [id, title] of Object.entries(sections)) {
+          await page.goto(`${app.origin}/${path}#${id}`);
+          const heading = page.getByRole("heading", {
+            name: title,
+            exact: true,
+          });
+          await heading.waitFor();
+          assert.equal(
+            await heading.evaluate(
+              (el, id) => el.closest("section")?.id === id || el.id === id,
+              id,
+            ),
+            true,
+            id,
+          );
+          assert.ok(
+            await heading.evaluate((el) => {
+              const box = el.getBoundingClientRect();
+              return (
+                box.top >=
+                  document
+                    .querySelector(".legal header")!
+                    .getBoundingClientRect().bottom && box.bottom <= innerHeight
+              );
+            }),
+            `${width} ${id}`,
+          );
+        }
+        assert.equal(await sideways(page), 0);
+        await showOutline();
+        const outline = page.getByRole("navigation", { name: "On this page" });
+        await outline.getByRole("link").first().click();
+        assert.equal(await page.getByRole("dialog").count(), 0);
+        assert.equal(
+          new URL(page.url()).hash,
+          "#" + (await page.locator("main h2").first().getAttribute("id")),
+        );
+        await showOutline();
+        const last = outline.getByRole("link").last();
+        const hash = await last.getAttribute("href");
+        await last.click();
+        assert.equal(new URL(page.url()).hash, hash);
+        await showOutline();
+        const marked = outline.locator(
+          `a[href="${hash}"][aria-current="location"]`,
+        );
+        await marked.waitFor();
+        if (width < 1280) await page.keyboard.press("Escape");
+        else {
+          const scroll = async (to: "top" | "bottom") => {
+            const { before, expected, actual } = await page.evaluate((to) => {
+              const before = scrollY;
+              const expected =
+                to === "top"
+                  ? 0
+                  : document.documentElement.scrollHeight - innerHeight;
+              scrollTo({ top: expected, behavior: "instant" });
+              return { before, expected, actual: scrollY };
+            }, to);
+            assert.ok(
+              actual !== before && actual === expected,
+              `${path}: scrolling from ${before} px to the ${to} reached ${actual} px, expected ${expected} px`,
+            );
+          };
+          await scroll("top");
+          await marked.waitFor({ state: "hidden" });
+          await scroll("bottom");
+          await marked.waitFor();
+        }
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  }
+  checks.push(
+    "Legal headings keep their old addresses and clear the bar on phones and desktops",
+  );
 }
 
 // The bar and the footer have the homepage's edges on every page, the text is one
@@ -1306,6 +1565,13 @@ async function layout() {
         const column = document.querySelector("main .reading-column");
         const footer = document.querySelector(".footer");
         return {
+          legal: document.querySelector(".legal") && {
+            left: box(".legal header").left,
+            right: box(".legal header").right,
+            side: box(".legal aside").width,
+            outline: box(".legal aside:last-child").width,
+            end: Math.round(box(".legal").bottom + scrollY),
+          },
           logo: box(".bar-logo").left,
           bar: [box(".bar-box").left, box(".bar-box").right].map(Math.round),
           footer: footer && [
@@ -1338,6 +1604,21 @@ async function layout() {
     ]) {
       const what = `/${path} at ${width} px`;
       const found = await edges(path);
+      if (path === "privacy" || path === "terms") {
+        const frame = found.legal!;
+        assert.equal(frame.left, frame.side, what);
+        assert.equal(frame.right, width! - frame.outline, what);
+        assert.equal(frame.side > 0, width! >= 1024, what);
+        assert.equal(frame.outline > 0, width! >= 1280, what);
+        assert.equal(frame.end, found.page, what);
+        assert.ok(found.page >= height!, what);
+        assert.ok(
+          Math.abs(found.middle! - (frame.left + frame.right) / 2) < 1,
+          what,
+        );
+        assert.deepEqual(found.starts, [found.title], what);
+        continue;
+      }
       assert.deepEqual(found.bar, home.bar, what);
       assert.deepEqual(found.footer, home.footer, what);
       assert.equal(found.end, found.page, `${what}: the footer ends the page`);
@@ -1474,6 +1755,8 @@ try {
     previews(),
     limits(),
     layout(),
+    legalTheme(),
+    legalLinks(),
     skipLink(),
     blog(),
     ...(engine === "chrome" ? [largeText()] : []),
@@ -1510,7 +1793,7 @@ try {
         backAndForward("desktop in Firefox", desktop, otherBrowser),
       ])),
     );
-  // The pages are dark whatever the visitor prefers.
+  // Legal pages follow the system choice. The other pages stay dark.
   for (const colorScheme of ["light", "dark"] as const)
     results.push(
       ...(await Promise.allSettled([
