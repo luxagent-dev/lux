@@ -365,7 +365,7 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
     // The local CLI account must not receive credit for unattended work.
     const lux = {
       name: "Lux",
-      email: "334267249+luxagent-dev[bot]@users.noreply.github.com",
+      email: "334267249+lux-qa[bot]@users.noreply.github.com",
     };
     assert.deepEqual(
       calls.find((c) => c.path.endsWith("/git/commits") && c.method === "POST")
@@ -443,7 +443,7 @@ test("a verified request on a public fork without an app installation credits bo
     });
     assert.equal(
       commit.message,
-      "Keep green when the red download ends\n\nCo-authored-by: Lux <334267249+luxagent-dev[bot]@users.noreply.github.com>",
+      "Keep green when the red download ends\n\nCo-authored-by: Lux <334267249+lux-qa[bot]@users.noreply.github.com>",
     );
     assert(!JSON.stringify(calls).includes("secret@example.test"));
   } finally {

@@ -219,8 +219,9 @@ import {
   accountLimits,
   changeAllowance,
   costReconciliationSchema,
-  isOperator,
 } from "./account-allowances.ts";
+import { isOperator, requireOperator } from "./operator-access.ts";
+import { operatorAdminsAPI } from "./operator-admins.ts";
 import { localRuntime } from "./runtime.ts";
 import {
   availableExecutions,
@@ -787,7 +788,7 @@ async function handleHostedAPI(
     path === "/api/operator/logs/open" ||
     path === "/api/operator/logs/search"
   ) {
-    ensure(isOperator(owner), "Operator access is required.", 403);
+    await requireOperator(store, "read");
     if (path.endsWith("/open") && method === "GET")
       return new Response(null, {
         status: 303,
@@ -819,6 +820,8 @@ async function handleHostedAPI(
         access,
       ),
     );
+  const adminsResponse = await operatorAdminsAPI(request, store, path, access);
+  if (adminsResponse) return adminsResponse;
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
   if (path === "/api/operator/ci" && method === "GET")
@@ -874,7 +877,7 @@ async function handleHostedAPI(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
   );
   if (operatorAccount) {
-    ensure(isOperator(owner), "Operator access is required.", 403);
+    await requireOperator(store, method === "GET" ? "read" : "edit");
     const target = new PostgresStore(
       personOwner(operatorAccount[1]!),
       store.pool,
@@ -890,7 +893,7 @@ async function handleHostedAPI(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/cost-reconciliation$/,
   );
   if (costReconciliation) {
-    ensure(isOperator(owner), "Operator access is required.", 403);
+    await requireOperator(store, "edit");
     ensure(method === "PUT", "Method not allowed.", 405);
     const input = costReconciliationSchema.parse(await jsonBody(request));
     ensure(input.periodEnd > input.periodStart, "Invalid billing period.");
@@ -2019,6 +2022,7 @@ async function handleHostedAPI(
       usage,
       catalog,
       launch,
+      operator,
     ] = await Promise.all([
       workspaceHistory(
         store,
@@ -2036,6 +2040,7 @@ async function handleHostedAPI(
       usageLedger(store),
       providerKeyCatalog(store),
       launchDefaults(store),
+      isOperator(store),
     ]);
     const openaiKey = {
       ...defaultKeyStatus(catalog.keys, "openai"),
@@ -2087,7 +2092,7 @@ async function handleHostedAPI(
         google: defaultKeyStatus(catalog.keys, "google"),
       },
       hosted: true,
-      operator: isOperator(owner),
+      operator,
       identity: identityKind(),
       localTargets: localRuntime(),
       connectors: await listConnectors(store),
@@ -3108,7 +3113,7 @@ async function handleHostedAPI(
           ...(await Promise.all(
             summaries
               .slice(offset, offset + 20)
-              .map((item) => store.get("evidence", item.id)),
+              .map((item) => store.hydrate(item) as Promise<typeof item>),
           )),
         );
       return new Response(JSON.stringify(traceExport(run, records)), {
@@ -3183,7 +3188,7 @@ async function handleHostedAPI(
           );
           for (let i = 0; i < evidence.length; i += 20) {
             const chunk = await Promise.all(
-              evidence.slice(i, i + 20).map((e) => store.get("evidence", e.id)),
+              evidence.slice(i, i + 20).map((e) => store.hydrate(e)),
             );
             yield (
               (i ? "," : "") + chunk.map((e) => JSON.stringify(e)).join(",")

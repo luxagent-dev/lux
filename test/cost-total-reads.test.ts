@@ -1,4 +1,5 @@
-// Failures: this month's cost totals download every saved run in full; the
+// Failures: this month's cost totals download every saved run in full, or read
+// every run a second time to see which ones opened a session; the
 // smaller read loses a field the totals need, so a run moves to another source
 // or project, loses its markup, or is charged for a sandbox it did not use; a
 // deleted run, an old run without a model or a run without a project breaks the
@@ -21,9 +22,11 @@ test(
     const owner = `clerk:user_${randomUUID()}`;
     const store = new PostgresStore(owner, pool);
     let bytes = 0;
+    let sweeps = 0;
     const query = store.query.bind(store);
     store.query = async (...args: Parameters<typeof query>) => {
       const result = await query(...args);
+      if (result.rows.length > 200) sweeps++;
       bytes += JSON.stringify(result.rows).length;
       return result;
     };
@@ -126,6 +129,9 @@ test(
         "INSERT INTO lux_run_attribution(owner,run_id,project_id,project_name,facts) VALUES($1,$2,'unattributed','Deleted project',$3)",
         [owner, deleted.id, deleted],
       );
+      // It opened a session, but the session was never recorded.
+      await save(facts({ source: "cli", hasNativeSession: true }));
+      await save(facts({ source: "cli" }));
       await save(facts({ createdAt: at(-1), source: "old" }));
       await save(facts({ source: "other" }), "test:other");
 
@@ -145,6 +151,7 @@ test(
         api: [3, 111, 0, 0],
         unattributed: [1, 7, 0, 30000],
         slack: [1, 0, 0, 15000],
+        cli: [2, 0, 0, 15000],
       });
       const totals = async (ids?: string[]) =>
         Object.fromEntries(
@@ -161,7 +168,7 @@ test(
           ]),
         );
       const projects = {
-        [shop]: ["Shop", 3, 1310, 600, 15000, false],
+        [shop]: ["Shop", 5, 1310, 600, 30000, false],
         [blog]: ["Blog", 2, 8, 0, 30000, false],
         unattributed: ["Deleted project", 1, 0, 0, 15000, true],
       };
@@ -174,8 +181,9 @@ test(
         ["by source", () => runSourceCosts(store)],
         ["by project", () => projectCosts(store)],
       ] as const) {
-        bytes = 0;
+        bytes = sweeps = 0;
         await read();
+        assert.equal(sweeps, 1, `Totals ${name} listed every run again`);
         assert(
           bytes < 200 * 1500,
           `Totals ${name} read ${Math.round(bytes / 1024)} KB for 200 runs`,

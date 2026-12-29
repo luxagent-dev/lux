@@ -17,9 +17,12 @@ export default function AdminNav({
   const path = usePathname();
   const links = [
     ...LINKS,
-    selfHosted
-      ? (["/admin/people", "People"] as const)
-      : (["/admin/ci", "CI"] as const),
+    ...(selfHosted
+      ? ([["/admin/people", "People"]] as const)
+      : ([
+          ["/admin/ci", "CI"],
+          ["/admin/admins", "Admins"],
+        ] as const)),
   ];
   return (
     <nav aria-label="Admin tools">

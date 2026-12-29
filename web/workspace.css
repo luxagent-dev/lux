@@ -2431,6 +2431,7 @@ p.leading-snug,
 #token-form,
 #outgoing-webhook-form,
 #continue-run-form,
+#operator-form,
 #workspace-form {
   display: grid;
   gap: var(--space-4);
@@ -6110,7 +6111,8 @@ ol.reproduction-steps li {
   overflow-wrap: anywhere;
 }
 /* The place for a message takes no room while it is empty. */
-.admin-people > [role="alert"]:empty {
+.admin-people > [role="alert"]:empty,
+#operator-form > [role="alert"]:empty {
   position: absolute;
 }
 .admin-people .admin-heading {
