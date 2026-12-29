@@ -27,17 +27,14 @@ export async function workspaceData(store: PostgresStore) {
 }
 const email =
   /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Z0-9.-]{1,253}\.[A-Z]{2,63}/gi;
-function redactEmailText(value: unknown, key = ""): unknown {
-  // Binary bytes and their integrity metadata must remain byte-for-byte intact.
-  if (["data", "sha256", "mediaType"].includes(key)) return value;
-  if (typeof value === "string") return value.replace(email, "[redacted]");
+function redactEmailText(value: unknown): unknown {
+  // Base64 attachments and integrity hashes contain no email separator.
+  if (typeof value === "string")
+    return value.includes("@") ? value.replace(email, "[redacted]") : value;
   if (Array.isArray(value)) return value.map((item) => redactEmailText(item));
   if (value && typeof value === "object")
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [
-        key,
-        redactEmailText(item, key),
-      ]),
+      Object.entries(value).map(([key, item]) => [key, redactEmailText(item)]),
     );
   return value;
 }

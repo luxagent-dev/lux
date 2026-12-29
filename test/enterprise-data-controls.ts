@@ -168,14 +168,30 @@ try {
     "INSERT INTO lux_sessions(session_id,run_id,owner,closed) VALUES('sess_data_deletion',$1,$2,true)",
     [run.id, owner],
   );
-  await store.insert("evidence", {
+  const imported = await store.insert("evidence", {
     runId: run.id,
     phase: "explore",
-    kind: "http",
-    action: { method: "GET" },
-    observation: { body: "Second saved observation" },
-    contextId: "offline",
+    kind: "mcp",
+    action: {
+      args: {
+        data: "fixture@example.test",
+        sha256: { owner: "fixture@example.test" },
+        mediaType: ["fixture@example.test", "text/plain"],
+      },
+    },
+    observation: {
+      body: "Second saved observation",
+      details: { data: "fixture@example.test" },
+    },
+    contextId: "offline-mcp",
   });
+  const retained = await store.get("evidence", imported.id);
+  assert.deepEqual(retained.action.args, {
+    data: "[redacted]",
+    sha256: { owner: "[redacted]" },
+    mediaType: ["[redacted]", "text/plain"],
+  });
+  assert.deepEqual(retained.observation.details, { data: "[redacted]" });
   const findingId = randomUUID();
   await f.pool.query(
     "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
