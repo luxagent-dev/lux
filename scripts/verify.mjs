@@ -354,7 +354,7 @@ try {
           {
             LUX_TEST_SHARD: String(unitShard),
             LUX_TEST_SHARDS: String(unitShards),
-            LUX_TEST_CONCURRENCY: "4",
+            LUX_TEST_CONCURRENCY: "3",
           },
         ]),
       );

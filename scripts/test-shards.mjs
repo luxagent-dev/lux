@@ -21,7 +21,7 @@ export function balancedTestShards(files, durations, count, suite = "") {
     {
       "unit/2": [0, 450_000],
       "browser/2": [20_000, 0],
-      "hosted/4": [820_000, 0, 0, 630_000],
+      "hosted/4": [800_000, 0, 0, 700_000],
     }[`${suite}/${count}`] ?? [];
   const groups = Array.from({ length: count }, (_, index) => ({
     files: [],

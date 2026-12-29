@@ -503,9 +503,10 @@ jobs:
       # The last machine also runs the second part of the unit tests, which do not
       # wait for the app.
       LUX_UNIT_SHARD: ${{ matrix.shard == 4 && '2/2' || '' }}
-      # These tests mostly wait. The first machine also runs four worker tests.
-      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 1) && 4 || 8 }}
-      LUX_CI_SLOTS: ${{ vars.LUX_SERVICES_RUNNER && 5 || 8 }}
+      # These tests mostly wait. The first machine also runs four worker tests, and
+      # the last three unit tests. Some check speed, so do not crowd the machine.
+      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 1) && 4 || matrix.shard == 4 && 5 || 8 }}
+      LUX_CI_SLOTS: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 4) && 5 || 8 }}
       LUX_CI_PRODUCTION_BUILD: "true"
       LUX_CI_WAIT_FOR_BUILD: "true"
       LUX_CI_WAIT_FOR_WORKER: "true"
