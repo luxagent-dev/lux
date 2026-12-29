@@ -253,13 +253,23 @@ async function goingBack(
         start === "still scrolling"
           ? await page.evaluateHandle(traceSectionLinks)
           : undefined;
-      await leaveBy(link);
+      const what = `${name}, ${link} from ${start}, round ${round + 1}`;
+      try {
+        await leaveBy(link);
+      } catch (error) {
+        console.error(
+          what,
+          page.url(),
+          errors,
+          await lastPosition.evaluate((read) => read()),
+        );
+        throw error;
+      }
       const { before, clicked, left } = await lastPosition.evaluate((read) =>
         read(),
       );
       await lastPosition.dispose();
       await page.waitForTimeout(round % 2 ? 400 : 100);
-      const what = `${name}, ${link} from ${start}, round ${round + 1}`;
       assert.ok(clicked !== undefined, `${what}, no click recorded`);
       if (start !== "still scrolling") {
         near(clicked, before, `${what}, at the click`);
@@ -275,6 +285,21 @@ async function goingBack(
       await page.waitForTimeout(500);
       near(await place(), left, `${what}, back`);
     }
+
+  // The homepage's place must outlive the document that opened Support.
+  await page.goto(`${app.origin}/`);
+  await home.waitFor();
+  await scrollTop(1e6);
+  await page.waitForTimeout(400);
+  const end = await place();
+  await leaveBy("Support");
+  await page.reload();
+  await page.waitForTimeout(700);
+  await page.goBack();
+  await page.waitForURL(`${app.origin}/`);
+  await home.waitFor();
+  await page.waitForTimeout(500);
+  near(await place(), end, `${name}, back after reloading Support`);
 
   // Someone scrolls on while the next page is still on its way.
   let arrive!: () => void;

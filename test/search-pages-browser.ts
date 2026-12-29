@@ -978,6 +978,9 @@ async function backAndForward(
   });
   await page.goto(`${app.origin}/`);
   await home.waitFor();
+  // Before Next takes over, the link opens a document and bypasses the
+  // request held above. This case needs a client navigation.
+  await page.waitForFunction(() => history.state !== null);
   await follow("Support");
   await page.waitForTimeout(700);
   assert.equal(new URL(page.url()).pathname, "/");
@@ -1107,6 +1110,11 @@ async function plainHttp() {
   const { context, page, errors } = await open("", { proxy: host.proxy });
   await page.addInitScript(() => {
     Object.defineProperty(window, "navigation", { value: undefined });
+    addEventListener(
+      "scrollend",
+      (event) => event.stopImmediatePropagation(),
+      true,
+    );
   });
   for (const origin of [
     app.origin,
@@ -1130,6 +1138,32 @@ async function plainHttp() {
       await page.getByRole("heading", { level: 1 }).waitFor();
       await page.waitForTimeout(300);
       assert.equal(await page.getByText("Could not load this view").count(), 0);
+      if (!path) {
+        const end = await page.evaluate(() => {
+          scrollTo({ top: 1e6, behavior: "instant" });
+          return scrollY;
+        });
+        await page.locator('footer a[href="/support"]').click();
+        await page.waitForURL(`${origin}/support`);
+        await page.goBack();
+        await page.waitForURL(`${origin}/`);
+        await page.getByRole("region", { name: "Product" }).waitFor();
+        await page.waitForTimeout(300);
+        assert.ok(
+          end > 900 && Math.abs((await page.evaluate(() => scrollY)) - end) < 4,
+        );
+        const start = await page.evaluate(() => {
+          document
+            .querySelector<HTMLAnchorElement>('main a[href="#console"]')!
+            .click();
+          return scrollY;
+        });
+        assert.ok(
+          Math.abs(start - end) < 4,
+          "A settled section link should glide.",
+        );
+        await page.waitForFunction((start) => scrollY < start, start);
+      }
     }
   assert.deepEqual(errors, []);
   await context.close();
@@ -1152,7 +1186,11 @@ async function lateFonts() {
       await wait;
       await route.continue();
     });
-    await page.goto(`${app.origin}/${path}`, { waitUntil: "commit" });
+    // The footer can be visible before the browser asks for the fonts.
+    await Promise.all([
+      page.waitForRequest(/\.woff2/),
+      page.goto(`${app.origin}/${path}`, { waitUntil: "commit" }),
+    ]);
     await page.locator("footer").waitFor();
     await page.waitForTimeout(700);
     const places = () =>
@@ -1165,7 +1203,7 @@ async function lateFonts() {
         }),
       );
     const early = await places();
-    assert.ok(held > 0, "The fonts were not held back.");
+    assert.ok(held > 0, `/${path}: The fonts were not held back.`);
     send();
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await page.waitForTimeout(500);
