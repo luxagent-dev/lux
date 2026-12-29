@@ -26,6 +26,7 @@ import {
   readdir,
   rm,
   stat,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -314,6 +315,42 @@ test("a reader never sees a partial artifact", async () => {
     }
     await writer;
     for (const size of sizes) assert.equal(size, 8 << 20);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("release evidence requires a private control store for uploads and restores", async () => {
+  const f = await fixture();
+  const directory = f.store + "-control";
+  try {
+    await symlink(f.store, directory);
+    await assert.rejects(
+      cli(f, ["get", "release-cleanup-audit-100"]),
+      /Unsafe release/,
+    );
+    await rm(directory);
+    await mkdir(directory, { mode: 0o700 });
+    for (const name of [
+      "queue-production-100-1",
+      "queue-selection-100-1",
+      "release-cleanup-audit-100",
+    ]) {
+      const upload = { INPUT_NAME: name, INPUT_PATH: "receipt.json" };
+      await chmod(directory, 0o770);
+      await assert.rejects(cli(f, ["put"], upload), /Unsafe release/);
+      await chmod(directory, 0o700);
+      await cli(f, ["put"], upload);
+      await cli(f, ["get", name, "--dir", "restored"]);
+      assert.equal(
+        await readFile(join(f.workspace, "restored/receipt.json"), "utf8"),
+        '{"ok":true}\n',
+      );
+      await chmod(f.base, 0o770);
+      await assert.rejects(cli(f, ["get", name]), /Unsafe release/);
+      await chmod(f.base, 0o700);
+    }
+    assert.deepEqual(await readdir(f.store), []);
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }

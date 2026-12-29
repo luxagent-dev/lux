@@ -2,7 +2,7 @@
 // or accepts a receipt from another release owner or source.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rename, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
@@ -67,6 +67,11 @@ test("a release retry restores its original paid-run and deployment receipts", a
     );
   try {
     await assert.rejects(run({ LUX_CI_STORE: foreign }));
+    // A matching legacy bundle in the PR-writable store cannot resume a run.
+    const trusted = store + "-control/runs";
+    await rename(trusted, join(store, "runs"));
+    await assert.rejects(run(), /No durable receipt/);
+    await rename(join(store, "runs"), trusted);
     await run();
     assert.equal(
       JSON.parse(
