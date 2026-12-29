@@ -1,0 +1,95 @@
+name: Check split trace saves
+on:
+  push:
+    branches: [zidankazi/verify-1785-d019-red]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [branch, development]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: lux_test_trace
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      LUX_TEST_DATABASE_URL: postgres://postgres@localhost:5432/lux_test_trace
+      LUX_RUNTIME: hosted
+      LUX_MONTHLY_CENTS: 10000
+      REVISION: ${{ matrix.revision }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d01905467f2de147715129b9da642e628c225bd3
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify source and development trees
+        run: |
+          set -eu
+          tree=247b4d47c21121ae5725939c2297ada9d34a7687
+          test "$(git write-tree)" = "$tree"
+          if [ "$REVISION" = development ]; then
+            base=90ef21a63223a038bf586ecd1005f6210592d5ba
+            dev=f2c23f6c00787b76b513842b612d1411dba0c2d3
+            git fetch --no-tags --depth=1 origin "$base" "$dev"
+            tree=$(git merge-tree --write-tree --merge-base="$base" HEAD "$dev")
+            test "$tree" = f6dbd4c47e5bf18195deef3b20e9378d7c20eab8
+            git read-tree --reset -u "$tree"
+          fi
+          git write-tree
+      - uses: ./.github/actions/dependencies
+      - name: Reproduce fragment failures
+        continue-on-error: true
+        run: |
+          node --input-type=module -e '
+          import {randomUUID} from "node:crypto";
+          import {saveTrace,traceStep} from "./src/traces.ts";
+          import {redactRecord} from "./src/finding-report.ts";
+          import {traceMasks} from "./src/trace-parts.ts";
+          const run={id:randomUUID(),phase:"explore"};
+          const store={async insert(k,item){
+            const clean=redactRecord(item);
+            if(item.trace.fragmentOf) traceMasks(item.observation.body,clean.observation.body,[],false);
+            return {...clean,id:randomUUID()}
+          }};
+          const p="x".repeat(30000);
+          const output=text=>({result:{success:true,output:JSON.stringify({text})}});
+          const pad=60000-JSON.stringify(output(" code=")).indexOf(" code=")-" code=[reda".length;
+          let refused=0;
+          for(const [name,body] of Object.entries({
+            control:{arguments:{text:p+" code=200 next"}},
+            argument:{arguments:{text:p+" token=abc\nnext"}},
+            error:{result:{success:false,error:p+" Bearer abc\nnext"}},
+            boundary:output("x".repeat(pad)+" code=123 next")
+          })){
+            try{
+              await saveTrace(store,run,traceStep(run,name,{type:"tool",name:"test",timing:"observed",status:"completed"}),body);
+              console.log(name,"accepted")
+            }catch(e){
+              if(name==="control"||e.message!=="Invalid trace content reference."||e.status!==403) throw e;
+              console.log(name,"refused",e.status);
+              refused++
+            }
+          }
+          if(refused!==3)process.exitCode=1'
+      - name: Verify synthetic saves and bounded reads
+        run: |
+          result="$RUNNER_TEMP/tests.txt"
+          status=0
+          node scripts/test-suite.mjs unit --concurrency=2 test/hosted.test.ts test/efficient-reads.test.ts test/sqlite-trace-lookup.test.ts test/traces.test.ts test/trace-batch.test.ts test/evidence-upload-lock.test.ts > "$result" 2>&1 || status=$?
+          grep -E '^\((pass|fail|skip)\)|saveReads|partDownloads|^[[:space:]]+at .*\.(ts|mjs):[0-9]|^[A-Za-z]*[Ee]rror:|^\s*[0-9]+ (pass|fail|skip)|^.*Trace cases:' "$result" | cut -c1-165 || true
+          test "$status" = 0
+          grep -q 'saveReads' "$result"
+          grep -q 'partDownloads' "$result"
+          grep -q 'a slow evidence upload does not block' "$result"
+          if [ "$REVISION" = development ]; then
+            grep -Fq 'small and split messages round-trip under the workspace email policy' "$result"
+          fi
