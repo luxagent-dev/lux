@@ -495,10 +495,10 @@ test(
         },
         committer: {
           name: "Lux",
-          email: "334267249+luxagent-dev[bot]@users.noreply.github.com",
+          email: "334267249+lux-qa[bot]@users.noreply.github.com",
         },
         message:
-          "Keep the selected color\n\nCo-authored-by: Lux <334267249+luxagent-dev[bot]@users.noreply.github.com>",
+          "Keep the selected color\n\nCo-authored-by: Lux <334267249+lux-qa[bot]@users.noreply.github.com>",
         parents: [base],
         tree: commit,
       });
