@@ -1,4 +1,9 @@
 import { runLogQuery } from "./run-log-inputs.ts";
+import {
+  operatorChangeSchema,
+  operatorMatchSchema,
+  operatorRemovalSchema,
+} from "./operator-inputs.ts";
 import { feedbackSchema } from "./feedback-inputs.ts";
 import {
   ciRunsQuery,
@@ -363,6 +368,9 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /tokens": tokenSchema,
   "POST /account/webhook/test": empty,
   "PUT /operator/accounts/{userId}/allowance": allowanceChangeSchema,
+  "POST /operator/admins/match": operatorMatchSchema,
+  "PUT /operator/admins/{userId}": operatorChangeSchema,
+  "DELETE /operator/admins/{userId}": operatorRemovalSchema,
   "PUT /operator/accounts/{userId}/cost-reconciliation":
     costReconciliationSchema,
 };

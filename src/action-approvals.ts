@@ -5,7 +5,6 @@ import * as z from "zod";
 import {
   allowanceChangeSchema,
   costReconciliationSchema,
-  isOperator,
 } from "./account-allowances.ts";
 import {
   approvalActions,
@@ -18,6 +17,8 @@ import {
   type ApprovalAction,
   type ApprovalFact,
 } from "./action-approval-policy.ts";
+import { requireOperator } from "./operator-access.ts";
+import { operatorChangeFacts } from "./operator-admins.ts";
 import { alertRecipientSchema, recipientProjects } from "./alert-recipients.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import type { CustomerAccess } from "./customer-access.ts";
@@ -323,8 +324,8 @@ const routes: Route[] = [
     method: "PUT",
     pattern: /^\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
     action: "operator.allowance",
-    async prepare({ access, match, body }) {
-      ensure(isOperator(access.owner), "Operator access is required.", 403);
+    async prepare({ store, match, body }) {
+      await requireOperator(store, "edit");
       const input = allowanceChangeSchema.parse(body);
       return {
         facts: [
@@ -345,8 +346,8 @@ const routes: Route[] = [
     pattern:
       /^\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/cost-reconciliation$/,
     action: "operator.cost",
-    async prepare({ access, match, body }) {
-      ensure(isOperator(access.owner), "Operator access is required.", 403);
+    async prepare({ store, match, body }) {
+      await requireOperator(store, "edit");
       const input = costReconciliationSchema.parse(body);
       return {
         facts: [
@@ -365,6 +366,28 @@ const routes: Route[] = [
           },
           { label: "Source", value: input.source },
         ],
+        scope: {},
+      };
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/operator\/admins\/(user_[A-Za-z0-9_-]+)$/,
+    action: "operator.role",
+    async prepare({ store, match, body }) {
+      return {
+        facts: await operatorChangeFacts(store, match[1]!, body, false),
+        scope: {},
+      };
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/operator\/admins\/(user_[A-Za-z0-9_-]+)$/,
+    action: "operator.remove",
+    async prepare({ store, match, body }) {
+      return {
+        facts: await operatorChangeFacts(store, match[1]!, body, true),
         scope: {},
       };
     },
@@ -458,7 +481,7 @@ export async function gateAgentAction(
     403,
   );
   let body: unknown;
-  if (method !== "GET" && method !== "DELETE") {
+  if (method !== "GET") {
     const text = await request.clone().text();
     ensure(text.length <= 65536, "Request body is too large.", 413);
     try {
