@@ -109,13 +109,22 @@ export const findingResolutionSql = (f: string) =>
       WHEN ${lastSeenSql(f)} > c.checked_at THEN 'still_failing'
       ELSE c.status END
     FROM ${latestCheckSql(f)}) END)`;
-// When the check behind a 'fixed' findingResolutionSql ran, as ISO text. NULL
-// while the bug is open, and for statuses other than confirmed or suspected.
-export const findingFixedAtSql = (f: string) =>
-  `(CASE WHEN ${f}.data->>'status' IN ('confirmed','suspected') THEN (
-    SELECT CASE WHEN c.status='fixed' AND NOT COALESCE(${lastSeenSql(f)} > c.checked_at,false)
-      THEN c.checked_at END
-    FROM ${latestCheckSql(f)}) END)`;
+// The parts of the same rule for a query that groups a workspace's findings and
+// runs itself, so that it reads each of them once.
+// When a finding was last seen. NULL for a status that does not count.
+export const findingSeenAtSql = `CASE WHEN data->>'status' IN ('confirmed','suspected','duplicate')
+  THEN COALESCE(data->>'observedAt',data->>'verifiedAt',data->>'createdAt') END COLLATE "C"`;
+// The finding a run checks, and when with its result. The largest `checked` is
+// the latest. NULL unless the check is valid.
+export const fixCheckColumnsSql = `${checkedFindingSql} AS finding_id,
+  CASE WHEN ${checkedFindingSql} IS NOT NULL AND data->>'state'='completed'
+    AND data->>'uncertainWrite' IS DISTINCT FROM 'true' AND jsonb_typeof(data->'fixResult')='object'
+  THEN ARRAY[COALESCE(data#>>'{fixResult,observedAt}',data->>'updatedAt',data->>'createdAt'),
+    data#>>'{fixResult,status}'] COLLATE "C" END AS checked`;
+// When the check behind a 'fixed' findingResolutionSql ran, as ISO text.
+export const fixedAtSql = (checked: string, seenAt: string) =>
+  `CASE WHEN (${checked})[2]='fixed' AND NOT COALESCE(${seenAt}>(${checked})[1],false)
+    THEN (${checked})[1] END`;
 
 export function findingResolutions<T extends ResolutionFinding>(
   findings: T[],
