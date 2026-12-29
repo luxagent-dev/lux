@@ -1,3 +1,4 @@
+import { notifyPull } from "./outcome-github.ts";
 import { ConnectionRestart, connectionState } from "./integration-workspace.ts";
 import { githubLimit } from "./github-limit.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
@@ -763,6 +764,8 @@ export async function receiveGithubWebhook(
   type: string | null,
   payload: unknown,
 ) {
+  if (type === "pull_request" || type === "pull_request_review")
+    return notifyPull(store, payload);
   if (type === "github_app_authorization") {
     const event = z
       .object({ action: z.string(), sender: z.object({ id }) })
