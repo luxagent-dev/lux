@@ -256,6 +256,11 @@ export class Store {
       throw error;
     }
   }
+  orderAgents(ids: string[]) {
+    for (const [index, id] of ids.entries())
+      if (this.get("agent", id).listOrder !== index + 1)
+        this.update("agent", id, { listOrder: index + 1 });
+  }
   update<K extends keyof Records>(
     kind: K,
     id: string,
