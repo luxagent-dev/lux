@@ -45,7 +45,10 @@ import { workspaceSsoAPI } from "./workspace-sso.ts";
 import { workspaceAuditAPI } from "./workspace-audit.ts";
 import { auditWorkspaceExport } from "./workspace-audit-events.ts";
 import { serviceAccountAPI } from "./service-accounts.ts";
-import { workspacePermission } from "./workspace-permissions.ts";
+import {
+  normalizeApiPath,
+  workspacePermission,
+} from "./workspace-permissions.ts";
 import {
   operationQuery,
   withWorkspaceRequest,
@@ -564,7 +567,7 @@ export async function hostedAPI(
       if (
         response.ok &&
         request.method === "GET" &&
-        new URL(request.url).pathname.endsWith("/export")
+        normalizeApiPath(new URL(request.url).pathname).endsWith("/export")
       )
         await auditWorkspaceExport(store, currentWorkspaceRequest());
       return response;
@@ -630,9 +633,10 @@ async function handleHostedAPI(
   identity?: { userId: string; email?: string },
 ): Promise<Response> {
   const store = sharedStore || new PostgresStore(owner),
-    path = new URL(request.url).pathname
-      .replace(/^\/api\/v1(?=\/|$)/, "/api")
-      .replace(/\/$/, ""),
+    path = normalizeApiPath(new URL(request.url).pathname).replace(
+      /^\/api\/v1(?=\/|$)/,
+      "/api",
+    ),
     method = request.method;
   const runSource = access?.id?.startsWith("chat:slack:")
     ? "slack"

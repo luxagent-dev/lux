@@ -1,3 +1,7 @@
+import {
+  ConnectionRestart,
+  connectionReturn,
+} from "../src/integration-workspace.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
@@ -47,17 +51,28 @@ afterEach(() => {
 
 test("GitHub installation is bound to the Lux user and a verified GitHub account", async () => {
   const originalFetch = globalThis.fetch;
+  const actor = "clerk:alice";
   const agentId = randomUUID();
-  const { cookie, url } = installationStart("clerk:alice", agentId);
+  const { cookie, url } = installationStart(actor, agentId, actor);
+  assert.equal(
+    connectionReturn("github", new URL(url).searchParams.get("state"))?.agentId,
+    agentId,
+  );
   const state = new URL(url).searchParams.get("state")!;
   assert.throws(() =>
-    installationAuthorization(cookie, "clerk:bob", state, "12"),
+    installationAuthorization(cookie, "clerk:bob", state, "12", actor),
   );
   assert.throws(() =>
-    installationAuthorization(cookie, "clerk:alice", "wrong", "12"),
+    installationAuthorization(cookie, "clerk:alice", "wrong", "12", actor),
   );
-  assert.throws(() => installationStart("clerk:alice", "bad-agent"));
-  const next = installationAuthorization(cookie, "clerk:alice", state, "12");
+  assert.throws(() => installationStart(actor, "bad-agent", actor));
+  const next = installationAuthorization(
+    cookie,
+    "clerk:alice",
+    state,
+    "12",
+    actor,
+  );
   assert.equal(new URL(next.url).searchParams.get("state"), state);
   const queries: unknown[][] = [];
   const store = {
@@ -89,13 +104,13 @@ test("GitHub installation is bound to the Lux user and a verified GitHub account
   };
   try {
     await assert.rejects(
-      () => finishInstallation(store, next.cookie, state, "code"),
+      () => finishInstallation(store, next.cookie, state, "code", actor),
       /cannot use this installation/,
     );
     assert.equal(queries.length, 0);
     userHasInstallation = true;
     assert.equal(
-      await finishInstallation(store, next.cookie, state, "code"),
+      await finishInstallation(store, next.cookie, state, "code", actor),
       agentId,
     );
     assert.deepEqual(queries[0]!.slice(0, 4), [
@@ -491,4 +506,120 @@ test("zero-padded GitHub installation IDs still require owner approval to discon
     () => gateAgentAction(store, access, overflowRequest),
     /GitHub installation not found\./,
   );
+});
+
+test("GitHub can start again at setup or on return", async () => {
+  const owner = "workspace:" + randomUUID();
+  const actor = "clerk:first";
+  const { cookie, url } = installationStart(owner, undefined, actor);
+  const state = new URL(url).searchParams.get("state")!;
+  const next = installationAuthorization(cookie, owner, state, "12", actor);
+  const second = installationStart(owner, undefined, actor);
+  const secondStep = installationAuthorization(
+    second.cookie,
+    owner,
+    new URL(second.url).searchParams.get("state"),
+    "12",
+    actor,
+  );
+  const expired = seal(
+    JSON.stringify({
+      owner,
+      actor,
+      state,
+      installationId: 12,
+      expires: Date.now() - 1,
+    }),
+    "github-install-state",
+  );
+  const old = seal(
+    JSON.stringify({
+      owner,
+      state,
+      installationId: 12,
+      expires: Date.now() + 60000,
+    }),
+    "github-install-state",
+  );
+  const store = {
+    owner,
+    query: async () => ({ rows: [], rowCount: 0 }),
+  } as unknown as PostgresStore;
+  globalThis.fetch = async () => {
+    throw new Error("Unexpected token exchange");
+  };
+  for (const [start, finish, person] of [
+    [cookie, next.cookie, "clerk:second"],
+    [old, old, actor],
+    [second.cookie, secondStep.cookie, actor],
+    [expired, expired, actor],
+    [undefined, undefined, actor],
+  ] as const) {
+    await assert.rejects(
+      finishInstallation(store, finish, state, "code", person),
+      ConnectionRestart,
+    );
+    assert.throws(
+      () => installationAuthorization(start, owner, state, "12", person),
+      ConnectionRestart,
+    );
+  }
+});
+
+test("each GitHub tab keeps its own return page", async () => {
+  const { connectionReturn, connectionDestination, integrationRequest } =
+    await import("../src/integration-workspace.ts");
+  const { githubReturnDestination } =
+    await import("../src/github-deployments.ts");
+  const owner = "workspace:" + randomUUID(),
+    actor = "clerk:first";
+  const second = installationStart(actor, undefined, actor, "reviews");
+  for (const [page, path] of [
+    ["repositories", "findings"],
+    ["repositories-agents", "agents"],
+    ["reviews", "reviews"],
+    ["checks", "checks"],
+    ["", "agents"],
+  ] as const) {
+    const first = installationStart(owner, undefined, actor, page);
+    const state = new URL(first.url).searchParams.get("state")!;
+    const target = connectionReturn("github", state);
+    assert.equal(target?.returnTo, page);
+    assert.equal(connectionReturn("linear", state), undefined);
+    const restart = connectionDestination(
+      githubReturnDestination(undefined, target?.returnTo, "restart"),
+      "northwind",
+    );
+    assert.equal(restart.pathname, "/northwind/" + path);
+    assert.equal(
+      restart.searchParams.get("github"),
+      page === "repositories-agents" ? "restart-repositories" : "restart",
+    );
+    for (const step of ["setup", "callback"]) {
+      const request = new Request(
+        "https://lux.example/api/integrations/github/" +
+          step +
+          "?state=" +
+          state,
+      );
+      for (const cookie of [second.cookie, undefined]) {
+        assert.equal(
+          integrationRequest(request, () => cookie, actor).headers.get(
+            "x-lux-workspace",
+          ),
+          owner,
+        );
+        assert.equal(
+          integrationRequest(request, () => cookie, "clerk:other").headers.get(
+            "x-lux-workspace",
+          ),
+          "clerk:other",
+        );
+        assert.throws(
+          () => installationAuthorization(cookie, owner, state, "12", actor),
+          ConnectionRestart,
+        );
+      }
+    }
+  }
 });

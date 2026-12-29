@@ -16,6 +16,20 @@ function copyOldWay(text: string) {
   if (!done) throw new Error("The browser refused to copy.");
 }
 
+export async function copyToClipboard(read: () => Promise<string>) {
+  // Safari needs the clipboard write to start during the click, before the
+  // Markdown request resolves.
+  if (navigator.clipboard?.write)
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        "text/plain": read().then(
+          (words) => new Blob([words], { type: "text/plain" }),
+        ),
+      }),
+    ]);
+  else copyOldWay(await read());
+}
+
 /** Copies a text, or the file at an address, and shows a check for a moment. */
 export function CopyButton({
   text,
@@ -48,17 +62,7 @@ export function CopyButton({
       return response.text();
     };
     try {
-      // Safari only allows a copy that starts in the click, so the clipboard
-      // gets the promise and not the text.
-      if (navigator.clipboard?.write)
-        await navigator.clipboard.write([
-          new ClipboardItem({
-            "text/plain": read().then(
-              (words) => new Blob([words], { type: "text/plain" }),
-            ),
-          }),
-        ]);
-      else copyOldWay(await read());
+      await copyToClipboard(read);
       setState("copied");
     } catch {
       setState("failed");

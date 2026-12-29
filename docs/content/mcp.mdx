@@ -17,11 +17,11 @@ Each operation of the [API](/api) is a tool. Its name is the method and the path
 
 | Operation | Tool |
 | --- | --- |
-| `GET /agents` | `lux_get_agents` |
-| `POST /setup` | `lux_post_setup` |
-| `POST /agents/{id}/runs` | `lux_post_agents_by_id_runs` |
-| `GET /runs/{id}` | `lux_get_runs_by_id` |
-| `POST /findings/search` | `lux_post_findings_search` |
+| [`GET /agents`](/api/agents#list-agents) | `lux_get_agents` |
+| [`POST /setup`](/api/agents#create-both-and-start) | `lux_post_setup` |
+| [`POST /agents/{id}/runs`](/api/runs#start-a-run) | `lux_post_agents_by_id_runs` |
+| [`GET /runs/{id}`](/api/runs#read-a-run) | `lux_get_runs_by_id` |
+| [`POST /findings/search`](/api/findings#list-findings) | `lux_post_findings_search` |
 
 `lux_get_guide` returns a guide to all of them. An agent should read it first.
 

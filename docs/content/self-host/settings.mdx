@@ -36,7 +36,7 @@ Gemini models use a browser in Vercel Sandbox. Set `VERCEL_TOKEN`, `VERCEL_TEAM_
 
 ## GitHub
 
-Without a GitHub App, people can enter the address of a public repository. For the list of repositories, draft fixes and deployments, create an app on GitHub:
+Without a GitHub App, people can enter the address of a public repository. For the list of repositories, draft fixes and deployments, [create an app on GitHub](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app):
 
 - Setup URL: `/api/integrations/github/setup`
 - Callback URL: `/api/integrations/github/callback`. Leave "Request user authorization during installation" off.
@@ -50,15 +50,15 @@ Then set `GITHUB_APP_SLUG`, `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP
 
 ## Slack
 
-Create a Slack app with incoming webhooks. Set the redirect URL to `/api/integrations/notifications/slack/callback`, the interactivity URL to `/api/integrations/slack/actions` and the events URL to `/api/integrations/slack/events`, for the event `app_mention`. Then set `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` and `SLACK_SIGNING_SECRET`.
+Create a Slack app with [incoming webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/). Set the redirect URL to `/api/integrations/notifications/slack/callback`, the interactivity URL to `/api/integrations/slack/actions` and the events URL to `/api/integrations/slack/events`, for the event `app_mention`. Then set `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` and `SLACK_SIGNING_SECRET`.
 
 ## Discord
 
-Create a Discord application with a bot, and set its OAuth redirect to `/api/integrations/notifications/discord/callback`. Set `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` and `DISCORD_CLIENT_SECRET`. When the server is up, run `bun run discord:setup` once with the same settings to add the `/lux` command.
+Create [a Discord application with a bot](https://docs.discord.com/developers/quick-start/getting-started), and set its OAuth redirect to `/api/integrations/notifications/discord/callback`. Set `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` and `DISCORD_CLIENT_SECRET`. When the server is up, run `bun run discord:setup` once with the same settings to add the `/lux` command.
 
 ## Linear
 
-Create a Linear OAuth application and set `LINEAR_CLIENT_ID`. To keep issues in step, point its webhook at `/api/integrations/linear/webhook` for issue events, and set `LINEAR_WEBHOOK_SECRET`.
+Create [a Linear OAuth application](https://linear.app/developers/oauth-2-0-authentication) and set `LINEAR_CLIENT_ID`. To keep issues in step, point its webhook at `/api/integrations/linear/webhook` for issue events, and set `LINEAR_WEBHOOK_SECRET`.
 
 ## Repository tests
 

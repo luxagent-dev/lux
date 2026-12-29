@@ -1,3 +1,4 @@
+import { ConnectionRestart, connectionState } from "./integration-workspace.ts";
 import { messageLinks } from "./message-links.ts";
 import {
   linearCreateSchema,
@@ -52,9 +53,13 @@ function clientId() {
 export function linearCallback() {
   return `${appOrigin()}/api/integrations/linear/callback`;
 }
-export function linearAuthorization(owner: string, findingId?: string) {
+export function linearAuthorization(
+  owner: string,
+  findingId: string | undefined,
+  actor: string,
+) {
   if (findingId) findingId = z.string().uuid().parse(findingId);
-  const state = randomBytes(32).toString("base64url");
+  const state = connectionState("linear", owner, actor, undefined, findingId);
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const url = new URL("https://linear.app/oauth/authorize");
@@ -71,6 +76,7 @@ export function linearAuthorization(owner: string, findingId?: string) {
   const cookie = seal(
     JSON.stringify({
       owner,
+      actor,
       state,
       verifier,
       findingId,
@@ -80,7 +86,13 @@ export function linearAuthorization(owner: string, findingId?: string) {
   );
   return { url: url.toString(), cookie };
 }
-export function linearOAuthState(cookie: string, owner: string, state: string) {
+export function linearOAuthState(
+  cookie: string | undefined,
+  owner: string,
+  state: string,
+  actor: string,
+) {
+  if (!cookie) throw new ConnectionRestart();
   let decoded: unknown;
   try {
     decoded = JSON.parse(unseal(cookie, "linear-oauth-state"));
@@ -90,6 +102,7 @@ export function linearOAuthState(cookie: string, owner: string, state: string) {
   const parsed = z
     .object({
       owner: z.string(),
+      actor: z.string().optional(),
       state: z.string(),
       verifier: z.string(),
       findingId: z.string().uuid().optional(),
@@ -98,12 +111,13 @@ export function linearOAuthState(cookie: string, owner: string, state: string) {
     .safeParse(decoded);
   ensure(parsed.success, "Linear connection expired. Try again.");
   const value = parsed.data;
-  ensure(
-    value.owner === owner &&
-      value.state === state &&
-      value.expires > Date.now(),
-    "Linear connection expired. Try again.",
-  );
+  if (
+    value.state !== state ||
+    value.expires <= Date.now() ||
+    value.actor !== actor
+  )
+    throw new ConnectionRestart();
+  ensure(value.owner === owner, "Linear connection expired. Try again.");
   return { verifier: value.verifier, findingId: value.findingId };
 }
 async function tokenRequest(body: URLSearchParams) {

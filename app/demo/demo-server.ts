@@ -2763,8 +2763,14 @@ export function createServer(db: Db, onChange: () => void) {
       const returnTo = target.searchParams.get("returnTo");
       if (!agentId && (returnTo === "reviews" || returnTo === "checks"))
         return { search: "", hash: returnTo };
-      if (!agentId && returnTo === "repositories")
-        return { search: "?github=repositories", hash: "findings" };
+      if (
+        !agentId &&
+        (returnTo === "repositories" || returnTo === "repositories-agents")
+      )
+        return {
+          search: "?github=repositories",
+          hash: returnTo === "repositories-agents" ? "agents" : "findings",
+        };
       const search = new URLSearchParams({ github: "connected" });
       if (agentId) search.set("agentId", agentId);
       return {

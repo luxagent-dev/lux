@@ -9,7 +9,7 @@ An agent holds a repository, a branch and limits. Each time it works, that is a 
 
 When a run starts, Lux saves the newest commit of the branch and reads that commit in a sandbox. It looks at how the code is laid out and starts with the parts where a bug would do the most harm, such as payments or permissions.
 
-Lux also reads what is already known about the repository: open findings, and findings you closed with a reason. That way it doesn't report the same bug twice.
+Lux also reads what is already known about the repository: [open findings](/findings), and findings you closed with a reason. That way it doesn't report the same bug twice.
 
 When the run ends, Lux saves which parts it covered. The next run on that branch starts with the rest, even if another agent does it. Two runs on the same branch wait for each other.
 
@@ -20,7 +20,7 @@ Each finding quotes the lines that are wrong. Lux looks them up in the same comm
 In a new project, a second agent then checks each finding once. If you let Lux [run the repository's tests](/draft-fixes#let-lux-run-your-tests), that agent also writes a test that shows the bug. A finding can say:
 
 - Confirmed by a second agent: it sees the bug in the code too.
-- Reproduced by a second agent: the bug happened again in a running app.
+- Reproduced by a second agent: the bug happened again in [a running app](/running-apps).
 - A second agent couldn't confirm this. The finding stays, so you can decide.
 
 If your app is running somewhere, Lux can also [try the bugs there](/running-apps).
