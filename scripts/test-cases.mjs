@@ -6,6 +6,28 @@ import { pathToFileURL } from "node:url";
 
 export const signInJourneys = ["forms", "desktop", "phone", "recovery"];
 
+// The longest files run in parts that share nothing, so that they can run at the
+// same time. A file asks for its parts with testParts. A direct run does them all.
+const parts = {
+  "test/homepage-browser.ts": [
+    "hero",
+    "page",
+    "account",
+    "footer",
+    "sections",
+    "links",
+  ],
+  "test/search-pages-browser.ts": ["pages", "replays", "firefox", "looks"],
+  "test/next-address-browser.ts": ["links", "member", "personal", "company"],
+  "test/finding-beside-list-browser.ts": [
+    "personal",
+    "company",
+    "drafts",
+    "pages",
+  ],
+  "test/finding-list-filters-browser.ts": ["personal", "viewer"],
+};
+
 const dimensions = {
   "test/design-explorer-browser.ts": [390, 1440],
   "test/review-description-browser.ts": [390, 1440],
@@ -63,6 +85,9 @@ export function caseValues(
   return values.filter((value) => value === selected[key]);
 }
 
+/** @returns {Set<string>} */
+export const testParts = (file) => new Set(caseValues("part", parts[file]));
+
 /** @returns {Array<{file: string, values: Record<string, string | number>, id: string, weight: number}>} */
 export function caseTasks(kind, files) {
   return files.flatMap((file) => {
@@ -71,6 +96,7 @@ export function caseTasks(kind, files) {
       cases = releaseCases(dimensions[file], ["light", "dark"]).map(
         ([width, theme]) => ({ width, theme }),
       );
+    if (parts[file]) cases = parts[file].map((part) => ({ part }));
     if (kind === "hosted" && file === "test/hosted-browser.ts")
       cases = ["customer", "token", "named"].map((journey) => ({ journey }));
     if (kind === "hosted" && file === "test/sign-in-page-browser.ts")

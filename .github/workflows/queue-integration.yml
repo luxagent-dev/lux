@@ -33,7 +33,7 @@ env:
   LUX_RELEASE_TESTS: "true"
   LUX_CI_SHARED_BROWSER_BUILD: "true"
   LUX_CI_UI_SCOPE: candidate
-  LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":3,"hosted":3}'
+  LUX_CI_PARTITION_COUNTS: '{"unit":1,"browser":2,"hosted":3}'
 jobs:
   prepare:
     needs: admit
@@ -221,19 +221,16 @@ jobs:
         if: always()
   # Ten minutes stops a runaway job without cutting a slow run short. Unit tests
   # need no build, so they leave the Mac mini to the jobs that do. To run them
-  # there, set LUX_UNIT_RUNNER to lux-mini-arm64. The two halves then take turns,
-  # so the other test jobs keep their runners.
+  # there, set LUX_UNIT_RUNNER to lux-mini-arm64.
   unit:
     needs: admit
     strategy:
       fail-fast: false
-      max-parallel: ${{ vars.LUX_UNIT_RUNNER && 1 || 2 }}
       matrix:
-        shard: [1, 2]
+        shard: [1]
     runs-on: ${{ vars.LUX_UNIT_RUNNER || 'ubuntu-24.04-arm' }}
     outputs:
       receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
-      receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
     timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -247,8 +244,8 @@ jobs:
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
-      LUX_TEST_SHARDS: "2"
-      LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 6 }}
+      LUX_TEST_SHARDS: "1"
+      LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 8 }}
     steps:
       - *a1
       - *a2
@@ -313,15 +310,14 @@ jobs:
     needs: admit
     strategy:
       fail-fast: false
-      max-parallel: ${{ vars.LUX_CHECKS_RUNNER && 1 || 3 }}
+      max-parallel: ${{ vars.LUX_CHECKS_RUNNER && 1 || 2 }}
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     # To run this on the Mac mini, set LUX_CHECKS_RUNNER to lux-mini-arm64.
     runs-on: ${{ vars.LUX_CHECKS_RUNNER || 'ubuntu-24.04-arm' }}
     outputs:
       receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
       receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
-      receipt-3: ${{ steps.receipt.outputs.receipt-3 }}
     timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -335,9 +331,9 @@ jobs:
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
-      LUX_TEST_SHARDS: "3"
-      LUX_TEST_CONCURRENCY: "4"
-      LUX_CI_SLOTS: "5"
+      LUX_TEST_SHARDS: "2"
+      LUX_TEST_CONCURRENCY: ${{ vars.LUX_CHECKS_RUNNER && 4 || 6 }}
+      LUX_CI_SLOTS: ${{ vars.LUX_CHECKS_RUNNER && 5 || 6 }}
     steps:
       - *a1
       - *a2
@@ -447,9 +443,8 @@ jobs:
     permissions:
       contents: read
       actions: read
-    # The worker is an x86 image, which x86 machines run without emulation. To run
-    # this on the Mac mini, set LUX_SERVICES_RUNNER to lux-mini-arm64.
-    runs-on: ${{ vars.LUX_SERVICES_RUNNER || 'ubuntu-24.04' }}
+    # To run this on the Mac mini, set LUX_SERVICES_RUNNER to lux-mini-arm64.
+    runs-on: ${{ vars.LUX_SERVICES_RUNNER || 'ubuntu-24.04-arm' }}
     outputs:
       receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
       receipt-3: ${{ steps.receipt.outputs.receipt-3 }}
@@ -467,8 +462,9 @@ jobs:
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
       LUX_TEST_SHARDS: "3"
-      LUX_TEST_CONCURRENCY: "4"
-      LUX_CI_SLOTS: "5"
+      # These tests mostly wait. The first machine also runs the worker.
+      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 1) && 4 || 8 }}
+      LUX_CI_SLOTS: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 1) && 5 || 8 }}
       LUX_CI_PRODUCTION_BUILD: "true"
       LUX_CI_WAIT_FOR_BUILD: "true"
       LUX_CI_WAIT_FOR_WORKER: "true"
@@ -546,6 +542,7 @@ jobs:
       contents: read
       actions: read
       packages: read
+    # The worker is an x86 image, which x86 machines run without emulation.
     runs-on: ${{ vars.LUX_SERVICES_RUNNER || 'ubuntu-24.04' }}
     outputs:
       receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
@@ -607,7 +604,7 @@ jobs:
   server:
     needs: admit
     # To run this on the Mac mini, set LUX_SERVER_RUNNER to lux-mini-arm64.
-    runs-on: ${{ vars.LUX_SERVER_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_SERVER_RUNNER || 'ubuntu-24.04-arm' }}
     timeout-minutes: 10
     steps:
       - *a1

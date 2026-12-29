@@ -18,6 +18,7 @@ import {
   type Locator,
   type Page,
 } from "playwright";
+import { testParts } from "../scripts/test-cases.mjs";
 import { longDay, readingMinutes, readPost } from "../app/blog.ts";
 import { desktop, engine, namedHost, outputFor, TAB } from "./site-browser.ts";
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
@@ -39,7 +40,11 @@ const output = outputFor("search-pages");
 await mkdir(output, { recursive: true });
 // Firefox scrolls and keeps its history in its own way, so a run in Chrome tries it too. scripts/test-suite.mjs
 // downloads it for a file that imports it itself.
-const otherBrowser = engine === "chrome" ? await firefox.launch() : undefined;
+const parts = testParts("test/search-pages-browser.ts");
+const otherBrowser =
+  engine === "chrome" && parts.has("firefox")
+    ? await firefox.launch({ firefoxUserPrefs: { "webgl.disabled": true } })
+    : undefined;
 const shared = JSON.parse(await readFile("ui-policy.json", "utf8"));
 // These pages use the homepage's fonts and sizes, from DESIGN.md. The sizes
 // follow the window, so they have no fixed list here.
@@ -1750,57 +1755,58 @@ async function largeText() {
 }
 
 try {
-  const results = await Promise.allSettled([
-    agentsAndSearch(),
-    previews(),
-    limits(),
-    layout(),
-    legalTheme(),
-    legalLinks(),
-    skipLink(),
-    blog(),
-    ...(engine === "chrome" ? [largeText()] : []),
-    logLine(),
-    pushes(),
-    copying(),
-    oneSite("phone", phone),
-    oneSite("desktop", desktop),
-    signedIn("phone", phone),
-    signedIn("desktop", desktop),
-    oneAddress(),
-    plainHttp(),
-    lateFonts(),
-    quickClicks(engine),
-    ...(otherBrowser ? [quickClicks("Firefox", otherBrowser)] : []),
-    backAndForward("phone", phone),
-    backAndForward("desktop", desktop),
-  ]);
+  const results: PromiseSettledResult<void>[] = [];
+  const run = async (...work: (() => Promise<void>)[]) => {
+    results.push(...(await Promise.allSettled(work.map((check) => check()))));
+  };
+  if (parts.has("pages"))
+    await run(
+      agentsAndSearch,
+      previews,
+      limits,
+      layout,
+      legalTheme,
+      legalLinks,
+      skipLink,
+      blog,
+      ...(engine === "chrome" ? [largeText] : []),
+      logLine,
+      pushes,
+      copying,
+      () => oneSite("phone", phone),
+      () => oneSite("desktop", desktop),
+      () => signedIn("phone", phone),
+      () => signedIn("desktop", desktop),
+      oneAddress,
+      plainHttp,
+      lateFonts,
+      () => quickClicks(engine),
+      () => backAndForward("phone", phone),
+      () => backAndForward("desktop", desktop),
+    );
   // On their own, so other work doesn't hold up what plays and fades.
-  results.push(
-    ...(await Promise.allSettled([
-      replays(),
-      playing("phone", phone),
-      playing("desktop", desktop),
-      postPage("phone", phone),
-      postPage("desktop", desktop),
-    ])),
-  );
+  if (parts.has("replays"))
+    await run(
+      replays,
+      () => playing("phone", phone),
+      () => playing("desktop", desktop),
+      () => postPage("phone", phone),
+      () => postPage("desktop", desktop),
+    );
   // On their own, as they start another browser.
   if (otherBrowser)
-    results.push(
-      ...(await Promise.allSettled([
-        backAndForward("phone in Firefox", phone, otherBrowser),
-        backAndForward("desktop in Firefox", desktop, otherBrowser),
-      ])),
+    await run(
+      () => quickClicks("Firefox", otherBrowser),
+      () => backAndForward("phone in Firefox", phone, otherBrowser),
+      () => backAndForward("desktop in Firefox", desktop, otherBrowser),
     );
   // Legal pages follow the system choice. The other pages stay dark.
-  for (const colorScheme of ["light", "dark"] as const)
-    results.push(
-      ...(await Promise.allSettled([
-        looks(`phone ${colorScheme}`, { ...phone, colorScheme }),
-        looks(`desktop ${colorScheme}`, { ...desktop, colorScheme }),
-      ])),
-    );
+  if (parts.has("looks"))
+    for (const colorScheme of ["light", "dark"] as const)
+      await run(
+        () => looks(`phone ${colorScheme}`, { ...phone, colorScheme }),
+        () => looks(`desktop ${colorScheme}`, { ...desktop, colorScheme }),
+      );
   const failed = results.flatMap((result) =>
     result.status === "rejected" ? [result.reason] : [],
   );

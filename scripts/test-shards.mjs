@@ -12,10 +12,10 @@ export function balancedTestShards(files, durations, count, suite = "") {
     Number.isFinite(durations[file]) && durations[file] > 0
       ? durations[file]
       : fallback;
-  // The first hosted machine waits for the image and runs the worker tests.
-  // Reserve 90 seconds on each of its four slots. On the dashboard release
-  // the image alone took 123 seconds, while the app was ready in 59.
-  const reserve = suite === "hosted" && count === 3 ? 4 * 90_000 : 0;
+  // The first hosted machine starts a minute after the others, because it needs
+  // the worker image, and its worker tests use most of its processor. Its share
+  // of the other tests is what is left after this much of the others' work.
+  const reserve = suite === "hosted" && count === 3 ? 800_000 : 0;
   const groups = Array.from({ length: count }, (_, index) => ({
     files: [],
     elapsed: index === 0 ? reserve : 0,

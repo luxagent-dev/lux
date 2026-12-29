@@ -5,7 +5,7 @@
 // them someone believes they see every finding while some are hidden, so each
 // step compares the rows with what the chips on screen say.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
-import { testMatrix } from "../scripts/test-cases.mjs";
+import { testMatrix, testParts } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -28,6 +28,7 @@ type Seeded = {
 };
 type Queue = { projects: Record<string, string>; findings: Seeded[] };
 
+const parts = testParts("test/finding-list-filters-browser.ts");
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
@@ -848,8 +849,12 @@ try {
             ["company viewer", viewer, company, 390, false],
           ],
         ];
+  const [own, shared] = people;
   await Promise.all(
-    people.map(async (visits) => {
+    [
+      ...(parts.has("personal") ? [own!] : []),
+      ...(parts.has("viewer") ? [shared!] : []),
+    ].map(async (visits) => {
       for (const visit of visits) await walk(visit);
     }),
   );

@@ -4,7 +4,7 @@
 // renders, or from signing in elsewhere, or switching workspace, shows something
 // else.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
-import { releaseCases, testMatrix } from "../scripts/test-cases.mjs";
+import { releaseCases, testMatrix, testParts } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { keptPageScript } from "../web/kept-page.ts";
@@ -17,6 +17,7 @@ import { performanceDatabase } from "./performance-database.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { PostgresStore, database as appDatabase } from "../src/postgres.ts";
 
+const parts = testParts("test/next-address-browser.ts");
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
@@ -27,42 +28,48 @@ try {
     return { LUX_RUNTIME: "local" };
   });
   const { origin, pool } = app;
-  // Hold Search in its placeholder, then substitute the failed view. No
-  // field ever takes focus, so the early shortcut must release the keys.
-  const loading = await browser.newPage();
-  await loading.route(origin + "/loading", (route) =>
-    route.fulfill({
-      contentType: "text/html",
-      body: '<div class="lux-workspace"><main class="app-main" aria-busy="true"></main></div>',
-    }),
-  );
-  await loading.goto(origin + "/loading");
-  await loading.addScriptTag({ content: keptPageScript });
-  await loading.keyboard.press("/");
-  const burst = await loading.evaluate(async () => {
-    const replace = History.prototype.replaceState;
-    let writes = 0;
-    History.prototype.replaceState = function (...args) {
-      writes++;
-      return replace.apply(this, args);
-    };
-    const press = (key: string) =>
-      document.body.dispatchEvent(
-        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
-      );
-    for (let i = 0; i < 150; i++) press("a");
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const main = document.querySelector("main")!;
-    main.removeAttribute("aria-busy");
-    main.innerHTML = '<div id="content"><div role="alert"></div></div>';
-    const released = [" ", "[", "x"].map(press);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    return { writes, released, hash: location.hash };
-  });
-  assert.deepEqual(burst.released, [true, true, true]);
-  assert.equal(burst.hash, "#search?q=" + "a".repeat(150));
-  assert.ok(burst.writes < 10);
-  await loading.close();
+  if (parts.has("links")) {
+    // Hold Search in its placeholder, then substitute the failed view. No
+    // field ever takes focus, so the early shortcut must release the keys.
+    const loading = await browser.newPage();
+    await loading.route(origin + "/loading", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<div class="lux-workspace"><main class="app-main" aria-busy="true"></main></div>',
+      }),
+    );
+    await loading.goto(origin + "/loading");
+    await loading.addScriptTag({ content: keptPageScript });
+    await loading.keyboard.press("/");
+    const burst = await loading.evaluate(async () => {
+      const replace = History.prototype.replaceState;
+      let writes = 0;
+      History.prototype.replaceState = function (...args) {
+        writes++;
+        return replace.apply(this, args);
+      };
+      const press = (key: string) =>
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      for (let i = 0; i < 150; i++) press("a");
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const main = document.querySelector("main")!;
+      main.removeAttribute("aria-busy");
+      main.innerHTML = '<div id="content"><div role="alert"></div></div>';
+      const released = [" ", "[", "x"].map(press);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return { writes, released, hash: location.hash };
+    });
+    assert.deepEqual(burst.released, [true, true, true]);
+    assert.equal(burst.hash, "#search?q=" + "a".repeat(150));
+    assert.ok(burst.writes < 10);
+    await loading.close();
+  }
   const user = `user_token_email_${randomUUID()}`;
   const owner = `clerk:${user}`;
   const headers = { origin, cookie: app.headers(user).cookie };
@@ -281,356 +288,365 @@ try {
 
   const destination = "/northwind/finding/NOR-1";
   const titled = destination + "/the-order-is-lost";
-  // Two tabs must keep their own downloads without changing the saved selection.
-  const tabs = await browser.newContext({
-    viewport: { width: 1440, height: 900 },
-  });
-  try {
-    await tabs.route(clerk.issuer + "/**", (r) => r.abort());
-    await tabs.addCookies([
-      {
-        name: "__client_uat",
-        value: String(Math.floor(Date.now() / 1000)),
-        url: origin,
-      },
-      { name: "__session", value: app.token(user), url: origin },
-    ]);
-    const personal = await tabs.newPage();
-    const shared = await tabs.newPage();
-    await personal.goto(origin + "/personal/finding/PER-1");
-    await shared.goto(origin + destination);
-    for (const [tab, selected] of [
-      [shared, company],
-      [personal, owner],
-    ] as const) {
-      await tab.locator("[data-finding-title]").waitFor();
-      await tab
-        .getByRole("button", { name: "More actions", exact: true })
-        .click();
-      const report = tab
-        .locator('a[href*="/report"]')
-        .filter({ hasText: "Download report" });
-      await report.waitFor();
-      const url = new URL((await report.getAttribute("href"))!, origin);
-      assert.equal(url.searchParams.get("workspace"), selected);
-      assert.equal((await tabs.request.get(url.href)).status(), 200);
-      assert.equal(
-        (
-          await fetch(url, {
-            headers: { cookie: app.headers("user_outsider").cookie },
-          })
-        ).ok,
-        false,
-      );
-    }
-    for (const width of [1440, 390]) {
-      await shared.setViewportSize({ width, height: 844 });
-      await shared.goto(origin + destination);
-      await shared.locator("[data-finding-title]").waitFor();
-      await shared.keyboard.press("/");
-      await shared
-        .getByRole("searchbox", { name: "Search this workspace" })
-        .fill("order");
-      const address = origin + "/northwind/search#search?q=order";
-      await shared.waitForURL(address);
-      const result = shared.locator(".search-page [data-search-row]", {
-        hasText: "The order is lost",
-      });
-      await result.waitFor();
-      await shared.reload();
-      await result.waitFor();
-      assert.equal(shared.url(), address);
-      await result.click();
-      await shared.waitForURL(origin + titled);
-    }
-    await shared.goto(origin + "/northwind/settings/audit");
-    const [download] = await Promise.all([
-      shared.waitForEvent("download"),
-      shared
-        .getByRole("button", { name: "Download latest 100 events" })
-        .click(),
-    ]);
-    assert.equal(
-      new URL(download.url()).searchParams.get("workspace"),
-      company,
-    );
-    assert.equal(download.suggestedFilename(), "lux-audit.ndjson");
-    assert.equal(await download.failure(), null);
-    assert.ok(
-      !(await tabs.cookies()).some((cookie) => cookie.name === "lux_workspace"),
-    );
-  } finally {
-    await tabs.close();
-  }
-  const expired = app.headers(member, {
-    exp: Math.floor(Date.now() / 1000) - 300,
-  });
-  // Older search links open at their current address, also when the session has expired.
-  for (const [old, clean] of [
-    [
-      "/northwind/findings?search=cart&severity=high",
-      "/northwind/findings?severity=high#?search=cart",
-    ],
-    [
-      "/northwind/project/1/shop?search=cart&mode=dark",
-      "/northwind/project/1?mode=dark#?search=cart",
-    ],
-    ["/northwind/search?q=cart", "/northwind/search#search?q=cart"],
-    ["/search?q=cart", "/search#search?q=cart"],
-  ] as const) {
-    const response = await fetch(origin + old, {
-      headers: {
-        ...expired,
-        "sec-fetch-dest": "document",
-        accept: "text/html",
-      },
-      redirect: "manual",
-    });
-    assert.equal(response.status, 307, old);
-    assert.equal(
-      new URL(response.headers.get("location")!, origin).href,
-      origin + clean,
-    );
-    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
-  }
-  for (const path of ["/privacy", "/terms"]) {
-    const publicPage = await fetch(origin + path);
-    const returning = await fetch(origin + path, {
-      headers: {
-        ...expired,
-        "sec-fetch-dest": "document",
-        accept: "text/html",
-      },
-      redirect: "manual",
-    });
-    assert.equal(returning.status, 200, path);
-    assert.equal(
-      returning.headers.get("cache-control"),
-      publicPage.headers.get("cache-control"),
-    );
-    assert.doesNotMatch(
-      returning.headers.get("cache-control") ?? "",
-      /no-store/,
-    );
-  }
-  for (const path of [
-    destination,
-    "/northwind/project/1",
-    "/northwind/agent/1",
-  ]) {
-    const nested = encodeURIComponent(path + "/the-order-is-lost");
-    const response = await fetch(
-      origin + path + "/the-order-is-lost?redirect_url=" + nested,
-      {
-        headers: {
-          ...expired,
-          "sec-fetch-dest": "document",
-          accept: "text/html",
-        },
-        redirect: "manual",
-      },
-    );
-    assert.equal(response.status, 307);
-    assert.equal(
-      new URL(response.headers.get("location")!, origin).href,
-      origin + path,
-    );
-    assert.doesNotMatch(
-      JSON.stringify([...response.headers]) + (await response.text()),
-      /the-order-is-lost/,
-    );
-  }
-  for (const root of [...publicRoots, "results"]) {
-    for (const suffix of ["-2", "co"]) {
-      const path = "/" + root + suffix + "/finding/ADM-1";
-      const response = await fetch(origin + path + "/private-title", {
-        headers: {
-          ...expired,
-          "sec-fetch-dest": "document",
-          accept: "text/html",
-        },
-        redirect: "manual",
-      });
-      assert.equal(response.status, 307, path);
-      assert.equal(
-        new URL(response.headers.get("location")!, origin).href,
-        origin + path,
-        path,
-      );
-      assert.doesNotMatch(
-        JSON.stringify([...response.headers]) + (await response.text()),
-        /private-title/,
-        path,
-      );
-    }
-  }
-  const stripped = await fetch(origin + titled, { redirect: "manual" });
-  assert.equal(stripped.status, 307);
-  assert.equal(
-    new URL(stripped.headers.get("location")!, origin).href,
-    origin + destination,
-  );
-  const signedOut = await fetch(origin + destination, { redirect: "manual" });
-  assert.equal(signedOut.status, 307);
-  const redirect = new URL(signedOut.headers.get("location")!, origin);
-  assert.equal(redirect.pathname, "/sign-in");
-  assert.equal(redirect.searchParams.get("redirect_url"), destination);
-  assert.ok(!(await signedOut.text()).includes("the-order-is-lost"));
-  const other = app.headers("user_token_email_" + randomUUID());
-  const refused = await fetch(origin + titled, {
-    headers: { cookie: other.cookie },
-    redirect: "manual",
-  });
-  assert.equal(refused.status, 307);
-  assert.equal(
-    new URL(refused.headers.get("location")!, origin).pathname,
-    destination,
-  );
-  assert.ok(!(await refused.text()).includes("the-order-is-lost"));
-  for (const path of [
-    destination,
-    "/northwind/finding/NOR-2",
-    "/unknown/finding/NOR-1",
-  ]) {
-    const response = await fetch(origin + path, {
-      headers: { cookie: other.cookie },
-    });
-    assert.equal(response.status, 404);
-    assert.doesNotMatch(
-      await response.text(),
-      /the-order-is-lost|The order is lost/,
-    );
-  }
-  for (const width of [1440, 390]) {
-    const context = await browser.newContext({
-      viewport: { width, height: 844 },
-      reducedMotion: "reduce",
+  if (parts.has("links")) {
+    // Two tabs must keep their own downloads without changing the saved selection.
+    const tabs = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
     });
     try {
-      await context.route(clerk.issuer + "/**", (route) => route.abort());
-      const { id, run } = (
-        await pool.query(
-          "SELECT id,data->>'runId' AS run FROM lux_records WHERE owner=$1 AND kind='finding'",
-          [company],
-        )
-      ).rows[0];
-      const page = await context.newPage();
-      await page.goto(
-        await messageLink(
-          "email",
-          new PostgresStore(company),
-          origin,
-          "finding",
-          id,
-        ),
-      );
-      const login = new URL(page.url());
-      assert.equal(login.pathname, "/sign-in");
-      const back = login.searchParams.get("redirect_url");
-      assert.equal(back, destination);
-      await context.addCookies([
+      await tabs.route(clerk.issuer + "/**", (r) => r.abort());
+      await tabs.addCookies([
         {
           name: "__client_uat",
           value: String(Math.floor(Date.now() / 1000)),
           url: origin,
         },
-        { name: "__session", value: app.token(member), url: origin },
+        { name: "__session", value: app.token(user), url: origin },
       ]);
-      const title = page.locator("[data-finding-title]");
-      for (const path of [
-        back,
-        destination + "/earlier-title",
-        "/#finding/" + id,
-      ]) {
-        await page.goto(origin + path);
+      const personal = await tabs.newPage();
+      const shared = await tabs.newPage();
+      await personal.goto(origin + "/personal/finding/PER-1");
+      await shared.goto(origin + destination);
+      for (const [tab, selected] of [
+        [shared, company],
+        [personal, owner],
+      ] as const) {
+        await tab.locator("[data-finding-title]").waitFor();
+        await tab
+          .getByRole("button", { name: "More actions", exact: true })
+          .click();
+        const report = tab
+          .locator('a[href*="/report"]')
+          .filter({ hasText: "Download report" });
+        await report.waitFor();
+        const url = new URL((await report.getAttribute("href"))!, origin);
+        assert.equal(url.searchParams.get("workspace"), selected);
+        assert.equal((await tabs.request.get(url.href)).status(), 200);
+        assert.equal(
+          (
+            await fetch(url, {
+              headers: { cookie: app.headers("user_outsider").cookie },
+            })
+          ).ok,
+          false,
+        );
+      }
+      for (const width of [1440, 390]) {
+        await shared.setViewportSize({ width, height: 844 });
+        await shared.goto(origin + destination);
+        await shared.locator("[data-finding-title]").waitFor();
+        await shared.keyboard.press("/");
+        await shared
+          .getByRole("searchbox", { name: "Search this workspace" })
+          .fill("order");
+        const address = origin + "/northwind/search#search?q=order";
+        await shared.waitForURL(address);
+        const result = shared.locator(".search-page [data-search-row]", {
+          hasText: "The order is lost",
+        });
+        await result.waitFor();
+        await shared.reload();
+        await result.waitFor();
+        assert.equal(shared.url(), address);
+        await result.click();
+        await shared.waitForURL(origin + titled);
+      }
+      await shared.goto(origin + "/northwind/settings/audit");
+      const [download] = await Promise.all([
+        shared.waitForEvent("download"),
+        shared
+          .getByRole("button", { name: "Download latest 100 events" })
+          .click(),
+      ]);
+      assert.equal(
+        new URL(download.url()).searchParams.get("workspace"),
+        company,
+      );
+      assert.equal(download.suggestedFilename(), "lux-audit.ndjson");
+      assert.equal(await download.failure(), null);
+      assert.ok(
+        !(await tabs.cookies()).some(
+          (cookie) => cookie.name === "lux_workspace",
+        ),
+      );
+    } finally {
+      await tabs.close();
+    }
+    const expired = app.headers(member, {
+      exp: Math.floor(Date.now() / 1000) - 300,
+    });
+    // Older search links open at their current address, also when the session has expired.
+    for (const [old, clean] of [
+      [
+        "/northwind/findings?search=cart&severity=high",
+        "/northwind/findings?severity=high#?search=cart",
+      ],
+      [
+        "/northwind/project/1/shop?search=cart&mode=dark",
+        "/northwind/project/1?mode=dark#?search=cart",
+      ],
+      ["/northwind/search?q=cart", "/northwind/search#search?q=cart"],
+      ["/search?q=cart", "/search#search?q=cart"],
+    ] as const) {
+      const response = await fetch(origin + old, {
+        headers: {
+          ...expired,
+          "sec-fetch-dest": "document",
+          accept: "text/html",
+        },
+        redirect: "manual",
+      });
+      assert.equal(response.status, 307, old);
+      assert.equal(
+        new URL(response.headers.get("location")!, origin).href,
+        origin + clean,
+      );
+      assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    }
+    for (const path of ["/privacy", "/terms"]) {
+      const publicPage = await fetch(origin + path);
+      const returning = await fetch(origin + path, {
+        headers: {
+          ...expired,
+          "sec-fetch-dest": "document",
+          accept: "text/html",
+        },
+        redirect: "manual",
+      });
+      assert.equal(returning.status, 200, path);
+      assert.equal(
+        returning.headers.get("cache-control"),
+        publicPage.headers.get("cache-control"),
+      );
+      assert.doesNotMatch(
+        returning.headers.get("cache-control") ?? "",
+        /no-store/,
+      );
+    }
+    for (const path of [
+      destination,
+      "/northwind/project/1",
+      "/northwind/agent/1",
+    ]) {
+      const nested = encodeURIComponent(path + "/the-order-is-lost");
+      const response = await fetch(
+        origin + path + "/the-order-is-lost?redirect_url=" + nested,
+        {
+          headers: {
+            ...expired,
+            "sec-fetch-dest": "document",
+            accept: "text/html",
+          },
+          redirect: "manual",
+        },
+      );
+      assert.equal(response.status, 307);
+      assert.equal(
+        new URL(response.headers.get("location")!, origin).href,
+        origin + path,
+      );
+      assert.doesNotMatch(
+        JSON.stringify([...response.headers]) + (await response.text()),
+        /the-order-is-lost/,
+      );
+    }
+    for (const root of [...publicRoots, "results"]) {
+      for (const suffix of ["-2", "co"]) {
+        const path = "/" + root + suffix + "/finding/ADM-1";
+        const response = await fetch(origin + path + "/private-title", {
+          headers: {
+            ...expired,
+            "sec-fetch-dest": "document",
+            accept: "text/html",
+          },
+          redirect: "manual",
+        });
+        assert.equal(response.status, 307, path);
+        assert.equal(
+          new URL(response.headers.get("location")!, origin).href,
+          origin + path,
+          path,
+        );
+        assert.doesNotMatch(
+          JSON.stringify([...response.headers]) + (await response.text()),
+          /private-title/,
+          path,
+        );
+      }
+    }
+    const stripped = await fetch(origin + titled, { redirect: "manual" });
+    assert.equal(stripped.status, 307);
+    assert.equal(
+      new URL(stripped.headers.get("location")!, origin).href,
+      origin + destination,
+    );
+    const signedOut = await fetch(origin + destination, { redirect: "manual" });
+    assert.equal(signedOut.status, 307);
+    const redirect = new URL(signedOut.headers.get("location")!, origin);
+    assert.equal(redirect.pathname, "/sign-in");
+    assert.equal(redirect.searchParams.get("redirect_url"), destination);
+    assert.ok(!(await signedOut.text()).includes("the-order-is-lost"));
+    const other = app.headers("user_token_email_" + randomUUID());
+    const refused = await fetch(origin + titled, {
+      headers: { cookie: other.cookie },
+      redirect: "manual",
+    });
+    assert.equal(refused.status, 307);
+    assert.equal(
+      new URL(refused.headers.get("location")!, origin).pathname,
+      destination,
+    );
+    assert.ok(!(await refused.text()).includes("the-order-is-lost"));
+    for (const path of [
+      destination,
+      "/northwind/finding/NOR-2",
+      "/unknown/finding/NOR-1",
+    ]) {
+      const response = await fetch(origin + path, {
+        headers: { cookie: other.cookie },
+      });
+      assert.equal(response.status, 404);
+      assert.doesNotMatch(
+        await response.text(),
+        /the-order-is-lost|The order is lost/,
+      );
+    }
+  }
+  if (parts.has("member")) {
+    for (const width of [1440, 390]) {
+      const context = await browser.newContext({
+        viewport: { width, height: 844 },
+        reducedMotion: "reduce",
+      });
+      try {
+        await context.route(clerk.issuer + "/**", (route) => route.abort());
+        const { id, run } = (
+          await pool.query(
+            "SELECT id,data->>'runId' AS run FROM lux_records WHERE owner=$1 AND kind='finding'",
+            [company],
+          )
+        ).rows[0];
+        const page = await context.newPage();
+        await page.goto(
+          await messageLink(
+            "email",
+            new PostgresStore(company),
+            origin,
+            "finding",
+            id,
+          ),
+        );
+        const login = new URL(page.url());
+        assert.equal(login.pathname, "/sign-in");
+        const back = login.searchParams.get("redirect_url");
+        assert.equal(back, destination);
+        await context.addCookies([
+          {
+            name: "__client_uat",
+            value: String(Math.floor(Date.now() / 1000)),
+            url: origin,
+          },
+          { name: "__session", value: app.token(member), url: origin },
+        ]);
+        const title = page.locator("[data-finding-title]");
+        for (const path of [
+          back,
+          destination + "/earlier-title",
+          "/#finding/" + id,
+        ]) {
+          await page.goto(origin + path);
+          await title.waitFor();
+          await page.waitForURL(origin + titled);
+          assert.match(await title.innerText(), /The order is lost/);
+          await page.reload();
+          await title.waitFor();
+          assert.equal(page.url(), origin + titled);
+        }
+        await restartConnection(page, "northwind");
+        const agent = origin + "/northwind/agent/1/checkout";
+        const checkout = page.getByRole("heading", {
+          name: "Checkout",
+          level: 1,
+          exact: true,
+        });
+        await page.goto(origin + "/#agent/" + companyAgent);
+        await page.waitForURL(agent);
+        await checkout.waitFor();
+        await page.reload();
+        await checkout.waitFor();
+        assert.equal(page.url(), agent);
+        const logs = origin + "/northwind/run/1/logs?finding=NOR-1";
+        await page.goto(origin + "/#logs/" + run + "?finding=" + id);
+        await page.waitForURL(logs);
+        await page
+          .getByLabel("Search records", { exact: true })
+          .first()
+          .waitFor();
+        await page.reload();
+        await page
+          .getByLabel("Search records", { exact: true })
+          .first()
+          .waitFor();
+        assert.equal(page.url(), logs);
+        await page
+          .getByRole("link", { name: "Back to finding" })
+          .first()
+          .click();
         await title.waitFor();
         await page.waitForURL(origin + titled);
-        assert.match(await title.innerText(), /The order is lost/);
-        await page.reload();
-        await title.waitFor();
-        assert.equal(page.url(), origin + titled);
-      }
-      await restartConnection(page, "northwind");
-      const agent = origin + "/northwind/agent/1/checkout";
-      const checkout = page.getByRole("heading", {
-        name: "Checkout",
-        level: 1,
-        exact: true,
-      });
-      await page.goto(origin + "/#agent/" + companyAgent);
-      await page.waitForURL(agent);
-      await checkout.waitFor();
-      await page.reload();
-      await checkout.waitFor();
-      assert.equal(page.url(), agent);
-      const logs = origin + "/northwind/run/1/logs?finding=NOR-1";
-      await page.goto(origin + "/#logs/" + run + "?finding=" + id);
-      await page.waitForURL(logs);
-      await page
-        .getByLabel("Search records", { exact: true })
-        .first()
-        .waitFor();
-      await page.reload();
-      await page
-        .getByLabel("Search records", { exact: true })
-        .first()
-        .waitFor();
-      assert.equal(page.url(), logs);
-      await page.getByRole("link", { name: "Back to finding" }).first().click();
-      await title.waitFor();
-      await page.waitForURL(origin + titled);
-      const rename = (name: string) =>
-        pool.query(
-          "UPDATE lux_records SET data=jsonb_set(data,'{title}',to_jsonb($3::text)) WHERE owner=$1 AND kind='finding' AND id=$2",
-          [company, id, name],
-        );
-      await rename("Search");
-      try {
-        const address = origin + destination + "/search";
-        await page.goto(address);
-        await title.waitFor();
-        assert.equal((await title.innerText()).trim(), "Search");
-        await page.goto(origin + "/northwind/findings");
-        await page.getByRole("link", { name: "Search", exact: true }).click();
-        await page.waitForURL(address);
-        await title.waitFor();
-        assert.equal((await title.innerText()).trim(), "Search");
-      } finally {
-        await rename("The order is lost");
-      }
+        const rename = (name: string) =>
+          pool.query(
+            "UPDATE lux_records SET data=jsonb_set(data,'{title}',to_jsonb($3::text)) WHERE owner=$1 AND kind='finding' AND id=$2",
+            [company, id, name],
+          );
+        await rename("Search");
+        try {
+          const address = origin + destination + "/search";
+          await page.goto(address);
+          await title.waitFor();
+          assert.equal((await title.innerText()).trim(), "Search");
+          await page.goto(origin + "/northwind/findings");
+          await page.getByRole("link", { name: "Search", exact: true }).click();
+          await page.waitForURL(address);
+          await title.waitFor();
+          assert.equal((await title.innerText()).trim(), "Search");
+        } finally {
+          await rename("The order is lost");
+        }
 
-      const personal = (
-        await pool.query("SELECT lux_workspace_slug($1) AS slug", [
-          "clerk:" + member,
-        ])
-      ).rows[0].slug;
-      const switcher = page.locator(
-        width === 390
-          ? ".mobile-topbar .workspace-switcher"
-          : ".lux-sidebar .workspace-switcher",
-      );
-      for (const [from, to] of [
-        ["runs", "runs"],
-        ["run/1/logs", "runs"],
-        ["check/1", "checks"],
-        ["reviews", "reviews"],
-        ["review/shop/site/1", "reviews"],
-      ] as const) {
-        const source = origin + "/northwind/" + from;
-        await page.goto(source);
-        await switcher.getByText("Northwind", { exact: true }).waitFor();
-        assert.equal(page.url(), source);
-        await switcher.click();
-        await page
-          .getByRole("menuitem", { name: "Switch workspace", exact: true })
-          .click();
-        await page.getByRole("menuitemradio", { name: /^Personal/ }).click();
-        await page.waitForURL(origin + "/" + personal + "/" + to);
-        await switcher.getByText("Personal", { exact: true }).waitFor();
-        assert.equal(page.url(), origin + "/" + personal + "/" + to);
+        const personal = (
+          await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+            "clerk:" + member,
+          ])
+        ).rows[0].slug;
+        const switcher = page.locator(
+          width === 390
+            ? ".mobile-topbar .workspace-switcher"
+            : ".lux-sidebar .workspace-switcher",
+        );
+        for (const [from, to] of [
+          ["runs", "runs"],
+          ["run/1/logs", "runs"],
+          ["check/1", "checks"],
+          ["reviews", "reviews"],
+          ["review/shop/site/1", "reviews"],
+        ] as const) {
+          const source = origin + "/northwind/" + from;
+          await page.goto(source);
+          await switcher.getByText("Northwind", { exact: true }).waitFor();
+          assert.equal(page.url(), source);
+          await switcher.click();
+          await page
+            .getByRole("menuitem", { name: "Switch workspace", exact: true })
+            .click();
+          await page.getByRole("menuitemradio", { name: /^Personal/ }).click();
+          await page.waitForURL(origin + "/" + personal + "/" + to);
+          await switcher.getByText("Personal", { exact: true }).waitFor();
+          assert.equal(page.url(), origin + "/" + personal + "/" + to);
+        }
+      } finally {
+        await context.close();
       }
-    } finally {
-      await context.close();
     }
   }
   for (const [[label, workspace], width] of releaseCases(
@@ -640,6 +656,7 @@ try {
     ] as const,
     [1440, 390],
   )) {
+    if (!parts.has(label)) continue;
     const slug = (
       await pool.query("SELECT lux_workspace_slug($1) AS slug", [
         workspace || owner,
