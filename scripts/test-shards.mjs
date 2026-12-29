@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 
+// These fail when the machine is slow, so they avoid machines with other work.
+const timedTests = ["test/enterprise-directory.ts"];
+
 export function balancedTestShards(files, durations, count, suite = "") {
   assert(Number.isInteger(count) && count >= 1 && count <= 8);
   assert.equal(new Set(files).size, files.length, "Duplicate test file.");
@@ -33,7 +36,11 @@ export function balancedTestShards(files, durations, count, suite = "") {
   )) {
     // A small inventory still needs a receipt from each machine.
     const empty = groups.filter((group) => !group.files.length);
-    const eligible = remaining === empty.length ? empty : groups;
+    const quiet = timedTests.includes(file)
+      ? groups.filter((_, index) => !reserved[index])
+      : [];
+    const eligible =
+      remaining === empty.length ? empty : quiet.length ? quiet : groups;
     const next = eligible.reduce((smallest, group) =>
       group.elapsed < smallest.elapsed ? group : smallest,
     );
