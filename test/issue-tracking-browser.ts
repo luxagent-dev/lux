@@ -26,6 +26,7 @@ const browser = await chromium.launch(
 );
 const admin = "user_admin",
   operator = "user_operator";
+const misaligned: string[] = [];
 try {
   const company = (
     await f.call(admin, "/workspaces", "POST", { name: "Fieldwork" })
@@ -66,6 +67,7 @@ try {
       assert.equal(result.status, 201, JSON.stringify(result.data));
       return result.data.id;
     };
+    const billing = await create("International billing and subscriptions");
     const website = await create("Website");
     const mobile = await create("Mobile app");
     const id = await create("Checkout");
@@ -138,6 +140,11 @@ try {
         workspace,
       );
     assert.equal((await save(mobile, "manual")).status, 200);
+    assert.equal((await save(billing, "high")).status, 200);
+    await f.pool.query(
+      "UPDATE lux_issue_routes SET label=$3 WHERE owner=$1 AND project_id=$2",
+      [owner, billing, "Billing and subscriptions engineering"],
+    );
     if (personal) {
       const old = await f.call(
         admin,
@@ -182,6 +189,23 @@ try {
         });
       });
       const shot = async (label: string) => {
+        const offsets = await page
+          .locator(".issue-rows .settings-row:not(.settings-row-action)")
+          .evaluateAll((rows) =>
+            rows.map((row) => {
+              const middle = (selector: string) => {
+                const r = row.querySelector(selector)!.getBoundingClientRect();
+                return (r.top + r.bottom) / 2;
+              };
+              return (
+                middle(".settings-row-label") - middle(".settings-row-value")
+              );
+            }),
+          );
+        assert(
+          offsets.every((offset) => Math.abs(offset) <= 1),
+          label + " has off-center values",
+        );
         assert(
           await page.evaluate(
             () =>
@@ -211,7 +235,57 @@ try {
         const main = page.locator(".workspace-settings-content");
         const row = main.getByRole("button", { name: /Checkout/ });
         await row.waitFor();
+        await page.evaluate(() => document.fonts.ready.then(() => true));
         await shot("projects");
+        const geometry = await main
+          .locator(".settings-row-action")
+          .evaluateAll((rows) => {
+            const middle = (rect: DOMRect) => (rect.top + rect.bottom) / 2;
+            return rows.map((row) => {
+              const box = (selector: string) =>
+                row.querySelector(selector)!.getBoundingClientRect();
+              const label = box(".settings-row-label");
+              const mode = box(".issue-mode");
+              const chevron = box(".settings-row-chevron svg");
+              const destination = row.querySelector(".issue-destination")!;
+              const icon = destination.querySelector(".service-logo");
+              const text = document.createRange();
+              text.selectNodeContents(destination.lastChild!);
+              const y = middle(row.getBoundingClientRect());
+              return {
+                left: label.left,
+                right: chevron.right,
+                centers: [
+                  middle(text.getBoundingClientRect()),
+                  middle(chevron),
+                  (label.top + mode.bottom) / 2,
+                  ...(icon ? [middle(icon.getBoundingClientRect())] : []),
+                ].map((v) => v - y),
+                fits:
+                  destination.scrollWidth <= destination.clientWidth + 1 &&
+                  mode.left === label.left,
+              };
+            });
+          });
+        assert.equal(geometry.length, 4);
+        for (const row of geometry)
+          if (
+            row.left !== geometry[0]!.left ||
+            row.right !== geometry[0]!.right ||
+            !row.fits ||
+            row.centers.some((delta) => Math.abs(delta) > 1.5)
+          )
+            misaligned.push(`${width}px ${JSON.stringify(row)}`);
+        if (!personal) {
+          await main
+            .getByRole("button", { name: /International billing/ })
+            .click();
+          await main
+            .getByText("Billing and subscriptions engineering", { exact: true })
+            .waitFor();
+          await shot("long-destination");
+          await main.getByRole("button", { name: "Issue tracking" }).click();
+        }
         if (personal && width === 1440) {
           await main.getByRole("button", { name: /Website/ }).click();
           await main.getByRole("button", { name: "Use this team" }).click();
@@ -310,6 +384,11 @@ try {
     assert.equal(linear.created.length, 1);
     linear.restore();
   }
+  assert.deepEqual(
+    misaligned,
+    [],
+    "Project labels, provider icons and chevrons should share the row center",
+  );
 } finally {
   await browser.close();
   await app.close();
