@@ -423,6 +423,7 @@ else{console.error('Unexpected gh '+a.join(' '));process.exit(1);}`,
       const r = runReceipt(id);
       artifacts[`${id}/queue-receipt-${r.sha}`] = { "receipt.json": r };
       artifacts[`${id}/queue-acceptance-runtime-0-${r.sha}`] = {
+        "test-results/extra.json": {},
         "test-results/verification.json": {
           sourceSha: r.sha,
           stages: [
@@ -491,6 +492,15 @@ child.execFileSync=(command,args,options)=>{
     );
     assert.equal(state.state, "validated");
     assert.equal(state.receipt.runId, 3);
+    await assert.rejects(
+      readFile(
+        join(
+          root,
+          "test-results/worker-cache/3/acceptance/test-results/extra.json",
+        ),
+      ),
+      { code: "ENOENT" },
+    );
     assert.equal(state.receipt.sha, historicalSha);
     assert.equal(state.sourceSha, sha);
     const unavailable = spawnSync(

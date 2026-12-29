@@ -136,7 +136,6 @@ export async function validateWorkerCache(
 const read = async (path) => JSON.parse(await readFile(path, "utf8"));
 const api = (path) =>
   JSON.parse(execute("gh", ["api", `repos/${repository}/${path}`]));
-const download = (runId, name, path) => get(runId, name, path);
 
 export async function restoreWorkerCache() {
   if (process.env.GITHUB_ACTIONS !== "true" || !process.env.GH_TOKEN) return;
@@ -171,7 +170,7 @@ export async function restoreWorkerCache() {
     );
     if (!artifact) continue;
     const attempt = resolve(directory, String(run.id));
-    await download(run.id, artifact.name, attempt);
+    await get(run.id, artifact.name, attempt, { expected: ["receipt.json"] });
     const receipt = await read(`${attempt}/receipt.json`);
     assert.equal(receipt.sha, artifact.name.slice("queue-receipt-".length));
     try {
@@ -212,7 +211,9 @@ export async function restoreWorkerCache() {
       )
     )
       continue;
-    await download(run.id, acceptance, `${attempt}/acceptance`);
+    await get(run.id, acceptance, `${attempt}/acceptance`, {
+      select: ["test-results/verification.json", "test-results/ci-budget.json"],
+    });
     const verification = await read(
       `${attempt}/acceptance/test-results/verification.json`,
     );
@@ -233,7 +234,9 @@ export async function restoreWorkerCache() {
     const validation = { receipt, verification, budget };
     const expected = { runId: run.id, runAttempt: run.run_attempt };
     await validateWorkerCache(validation, expected);
-    await download(run.id, worker, `${attempt}/image`);
+    await get(run.id, worker, `${attempt}/image`, {
+      expected: ["receipt.json", "worker.oci"],
+    });
     assert.deepEqual(await read(`${attempt}/image/receipt.json`), receipt);
     const archive = `${attempt}/image/worker.oci`;
     await validateWorkerCache(validation, expected, archive);
