@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { installLinearFixture } from "./linear-fixture.ts";
+import { seal } from "../src/secrets.ts";
 import { deliverProjectIssue } from "../src/issue-dispatch.ts";
 
 test(
@@ -222,6 +223,68 @@ test(
     await connect();
     await deliverProjectIssue(f.pool);
     assert.equal((await call(settings)).data.route.active, false);
+    // A draft is only a URL. Recheck repository visibility before returning it.
+    await f.pool.query(
+      "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,5,'fieldwork',7,$2)",
+      [owner, seal("offline", owner + ":5:github:access")],
+    );
+    let isPrivate = true,
+      reads = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      assert.equal(request.method, "GET");
+      assert.equal(
+        new URL(request.url).pathname,
+        "/user/installations/5/repositories",
+      );
+      reads++;
+      return Response.json({
+        total_count: 2,
+        repositories: [
+          { full_name: "fieldwork/public", id: 1, private: false },
+          { full_name: "fieldwork/checkout", id: 2, private: isPrivate },
+        ],
+      });
+    };
+    try {
+      const repo = await options("github");
+      assert.equal(repo.destination, "2");
+      assert.equal(
+        (await save(route(repo, next.data.revision, "all"))).status,
+        400,
+      );
+      const manual = await save(route(repo, next.data.revision));
+      assert.equal(manual.status, 200);
+      const gitFinding = await finding();
+      const beforeReads = reads;
+      const gitPreview = await preview(gitFinding);
+      assert.equal(reads, beforeReads);
+      assert.equal(await deliverProjectIssue(f.pool), false);
+      const draft = () =>
+        call(
+          base,
+          "POST",
+          { findingId: gitFinding, preview: gitPreview.data.preview },
+          member,
+        );
+      const url = new URL((await draft()).data.draft);
+      assert.equal(url.pathname, "/fieldwork/checkout/issues/new");
+      assert.equal(url.searchParams.get("body"), gitPreview.data.issue.body);
+      isPrivate = false;
+      assert.equal((await draft()).status, 409);
+      const lux = await save(
+        route(
+          { tracker: "lux", connection: "", destination: "" },
+          manual.data.revision,
+        ),
+      );
+      assert.equal(lux.status, 200);
+      assert.equal((await draft()).status, 409);
+      assert.equal((await preview(old)).data.link.tracker, "linear");
+    } finally {
+      globalThis.fetch = original;
+    }
     assert.equal(sent.length, 1);
   },
 );

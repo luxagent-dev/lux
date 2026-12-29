@@ -153,6 +153,7 @@ export async function saveIssueRoute(
       value.tracker === "jira",
     "This tracker only supports manual creation.",
   );
+  await store.get("project", id);
   const selected = (await destinations(store, value.tracker)).find(
     (o) =>
       o.destination === value.destination && o.connection === value.connection,
