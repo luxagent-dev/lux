@@ -464,7 +464,7 @@ export class GithubQueue {
       : await this.api(
           "/actions/workflows/queue-integration.yml/runs?event=workflow_dispatch&per_page=50",
         );
-    const run = entry.integrationRunId
+    let run = entry.integrationRunId
       ? await this.api(`/actions/runs/${entry.integrationRunId}`)
       : response.workflow_runs.find(
           (r) =>
@@ -472,6 +472,11 @@ export class GithubQueue {
             r.head_branch === "main" &&
             r.head_repository.full_name === repository,
         );
+    // The end of a run starts this job, but GitHub's list can still show the run
+    // as unfinished. Nothing else would start this job again.
+    const ended = this.options.finishedRun;
+    if (run && ended?.id === run.id && ended.run_attempt === run.run_attempt)
+      run = ended;
     if (run) {
       assert(names.includes(run.display_title));
       assert.equal(run.head_branch, "main");
