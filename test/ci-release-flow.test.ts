@@ -53,7 +53,7 @@ test("the workflow matrix and receipt contract require the same complete partiti
   const plan = partitionPlan(
     {
       unit: ["test/a.test.ts", "test/d.test.ts"],
-      browser: ["test/b.ts", "test/e.ts"],
+      browser: ["test/b.ts", "test/e.ts", "test/h.ts"],
       hosted: ["test/c.ts", "test/f.ts", "test/g.ts"],
     },
     counts,
