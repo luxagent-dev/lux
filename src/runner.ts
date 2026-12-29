@@ -974,27 +974,44 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     }
   }
 
+  private async savedEvidence(run: Run, id: string) {
+    try {
+      const evidence = await this.store.get("evidence", id);
+      return evidence.runId === run.id ? evidence : undefined;
+    } catch (error) {
+      if (error instanceof UserError && [403, 404].includes(error.status))
+        return undefined;
+      throw error;
+    }
+  }
   async evidenceFor(run: Run, ids: string[]): Promise<Evidence[]> {
-    const saved = await this.store.forRun("evidence", run.id, false);
+    // A long run saves hundreds of records, mostly model steps. List them only
+    // for an ID that isn't a saved record's own.
+    let listed: Promise<Evidence[]> | undefined;
     return Promise.all(
       ids.map(async (id) => {
-        const record = saved.find(
-          (e) =>
-            e.id === id ||
-            (e.kind !== "trace" && e.trace?.source === `evidence:${id}`),
-        );
-        ensure(
-          record,
-          `Evidence reference ${id} is not saved in this run. Use inspect_run to get saved evidence IDs, then retry the report or continue testing. Recent saved test evidence: ${JSON.stringify(
-            recentTestEvidence(saved, 6, 2).map((e) => ({
-              id: e.id,
-              url: e.observation.url?.slice(0, 200),
-              kind: e.kind,
-              createdAt: e.createdAt,
-            })),
-          )}`,
-        );
-        const e = await this.store.hydrate(record);
+        let e = await this.savedEvidence(run, id);
+        if (!e) {
+          const saved = await (listed ??= Promise.resolve(
+            this.store.forRun("evidence", run.id, false),
+          ));
+          const record = saved.find(
+            (item) =>
+              item.kind !== "trace" && item.trace?.source === `evidence:${id}`,
+          );
+          ensure(
+            record,
+            `Evidence reference ${id} is not saved in this run. Use inspect_run to get saved evidence IDs, then retry the report or continue testing. Recent saved test evidence: ${JSON.stringify(
+              recentTestEvidence(saved, 6, 2).map((e) => ({
+                id: e.id,
+                url: e.observation.url?.slice(0, 200),
+                kind: e.kind,
+                createdAt: e.createdAt,
+              })),
+            )}`,
+          );
+          e = await this.store.hydrate(record);
+        }
         ensure(e.kind !== "trace", "Model trace text is not test evidence.");
         return e;
       }),
