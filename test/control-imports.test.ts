@@ -50,3 +50,25 @@ test("worker message links load without app or dashboard modules", () => {
     { cwd: new URL("..", import.meta.url), stdio: "pipe" },
   );
 });
+
+test("finding list history loads without the public page catalog", () => {
+  const entry = "./web/finding-view-memory.ts";
+  execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { registerHooks } from "node:module";
+       import { pathToFileURL } from "node:url";
+       const catalog = pathToFileURL("app/content-pages.ts").href;
+       registerHooks({ resolve(specifier, context, next) {
+         const resolved = next(specifier, context);
+         if (resolved.url === catalog)
+           throw new Error("Finding list history loaded public pages through " + context.parentURL);
+         return resolved;
+       }});
+       await import(${JSON.stringify(entry)});`,
+    ],
+    { cwd: new URL("..", import.meta.url), stdio: "pipe" },
+  );
+});
