@@ -12,6 +12,7 @@ import {
   type InvitationLink,
   createPasswordReset,
   localAccount,
+  localDirectory,
   localOwner,
   pendingReset,
   readSession,
@@ -132,6 +133,32 @@ test(
           ),
         );
         assert.equal(await personIn(memberSession), member);
+        const saved = (await readSession(memberSession.value))!;
+        await localDirectory.requireActiveSession(
+          localOwner(member),
+          saved.sessionId,
+        );
+        await assert.rejects(
+          localDirectory.requireActiveSession(
+            localOwner(member),
+            saved.sessionId.split(".").slice(0, 2).join("."),
+          ),
+          /session.*expired or been revoked/i,
+        );
+        const expires = Number(memberSession.value.split(".")[0]) * 1000;
+        const originalNow = Date.now;
+        Date.now = () => expires;
+        try {
+          await assert.rejects(
+            localDirectory.requireActiveSession(
+              localOwner(member),
+              saved.sessionId,
+            ),
+            /session.*expired or been revoked/i,
+          );
+        } finally {
+          Date.now = originalNow;
+        }
         assert.equal(
           await personIn(await signIn("member@example.test", password)),
           member,
@@ -150,6 +177,13 @@ test(
         assert.equal(rows[0].revoked_at, null);
         // The owner can still restore access without email.
         assert.equal(await personIn(await chooseWithLink(member)), member);
+        await assert.rejects(
+          localDirectory.requireActiveSession(
+            localOwner(member),
+            saved.sessionId,
+          ),
+          /session.*expired or been revoked/i,
+        );
         // Linking single sign-on leaves the password in place.
         assert.equal(await personIn(await sso("member@example.test")), member);
         await signIn("member@example.test", password);

@@ -5,6 +5,7 @@
 // replaced before its removal is confirmed.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { blockedAccounts, savedAddresses } from "./clerk-accounts.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { enterpriseStorage } from "./enterprise-storage.ts";
 import { PostgresStore } from "../src/postgres.ts";
@@ -277,6 +278,36 @@ try {
     const ended = await afterChange(change);
     assert.equal(ended.queuedStart, undefined, change);
     assert.match(ended.queuedStartError!, reason);
+  }
+  await queueFromAgent();
+  for (let outage = 0; outage < 5; outage++) {
+    savedAddresses.set(admin, "unavailable");
+    try {
+      await startQueuedRun(north.store, north.agents[2].id);
+      assert.equal(
+        (await north.store.get("agent", north.agents[2].id)).queuedStart
+          ?.reason,
+        "retry",
+      );
+    } finally {
+      savedAddresses.delete(admin);
+    }
+    await startQueuedRun(north.store, north.agents[2].id);
+    assert.equal(
+      (await north.store.get("agent", north.agents[2].id)).queuedStart?.reason,
+      "workspace_capacity",
+    );
+  }
+  await north.call(`/agents/${north.agents[2].id}/queued-start`, "DELETE");
+  await queueFromAgent();
+  blockedAccounts.add(admin);
+  try {
+    await startQueuedRun(north.store, north.agents[2].id);
+    const ended = await north.store.get("agent", north.agents[2].id);
+    assert.equal(ended.queuedStart, undefined);
+    assert.match(ended.queuedStartError!, /account access is disabled/i);
+  } finally {
+    blockedAccounts.delete(admin);
   }
   assert.equal(
     (await north.call(`/agents/${north.agents[2].id}/runs`, "POST", {})).status,
