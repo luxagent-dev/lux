@@ -111,12 +111,13 @@ export default function LocalAuthForm({
     start(async () => {
       const next = await action(result, data);
       setSubmitted(next);
+      // The fragment never leaves the browser here, so it keeps its search
+      // words. Leave explicit return addresses alone.
       if (next.destination)
         window.location.assign(
-          localAuthRedirect(
-            next.destination,
-            hidden.redirect_url === "/" ? window.location.hash : "",
-          ),
+          next.destination === "/" && hidden.redirect_url === "/"
+            ? "/" + window.location.hash
+            : next.destination,
         );
     });
   }

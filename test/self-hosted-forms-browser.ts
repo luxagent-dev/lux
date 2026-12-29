@@ -367,9 +367,10 @@ try {
   ).rows[0].slug;
   const filters = "?severity=high&snooze=all";
   const destination = "/" + slug + "/findings" + filters;
-  for (const [link, documentPath] of [
-    [destination, destination],
-    ["/#findings" + filters, "/"],
+  const words = "search=coupon";
+  for (const [link, documentPath, landing] of [
+    [destination, destination, destination],
+    ["/#findings" + filters + "&" + words, "/", destination + "#?" + words],
   ] as const) {
     const filtered = await browser.newPage();
     await filtered.goto(origin + link);
@@ -385,12 +386,14 @@ try {
     });
     await filtered.getByRole("button", { name: "Sign in" }).click();
     await filtered.locator('[data-inbox-ready="true"]').waitFor();
-    await filtered.waitForURL(origin + destination);
-    assert.equal(filtered.url(), origin + destination);
+    await filtered.waitForURL(origin + landing);
+    assert.equal(filtered.url(), origin + landing);
     assert.deepEqual(documents, [origin + documentPath]);
     await filtered.close();
   }
-  checks.push("Signing in returns to the filtered list in one load");
+  checks.push(
+    "Signing in with a password keeps the filters and search in one load",
+  );
 
   const signInAgain = async () => {
     await page.getByLabel("Email", { exact: true }).fill(resetEmail);
