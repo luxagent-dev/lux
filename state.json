@@ -39400,11 +39400,19 @@
       "number": 1779,
       "head": "8a2453c8c918e178bf7f89447c19bd4c83de109d",
       "devSha": "8a2453c8c918e178bf7f89447c19bd4c83de109d",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-29T10:01:56.738Z",
       "requestedAt": "2026-12-29T10:01:43.000Z",
       "separateRelease": true,
-      "checkId": 162408189868
+      "checkId": 162408189868,
+      "base": "c12aa48c02069fa19d980cb015e54fbbed52b49a",
+      "candidate": {
+        "sha": "b679d5676a933ece6aeb1ec2fea59620f8b997f6",
+        "tree": "ce05d3594be32c0f3eac1425c25f3ab4806c43d3",
+        "base": "c12aa48c02069fa19d980cb015e54fbbed52b49a",
+        "head": "8a2453c8c918e178bf7f89447c19bd4c83de109d",
+        "branch": "lux-queue/candidate/1779-8a2453c8c918-c12aa48c0206"
+      }
     }
   ],
   "release": null,
