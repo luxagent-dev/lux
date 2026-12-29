@@ -433,7 +433,7 @@ test("manual main validation cannot check another branch or bypass queued candid
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
   const snippet = /<<'JS'\n([\s\S]*?)\nJS/.exec(
-    workflow.jobs.services.steps[0].run,
+    workflow.jobs.admit.steps[0].run,
   )![1];
   assert(snippet, "The candidate admission script is required.");
   // The queue history is past 1 MiB, where GitHub sends only the raw file and

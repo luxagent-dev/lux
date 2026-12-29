@@ -86,7 +86,8 @@ const limits = {
   quick: { passMs: 45_000 },
   full: { passMs: 240_000 },
   usage: { passMs: 90_000 },
-  stepMs: 20_000,
+  // Tests shorten this limit, because they wait it out on purpose.
+  stepMs: Number(process.env.LUX_SYNTHETIC_STEP_MS) || 20_000,
   // Tests shorten this pause, because they fail dozens of steps on purpose.
   retryDelayMs: Number(process.env.LUX_SYNTHETIC_RETRY_DELAY_MS) || 5_000,
   failureDirs: 10,
@@ -285,20 +286,26 @@ const fullSteps: Record<string, (context: Context) => Promise<string | void>> =
           problems.push(`${response.status()} from ${response.url()}`);
       });
       try {
-        const state = page.waitForResponse(
-          (response) =>
-            new URL(response.url()).pathname === "/api/state" &&
-            response.request().method() === "GET",
-          { timeout: limits.stepMs * 2 },
-        );
+        const timeout = limits.stepMs * 2;
         await page.goto(
           `${origin}/sign-in?__clerk_ticket=${encodeURIComponent(signInToken)}`,
         );
-        const stateResponse = await state;
+        await page.waitForURL((url) => !url.pathname.startsWith("/sign-in"), {
+          timeout,
+        });
+        // The page arrives with its state and reads it again only 30 seconds
+        // later, so read it here with the browser's session instead of waiting.
+        const state = await page.request.get(`${origin}/api/state`, {
+          timeout,
+        });
         check(
-          stateResponse.status() === 200,
-          `Workspace state returned ${stateResponse.status()}.`,
+          state.status() === 200,
+          `Workspace state returned ${state.status()}.`,
         );
+        await page
+          .getByRole("link", { name: "Findings", exact: true })
+          .first()
+          .waitFor({ timeout });
         for (const section of appSections) {
           await page.goto(`${origin}/#${section}`);
           await page.waitForLoadState("networkidle", {
