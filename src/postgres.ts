@@ -307,8 +307,10 @@ export class PostgresStore implements Storage {
        AND NOT (data ? 'duplicateOf') AND ($6::text IS NULL OR id::text=$6)
        ORDER BY CASE WHEN data->>'fingerprint'=$7 THEN 1 ELSE 0 END DESC,
        CASE WHEN data->>'surface'=$3 THEN 1 ELSE 0 END DESC,
+       -- Without words to search for, every rank is zero.
+       CASE WHEN numnode(plainto_tsquery('simple', $4))=0 THEN 0 ELSE
        ts_rank_cd(to_tsvector('simple', coalesce(data->>'title','') || ' ' || coalesce(data->>'expected','') || ' ' || coalesce(data->>'actual','')),
-         plainto_tsquery('simple', $4)) DESC, sequence DESC LIMIT 11 OFFSET $5`,
+         plainto_tsquery('simple', $4)) END DESC, sequence DESC LIMIT 11 OFFSET $5`,
       [
         this.owner,
         projectId,
