@@ -11,6 +11,11 @@ import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
+import {
+  recordReservation,
+  reserveMonthlyAllowance,
+} from "../src/account-allowances.ts";
+import { lockHostedAdmission } from "../src/hosted-capacity.ts";
 import { Runner } from "../src/runner.ts";
 import { AnthropicAgentsAPI } from "../src/anthropic-provider.ts";
 import { reconcileVanillaRun } from "../src/vanilla.ts";
@@ -178,6 +183,18 @@ test(
         sessionAttempt: randomUUID(),
         nativeBrowserReadyAt: new Date().toISOString(),
         actions: 8,
+      });
+      await store.transaction(async () => {
+        await lockHostedAdmission(store);
+        await reserveMonthlyAllowance(store, agent.maxCostCents, 10000);
+        await recordReservation(
+          store,
+          run.id,
+          run.sessionAttempt!,
+          25,
+          agent.maxCostCents,
+          "hosted",
+        );
       });
       await store.query(
         "INSERT INTO lux_sessions(session_id,run_id,owner,attempt_id,phase) VALUES($1,$2,$3,$4,'explore')",

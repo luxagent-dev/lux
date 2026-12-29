@@ -30,16 +30,25 @@ export async function requireProjectAllowance(
   store: PostgresStore,
   projectId: string,
   cents: number,
+  reservationMonth?: string,
 ) {
   const { limits } = await projectLimits(store, projectId);
-  if (limits.monthlyCents === null && limits.concurrentRuns === null) return;
+  if (
+    limits.monthlyCents === null &&
+    (reservationMonth || limits.concurrentRuns === null)
+  )
+    return;
   const row = (
     await store.query(
-      "SELECT COALESCE(sum(COALESCE(r.charged_cents,r.reserved_cents)) FILTER(WHERE r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS cents,count(*) FILTER(WHERE r.settled_at IS NULL)::int AS active FROM lux_reservations r JOIN lux_run_attribution a ON a.owner=r.owner AND a.run_id=r.run_id WHERE r.owner=$1 AND a.project_id=$2",
-      [store.owner, projectId],
+      "SELECT COALESCE(sum(COALESCE(r.charged_cents,r.reserved_cents)) FILTER(WHERE r.month=COALESCE($3::date,date_trunc('month',now() AT TIME ZONE 'UTC')::date)),0)::int AS cents,count(*) FILTER(WHERE r.settled_at IS NULL)::int AS active FROM lux_reservations r JOIN lux_run_attribution a ON a.owner=r.owner AND a.run_id=r.run_id WHERE r.owner=$1 AND a.project_id=$2",
+      [store.owner, projectId, reservationMonth],
     )
   ).rows[0];
-  if (limits.concurrentRuns !== null && row.active >= limits.concurrentRuns)
+  if (
+    !reservationMonth &&
+    limits.concurrentRuns !== null &&
+    row.active >= limits.concurrentRuns
+  )
     throw new AdmissionCapacityError(
       "project_capacity",
       "This project's concurrent run limit is reached.",
