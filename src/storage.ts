@@ -38,7 +38,11 @@ export interface Storage {
   ): Result<Records["finding"][]>;
   findingHistory(projectId: string, rootIds: string[]): Result<FindingHistory>;
   list<K extends keyof Records>(kind: K): Result<Records[K][]>;
-  listRuns(selection: RunSelection): Result<Run[]>;
+  // Name the fields a list needs. A saved run also holds its settings and report.
+  listRuns<K extends keyof Run = keyof Run>(
+    selection: RunSelection,
+    fields?: readonly K[],
+  ): Result<Pick<Run, K>[]>;
   get<K extends keyof Records>(kind: K, id: string): Result<Records[K]>;
   insert<K extends keyof Records>(
     kind: K,
@@ -55,10 +59,15 @@ export interface Storage {
     id: string,
     changes: Partial<Omit<Records[K], keyof RecordBase>>,
   ): Result<Records[K]>;
+  // Numbers these agents from 1 in the custom order. Agents that already have
+  // their number are not written.
+  orderAgents(ids: string[]): Result<void>;
   forRun<K extends "event" | "evidence" | "finding" | "coverage" | "resource">(
     kind: K,
     runId: string,
     hydrate?: boolean,
+    // Reads only these records of the run.
+    ids?: string[],
   ): Result<Records[K][]>;
   screenshotBytes(runId: string): Result<number>;
   event(runId: string, message: string): Result<Records["event"]>;

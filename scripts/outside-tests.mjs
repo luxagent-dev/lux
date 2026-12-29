@@ -1,5 +1,7 @@
 // Runs the browser tests that a release leaves out, and repeats the browser
-// tests of a release on one commit. Nothing here can stop a merge or a release.
+// tests of a release on one commit. It also runs the hosted tests once. All of
+// them check every pair of widths and color schemes, which a release does not.
+// Nothing here can stop a merge or a release.
 //
 //   plan     prints the machines of one run as a job matrix
 //   files    prints the tests of a group
@@ -31,7 +33,7 @@ export function groupFiles(inventory, tests = "") {
     );
   return chosen.length
     ? { chosen }
-    : { outside: [...inventory.outside], release };
+    : { outside: [...inventory.outside], release, hosted: inventory.hosted };
 }
 
 /** @returns {Machine[]} */
@@ -39,8 +41,10 @@ export function outsidePlan(groups, rounds = "3") {
   assert(/^([1-9]|1[0-9]|20)$/.test(rounds), "Choose between 1 and 20 rounds.");
   return Array.from({ length: Number(rounds) }, (_, round) =>
     Object.keys(groups).flatMap((group) => {
+      // Releases repeat these often enough. One round covers every pair.
+      if (group === "hosted" && round) return [];
       // The other groups have few tests.
-      const shards = group === "release" ? 3 : 1;
+      const shards = ["release", "hosted"].includes(group) ? 3 : 1;
       return Array.from({ length: shards }, (_, shard) => ({
         group,
         shard: shard + 1,
@@ -186,10 +190,10 @@ if (
     const results = countResults(
       JSON.parse(MACHINES),
       (name) => {
-        const path = join(RESULTS, name, "suite-browser.json");
-        return existsSync(path)
-          ? JSON.parse(readFileSync(path, "utf8"))
-          : undefined;
+        const path = ["browser", "hosted"]
+          .map((kind) => join(RESULTS, name, `suite-${kind}.json`))
+          .find((path) => existsSync(path));
+        return path ? JSON.parse(readFileSync(path, "utf8")) : undefined;
       },
       COMMIT,
     );

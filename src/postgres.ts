@@ -21,7 +21,11 @@ import {
   finalizeFinding,
   bumpFindingRevision,
 } from "./finding-history.ts";
-import type { KnownFindingsQuery, FindingVerdict } from "./finding-history.ts";
+import type {
+  HistoryRun,
+  KnownFindingsQuery,
+  FindingVerdict,
+} from "./finding-history.ts";
 import {
   queueNotReproduced,
   queueReportedFinding,
@@ -307,8 +311,10 @@ export class PostgresStore implements Storage {
        AND NOT (data ? 'duplicateOf') AND ($6::text IS NULL OR id::text=$6)
        ORDER BY CASE WHEN data->>'fingerprint'=$7 THEN 1 ELSE 0 END DESC,
        CASE WHEN data->>'surface'=$3 THEN 1 ELSE 0 END DESC,
+       -- Without words to search for, every rank is zero.
+       CASE WHEN numnode(plainto_tsquery('simple', $4))=0 THEN 0 ELSE
        ts_rank_cd(to_tsvector('simple', coalesce(data->>'title','') || ' ' || coalesce(data->>'expected','') || ' ' || coalesce(data->>'actual','')),
-         plainto_tsquery('simple', $4)) DESC, sequence DESC LIMIT 11 OFFSET $5`,
+         plainto_tsquery('simple', $4)) END DESC, sequence DESC LIMIT 11 OFFSET $5`,
       [
         this.owner,
         projectId,
@@ -332,11 +338,21 @@ export class PostgresStore implements Storage {
     ).rows.map((row) => row.data as Records["finding"]);
     const runs = (
       await this.query(
-        `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-       AND (id=ANY($2::uuid[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[])) ORDER BY sequence DESC`,
+        // Many runs can find the same bug, and a saved run also holds its task
+        // and report. Unpack each run once and return a HistoryRun.
+        `SELECT jsonb_strip_nulls(jsonb_build_object(
+         'id',run->'id','createdAt',run->'createdAt','updatedAt',run->'updatedAt','state',run->'state',
+         'uncertainWrite',run->'uncertainWrite','fixResult',run->'fixResult',
+         'fixCheck',CASE WHEN checked IS NOT NULL THEN jsonb_build_object('findingId',checked) END,
+         'snapshot',jsonb_build_object('agent',jsonb_build_object('role',run#>'{snapshot,agent,role}')))) AS data
+       FROM (SELECT data||'{}'::jsonb AS run,sequence,
+           COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId') AS checked
+         FROM lux_records WHERE owner=$1 AND kind='run'
+         AND (id=ANY($2::uuid[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[])) OFFSET 0) saved
+       ORDER BY sequence DESC`,
         [this.owner, findings.map((f) => f.runId), findings.map((f) => f.id)],
       )
-    ).rows.map((row) => row.data as Records["run"]);
+    ).rows.map((row) => row.data as HistoryRun);
     return { findings, runs };
   }
   async list<K extends keyof Records>(kind: K): Promise<Records[K][]> {
@@ -381,9 +397,16 @@ export class PostgresStore implements Storage {
     if (kind === "agent" && data.model) data.model = currentModel(data.model);
     return data;
   }
-  async listRuns(selection: RunSelection): Promise<Run[]> {
+  async listRuns<K extends keyof Run = keyof Run>(
+    selection: RunSelection,
+    fields?: readonly K[],
+  ): Promise<Pick<Run, K>[]> {
     const result = await this.query(
-      `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+      `SELECT ${
+        fields
+          ? "(SELECT jsonb_object_agg(key,value) FROM jsonb_each(data) WHERE key=ANY($5))"
+          : "data"
+      } AS data FROM lux_records WHERE owner=$1 AND kind='run'
        AND ($2::text IS NULL OR data->>'agentId'=$2)
        AND ($3::text IS NULL OR data#>>'{snapshot,project,id}'=$3)
        AND (NOT $4::boolean OR jsonb_typeof(data->'repair')='object')
@@ -393,9 +416,10 @@ export class PostgresStore implements Storage {
         selection.agentId ?? null,
         selection.projectId ?? null,
         !!selection.repairOnly,
+        ...(fields ? [fields] : []),
       ],
     );
-    return result.rows.map((row) => row.data as Run);
+    return result.rows.map((row) => row.data as Pick<Run, K>);
   }
   // Checks that an insert may proceed. Returns the saved record when this trace
   // step was already saved.
@@ -797,17 +821,36 @@ export class PostgresStore implements Storage {
     }
     return updated;
   }
+  async orderAgents(ids: string[]): Promise<void> {
+    const { rows } = await this.query(
+      `UPDATE lux_records AS agent
+       SET data=jsonb_strip_nulls(agent.data || jsonb_build_object('listOrder',place.number,'updatedAt',$3::text))
+       FROM unnest($2::uuid[]) WITH ORDINALITY AS place(id,number)
+       WHERE agent.owner=$1 AND agent.kind='agent' AND agent.id=place.id
+         AND agent.data->'listOrder' IS DISTINCT FROM to_jsonb(place.number)
+       RETURNING agent.id::text`,
+      [this.owner, ids, new Date().toISOString()],
+    );
+    const changed = new Set(rows.map((row) => row.id as string));
+    for (const id of ids)
+      if (changed.has(id)) this.noteAuditResource("agent", id, "update");
+  }
   async forRun<
     K extends "event" | "evidence" | "finding" | "coverage" | "resource",
-  >(kind: K, runId: string, hydrate = true): Promise<Records[K][]> {
+  >(
+    kind: K,
+    runId: string,
+    hydrate = true,
+    ids?: string[],
+  ): Promise<Records[K][]> {
     ensure(validId(runId), "run not found.", 404);
     const result = await this.query(
       `SELECT related.data FROM lux_records AS run
        LEFT JOIN lux_records AS related ON related.owner=run.owner
-         AND related.kind=$2 AND related.data->>'runId'=$3
+         AND related.kind=$2 AND related.data->>'runId'=$3${ids ? " AND related.id=ANY($4::uuid[])" : ""}
        WHERE run.owner=$1 AND run.kind='run' AND run.id=$3::uuid
        ORDER BY related.sequence`,
-      [this.owner, kind, runId],
+      [this.owner, kind, runId, ...(ids ? [ids.filter(validId)] : [])],
     );
     ensure(result.rows.length, "run not found.", 404);
     if (kind === "evidence" && (await evidenceExpired(this, runId))) return [];

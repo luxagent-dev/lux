@@ -810,6 +810,8 @@ export interface Run extends RecordBase {
   nativeBrowserStartedAt?: string;
   nativeBrowserReadyAt?: string;
   repair?: RepairPlan;
+  // Verified at request time, separate from the plan sent to the model.
+  repairRequesterId?: number;
   repairResult?: RepairResult;
   repairPublishing?: boolean;
   // The commit Lux made for this fix, saved before any branch points at it.

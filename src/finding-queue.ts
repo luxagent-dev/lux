@@ -44,7 +44,13 @@ import {
   findingTeamInviteSchema,
   findingTeamInviteAcceptSchema,
 } from "./finding-team-inputs.ts";
-import { findingResolutionSql, findingResolutions } from "./fix-check.ts";
+import {
+  checkedFindingSql,
+  findingResolutionSql,
+  findingResolutions,
+  resolutionRunSql,
+} from "./fix-check.ts";
+import type { ResolutionRun } from "./fix-check.ts";
 import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import { findingTagsSchema, sameFindingTags } from "./finding-tags.ts";
 import {
@@ -315,11 +321,13 @@ export async function listFindingQueue(
     const runs = runIds.length
       ? (
           await store.query(
-            `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-         AND (id=ANY($2::uuid[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[]))`,
+            // Only fix checks decide a resolution.
+            `SELECT ${resolutionRunSql} AS data FROM lux_records WHERE owner=$1 AND kind='run'
+         AND (id=ANY($2::uuid[]) OR ${checkedFindingSql}=ANY($3::text[]))
+         AND ${checkedFindingSql} IS NOT NULL`,
             [store.owner, runIds, rootIds],
           )
-        ).rows.map(({ data }) => data as import("./domain.ts").Run)
+        ).rows.map(({ data }) => data as ResolutionRun)
       : [];
     return { findings, runs };
   };
@@ -832,8 +840,10 @@ export async function storeForFindingMember(
     return store;
   }
   const result = await store.query(
-    `SELECT r.owner FROM lux_records r WHERE r.kind='finding' AND r.id=$1 AND
-     (r.owner=$2 OR EXISTS (SELECT 1 FROM lux_finding_team_members m WHERE m.owner=r.owner AND m.user_id=$3))`,
+    // Name the owners to search. Without them, Postgres reads every customer's
+    // findings.
+    `SELECT r.owner FROM lux_records r WHERE r.kind='finding' AND r.id=$1 AND r.owner IN (
+       SELECT $2::text UNION SELECT owner FROM lux_finding_team_members WHERE user_id=$3)`,
     [z.string().uuid().parse(findingId), userOwner, userId],
   );
   ensure(result.rows[0], "Finding not found.", 404);

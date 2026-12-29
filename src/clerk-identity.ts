@@ -66,6 +66,16 @@ async function activeUser(owner: string) {
 }
 
 export const clerkDirectory: IdentityDirectory = {
+  async githubUserId(owner) {
+    const user = await activeUser(owner);
+    const linked = user.externalAccounts.filter(
+      (account) =>
+        (account.provider === "oauth_github" ||
+          account.provider === "github") &&
+        account.verification?.status === "verified",
+    );
+    if (linked.length === 1) return linked[0]!.providerUserId;
+  },
   async requireActiveAccount(owner) {
     return clerkAccount(await activeUser(owner));
   },

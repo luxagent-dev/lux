@@ -15,6 +15,7 @@ import {
 } from "./agent-actions.ts";
 import { checkPage, insideOpenMenu } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
+import { releaseCases } from "../scripts/test-cases.mjs";
 
 // A person schedules an agent with the simple controls: weekdays at 9:30 AM
 // New York time. Lux saves one cron schedule in that time zone, shows it in
@@ -436,9 +437,8 @@ try {
     await pacific.close();
   }
 
-  for (const width of [390, 1440])
-    for (const member of [false, true])
-      await scheduleHelp(saved.id, width, member);
+  for (const [width, member] of releaseCases([390, 1440], [false, true]))
+    await scheduleHelp(saved.id, width, member);
 
   // Turning the schedule off saves a manual agent.
   await openSettings(page, saved.id);

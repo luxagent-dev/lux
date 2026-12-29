@@ -150,7 +150,7 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
       (step: { uses?: string }) =>
         step.uses === "./.github/actions/browser-tools",
     ).with.mode,
-    "pages",
+    "${{ matrix.shard == 1 && 'checks' || 'pages' }}",
   );
   assert.doesNotMatch(JSON.stringify(checks), /install-deps/);
   assert.equal(run.env.CHECKS, "${{ steps.pages.outputs.checks }}");

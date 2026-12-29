@@ -3,6 +3,7 @@
 // unchanged tag set writing activity, read tokens or other accounts changing
 // tags, a tag change dropping state or priority, saved views losing the tag
 // filter, and the detail editor losing a typed tag after a failed save.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import { pickInFindingMenu, pickInFindingsMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -105,98 +106,100 @@ try {
   checks.push(
     "REST: authorization, validation, case-insensitive dedupe, unchanged-set activity, exact tag filter, workspace tag list, saved view with a tag.",
   );
-  for (const width of [1440, 390])
-    for (const theme of ["dark", "light"] as const) {
-      await tag(second.id, ["checkout-v2"]);
-      const page = await browser.newPage({
-        viewport: { width, height: 960 },
-        colorScheme: theme,
-        reducedMotion: "reduce",
-        hasTouch: width === 390,
-      });
-      await page.addInitScript(
-        (mode) =>
-          window.addEventListener("DOMContentLoaded", () => {
-            document.documentElement.dataset.mode = mode;
-            document.documentElement.style.colorScheme = mode;
-          }),
-        theme,
-      );
-      const errors: string[] = [];
-      page.on("pageerror", (e) => errors.push(e.message));
-      const audit = async (state: string) => {
-        const report = await checkPage(page, policy);
-        const controls = await reviewBoxlessControlContrast(
-            page,
-            report.findings,
-          ),
-          measured = new Set(controls.map((p) => p.selector));
-        const contrastProof = [
-          ...controls,
-          ...(await reviewUnmeasuredContrast(
-            page,
-            report.findings.filter((f) => !measured.has(f.selector)),
-          )),
-        ];
-        for (const item of contrastProof) measured.add(item.selector);
-        await writeFile(
-          `${output}/${width}-${theme}-${state}.json`,
-          JSON.stringify({ ...report, contrastProof }, null, 2),
-        );
-        assert.deepEqual(
+  for (const [width, theme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
+    await tag(second.id, ["checkout-v2"]);
+    const page = await browser.newPage({
+      viewport: { width, height: 960 },
+      colorScheme: theme,
+      reducedMotion: "reduce",
+      hasTouch: width === 390,
+    });
+    await page.addInitScript(
+      (mode) =>
+        window.addEventListener("DOMContentLoaded", () => {
+          document.documentElement.dataset.mode = mode;
+          document.documentElement.style.colorScheme = mode;
+        }),
+      theme,
+    );
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const audit = async (state: string) => {
+      const report = await checkPage(page, policy);
+      const controls = await reviewBoxlessControlContrast(
+          page,
+          report.findings,
+        ),
+        measured = new Set(controls.map((p) => p.selector));
+      const contrastProof = [
+        ...controls,
+        ...(await reviewUnmeasuredContrast(
+          page,
           report.findings.filter((f) => !measured.has(f.selector)),
-          [],
-          state,
-        );
-        await page.screenshot({
-          path: `${output}/${width}-${theme}-${state}.png`,
-          fullPage: true,
-        });
-      };
-      await page.goto(app.origin + "/#findings");
-      const row = page.locator(`[data-finding-id="${first.id}"]`);
-      await row.waitFor();
-      await audit("list");
-      await pickInFindingsMenu(page, "More filters");
-      await page.getByLabel("Filter by tag").click();
-      await page
-        .getByRole("option", { name: "checkout-v2", exact: true })
-        .click();
-      await page.getByRole("button", { name: "Apply filters" }).click();
-      await page
-        .locator(`[data-finding-id="${first.id}"]`)
-        .waitFor({ state: "detached" });
-      await page.locator(`[data-finding-id="${second.id}"]`).waitFor();
-      await page.goto(app.origin + `/#finding/${second.id}`);
-      await pickInFindingMenu(page, "Priority, assignee and tags");
-      const input = page.getByLabel("Add tag", { exact: true });
-      await input.waitFor();
-      app.failNext(`/${second.id}/queue`);
-      await input.fill("Regression");
-      await input.press("Enter");
-      await page.getByRole("alert").waitFor();
-      assert.equal(await input.inputValue(), "Regression");
-      await input.press("Enter");
-      await page
-        .getByRole("button", { name: "Remove tag Regression", exact: true })
-        .waitFor();
-      assert.equal(await input.inputValue(), "");
-      await audit("detail");
-      await page
-        .getByRole("button", { name: "Remove tag checkout-v2", exact: true })
-        .click();
-      await page
-        .getByRole("button", { name: "Remove tag checkout-v2", exact: true })
-        .waitFor({ state: "detached" });
-      assert.deepEqual((await app.store.get("finding", second.id)).tags, [
-        "Regression",
-      ]);
-      assert.deepEqual(errors, []);
-      checks.push(
-        `${width}px ${theme}: tag filter, add after a failed save keeps the draft, remove.`,
+        )),
+      ];
+      for (const item of contrastProof) measured.add(item.selector);
+      await writeFile(
+        `${output}/${width}-${theme}-${state}.json`,
+        JSON.stringify({ ...report, contrastProof }, null, 2),
       );
-      await page.close();
-    }
+      assert.deepEqual(
+        report.findings.filter((f) => !measured.has(f.selector)),
+        [],
+        state,
+      );
+      await page.screenshot({
+        path: `${output}/${width}-${theme}-${state}.png`,
+        fullPage: true,
+      });
+    };
+    await page.goto(app.origin + "/#findings");
+    const row = page.locator(`[data-finding-id="${first.id}"]`);
+    await row.waitFor();
+    await audit("list");
+    await pickInFindingsMenu(page, "More filters");
+    await page.getByLabel("Filter by tag").click();
+    await page
+      .getByRole("option", { name: "checkout-v2", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await page
+      .locator(`[data-finding-id="${first.id}"]`)
+      .waitFor({ state: "detached" });
+    await page.locator(`[data-finding-id="${second.id}"]`).waitFor();
+    await page.goto(app.origin + `/#finding/${second.id}`);
+    await pickInFindingMenu(page, "Priority, assignee and tags");
+    const input = page.getByLabel("Add tag", { exact: true });
+    await input.waitFor();
+    app.failNext(`/${second.id}/queue`);
+    await input.fill("Regression");
+    await input.press("Enter");
+    await page.getByRole("alert").waitFor();
+    assert.equal(await input.inputValue(), "Regression");
+    await input.press("Enter");
+    await page
+      .getByRole("button", { name: "Remove tag Regression", exact: true })
+      .waitFor();
+    assert.equal(await input.inputValue(), "");
+    await audit("detail");
+    await page
+      .getByRole("button", { name: "Remove tag checkout-v2", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Remove tag checkout-v2", exact: true })
+      .waitFor({ state: "detached" });
+    assert.deepEqual((await app.store.get("finding", second.id)).tags, [
+      "Regression",
+    ]);
+    assert.deepEqual(errors, []);
+    checks.push(
+      `${width}px ${theme}: tag filter, add after a failed save keeps the draft, remove.`,
+    );
+    await page.close();
+  }
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(

@@ -11,6 +11,7 @@
 // Real app and dialogs; hosted account, billing and run responses are
 // intercepted, so no provider, Stripe or run work starts.
 // Evidence: test-results/credit-start/*.png, requests.json and ui.json.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -226,12 +227,10 @@ async function openingFocus(page: Page) {
 }
 
 try {
-  for (const [width, theme] of [
-    [1440, "dark"],
-    [1440, "light"],
-    [390, "dark"],
-    [390, "light"],
-  ] as const) {
+  for (const [width, theme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
     const context = await browser.newContext({
       viewport: { width, height: width === 390 ? 844 : 1000 },
       colorScheme: theme,

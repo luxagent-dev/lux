@@ -489,6 +489,35 @@ export async function accountModelEstimate(
   );
 }
 
+// The saved run fields that monthly totals add up. A deleted run keeps the same
+// fields in its financial facts, where missingUsageSessions is also saved.
+type CostRun = Pick<
+  Run,
+  | "createdAt"
+  | "completedAt"
+  | "vanillaStartedAt"
+  | "source"
+  | "model"
+  | "billing"
+  | "fixCheck"
+> & {
+  missingUsageSessions?: number;
+  snapshot?: {
+    agent?: Pick<Run["snapshot"]["agent"], "mode">;
+    project?: Pick<Run["snapshot"]["project"], "id" | "name">;
+  };
+};
+const costFields = [
+  "createdAt",
+  "completedAt",
+  "vanillaStartedAt",
+  "source",
+  "model",
+  "billing",
+  "fixCheck",
+  "missingUsageSessions",
+] as const satisfies readonly (keyof CostRun)[];
+
 async function attributedCosts(
   store: PostgresStore,
   grouping: "source" | "project",
@@ -499,8 +528,12 @@ async function attributedCosts(
   month.setUTCHours(0, 0, 0, 0);
   const [runRows, modelRows, workerRows, sessionRows] = await Promise.all([
     store.query(
-      `SELECT id,data FROM ${billingRunRows} WHERE owner=$1 AND kind='run'
-      AND (data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR data#>>'{snapshot,project,id}'=ANY($3))`,
+      // A saved run also holds its task and report. Unpack each run once.
+      `SELECT id,jsonb_build_object(${costFields.map((field) => `'${field}',run->'${field}'`).join(",")},
+        'snapshot',jsonb_build_object('agent',jsonb_build_object('mode',run#>'{snapshot,agent,mode}'),
+          'project',jsonb_build_object('id',run#>'{snapshot,project,id}','name',run#>'{snapshot,project,name}'))) AS data
+      FROM (SELECT id,data||'{}'::jsonb AS run FROM ${billingRunRows} r WHERE owner=$1 AND kind='run'
+        AND (data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR data#>>'{snapshot,project,id}'=ANY($3)) OFFSET 0) saved`,
       [store.owner, month, projectIds || null],
     ),
     store.query(
@@ -530,10 +563,7 @@ async function attributedCosts(
       [store.owner, month, projectIds || null],
     ),
   ]);
-  const runs = runRows.rows as {
-    id: string;
-    data: Run & { missingUsageSessions?: number };
-  }[];
+  const runs = runRows.rows as { id: string; data: CostRun }[];
   const byRun = new Map(runs.map((row) => [row.id, row.data]));
   const totals = new Map<
     string,
@@ -547,7 +577,7 @@ async function attributedCosts(
       incomplete: boolean;
     }
   >();
-  const group = (run: Run | undefined) =>
+  const group = (run: CostRun | undefined) =>
     grouping === "source"
       ? run?.source || "unattributed"
       : run?.snapshot?.project?.id || "unattributed";
@@ -609,7 +639,7 @@ async function attributedCosts(
     const run = byRun.get(row.run_id);
     if (
       !run ||
-      modelProvider(run.model) !== "openai" ||
+      modelProvider(run.model ?? undefined) !== "openai" ||
       run.snapshot?.agent?.mode !== "vanilla" ||
       run.fixCheck ||
       !row.count

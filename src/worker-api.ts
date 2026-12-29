@@ -1262,21 +1262,11 @@ async function handleWorkerOperation(
               "Invalid repair operation.",
               403,
             );
-            const project = await store.get("project", run.snapshot.project.id);
-            ensure(
-              project.repairSettings?.enabled,
-              "Repository fixes are disabled.",
-              409,
-            );
             return publishRepair(
               store,
               run,
               input.args[0],
-              await repairPublisher(
-                store,
-                project.repairSettings,
-                run.repair.repository,
-              ),
+              await repairPublisher(store, run),
             );
           })()
         : operation === "store"
