@@ -6,6 +6,7 @@
 // a running session, or abandons a session Lux pays for; a revoked key cannot
 // be replaced; a long Claude session can never be read; a paused run holds a
 // platform slot; a resumed run exceeds platform capacity.
+import { DEFAULT_PLATFORM_LIMITS } from "../src/pricing.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -20,7 +21,6 @@ import {
   command,
   enqueue,
   hostedRunCount,
-  HOSTED_RUN_LIMIT,
 } from "../src/hosted-runs.ts";
 import { changeRunBudget } from "../src/run-budget.ts";
 import { reconcileVanillaRun } from "../src/vanilla.ts";
@@ -421,7 +421,11 @@ test(
 
       // 8. Paused runs free platform slots. Resuming needs a free slot again.
       const held = [];
-      for (let index = 0; index < HOSTED_RUN_LIMIT; index++)
+      for (
+        let index = 0;
+        index < DEFAULT_PLATFORM_LIMITS.concurrentRuns;
+        index++
+      )
         held.push(await begin());
       await assert.rejects(begin, /capacity is full/);
       const first = held[0]!;
@@ -451,7 +455,10 @@ test(
           expiresAt: new Date(Date.now() + 60 * MINUTE).toISOString(),
         },
       });
-      assert.equal(await hostedRunCount(first.store), HOSTED_RUN_LIMIT - 1);
+      assert.equal(
+        await hostedRunCount(first.store),
+        DEFAULT_PLATFORM_LIMITS.concurrentRuns - 1,
+      );
       // The customer's own limit still counts it.
       assert.equal(Number(await activeRunCount(first.store)), 1);
       const extra = await begin();
@@ -478,7 +485,10 @@ test(
       });
       await raise(true, 900);
       // The accepted resume takes its slot before the provider confirms it.
-      assert.equal(await hostedRunCount(first.store), HOSTED_RUN_LIMIT);
+      assert.equal(
+        await hostedRunCount(first.store),
+        DEFAULT_PLATFORM_LIMITS.concurrentRuns,
+      );
       await assert.rejects(
         command(second.store, second.run.id, "resume"),
         /capacity is full/,

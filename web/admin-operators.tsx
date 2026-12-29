@@ -14,6 +14,7 @@ import {
   operatorRoles,
   type OperatorRole,
 } from "../src/operator-inputs.ts";
+import { adminRequest, type AdminRequest } from "./admin-form.tsx";
 import { DialogFrame, LocalDate } from "./ui.tsx";
 
 type Person = Operators["admins"][number];
@@ -45,28 +46,7 @@ export default function AdminOperators({
   const [{ you, admins }, setOperators] = useState(operators);
   const [task, setTask] = useState<Task>();
 
-  const request = async <T,>(
-    path: string,
-    method = "GET",
-    body?: unknown,
-  ): Promise<T> => {
-    const init: RequestInit = {
-      method,
-      headers: {
-        "content-type": "application/json",
-        "x-lux-csrf": csrf,
-        // Admin access belongs to the person, whichever workspace is open.
-        "x-lux-workspace": owner,
-      },
-      signal: AbortSignal.timeout(20000),
-    };
-    if (body) init.body = JSON.stringify(body);
-    const response = await fetch(path, init);
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok)
-      throw new Error(result.error || "That didn't work. Try again.");
-    return result;
-  };
+  const request = adminRequest(owner, csrf);
   const refresh = () =>
     request<Operators>("/api/operator/admins").then(setOperators, () =>
       // The person may have just given up their own access.
@@ -202,7 +182,7 @@ function OperatorDialog({
   task: Task;
   you: Operators["you"];
   admins: Person[];
-  request: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
+  request: AdminRequest;
   close: () => void;
   saved: () => void;
 }) {

@@ -100,11 +100,6 @@ export function requiredScope(
   )
     return "billing";
   if (
-    path === "/operator/workspace-billing" ||
-    path === "/operator/workspace-allowance"
-  )
-    return "observe";
-  if (
     path.startsWith("/workspace/audit") ||
     path.startsWith("/workspace/data/deletions")
   )
@@ -122,12 +117,7 @@ export function requiredScope(
     return method === "GET" ? "read" : "admin";
   if (path === "/operator/cleanup/acknowledge" && method === "POST")
     return "cleanup";
-  if (
-    /\/operator\/(?:logs(?:\/|$)|admins(?:\/|$)|health$|overview$|ci$|runs$|shared-runs(?:\/|$)|accounts(?:\/|$)|workspace-sso(?:\/|$))/.test(
-      path,
-    )
-  )
-    return "observe";
+  if (path.startsWith("/operator/")) return "observe";
   if (
     method === "POST" &&
     [
