@@ -9,6 +9,7 @@ import type { Evidence, Run, TraceStep } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { AgentsAPI } from "./provider.ts";
 import { redactRecord } from "./finding-report.ts";
+import { evidenceEmailPattern } from "./workspace-data.ts";
 
 export const traceContext = new AsyncLocalStorage<TraceStep>();
 // Browser callbacks run outside the tool's async context. Capture this value
@@ -89,12 +90,29 @@ function traceBody(payload: unknown, secrets: string[]) {
   );
   return body;
 }
-function traceEvidence(
+// Retention handles whole strings at save time. When a limit could split an
+// address, apply the same policy while we still have the complete text.
+async function traceText(
+  store: Storage,
+  text: string,
+  secrets: string[],
+  limit: number,
+) {
+  const safe = redact(text, secrets);
+  if (safe.length <= limit) return safe;
+  if (safe.includes("@") && (await store.shouldRedactTraceEmails()))
+    return safe.replace(evidenceEmailPattern, "[redacted]").slice(0, limit);
+  return safe.slice(0, limit);
+}
+
+async function traceEvidence(
+  store: Storage,
   run: Run,
   trace: TraceStep,
   body: string,
   secrets: string[],
 ) {
+  const name = await traceText(store, trace.name, secrets, 200);
   return {
     runId: run.id,
     phase: run.phase,
@@ -102,12 +120,12 @@ function traceEvidence(
     contextId: run.id,
     trace: traceStepSchema.parse({
       ...trace,
-      name: redact(trace.name, secrets).slice(0, 200),
+      name,
       ...(trace.preview
-        ? { preview: redact(trace.preview, secrets).slice(0, 500) }
+        ? { preview: await traceText(store, trace.preview, secrets, 500) }
         : {}),
     }),
-    action: { action: redact(trace.name, secrets).slice(0, 200) },
+    action: { action: name },
     observation: { body: body.slice(0, TRACE_PART) },
   };
 }
@@ -148,14 +166,17 @@ export async function saveTrace(
         payloadHash: createHash("sha256").update(body).digest("hex"),
       }
     : trace;
-  return store.insert("evidence", traceEvidence(run, complete, body, secrets));
+  return store.insert(
+    "evidence",
+    await traceEvidence(store, run, complete, body, secrets),
+  );
 }
 
 // Saves steps in batches. Steps stay in order, so the saved cursor never
 // passes a step that is missing. Call flush before relying on the result.
 const TRACE_BATCH = 50;
 function traceBatch(store: Storage, run: Run, secrets: string[]) {
-  let steps: ReturnType<typeof traceEvidence>[] = [];
+  let steps: Awaited<ReturnType<typeof traceEvidence>>[] = [];
   const flush = async () => {
     const batch = steps;
     steps = [];
@@ -169,7 +190,7 @@ function traceBatch(store: Storage, run: Run, secrets: string[]) {
       await saveTrace(store, run, trace, payload, secrets);
       return;
     }
-    steps.push(traceEvidence(run, trace, body, secrets));
+    steps.push(await traceEvidence(store, run, trace, body, secrets));
     if (steps.length >= TRACE_BATCH) await flush();
   };
   return { save, flush };
@@ -397,7 +418,7 @@ async function readTracePages(
             ...(endedAt !== undefined ? { endedAt } : {}),
             ...(diagnostics ? { diagnostics } : {}),
             timing: startedAt !== undefined ? "provider" : "observed",
-            preview: redact(preview, secrets).slice(0, 500),
+            preview: await traceText(store, preview, secrets, 500),
           }),
           item,
         );
