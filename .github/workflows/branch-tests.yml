@@ -1,0 +1,27 @@
+name: Branch single sign-on check
+on:
+  push:
+    branches: [ci/tests-sso-filters-d32ee6e9]
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_RELEASE_TESTS: "true"
+      CANDIDATE: d32ee6e98a8c2f00fd13ebe709514d8fba69fd92
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d32ee6e98a8c2f00fd13ebe709514d8fba69fd92
+          persist-credentials: false
+          fetch-depth: 2
+      - run: test "$(git rev-parse HEAD)" = d32ee6e98a8c2f00fd13ebe709514d8fba69fd92
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - run: systemctl --user start podman.socket
+      - run: bun run test:self-hosted:sso
