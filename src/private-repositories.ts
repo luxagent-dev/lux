@@ -211,11 +211,8 @@ export async function loseRepositoryAccess(
     await store.update("project", projectId, {
       privateRepository: { lost: reason },
     });
-    for (const agent of await store.list("agent"))
-      if (
-        agent.projectId === projectId &&
-        (agent.intervalMinutes || agent.cronExpression || agent.queuedStart)
-      )
+    for (const agent of await store.projectAgents(projectId))
+      if (agent.intervalMinutes || agent.cronExpression || agent.queuedStart)
         await store.update("agent", agent.id, {
           intervalMinutes: 0,
           cronExpression: undefined,
