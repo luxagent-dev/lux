@@ -12,7 +12,12 @@ import { enterpriseStorage } from "./enterprise-storage.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
-import { captureSessionTrace, spanId, traceStep } from "../src/traces.ts";
+import {
+  captureSessionTrace,
+  saveTrace,
+  spanId,
+  traceStep,
+} from "../src/traces.ts";
 import { describeTrace } from "../web/trace-model.ts";
 const f = await enterpriseFixture("data-controls");
 const storage = await enterpriseStorage();
@@ -439,6 +444,16 @@ async function checkTraceSaves(
     `${prefix}long-address@example.test after`,
     "After",
   ];
+  // A standalone save can also shorten a preview. The body is independent
+  // of the display text and must still reassemble with the same checksum.
+  const payload = { note: "x".repeat(31000) };
+  const source = `standalone:${sessionId}`;
+  const standalone = await saveTrace(
+    store,
+    run,
+    { ...trace, source, spanId: spanId(source), preview: messages[2] },
+    payload,
+  );
   const api = new AgentsAPI("offline");
   api.client = api.client.withOptions({
     fetch: async (input) => {
@@ -505,4 +520,17 @@ async function checkTraceSaves(
   assert.deepEqual(detail.action.args, [retained]);
   assert.deepEqual(detail.observation.details, { fields: retained });
   assert.deepEqual(detail.observation.file, file);
+  const saved = await store.get("evidence", standalone.id);
+  assert.equal(saved.trace?.preview, previews[2]);
+  assert.equal(saved.trace?.name, `Send to ${expected}`);
+  assert.equal(saved.action.action, saved.trace?.name);
+  assert.equal(saved.observation.body, JSON.stringify(payload));
+  assert.equal(
+    saved.trace?.payloadHash,
+    createHash("sha256").update(JSON.stringify(payload)).digest("hex"),
+  );
+  assert.equal(saved.trace?.parts?.length, 1);
+  const part = await store.get("evidence", saved.trace.parts[0]!);
+  assert.equal(part.trace?.fragmentOf, spanId(source));
+  assert.equal(part.trace?.parentId, spanId(source));
 }
