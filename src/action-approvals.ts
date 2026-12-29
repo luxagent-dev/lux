@@ -399,7 +399,10 @@ async function accessName(store: PostgresStore, access: CustomerAccess) {
        UNION ALL
        SELECT name FROM lux_customer_tokens WHERE owner=$1 AND id::text=$2
        LIMIT 1`,
-      [access.owner, access.id],
+      [
+        access.serviceAccountId ? access.owner : (access.actor ?? access.owner),
+        access.id,
+      ],
     )
   ).rows[0];
   return row?.name || "An agent";

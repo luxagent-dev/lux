@@ -163,6 +163,12 @@ test(
         assert.equal(pending.status, 403, JSON.stringify(pending));
         const approval = pending.result.approval.id;
         assert.equal((await send()).result.approval.id, approval);
+        const request = await withApprovalStore(
+          { owner: actor },
+          approval,
+          (store) => readActionApproval(store, approval),
+        );
+        assert.equal(request.accessName, "Codex");
         assert.equal(linear.created.length, 0);
         const approve = (
           key: string,
