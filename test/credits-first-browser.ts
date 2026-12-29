@@ -392,21 +392,44 @@ try {
       await check("credits-ran-out");
 
       // The full settings show the same choice.
-      await page
-        .getByRole("button", { name: "Edit agent settings", exact: true })
-        .click();
+      const edit = page.getByRole("button", {
+        name: "Edit agent settings",
+        exact: true,
+      });
       const editor = page.locator("#editor");
-      await editor.waitFor();
       const more = editor.getByRole("button", {
         name: "More options",
         exact: true,
       });
-      if ((await more.getAttribute("aria-expanded")) !== "true")
-        await more.click();
+      const openEditor = async () => {
+        await edit.click();
+        await editor.waitFor();
+        if ((await more.getAttribute("aria-expanded")) !== "true")
+          await more.click();
+      };
+      await openEditor();
       const editorPay = editor.getByLabel("Pay with", { exact: true });
       await editorPay.scrollIntoViewIfNeeded();
       assert.equal(await editorPay.inputValue(), "prepaid");
       await check("settings");
+      for (const frequency of ["Off", "Daily"]) {
+        await editor
+          .getByRole("group", { name: "How often" })
+          .getByRole("button", { name: frequency, exact: true })
+          .click();
+        if (frequency === "Daily")
+          assert.equal(await editorPay.inputValue(), "prepaid");
+        await editor.getByRole("button", { name: "Save settings" }).click();
+        if (frequency === "Daily")
+          await page
+            .getByRole("button", { name: "Schedule agent", exact: true })
+            .click();
+        await editor.waitFor({ state: "hidden" });
+        const saved = await agentRow(owner, agent.id);
+        assert.equal(Boolean(saved.nextRunAt), frequency === "Daily");
+        assert.equal(saved.schedulePaymentMethod, "prepaid");
+        await openEditor();
+      }
       // Moving to GPT moves the schedule to the person's own key.
       await editor
         .getByLabel("Model", { exact: true })
@@ -430,12 +453,7 @@ try {
       );
       await page.goto("about:blank");
       await page.goto(`${process.env.APP_ORIGIN}/#agent/${agent.id}`);
-      await page
-        .getByRole("button", { name: "Edit agent settings", exact: true })
-        .click();
-      await editor.waitFor();
-      if ((await more.getAttribute("aria-expanded")) !== "true")
-        await more.click();
+      await openEditor();
       assert.equal(
         await editor.getByLabel("Model", { exact: true }).inputValue(),
         "gpt-6.2-sol",

@@ -5,6 +5,8 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 import type { PostgresStore } from "../src/postgres.ts";
 import { reservePrepaid } from "../src/prepaid.ts";
 import { saveRegression, updateRegression } from "../src/regression-tests.ts";
+import { csrf, hostedAPI } from "../src/hosted-api.ts";
+import { SCHEMA_VERSION } from "../src/schema.ts";
 import { Runner } from "../src/runner.ts";
 
 process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "offline-test";
@@ -74,7 +76,17 @@ function fixture(mode: "vanilla" | "first" = "vanilla") {
       (records[kind] = { ...data, id: randomUUID() }),
     update: (kind: string, _id: string, data: object) =>
       (records[kind] = { ...records[kind], ...data }),
-    query: () => assert.fail("Unexpected credit hold"),
+    pool: {},
+    owner: "clerk:user_test",
+    query: (sql: string) => {
+      if (sql.includes("lux_connectors"))
+        return { rows: [{ origins: [project.origin] }] };
+      if (sql.includes("lux_migrations"))
+        return { rows: [{ version: SCHEMA_VERSION }] };
+      if (sql.includes("lux_openai_keys") || sql.includes("lux_tests"))
+        return { rows: [], rowCount: 0 };
+      assert.fail("Unexpected query: " + sql);
+    },
   } as unknown as PostgresStore;
   return { store, finding, agent };
 }
@@ -102,3 +114,64 @@ for (const mode of ["vanilla", "first"] as const) {
     assert.equal(due.schedulePaymentMethod, undefined);
   });
 }
+
+function editor() {
+  const { store, agent } = fixture();
+  process.env.APP_ORIGIN = "https://lux.example.test";
+  process.env.LUX_CSRF_SECRET = "offline-test";
+  return async (settings: object) => {
+    const response = await hostedAPI(
+      new Request(`${process.env.APP_ORIGIN}/api/agents/${agent.id}`, {
+        method: "PUT",
+        headers: {
+          origin: process.env.APP_ORIGIN!,
+          "content-type": "application/json",
+          "x-lux-csrf": csrf(store.owner),
+        },
+        body: JSON.stringify({
+          ...agent,
+          schedulePaymentMethod: undefined,
+          ...settings,
+        }),
+      }),
+      store.owner,
+      undefined,
+      store,
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+}
+
+for (const changes of [{ name: "New name" }, { model: "claude-opus-5-5" }]) {
+  test(`saving ${Object.keys(changes)[0]} keeps the schedule payment choice`, async () => {
+    const save = editor();
+    assert.equal((await save(changes)).schedulePaymentMethod, "prepaid");
+    assert.equal(
+      (await save({ ...changes, schedulePaymentMethod: "customer_key" }))
+        .schedulePaymentMethod,
+      "customer_key",
+    );
+  });
+}
+
+test("changing to GPT requires choosing a provider key for the schedule", async () => {
+  const save = editor();
+  await assert.rejects(
+    save({ model: "gpt-6-luna" }),
+    /Lux credits run Anthropic models/,
+  );
+  assert.equal(
+    (await save({ model: "gpt-6-luna", schedulePaymentMethod: "customer_key" }))
+      .schedulePaymentMethod,
+    "customer_key",
+  );
+});
+
+test("a local worker needs a provider key for the schedule", async () => {
+  const save = editor();
+  await assert.rejects(
+    save({ execution: "local_worker", connectorId: randomUUID() }),
+    /Lux credits run in the hosted sandbox/,
+  );
+});

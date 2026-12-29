@@ -2571,13 +2571,7 @@ async function handleHostedAPI(
       if (!input.connectorId) requireAvailableExecution(input.execution);
       await requireAgentExecution(store, input);
       const existing = id ? await store.get("agent", id) : undefined;
-      // An agent already on credits stays editable if this server turns them off.
-      if (
-        existing?.schedulePaymentMethod !== "prepaid" ||
-        existing.model !== input.model ||
-        existing.execution !== input.execution
-      )
-        requireSchedulePayment(input);
+      if (!id) requireSchedulePayment(input);
       if (access && input.software) {
         ensure(
           isCatalogPlan(input.software) ||
@@ -2606,6 +2600,15 @@ async function handleHostedAPI(
             "These settings changed. Review the target and limits again.",
             412,
           );
+          // Resolve the payer under the same lock as the save.
+          if (current.schedulePaymentMethod)
+            input.schedulePaymentMethod ??= current.schedulePaymentMethod;
+          if (
+            current.schedulePaymentMethod !== "prepaid" ||
+            current.model !== input.model ||
+            current.execution !== input.execution
+          )
+            requireSchedulePayment(input);
           // PUT keeps an omitted identity. Check it before the model-only
           // shortcut too, and authorize both sides of a replacement.
           await authorizeAutomationEdit(store, current, input);
@@ -2674,7 +2677,6 @@ async function handleHostedAPI(
           // The verification time limit has its own endpoint, and the settings
           // editor does not send it, so a PUT that omits it keeps it.
           providerKeyId: input.providerKeyId ?? undefined,
-          schedulePaymentMethod: input.schedulePaymentMethod,
           inputFiles: input.inputFiles,
           apiCredentials: input.apiCredentials,
           execution: input.execution,
