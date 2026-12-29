@@ -1182,6 +1182,37 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   assert.equal(loads, 0, "A link between public pages reloaded the site.");
   assert.equal(fonts, 0, "The fonts loaded again.");
 
+  // Nothing leads to the guides yet, and their own list still leads to each one.
+  await page.goto(`${app.origin}/guides`);
+  const guides = paths.filter((path) => path.startsWith("guides/"));
+  assert.equal(await list.count(), guides.length);
+  assert.equal(
+    await list.first().locator("..").getAttribute("role"),
+    "list",
+    "Safari doesn't announce the guides as a list.",
+  );
+  for (const [index, path] of guides.entries()) {
+    const row = list.nth(index);
+    const { title, summary, description } = facts(await file(path));
+    assert.equal(
+      await row
+        .getByRole("link", { name: title, exact: true })
+        .getAttribute("href"),
+      `/${path}`,
+    );
+    assert.equal(await row.locator("p").innerText(), summary ?? description);
+  }
+  await page.getByRole("link", { name: "How to test an MCP server" }).click();
+  await page
+    .getByRole("heading", { level: 1, name: "How to test an MCP server" })
+    .waitFor();
+  await page.waitForTimeout(800);
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  const bar = page.getByRole("banner");
+  assert.equal(await bar.getByRole("link", { name: "Dashboard" }).count(), 0);
+  await page.getByRole("link", { name: "All guides" }).click();
+  await page.waitForURL(`${app.origin}/guides`);
+
   assert.deepEqual(errors, []);
   await context.close();
   checks.push(`${name}: the top bar stays in place from page to page`);
