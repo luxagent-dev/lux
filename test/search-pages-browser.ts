@@ -1333,7 +1333,10 @@ async function signedIn(name: string, options: BrowserContextOptions) {
     await bar.getByRole("link", { name: /Sign in|Get started/ }).count(),
     0,
   );
-  if (name === "phone") await page.keyboard.press("Escape");
+  if (name === "phone") {
+    await page.keyboard.press("Escape");
+    await dashboard.waitFor({ state: "hidden" });
+  }
   await page
     .getByRole("link", { name: "Refuse API keys of removed users" })
     .click();
