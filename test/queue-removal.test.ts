@@ -839,7 +839,7 @@ test(
       const linear = await installLinearFixture({
         pool: f.pool,
         owner: queue.owner,
-      } as unknown as Parameters<typeof installLinearFixture>[0]);
+      });
       await f.pool.query(
         "INSERT INTO lux_linear_project_defaults(owner,project_id,workspace_id,team_id,team_name) VALUES($1,$2,'fixture-workspace',$3,'Engineering')",
         [queue.owner, projectId, linear.team.id],

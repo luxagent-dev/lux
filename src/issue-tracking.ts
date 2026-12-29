@@ -96,7 +96,7 @@ export async function destinations(
 
 const routeColumns = `p.id,p.data->>'name' AS name,r.revision,COALESCE(r.tracker,CASE WHEN c.owner IS NOT NULL THEN 'linear' ELSE 'lux' END) AS tracker,
   COALESCE(r.mode,'manual') AS mode,COALESCE(r.destination,CASE WHEN c.owner IS NOT NULL THEN d.team_id::text ELSE '' END) AS destination,
-  COALESCE(r.label,CASE WHEN c.owner IS NOT NULL THEN d.team_name ELSE 'Lux only' END) AS label,COALESCE(r.connection,'') AS connection,
+  COALESCE(r.label,CASE WHEN c.owner IS NOT NULL THEN d.team_name ELSE 'Lux only' END) AS label,COALESCE(r.connection,c.routing_id::text,'') AS connection,
   CASE r.tracker WHEN 'linear' THEN EXISTS(SELECT FROM lux_linear_connections WHERE owner=p.owner AND routing_id::text=r.connection)
     WHEN 'jira' THEN EXISTS(SELECT FROM lux_jira_connections WHERE owner=p.owner AND routing_id::text=r.connection AND project_key=r.destination)
     WHEN 'github' THEN EXISTS(SELECT FROM lux_github_installations WHERE owner=p.owner AND installation_id::text=r.connection)
@@ -324,14 +324,6 @@ export async function previewIssue(
     link,
     pending: !link && !!(row.pendingTeam || row.pendingSpace),
     delivery: row.delivery as string | null,
-    draft:
-      route.tracker === "github" &&
-      route.active &&
-      !link &&
-      !row.pendingTeam &&
-      !row.pendingSpace
-        ? githubIssueDraft(issue, route.label).url
-        : undefined,
   };
 }
 
@@ -342,7 +334,7 @@ export async function runIssueAction(
   authorize?: () => Promise<void>,
 ) {
   const action = issueActionInput.parse(input);
-  const { route, issue, link, preview } = await previewIssue(
+  const { route, issue, link, preview, pending } = await previewIssue(
     store,
     id,
     action.findingId,
@@ -352,6 +344,33 @@ export async function runIssueAction(
     "Preview this finding again before continuing.",
     409,
   );
+  if (route.tracker === "github") {
+    ensure(
+      !pending && !link && !action.issueId && !authorize,
+      "This finding cannot be drafted.",
+      409,
+    );
+    ensure(
+      (await destinations(store, "github")).some(
+        (d) =>
+          d.destination === route.destination &&
+          d.connection === route.connection &&
+          d.label === route.label,
+      ),
+      "Select a private GitHub repository again.",
+      409,
+    );
+    const latest = await previewIssue(store, id, action.findingId);
+    ensure(
+      latest.preview === preview &&
+        latest.route.active &&
+        !latest.pending &&
+        !latest.link,
+      "Review this finding again.",
+      409,
+    );
+    return { draft: githubIssueDraft(issue, route.label).url };
+  }
   ensure(
     route.tracker === "linear" || route.tracker === "jira",
     "This project has no connected issue writer.",

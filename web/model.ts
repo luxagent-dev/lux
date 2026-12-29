@@ -409,6 +409,7 @@ export type RequestFn = <T>(
 ) => Promise<T>;
 
 export const workspaceSections = [
+  "issue-tracking",
   "general",
   "members",
   "security",

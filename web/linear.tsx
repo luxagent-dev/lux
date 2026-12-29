@@ -1,5 +1,6 @@
 "use client";
 
+import { RoutedIssue } from "./routed-issue.tsx";
 import { ReadError, useRead } from "./read-error.tsx";
 import { workspaceApi } from "./workspace-api.ts";
 import {
@@ -140,6 +141,12 @@ export function LinearConnection({
 }
 
 type Context = Status & {
+  route?: {
+    tracker: import("../src/issue-inputs.ts").Tracker;
+    label: string;
+    key?: string;
+    url?: string;
+  };
   link: Link | null;
   destination: { id: string; name: string } | null;
   state: "ready" | "creating" | "uncertain" | "linked";
@@ -161,6 +168,7 @@ export type LinearActions = { open: (step: Mode) => void };
 export function LinearFindingAction({
   ref,
   onReady,
+  onRouted,
   finding,
   request,
   resume,
@@ -172,6 +180,7 @@ export function LinearFindingAction({
   /** Whether an issue can be made or linked now. The caller's own menu then
       offers both, so the button stands alone. */
   onReady?: (ready: boolean) => void;
+  onRouted?: (value: boolean) => void;
   /** The filled button of the bar it sits in. */
   primary?: boolean;
   /** Shows a linked issue without offering to create one. */
@@ -208,7 +217,9 @@ export function LinearFindingAction({
     if (resume) setOpen("create");
   }, [resume]);
   useImperativeHandle(ref, () => ({ open: setOpen }), []);
-  const ready = !!context?.connected && !context.link && !readOnly;
+  useEffect(() => onRouted?.(!!context?.route), [onRouted, context?.route]);
+  const ready =
+    !context?.route && !!context?.connected && !context.link && !readOnly;
   useEffect(() => onReady?.(ready), [onReady, ready]);
   const reload = async () => {
     const value = await request<Context>(
@@ -263,6 +274,25 @@ export function LinearFindingAction({
       : checking
         ? "Check Linear issue"
         : "Create Linear issue";
+  if (context?.route && !context.link) {
+    const { key, url, tracker } = context.route;
+    if (key && url)
+      return (
+        <LinkButton href={url} target="_blank" rel="noopener noreferrer">
+          {key}
+        </LinkButton>
+      );
+    if (readOnly || finding.status !== "confirmed" || tracker === "lux")
+      return null;
+    return (
+      <RoutedIssue
+        tracker={tracker}
+        finding={finding}
+        request={request}
+        primary={primary}
+      />
+    );
+  }
   if (!loaded)
     return (
       <div className="linear-finding-action">

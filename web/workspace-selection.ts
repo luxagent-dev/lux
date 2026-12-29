@@ -12,7 +12,9 @@ function equivalentPage(personal: boolean) {
   if (route.name === "check") return "checks";
   if (route.name === "finding") return "findings";
   if (route.name === "workspace")
-    return personal ? "workspace/general" : `workspace/${route.section}`;
+    return personal && route.section !== "issue-tracking"
+      ? "workspace/general"
+      : `workspace/${route.section}`;
   if (route.name === "new-workspace") return "findings";
   return route.name;
 }

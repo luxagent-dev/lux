@@ -517,6 +517,9 @@ const AgentConnectionDialog = lazy(() =>
     default: module.AgentConnectionDialog,
   })),
 );
+const IssueSettings = lazy(() =>
+  import("./issue-settings.tsx").then((m) => ({ default: m.IssueSettings })),
+);
 const JiraFindingDialog = lazy(() =>
   import("./jira.tsx").then((module) => ({
     default: module.JiraFindingDialog,
@@ -2087,6 +2090,23 @@ export function Dashboard({
                           confirmChoice={confirmChoice}
                         />
                       </>,
+                    ),
+                  },
+                ]
+              : []),
+            ...(state.hosted && can("read")
+              ? [
+                  {
+                    id: "issue-tracking" as const,
+                    label: "Issue tracking",
+                    ownHeading: true,
+                    content: (
+                      <IssueSettings
+                        key={currentWorkspace?.owner}
+                        request={request}
+                        edit={can("credentials")}
+                        connect={() => setDialog("integrations")}
+                      />
                     ),
                   },
                 ]
@@ -6014,6 +6034,7 @@ function FindingView({
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const linearActions = useRef<LinearActions>(null);
   // Which Linear steps the menu can offer: none until it is connected.
+  const [routed, setRouted] = useState(false);
   const [linearReady, setLinearReady] = useState(false);
   useEffect(() => {
     let current = true;
@@ -6088,6 +6109,7 @@ function FindingView({
     !!transitionTarget && isNotABugState(transitionTarget);
   // A closed suspected finding offers no new work.
   const canSendToTracker =
+    !routed &&
     !finding.duplicateOf &&
     (finding.status === "confirmed" ||
       (finding.status === "suspected" && canSnooze));
@@ -6143,6 +6165,7 @@ function FindingView({
         ref={linearActions}
         primary={canEdit && canSnooze}
         onReady={setLinearReady}
+        onRouted={setRouted}
         resume={resumeLinearFindingId === id}
         onResumeHandled={clearResumeLinearFinding}
       />

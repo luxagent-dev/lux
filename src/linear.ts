@@ -436,6 +436,16 @@ export async function projectLinearSettings(
   projectId: string,
 ) {
   await store.get("project", projectId);
+  const route = (
+    await store.query(
+      `SELECT r.tracker,r.destination,r.label,c.owner AS connected FROM lux_issue_routes r LEFT JOIN lux_linear_connections c ON c.owner=r.owner AND c.routing_id::text=r.connection WHERE r.owner=$1 AND r.project_id=$2`,
+      [store.owner, projectId],
+    )
+  ).rows[0];
+  if (route)
+    return route.tracker === "linear" && route.connected
+      ? { id: route.destination, name: route.label }
+      : null;
   const result = await store.query(
     `SELECT d.team_id AS "id",d.team_name AS "name" FROM lux_linear_project_defaults d
      JOIN lux_linear_connections c ON c.owner=d.owner AND c.workspace_id=d.workspace_id

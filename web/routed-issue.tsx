@@ -1,0 +1,207 @@
+import { useState } from "react";
+import { Dialog } from "@cloudflare/kumo/components/dialog";
+import type { previewIssue } from "../src/issue-tracking.ts";
+import type { RequestFn } from "./model.ts";
+import { Button, LinkButton } from "./arc/button.tsx";
+import { Input } from "./arc/field.tsx";
+import { ServiceLogo } from "./icons.tsx";
+import { DialogFrame } from "./ui.tsx";
+import { IssueContents, trackers } from "./issue-settings.tsx";
+import { readFailure } from "./read-error.tsx";
+
+type Preview = Awaited<ReturnType<typeof previewIssue>>;
+type Choice = { id: string; identifier: string; title: string };
+export function RoutedIssue({
+  tracker,
+  finding,
+  request,
+  primary,
+}: {
+  tracker: "linear" | "jira" | "github";
+  finding: { id: string; projectId: string };
+  request: RequestFn;
+  primary: boolean;
+}) {
+  const [open, setOpen] = useState(false),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    [preview, setPreview] = useState<Preview>(),
+    [query, setQuery] = useState(""),
+    [results, setResults] = useState<Choice[]>();
+  const path = "/api/projects/" + finding.projectId + "/issue";
+  const load = () =>
+    request<Preview>(path + "-preview", "POST", { findingId: finding.id });
+  const perform = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+    } catch (e) {
+      setError(readFailure(e).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const review = () =>
+    void perform(async () => {
+      setOpen(true);
+      setPreview(undefined);
+      setResults(undefined);
+      setQuery("");
+      const value = await load();
+      if (value.route.tracker !== tracker)
+        throw new Error("The tracker changed. Reload this finding.");
+      setPreview(value);
+    });
+  const submit = (issueId?: string) =>
+    void perform(async () => {
+      const result = await request<{ draft?: string }>(path, "POST", {
+        findingId: finding.id,
+        preview: preview?.preview,
+        issueId,
+      });
+      if (result.draft) {
+        window.location.assign(result.draft);
+        return;
+      }
+      setPreview(await load());
+    });
+  const search = () =>
+    void perform(async () => {
+      setResults(
+        await request<Choice[]>(
+          `/api/findings/${finding.id}/linear/search`,
+          "POST",
+          { query },
+        ),
+      );
+    });
+  const close = () => {
+    if (!busy) setOpen(false);
+  };
+  const link = preview?.link;
+  const name = trackers[tracker];
+  const ready = preview?.route.active && !link;
+  return (
+    <>
+      {link ? (
+        <LinkButton href={link.url} target="_blank" rel="noreferrer">
+          {link.key}
+        </LinkButton>
+      ) : (
+        <Button
+          icon={<ServiceLogo service={tracker} />}
+          variant={primary ? "primary" : "secondary"}
+          onClick={review}
+        >
+          {name} {tracker === "github" ? "draft" : "issue"}
+        </Button>
+      )}
+      {open ? (
+        <Dialog.Root
+          open
+          disablePointerDismissal={busy}
+          onOpenChange={(v) => {
+            if (!v) close();
+          }}
+        >
+          <DialogFrame
+            id="project-issue"
+            title={name + " issue"}
+            onClose={close}
+            footer={
+              <>
+                <Button onClick={close} disabled={busy}>
+                  {link ? "Close" : "Cancel"}
+                </Button>
+                {link ? (
+                  <LinkButton href={link.url} target="_blank" rel="noreferrer">
+                    Open {link.key}
+                  </LinkButton>
+                ) : ready ? (
+                  <Button
+                    variant="primary"
+                    loading={busy}
+                    onClick={() => submit()}
+                  >
+                    {tracker === "github"
+                      ? "Open GitHub draft"
+                      : preview.pending
+                        ? "Check for issue"
+                        : "Create " + name + " issue"}
+                  </Button>
+                ) : null}
+              </>
+            }
+          >
+            {link ? (
+              <p role="status">Linked to {link.key}</p>
+            ) : preview ? (
+              <div className="settings-surface">
+                <strong>{preview.route.label}</strong>
+                {ready ? (
+                  <IssueContents
+                    issue={preview.issue}
+                    jira={tracker === "jira"}
+                  />
+                ) : (
+                  <p role="alert">Check the connection in Issue tracking.</p>
+                )}
+                {preview.pending ? (
+                  <p className="hint">
+                    A previous request is unconfirmed. Check for the original
+                    issue before linking.
+                  </p>
+                ) : null}
+                {ready && tracker === "linear" ? (
+                  <details className="issue-preview">
+                    <summary>Link an existing issue</summary>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        search();
+                      }}
+                    >
+                      <Input
+                        label="Issue title"
+                        value={query}
+                        onValueChange={(v) => {
+                          setQuery(v);
+                          setResults(undefined);
+                        }}
+                        minLength={3}
+                        maxLength={100}
+                        required
+                        busy={busy}
+                      />
+                      <Button
+                        type="submit"
+                        disabled={busy || query.trim().length < 3}
+                      >
+                        Search Linear
+                      </Button>
+                    </form>
+                    {results?.length === 0 ? (
+                      <p role="status">No issues found.</p>
+                    ) : null}
+                    {results?.map((item) => (
+                      <div className="issue-actions" key={item.id}>
+                        <span>{item.title}</span>
+                        <Button disabled={busy} onClick={() => submit(item.id)}>
+                          Link {item.identifier}
+                        </Button>
+                      </div>
+                    ))}
+                  </details>
+                ) : null}
+              </div>
+            ) : busy ? (
+              <p role="status">Loading issue…</p>
+            ) : null}
+            {error ? <p role="alert">{error}</p> : null}
+          </DialogFrame>
+        </Dialog.Root>
+      ) : null}
+    </>
+  );
+}
