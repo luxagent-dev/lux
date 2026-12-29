@@ -39,6 +39,8 @@ If installation finds an existing custom Git hook directory, keep it and chain `
 
 `bun run test:browser` runs the browser checks. Tests that need a database read `LUX_TEST_DATABASE_URL`. That database's name must start with `lux_test_`.
 
+Add a new browser test to `test:outside` in `package.json`. Releases don't run that list. The workflow "Browser tests outside releases" runs it every day on `dev` and opens an issue when a test fails. After 20 clean runs in a row on one commit, the test can move to `test:browser`. To make them, start the workflow by hand with the test's file and 20 rounds.
+
 ## Pull requests
 
 Start with [the PR template](.github/pull_request_template.md). Use **ELI5** to explain who is affected, what they experience, and why it matters. Give reviewers an observable result to check.
