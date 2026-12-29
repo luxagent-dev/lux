@@ -1,4 +1,5 @@
 import { runLogQuery } from "./run-log-inputs.ts";
+import { feedbackSchema } from "./feedback-inputs.ts";
 import {
   operatorAccountsQuery,
   operatorRunsQuery,
@@ -264,6 +265,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /workspace/transfer": workspaceTransferInput,
   "PATCH /workspace/members/{id}": workspaceRoleInput,
   "POST /diagnostics/browser": browserDiagnosticSchema,
+  "POST /feedback": feedbackSchema,
   "POST /findings/{id}/github-issue": githubIssueInputSchema,
   "POST /runs/{id}/budget": runBudgetSchema,
   "POST /runs/{id}/support-access": supportAccessSchema,

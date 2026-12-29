@@ -14,6 +14,7 @@ import { MODELS } from "./models.ts";
 import { EXECUTIONS } from "./execution.ts";
 import { DEFAULT_TEST } from "./test-defaults.ts";
 import { scopes } from "./customer-access.ts";
+import { SUPPORT_EMAIL } from "./hosted-service.ts";
 
 export const DOCS_INDEX = "https://docs.luxagent.dev/llms.txt";
 
@@ -583,6 +584,12 @@ export const customerGuide = {
       "/projects/{id}/linear",
       "credentials",
       "Set {teamId} or clear with null. The project owner configures the destination used by authorized workspace members. Members can create, search and link only within that team.",
+    ],
+    [
+      "POST",
+      "/feedback",
+      "write",
+      `Send Lux support a bug in Lux itself or a feature you need from it. Not for bugs in the app you test. Show the user the text and ask before you send it. Sending the same report again within a day does not send it twice. No answer comes back here; for one, the user can email ${SUPPORT_EMAIL}. Limits: 10 a day for each workspace owner, and a shared daily limit.`,
     ],
     [
       "POST",
