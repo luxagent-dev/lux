@@ -41693,11 +41693,19 @@
       "number": 1884,
       "head": "997531078a15b18d4e01f6887e5e3ee8553d3853",
       "devSha": "997531078a15b18d4e01f6887e5e3ee8553d3853",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-29T21:11:23.634Z",
       "requestedAt": "2026-12-29T21:11:06.000Z",
       "separateRelease": true,
-      "checkId": 162813622611
+      "checkId": 162813622611,
+      "base": "61db327e2495674f60b9f17fb38fc0f6385c5787",
+      "candidate": {
+        "sha": "7e4b7d622c40884766b6b633b996d7fcbf71fbff",
+        "tree": "f16717f60eabc794e4d2041bc0d770a4ad11a5d0",
+        "base": "61db327e2495674f60b9f17fb38fc0f6385c5787",
+        "head": "997531078a15b18d4e01f6887e5e3ee8553d3853",
+        "branch": "lux-queue/candidate/1884-997531078a15-61db327e2495"
+      }
     }
   ],
   "release": null,
