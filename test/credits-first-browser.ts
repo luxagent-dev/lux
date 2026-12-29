@@ -21,6 +21,14 @@ import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { enqueueScheduled } from "../src/hosted-runs.ts";
+import { settlePrepaid } from "../src/prepaid.ts";
+import { settleReservation } from "../src/account-allowances.ts";
+import { Runner } from "../src/runner.ts";
+import { callCustomerTool } from "../src/customer-mcp.ts";
+import {
+  executeDiscordCommand,
+  parseDiscordCommand,
+} from "../src/discord-commands.ts";
 import { seal } from "../src/secrets.ts";
 
 const f = await enterpriseFixture("credits-first");
@@ -289,6 +297,210 @@ try {
     const saved = await agentRow(`clerk:${user}`, id);
     assert.equal(saved.model, "gpt-6-luna");
     assert.equal(saved.schedulePaymentMethod, "customer_key");
+  }
+
+  {
+    // Two schedules share a balance that covers one start.
+    const user = person();
+    const owner = `clerk:${user}`;
+    const store = new PostgresStore(owner);
+    const create = async (name: string) => {
+      const made = await f.call(
+        user,
+        "/setup",
+        "POST",
+        setup({
+          name,
+          intervalMinutes: 60,
+          maxCostCents: 250,
+          schedulePaymentMethod: "prepaid",
+        }),
+      );
+      assert.equal(made.status, 201);
+      return made.data.agent.id as string;
+    };
+    const first = await create("First");
+    const second = await create("Second");
+    await setBalance(owner, 250);
+    const results = await Promise.all([due(owner, first), due(owner, second)]);
+    const runs = results.flatMap((result) => result.runs);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].scheduled, true);
+    assert.equal(runs[0].billing.mode, "prepaid");
+    const skipped = results.find((result) => !result.runs.length)!;
+    assert.equal(skipped.agent.skippedScheduledRuns, 1);
+    assert.equal(
+      skipped.agent.lastScheduleSkipReason,
+      "Not enough Lux credits.",
+    );
+    assert.deepEqual(skipped.holds, [250]);
+    assert.equal(await balance(owner), 0);
+
+    // A dollar of simulated usage plus markup leaves $1.20 of the hold.
+    const session = randomUUID();
+    const run = await store.update("run", runs[0].id, {
+      state: "completed",
+      completedAt: new Date().toISOString(),
+    });
+    await store.query(
+      "INSERT INTO lux_sessions(owner,run_id,session_id,closed,attempt_id,phase) VALUES($1,$2,$3,true,$4,'explore')",
+      [owner, run.id, session, run.sessionAttempt],
+    );
+    await store.query(
+      "INSERT INTO lux_model_usage(owner,run_id,session_id,turn_id,phase,model,state,estimated_usd_micros) VALUES($1,$2,$3,'__session__','explore',$4,'estimated',1000000)",
+      [owner, run.id, session, run.model],
+    );
+    await settleReservation(store, run.id, run.sessionAttempt!);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await settlePrepaid(store, run);
+      assert.equal(await balance(owner), 120);
+      const charges = await store.query(
+        "SELECT event FROM lux_metronome_usage_events WHERE owner=$1 AND run_id=$2",
+        [owner, run.id],
+      );
+      assert.equal(charges.rowCount, 1);
+      assert.equal(
+        charges.rows[0].event.properties.charged_usd_micros,
+        1300000,
+      );
+    }
+  }
+  {
+    // A full workspace skips this time. Only the next start takes a hold.
+    const user = person();
+    const owner = `clerk:${user}`;
+    const store = new PostgresStore(owner);
+    const runner = new Runner(store);
+    const occupied = [];
+    for (const name of ["First", "Second"]) {
+      const made = await f.call(
+        user,
+        "/setup",
+        "POST",
+        setup({ name, mode: "vanilla" }),
+      );
+      assert.equal(made.status, 201);
+      occupied.push(await runner.startRun(made.data.agent.id));
+    }
+    const scheduled = await f.call(
+      user,
+      "/setup",
+      "POST",
+      setup({
+        intervalMinutes: 60,
+        maxCostCents: 250,
+        schedulePaymentMethod: "prepaid",
+      }),
+    );
+    const { id } = scheduled.data.agent;
+    await setBalance(owner, 250);
+    // Ten seconds remain in the hour, less than the next retry interval.
+    await store.update("agent", id, {
+      scheduleWaitingSince: Date.now() - (60 * 60 - 10) * 1000,
+    });
+    const skipped = await due(owner, id);
+    assert.equal(
+      skipped.agent.lastScheduleSkipReason,
+      "No run slot opened in time.",
+    );
+    assert.equal(skipped.runs.length, 0);
+    assert.deepEqual(skipped.holds, []);
+    assert.equal(await balance(owner), 250);
+    await store.update("run", occupied[0]!.id, { state: "completed" });
+    const started = await due(owner, id);
+    assert.equal(started.runs.length, 1);
+    assert.deepEqual(started.holds, [250]);
+    assert.equal(await balance(owner), 0);
+  }
+  {
+    const admin = person();
+    const owner = (
+      await f.call(admin, "/workspaces", "POST", { name: "Northwind" })
+    ).data.owner;
+    const made = await f.call(
+      admin,
+      "/setup",
+      "POST",
+      setup({ ...daily, schedulePaymentMethod: "prepaid" }),
+      owner,
+    );
+    await setBalance(owner, 1000);
+    const { revision, ...policy } = (
+      await f.call(admin, "/workspace/policy", "GET", undefined, owner)
+    ).data;
+    const restricted = await f.call(
+      admin,
+      "/workspace/policy",
+      "PUT",
+      {
+        ...policy,
+        expectedRevision: revision,
+        spendingRoles: ["admin", "billing"],
+      },
+      owner,
+    );
+    assert.equal(restricted.status, 200);
+    const skipped = await due(owner, made.data.agent.id);
+    assert.match(skipped.agent.lastScheduleSkipReason, /authorize spending/);
+    assert.equal(skipped.runs.length, 0);
+    assert.deepEqual(skipped.holds, []);
+    assert.equal(await balance(owner), 1000);
+  }
+  for (const channel of ["MCP", "Discord"]) {
+    const user = person();
+    const owner = `clerk:${user}`;
+    const made = await f.call(
+      user,
+      "/setup",
+      "POST",
+      setup({ ...daily, schedulePaymentMethod: "customer_key" }),
+    );
+    const { id } = made.data.agent;
+    for (const allowed of [false, true]) {
+      const access = {
+        owner,
+        id: channel === "Discord" ? "chat:discord:fixture" : "fixture",
+        scopes: allowed ? ["read", "write", "run"] : ["read", "write"],
+      };
+      const change = { schedulePaymentMethod: "prepaid" };
+      if (channel === "MCP") {
+        const result = await callCustomerTool(
+          "lux_patch_agents_by_id",
+          { id, body: change, idempotencyKey: randomUUID() },
+          access,
+        );
+        assert.equal(Boolean(result.isError), !allowed, JSON.stringify(result));
+        if (!allowed)
+          assert.match(JSON.stringify(result.content), /run permission/);
+      } else {
+        const save = executeDiscordCommand(
+          {
+            origin: process.env.APP_ORIGIN!,
+            async request<T>(path: string, method = "GET", body?: unknown) {
+              const result = await f.call(
+                user,
+                path,
+                method,
+                body,
+                undefined,
+                access,
+              );
+              if (result.status !== 200) throw new Error(result.data.error);
+              return result.data as T;
+            },
+          },
+          parseDiscordCommand(`configure ${id} ${JSON.stringify(change)}`),
+          randomUUID(),
+        );
+        if (allowed) await save;
+        else await assert.rejects(save, /run permission/);
+      }
+      assert.equal(
+        (await agentRow(owner, id)).schedulePaymentMethod,
+        allowed ? "prepaid" : "customer_key",
+        channel,
+      );
+    }
   }
 
   // The same journey in the dashboard.
