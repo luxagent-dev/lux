@@ -44,14 +44,19 @@ if (focused) {
     "Choose one unit test file: bun run test:unit test/name.test.ts",
   );
 }
-const inventory = explicitFiles.length
-  ? explicitFiles
-  : JSON.parse(
-      readFileSync(
-        process.env.LUX_TEST_PLAN || "test-results/ci-plan.json",
-        "utf8",
-      ),
-    )[kind];
+const planned = () =>
+  JSON.parse(
+    readFileSync(
+      process.env.LUX_TEST_PLAN || "test-results/ci-plan.json",
+      "utf8",
+    ),
+  )[kind];
+// A release names every hosted test and runs those in its plan, which has fewer
+// when only public pages changed.
+const releasePlan =
+  kind === "hosted" && process.env.LUX_CI_UI_SCOPE === "candidate";
+const inventory =
+  explicitFiles.length && !releasePlan ? explicitFiles : planned();
 assert(
   Array.isArray(inventory) &&
     inventory.every((path) => /^test\/[\w-]+(?:\.test)?\.ts$/.test(path)),
@@ -261,6 +266,7 @@ for (const key of [
   "LUX_BROWSER_SHARDS",
   "LUX_CI_CASES",
   "LUX_CI_PARTITION_COUNTS",
+  "LUX_CI_UI_SCOPE",
   "LUX_CI_IMAGE_REGISTRY",
   "LUX_CI_WAIT_FOR_BUILD",
   "LUX_CI_WAIT_FOR_WORKER",

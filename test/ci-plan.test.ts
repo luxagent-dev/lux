@@ -514,6 +514,7 @@ test("the previous dependency-free workflow can compute its complete UI inventor
       "ci-store.mjs",
       "checked-source.mjs",
       "ci-test-durations.json",
+      "site-release.mjs",
     ])
       await copyFile(resolve("scripts", name), join(f.root, "scripts", name));
     const child = spawnSync(
