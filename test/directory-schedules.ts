@@ -47,7 +47,6 @@ export async function directorySchedules(
     const { id } = await store.insert("agent", {
       ...agentSchema.parse({
         projectId: project.id,
-        automationId,
         cronExpression: "0 * * * *",
         scheduleWindow: { maxRunsPerMonth: 2 },
         execution: "local_worker",
@@ -57,6 +56,12 @@ export async function directorySchedules(
       scheduledMonth: new Date().toISOString().slice(0, 7),
       scheduledRuns: 2,
     });
+    // Offline setup has no signed-in administrator, so it selects the account
+    // in the stored record. The grant below is what the schedule checks.
+    await store.query(
+      "UPDATE lux_records SET data=data||jsonb_build_object('automationId',$3::text) WHERE owner=$1 AND kind='agent' AND id=$2",
+      [owner, id, automationId],
+    );
     await store.query(
       "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
       [owner, seal("offline", `${owner}:openai`)],
