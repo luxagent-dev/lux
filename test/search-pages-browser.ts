@@ -940,10 +940,14 @@ async function backAndForward(
       const links = [...document.querySelectorAll("a")];
       links.findLast((a) => a.textContent.trim() === link)!.click();
     }, link);
-  const toSection = () =>
-    page.evaluate(() =>
+  const toSection = async () => {
+    // Next installs its history handlers after its first render. An earlier
+    // click can lose the fragment, covered in site-details-browser.ts.
+    await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
+    await page.evaluate(() =>
       document.querySelector<HTMLElement>('main a[href="#console"]')!.click(),
     );
+  };
   const home = page.getByRole("region", { name: "Product" });
   const back = async (address = "/") => {
     await page.goBack();

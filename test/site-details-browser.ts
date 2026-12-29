@@ -133,6 +133,67 @@ function traceSectionLinks() {
   };
 }
 
+// Next can write the original address over a section chosen during startup.
+async function earlySectionLink() {
+  const page = await browser.newPage(desktop);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await page.addInitScript(() => {
+      // Hold the render task until the browser follows the real click.
+      const send = MessagePort.prototype.postMessage;
+      const pending: (() => void)[] = [];
+      MessagePort.prototype.postMessage = function (...args) {
+        pending.push(() => Reflect.apply(send, this, args));
+        Object.assign(window, { renderPending: true });
+      };
+      let early = false;
+      addEventListener(
+        "click",
+        (event) => {
+          early = event.isTrusted && !history.state;
+        },
+        { capture: true, once: true },
+      );
+      addEventListener(
+        "popstate",
+        () => {
+          Object.assign(window, { earlySection: early && location.hash });
+          MessagePort.prototype.postMessage = send;
+          for (const resume of pending) resume();
+        },
+        { once: true },
+      );
+    });
+    await page.goto(`${app.origin}/`);
+    await page.waitForFunction(() => "renderPending" in window);
+    await page.locator('main a[href="#console"]').first().click();
+    assert.equal(
+      await page.evaluate(() => Reflect.get(window, "earlySection")),
+      "#console",
+    );
+    await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
+    await page.waitForTimeout(250);
+    await page.evaluate(() =>
+      document
+        .querySelector<HTMLAnchorElement>('footer a[href="/support"]')!
+        .click(),
+    );
+    await page.waitForURL(`${app.origin}/support`);
+    await page.goBack();
+    await page.getByRole("region", { name: "Product" }).waitFor();
+    assert.deepEqual(errors, []);
+    assert.notEqual(
+      page.url(),
+      `${app.origin}/#console`,
+      "The early section link is fixed. Remove the exception.",
+    );
+    assert.equal(page.url(), `${app.origin}/`);
+  } finally {
+    await page.close();
+  }
+}
+
 // Back returns to the place the visitor left, though the page they come from is
 // shorter. The mistake depends on timing, so this tries many times.
 async function goingBack(
@@ -546,6 +607,7 @@ async function goingBack(
 
 try {
   const results = await Promise.allSettled([
+    ...(engine === "chrome" ? [earlySectionLink()] : []),
     headingLinks(),
     footerStays("phone", phone),
     footerStays("desktop", desktop),
