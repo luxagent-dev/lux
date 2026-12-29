@@ -188,7 +188,8 @@ async function forms({ origin, pool, token }: App) {
         await scripts;
         await route.continue();
       });
-      const link = page.getByRole("link", {
+      // The bar has a "Sign in" too.
+      const link = page.getByRole("main").getByRole("link", {
         name: path === "/sign-in" ? "Sign up" : "Sign in",
         exact: true,
       });
@@ -213,7 +214,10 @@ async function forms({ origin, pool, token }: App) {
         await link.click();
         await page.waitForURL((url) => url.pathname === "/sign-in");
         await page.getByRole("status", { name: "Loading sign-in" }).waitFor();
-        await page.getByRole("link", { name: "Sign up", exact: true }).click();
+        await page
+          .getByRole("main")
+          .getByRole("link", { name: "Sign up", exact: true })
+          .click();
         await page.waitForURL((url) => url.pathname === "/sign-up");
         await host.waitFor({ state: "attached" });
         await page

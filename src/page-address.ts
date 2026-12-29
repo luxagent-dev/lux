@@ -259,7 +259,12 @@ export const publicRoots: ReadonlySet<string> = new Set([
 
 export function workspaceRewrite(pathname: string) {
   // A new public page takes the bare name only. Existing record links stay valid.
-  if (Object.hasOwn(contentPages, pathname.slice(1))) return;
+  // /results was one, and still leads to the blog.
+  if (
+    ["/blog", "/results"].includes(pathname) ||
+    Object.hasOwn(contentPages, pathname.slice(1))
+  )
+    return;
   if (publicRoots.has(pathname.split("/")[1] ?? "")) return;
   if (pageAddress(pathname)) return "/dashboard" + pathname;
 }

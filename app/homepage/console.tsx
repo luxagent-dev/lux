@@ -1,20 +1,29 @@
 import { product } from "./content/site.ts";
 import { ConsoleDemo } from "./islands.tsx";
-import { Section, SectionHeading } from "./ui.tsx";
+import { SectionHeading } from "./ui.tsx";
 
 export function Console() {
   return (
-    // No line and less room above it: the hero fades out into this section. A link to it stops early by the
-    // same amount, so the heading stays clear of the nav.
-    <Section
+    // No line above it: the hero runs into it. A link to it stops early, so it stays clear of the nav.
+    <section
       id="product"
-      label={product.label}
-      className="isolate scroll-mt-10 overflow-x-clip border-t-0 pt-10 lg:scroll-mt-12 lg:pt-[4.5rem]"
+      aria-label="Product"
+      className="isolate scroll-mt-10 overflow-x-clip pb-20 pt-10 lg:scroll-mt-12 lg:pb-[7.5rem] lg:pt-[4.5rem]"
     >
-      <SectionHeading heading={product} layout="split" id="content" />
-      <div className="lit">
-        <ConsoleDemo />
+      <div className="wide">
+        <SectionHeading
+          heading={product}
+          layout="left"
+          className="wide-title mb-10 lg:mb-14"
+        />
+        <div
+          id="content"
+          tabIndex={-1}
+          className="lit console-large outline-none"
+        >
+          <ConsoleDemo />
+        </div>
       </div>
-    </Section>
+    </section>
   );
 }

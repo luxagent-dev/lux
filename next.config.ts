@@ -35,14 +35,21 @@ const config: NextConfig = {
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
   async redirects() {
-    // The results page replaced these two. A link to one bug keeps its #id.
-    return ["/bugs", "/accuracy"].flatMap((source) =>
+    // The first blog post replaced these. A link to one bug keeps its #id.
+    const posts = ["/results", "/bugs", "/accuracy"].flatMap((source) =>
       ["", ".md"].map((type) => ({
         source: source + type,
-        destination: `/results${type}`,
+        destination: `/blog/bugs-lux-found${type}`,
         permanent: true,
       })),
     );
+    // Prices are on the homepage.
+    const prices = ["/pricing", "/pricing.md"].map((source) => ({
+      source,
+      destination: "/#pricing",
+      permanent: true,
+    }));
+    return [...posts, ...prices];
   },
   async rewrites() {
     return [
@@ -53,6 +60,10 @@ const config: NextConfig = {
         source: `/${path}.md`,
         destination: `/markdown/${path}`,
       })),
+      {
+        source: "/blog/:post([a-z0-9-]+).md",
+        destination: "/markdown/blog/:post",
+      },
     ];
   },
   async headers() {

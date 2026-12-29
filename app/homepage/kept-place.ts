@@ -17,6 +17,12 @@ export function holdStill() {
 /** The page the server sent is on screen. */
 let started = false;
 
+/**
+ * Where each history entry was last seen, by the number it carries. Unlike the browser's history,
+ * this may change with every frame of a scroll. It lasts as long as the document.
+ */
+const places = new Map<number, number>();
+
 /** The browser loaded this page for Back or Forward. */
 function cameBack() {
   try {
@@ -50,7 +56,7 @@ export function useKeptPlace(path: string) {
     // the wrong step when a visitor goes back several steps over another site.
     if (fresh && !cameBack()) return;
     if (!drawn()) return;
-    const top = history.state?.top;
+    const top = places.get(history.state?.place) ?? history.state?.top;
     if (typeof top === "number") scrollTo({ top, behavior: "instant" });
     // Chrome adds the last frame of a smooth scroll to the place this page starts at. Next.js
     // sets that place right after this.
@@ -72,7 +78,10 @@ export function useKeptPlace(path: string) {
       if (!drawn()) return;
       if (history.state?.__NA) page.current = history.state;
       else if (!page.current) return;
-      if (history.state?.top === scrollY) return;
+      // A link to a section makes an entry that has no number yet.
+      const place: number = history.state?.place ?? Math.random();
+      places.set(place, scrollY);
+      if (history.state?.place && history.state.top === scrollY) return;
       // Safari allows 100 changes in ten seconds, and Next.js fails without one for its next link.
       const now = performance.now();
       saves = saves.filter((at) => now - at < 10_000);
@@ -82,24 +91,20 @@ export function useKeptPlace(path: string) {
       }
       saves.push(now);
       try {
-        history.replaceState({ ...page.current, top: scrollY }, "");
+        history.replaceState({ ...page.current, place, top: scrollY }, "");
       } catch {
         // Safari refuses many changes in a row. The browser's own place is still there.
       }
     };
-    let clicked = -1000;
-    const onClick = (event: MouseEvent) => {
-      const link = (event.target as Element).closest?.("a");
-      if (link && !link.getAttribute("href")?.startsWith("#"))
-        clicked = performance.now();
-      save();
-    };
     const onScroll = () => {
+      // The next page can arrive at any moment after a link is pressed, and the scroll goes on
+      // until then. The press gave this entry its number.
+      if (drawn() && history.state?.place)
+        places.set(history.state.place, scrollY);
+      // The browser's history changes only once the scroll rests. It is for a page that loads
+      // again. Saving less often after many saves leaves room for the save when a link is pressed.
       clearTimeout(timer);
-      // A scroll that is still running goes on a little after a link is pressed.
-      if (performance.now() - clicked < 300) save();
-      // Saving less often after many saves leaves room for the save when a link is pressed.
-      else timer = window.setTimeout(save, saves.length < 20 ? 100 : 500);
+      timer = window.setTimeout(save, saves.length < 20 ? 100 : 500);
     };
     const onPop = () => {
       clearTimeout(timer);
@@ -109,12 +114,12 @@ export function useKeptPlace(path: string) {
     // Saving here would replace the place the browser is about to put back.
     if (history.state?.__NA) page.current = history.state;
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("click", onClick, { capture: true });
+    window.addEventListener("click", save, { capture: true });
     window.addEventListener("popstate", onPop);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("click", onClick, { capture: true });
+      window.removeEventListener("click", save, { capture: true });
       window.removeEventListener("popstate", onPop);
     };
   }, []);

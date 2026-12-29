@@ -2,14 +2,17 @@ import type { Metadata } from "next";
 import type { ComponentType } from "react";
 import { sharePicture as picture } from "../share-metadata.ts";
 import { siteOrigin } from "../site-origin.ts";
-import { Bento } from "./bento.tsx";
+import { maker, StructuredData } from "../structured-data.tsx";
 import { Console } from "./console.tsx";
-import { features, sections, site } from "./content/site.ts";
+import { sections, site } from "./content/site.ts";
 import type { SectionId } from "./content/types.ts";
+import { Connect } from "./connect.tsx";
+import { Faq } from "./faq.tsx";
+import { Features } from "./features.tsx";
+import { Fixes } from "./fixes.tsx";
 import { Hero } from "./hero.tsx";
-import { HowItWorks } from "./how-it-works.tsx";
 import { Pricing } from "./pricing.tsx";
-import { Replay } from "./replay.tsx";
+import { WorksWith } from "./works-with.tsx";
 
 // The server shows this page at "/", so that is the address for search engines.
 export const homepageMetadata: Metadata = {
@@ -35,18 +38,14 @@ export const homepageMetadata: Metadata = {
 };
 
 // Who makes Lux, what this site is called, and what the product is. Search
-// engines read the site name from the WebSite entry. Prices are on /pricing.
+// engines read the site name from the WebSite entry. Prices are in /llms.txt and the dashboard.
 const home = `${siteOrigin}/`;
-const maker = { "@id": `${home}#organization` };
-const structuredData = JSON.stringify({
+const publisher = { "@id": maker["@id"] };
+const structuredData = {
   "@context": "https://schema.org",
   "@graph": [
     {
-      "@type": "Organization",
       ...maker,
-      name: site.brand,
-      url: home,
-      logo: `${siteOrigin}/brand/lux-avatar.png`,
       sameAs: ["https://github.com/luxagent-dev"],
     },
     {
@@ -55,7 +54,7 @@ const structuredData = JSON.stringify({
       name: site.brand,
       alternateName: new URL(siteOrigin).host,
       url: home,
-      publisher: maker,
+      publisher,
     },
     {
       "@type": "SoftwareApplication",
@@ -66,30 +65,28 @@ const structuredData = JSON.stringify({
       applicationCategory: "DeveloperApplication",
       operatingSystem: "Web",
       image: `${siteOrigin}${picture.url}`,
-      featureList: features.cells.map(({ title }) => title),
-      publisher: maker,
+      publisher,
     },
   ],
-}).replaceAll("<", "\\u003c");
+};
 
 const SECTIONS: Record<SectionId, ComponentType> = {
   product: Console,
-  "how-it-works": HowItWorks,
-  replay: Replay,
-  features: Bento,
+  features: Features,
+  fixes: Fixes,
+  connect: Connect,
   pricing: Pricing,
+  faq: Faq,
 };
 
 export default function Homepage() {
   return (
     <>
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: structuredData }}
-      />
+      <StructuredData data={structuredData} />
       <main>
         <Hero />
-        {sections.map(({ id }) => {
+        <WorksWith />
+        {sections.map((id) => {
           const Part = SECTIONS[id];
           return <Part key={id} />;
         })}

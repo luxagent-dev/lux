@@ -315,9 +315,9 @@ export async function workspaceAPI(
     return respond({ owner: store.owner, name, ...names.rows[0] });
   }
   if (path === "/api/workspace/invitations" && method === "POST") {
-    await requireManualMembership(store);
     const input = workspaceInvitationInput.parse(await jsonBody(request));
     const { reserved, ...created } = await store.transaction(async () => {
+      await requireManualMembership(store);
       const count = await store.query(
         `SELECT count(*)::int AS n FROM lux_workspace_invitations i WHERE i.owner=$1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>now() AND ${WORKSPACE_INVITER_ACTIVE}`,
         [store.owner],
@@ -380,9 +380,9 @@ export async function workspaceAPI(
     /^\/api\/workspace\/members\/([a-f0-9-]{36})$/,
   )?.[1];
   if (member && method === "PATCH") {
-    await requireManualMembership(store);
     const { role } = workspaceRoleInput.parse(await jsonBody(request));
     return store.transaction(async () => {
+      await requireManualMembership(store);
       const current = (
         await store.query(
           "SELECT m.actor,w.owner_actor FROM lux_workspace_members m JOIN lux_workspaces w USING(owner) WHERE m.owner=$1 AND m.id=$2 AND m.revoked_at IS NULL",
@@ -405,7 +405,8 @@ export async function workspaceAPI(
     });
   }
   if (member && method === "DELETE") {
-    await requireManualMembership(store);
+    // Prefetch addresses before the lock. Membership and permission are
+    // checked together again in the transaction.
     const person = (
       await store.query(
         "SELECT actor FROM lux_workspace_members WHERE owner=$1 AND id=$2",
@@ -414,6 +415,7 @@ export async function workspaceAPI(
     ).rows[0];
     const addresses = person ? await personAddresses(person.actor) : [];
     return store.transaction(async () => {
+      await requireManualMembership(store);
       const target = (
         await store.query(
           "SELECT m.actor,w.owner_actor FROM lux_workspace_members m JOIN lux_workspaces w USING(owner) WHERE m.owner=$1 AND m.id=$2",
@@ -431,7 +433,12 @@ export async function workspaceAPI(
         [store.owner, member],
       );
       await endAdministratorAccess(store, target.actor, store.owner);
-      await cancelInvitationsTo(store, target.actor, addresses, store.owner);
+      await cancelInvitationsTo(
+        store,
+        target.actor,
+        person?.actor === target.actor ? addresses : [],
+        store.owner,
+      );
       return respond({ revoked: true });
     });
   }
