@@ -3,6 +3,7 @@ import { reviewFeedback } from "./review-inputs.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { Finding, Run } from "./domain.ts";
 import { enqueue, activeRunCount } from "./hosted-runs.ts";
+import { AutomationLookupError } from "./automation-grants.ts";
 export async function enqueueAutomaticRepairs(store: PostgresStore) {
   if ((await activeRunCount(store)) > 0) return 0;
   const findings = (
@@ -51,9 +52,6 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
     const source = related.source as Run | null;
     if (!source || !["completed", "stopped"].includes(source.state)) continue;
     if (related.recent >= 3) continue;
-    await store.update("finding", finding.id, {
-      repairAutoAttemptedAt: new Date().toISOString(),
-    });
     try {
       await enqueue(store, source.agentId, false, undefined, "api", undefined, {
         findingId: finding.id,
@@ -64,11 +62,15 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
         owner: store.owner,
         runId: source.id,
       });
+      if (error instanceof AutomationLookupError) break;
       await store.event(
         source.id,
         "Automatic fix could not start. Review repository access, run limits, and the finding before a manual attempt.",
       );
     }
+    await store.update("finding", finding.id, {
+      repairAutoAttemptedAt: new Date().toISOString(),
+    });
     break;
   }
   return queued;
@@ -143,9 +145,6 @@ export async function enqueueRepairFeedback(
     const feedback = reviewFeedback(comment.body, run.repairResult.commit);
     if (!feedback) continue;
     signal.throwIfAborted();
-    await store.update("run", run.id, {
-      repairFeedbackAttemptedId: comment.id,
-    });
     try {
       await enqueue(store, run.agentId, false, undefined, "api", undefined, {
         findingId: run.repair.findingId,
@@ -157,11 +156,15 @@ export async function enqueueRepairFeedback(
         owner: store.owner,
         runId: run.id,
       });
+      if (error instanceof AutomationLookupError) continue;
       await store.event(
         run.id,
         "Change request could not start. Review access, current PR state, and run limits before another attempt.",
       );
     }
+    await store.update("run", run.id, {
+      repairFeedbackAttemptedId: comment.id,
+    });
     break;
   }
 }

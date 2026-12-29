@@ -19,6 +19,7 @@ import {
   projectSchema,
 } from "./domain.ts";
 import { editProject } from "./project-edit.ts";
+import { requireAutomationAuthority } from "./automation-grants.ts";
 import { requireProjectAccessIdle } from "./project-access.ts";
 import { PostgresStore } from "./postgres.ts";
 import type { Run, Resource } from "./domain.ts";
@@ -322,11 +323,16 @@ export async function customerLifecycle(
         "This project changed. Review it again.",
         412,
       );
+      const agents = (await store.list("agent")).filter(
+        (a) => a.projectId === id,
+      );
+      for (const agent of agents)
+        requireAutomationAuthority(store, agent.automationId);
       const { next, accessChanged } = editProject(
         current,
         patch,
         (await store.list("project")).filter((p) => p.id !== id),
-        (await store.list("agent")).filter((a) => a.projectId === id),
+        agents,
       );
       requirePublicProject(next);
       if (accessChanged) await requireProjectAccessIdle(store, id);
