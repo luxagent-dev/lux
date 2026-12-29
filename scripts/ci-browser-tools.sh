@@ -61,7 +61,8 @@ if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
     services) fonts=(fonts-liberation) ;;
     pages) fonts=(fonts-{freefont-ttf,ipafont-gothic,liberation,noto-color-emoji,tlwg-loma-otf,unifont,wqy-zenhei} xfonts-{cyrillic,scalable}) ;;
   esac
-  for font in "${fonts[@]}"; do
+  for font in "${fonts[@]-}"; do
+    [[ -n "$font" ]] || continue
     if [[ "$(dpkg-query -W -f='${Status}' "$font" 2>/dev/null)" != "install ok installed" ]]; then
       missing+=("$font")
     fi
