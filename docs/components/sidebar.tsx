@@ -261,8 +261,8 @@ export function Sidebar({ logo }: { logo: ReactNode }) {
     if (!row) return;
     const view = box.getBoundingClientRect();
     const at = row.getBoundingClientRect();
-    if (at.top >= view.top + 8 && at.bottom <= view.bottom - 28) return;
-    box.scrollTop += at.top - view.top - view.height / 2;
+    if (at.bottom <= view.top || at.top >= view.bottom)
+      row.scrollIntoView({ block: "nearest" });
   }, [path, folded]);
 
   return (
