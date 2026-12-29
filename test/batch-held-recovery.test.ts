@@ -1,6 +1,7 @@
 // Failures: a blocked production lease prevents checking its own repair;
 // validation displaces that lease, starts paid work, repeats CI, or escapes a hold.
 import test from "node:test";
+import { ciStore } from "./ci-store-fixture.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -172,6 +173,7 @@ test("real batch selection shares one reservation for the newest checked pending
     });
   `,
   );
+  const store = await ciStore(dir);
   const execute = () =>
     promisify(execFile)(
       process.execPath,
@@ -191,6 +193,7 @@ test("real batch selection shares one reservation for the newest checked pending
           GITHUB_REF: "refs/heads/main",
           GITHUB_EVENT_PATH: join(dir, "event.json"),
           GITHUB_RUN_ID: "12345",
+          LUX_CI_STORE: store,
           GITHUB_RUN_ATTEMPT: "1",
           LUX_BATCH_RELEASE_ENABLED: "true",
           QUEUE_PRODUCTION_HOLD: "false",

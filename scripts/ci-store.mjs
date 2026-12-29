@@ -44,27 +44,40 @@ function releaseArtifact(name) {
   );
 }
 
-async function root(release = false) {
-  const directory = storeRoot();
-  if (release) {
-    const control = directory + "-control";
-    const parent = await lstat(dirname(control));
-    const owner = process.getuid();
-    assert(
-      parent.isDirectory() &&
-        (parent.uid === 0 || parent.uid === owner) &&
-        !(parent.mode & 0o022),
+export class ReleaseStoreError extends Error {}
+
+function inaccessibleFolder(error) {
+  if (["EACCES", "EPERM", "ENOTDIR"].includes(error.code)) return null;
+  return missing(error);
+}
+
+export async function releaseStoreRoot() {
+  const control = storeRoot() + "-control";
+  const parent = await lstat(dirname(control)).catch(inaccessibleFolder);
+  const owner = process.getuid();
+  if (
+    !parent?.isDirectory() ||
+    (parent.uid !== 0 && parent.uid !== owner) ||
+    parent.mode & 0o022
+  )
+    throw new ReleaseStoreError(
       "The release store needs a protected parent directory.",
     );
-    const info = await lstat(control).catch(missing);
-    assert(
-      info?.isDirectory() &&
-        info.uid === owner &&
-        (info.mode & 0o7777) === 0o700,
+  const info = await lstat(control).catch(inaccessibleFolder);
+  if (
+    !info?.isDirectory() ||
+    info.uid !== owner ||
+    (info.mode & 0o7777) !== 0o700
+  )
+    throw new ReleaseStoreError(
       "The release store must be an owner-only directory with mode 0700.",
     );
-    return control;
-  }
+  return control;
+}
+
+async function root(release = false) {
+  if (release) return releaseStoreRoot();
+  const directory = storeRoot();
   try {
     assert((await stat(directory)).isDirectory());
   } catch {
