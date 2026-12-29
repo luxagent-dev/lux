@@ -52,6 +52,7 @@ import { createTarget } from "./target.ts";
 import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 import { accountProvider } from "../src/account-openai.ts";
 import { saveTrace, traceStep, spanId, evidenceTrace } from "../src/traces.ts";
+import { saveLogin } from "../src/login-credentials.ts";
 import { runCleanup } from "../src/customer-lifecycle.ts";
 
 test("paused input uses saved time without extending active or exhausted runs", () => {
@@ -3440,7 +3441,7 @@ test(
 
       await t.test(
         "a split tool result reaches the model under email redaction",
-        async () => {
+        async (t) => {
           const workspace = `workspace:${randomUUID()}`;
           const store = new PostgresStore(workspace, pool);
           await store.query(
@@ -3455,6 +3456,11 @@ test(
             "agent",
             agentSchema.parse({ projectId: project.id }),
           );
+          const username = "private-fixture-user";
+          await saveLogin(store, project.id, {
+            username,
+            password: "private-fixture-pass",
+          });
           const queued = await new Runner(store).startRun(agent.id);
           const sessionId = `test-${queued.id}`;
           const run = await store.update("run", queued.id, {
@@ -3479,6 +3485,42 @@ test(
             delivered.push(action.call_id);
           };
           const padding = "x".repeat(30000);
+          // The worker has no project login. Only the server knows to mask it.
+          const link = '<a href="/verify?code=123">go</a>';
+          const safeLink = link.replace("123", "[redacted]");
+          for (const [label, input, expected] of [
+            ["quoted link", link, safeLink],
+            ["source", 'const code="a b"', 'const code=[redacted]"a b"'],
+            ["login", username, "[redacted]"],
+          ] as const) {
+            for (const first of [false, true]) {
+              await t.test(
+                `${label} in the ${first ? "first" : "later"} piece`,
+                async () => {
+                  const text = (value: string) =>
+                    first ? `${value} ${padding}` : `${padding} ${value}`;
+                  const before = objectReads;
+                  const step = await saveTrace(
+                    worker,
+                    run,
+                    traceStep(run, randomUUID(), {
+                      type: "tool",
+                      name: "Tool",
+                      status: "completed",
+                      timing: "observed",
+                    }),
+                    { text: text(input) },
+                  );
+                  assert.equal(objectReads - before, 1);
+                  const body = (await store.get("evidence", step.id))
+                    .observation.body!;
+                  assert.equal(body, JSON.stringify({ text: text(expected) }));
+                  assert.equal(step.trace?.payloadHash, digest(body));
+                  assert(!JSON.stringify(step).includes(username));
+                },
+              );
+            }
+          }
           for (const mode of ["off", "on", "older worker", "policy changed"]) {
             const enabled = mode !== "off";
             // Older images never ask. A current image can also see the old
@@ -3505,7 +3547,7 @@ test(
             });
             const runner = new Runner(client, api);
             runner.tool = async () => ({
-              text: `first@example.test ${padding} reader@example.test`,
+              text: `first@example.test ${padding} reader@example.test ${link} ${username}`,
             });
             await store.query(
               "INSERT INTO lux_workspace_data_controls(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
@@ -3541,7 +3583,7 @@ test(
             assert.equal(
               JSON.parse(body).result.output,
               JSON.stringify({
-                text: `${enabled ? "[redacted]" : "first@example.test"} ${padding} ${enabled ? "[redacted]" : "reader@example.test"}`,
+                text: `${enabled ? "[redacted]" : "first@example.test"} ${padding} ${enabled ? "[redacted]" : "reader@example.test"} ${safeLink} [redacted]`,
               }),
             );
             assert.equal(
