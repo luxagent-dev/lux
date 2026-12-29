@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { ensure } from "./domain.ts";
 import { tokenOrigin } from "./administrator-access.ts";
+import { requireActiveAutomationGrant } from "./automation-grants.ts";
 import { cancelInvitationsFrom } from "./invitation-access.ts";
 import type { Agent } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -229,9 +230,10 @@ export async function serviceAccountAPI(
 
 export async function workspaceAutomationAccess(
   store: PostgresStore,
-  agent?: Pick<Agent, "automationId">,
+  agent?: Pick<Agent, "id" | "automationId">,
 ): Promise<CustomerAccess | undefined> {
   if (!store.owner.startsWith("workspace:")) return;
+  if (agent?.automationId) await requireActiveAutomationGrant(store, agent);
   const row = (
     await store.query(
       `SELECT s.id,s.role FROM lux_workspace_service_accounts s JOIN lux_workspaces w USING(owner)

@@ -1,0 +1,114 @@
+import {
+  activeAdministrator,
+  TOKEN_CREATOR_ACTIVE,
+} from "./administrator-conditions.ts";
+import { ensure } from "./domain.ts";
+import type { Agent } from "./domain.ts";
+import type { PostgresStore } from "./postgres.ts";
+import { currentWorkspaceRequest } from "./workspace-request.ts";
+
+type Selection = Pick<Agent, "id" | "automationId">;
+
+// A service token delegates its own identity only. A token on an administrator
+// account does not carry the administrator's other permissions by default.
+export function requireAutomationAuthority(store: PostgresStore, id?: string) {
+  if (!id || !store.owner.startsWith("workspace:")) return;
+  const context = currentWorkspaceRequest();
+  ensure(
+    context?.company &&
+      context.owner === store.owner &&
+      context.scopes.includes("run") &&
+      (context.scopes.includes("admin") ||
+        (context.serviceTokenId &&
+          context.serviceAccountId === id.toLowerCase() &&
+          context.scopes.includes("write"))),
+    "Your workspace role does not permit this operation.",
+    403,
+  );
+  return context;
+}
+
+// Keep the grant out of agent responses, snapshots and copies. The agent and
+// its grant commit together under the workspace lock.
+export async function saveAutomationGrant(
+  store: PostgresStore,
+  agent: Selection,
+  automationId = agent.automationId,
+) {
+  const context = requireAutomationAuthority(store, automationId);
+  if (!context) return;
+  if (agent.automationId !== automationId)
+    requireAutomationAuthority(store, agent.automationId);
+  const saved = await store.query(
+    `INSERT INTO lux_automation_grants(owner,agent_id,service_account_id,actor,access_kind,access_id)
+     SELECT s.owner,$2,s.id,$4,$5,$6 FROM lux_workspace_service_accounts s
+     WHERE s.owner=$1 AND s.id=$3 AND s.revoked_at IS NULL AND s.role IN ('admin','operator')
+     ON CONFLICT(owner,agent_id) DO UPDATE SET service_account_id=EXCLUDED.service_account_id,
+       actor=EXCLUDED.actor,access_kind=EXCLUDED.access_kind,access_id=EXCLUDED.access_id`,
+    [
+      store.owner,
+      agent.id,
+      automationId,
+      context.actor,
+      context.serviceTokenId ? "token" : (context.accessKind ?? null),
+      context.serviceTokenId ?? context.accessId ?? null,
+    ],
+  );
+  ensure(
+    saved.rowCount,
+    "The workspace automation service account is unavailable.",
+    403,
+  );
+  await requireActiveAutomationGrant(store, { id: agent.id, automationId });
+}
+
+// Recheck the exact credential, including its current scopes and issuer.
+// A browser grant belongs to the administrator, independent of session expiry.
+export async function requireActiveAutomationGrant(
+  store: PostgresStore,
+  agent: Selection,
+) {
+  const { rows } = await store.query(
+    `SELECT g.actor, d.enabled AS directory
+     FROM lux_automation_grants g
+     LEFT JOIN lux_workspace_directory d ON d.owner=g.owner
+     WHERE g.owner=$1 AND g.agent_id=$2 AND g.service_account_id=$3
+       AND CASE WHEN g.actor LIKE 'service:%' THEN
+         g.access_kind='token' AND EXISTS (
+           SELECT 1 FROM lux_customer_tokens t
+           JOIN lux_workspace_service_accounts s ON s.owner=t.owner AND s.id=t.service_account_id
+           WHERE s.owner=g.owner AND 'service:'||s.id=g.actor AND s.revoked_at IS NULL
+             AND t.id=g.access_id AND t.revoked_at IS NULL AND t.expires_at>now()
+             AND t.scopes @> ARRAY['write','run'] AND ${TOKEN_CREATOR_ACTIVE}
+             AND (s.id=g.service_account_id OR (s.role='admin' AND 'admin'=ANY(t.scopes))))
+       ELSE
+         EXISTS (SELECT 1 FROM lux_workspace_members m
+                 WHERE m.owner=g.owner AND m.actor=g.actor AND ${activeAdministrator})
+         AND NOT EXISTS (SELECT 1 FROM lux_openai_keys k WHERE k.owner=g.actor AND k.deleted_at IS NOT NULL)
+         AND CASE g.access_kind
+           WHEN 'token' THEN EXISTS (
+             SELECT 1 FROM lux_customer_tokens t WHERE t.owner=g.actor AND t.id=g.access_id
+               AND t.revoked_at IS NULL AND t.expires_at>now() AND t.scopes @> ARRAY['admin','write','run'])
+           WHEN 'oauth' THEN EXISTS (
+             SELECT 1 FROM lux_agent_connections c WHERE c.owner=g.actor AND c.id=g.access_id
+               AND c.revoked_at IS NULL AND c.expires_at>now() AND c.scopes @> ARRAY['admin','write','run'])
+           ELSE g.access_kind IS NULL
+         END
+       END`,
+    [store.owner, agent.id, agent.automationId],
+  );
+  const grant = rows[0];
+  ensure(
+    grant,
+    "The workspace automation service account is unavailable.",
+    403,
+  );
+  if (grant.directory && !grant.actor.startsWith("service:")) {
+    const { workspaceOwnerActive } = await import("./workspace-directory.ts");
+    ensure(
+      await workspaceOwnerActive(store, grant.actor).catch(() => false),
+      "The workspace automation service account is unavailable.",
+      403,
+    );
+  }
+}

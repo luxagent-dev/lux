@@ -9,6 +9,7 @@ import {
 } from "node:crypto";
 import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
+import { requireAutomationAuthority } from "./automation-grants.ts";
 import { ensure, UserError } from "./domain.ts";
 import { logFailure } from "./observability.ts";
 import { enqueue } from "./hosted-runs.ts";
@@ -579,6 +580,7 @@ export async function installationRepositoryPage(
 export async function saveDeploymentRule(store: PostgresStore, input: unknown) {
   const data = deploymentRuleSchema.parse(input);
   const agent = await store.get("agent", data.agentId);
+  requireAutomationAuthority(store, agent.automationId);
   ensure(
     agent.maxCostCents && agent.maxCostCents > 0,
     "Set a cost limit on this agent first.",
@@ -603,6 +605,8 @@ export async function saveDeploymentRule(store: PostgresStore, input: unknown) {
   );
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
+    const selected = await store.get("agent", data.agentId);
+    requireAutomationAuthority(store, selected.automationId);
     const existing = await store.query(
       "SELECT 1 FROM lux_deployment_rules WHERE owner=$1 AND repository_id=$2 AND environment=$3",
       [store.owner, data.repositoryId, data.environment],
@@ -663,6 +667,7 @@ export async function changeDeploymentRule(
         );
         ensure(current.rows[0], "Deployment rule not found.", 404);
         const agent = await store.get("agent", current.rows[0].agent_id);
+        requireAutomationAuthority(store, agent.automationId);
         ensure(
           agent.maxCostCents && agent.maxCostCents > 0,
           "Set a cost limit on this agent first.",

@@ -46,6 +46,10 @@ import { workspaceAuditAPI } from "./workspace-audit.ts";
 import { auditWorkspaceExport } from "./workspace-audit-events.ts";
 import { serviceAccountAPI } from "./service-accounts.ts";
 import {
+  requireAutomationAuthority,
+  saveAutomationGrant,
+} from "./automation-grants.ts";
+import {
   normalizeApiPath,
   workspacePermission,
 } from "./workspace-permissions.ts";
@@ -1751,6 +1755,7 @@ async function handleHostedAPI(
     const input = regressionSettingsSchema.parse(await jsonBody(request));
     return store.transaction(async () => {
       const current = await store.get("agent", regressionId);
+      await saveAutomationGrant(store, current);
       requireSchedulePermission(access, current);
       requireSchedulePermission(access, {
         ...current,
@@ -1769,12 +1774,16 @@ async function handleHostedAPI(
     /^\/api\/agents\/([a-f0-9-]{36})\/verification-defaults$/,
   )?.[1];
   if (verificationAgent && ["GET", "PUT"].includes(method)) {
-    if (method === "PUT")
-      await saveAgentVerificationDefault(
-        store,
-        verificationAgent,
-        await jsonBody(request),
-      );
+    if (method === "PUT") {
+      const input = await jsonBody(request);
+      await store.transaction(async () => {
+        await saveAutomationGrant(
+          store,
+          await store.get("agent", verificationAgent),
+        );
+        await saveAgentVerificationDefault(store, verificationAgent, input);
+      });
+    }
     return send(
       await agentVerificationDefault(
         store,
@@ -2424,8 +2433,12 @@ async function handleHostedAPI(
     const input = agentOrganizationSchema.parse(await jsonBody(request));
     return store.transaction(async () => {
       const agent = await store.get("agent", organizationMatch[1]!);
-      if (input.action === "restore" && agent.archivedAt)
+      if (input.action === "archive" && !agent.archivedAt)
+        requireAutomationAuthority(store, agent.automationId);
+      if (input.action === "restore" && agent.archivedAt) {
+        await saveAutomationGrant(store, agent);
         requireSchedulePermission(access, { ...agent, archivedAt: undefined });
+      }
       return send(await organizeAgent(store, agent.id, input));
     });
   }
@@ -2565,6 +2578,9 @@ async function handleHostedAPI(
             "These settings changed. Review the target and limits again.",
             412,
           );
+          // PUT keeps an omitted identity. Check it before the model-only
+          // shortcut too, and authorize both sides of a replacement.
+          await saveAutomationGrant(store, current, input.automationId);
           const future = futureModelSettings(current, input);
           if (future) {
             requireHostedPolicy({ ...input, regression: current.regression });
