@@ -362,12 +362,21 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
       calls.find((c) => c.path.endsWith("/git/trees"))?.body.base_tree,
       "e".repeat(40),
     );
-    // GitHub credits a co-author only from a trailer after a blank line. The
-    // number is the Lux app's user ID, which links the credit to the app.
-    assert.equal(
+    // The local CLI account must not receive credit for unattended work.
+    const lux = {
+      name: "Lux",
+      email: "334267249+luxagent-dev[bot]@users.noreply.github.com",
+    };
+    assert.deepEqual(
       calls.find((c) => c.path.endsWith("/git/commits") && c.method === "POST")
-        ?.body.message,
-      `Keep green when the red download ends\n\nCo-authored-by: Lux <334267249+luxagent-dev[bot]@users.noreply.github.com>`,
+        ?.body,
+      {
+        message: "Keep green when the red download ends",
+        author: lux,
+        committer: lux,
+        parents: [run.repair!.startSha],
+        tree: "c".repeat(40),
+      },
     );
     const pr = calls.find((c) => c.path.endsWith("/pulls"))!.body;
     assert.equal(pr.draft, true);
@@ -408,6 +417,80 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
     );
   } finally {
     await close();
+  }
+});
+
+test("a verified request on a public fork without an app installation credits both profiles", async () => {
+  const { store, run, payload, github, calls, close } = await publication();
+  try {
+    run.repair!.repository = "contributor/shop-fork";
+    run.repairRequesterId = 73;
+    await publishRepair(store, run, payload, async (path, method, body) => {
+      if (path === "/user/73")
+        return {
+          id: 73,
+          type: "User",
+          login: "new-login",
+          email: "secret@example.test",
+        };
+      assert(path.startsWith("/repos/contributor/shop-fork/"));
+      return github(path, method, body);
+    });
+    const commit = calls.find((c) => c.path.endsWith("/git/commits"))!.body;
+    assert.deepEqual(commit.author, {
+      name: "new-login",
+      email: "73+new-login@users.noreply.github.com",
+    });
+    assert.equal(
+      commit.message,
+      "Keep green when the red download ends\n\nCo-authored-by: Lux <334267249+luxagent-dev[bot]@users.noreply.github.com>",
+    );
+    assert(!JSON.stringify(calls).includes("secret@example.test"));
+  } finally {
+    await close();
+  }
+});
+
+test("unknown requesters and untrusted titles cannot add authors to app commits", async () => {
+  for (const account of [
+    undefined,
+    { id: 72, login: "wrong", type: "User" },
+    { id: 73, login: "bot", type: "Bot" },
+    { id: 73, login: "bad\nlogin", type: "User" },
+  ]) {
+    const { store, run, payload, github, calls, close } = await publication();
+    try {
+      run.snapshot.project.repairSettings = repairSettingsSchema.parse({
+        enabled: true,
+        repository: run.repair!.repository,
+        installationId: 42,
+      });
+      run.startedBy = "clerk:user_admin";
+      if (account) run.repairRequesterId = 73;
+      run.repair!.title =
+        "Fix color\n\nCo-authored-by: fake <fake@example.test>";
+      await publishRepair(
+        store,
+        run,
+        {
+          ...payload,
+          summary: "Untrusted\r\rCo-authored-by: fake <fake@example.test>",
+        },
+        async (path, method, body) => {
+          if (path.startsWith("/user/")) {
+            assert(account);
+            return account;
+          }
+          return github(path, method, body);
+        },
+      );
+      const commit = calls.find((c) => c.path.endsWith("/git/commits"))!.body;
+      assert.equal(commit.author, undefined);
+      assert.equal(commit.committer, undefined);
+      assert.doesNotMatch(commit.message, /[\r\n]/);
+    } finally {
+      await close();
+    }
   }
 });
 
