@@ -42,9 +42,21 @@ export async function recordRunAttribution(
     ],
   );
 }
-// Live rows preserve legacy imports and exact current facts. Erased rows use
-// only their explicit financial projection. Callers must still filter owner.
-export const billingRunRows = `(SELECT owner,id,kind,data FROM lux_records WHERE kind='run' UNION ALL SELECT a.owner,a.run_id AS id,'run' AS kind,a.facts AS data FROM lux_run_attribution a WHERE NOT EXISTS(SELECT 1 FROM lux_records r WHERE r.owner=a.owner AND r.kind='run' AND r.id=a.run_id))`;
+// The cost facts of every run of the account in $1, live or erased. Totals add
+// up thousands of runs, so they read these small rows and not each saved run
+// with its task and report. OFFSET 0 keeps a caller's filters from unpacking
+// every saved run to find the few that have no facts.
+// Only an erased run's own session facts count; a live run still has its
+// sessions.
+export const billingRunRows = `(SELECT run_id AS id,facts AS data FROM lux_run_attribution WHERE owner=$1
+  UNION ALL
+  (SELECT id,jsonb_build_object('createdAt',data->'createdAt','completedAt',data->'completedAt',
+      'vanillaStartedAt',data->'vanillaStartedAt','source',data->'source','model',data->'model',
+      'billing',data->'billing','fixCheck',data->'fixCheck','snapshot',jsonb_build_object(
+        'agent',jsonb_build_object('mode',data#>'{snapshot,agent,mode}'),
+        'project',jsonb_build_object('id',data#>'{snapshot,project,id}','name',data#>'{snapshot,project,name}')))
+    FROM lux_records saved WHERE owner=$1 AND kind='run'
+    AND NOT EXISTS(SELECT 1 FROM lux_run_attribution a WHERE a.owner=$1 AND a.run_id=saved.id) OFFSET 0))`;
 export const financialRunFields = new Set([
   "source",
   "model",
