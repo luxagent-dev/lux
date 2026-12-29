@@ -62,7 +62,7 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
         owner: store.owner,
         runId: source.id,
       });
-      if (error instanceof AutomationLookupError) continue;
+      if (error instanceof AutomationLookupError) break;
       await store.event(
         source.id,
         "Automatic fix could not start. Review repository access, run limits, and the finding before a manual attempt.",

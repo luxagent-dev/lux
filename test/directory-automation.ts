@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { organizeAgent } from "../src/agent-organization.ts";
 import { checkFixesAfterDeploy, markFindingFixed } from "../src/fix-request.ts";
 import {
@@ -39,33 +40,53 @@ export async function directoryAutomation(
     }),
     repairEnabledAt: source.createdAt,
   });
-  const finding = await store.insert("finding", {
-    runId: source.id,
-    projectId: project.id,
-    status: "confirmed",
-    severity: "medium",
-    title: "Search returns no matches",
-    expected: "Results appear",
-    actual: "Nothing appears",
-    basis: "A matching item exists",
-    surface: "/",
-    steps: "Search for a known item",
-    impact: "Customers cannot find items",
-    suggestedFix: "Include matches in results",
-    evidenceIds: [randomUUID()],
-    fingerprint: "a".repeat(64),
-  });
+  const report = (index: number) =>
+    store.insert("finding", {
+      runId: source.id,
+      projectId: project.id,
+      status: "confirmed",
+      severity: "medium",
+      title: "Search returns no matches",
+      expected: "Results appear",
+      actual: "Nothing appears",
+      basis: "A matching item exists",
+      surface: "/",
+      steps: "Search for a known item",
+      impact: "Customers cannot find items",
+      suggestedFix: "Include matches in results",
+      evidenceIds: [randomUUID()],
+      fingerprint: index.toString(16).padStart(64, "a"),
+    });
+  const finding = await report(0);
+  const others = [];
+  for (let i = 1; i < 20; i++) others.push((await report(i)).id);
+  // A full batch of eligible findings must cost just one slow failure per
+  // pass, even when the dispatcher calls the step on its own.
+  const slowOutage = async (
+    step: (store: PostgresStore) => Promise<number>,
+  ) => {
+    const findings = await store.list("finding");
+    assert.equal(findings.length, 20);
+    const before = directory.clerkRequests;
+    directory.waitForMembership = () => delay(300);
+    directory.membershipFailureAfter = 0;
+    try {
+      assert.equal(await step(store), 0);
+      assert.equal(directory.clerkRequests - before, 1);
+      assert.deepEqual(await store.list("finding"), findings);
+    } finally {
+      directory.waitForMembership = undefined;
+      directory.membershipFailureAfter = undefined;
+    }
+  };
   const read = () => store.get("finding", finding.id);
   const events = await store.forRun("event", source.id);
-  directory.membershipFailureAfter = 0;
-  assert.equal(await enqueueAutomaticVerification(store), 0);
-  assert.equal((await read()).verificationAutoAttemptedAt, undefined);
+  await slowOutage(enqueueAutomaticVerification);
   assert.equal(
     (await store.get("project", project.id)).verificationReservedCents,
     project.verificationReservedCents,
   );
   assert.deepEqual(await store.forRun("event", source.id), events);
-  directory.membershipFailureAfter = undefined;
   assert.equal(await enqueueAutomaticVerification(store), 1);
   assert.equal((await finish()).nativeCheck?.findingId, finding.id);
   assert.ok((await read()).verificationAutoAttemptedAt);
@@ -184,11 +205,14 @@ export async function directoryAutomation(
 
     await organizeAgent(store, source.agentId, { action: "archive" });
     await assert.rejects(enqueue(store, source.agentId), /Restore this agent/);
-    directory.membershipFailureAfter = 0;
-    assert.equal(await enqueueAutomaticRepairs(store), 0);
-    assert.equal((await read()).repairAutoAttemptedAt, undefined);
+    await slowOutage(enqueueAutomaticRepairs);
     assert.deepEqual(await store.forRun("event", source.id), events);
-    directory.membershipFailureAfter = undefined;
+    // Repairs take the newest finding first. Keep only the original for
+    // the recovery and requested revision below.
+    await store.query(
+      "DELETE FROM lux_records WHERE owner=$1 AND kind='finding' AND id=ANY($2::uuid[])",
+      [store.owner, others],
+    );
     assert.equal(await enqueueAutomaticRepairs(store), 1);
     const repair = await finish();
     assert.equal(repair.repair?.revision, 1);

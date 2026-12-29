@@ -69,7 +69,7 @@ export async function enqueueAutomaticVerification(store: PostgresStore) {
         owner: store.owner,
         runId: candidate.runId,
       });
-      if (error instanceof AutomationLookupError) continue;
+      if (error instanceof AutomationLookupError) break;
       // enqueue only reserves/records work; rollback removes partial admission.
       // Persist the failed attempt separately so a cron cannot retry indefinitely.
       await store.transaction(async () => {
