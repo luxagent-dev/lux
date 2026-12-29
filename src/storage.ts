@@ -43,6 +43,9 @@ export interface Storage {
   ): Result<Records["finding"][]>;
   findingHistory(projectId: string, rootIds: string[]): Result<FindingHistory>;
   list<K extends keyof Records>(kind: K): Result<Records[K][]>;
+  // The agents that repeat a saved bug, newest first. Few agents do, so the
+  // others aren't read.
+  regressionAgents(findingId?: string): Result<Records["agent"][]>;
   // Name the fields a list needs. A saved run also holds its settings and report.
   listRuns<K extends keyof Run = keyof Run>(
     selection: RunSelection,

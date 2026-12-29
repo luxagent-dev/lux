@@ -380,11 +380,21 @@ export class PostgresStore implements Storage {
   }
   // An agent also holds its task, so read only the project's agents where the
   // others don't matter.
-  async projectAgents(projectId: string): Promise<Records["agent"][]> {
+  projectAgents(projectId: string) {
+    return this.agentsWhere("data->>'projectId'=$2", projectId);
+  }
+  regressionAgents(findingId?: string) {
+    return this.agentsWhere(
+      `(data->>'regression' IS NOT NULL OR data->>'nativeRegression' IS NOT NULL)
+       AND ($2::text IS NULL OR $2 IN (data#>>'{regression,findingId}',data#>>'{nativeRegression,findingId}'))`,
+      findingId,
+    );
+  }
+  private async agentsWhere(condition: string, value?: string) {
     const { rows } = await this.query(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='agent'
-       AND data->>'projectId'=$2 ORDER BY sequence DESC`,
-      [this.owner, projectId],
+       AND ${condition} ORDER BY sequence DESC`,
+      [this.owner, value ?? null],
     );
     return (rows as { data: Records["agent"] }[]).map(({ data }) =>
       data.model ? { ...data, model: currentModel(data.model) } : data,

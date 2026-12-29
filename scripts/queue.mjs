@@ -276,17 +276,17 @@ assert.equal(
 );
 assert.equal(process.env.GITHUB_REPOSITORY, repository);
 assert.equal(process.env.GITHUB_REF, "refs/heads/main");
+const event = process.env.GITHUB_EVENT_PATH
+  ? JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"))
+  : {};
 if (
   mode === "controller" &&
-  !controlsQueue(
-    process.env.GITHUB_EVENT_NAME,
-    JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8")),
-  )
+  !controlsQueue(process.env.GITHUB_EVENT_NAME, event)
 ) {
   console.log("This event does not change queue state.");
   process.exit(0);
 }
-const cloud = new GithubQueue();
+const cloud = new GithubQueue({ finishedRun: event.workflow_run });
 if (mode === "init") {
   await cloud.init();
   process.exit(0);
@@ -360,9 +360,6 @@ if (["controller", "schedule"].includes(mode)) {
         requestedAt: process.env.RELEASE_REQUESTED_AT,
       });
   }
-  const event = JSON.parse(
-    await readFile(process.env.GITHUB_EVENT_PATH, "utf8"),
-  );
   if (
     event.pull_request &&
     event.action === "labeled" &&
