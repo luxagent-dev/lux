@@ -6,7 +6,7 @@ import { mdx } from "../../components/mdx.tsx";
 import { Rail } from "../../components/rail.tsx";
 import { Pane } from "../../components/shell.tsx";
 import { placeOf } from "../../lib/navigation.ts";
-import { EDIT_BRANCH, SITE, SOURCE } from "../../lib/site.ts";
+import { SITE } from "../../lib/site.ts";
 import { markdownAddress, source } from "../../lib/source.ts";
 
 type Props = { params: Promise<{ slug?: string[] }> };
@@ -137,7 +137,6 @@ export default async function Page({ params }: Props) {
           depth,
         }))}
         markdown={markdownAddress(page.url)}
-        edit={`${SOURCE}/edit/${EDIT_BRANCH}/docs/content/${page.path}`}
       />
     </>
   );

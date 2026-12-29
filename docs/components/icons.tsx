@@ -28,7 +28,6 @@ import LaptopIcon from "@hugeicons/core-free-icons/LaptopIcon";
 import Mail01Icon from "@hugeicons/core-free-icons/Mail01Icon";
 import Menu01Icon from "@hugeicons/core-free-icons/Menu01Icon";
 import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
-import PencilEdit02Icon from "@hugeicons/core-free-icons/PencilEdit02Icon";
 import PlayCircleIcon from "@hugeicons/core-free-icons/PlayCircleIcon";
 import Plug01Icon from "@hugeicons/core-free-icons/Plug01Icon";
 import Rocket01Icon from "@hugeicons/core-free-icons/Rocket01Icon";
@@ -63,7 +62,6 @@ const ICONS = {
   database: Database01Icon,
   done: CheckmarkCircle02Icon,
   down: ArrowDown01Icon,
-  edit: PencilEdit02Icon,
   folder: Folder01Icon,
   gauge: DashboardSpeed02Icon,
   hash: HashtagIcon,

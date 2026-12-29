@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CopyMarkdown } from "./copy-markdown.tsx";
 import { Glide } from "./glide.tsx";
 import { Icon } from "./icons.tsx";
-import { LABEL, SIDEBAR_TEXT, TOOL } from "./look.ts";
+import { LABEL, SIDEBAR_TEXT } from "./look.ts";
 import {
   PANE,
   follow,
@@ -24,11 +24,9 @@ const fit = (width: number) => Math.min(MOST, Math.max(LEAST, width));
 export function Rail({
   headings,
   markdown,
-  edit,
 }: {
   headings: Heading[];
   markdown: string;
-  edit: string;
 }) {
   const { over, setOver } = useShell();
   const heading = useActiveHeading();
@@ -136,10 +134,6 @@ export function Rail({
           </Glide>
         )}
         <CopyMarkdown key={markdown} from={markdown} />
-        <a href={edit} target="_blank" rel="noopener" className={TOOL}>
-          <Icon name="edit" className="size-4" />
-          Edit on GitHub
-        </a>
       </div>
     </aside>
   );
