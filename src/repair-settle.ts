@@ -39,7 +39,7 @@ export const stuckRepair = `kind='run' AND data->>'repairPublishing'='true'
 
 type Found =
   | { outcome: "cleared" }
-  | { outcome: "published"; result: RepairResult }
+  | { outcome: "published"; githubId?: number; result: RepairResult }
   | { outcome: "needs_review" | "unavailable"; message: string };
 export type Settled = {
   outcome: Found["outcome"] | "too_early";
@@ -98,6 +98,7 @@ async function readPublication(api: GithubRequest, run: Run): Promise<Found> {
   if (run.repairCommit === head && pr.body?.includes(head))
     return {
       outcome: "published",
+      githubId: pr.id,
       result: {
         number: pr.number,
         url: pr.html_url,
@@ -153,7 +154,7 @@ export async function settleRepair(
       /^(Lux did not publish this fix|Lux could not confirm whether)/.test(
         current.error,
       );
-    await store.update("run", run.id, {
+    const updated = await store.update("run", run.id, {
       repairSettleAfter:
         Date.now() +
         (found.outcome === "unavailable" ? HOUR_MS : REVIEW_RECHECK_MS),
@@ -165,6 +166,8 @@ export async function settleRepair(
         : {}),
       ...(found.outcome === "published" ? { repairResult: found.result } : {}),
     });
+    if (found.outcome === "published")
+      await store.recordPublication?.(updated, found.githubId);
     return true;
   });
   if (!settled) return;

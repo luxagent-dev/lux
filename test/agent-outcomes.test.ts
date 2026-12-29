@@ -1,0 +1,100 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { PostgresStore } from "../src/postgres.ts";
+import { performanceDatabase } from "./performance-database.ts";
+
+test("the denominator includes failed runs and previews, and only a published fix links a pull", async (t) => {
+  const db = await performanceDatabase();
+  t.after(db.close);
+  const source = randomUUID(),
+    finding = randomUUID(),
+    fix = randomUUID();
+  for (const owner of ["clerk:personal", "workspace:company"]) {
+    const store = new PostgresStore(owner, db.pool);
+    const insert = async (kind: string, id: string, data: object) =>
+      store.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
+        [owner, kind, id, { id, createdAt: new Date().toISOString(), ...data }],
+      );
+    await insert("run", source, {
+      state: "completed",
+      pullRequest: { number: 123 },
+      agentReportVersion: 2,
+      vanillaResult: "private",
+    });
+    await insert("run", randomUUID(), { state: "failed", error: "private" });
+    await insert("finding", finding, {
+      runId: source,
+      status: "confirmed",
+      title: "private",
+    });
+    await insert("run", fix, {
+      state: "completed",
+      repair: {
+        findingId: finding,
+        repository: "Example/Project",
+        revision: 1,
+      },
+      repairResult: { number: 4, commit: "a".repeat(40) },
+    });
+    await store.query(
+      `INSERT INTO lux_model_usage(owner,run_id,session_id,turn_id,phase,model,state,estimated_usd_micros)
+ VALUES($1,$2,'s','__session__','explore','m','estimated',100),($1,$2,'s','turn','explore','m','estimated',80)`,
+      [owner, source],
+    );
+    const runs = (
+      await store.query("SELECT * FROM lux_outcome_runs WHERE owner=$1", [
+        owner,
+      ])
+    ).rows;
+    assert.equal(runs.length, 3);
+    assert.equal(runs.find((r) => r.state === "failed").model_usd_micros, null);
+    assert.equal(
+      runs.find((r) => r.purpose === "preview").model_usd_micros,
+      "100",
+    );
+    const findings = (
+      await store.query("SELECT * FROM lux_outcome_findings WHERE owner=$1", [
+        owner,
+      ])
+    ).rows;
+    assert.equal(findings[0].run_id, source);
+    assert.equal(findings.length, 1);
+    assert.doesNotMatch(JSON.stringify([runs, findings]), /private/);
+    assert.equal(
+      (
+        await store.query("SELECT FROM lux_outcome_pulls WHERE owner=$1", [
+          owner,
+        ])
+      ).rowCount,
+      0,
+    );
+    const run = await store.get("run", fix);
+    await store.recordPublication(run, 321);
+    await store.recordPublication(run, 321);
+    const published = (
+      await store.query(
+        "SELECT * FROM lux_outcome_publications JOIN lux_outcome_pulls p ON p.id=pull_id WHERE p.owner=$1",
+        [owner],
+      )
+    ).rows;
+    assert.equal(published.length, 1);
+    assert.equal(published[0].discovery_run_id, source);
+    assert.equal(published[0].github_id, "321");
+    assert.equal(published[0].number, 4);
+  }
+  for (const [owner, id] of [
+    ["workspace:company", source],
+    ["clerk:personal", fix],
+  ] as const) {
+    await db.pool.query("DELETE FROM lux_records WHERE owner=$1 AND id=$2", [
+      owner,
+      id,
+    ]);
+    assert.equal(
+      (await db.pool.query("SELECT FROM lux_outcome_pulls")).rowCount,
+      owner === "workspace:company" ? 1 : 0,
+    );
+  }
+});

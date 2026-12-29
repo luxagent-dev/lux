@@ -1,0 +1,108 @@
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('lux-schema-migration',0));
+
+-- Run and finding facts stay with their source. A missing cost is not zero.
+CREATE VIEW lux_outcome_runs AS
+SELECT r.owner,r.id AS run_id,r.data->>'state' AS state,r.data->>'createdAt' AS created_at,
+  r.data->>'completedAt' AS completed_at,r.data->>'model' AS model,
+  r.data->>'discoveryVersion' AS discovery_version,r.data->>'agentReportVersion' AS report_version,
+  r.data#>>'{billing,modelPrice,version}' AS price_version,
+  CASE WHEN r.data ? 'repair' THEN 'repair' WHEN r.data ? 'fixCheck' THEN 'verification'
+       WHEN r.data ? 'pullRequest' THEN 'preview' ELSE 'investigation' END AS purpose,
+  costs.model_usd_micros,costs.incomplete,
+  w.worker_usd_micros
+FROM lux_records r
+LEFT JOIN (SELECT owner,run_id,sum(worker_estimated_usd_micros) AS worker_usd_micros
+  FROM lux_reservations GROUP BY owner,run_id) w ON w.owner=r.owner AND w.run_id=r.id
+LEFT JOIN LATERAL (
+  SELECT sum(greatest(session_cost,turn_cost)) AS model_usd_micros,
+    bool_or(missing AND session_cost IS NULL) AS incomplete
+  FROM (
+    SELECT max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') AS session_cost,
+      sum(estimated_usd_micros) FILTER (WHERE turn_id<>'__session__') AS turn_cost,
+      bool_or(state<>'estimated') AS missing
+    FROM lux_model_usage u WHERE u.owner=r.owner AND u.run_id=r.id GROUP BY session_id
+  ) sessions
+) costs ON true
+WHERE r.kind='run'
+  AND NOT EXISTS (SELECT FROM lux_openai_keys k WHERE k.owner=r.owner AND k.deleted_at IS NOT NULL)
+  AND NOT EXISTS (SELECT FROM lux_run_data_deletions d WHERE d.owner=r.owner AND d.run_id=r.id);
+
+CREATE VIEW lux_outcome_findings AS
+SELECT r.owner,r.run_id,f.id AS finding_id,f.data->>'status' AS status,
+  f.data->>'resolution' AS resolution,f.data->>'verifiedAt' AS verified_at
+FROM lux_outcome_runs r JOIN lux_records f ON f.owner=r.owner AND f.kind='finding'
+  AND f.data->>'runId'=r.run_id::text;
+
+-- The external catalog has a reserved scope and never participates in a
+-- workspace join. Its references are historical claims, not foreign keys.
+CREATE TABLE lux_outcome_pulls (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner text NOT NULL,
+  repository text NOT NULL CHECK(repository ~ '^[a-z0-9-]+/[a-z0-9_.-]+$'),
+  number integer NOT NULL CHECK(number>0),
+  github_id bigint CHECK(github_id>0),
+  context text NOT NULL CHECK(context IN ('organic','demo','pilot','unknown')),
+  discovery text NOT NULL CHECK(discovery IN ('lux','other','unknown')),
+  fix text NOT NULL CHECK(fix IN ('lux','claude-code','claude-coauthor','other','unknown')),
+  evidence text,
+  external_finding uuid,external_investigation uuid,external_repair uuid,
+  CHECK(owner='__public_catalog__' OR (external_finding IS NULL AND external_investigation IS NULL AND external_repair IS NULL AND evidence IS NULL)),
+  state text CHECK(state IN ('open','closed','merged')),
+  opened_at timestamptz,updated_at timestamptz,closed_at timestamptz,merged_at timestamptz,
+  head_sha text,merge_sha text,
+  due_at timestamptz NOT NULL DEFAULT now(),
+  checked_at timestamptz,attempts integer NOT NULL DEFAULT 0,
+  lease uuid,notified_at timestamptz,
+  pull_etag text,timeline_etag text,page integer NOT NULL DEFAULT 1,
+  history_due boolean NOT NULL DEFAULT false,
+  UNIQUE(owner,repository,number),UNIQUE(owner,github_id),UNIQUE(owner,id)
+);
+CREATE INDEX lux_outcome_due ON lux_outcome_pulls(due_at,id);
+CREATE INDEX lux_outcome_notification ON lux_outcome_pulls(repository,number);
+
+CREATE TABLE lux_outcome_publications (
+  owner text NOT NULL,pull_id bigint NOT NULL,
+  run_kind text GENERATED ALWAYS AS ('run') STORED,
+  finding_kind text GENERATED ALWAYS AS ('finding') STORED,
+  run_id uuid NOT NULL, finding_id uuid NOT NULL, discovery_run_id uuid NOT NULL,
+  revision integer NOT NULL,commit_sha text NOT NULL,published_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(owner,run_id),
+  FOREIGN KEY(owner,pull_id) REFERENCES lux_outcome_pulls(owner,id) ON DELETE CASCADE,
+  FOREIGN KEY(owner,run_kind,run_id) REFERENCES lux_records(owner,kind,id) ON DELETE CASCADE,
+  FOREIGN KEY(owner,run_kind,discovery_run_id) REFERENCES lux_records(owner,kind,id) ON DELETE CASCADE,
+  FOREIGN KEY(owner,finding_kind,finding_id) REFERENCES lux_records(owner,kind,id) ON DELETE CASCADE
+);
+CREATE INDEX lux_outcome_discovery ON lux_outcome_publications(owner,discovery_run_id);
+CREATE INDEX lux_outcome_finding ON lux_outcome_publications(owner,finding_id);
+CREATE INDEX lux_outcome_revisions ON lux_outcome_publications(owner,pull_id);
+
+CREATE FUNCTION lux_remove_unused_pull() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM lux_outcome_pulls p WHERE p.owner=OLD.owner AND p.id=OLD.pull_id
+    AND NOT EXISTS (SELECT FROM lux_outcome_publications l WHERE l.owner=p.owner AND l.pull_id=p.id);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER lux_remove_unused_pull AFTER DELETE ON lux_outcome_publications
+FOR EACH ROW EXECUTE FUNCTION lux_remove_unused_pull();
+
+CREATE TABLE lux_outcome_decisions (
+  pull_id bigint NOT NULL REFERENCES lux_outcome_pulls ON DELETE CASCADE,
+  evidence text NOT NULL,
+  kind text NOT NULL CHECK(kind IN ('closed','reopened','merged','committed','head_ref_force_pushed',
+    'approved','changes_requested','commented','dismissed','correction','rejection','revert')),
+  occurred_at timestamptz,revision text,closed_at timestamptz,
+  reason text NOT NULL DEFAULT 'unknown' CHECK(reason IN ('unknown','diagnosis','implementation',
+    'tests','scope','other','duplicate','already-fixed','by-design','not-reproduced','policy','quality')),
+  observed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(pull_id,evidence,kind)
+);
+
+CREATE TABLE lux_outcome_budget (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+  window_start timestamptz NOT NULL DEFAULT now(),requests integer NOT NULL DEFAULT 0,
+  resume_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO lux_outcome_budget DEFAULT VALUES;
+INSERT INTO lux_migrations(version) VALUES(100);
+COMMIT;

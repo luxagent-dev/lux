@@ -74,6 +74,7 @@ function githubJwt() {
 const login = z.object({ login: z.string() });
 const sha = z.object({ sha: z.string() });
 const pull = z.object({
+  id: id.optional(),
   number: z.number(),
   title: z.string(),
   state: z.string(),
@@ -135,6 +136,7 @@ export const gh = {
   pull,
   pulls: z.array(pull),
   publishedPull: z.object({
+    id: id.optional(),
     number: z.number(),
     html_url: z.string(),
     draft: z.boolean().optional(),

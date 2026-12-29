@@ -80,7 +80,12 @@ async function purgeReplay(store: PostgresStore, runIds: string[]) {
   if (!runIds.length) return;
   const eligible = `r.owner=$1 AND r.kind='run' AND r.id=ANY($2::uuid[]) AND ${expiredRun}
     AND NOT EXISTS(SELECT 1 FROM lux_records e WHERE e.owner=r.owner AND e.kind='evidence' AND e.data->>'runId'=r.id::text)`;
+  await store.query(
+    `DELETE FROM lux_outcome_publications s USING lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE s.owner=r.owner AND s.discovery_run_id=r.id AND ${eligible}`,
+    [store.owner, runIds],
+  );
   for (const [table, alias, terminal] of [
+    ["lux_outcome_publications", "s", "AND s.owner=r.owner"],
     ["lux_trace_secrets", "s", "AND s.owner=r.owner"],
     ["lux_calls", "s", "AND s.owner=r.owner AND s.state='done'"],
     ["lux_rpc", "s", "AND s.state IN ('done','rejected')"],
@@ -224,7 +229,7 @@ export async function deleteExpiredEvidence(
     const replay = await database().query(
       `SELECT r.owner,r.id FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
       WHERE r.kind='run' AND ${cleanupPending} AND ${expiredRun} AND NOT EXISTS(SELECT 1 FROM lux_records e WHERE e.owner=r.owner AND e.kind='evidence' AND e.data->>'runId'=r.id::text)
-      AND (EXISTS(SELECT 1 FROM lux_trace_secrets s WHERE s.owner=r.owner AND s.run_id=r.id) OR EXISTS(SELECT 1 FROM lux_calls c WHERE c.owner=r.owner AND c.run_id=r.id AND c.state='done') OR EXISTS(SELECT 1 FROM lux_rpc q WHERE q.run_id=r.id AND q.state IN ('done','rejected')) OR EXISTS(SELECT 1 FROM lux_commands m WHERE m.run_id=r.id))
+      AND (EXISTS(SELECT 1 FROM lux_outcome_publications l WHERE l.owner=r.owner AND (l.run_id=r.id OR l.discovery_run_id=r.id)) OR EXISTS(SELECT 1 FROM lux_trace_secrets s WHERE s.owner=r.owner AND s.run_id=r.id) OR EXISTS(SELECT 1 FROM lux_calls c WHERE c.owner=r.owner AND c.run_id=r.id AND c.state='done') OR EXISTS(SELECT 1 FROM lux_rpc q WHERE q.run_id=r.id AND q.state IN ('done','rejected')) OR EXISTS(SELECT 1 FROM lux_commands m WHERE m.run_id=r.id))
       ORDER BY r.sequence LIMIT $1`,
       [limit],
     );
@@ -283,6 +288,7 @@ export async function markCleanedRuns(limit = 500) {
       JOIN lux_evidence_sweeps s ON s.owner=r.owner AND s.run_id=r.id AND s.completed_at IS NOT NULL
       WHERE r.kind='run' AND ${cleanupPending} AND ${expiredRun}
         AND NOT EXISTS(SELECT 1 FROM lux_records e WHERE e.owner=r.owner AND e.kind='evidence' AND e.data->>'runId'=r.id::text)
+        AND NOT EXISTS(SELECT 1 FROM lux_outcome_publications l WHERE l.owner=r.owner AND (l.run_id=r.id OR l.discovery_run_id=r.id))
         AND NOT EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=r.owner AND t.run_id=r.id)
         AND NOT EXISTS(SELECT 1 FROM lux_calls c WHERE c.owner=r.owner AND c.run_id=r.id AND c.state='done')
         AND NOT EXISTS(SELECT 1 FROM lux_rpc q WHERE q.run_id=r.id AND q.state IN ('done','rejected'))

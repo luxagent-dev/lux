@@ -1,3 +1,4 @@
+import { recordPublication } from "./outcome-publication.ts";
 import { currentModel } from "./models.ts";
 import { LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import { recordRunAttribution, financialRunFields } from "./run-attribution.ts";
@@ -589,6 +590,9 @@ export class PostgresStore implements Storage {
     }
     this.noteAuditResource(kind, row.id, "create");
     return row;
+  }
+  async recordPublication(run: Run, githubId?: number) {
+    await recordPublication(this, run, githubId);
   }
   async shouldRedactTraceEmails() {
     return (await dataPrivacy(this)).redactEmails;
