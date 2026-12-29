@@ -71,6 +71,14 @@ export const runMarkupPercent = (run: Run) =>
   run.billing?.markupPercent ??
   (run.prepaidBudgetCents ? PREPAID_MARKUP_PERCENT : 0);
 
+export async function availableCreditMicros(store: PostgresStore) {
+  const result = await store.query(
+    "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
+    [store.owner],
+  );
+  return Number(result.rows[0]?.available_usd_micros || 0);
+}
+
 export async function reservePrepaid(store: PostgresStore, run: Run) {
   if (
     runBillingMode(run) !== "prepaid" ||

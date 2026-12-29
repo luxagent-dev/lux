@@ -35,12 +35,14 @@ for (const name of [
   process.env[name] ||= "offline-test";
 publicGithub({ "northwind/invoices": ["main"] });
 const transport = globalThis.fetch;
+let providerRequests = 0;
 // Lux may ask Anthropic whether its key and model work. Session work is refused,
 // so a run can hold credits here but never does paid work.
 globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
   const url = new URL(request.url);
   if (url.hostname !== "api.anthropic.com") return transport(input, init);
+  providerRequests++;
   if (request.method === "GET" && url.pathname.startsWith("/v1/models/"))
     return Response.json({
       id: url.pathname.split("/").at(-1),
@@ -198,7 +200,9 @@ try {
     assert.equal(chosen.status, 200);
     // Too little: skipped, with no run and no hold, and it stays scheduled.
     await setBalance(owner, 249);
+    const before = providerRequests;
     result = await due(owner, id);
+    assert.equal(providerRequests, before);
     assert.equal(result.runs.length, 0);
     assert.deepEqual(result.holds, []);
     assert.equal(
@@ -212,6 +216,7 @@ try {
     await setBalance(owner, 250);
     result = await due(owner, id);
     assert.equal(result.runs.length, 1);
+    assert(providerRequests > before);
     assert.equal(result.runs[0].billing.mode, "prepaid");
     assert.equal(result.runs[0].model, SONNET);
     assert.deepEqual(result.holds, [250]);

@@ -239,6 +239,7 @@ import {
   saveDeploymentRule,
 } from "./github-deployments.ts";
 import {
+  availableCreditMicros,
   creditUnavailableReason,
   hostedCreditsEnabled,
   requireSchedulePayment,
@@ -2867,14 +2868,7 @@ async function handleHostedAPI(
             : `${PROVIDERS[selectedProvider]} billing key "${openaiKey.id}" is unavailable. Choose a saved, validated key in account settings.`),
     });
     if (paymentMethod === "prepaid" && !creditReason) {
-      const balance = Number(
-        (
-          await store.query(
-            "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
-            [owner],
-          )
-        ).rows[0]?.available_usd_micros || 0,
-      );
+      const balance = await availableCreditMicros(store);
       const needed = (result.agent.maxCostCents || 0) * 10000;
       result.checks.push({
         label: "Credits",
