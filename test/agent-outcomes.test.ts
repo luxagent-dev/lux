@@ -2,8 +2,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { PostgresStore } from "../src/postgres.ts";
-import { findingResolutionSql } from "../src/fix-check.ts";
-import { recordRunAttribution } from "../src/run-attribution.ts";
+import {
+  findingResolutionSql,
+  findingResolutions,
+  findingSeenAtSql,
+  fixCheckColumnsSql,
+  fixedAtSql,
+} from "../src/fix-check.ts";
+import {
+  billingRunRows,
+  prepareFinancialErasure,
+  recordRunAttribution,
+} from "../src/run-attribution.ts";
 import { performanceDatabase } from "./performance-database.ts";
 
 test("the denominator includes failed runs and previews, and only a published fix links a pull", async (t) => {
@@ -94,13 +104,41 @@ test("the denominator includes failed runs and previews, and only a published fi
     const checkResolution = async (expected: string) => {
       const row = (
         await store.query(
-          `SELECT v.resolution,${findingResolutionSql("f")} AS dashboard
+          `SELECT v.resolution,v.verified_at,${findingResolutionSql("f")} AS dashboard
       FROM lux_records f JOIN lux_outcome_findings v ON v.owner=f.owner AND v.finding_id=f.id
       WHERE f.owner=$1 AND f.kind='finding' AND f.id=$2`,
           [owner, finding],
         )
       ).rows[0];
-      assert.deepEqual(row, { resolution: expected, dashboard: expected });
+      assert.equal(row.resolution, expected);
+      assert.equal(row.dashboard, expected);
+      const data = async (kind: string) =>
+        (
+          await store.query(
+            "SELECT data FROM lux_records WHERE owner=$1 AND kind=$2",
+            [owner, kind],
+          )
+        ).rows.map((item) => item.data);
+      const resolved = findingResolutions(
+        await data("finding"),
+        await data("run"),
+      ).find((item) => item.id === finding)!;
+      const summary = (
+        await store.query(
+          `WITH members AS (
+          SELECT id::text,${findingSeenAtSql} AS seen_at FROM lux_records
+          WHERE owner=$1 AND kind='finding' AND (id=$2 OR data->>'duplicateOf'=$2::uuid::text)
+        ), checks AS (
+          SELECT ${fixCheckColumnsSql} FROM lux_records WHERE owner=$1 AND kind='run'
+        )
+        SELECT ${fixedAtSql("max(checked)", "max(seen_at)")} AS fixed_at
+        FROM members LEFT JOIN checks ON checks.finding_id=members.id`,
+          [owner, finding],
+        )
+      ).rows[0];
+      assert.equal(row.resolution, resolved.resolution);
+      assert.equal(row.verified_at, resolved.verifiedAt);
+      assert.equal(row.resolution === "fixed", summary.fixed_at !== null);
     };
     await checkResolution("fixed");
     // A later fix does not erase the most recent successful reproduction.
@@ -124,6 +162,7 @@ test("the denominator includes failed runs and previews, and only a published fi
           : "2026-01-05T00:00:00Z",
       });
     }
+    await checkResolution("still_failing");
     const confirmed = await store.query(
       "SELECT verified_at FROM lux_outcome_findings WHERE owner=$1",
       [owner],
@@ -154,6 +193,21 @@ test("the denominator includes failed runs and previews, and only a published fi
     assert.equal(published[0].discovery_run_id, source);
     assert.equal(published[0].github_id, "321");
     assert.equal(published[0].number, 4);
+    // The build is operational metadata. Erasure keeps only the billing facts.
+    await prepareFinancialErasure(store, original);
+    const erased = (
+      await store.query(
+        "SELECT control_sha FROM lux_run_attribution WHERE owner=$1 AND run_id=$2",
+        [owner, source],
+      )
+    ).rows[0];
+    assert.equal(erased.control_sha, null);
+    const billed = await store.query(
+      `SELECT data FROM ${billingRunRows} b WHERE id=$2`,
+      [owner, source],
+    );
+    assert.equal(billed.rowCount, 1);
+    assert.doesNotMatch(JSON.stringify(billed.rows), /private|control_sha/);
   }
   for (const [owner, id] of [
     ["workspace:company", source],

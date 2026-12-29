@@ -134,6 +134,11 @@ test(
       assert.equal(await tick(), 2, "Replay data was removed");
       assert.equal(await left("SELECT count(*) FROM lux_trace_secrets"), 0);
 
+      // Private excerpts expire without creating public pull work.
+      await pool.query(
+        "INSERT INTO lux_private_code(owner,finding_id,run_id,project_id,value) VALUES($1,$2,$3,$4,'fixture')",
+        [store.owner, randomUUID(), replay, randomUUID()],
+      );
       // A publication alone also makes the first sweep incomplete. The
       // expired link and its pull must disappear before the next poll.
       const source = await run("2020-01-01T00:00:00Z");
@@ -153,6 +158,7 @@ test(
       );
       assert.equal(await tick(true), 2);
       assert.equal(await left("SELECT count(*) FROM lux_outcome_pulls"), 0);
+      assert.equal(await left("SELECT count(*) FROM lux_private_code"), 0);
 
       // One tick checks storage for an old run and the next marks it clean.
       await run("2020-01-01T00:00:00Z");
