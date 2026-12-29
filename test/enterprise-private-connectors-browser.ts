@@ -2,6 +2,7 @@ import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { closeAgentSetting, openAgentSetting } from "./agent-actions.ts";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 const f = await enterpriseFixture("private-connectors-browser");
 const user = `user_private_browser_${randomUUID().replaceAll("-", "")}`;
@@ -108,18 +109,14 @@ try {
     await page
       .getByRole("button", { name: "Edit agent settings", exact: true })
       .click();
-    const more = page.getByRole("button", {
-      name: "More options",
-      exact: true,
-    });
-    if ((await more.getAttribute("aria-expanded")) !== "true")
-      await more.click();
-    await page
-      .getByLabel("Execution", { exact: true })
+    const execution = await openAgentSetting(page, "Execution");
+    await execution
+      .getByRole("combobox", { name: "Execution", exact: true })
       .selectOption("local_worker");
-    await page
-      .getByLabel("Private connector", { exact: true })
+    await execution
+      .getByRole("combobox", { name: "Private connector", exact: true })
       .selectOption(connector.id);
+    await closeAgentSetting(page);
     await page.waitForFunction(() =>
       [...document.querySelectorAll<HTMLButtonElement>("#editor button")].some(
         (button) =>

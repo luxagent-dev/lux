@@ -8,6 +8,7 @@ import {
   requireRunDataWritable,
 } from "./workspace-data.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
+import type { WorkspaceRequest } from "./workspace-request.ts";
 import { saveAutomationGrant } from "./automation-grants.ts";
 import { auditWorkspaceMutation } from "./workspace-audit-events.ts";
 import type { AuditedResource } from "./workspace-audit-events.ts";
@@ -52,6 +53,7 @@ import type {
   Storage,
   TraceCursor,
   RunSelection,
+  RunRecordSelection,
 } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
@@ -156,6 +158,8 @@ export class PostgresStore implements Storage {
     mutated: boolean;
     resources: AuditedResource[];
     resourceCount: number;
+    // The request whose access was checked under this transaction's lock.
+    checkedAccess?: { request?: WorkspaceRequest };
   }>();
   constructor(owner: string, connection = database()) {
     ensure(owner.length > 0 && owner.length < 200, "Invalid account.", 401);
@@ -208,9 +212,15 @@ export class PostgresStore implements Storage {
           mutated: false,
           resources: [] as AuditedResource[],
           resourceCount: 0,
+          checkedAccess: undefined as
+            | { request?: WorkspaceRequest }
+            | undefined,
         };
         const result = await this.context.run(transaction, async () => {
-          if (isCustomerOperation()) await requireAccountNotDeleted(this);
+          if (isCustomerOperation()) {
+            await requireAccountNotDeleted(this);
+            transaction.checkedAccess = { request: currentWorkspaceRequest() };
+          }
           const value = await fn();
           if (transaction.mutated && isCustomerOperation())
             await auditWorkspaceMutation(
@@ -234,6 +244,16 @@ export class PostgresStore implements Storage {
         throw error;
       }
     });
+  }
+  // Whether this transaction already checked this request's access. The account
+  // lock keeps the answer true until the transaction changes something itself.
+  get accessChecked() {
+    const transaction = this.context.getStore();
+    return (
+      !!transaction?.checkedAccess &&
+      !transaction.mutated &&
+      transaction.checkedAccess.request === currentWorkspaceRequest()
+    );
   }
   noteAuditResource(kind: string, id: string, operation: string) {
     const transaction = this.context.getStore();
@@ -849,16 +869,27 @@ export class PostgresStore implements Storage {
     kind: K,
     runId: string,
     hydrate = true,
-    ids?: string[],
+    only: RunRecordSelection = {},
   ): Promise<Records[K][]> {
+    const values: unknown[] = [this.owner, kind, runId];
+    const matching = [
+      only.ids &&
+        ` AND related.id=ANY($${values.push(only.ids.filter(validId))}::uuid[])`,
+      only.source !== undefined &&
+        ` AND related.data ? 'trace' AND related.data->'trace'->>'source'=$${values.push(only.source)}`,
+      only.trace === false &&
+        " AND related.data->>'kind' IS DISTINCT FROM 'trace'",
+    ]
+      .filter(Boolean)
+      .join("");
     ensure(validId(runId), "run not found.", 404);
     const result = await this.query(
       `SELECT related.data FROM lux_records AS run
        LEFT JOIN lux_records AS related ON related.owner=run.owner
-         AND related.kind=$2 AND related.data->>'runId'=$3${ids ? " AND related.id=ANY($4::uuid[])" : ""}
+         AND related.kind=$2 AND related.data->>'runId'=$3${matching}
        WHERE run.owner=$1 AND run.kind='run' AND run.id=$3::uuid
        ORDER BY related.sequence`,
-      [this.owner, kind, runId, ...(ids ? [ids.filter(validId)] : [])],
+      values,
     );
     ensure(result.rows.length, "run not found.", 404);
     if (kind === "evidence" && (await evidenceExpired(this, runId))) return [];
@@ -979,9 +1010,10 @@ export class PostgresStore implements Storage {
   }
   async release(_owner: string) {}
   async close() {}
-  async hydrate(
-    data: Records[keyof Records] & { blob?: { key: string; hash: string } },
-  ) {
+  async hydrate<T extends Records[keyof Records]>(record: T): Promise<T> {
+    const data: Records[keyof Records] & {
+      blob?: { key: string; hash: string };
+    } = record;
     if (data.blob && "runId" in data) {
       const evidence = await readEvidence(
         this.owner,
@@ -992,15 +1024,25 @@ export class PostgresStore implements Storage {
       );
       if (evidence.trace?.parts) {
         let body = evidence.observation.body || "";
+        const saved = new Map<string, Records["evidence"]>(
+          (
+            await this.query(
+              "SELECT id,data FROM lux_records WHERE owner=$1 AND kind='evidence' AND id=ANY($2::uuid[])",
+              [this.owner, evidence.trace.parts],
+            )
+          ).rows.map((row) => [row.id, row.data]),
+        );
         for (
           let offset = 0;
           offset < evidence.trace.parts.length;
           offset += 8
         ) {
           const parts = await Promise.all(
-            evidence.trace.parts
-              .slice(offset, offset + 8)
-              .map((id) => this.get("evidence", id)),
+            evidence.trace.parts.slice(offset, offset + 8).map((id) => {
+              const part = saved.get(id);
+              ensure(part, "evidence not found.", 404);
+              return this.hydrate(part);
+            }),
           );
           for (const part of parts) {
             ensure(
@@ -1021,9 +1063,9 @@ export class PostgresStore implements Storage {
         );
         evidence.observation.body = body;
       }
-      return evidence;
+      return evidence as T;
     }
-    return data;
+    return record;
   }
   async reserveAction(runId: string, cleanup: boolean) {
     if (cleanup) {

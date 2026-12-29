@@ -3,11 +3,17 @@ const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
   const url = new URL(request.url);
-  // A test can answer Clerk itself, with accounts it changes as it runs.
-  if (url.hostname === "api.clerk.com" && process.env.LUX_TEST_CLERK_ORIGIN) {
-    const origin = new URL(process.env.LUX_TEST_CLERK_ORIGIN);
+  // A test can answer Clerk or Stripe itself, with data it changes as it runs.
+  const answers =
+    url.hostname === "api.clerk.com"
+      ? process.env.LUX_TEST_CLERK_ORIGIN
+      : url.hostname === "api.stripe.com"
+        ? process.env.LUX_TEST_STRIPE_ORIGIN
+        : undefined;
+  if (answers) {
+    const origin = new URL(answers);
     if (origin.protocol !== "http:" || origin.hostname !== "127.0.0.1")
-      throw Error("Use the local Clerk fixture.");
+      throw Error("Use a local fixture.");
     return originalFetch(
       new Request(new URL(url.pathname + url.search, origin), request),
     );

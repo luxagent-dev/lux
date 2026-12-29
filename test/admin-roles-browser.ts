@@ -1,21 +1,21 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { writeFile } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { chromium, type Page } from "playwright";
+import type { Page } from "playwright";
 import { requestAccountDeletion } from "../src/account-openai.ts";
 import { customerGuide } from "../src/customer-guide.ts";
 import { operatorRole } from "../src/operator-access.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { digest } from "../src/secrets.ts";
-import { clerkBuildFixture } from "./clerk-build-fixture.ts";
-import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
-import { performanceDatabase } from "./performance-database.ts";
-import { checkPage } from "./ui-audit.ts";
-import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
+import {
+  account,
+  accounts,
+  adminFixture,
+  clerkState,
+  type Account,
+} from "./admin-fixture.ts";
 // Real Next production server, Clerk session check, PostgreSQL and Chromium.
 // A local server stands in for Clerk's account directory.
 // Failures, written before the code:
@@ -35,100 +35,6 @@ import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 // - Blocked: other people's log reads use up the limit for managing admins.
 // - Records and cost: a change has no reason, a repeat is recorded twice, or
 //   each check calls Clerk.
-const output = "test-results/admin-roles";
-await mkdir(output, { recursive: true });
-const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
-const checks: string[] = [];
-const check = (name: string) => {
-  checks.push(name);
-  console.log(`ok - ${name}`);
-};
-
-type Account = {
-  id: string;
-  name: string;
-  email: string;
-  verified: boolean;
-  banned: boolean;
-};
-const accounts = new Map<string, Account>();
-function account(name: string, change: Partial<Account> = {}) {
-  const id = `user_${name.toLowerCase()}_${randomUUID().replaceAll("-", "")}`;
-  const saved = {
-    id,
-    name,
-    email: `${name.toLowerCase()}@example.test`,
-    verified: true,
-    banned: false,
-    ...change,
-  };
-  accounts.set(id, saved);
-  return saved;
-}
-const clerkState = { down: false, requests: 0 };
-const clerkUser = (user: Account) => ({
-  id: user.id,
-  object: "user",
-  first_name: user.name,
-  last_name: "Example",
-  banned: user.banned,
-  locked: false,
-  primary_email_address_id: "idn_fixture",
-  email_addresses: [
-    {
-      id: "idn_fixture",
-      object: "email_address",
-      email_address: user.email,
-      verification: { status: user.verified ? "verified" : "unverified" },
-      linked_to: [],
-    },
-  ],
-  phone_numbers: [],
-  web3_wallets: [],
-  external_accounts: [],
-  saml_accounts: [],
-  passkeys: [],
-  organization_memberships: [],
-  public_metadata: {},
-  private_metadata: {},
-  unsafe_metadata: {},
-});
-const directory = createServer((request, response) => {
-  clerkState.requests++;
-  const url = new URL(request.url!, "http://127.0.0.1");
-  const answer = (status: number, body: unknown) => {
-    response.writeHead(status, { "content-type": "application/json" });
-    response.end(JSON.stringify(body));
-  };
-  if (clerkState.down) return answer(500, { errors: [] });
-  const id = url.pathname.match(/^\/v1\/users\/(user_\w+)$/)?.[1];
-  if (id) {
-    const user = accounts.get(id);
-    return user
-      ? answer(200, clerkUser(user))
-      : answer(404, {
-          errors: [{ code: "resource_not_found", message: "not found" }],
-        });
-  }
-  const values = (name: string) =>
-    [...url.searchParams]
-      .filter(([key]) => key.replace("[]", "") === name)
-      .map(([, value]) => value);
-  const emails = values("email_address");
-  const ids = values("user_id");
-  assert(emails.length || ids.length, `Unexpected Clerk request ${url.href}`);
-  // Returns similar addresses too, so Lux has to compare them itself.
-  const found = [...accounts.values()].filter((user) =>
-    emails.length
-      ? emails.some((email) => user.email.includes(email))
-      : ids.includes(user.id),
-  );
-  return url.pathname === "/v1/users/count"
-    ? answer(200, { object: "total_count", total_count: found.length })
-    : answer(200, found.map(clerkUser));
-});
-await new Promise<void>((resolve) => directory.listen(0, "127.0.0.1", resolve));
-
 const gavin = account("Gavin");
 const second = account("Second");
 const ana = account("Ana");
@@ -139,55 +45,22 @@ const unverified = account("Unverified", { verified: false });
 const disabled = account("Disabled", { banned: true });
 account("Similar", { email: "xana@example.test" });
 
-const database = await performanceDatabase();
-process.env.LUX_TEST_DATABASE_URL = database.url;
-const browser = await chromium.launch();
+const fixture = await adminFixture("admin-roles", [gavin, second]);
+const {
+  output,
+  checks,
+  check,
+  origin,
+  pool,
+  url,
+  call,
+  expect,
+  signedIn,
+  audit,
+  errors,
+} = fixture;
 const clients: Client[] = [];
-let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
-let releaseSDK!: () => void;
-const externalSDK = new Promise<void>((resolve) => {
-  releaseSDK = resolve;
-});
 try {
-  process.env.LUX_OPERATOR_USER_IDS = `${gavin.id}, ${second.id}`;
-  app = await createHostedHTTPFixture({
-    LUX_OPERATOR_USER_IDS: process.env.LUX_OPERATOR_USER_IDS,
-    LUX_TEST_CLERK_ORIGIN: `http://127.0.0.1:${(directory.address() as AddressInfo).port}`,
-  });
-  const { origin, pool } = app;
-  const url = (path: string) => `${origin}/api${path}`;
-  const csrfs = new Map<string, string>();
-  const call = async (
-    user: Account,
-    method: string,
-    path: string,
-    body?: unknown,
-    headers: Record<string, string> = {},
-  ) => {
-    if (!csrfs.has(user.id)) {
-      const state = await fetch(url("/state"), {
-        headers: app!.headers(user.id),
-      });
-      assert.equal(state.status, 200);
-      csrfs.set(user.id, (await state.json()).csrf);
-    }
-    const response = await fetch(url(path), {
-      method,
-      redirect: "manual",
-      headers: {
-        ...app!.headers(user.id),
-        "content-type": "application/json",
-        "x-lux-csrf": csrfs.get(user.id)!,
-        ...headers,
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-    const text = await response.text();
-    return {
-      status: response.status,
-      body: text.startsWith("{") ? JSON.parse(text) : text,
-    };
-  };
   const put = (by: Account, who: Account, role: string, more = {}) =>
     call(by, "PUT", `/operator/admins/${who.id}`, {
       role,
@@ -196,15 +69,6 @@ try {
     });
   const remove = (by: Account, who: Account) =>
     call(by, "DELETE", `/operator/admins/${who.id}`, { reason: "Left" });
-  const expect = async (
-    result: Promise<{ status: number; body: { error?: string } }>,
-    status: number,
-    message?: RegExp,
-  ) => {
-    const { status: actual, body } = await result;
-    assert.equal(actual, status, JSON.stringify(body));
-    if (message) assert.match(body.error || "", message);
-  };
   const roles = async (by: Account): Promise<Record<string, string>> => {
     const { status, body } = await call(by, "GET", "/operator/admins");
     assert.equal(status, 200, JSON.stringify(body));
@@ -214,74 +78,6 @@ try {
         item.role,
       ]),
     );
-  };
-  const clerk = clerkBuildFixture();
-  const errors: string[] = [];
-  const signedIn = async (user: Account) => {
-    const context = await browser.newContext({ deviceScaleFactor: 2 });
-    await context.route(`${clerk.issuer}/**`, async (route) => {
-      await externalSDK;
-      await route.abort();
-    });
-    // Read before the session is signed. Clerk sends a browser to its own site
-    // when the session is older than this.
-    const signedInAt = String(Math.floor(Date.now() / 1000));
-    await context.addCookies([
-      {
-        name: "__session",
-        value: app!.token(user.id),
-        url: origin,
-        httpOnly: true,
-        sameSite: "Lax",
-      },
-      { name: "__client_uat", value: signedInAt, url: origin },
-    ]);
-    const page = await context.newPage();
-    page.on("pageerror", (error) => errors.push(error.message));
-    return page;
-  };
-  const audit = async (page: Page, name: string) => {
-    for (const width of [390, 1440]) {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      for (const colorScheme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme });
-        // Colors fade to the other scheme.
-        await page.evaluate(async () => {
-          await new Promise(requestAnimationFrame);
-          await Promise.all(
-            document.getAnimations().map((fade) => fade.finished),
-          );
-        });
-        const file = `${output}/${name}-${width}-${colorScheme}`;
-        await page.screenshot({ path: `${file}.png` });
-        const report = await checkPage(page, policy);
-        // A wrapped account ID can't be measured there, so read its colors.
-        const contrast = await reviewUnmeasuredContrast(page, report.findings);
-        await writeFile(
-          `${file}.json`,
-          JSON.stringify({ ...report, contrast }, null, 2),
-        );
-        assert.deepEqual(
-          report.findings.filter(
-            (finding) =>
-              finding.rule !== "text-contrast" ||
-              finding.status !== "unresolved",
-          ),
-          [],
-          file,
-        );
-        assert.equal(
-          await page.evaluate(
-            () =>
-              document.documentElement.scrollWidth -
-              document.documentElement.clientWidth,
-          ),
-          0,
-          `${file} scrolls sideways`,
-        );
-      }
-    }
-    await page.setViewportSize({ width: 1440, height: 900 });
   };
   const button = (page: Page, name: string) =>
     page.getByRole("button", { name, exact: true });
@@ -875,12 +671,6 @@ try {
     ),
   );
 } finally {
-  releaseSDK();
   for (const client of clients) await client.close();
-  for (const context of browser.contexts())
-    await context.unrouteAll({ behavior: "ignoreErrors" });
-  await browser.close();
-  await app?.close();
-  await database.close();
-  directory.close();
+  await fixture.close();
 }

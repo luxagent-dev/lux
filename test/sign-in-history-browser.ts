@@ -733,6 +733,11 @@ try {
         if (timing === "gone") {
           // Another tab has removed the last session. Clerk would resolve
           // without a redirect, so this page must open the homepage itself.
+          // The page may refresh its data at any time, and without cookies that
+          // opens the sign-in page instead. Leave those reads unanswered.
+          await page.evaluate(() => {
+            window.fetch = () => new Promise(() => {});
+          });
           await context.clearCookies();
           await page.evaluate(() => {
             document.body.dataset.signedOut = "";

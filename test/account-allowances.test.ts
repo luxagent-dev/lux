@@ -236,7 +236,7 @@ test(
             ON CONFLICT(owner,month) DO UPDATE SET cents=lux_usage.cents+EXCLUDED.cents`,
               [account, cents],
             );
-          await recordReservation(store, runId, attemptId, 10, cents);
+          await recordReservation(store, { id: runId }, attemptId, 10, cents);
         });
         return { runId, attemptId };
       }

@@ -2322,7 +2322,7 @@ export function createServer(db: Db, onChange: () => void) {
       );
       ensure(
         !known?.private,
-        `Lux can't read ${repository}. Check its name and that it is public.`,
+        `Lux can't read ${repository}. Check its name. If it is private, it must be added from your connected GitHub account.`,
         409,
       );
       // The demo asks GitHub nothing, so it can't name another repository's
@@ -2507,6 +2507,8 @@ export function createServer(db: Db, onChange: () => void) {
           .sort((x, y) => x.kind.localeCompare(y.kind))
           .map((hook) => webhookStatus(hook.kind)),
       );
+    if (path === "/api/account/webhook/recipients" && method === "GET")
+      return json({ recipients: [] });
     if (path === "/api/account/webhook") {
       if (method === "GET")
         return json(webhookStatus(db.webhooks[0]?.kind ?? ""));

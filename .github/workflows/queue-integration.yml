@@ -158,7 +158,23 @@ jobs:
           path: |
             next-build.tgz
             next-build.json
-          key: queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: &app-key queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+      # A failed upload only warns, and every test machine waits for this copy.
+      - name: Check that GitHub kept the app
+        id: app-copy
+        if: hashFiles('scripts/ci-shared-app.mjs') != ''
+        env:
+          KEY: *app-key
+        run: |
+          kept="$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$KEY&ref=$GITHUB_REF" --jq .total_count || true)"
+          if [ "${kept:-0}" = 0 ]; then echo missing=true >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: hashFiles('scripts/ci-shared-app.mjs') != '' && steps.app-copy.outputs.missing == 'true'
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: &app-key-again queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}-again
       - name: Assemble the deployable output of the same build
         run: node scripts/ci-vercel-build.mjs create-deployable
         env:
@@ -244,7 +260,7 @@ jobs:
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
-      # The first checks machine runs the other part.
+      # The last service machine runs the other part.
       LUX_TEST_SHARDS: "2"
       LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 8 }}
     steps:
@@ -369,23 +385,6 @@ jobs:
       - run: bun scripts/ci-partitions.mjs plan
       - run: bun run --parallel --no-exit-on-error lint format:check check
         if: matrix.shard == 1
-      # The unit machine has more work than this one, which otherwise waits for
-      # the app.
-      - name: Start the second part of the unit tests
-        id: start-unit
-        if: matrix.shard == 1
-        env:
-          LUX_TEST_SHARD: 2
-          LUX_TEST_SHARDS: 2
-          LUX_TEST_CONCURRENCY: 3
-        run: |
-          (
-            scripts/ci-clean-local.sh
-            node scripts/local.ts test-unit && result=success || result=failure
-            bun run local:stop
-            scripts/ci-clean-local.sh
-            echo "$result" > "$RUNNER_TEMP/unit-result"
-          ) > "$RUNNER_TEMP/unit.log" 2>&1 &
       - &own-store
         name: Give a GitHub machine its own artifact store
         if: runner.environment == 'github-hosted'
@@ -397,7 +396,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         env:
           JOB: prepare
-          KEY: queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          KEY: *app-key
         run: &wait-copy |
           node --input-type=module - <<'JS'
           import {execFileSync} from 'node:child_process';
@@ -411,7 +410,7 @@ jobs:
               const build=api(`runs/${run}/attempts/${attempt}/jobs?per_page=100`).jobs.find(job=>job.name===name);
               // Only this branch's copy can be restored. Look for it after the
               // build's status, so a finished build has already saved its copy.
-              if(api(`caches?key=${key}&ref=${encodeURIComponent(ref)}`).actions_caches.some(cache=>cache.key===key)) break;
+              if(api(`caches?key=${key}&ref=${encodeURIComponent(ref)}`).actions_caches.some(cache=>[key,`${key}-again`].includes(cache.key))) break;
               if(build?.status==='completed') failed=build.conclusion==='success'
                 ? `${name} finished, but its copy is missing. Start a new run.`
                 : `${name} failed.`;
@@ -428,7 +427,8 @@ jobs:
           path: |
             next-build.tgz
             next-build.json
-          key: queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: *app-key
+          restore-keys: *app-key-again
           fail-on-cache-miss: true
       - &store-app
         uses: ./.github/actions/store
@@ -444,14 +444,7 @@ jobs:
       - run: node scripts/ci-production-build.mjs restore
       # The first machine also runs the checks that are not split.
       - run: bun run --parallel --no-exit-on-error ci:browser ${{ matrix.shard == 1 && 'ci:security ci:traces ci:review' || '' }}
-      - name: Finish the second part of the unit tests
-        if: always() && steps.start-unit.outcome == 'success'
-        timeout-minutes: 5
-        run: |
-          until [ -s "$RUNNER_TEMP/unit-result" ]; do sleep 1; done
-          cat "$RUNNER_TEMP/unit.log"
-          test "$(cat "$RUNNER_TEMP/unit-result")" = success
-      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1 unit 2' || '' }}
+      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -488,9 +481,6 @@ jobs:
             test-results/suite-browser.json
             test-results/failures-browser.json
             test-results/durations-browser.json
-            test-results/suite-unit.json
-            test-results/failures-unit.json
-            test-results/durations-unit.json
             test-results/run-review/copy-denied-*.png
             test-results/run-review/copy-denied-*.json
           retention-days: 3
@@ -527,9 +517,13 @@ jobs:
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
       LUX_TEST_SHARDS: "4"
-      # These tests mostly wait. The first machine also runs four worker tests.
-      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 1) && 4 || 8 }}
-      LUX_CI_SLOTS: ${{ vars.LUX_SERVICES_RUNNER && 5 || 8 }}
+      # The last machine also runs the second part of the unit tests, which do not
+      # wait for the app.
+      LUX_UNIT_SHARD: ${{ matrix.shard == 4 && '2/2' || '' }}
+      # These tests mostly wait. The first machine also runs four worker tests, and
+      # the last three unit tests. Some check speed, so do not crowd the machine.
+      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 1) && 4 || matrix.shard == 4 && 5 || 8 }}
+      LUX_CI_SLOTS: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 4) && 5 || 8 }}
       LUX_CI_PRODUCTION_BUILD: "true"
       LUX_CI_WAIT_FOR_BUILD: "true"
       LUX_CI_WAIT_FOR_WORKER: "true"
@@ -539,7 +533,7 @@ jobs:
       - *a3
       - uses: ./.github/actions/browser-tools
         with:
-          mode: services
+          mode: ${{ matrix.shard == 4 && 'checks' || 'services' }}
       - run: bun scripts/ci-partitions.mjs plan
       - *clean
       - *own-store
@@ -583,7 +577,7 @@ jobs:
           test "$(cat "$RUNNER_TEMP/services-result")" = success
       - *stop
       - *clean-after
-      - run: bun scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
+      - run: bun scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || matrix.shard == 4 && 'unit 2' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -608,6 +602,9 @@ jobs:
             test-results/suite-hosted.json
             test-results/failures-hosted.json
             test-results/durations-hosted.json
+            test-results/suite-unit.json
+            test-results/failures-unit.json
+            test-results/durations-unit.json
             test-results/worker-cases-*.json
             test-results/local-browser.json
           retention-days: 3

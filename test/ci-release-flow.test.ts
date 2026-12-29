@@ -247,27 +247,57 @@ test("validation waits for its artifacts without starving builds or omitting rec
     assert(
       commands.some((run: string) => run.split(/[^\w:]+/).includes(check)),
     );
-  // The unit job runs the first part of the unit tests and this one the second.
-  // Without the last step, a failure there would leave the job green.
-  const [start, finish] = ["Start", "Finish"].map((verb) =>
-    jobs.checks.steps.findIndex(
-      (step: any) => step.name === `${verb} the second part of the unit tests`,
+  // The unit job runs the first part of the unit tests, and the last service
+  // machine the second. That machine must also be the one that reports it.
+  assert.deepEqual(jobs.unit.strategy.matrix.shard, [1]);
+  assert.equal(jobs.unit.env.LUX_TEST_SHARDS, "2");
+  const last = Math.max(...jobs.services.strategy.matrix.shard);
+  assert.equal(
+    jobs.services.env.LUX_UNIT_SHARD,
+    `\${{ matrix.shard == ${last} && '2/2' || '' }}`,
+  );
+  assert(
+    jobs.services.steps.some((step: any) =>
+      step.run?.includes(`matrix.shard == ${last} && 'unit 2'`),
     ),
   );
-  assert.equal(jobs.checks.steps[start].if, "matrix.shard == 1");
-  assert.match(jobs.checks.steps[start].run, /scripts\/local\.ts test-unit/);
+});
+
+// One failed upload once stopped all six machines that waited for the app.
+test("the app is uploaded again when GitHub did not keep the first copy", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const { steps } = jobs.prepare;
+  const saves = steps.filter(
+    (step: any) =>
+      step.uses?.startsWith("actions/cache/save@") &&
+      step.with.key.startsWith("queue-app-"),
+  );
+  assert.equal(saves.length, 2);
+  const [first, second] = saves;
+  assert.equal(second.with.key, `${first.with.key}-again`);
+  assert.equal(second.with.path, first.with.path);
+  const check = steps.find((step: any) => step.id === "app-copy");
+  assert.equal(check.env.KEY, first.with.key);
   assert.equal(
-    jobs.checks.steps[finish].if,
-    "always() && steps.start-unit.outcome == 'success'",
+    second.if,
+    `${first.if} && steps.app-copy.outputs.missing == 'true'`,
   );
-  assert.deepEqual(jobs.unit.strategy.matrix.shard, [1]);
-  assert(
-    start < finish &&
-      finish <
-        commands.findIndex((run: string) =>
-          /receipt browser .*unit 2/.test(run),
-        ),
-  );
+  assert(steps.indexOf(first) < steps.indexOf(check));
+  assert(steps.indexOf(check) < steps.indexOf(second));
+  for (const name of ["checks", "services", "worker_services"]) {
+    const wait = jobs[name].steps.find(
+      (step: any) => step.name === "Wait until the app is built",
+    );
+    assert.equal(wait.env.KEY, first.with.key);
+    assert(wait.run.includes("[key,`${key}-again`].includes(cache.key)"));
+    const restore = jobs[name].steps.find((step: any) =>
+      step.with?.path?.includes("next-build.tgz"),
+    );
+    assert.equal(restore.with.key, first.with.key);
+    assert.equal(restore.with["restore-keys"], second.with.key);
+  }
 });
 
 test("the gate refuses a failed service or a missing worker image before publishing", async () => {
@@ -397,8 +427,12 @@ test("the app is shared through GitHub's cache only without its private keys", a
         step.with.path.includes("next-build.tgz"),
     ),
   );
-  assert.equal(saves.length, 1);
-  assert.equal(saves[0].if, "hashFiles('scripts/ci-shared-app.mjs') != ''");
+  assert(saves.length > 0);
+  for (const save of saves)
+    assert.equal(
+      save.if.split(" && ")[0],
+      "hashFiles('scripts/ci-shared-app.mjs') != ''",
+    );
   // Next's compiler cache holds the same keys.
   const { steps } = jobs.prepare;
   const compiler = steps.findIndex(

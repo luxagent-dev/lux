@@ -15,22 +15,22 @@ export {
   costReconciliationSchema,
 } from "./allowance-inputs.ts";
 
+// The limits in effect, and the most that the customer may set themselves.
+// Needs lux_limits as l and lux_allowances as a.
+export const ACCOUNT_LIMITS_SQL = `
+    COALESCE(a.concurrent_runs,${DEFAULT_ACCOUNT_LIMITS.concurrentRuns}) AS allowed_concurrent_runs,
+    COALESCE(a.monthly_cents,${DEFAULT_ACCOUNT_LIMITS.monthlyCents}) AS allowed_monthly_cents,
+    LEAST(COALESCE(l.concurrent_runs,${DEFAULT_ACCOUNT_LIMITS.concurrentRuns}),COALESCE(a.concurrent_runs,${DEFAULT_ACCOUNT_LIMITS.concurrentRuns})) AS concurrent_runs,
+    LEAST(COALESCE(l.monthly_cents,${DEFAULT_ACCOUNT_LIMITS.monthlyCents}),COALESCE(a.monthly_cents,${DEFAULT_ACCOUNT_LIMITS.monthlyCents})) AS monthly_cents`;
+
 export async function accountLimits(store: PostgresStore) {
   const {
     rows: [row],
   } = await store.query(
-    `SELECT
-    COALESCE(a.concurrent_runs,$3::int) AS allowed_concurrent_runs,
-    COALESCE(a.monthly_cents,$2::int) AS allowed_monthly_cents,
-    LEAST(COALESCE(l.concurrent_runs,$3::int),COALESCE(a.concurrent_runs,$3::int)) AS concurrent_runs,
-    LEAST(COALESCE(l.monthly_cents,$2::int),COALESCE(a.monthly_cents,$2::int)) AS monthly_cents
+    `SELECT ${ACCOUNT_LIMITS_SQL}
     FROM (VALUES ($1::text)) AS account(owner)
     LEFT JOIN lux_limits l USING(owner) LEFT JOIN lux_allowances a USING(owner)`,
-    [
-      store.owner,
-      DEFAULT_ACCOUNT_LIMITS.monthlyCents,
-      DEFAULT_ACCOUNT_LIMITS.concurrentRuns,
-    ],
+    [store.owner],
   );
   return row! as {
     concurrent_runs: number;
@@ -90,15 +90,14 @@ export async function changeAllowance(
 
 export async function recordReservation(
   store: PostgresStore,
-  runId: string,
+  run: Pick<Run, "id" | "model">,
   attemptId: string,
   minutes: number,
   cents: number,
   execution: "worker" | "hosted" | "connector" = "worker",
 ) {
   const googleBrowser =
-    execution === "hosted" &&
-    modelProvider((await store.get("run", runId)).model) === "google";
+    execution === "hosted" && modelProvider(run.model) === "google";
   const price =
     execution === "connector"
       ? {
@@ -111,7 +110,7 @@ export async function recordReservation(
         ? MANAGED_BROWSER_PRICE
         : execution === "hosted"
           ? {
-              region: modelProvider((await store.get("run", runId)).model),
+              region: modelProvider(run.model),
               size: "small",
               version: "hosted-sandbox-separate",
               nanos: 0,
@@ -124,7 +123,7 @@ export async function recordReservation(
     VALUES($1,$2,$3,date_trunc('month',now() AT TIME ZONE 'UTC')::date,$4,$5,$6,$7,$8,$9,$10,$11)`,
     [
       attemptId,
-      runId,
+      run.id,
       store.owner,
       minutes,
       cents,

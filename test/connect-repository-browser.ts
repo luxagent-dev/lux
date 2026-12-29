@@ -252,7 +252,7 @@ try {
       await form.getByRole("button", { name: "Continue" }).click();
       await form
         .getByText(
-          "Lux can't read northwind/secret. Check its name and that it is public.",
+          "Lux can't read northwind/secret. Check its name. If it is private, it must be added from your connected GitHub account.",
         )
         .waitFor();
       assert.equal(await typed.inputValue(), "github.com/northwind/secret");
