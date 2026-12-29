@@ -13,7 +13,7 @@ description: The address, the tools and the permissions, for an agent or a clien
 
 ## Tools
 
-Each operation of the [API](/api) is a tool. Its name is the method and the path:
+Tools follow the method and path of the [API](/api). Some settings are available only in the dashboard.
 
 | Operation | Tool |
 | --- | --- |
@@ -41,6 +41,18 @@ You choose these when you sign in. An agent sees only the tools it has permissio
 | `credentials` | Change keys, connections and draft fix settings |
 | `review` | Ask for changes to a pull request, close it or merge it |
 | `cleanup` | Delete projects and agents |
+
+## Work with issues
+
+Agents start with read-only access to [project issue tracking](/findings#choose-a-tracker-for-a-project). An agent with `read` can use `lux_get_projects_by_id_issue_tracking` with the project `id` to see the destination, recent findings and counts. To [preview one issue](/api/findings#preview-an-issue), use `lux_post_projects_by_id_issue_preview` with the same `id` and a `body` containing `findingId`.
+
+To let a client request an action, open **Workspace settings** → **MCP access**. Choose the connection and project, select **Ask each time** and save. The connection needs both `read` and `write`. In a company, an administrator manages this access and reviews requests. Workspace roles and export rules still apply.
+
+1. Check the preview for an existing link or a pending request. If the user wants to create an issue, call `lux_post_projects_by_id_issue` with `id`, a new `idempotencyKey` and the exact `findingId` and `preview` in `body`. To link an existing Linear issue, include its `issueId`.
+2. Show the user the approval URL. Approval covers this one request. After approval, repeat it with the same body, workspace and key.
+3. If the response gets lost, check the preview again before retrying. Keep the same key and request.
+
+An agent cannot enable its own access or change the tracker. Saving new project settings resets issue access. GitHub drafts open only in the dashboard.
 
 ## Report a problem with Lux
 

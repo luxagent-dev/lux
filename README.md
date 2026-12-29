@@ -18,7 +18,8 @@ Lux can also test running web apps, HTTP APIs, MCP tools and CLIs. You can use t
 - **Schedules.** Interval or cron schedules with time zones, run caps, budget caps, and stop-on-finding.
 - **Credentials and files.** Saved API tokens are delivered through host-restricted vaults. `{{login:*}}` placeholders supply login details. You can attach input files to an agent.
 - **Pinned CLI tools.** Sandboxes can install checksum-verified `gh`, `stripe`, and `jq`.
-- **Integrations.** Signed webhooks, Slack, Discord, Linear and GitHub, including checks on pull request previews and deployments.
+- **Issue tracking.** [Choose one tracker per project](docs/content/findings.mdx#choose-a-tracker-for-a-project). Create or link Linear issues, create Jira issues, open GitHub drafts or keep findings in Lux. [MCP clients](docs/content/mcp.mdx#work-with-issues) need approval for each create or link request.
+- **Integrations.** Signed webhooks, Slack, Discord and GitHub checks on pull request previews and deployments.
 - **Draft fixes.** Lux can open a draft PR with a fix and a regression check for a confirmed bug in a project's GitHub repository. See [Draft fixes](#draft-fixes).
 
 ## Quick start: standalone CLI

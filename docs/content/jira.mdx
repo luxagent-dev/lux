@@ -1,6 +1,6 @@
 ---
 title: Jira
-description: Send a finding to Jira Cloud with the steps, cause and a link back to Lux.
+description: Create an issue in Jira Cloud and link it to a Lux finding.
 ---
 
 In a company workspace, an administrator connects Jira for everyone.
@@ -15,4 +15,6 @@ You need Jira Cloud and [an API token from your Atlassian account](https://suppo
 
 ## Create an issue
 
-Open [a finding](/findings#hand-it-on), open **More actions**, and select **Jira issue**. Lux files it as a bug if the project has that type. The finding shows the issue's status from then on.
+If you chose Jira as the [project tracker](/findings#choose-a-tracker-for-a-project), open a confirmed finding, select **Jira issue** and review the contents. Lux uses the connected space and adds the `lux` label.
+
+Without a project tracker, open [a finding](/findings#hand-it-on), open **More actions**, and select **Jira issue**. Lux files it as a bug if the project has that type. The finding shows the issue's status from then on.

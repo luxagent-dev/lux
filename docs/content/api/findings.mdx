@@ -313,3 +313,83 @@ with urlopen(request) as response:
 </Operation>
 
 [Draft fixes](/draft-fixes) have to be on for the project. The answer is the run that writes the fix. `GET /projects/{id}/repairs` has the link to the pull request when it's ready.
+
+## Project issue settings
+
+<Operation
+  id="GET /projects/{id}/issue-tracking"
+  explain={{
+    id: "The project whose destination and rules you want to read.",
+  }}
+/>
+
+The response includes the destination, creation rule and up to 50 recent confirmed findings, with unlinked findings first. The counts cover eligible unlinked findings created in the last 30 days. Use them to estimate volume. Saving a rule never sends past findings.
+
+## Preview an issue
+
+<Operation
+  id="POST /projects/{id}/issue-preview"
+  explain={{
+    id: "The project that owns the finding.",
+    findingId: "An open, confirmed finding in that project.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/projects/$PROJECT_ID/issue-preview \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"findingId\":\"$FINDING_ID\"}"
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/projects/${process.env.PROJECT_ID}/issue-preview`;
+const response = await fetch(url, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ findingId: process.env.FINDING_ID }),
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/projects/{os.environ['PROJECT_ID']}/issue-preview",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({"findingId": os.environ["FINDING_ID"]}).encode(),
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+Check `route`, `issue`, `link` and `pending` before requesting approval. The preview uses saved data and sends nothing to the tracker.
+
+## Create or link an issue
+
+<Operation
+  id="POST /projects/{id}/issue"
+  explain={{
+    id: "The same project you previewed.",
+    findingId: "The same finding you previewed.",
+    preview: "The preview value returned by the previous operation.",
+    issueId: "The UUID of an existing Linear issue in the selected team. Omit it to create an issue.",
+  }}
+/>
+
+The project needs a saved Linear team or Jira space. The client needs [issue access and one-time approval](/mcp#work-with-issues). Repeat the same request after approval. If the destination or issue contents change, start with a new preview. Check for an existing link after a lost response.

@@ -619,7 +619,7 @@ export const customerGuide = {
       "POST",
       "/findings/{id}/linear",
       "write",
-      "Create with {teamId?} or link with {issueId}. An omitted team uses the project default. Supports every reported finding. Repeated creation returns the existing link; an uncertain mutation reconciles before another create. No paid verification is started.",
+      "For projects without an explicit tracker, create with {teamId?} or link with {issueId}. An omitted team uses the Linear default. Agents and configured projects use the project issue preview and issue operations instead.",
     ],
     [
       "GET",
@@ -631,7 +631,7 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/linear",
       "credentials",
-      "Set {teamId} or clear with null. The project owner configures the destination used by authorized workspace members. Members can create, search and link only within that team.",
+      "Set or clear a legacy Linear default with {teamId} or {teamId:null}. Configure project issue tracking in the dashboard. Agents cannot change it.",
     ],
     [
       "POST",
@@ -1132,7 +1132,7 @@ export const customerGuide = {
       "POST",
       "/findings/{id}/jira",
       "write",
-      "Create a Jira issue for an original finding in the workspace's connected project, or return the issue already linked to it. Body: {}.",
+      "For projects without an explicit tracker, create a Jira issue with {} or return the existing link. Agents and configured projects use the project issue preview and issue operations instead.",
     ],
     [
       "GET",
