@@ -144,12 +144,6 @@ test("agents see a page after its data has loaded", async () => {
     );
     assert(again < 2000, `an old request held up a click: ${again} ms`);
 
-    const drawing = await act("navigate", {
-      url: origin + "/drawing",
-      identity: "drawing",
-    });
-    assert.match(drawing.body, /Drawing the chart/);
-
     await act("navigate", { url: origin + "/polling" });
     await act("click", { selector: "#save" });
     let saved = Infinity;
@@ -161,6 +155,13 @@ test("agents see a page after its data has loaded", async () => {
     assert(saved < 1500, `polling held up a click: ${saved} ms`);
     const look = await fastest("inspect", {}, /Save/);
     assert(look < 1000, `looking at the page took ${look} ms`);
+
+    // This page keeps a processor busy for as long as it is open, so it is last.
+    const drawing = await act("navigate", {
+      url: origin + "/drawing",
+      identity: "drawing",
+    });
+    assert.match(drawing.body, /Drawing the chart/);
   } finally {
     await runner.executor.browser?.close();
     site.closeAllConnections();
