@@ -2447,6 +2447,7 @@ export function Dashboard({
           close={() => setInvestigation(undefined)}
         >
           <InvestigationDialog
+            connect={() => connectGithub(route.name === "agents")}
             initial={investigation.initial}
             state={state}
             request={request}

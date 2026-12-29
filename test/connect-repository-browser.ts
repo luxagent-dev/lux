@@ -325,6 +325,28 @@ try {
       }
       await shot("saved");
 
+      // Both GitHub actions in New investigation return to Agents.
+      if (!role) {
+        await page.goto(new URL("/#agents", page.url()).href);
+        for (const [state, name] of [
+          ["offered", "Connect GitHub"],
+          ["connected", "Change access"],
+        ] as const) {
+          await withGithub(page, state);
+          await page.locator("#new-agent").click();
+          const [request] = await Promise.all([
+            page.waitForRequest("**/api/integrations/github/start*"),
+            form.getByRole("button", { name }).click(),
+          ]);
+          assert.equal(
+            new URL(request.url()).searchParams.get("returnTo"),
+            "repositories-agents",
+          );
+          await page.keyboard.press("Escape");
+          await form.waitFor({ state: "detached" });
+        }
+      }
+
       // A link to a branch chooses it. A known repository keeps one project.
       await page.evaluate(() => {
         location.hash = "#agents";
