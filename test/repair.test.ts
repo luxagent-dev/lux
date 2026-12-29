@@ -348,7 +348,7 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
     assert.equal(
       calls.find((c) => c.path.endsWith("/git/commits") && c.method === "POST")
         ?.body.message,
-      `${run.repair!.title}\n\nCo-authored-by: Lux <334267249+lux-deployment-runs[bot]@users.noreply.github.com>`,
+      `${run.repair!.title}\n\nCo-authored-by: Lux <334267249+luxagent-dev[bot]@users.noreply.github.com>`,
     );
     const pr = calls.find((c) => c.path.endsWith("/pulls"))!.body;
     assert.equal(pr.draft, true);
