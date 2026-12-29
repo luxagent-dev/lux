@@ -300,9 +300,11 @@ export async function workspaceDirectoryAPI(
         409,
       );
     }
-    await store.query(
-      "INSERT INTO lux_workspace_directory(owner,enabled,roles,revision) VALUES($1,$2,$3,$4) ON CONFLICT(owner) DO UPDATE SET enabled=$2,roles=$3,revision=$4,updated_at=now()",
-      [store.owner, input.enabled, JSON.stringify(input.roles), randomUUID()],
+    await store.transaction(() =>
+      store.query(
+        "INSERT INTO lux_workspace_directory(owner,enabled,roles,revision) VALUES($1,$2,$3,$4) ON CONFLICT(owner) DO UPDATE SET enabled=$2,roles=$3,revision=$4,updated_at=now()",
+        [store.owner, input.enabled, JSON.stringify(input.roles), randomUUID()],
+      ),
     );
     return send(input);
   }
