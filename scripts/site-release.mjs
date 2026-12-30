@@ -57,6 +57,7 @@ export const siteTests = {
     "test/session-renewal-browser.ts",
   ],
   hosted: [
+    "test/action-approvals-browser.ts",
     "test/alert-recipients-browser.ts",
     "test/hosted-browser.ts",
     "test/invitation-error-browser.ts",
