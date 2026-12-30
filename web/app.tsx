@@ -16,7 +16,12 @@ import {
   takeConnectionRestart,
 } from "../src/page-address.ts";
 import { followPagePaths } from "./page-paths.ts";
-import { dashboardAddress, dashboardHash, replaceAddress } from "./address.ts";
+import {
+  dashboardAddress,
+  dashboardHash,
+  hasPageHash,
+  replaceAddress,
+} from "./address.ts";
 import { findingHref } from "./finding-address.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
 import {
@@ -436,15 +441,17 @@ const Tabs = lazy(() =>
     default: module.Tabs,
   })),
 );
+const loadUsage = () => import("./usage.tsx");
 const UsagePage = lazy(() =>
-  import("./usage.tsx").then((module) => ({ default: module.UsagePage })),
+  loadUsage().then((module) => ({ default: module.UsagePage })),
 );
 const loadReviews = () => import("./reviews.tsx");
 const Reviews = lazy(() =>
   loadReviews().then((module) => ({ default: module.Reviews })),
 );
+const loadCheckList = () => import("./check-list.tsx");
 const CheckList = lazy(() =>
-  import("./check-list.tsx").then((module) => ({ default: module.CheckList })),
+  loadCheckList().then((module) => ({ default: module.CheckList })),
 );
 const CheckPage = lazy(() =>
   import("./check-page.tsx").then((module) => ({ default: module.CheckPage })),
@@ -537,6 +544,30 @@ const LinearFindingAction = lazy(() =>
     default: module.LinearFindingAction,
   })),
 );
+
+// The page in the address starts loading its code as soon as this file runs,
+// not after the workspace has arrived and React has taken over the page. A
+// failed early load is ignored here; showing the page reports it.
+const pageCode: Record<string, () => PromiseLike<unknown>> = {
+  findings: loadFindingInbox,
+  finding: detailParts,
+  agent: detailParts,
+  run: detailParts,
+  reviews: loadReviews,
+  checks: loadCheckList,
+  usage: loadUsage,
+  search: loadSearch,
+};
+if (typeof window !== "undefined") {
+  const { hash, pathname } = window.location;
+  // "#runs", "/reviews", or "/workspace/runs".
+  const [first, second] = (
+    hasPageHash() ? hash.slice(1) : pathname.slice(1)
+  ).split(/[/?]/);
+  const page = hasPageHash() || !second ? first || "findings" : second;
+  if (Object.hasOwn(pageCode, page))
+    void Promise.resolve(pageCode[page]!()).catch(() => undefined);
+}
 
 // How long a run read started from a resting pointer stays usable.
 const RUN_PRELOAD_MS = 10000;
