@@ -260,17 +260,20 @@ export async function workspaceDirectoryAPI(
   if (!path.startsWith("/api/workspace/directory")) return;
   const context = currentWorkspaceRequest();
   ensure(context?.company, "Select a company workspace.", 409);
-  const current = await directoryPolicy(store);
-  if (path === "/api/workspace/directory" && request.method === "GET")
+  if (path === "/api/workspace/directory" && request.method === "GET") {
+    const [saved, sso] = await Promise.all([
+      directoryPolicy(store),
+      store.query("SELECT 1 FROM lux_workspace_sso WHERE owner=$1", [
+        store.owner,
+      ]),
+    ]);
     return send({
-      enabled: !!current?.enabled,
-      configured: !!(
-        await store.query("SELECT 1 FROM lux_workspace_sso WHERE owner=$1", [
-          store.owner,
-        ])
-      ).rowCount,
-      roles: current?.roles || defaultDirectoryRoles,
+      enabled: !!saved?.enabled,
+      configured: !!sso.rowCount,
+      roles: saved?.roles || defaultDirectoryRoles,
     });
+  }
+  const current = await directoryPolicy(store);
   if (path === "/api/workspace/directory" && request.method === "PUT") {
     const input = directoryInput.parse(await jsonBody(request));
     const binding = (
