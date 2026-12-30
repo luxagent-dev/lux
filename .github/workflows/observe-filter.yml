@@ -1,0 +1,231 @@
+name: Observe synthetic failed step rows
+on:
+  push:
+    branches: [ci/synthetic-filter-537b4d43-887ecc66]
+permissions: {}
+jobs:
+  worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Prepare the pinned trees with no credentials
+        run: |
+          set -euo pipefail
+          exec >/dev/null 2>&1
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          git init -q -b fixture
+          git config user.name fixture
+          git config user.email fixture@example.invalid
+          base=537b4d432611082b12c636ccd7be89c05d72709a
+          change=01f3a35fd11b838e071b2ce80b02f98e4bbf8464
+          ancestor=569978dccbcf7c066e02bf6674989cd0051d04a9
+          trusted=f2c23f6c00787b76b513842b612d1411dba0c2d3
+          git fetch -q --no-tags --depth=1 https://github.com/luxagent-dev/lux.git "$base" "$change" "$ancestor" "$trusted"
+          git checkout --quiet --detach "$base"
+          git diff --binary "$ancestor" "$change" | git apply --index
+          test "$(git write-tree)" = 1c7e421e95364853dea65a21994eddc233e24e26
+          git diff --exit-code "$trusted" -- package.json bun.lock bunfig.toml patches docs/package.json docs/bun.lock
+          echo "0c8ce97678cf02510027cf57825f4808120a1d1bc0a7dd67c33ca521955dc589  .github/mini-check.Containerfile" | sha256sum -c -
+          echo "cd28558966fbe88ee92757d75b19d8ee6bddd5a06e68721afee7653c0d722444  scripts/mini-backup.mjs" | sha256sum -c -
+          echo "BASE=$base" >> "$GITHUB_ENV"
+          echo "TRUSTED=$trusted" >> "$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/tools"
+          node_image=$(docker create docker.io/library/node:24.19.0-bookworm-slim)
+          docker cp "$node_image:/usr/local/bin/node" "$RUNNER_TEMP/tools/node"
+          docker rm "$node_image"
+          "$RUNNER_TEMP/tools/node" --version
+      - name: Install the native engine from the verified upstream v6.2.1 release
+        run: |
+          set -euo pipefail
+          exec >/dev/null 2>&1
+          test "$(id -u)" != 0
+          test ! -e /.dockerenv
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends podman crun conmon uidmap netavark passt libseccomp-dev libsystemd-dev libapparmor-dev libsqlite3-dev
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://github.com/containers/crun/releases/download/1.32/crun-1.32-linux-amd64 -o crun
+          digest=5774caf8c8829ddd80581b8cb43b49ead741bc07d647c80b857d66674764bae7
+          echo "$digest  crun" | sha256sum -c -
+          sudo install -m 0755 crun /usr/bin/crun
+          /usr/bin/crun --version
+          mkdir engine
+          curl -fsSL https://codeload.github.com/podman-container-tools/podman/tar.gz/3471162efb28760529d852706c493c29245def6d | tar xz --strip-components=1 -C engine
+          cd engine
+          export GOTOOLCHAIN=go1.26.8
+          go version
+          go build -mod=vendor -tags "grpcnotrace apparmor exclude_graphdriver_btrfs libsqlite3 systemd seccomp containers_image_openpgp" -o "$RUNNER_TEMP/podman" ./cmd/podman
+          sudo install -m 0755 "$RUNNER_TEMP/podman" /usr/bin/podman
+          mkdir -p "$HOME/.config/containers"
+          (set -C; : > "$HOME/.config/containers/mounts.conf")
+          /usr/bin/podman --version
+          test "$(/usr/bin/podman --version)" = "podman version 6.2.1"
+          test "$(/usr/bin/podman info --format '{{.Host.Security.Rootless}}')" = true
+          /usr/bin/podman info --format '{{.Host.OCIRuntime.Name}} {{.Host.CgroupsVersion}} {{.Store.GraphDriverName}}'
+          runtime=$(/usr/bin/podman info --format '{{.Host.OCIRuntime.Path}}')
+          test "$runtime" -ef /usr/bin/crun
+          echo "$digest  $runtime" | sha256sum -c -
+          go clean -cache
+          cd "$RUNNER_TEMP"
+          rm -rf "$RUNNER_TEMP/engine"
+      - name: Verify pinned pasta with a networked rootless build
+        id: smoke
+        run: |
+          set -euo pipefail
+          exec >/dev/null 2>&1
+          cd "$RUNNER_TEMP"
+          pkg=passt_0.0~git20260728.f8df3f1-1~bpo13+1_amd64.deb
+          curl -fsSL "https://deb.debian.org/debian/pool/main/p/passt/$pkg" -o passt.deb
+          echo 'c8ac47eb51979289f8bbb1761d9954cf1ee8dd1ac42ea5d2ce5136330099f43a  passt.deb' | sha256sum -c -
+          dpkg-deb -x passt.deb helper
+          for exe in passt passt.avx2 pasta pasta.avx2; do
+            sudo install -m 0755 "helper/usr/bin/$exe" "/usr/bin/$exe"
+            cmp "helper/usr/bin/$exe" "/usr/bin/$exe"
+          done
+          test "$(command -v pasta)" -ef /usr/bin/pasta
+          /usr/bin/pasta --version
+          /usr/bin/pasta --help > pasta-help 2>&1 || true
+          grep -F -- '--map-guest-addr' pasta-help
+          /usr/bin/podman info --format json | jq '.host.pasta'
+          test "$(command -v podman)" -ef /usr/bin/podman
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
+          mkdir smoke
+          printf '%s\n' \
+            'FROM docker.io/library/node:24.19.0-bookworm-slim' \
+            'RUN node --input-type=module -e "const r = await fetch(\"https://registry.npmjs.org/yaml/2.8.1\", {signal: AbortSignal.timeout(30000)}); if (!r.ok || (await r.json()).version !== \"2.8.1\") throw Error(\"unexpected registry response\"); console.log(\"build HTTPS and DNS passed\")"' > smoke/Containerfile
+          podman build --no-cache --iidfile "$RUNNER_TEMP/smoke.id" smoke
+          test -s "$RUNNER_TEMP/smoke.id"
+      - name: Build the reviewed offline image with trusted dependencies
+        if: success() && steps.smoke.outcome == 'success'
+        run: |
+          set -euo pipefail
+          exec >/dev/null 2>&1
+          seed="$RUNNER_TEMP/seed"
+          mkdir "$seed"
+          git archive "$TRUSTED" package.json bun.lock bunfig.toml patches docs/package.json docs/bun.lock | tar -xC "$seed"
+          cp .github/mini-check.Containerfile "$seed/Containerfile"
+          df -h "$HOME"
+          podman build --iidfile "$seed.id" "$seed"
+          image=$(podman image inspect --format '{{.Id}}' "$(cat "$seed.id")")
+          test -n "$image"
+          echo "LUX_MINI_CHECK_IMAGE=$image" >> "$GITHUB_ENV"
+          df -h "$HOME"
+          free -b
+          test "$(podman info --format '{{.Host.CgroupsVersion}}')" = v2
+      - name: Observe visible fixture labels before and after filtering
+        if: success() && steps.smoke.outcome == 'success'
+        run: |
+          set -euo pipefail
+          exec 3>&1 >/dev/null 2>&1
+          tools="$RUNNER_TEMP/tools"
+          test "$(git write-tree)" = 1c7e421e95364853dea65a21994eddc233e24e26
+          test "$(git rev-parse :test/traces-browser.ts)" = 86169301c87fb081f6940ff4e1a2e386dea59d59
+          git diff --exit-code "$BASE" -- test/traces-browser.ts test/target.ts test/local-server.ts web src
+          base=$(git commit-tree "$BASE^{tree}" -m base)
+          head=$(git commit-tree "$(git write-tree)" -p "$base" -m candidate)
+          printf '%s\n' 'import { registerHooks, stripTypeScriptTypes } from "node:module";
+          import { readFileSync } from "node:fs";
+          import { pathToFileURL } from "node:url";
+          const fixture = pathToFileURL("test/traces-browser.ts").href;
+          function observe() {
+            const rows = () => Array.from(document.querySelectorAll(".trace-step-button"))
+              .filter(button => button.checkVisibility({visibilityProperty:true}))
+              .map(button => {
+                const title = button.querySelector(".trace-step-label");
+                const name = title?.firstChild?.nodeValue;
+                const labels = {
+                  "Call unknown tool": "unknown_tool",
+                  "Open page": "open_page",
+                  "Call browser": "browser",
+                  "Recorded action": "recorded_action",
+                  "Agent session": "session",
+                  "Model turn": "turn",
+                  "Run command": "command",
+                  "Call external tool": "external_tool",
+                  "Read run evidence": "inspect_run",
+                  "Agent message": "agent_message",
+                  "User message": "user_message",
+                  "Tool result": "tool_result",
+                  "GET": "get"
+                };
+                let label = Object.hasOwn(labels, name) ? labels[name] : null;
+                if (name === "GET") {
+                  const target = title.querySelector("small")?.textContent || "";
+                  if (target.endsWith("/login")) label = "get_login";
+                  if (target.endsWith("/favicon.ico")) label = "get_favicon";
+                  if (target.endsWith("/api/status")) label = "get_status";
+                }
+                return {label, state: button.querySelector(".trace-result.trace-failed") ? "fail" : "pass"};
+              });
+            document.addEventListener("click", event => {
+              const button = event.target.closest?.('\''button'\'');
+              if (!button?.closest('\''[aria-label="Trace filter"]'\'') || button.textContent !== "Failed steps") return;
+              const before = rows();
+              const observer = new MutationObserver(() => {
+                if (button.getAttribute("aria-pressed") !== "true") return;
+                observer.disconnect();
+                const after = rows();
+                if (after.length > 2) return;
+                for (const row of after) {
+                  if (!row.label) continue;
+                  const matches = before.filter(item => item.label === row.label);
+                  if (matches.length === 1) console.debug("before " + row.label + " " + matches[0].state);
+                  console.debug("after " + row.label + " " + row.state);
+                }
+              });
+              observer.observe(button, {attributes:true, attributeFilter:["aria-pressed"]});
+            }, {capture:true, passive:true});
+          }
+          globalThis.observeFixture = async page => {
+            page.on("console", message => {
+              if (message.type() === "debug" && /^(before|after) (unknown_tool|open_page|browser|recorded_action|session|turn|command|external_tool|inspect_run|agent_message|user_message|tool_result|get|get_login|get_favicon|get_status) (pass|fail)$/.test(message.text()))
+                process.stdout.write(message.text() + "\n");
+            });
+            await page.addInitScript(observe);
+          };
+          registerHooks({
+            load(url, context, next) {
+              if (url !== fixture) return next(url, context);
+              const lines = readFileSync(new URL(url), "utf8").split("\n");
+              if (lines[365].trim() !== '\''assert.equal(await page.locator(".trace-step-button").count(), 1);'\'' ||
+                  lines[431].trim() !== "}" || lines[571] !== "} finally {") throw Error();
+              // Run the two viewport cases, ending before the touch export and artifact work.
+              // Leave all assertions, waits and source locations in the viewport cases in place.
+              lines[231] += " await globalThis.observeFixture(page);";
+              for (const from of [291,401,428]) {
+                if (!lines[from-1].includes("await page.screenshot(")) throw Error();
+                lines.fill("", from-1, from+3);
+              }
+              lines.fill("", 432, 571);
+              return {format:"module", shortCircuit:true, source:stripTypeScriptTypes(lines.join("\n"))};
+            }
+          });' > "$tools/observer.mjs"
+          # Reuse only the verified controller's worker setup, steps and cleanup, with the browser command scoped to this fixture.
+          {
+            sed -n '25,39p;44,51p;174,204p' scripts/mini-backup.mjs
+            printf '%s\n' '  const preload = "data:text/javascript;base64," + Buffer.from(readFileSync(process.env.OBSERVER)).toString("base64");
+            const commands = [
+              ["bash", ["scripts/ci-browser-tools.sh", "browser"]],
+              ["bun", ["scripts/build-web.mjs"]],
+              ["node", ["--import", preload, "test/traces-browser.ts"]]
+            ];'
+            sed -n '210,254p' scripts/mini-backup.mjs
+            printf '%s\n' '      outputTail: command === "node" ? (child.stdout ?? "").split(/\r?\n/).filter(line => /^(before|after) (unknown_tool|open_page|browser|recorded_action|session|turn|command|external_tool|inspect_run|agent_message|user_message|tool_result|get|get_login|get_favicon|get_status) (pass|fail)$/.test(line)).join("\n") : "",'
+            sed -n '259,428p' scripts/mini-backup.mjs
+            printf '%s\n' 'try {
+            const receipt = {baseSha:process.argv[2], head:process.argv[3], steps:[]};
+            runChecks(receipt);
+            const result = receipt.steps.find(step => step.command.endsWith(" test/traces-browser.ts"));
+            const rows = (result?.outputTail || "").split(/\r?\n/).filter(line => /^(before|after) (unknown_tool|open_page|browser|recorded_action|session|turn|command|external_tool|inspect_run|agent_message|user_message|tool_result|get|get_login|get_favicon|get_status) (pass|fail)$/.test(line));
+            for (const row of rows) console.log(row);
+            if (receipt.steps.some(step => step.exitCode !== 0) ||
+                !rows.some(row => row.startsWith("before ")) ||
+                !rows.some(row => row.startsWith("after "))) process.exitCode = 1;
+          } catch {
+            process.exitCode = 1;
+          }'
+          } > scripts/observe-filter.mjs
+          env -i HOME="$HOME" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" PATH="$tools:/usr/bin:/bin" LUX_MINI_CHECK_IMAGE="$LUX_MINI_CHECK_IMAGE" OBSERVER="$tools/observer.mjs" \
+            node scripts/observe-filter.mjs "$base" "$head" >&3
