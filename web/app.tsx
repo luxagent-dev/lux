@@ -537,7 +537,6 @@ const pageCode: Record<string, () => PromiseLike<unknown>> = {
   reviews: loadReviews,
   checks: loadCheckList,
   usage: loadUsage,
-  search: loadSearch,
 };
 if (typeof window !== "undefined") {
   const { hash, pathname } = window.location;
