@@ -1457,7 +1457,9 @@ async function handleHostedAPI(
   );
   if (reproductionMatch && method === "GET") {
     const id = reproductionMatch[1]!;
-    const workspace = await storeForFindingMember(store, owner, userId, id);
+    const workspace = await storeForFindingMember(store, owner, userId, id, {
+      readsFinding: true,
+    });
     if (reproductionMatch[2] === "recording") {
       const reproduction = await findingRecording(workspace, id);
       ensure(!reproduction.expired, "Evidence expired.", 410);
@@ -1655,7 +1657,9 @@ async function handleHostedAPI(
   );
   if (queueItem) {
     const id = queueItem[1]!;
-    const workspace = await storeForFindingMember(store, owner, userId, id);
+    const workspace = await storeForFindingMember(store, owner, userId, id, {
+      readsFinding: queueItem[2] === "queue" && method === "GET",
+    });
     if (queueItem[2] === "queue" && method === "PUT")
       return send(
         await updateFindingQueue(
@@ -1816,6 +1820,7 @@ async function handleHostedAPI(
       owner,
       userId,
       sharedReport,
+      { readsFinding: true },
     );
     return Response.json(await findingReport(workspace, sharedReport), {
       headers: {
