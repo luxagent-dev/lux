@@ -738,6 +738,8 @@ export class GoogleAgentsAPI extends AgentsAPI {
     await this.journal.save(r);
     return { id, metadata: r.metadata };
   }
+  // All of a vault's tokens are in one record, which each save replaces.
+  override savesTokensTogether = false;
   override async vaultCredential(
     id: string,
     input: Parameters<AgentsAPI["vaultCredential"]>[1],

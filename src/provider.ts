@@ -165,6 +165,8 @@ export class AgentsAPI {
     closed: (id: string) => Promise<void>;
   };
   async cleanupAttempt() {}
+  // False when the provider's side of a vault can only change one at a time.
+  savesTokensTogether = true;
   get supportsBudgetResume() {
     return false;
   }

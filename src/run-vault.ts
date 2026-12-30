@@ -42,6 +42,12 @@ async function saveVault(
     });
   });
 }
+// Waits for all of the work before it reports a failure, so nothing still runs
+// when cleanup starts.
+async function allSettled(work: Promise<unknown>[]) {
+  for (const result of await Promise.allSettled(work))
+    if (result.status === "rejected") throw result.reason;
+}
 const rejected = (error: unknown) =>
   error instanceof APIError &&
   error.status !== undefined &&
@@ -95,8 +101,8 @@ export async function prepareRunVault(
       run.id,
       credentials.map((credential) => credential.value),
     );
-    for (const credential of credentials)
-      await api.vaultCredential(vault.id, {
+    const save = (credential: (typeof credentials)[number]) =>
+      api.vaultCredential(vault.id, {
         name: credential.name,
         auth: {
           type: "environment_variable",
@@ -105,6 +111,9 @@ export async function prepareRunVault(
           networking: { type: "limited", allowed_hosts: credential.hosts },
         },
       });
+    // A project has at most 10 tokens.
+    if (api.savesTokensTogether) await allSettled(credentials.map(save));
+    else for (const credential of credentials) await save(credential);
     const ready = await saveVault(store, run, "ready", vault.id);
     return {
       run: ready,
