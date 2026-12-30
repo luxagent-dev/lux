@@ -15,6 +15,7 @@ import styles from "./tooltip.module.css";
 
 export interface TooltipProps {
   content: ReactNode;
+  descriptionId?: string;
   children: ReactElement;
   side?: "top" | "bottom" | "left" | "right";
 }
@@ -122,7 +123,12 @@ function TooltipText({ text }: { text: string }) {
   );
 }
 
-export function Tooltip({ content, children, side = "top" }: TooltipProps) {
+export function Tooltip({
+  content,
+  children,
+  descriptionId,
+  side = "top",
+}: TooltipProps) {
   const isWarm = useSyncExternalStore(
     warmth.subscribe,
     warmth.get,
@@ -131,6 +137,7 @@ export function Tooltip({ content, children, side = "top" }: TooltipProps) {
   // Controlled so the instant flag lands in the same render that mounts the content (Radix reports uncontrolled changes a frame late).
   const [open, setOpen] = useState(false);
   const [instant, setInstant] = useState(false);
+  const bubble = useRef<HTMLDivElement>(null);
   const touchOpen = useRef<boolean | null>(null);
   useEffect(() => {
     if (!open) return;
@@ -150,6 +157,22 @@ export function Tooltip({ content, children, side = "top" }: TooltipProps) {
         <TooltipPrimitive.Trigger
           asChild
           className={styles.trigger}
+          aria-describedby={open ? undefined : descriptionId}
+          onPointerLeave={(event) => {
+            // A fast exit can skip the pointermove Radix waits for. Keep the
+            // path to the bubble hoverable and close after a jump past both.
+            if (!open || !bubble.current || event.pointerType !== "mouse")
+              return;
+            const a = event.currentTarget.getBoundingClientRect();
+            const b = bubble.current.getBoundingClientRect();
+            if (
+              event.clientX < Math.min(a.left, b.left) ||
+              event.clientX > Math.max(a.right, b.right) ||
+              event.clientY < Math.min(a.top, b.top) ||
+              event.clientY > Math.max(a.bottom, b.bottom)
+            )
+              setOpen(false);
+          }}
           onPointerDown={(event) => {
             // Radix updates open on pointerdown and focus before the tap completes.
             // Only passive help glyphs toggle on tap. Links and actions keep their own click.
@@ -172,9 +195,18 @@ export function Tooltip({ content, children, side = "top" }: TooltipProps) {
         >
           {children}
         </TooltipPrimitive.Trigger>
+        {/* Keep the description available before the portal opens. Radix links
+            the visible bubble with its own generated ID while open. */}
+        {descriptionId && !open && (
+          <span id={descriptionId} hidden role="tooltip">
+            {content}
+          </span>
+        )}
         <TooltipPrimitive.Portal>
           <TooltipPrimitive.Content
+            ref={bubble}
             className={styles.tooltip}
+            data-description={open ? descriptionId : undefined}
             data-instant={instant || undefined}
             side={side}
             sideOffset={8}

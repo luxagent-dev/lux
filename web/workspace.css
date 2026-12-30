@@ -4500,6 +4500,10 @@ ol.reproduction-steps li {
   display: flex;
   gap: var(--space-2);
 }
+.review-workspace .primary-actions {
+  --accent: var(--color-kumo-brand);
+  --accent-foreground: var(--text-color-kumo-inverse);
+}
 .review-workspace .primary-actions .control-tooltip > [role="tooltip"] {
   left: auto;
   right: 0;

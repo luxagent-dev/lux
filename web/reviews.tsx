@@ -717,6 +717,7 @@ function ReviewSession({
           variant="ghost"
           shape="square"
           aria-label={label}
+          data-ui-tooltip={`review-${shortcut}-tooltip`}
           aria-keyshortcuts={shortcut}
           disabled={disabled}
           onClick={onClick}
@@ -858,6 +859,7 @@ function ReviewSession({
             ref={trigger}
             variant="ghost"
             shape="square"
+            data-ui-tooltip="review-queue-tooltip"
             aria-label="Toggle review queue"
             aria-expanded={queueOpen}
             onClick={() => setQueueOpen((v) => !v)}
@@ -889,6 +891,7 @@ function ReviewSession({
           <DropdownMenu>
             <ControlTooltip label="More review actions">
               <DropdownMenu.Trigger
+                data-ui-tooltip="review-actions-tooltip"
                 render={
                   <Button
                     ref={moreTrigger}

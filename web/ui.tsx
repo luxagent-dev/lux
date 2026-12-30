@@ -259,6 +259,7 @@ export function ControlTooltip(props: Parameters<typeof LegacyTooltip>[0]) {
   ) : (
     <Tooltip
       content={props.label}
+      descriptionId={props.children.props["data-ui-tooltip"]}
       side={props.placement === "below" ? "bottom" : "top"}
     >
       {props.children}

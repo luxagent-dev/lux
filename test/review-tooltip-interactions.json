@@ -3,11 +3,11 @@
   "tooltips": [
     {
       "trigger": "button[aria-label='Description']",
-      "tooltip": ".control-tooltip:has(> button[aria-label='Description']) > [role='tooltip']"
+      "tooltip": "[role='tooltip']:is(#description-tooltip, [data-description='description-tooltip'])"
     },
     {
       "trigger": "button[aria-label='More review actions']",
-      "tooltip": ".control-tooltip:has(> button[aria-label='More review actions']) > [role='tooltip']"
+      "tooltip": "[role='tooltip']:is(#review-actions-tooltip, [data-description='review-actions-tooltip'])"
     }
   ],
   "states": [
