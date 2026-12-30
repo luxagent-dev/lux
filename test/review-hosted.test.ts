@@ -260,6 +260,17 @@ test(
         ).status,
         403,
       );
+      const direct = await call("/reviews/search", "POST", {
+        ...input,
+        number: 7,
+      });
+      assert.equal(direct.status, 200);
+      const selected = (await direct.json()).bugs.find(
+        (item: { id: string }) => item.id === "7",
+      );
+      assert.equal(selected.publication.findingId, finding);
+      assert.equal(selected.checked, true);
+      assert.equal(selected.mergeBlocker, undefined);
       assert.equal(feed.bugs[0].publication.findingId, finding);
       assert.equal(
         (await call("/reviews/decision", "POST", ready, ["review"])).status,

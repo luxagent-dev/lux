@@ -909,13 +909,13 @@ export const customerGuide = {
       "POST",
       "/reviews/search",
       "read",
-      "List PRs with comparison evidence for their current commit",
+      "List Lux-created pull requests with comparison evidence for their current commit",
     ],
     [
       "POST",
       "/reviews/decision",
       "review",
-      "Request changes, close, or merge the exact reviewed PR commit",
+      "Mark a Lux draft ready, request changes, close or merge the exact reviewed commit",
     ],
     [
       "GET",

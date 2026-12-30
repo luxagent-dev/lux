@@ -32,7 +32,13 @@ The same rule makes Lux check the findings that you marked as fixed.
 
 ## Review draft fixes
 
-**Reviews** shows open pull requests one at a time, with pictures from before and after the change. You can ask for changes, close a pull request or merge it. GitHub's own rules for the branch still apply.
+Open **Review fix** on a finding or select a pull request in **Reviews**. The queue includes open pull requests Lux created in this workspace for the selected repository's default branch. Lux needs a saved publication record and before and after evidence for the current commit. A pull request someone else opened stays out of the queue, even if it includes evidence.
+
+With GitHub write access and permission to review in Lux, select **Mark ready** to move a draft to Open. In a company workspace an administrator makes review decisions. You can request changes or close the pull request without merging. Merging requires a separate confirmation, successful checks and permission to squash the reviewed commit. Use **Open in GitHub** for required approvals, merge queues or a different merge method.
+
+A confirmed merge can start one paid check for the published revision under the existing run permissions and limits. For a merge on GitHub, Lux needs the connected installation's pull request event and permission to run the agent automatically. Closing without merging starts no check.
+
+**Merged** describes the pull request. During **Verifying fix**, Lux repeats the finding's steps. The finding moves to **Fixed** only if the check confirms the fix. If the check fails, cannot finish or cannot start, the finding stays open. Someone with run access can check again from the finding.
 
 ## Change or remove access
 
