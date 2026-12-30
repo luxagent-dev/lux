@@ -413,7 +413,8 @@ test("production integration requires every partition before issuing its source 
   assert.deepEqual(
     [...jobs.gate.needs].sort(),
     Object.keys(jobs)
-      .filter((name) => name !== "gate")
+      // Saving new worker packages comes after the tests and is not one of them.
+      .filter((name) => !["gate", "worker_packages"].includes(name))
       .sort(),
   );
   assert.equal(jobs.gate.if, "always()");

@@ -45,6 +45,7 @@ test("the running workflow owns bounded partition counts across a pipeline upgra
     '{"unit":100,"browser":8,"hosted":3}',
     '{"unit":1.5,"browser":8,"hosted":3}',
     '{"unit":6,"browser":8,"hosted":3,"other":1}',
+    '{"unit":6,"browser":8,"hosted":3,"images":2}',
   ])
     assert.throws(() => configuredPartitionCounts(value));
 });
@@ -144,4 +145,15 @@ test("a release requires the exact union of every suite and standalone gate", ()
     "local",
   ])
     assert(plan.some((p: any) => p.suite === gate));
+  // Where one machine builds and tests the worker, no other job reports it.
+  const built = partitionPlan(inventory, {
+    unit: 2,
+    browser: 2,
+    hosted: 2,
+    images: 0,
+  });
+  assert.deepEqual(
+    built,
+    plan.filter((p: any) => p.suite !== "images"),
+  );
 });
