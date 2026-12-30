@@ -200,11 +200,15 @@ export async function customerLifecycle(
   const send = (value: unknown, status = 200) =>
     Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
   if (path === "/api/account" && method === "GET") {
-    const usage = await usageLedger(store);
-    const limits = await accountLimits(store);
+    const saved = accountLimits(store);
+    const [usage, limits, retention] = await Promise.all([
+      usageLedger(store, saved),
+      saved,
+      evidenceRetention(store),
+    ]);
     return send({
       owner: store.owner,
-      evidenceRetention: await evidenceRetention(store),
+      evidenceRetention: retention,
       limits: {
         concurrent_runs: usage.concurrentRuns,
         monthly_cents: usage.monthlyCents,
