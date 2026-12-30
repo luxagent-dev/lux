@@ -770,22 +770,32 @@ export async function findingWorkspaces(
   userId: string,
   email?: string,
 ) {
-  if (email) {
+  const read = async () =>
+    (
+      await store.query(
+        `SELECT w.owner,w.role,lux_workspace_slug(w.owner) AS slug,n.name,w.current
+         FROM (
+           SELECT $1::text AS owner,'admin'::text AS role,true AS current
+           UNION SELECT owner,role,false AS current FROM lux_finding_team_members WHERE user_id=$2
+         ) w LEFT JOIN lux_finding_workspaces n ON n.owner=w.owner ORDER BY w.current DESC,w.owner`,
+        [store.owner, userId],
+      )
+    ).rows;
+  let rows = await read();
+  // Only the first visit has a name to save. Later visits must not take the
+  // account lock or add an audit entry.
+  if (email && rows.some((row) => row.current && !row.name)) {
     const name = `${email.split("@")[0]}'s queue`.slice(0, 80);
     await store.query(
       "INSERT INTO lux_finding_workspaces(owner,name) VALUES($1,$2) ON CONFLICT(owner) DO NOTHING",
       [store.owner, name],
     );
+    rows = await read();
   }
-  const result = await store.query(
-    `SELECT w.owner,w.role,lux_workspace_slug(w.owner) AS slug,coalesce(n.name,'Shared finding queue') AS name,w.current
-     FROM (
-       SELECT $1::text AS owner,'admin'::text AS role,true AS current
-       UNION SELECT owner,role,false AS current FROM lux_finding_team_members WHERE user_id=$2
-     ) w LEFT JOIN lux_finding_workspaces n ON n.owner=w.owner ORDER BY w.current DESC,w.owner`,
-    [store.owner, userId],
-  );
-  return result.rows;
+  return rows.map((row) => ({
+    ...row,
+    name: row.name ?? "Shared finding queue",
+  }));
 }
 
 export async function requireFindingWorkspace(
