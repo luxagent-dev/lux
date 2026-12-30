@@ -746,13 +746,17 @@ try {
       .getByRole("combobox", { name: "State", exact: true })
       .isVisible(),
   );
-  await screenshotPage
-    .getByRole("button", { name: "Activity", exact: true })
-    .click();
-  const activityRows = screenshotPage.locator(".queue-activity-row");
+  const activity = screenshotPage.getByRole("region", {
+    name: "Activity",
+    exact: true,
+  });
+  await activity
+    .getByRole("heading", { name: "Activity", exact: true })
+    .waitFor();
+  const activityRows = activity.getByRole("listitem");
   await activityRows.first().waitFor();
   assert.deepEqual(
-    await activityRows.locator(".queue-activity-change").allInnerTexts(),
+    await activityRows.locator("div > p:first-of-type").allInnerTexts(),
     ["Moved to Invalid", "Priority set to High"],
   );
   const activityText = (await activityRows.allInnerTexts()).join("\n");

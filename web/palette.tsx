@@ -51,7 +51,7 @@ export function Palette({
 }) {
   const [typed, setTyped] = useState("");
   const [found, setFound] = useState<{ query: string; queue: FindingQueue }>();
-  const [failed, setFailed] = useState(false);
+  const [failedQuery, setFailed] = useState<string>();
 
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
 
@@ -60,6 +60,7 @@ export function Palette({
   const delay = useTypingDelay(query, 150);
   useEffect(() => {
     let live = true;
+    setFailed(undefined);
     const timer = window.setTimeout(() => {
       void request<FindingQueue>("/api/findings/search", "POST", {
         search: query.slice(0, 200),
@@ -74,10 +75,10 @@ export function Palette({
         .then((queue) => {
           if (!live) return;
           setFound({ query, queue });
-          setFailed(false);
+          setFailed(undefined);
         })
         .catch(() => {
-          if (live) setFailed(true);
+          if (live) setFailed(query);
         });
     }, delay());
     return () => {
@@ -242,6 +243,8 @@ export function Palette({
           <CommandPalette
             autoFocus
             label="Search"
+            pending={found?.query !== query && failedQuery !== query}
+            failed={failedQuery === query}
             placeholder="Search Lux"
             onQueryChange={setTyped}
             onClose={close}
@@ -264,7 +267,7 @@ export function Palette({
               requestAnimationFrame(entry.open);
             }}
           />
-          {failed && (
+          {failedQuery === query && (
             <p role="alert" className="palette-note">
               Findings could not be searched. Try again.
             </p>

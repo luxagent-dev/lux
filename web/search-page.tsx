@@ -430,6 +430,7 @@ export function SearchPage({
         data-by-key={byKey || undefined}
       >
         <SearchField
+          hideLabel
           ref={field}
           label="Search this workspace"
           placeholder="Search this workspace"

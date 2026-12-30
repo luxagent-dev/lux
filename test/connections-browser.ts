@@ -40,6 +40,49 @@ try {
         isMobile: phone,
       });
       await page.goto(`${app.origin}${previewUrl("connections", mode)}`);
+      const settings = page.locator("#connections-dialog");
+      await settings.waitFor();
+      for (const name of services) {
+        const service = settings.getByRole("group", { name, exact: true });
+        await service.waitFor();
+        assert.equal(
+          await service
+            .locator(".provider-name .service-logo,.provider-name .lux-icon")
+            .count(),
+          1,
+        );
+        if (name === "Webhook")
+          await service.getByText("Not connected").waitFor();
+        else
+          await service
+            .getByRole("img", { name: "Connected", exact: true })
+            .waitFor();
+      }
+      await audit(page, `${label}-settings`);
+      for (const name of ["Slack", "Discord", "Webhook", "GitHub"]) {
+        const row = settings.getByRole("group", { name, exact: true });
+        await row
+          .getByRole("button", {
+            name: (name === "Webhook" ? "Set up " : "Manage ") + name,
+          })
+          .click();
+        await row.locator(".provider-options:visible").waitFor();
+        assert.equal(
+          await settings.locator(".provider-options:visible").count(),
+          1,
+        );
+        assert.equal(
+          await row
+            .getByRole("button", { name: "Close " + name })
+            .getAttribute("aria-expanded"),
+          "true",
+        );
+      }
+      // A connection callback still opens the dialog over the workspace.
+      // Exercise its independent phone navigation and every original panel.
+      await page.goto(
+        `${app.origin}${previewUrl("findings", mode)}&notification=cancelled`,
+      );
       const dialog = page.locator("#connections-dialog");
       await dialog.waitFor();
       const list = dialog.getByRole("navigation", { name: "Connections" });

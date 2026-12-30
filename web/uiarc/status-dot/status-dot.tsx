@@ -171,7 +171,10 @@ export function StatusDot({
       data-tone={resolvedTone}
       data-shape={resolvedShape}
       data-live={live || undefined}
-      role={announce ? "status" : props.role}
+      role={
+        announce ? "status" : (props.role ?? (!showLabel ? "img" : undefined))
+      }
+      aria-label={props["aria-label"] ?? (!showLabel ? text : undefined)}
       aria-live={announce ? "polite" : props["aria-live"]}
     >
       <span className={styles.mark} aria-hidden="true">
@@ -181,11 +184,7 @@ export function StatusDot({
           <span className={styles.moon} />
         </span>
       </span>
-      {showLabel ? (
-        <Label text={text} />
-      ) : (
-        <span className={styles.hidden}>{text}</span>
-      )}
+      {showLabel && <Label text={text} />}
     </span>
   );
 }

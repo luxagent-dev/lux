@@ -146,28 +146,33 @@ try {
             .click();
           release();
           await openSetting(page, "Connections");
-          const dialog = page.getByRole("dialog", {
-            name: "Connections",
-            exact: true,
-          });
+          const dialog = page.locator("#connections-dialog");
           await dialog.waitFor();
           assert(!(await dialog.innerText()).includes("Your agent is ready."));
           await audit("reopened");
-          await dialog
-            .getByRole("navigation", { name: "Connections" })
-            .getByRole("button", { name: /^Slack\b/ })
-            .click();
-          await dialog
-            .getByRole("heading", { name: "Slack", exact: true })
+          const slack = dialog.getByRole("group", {
+            name: "Slack",
+            exact: true,
+          });
+          await slack.getByRole("button", { name: "Slack options" }).click();
+          await slack
+            .getByText("Choose a Slack channel for new bugs.")
             .waitFor();
-          const choice = dialog.getByRole("combobox", {
+          const choice = slack.getByRole("group", {
             name: "Notification choice",
           });
-          await choice.click();
-          await page.getByRole("listbox").waitFor();
+          await choice
+            .getByRole("button", { name: "Post in channel", pressed: true })
+            .waitFor();
+          await choice.getByRole("button", { name: "Mention me" }).click();
+          await choice
+            .getByRole("button", { name: "Mention me", pressed: true })
+            .waitFor();
           await audit("options-open");
-          await page.keyboard.press("Escape");
-          await page.getByRole("listbox").waitFor({ state: "hidden" });
+          await choice.getByRole("button", { name: "Post in channel" }).click();
+          await choice
+            .getByRole("button", { name: "Post in channel", pressed: true })
+            .waitFor();
           let connectionUrl = "";
           await page.route(
             "**/api/integrations/notifications/slack/start*",

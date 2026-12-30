@@ -38,6 +38,8 @@ export interface CommandItem {
   shortcut?: string;
 }
 export interface CommandPaletteProps {
+  pending?: boolean;
+  failed?: boolean;
   onQueryChange?: (q: string) => void;
   items: CommandItem[];
   placeholder?: string;
@@ -169,6 +171,8 @@ const keysOf = (shortcut: string) =>
 export function CommandPalette({
   items,
   onQueryChange,
+  pending,
+  failed,
   placeholder = "Search commands",
   onSelect,
   onClose,
@@ -519,7 +523,7 @@ export function CommandPalette({
                   </div>
                 ))}
               </motion.div>
-            ) : (
+            ) : pending || failed ? null : (
               <motion.div
                 key="empty"
                 className={styles.empty}
@@ -546,7 +550,11 @@ export function CommandPalette({
         {query.trim()
           ? filtered.length
             ? `${filtered.length} ${filtered.length === 1 ? "result" : "results"}`
-            : "No results"
+            : pending
+              ? "Searching"
+              : failed
+                ? ""
+                : "No results"
           : ""}
       </span>
     </motion.div>

@@ -5,7 +5,7 @@ import { MoreIcon } from "./icons";
 import { Handoff } from "./direct-connection";
 import StatusDot from "./uiarc/status-dot/status-dot";
 import ArcButton from "./uiarc/button/button";
-import { SettingRoot } from "./ui";
+import { ControlTooltip, SettingRoot } from "./ui";
 import { InlineId } from "./ui";
 import { useContext as useInline } from "react";
 import { detailId } from "./settings-detail";
@@ -964,6 +964,7 @@ export function ConnectionsDialog({
       <div id="connections-dialog" className="direct-providers">
         <div className="integration-filter">
           <SearchField
+            hideLabel
             label="Search connections"
             value={filter}
             onValueChange={filterBy}
@@ -989,6 +990,16 @@ export function ConnectionsDialog({
                 const direct =
                   chat &&
                   (status.state === "off" || status.state === "attention");
+                const action = open
+                  ? "Close"
+                  : direct
+                    ? ""
+                    : id === "webhook" && !connected
+                      ? "Set up"
+                      : "Manage";
+                const actionName = action
+                  ? action + " " + name
+                  : name + " options";
                 return (
                   <div
                     key={id}
@@ -1029,25 +1040,19 @@ export function ConnectionsDialog({
                           />
                         )}
                         {summaryDetail(status) !== "Not available" && (
-                          <ArcButton
-                            aria-controls={"settings-" + id}
-                            type="button"
-                            aria-expanded={open}
-                            size="sm"
-                            variant={direct ? "ghost" : "secondary"}
-                            aria-label={name + " options"}
-                            onClick={() => expand(open ? undefined : id)}
-                          >
-                            {open ? (
-                              "Close"
-                            ) : direct ? (
-                              <MoreIcon />
-                            ) : id === "webhook" && !connected ? (
-                              "Set up"
-                            ) : (
-                              "Manage"
-                            )}
-                          </ArcButton>
+                          <ControlTooltip label={actionName}>
+                            <ArcButton
+                              aria-controls={"settings-" + id}
+                              type="button"
+                              aria-expanded={open}
+                              size="sm"
+                              variant={direct ? "ghost" : "secondary"}
+                              aria-label={actionName}
+                              onClick={() => expand(open ? undefined : id)}
+                            >
+                              {action || <MoreIcon />}
+                            </ArcButton>
+                          </ControlTooltip>
                         )}
                         <div
                           id={"settings-" + id}
@@ -1061,10 +1066,18 @@ export function ConnectionsDialog({
                   </div>
                 );
               })}
+              {group.ids.includes("webhook") && webhookError && (
+                <div className="connections-error">
+                  {webhookError.status === 403 && !canManageEmail ? (
+                    <span className="muted">An admin manages bug alerts.</span>
+                  ) : (
+                    <ReadError {...webhookError} />
+                  )}
+                </div>
+              )}
             </section>
           );
         })}
-        {webhookError && <ReadError {...webhookError} />}
         {error && <p role="alert">{error}</p>}
       </div>
     );

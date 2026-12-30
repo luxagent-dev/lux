@@ -385,7 +385,7 @@ try {
   // Connections: email and Jira.
   await openSetting(page, "Connections");
   const connections = page.locator("#connections-dialog");
-  await connections.getByRole("button", { name: /^Email/ }).click();
+  await connections.getByRole("button", { name: "Manage Email" }).click();
   await connections.getByText("reader@fieldwork.example").waitFor();
   await pause();
   await connections

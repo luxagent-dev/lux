@@ -767,6 +767,7 @@ export function WorkspaceDialog({
   const canAdmin = !state.permissions || state.permissions.includes("admin");
   const [account, setAccount] = useState<Account>();
   const [tests, setTests] = useState<CustomerTest[]>([]);
+  const restoreFocus = useRef(false);
   const [concurrent, setConcurrent] = useState("");
   const [monthlyDollars, setMonthlyDollars] = useState("");
   const [retentionDays, setRetentionDays] = useState("30");
@@ -780,6 +781,9 @@ export function WorkspaceDialog({
       request<Account>("/api/account"),
       request<CustomerTest[]>("/api/tests"),
     ]);
+    restoreFocus.current = !!document.activeElement?.closest(
+      "#workspace-dialog .read-error",
+    );
     setAccount(nextAccount);
     setConcurrent(String(nextAccount.limits.concurrent_runs));
     setMonthlyDollars(String(nextAccount.limits.monthly_cents / 100));
@@ -967,7 +971,17 @@ export function WorkspaceDialog({
         <p role="status">Loading usage limits…</p>
       ) : null}
       {state.hosted && canAdmin && account ? (
-        <form id="general-form" aria-busy={saving} onSubmit={saveAll}>
+        <form
+          ref={(form) => {
+            if (form && restoreFocus.current) {
+              restoreFocus.current = false;
+              form.querySelector<HTMLInputElement>("#general-runs")?.focus();
+            }
+          }}
+          id="general-form"
+          aria-busy={saving}
+          onSubmit={saveAll}
+        >
           <p className="general-note">
             Set spending limits and defaults for new agents.
           </p>

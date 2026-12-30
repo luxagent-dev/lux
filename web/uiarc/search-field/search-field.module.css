@@ -109,6 +109,6 @@
 }
 @media (max-width: 640px) {
   :root .shell input.input {
-    font-size: var(--text-lg);
+    font-size: var(--text-console);
   }
 }

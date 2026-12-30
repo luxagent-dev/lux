@@ -14,12 +14,13 @@ export interface SearchFieldProps extends Omit<
   "type"
 > {
   label: string;
+  hideLabel?: boolean;
   value: string;
   onValueChange: (value: string) => void;
 }
 export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(
   function SearchField(
-    { label, value, onValueChange, id, className, ...props },
+    { label, hideLabel, value, onValueChange, id, className, ...props },
     ref,
   ) {
     const generated = useId();
@@ -37,11 +38,12 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(
     }
     return (
       <div className={styles.field}>
-        <label htmlFor={controlId}>{label}</label>
+        {!hideLabel && <label htmlFor={controlId}>{label}</label>}
         <div className={styles.shell} data-filled={value ? "true" : undefined}>
           <Icon icon={Search01Icon} size={18} aria-hidden="true" />
           {/* design-system: native input: The search input and clear action share one focus group. */}
           <input
+            aria-label={hideLabel ? label : undefined}
             {...props}
             ref={setRefs}
             id={controlId}

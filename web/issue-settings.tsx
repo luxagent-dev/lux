@@ -280,7 +280,7 @@ function ProjectForm({
   useEffect(() => {
     if (!edit || tracker === "lux" || connecting) return;
     let live = true;
-    setOptions(undefined);
+    if (!revision) setOptions(undefined);
     setError("");
     void request<Destination[]>(
       "/api/issue-tracking/destinations?tracker=" + tracker,
