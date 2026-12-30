@@ -2640,14 +2640,15 @@ async function handleHostedAPI(
   );
   if (loginMatch) {
     const projectId = loginMatch[1]!;
-    await store.get("project", projectId);
     if (method === "GET") {
-      const rows = await store.query(
-        "SELECT 1 FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name=$3",
-        [owner, projectId, LOGIN_CREDENTIAL],
+      const rows = await store.projectRows(
+        projectId,
+        "SELECT 1 FROM lux_secrets WHERE owner=$1 AND project_id=$2::uuid AND name=$3",
+        [LOGIN_CREDENTIAL],
       );
-      return send({ configured: Boolean(rows.rowCount) });
+      return send({ configured: rows.length > 0 });
     }
+    await store.get("project", projectId);
     if (method === "PUT")
       return send(await saveLogin(store, projectId, await jsonBody(request)));
     if (method === "DELETE") return send(await saveLogin(store, projectId));

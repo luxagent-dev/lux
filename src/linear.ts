@@ -445,14 +445,13 @@ export async function projectLinearSettings(
   store: PostgresStore,
   projectId: string,
 ) {
-  await store.get("project", projectId);
-  const result = await store.query(
+  const [team] = await store.projectRows<{ id: string; name: string }>(
+    projectId,
     `SELECT d.team_id AS "id",d.team_name AS "name" FROM lux_linear_project_defaults d
      JOIN lux_linear_connections c ON c.owner=d.owner AND c.workspace_id=d.workspace_id
-     WHERE d.owner=$1 AND d.project_id=$2`,
-    [store.owner, projectId],
+     WHERE d.owner=$1 AND d.project_id=$2::uuid`,
   );
-  return result.rows[0] || null;
+  return team || null;
 }
 export async function saveProjectLinear(
   store: PostgresStore,

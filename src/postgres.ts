@@ -370,6 +370,23 @@ export class PostgresStore implements Storage {
     ).rows.map((row) => row.data as HistoryRun);
     return { findings, runs };
   }
+  // Rows that belong to a project ($2), in the order the statement gives. Asks
+  // for them and for the project at once: a missing project is refused, and an
+  // existing one isn't read.
+  async projectRows<Row>(
+    projectId: string,
+    sql: string,
+    values: unknown[] = [],
+  ): Promise<Row[]> {
+    ensure(validId(projectId), "project not found.", 404);
+    const { rows } = await this.query(
+      `SELECT (SELECT COALESCE(json_agg(item),'[]') FROM (${sql}) item) AS items
+       FROM lux_records WHERE owner=$1 AND kind='project' AND id=$2::uuid`,
+      [this.owner, projectId, ...values],
+    );
+    ensure(rows[0], "project not found.", 404);
+    return rows[0].items as Row[];
+  }
   // An agent also holds its task, so read only the project's agents where the
   // others don't matter.
   projectAgents(projectId: string) {
