@@ -236,6 +236,21 @@ export class PostgresStore implements Storage {
       }
     });
   }
+  // Lets one caller at a time do the work with this name, and leaves the rest of
+  // the account free. The work must not use the database: each caller already
+  // holds a connection, so together they could wait for another one forever.
+  async withLock<T>(name: string, work: () => Promise<T>): Promise<T> {
+    if (process.env.LUX_RUNTIME_DATABASE_URL)
+      await requireRestrictedDatabase(this.pool);
+    return withDatabaseClient(this.pool, async (client) => {
+      // A failure discards the connection, which also ends the lock.
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [name]);
+      const result = await work();
+      await client.query("COMMIT");
+      return result;
+    });
+  }
   // Whether this transaction already checked this request's access. The account
   // lock keeps the answer true until the transaction changes something itself.
   get accessChecked() {
