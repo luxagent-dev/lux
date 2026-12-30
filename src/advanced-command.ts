@@ -181,7 +181,9 @@ export async function resolveAdvancedCommand(
     typeof parsed.body === "object" &&
     "confirmScheduleChanges" in parsed.body
   )
-    throw Error("Use the API or CLI to confirm schedule payment changes.");
+    throw Error(
+      "Use the API or CLI to confirm the switch from Lux credits to a provider key.",
+    );
   if (parsed) return parsed;
   const command = text.trim().split(/\s/, 1)[0]?.toLowerCase();
   const isModel = command === "model",

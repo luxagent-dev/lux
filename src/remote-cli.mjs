@@ -29,8 +29,10 @@ To choose a model and execution in one request:
 To copy an agent: api POST /agents/<ID>/copy '{"name":"Copy","start":true}'
 Use execution "local_worker" with local Lux and Podman, or "openai_hosted".
 List model choices with models. Launch with --model <model>.
-If a bulk model change lists schedules, review them before repeating the
-request with confirmScheduleChanges set to the returned revision.
+If a model change lists agents switching from Lux credits to a provider key,
+check the key name and schedule status for each agent. To confirm, repeat
+the request with confirmScheduleChanges set to the returned revision.
+If schedules is empty, repeat the request without confirmScheduleChanges.
 Use keys to list billing accounts, key <agent> <alias|reset> to set an agent,
 and default-key <provider> <alias> to set a default. Launch or run with --key <alias>.
 

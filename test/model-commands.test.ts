@@ -52,6 +52,9 @@ test("CLI and connected chat select models without configuration JSON", async ()
         from: "prepaid",
         to: "customer_key",
         provider: "google",
+        keyName: "Shop",
+        scheduled: false,
+        execution: "openai_hosted",
       },
     ],
   };
