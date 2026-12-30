@@ -339,7 +339,8 @@ try {
         await page.getByRole("menuitem", { name: "Undo mark fixed" }).click();
         await open.locator("p").first().getByText("In progress").waitFor();
       }
-      await product.getByRole("button", { name: "Filter" }).last().click();
+      const filter = product.getByRole("button", { name: "Filter" }).last();
+      await filter.click();
       const menu = page.getByRole("menu", { name: "Filter" });
       await menu.waitFor();
       // Its styles only apply inside the page's root.
@@ -352,6 +353,12 @@ try {
       await page.screenshot({ path: `${output}/${name}-menu.png` });
       await page.keyboard.press("Escape");
       if (name === "desktop") {
+        // The menu gives focus back a moment after it closes. A menu that opens
+        // before that loses the focus and closes again.
+        await page.waitForFunction(
+          (button) => document.activeElement === button,
+          await filter.elementHandle(),
+        );
         await product.getByRole("button", { name: "More actions" }).click();
         await page.getByRole("menuitem", { name: "Mark fixed" }).click();
         await page
