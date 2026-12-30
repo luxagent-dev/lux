@@ -181,7 +181,11 @@ try {
     const title = page.locator("main h1").filter({ hasText: /^Agents$/ });
     const left = (item: typeof row) =>
       item.evaluate((el) => el.getBoundingClientRect().left);
-    for (const provider of ["github", "linear"]) {
+    // A release takes one of them in each workspace, and a viewer tries both.
+    const providers = ["github", "linear"];
+    for (const provider of workspace
+      ? releaseShare(providers, workspace === company ? 1 : 0)
+      : providers) {
       const callback = agents + "?" + provider + "=restart&mode=dark";
       await page.goto(callback);
       await notice.waitFor();
