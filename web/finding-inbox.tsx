@@ -24,7 +24,6 @@ import {
   useEffect,
   useRef,
   useState,
-  lazy,
   type ReactNode,
 } from "react";
 import { Button, LinkButton } from "./arc/button.tsx";
@@ -59,7 +58,7 @@ import {
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
 import { ControlTooltip, DialogFrame } from "./ui.tsx";
-import { DeferredContent } from "./deferred.tsx";
+import { DeferredContent, lazy } from "./deferred.tsx";
 const FindingQueueSettingsDialog = lazy(() =>
   import("./finding-queue-settings.tsx").then((m) => ({
     default: m.FindingQueueSettingsDialog,
