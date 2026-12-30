@@ -1,6 +1,6 @@
 import { messageLinks } from "./message-links.ts";
 import { appOrigin } from "./agent-oauth.ts";
-import { ensure, redact } from "./domain.ts";
+import { ensure, redactor } from "./domain.ts";
 import { validFindingDates } from "./finding-dates.ts";
 import { findingQueueQueryBaseSchema } from "./finding-query.ts";
 import { listFindingQueue } from "./finding-queue.ts";
@@ -82,8 +82,9 @@ export async function exportFindingQueue(
     store,
     items.map((item) => item.duplicateOf || item.id),
   );
+  const clean = redactor();
   const rows = items.map((item) => {
-    const safe = findingReportFields(item);
+    const safe = findingReportFields(item, clean);
     return [
       item.id,
       safe.title,
@@ -101,7 +102,7 @@ export async function exportFindingQueue(
       safe.impact,
       safe.suggestedFix,
       safe.note,
-      redact(item.notABugReason),
+      clean(item.notABugReason),
       item.observationCount,
       item.createdAt,
       links.url("finding", item.duplicateOf || item.id),

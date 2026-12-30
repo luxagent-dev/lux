@@ -16,15 +16,15 @@ export function balancedTestShards(files, durations, count, suite = "") {
       ? durations[file]
       : fallback;
   // Some machines also do other work, given here as milliseconds of these tests.
-  // - The first browser machine also runs the checks that are not split.
+  // - The first browser machine also runs the checks that are not split and the
+  //   second part of the unit tests, which is the smaller part.
   // - The second browser machine also builds and checks the self-hosted server.
-  // - The first hosted machine also runs the worker and local checks, and the
-  //   last one the second part of the unit tests, which is the smaller part.
+  // - The first service machine also builds the worker image and runs its checks.
   const reserved =
     {
-      "unit/2": [0, 450_000],
-      "browser/2": [20_000, 0],
-      "hosted/4": [800_000, 0, 0, 700_000],
+      "unit/2": [0, 800_000],
+      "browser/2": [350_000, 120_000],
+      "hosted/4": [600_000, 0, 0, 0],
     }[`${suite}/${count}`] ?? [];
   const groups = Array.from({ length: count }, (_, index) => ({
     files: [],

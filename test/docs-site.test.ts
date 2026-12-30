@@ -244,6 +244,30 @@ test("search shows titles, then headings, then text, and never a wall", () => {
   );
 });
 
+test("search builds word patterns once per query across pages and sections", (t) => {
+  const pages = ["First", "Second"].map((title) => ({
+    url: `/${title}`,
+    title,
+    group: "Guides",
+    detail: "",
+    headings: [
+      { id: "events", title: "Webhook events" },
+      { id: "setup", title: "Setup" },
+    ],
+    text: [{ id: "setup", words: "Send webhook events." }],
+  }));
+  const patterns = t.mock.method(globalThis, "RegExp");
+  const results = find(pages, "webhooks events");
+  assert.ok(
+    patterns.mock.callCount() <= 2,
+    `Built ${patterns.mock.callCount()} patterns`,
+  );
+  assert.deepEqual(
+    results.map(({ url }) => url),
+    ["/First#events", "/Second#events", "/First#setup", "/Second#setup"],
+  );
+});
+
 test("coloring code keeps every character", () => {
   for (const { file, text } of pages)
     for (const [, language, code] of text.matchAll(

@@ -60,7 +60,7 @@ export function linearAuthorization(
   actor: string,
 ) {
   if (findingId) findingId = z.string().uuid().parse(findingId);
-  const state = connectionState("linear", owner, actor, undefined, findingId);
+  const state = connectionState("linear", owner, actor, { findingId });
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const url = new URL("https://linear.app/oauth/authorize");

@@ -260,17 +260,18 @@ jobs:
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
-      # The last service machine runs the other part.
+      # The first checks machine runs the other part.
       LUX_TEST_SHARDS: "2"
       LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 8 }}
     steps:
-      - *a1
       - *a2
       - *a3
+      - id: plan
+        run: bun scripts/ci-partitions.mjs plan unit ${{ matrix.shard }}
+      # Video tools come with 85 packages, and one test file uses them.
       - uses: ./.github/actions/browser-tools
         with:
-          mode: full
-      - run: bun scripts/ci-partitions.mjs plan
+          mode: ${{ steps.plan.outputs.needs-ffmpeg == 'true' && 'full' || 'services' }}
       # GitHub's machines start empty and are thrown away.
       - &clean
         run: scripts/ci-clean-local.sh
@@ -355,11 +356,11 @@ jobs:
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
       LUX_TEST_SHARDS: "2"
-      # The second machine also builds the self-hosted server.
-      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_CHECKS_RUNNER || matrix.shard == 2) && 4 || 6 }}
+      # The second machine also builds the self-hosted server, and the first one
+      # may still be running unit tests.
+      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_CHECKS_RUNNER || matrix.shard == 2) && 4 || 5 }}
       LUX_CI_SLOTS: ${{ vars.LUX_CHECKS_RUNNER && 5 || 6 }}
     steps:
-      - *a1
       - *a2
       - *a3
       # Builds the image that self-hosters run and starts it with compose.yaml and
@@ -383,6 +384,19 @@ jobs:
         with:
           mode: ${{ matrix.shard == 1 && 'checks' || 'pages' }}
       - run: bun scripts/ci-partitions.mjs plan
+      # These do not need the app, so they use the time until it is built.
+      - name: Start the second part of the unit tests
+        id: start-unit
+        if: matrix.shard == 1
+        env:
+          LUX_TEST_SHARD: "2"
+          LUX_TEST_SHARDS: "2"
+          LUX_TEST_CONCURRENCY: "4"
+        run: |
+          (
+            node scripts/local.ts test-unit && result=success || result=failure
+            echo "$result" > "$RUNNER_TEMP/unit-result"
+          ) > "$RUNNER_TEMP/unit.log" 2>&1 &
       - run: bun run --parallel --no-exit-on-error lint format:check check
         if: matrix.shard == 1
       - &own-store
@@ -444,7 +458,13 @@ jobs:
       - run: node scripts/ci-production-build.mjs restore
       # The first machine also runs the checks that are not split.
       - run: bun run --parallel --no-exit-on-error ci:browser ${{ matrix.shard == 1 && 'ci:security ci:traces ci:review' || '' }}
-      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
+      - name: Finish the unit tests
+        if: always() && steps.start-unit.outcome == 'success'
+        run: |
+          until [ -s "$RUNNER_TEMP/unit-result" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/unit.log"
+          test "$(cat "$RUNNER_TEMP/unit-result")" = success
+      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1 unit 2' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -481,6 +501,9 @@ jobs:
             test-results/suite-browser.json
             test-results/failures-browser.json
             test-results/durations-browser.json
+            test-results/suite-unit.json
+            test-results/failures-unit.json
+            test-results/durations-unit.json
             test-results/run-review/copy-denied-*.png
             test-results/run-review/copy-denied-*.json
           retention-days: 3
@@ -517,29 +540,23 @@ jobs:
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
       LUX_TEST_SHARDS: "4"
-      # The last machine also runs the second part of the unit tests, which do not
-      # wait for the app.
-      LUX_UNIT_SHARD: ${{ matrix.shard == 4 && '2/2' || '' }}
-      # These tests mostly wait. The first machine also runs four worker tests, and
-      # the last three unit tests. Some check speed, so do not crowd the machine.
-      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 1) && 4 || matrix.shard == 4 && 5 || 8 }}
-      LUX_CI_SLOTS: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 4) && 5 || 8 }}
+      # These tests mostly wait. The first machine also runs four worker tests. Some
+      # check speed, so do not crowd the machine.
+      LUX_TEST_CONCURRENCY: ${{ (vars.LUX_SERVICES_RUNNER || matrix.shard == 1) && 4 || 8 }}
+      LUX_CI_SLOTS: ${{ vars.LUX_SERVICES_RUNNER && 5 || 8 }}
       LUX_CI_PRODUCTION_BUILD: "true"
       LUX_CI_WAIT_FOR_BUILD: "true"
-      LUX_CI_WAIT_FOR_WORKER: "true"
     steps: &service-steps
-      - *a1
       - *a2
       - *a3
       - uses: ./.github/actions/browser-tools
         with:
-          mode: ${{ matrix.shard == 4 && 'checks' || 'services' }}
+          mode: services
       - run: bun scripts/ci-partitions.mjs plan
       - *clean
       - *own-store
-      # The database and storage start while the app and the worker image are
-      # still being built. The tests wait for the app, and the first machine's
-      # worker and local checks wait for the image.
+      # The database and storage start while the app is still being built, and the
+      # tests wait for it. The first machine also builds the worker image it tests.
       - name: Start the service and worker tests
         run: |
           (
@@ -549,35 +566,18 @@ jobs:
       - *wait-app
       - *copy-app
       - *store-app
-      - name: Wait until the worker image is built
-        if: matrix.shard == 1
-        env:
-          JOB: images (worker)
-          KEY: &worker-image-key queue-worker-image-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
-        run: *wait-copy
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: matrix.shard == 1
-        with:
-          path: worker-image.json
-          key: *worker-image-key
-          fail-on-cache-miss: true
-      - uses: ./.github/actions/store
-        if: matrix.shard == 1
-        with:
-          name: queue-image-worker-${{ inputs.candidate }}
-          path: worker-image.json
-          if-no-files-found: error
-          overwrite: "true"
-          retention-days: 3
-      # Without the app or the image this is skipped, as the tests would only wait.
+      # Without the app this is skipped, as the tests would only wait.
       - name: Finish the service and worker tests
         run: |
           until [ -s "$RUNNER_TEMP/services-result" ]; do sleep 1; done
           cat "$RUNNER_TEMP/services.log"
           test "$(cat "$RUNNER_TEMP/services-result")" = success
+      - id: worker
+        if: matrix.shard == 1
+        run: echo "reused=$(node -p 'JSON.parse(fs.readFileSync("test-results/ci-worker-image.json","utf8")).reused')" >> "$GITHUB_OUTPUT"
       - *stop
       - *clean-after
-      - run: bun scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || matrix.shard == 4 && 'unit 2' || '' }}
+      - run: bun scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -602,9 +602,6 @@ jobs:
             test-results/suite-hosted.json
             test-results/failures-hosted.json
             test-results/durations-hosted.json
-            test-results/suite-unit.json
-            test-results/failures-unit.json
-            test-results/durations-unit.json
             test-results/worker-cases-*.json
             test-results/local-browser.json
           retention-days: 3
@@ -624,64 +621,37 @@ jobs:
     runs-on: ${{ vars.LUX_SERVICES_RUNNER || 'ubuntu-24.04' }}
     outputs:
       receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      worker-reused: ${{ steps.worker.outputs.reused }}
     timeout-minutes: 10
     env: *service-env
     steps: *service-steps
-  images:
-    needs: admit
+  # The worker's packages rarely change. When they do, this saves them for the
+  # next release, after the tests have passed with the same packages. A release
+  # does not need it, so it never fails one.
+  worker_packages:
+    needs: worker_services
+    if: needs.worker_services.outputs.worker-reused == 'false' && !inputs.cold_cache
+    continue-on-error: true
     permissions:
       contents: read
       actions: read
       packages: write
     environment: Production
-    strategy:
-      fail-fast: false
-      matrix:
-        kind:
-          - worker
-        include:
-          - kind: worker
-            shard: 1
     # To run this on the Mac mini, set LUX_IMAGE_RUNNER to lux-mini-amd64.
     runs-on: ${{ vars.LUX_IMAGE_RUNNER || 'ubuntu-24.04' }}
-    outputs:
-      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
-      worker: ${{ steps.worker.outputs.receipt }}
     timeout-minutes: 5
     env: *a4
     steps:
       - *a1
       - *a2
-      - *a3
+      # The script that builds the image needs no packages.
+      - uses: ./.github/actions/dependencies
+        with:
+          install: "false"
       - uses: ./.github/actions/browser-tools
         with:
           mode: container
-      - run: bun scripts/ci-partitions.mjs plan
-      - run: node scripts/ci-images.mjs build "${{ matrix.kind }}"
-      - id: worker
-        run: printf 'receipt=%s\n' "$(node -p 'JSON.stringify(JSON.parse(fs.readFileSync("worker-image.json","utf8")))')" >> "$GITHUB_OUTPUT"
-      # The service tests wait for this copy, because they start before this job
-      # ends. They check that it names an image of this candidate.
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: worker-image.json
-          key: *worker-image-key
-      - run: bun scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
-        if: always()
-        env:
-          CI_PARTITION_RESULT: ${{ job.status }}
-      - *send
-      - uses: ./.github/actions/store
-        if: always() && runner.environment == 'self-hosted'
-        with:
-          name: queue-acceptance-images-${{ matrix.shard }}-${{ inputs.candidate }}
-          path: |-
-            test-results/
-            artifacts/
-            .cache/ci-cases/*/test-results/
-            .cache/ci-cases/*/artifacts/
-          include-hidden-files: true
-          retention-days: 3
+      - run: node scripts/ci-images.mjs publish-dependencies
   # L9 CI shares this machine. Take its build slot before the heavy jobs start;
   # see scripts/ci-shared-machine.sh. The timing budget starts once it is taken.
   admit:
@@ -695,7 +665,7 @@ jobs:
       - id: admit
         run: bash scripts/ci-shared-machine.sh
   gate:
-    needs: [admit, prepare, unit, checks, images, services, worker_services]
+    needs: [admit, prepare, unit, checks, services, worker_services]
     if: always()
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
@@ -715,12 +685,11 @@ jobs:
           CHECKS: ${{ toJSON(needs.checks.outputs) }}
           SERVICES: ${{ toJSON(needs.services.outputs) }}
           WORKER_SERVICES: ${{ toJSON(needs.worker_services.outputs) }}
-          IMAGES: ${{ toJSON(needs.images.outputs) }}
         run: |
           node --input-type=module - <<'JS'
           import {mkdirSync,writeFileSync} from 'node:fs';
           import {gunzipSync} from 'node:zlib';
-          for(const job of ['UNIT','CHECKS','SERVICES','WORKER_SERVICES','IMAGES'])
+          for(const job of ['UNIT','CHECKS','SERVICES','WORKER_SERVICES'])
             for(const [name,receipt] of Object.entries(JSON.parse(process.env[job]||'{}'))) {
               if(!name.startsWith('receipt-')||!receipt) continue;
               const directory=`.cache/ci-results/job-output-${job}-${name}`;
@@ -729,8 +698,8 @@ jobs:
             }
           JS
       - run: bun scripts/ci-partitions.mjs verify
-      - name: Require all service jobs and the worker image
-        if: needs.images.result != 'success' || needs.worker_services.result != 'success' || needs.services.result != 'success' || !needs.images.outputs.worker
+      - name: Require all service jobs
+        if: needs.worker_services.result != 'success' || needs.services.result != 'success'
         run: exit 1
       # Recorded like a failed test, so the release asks for a fix, not a retry.
       - name: Require the self-hosted server check

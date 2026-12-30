@@ -2,6 +2,20 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { Pool } from "pg";
 
+// A pool keeps an unused connection open for 10 seconds, and a test file that
+// leaves its pool open would wait for that before it ends. A connection in use
+// still holds the file open.
+const pools = new Set();
+const connect = Reflect.get(Pool.prototype, "connect");
+Pool.prototype.connect = function (...args) {
+  this.options.allowExitOnIdle = true;
+  pools.add(this);
+  return Reflect.apply(connect, this, args);
+};
+/** Closes the pools that a finished file left open, before its database goes. */
+export const closePools = () =>
+  Promise.all([...pools].map((pool) => pool.ending || pool.end()));
+
 // Each Node test process owns its database. Schemas cannot isolate PostgreSQL's
 // database-wide advisory locks, including migrations, dispatch and admission.
 if (
@@ -35,6 +49,7 @@ if (
   // still removes the namespace after a forced exit or interrupted suite.
   process.once("beforeExit", () => {
     void (async () => {
+      await closePools();
       const cleanup = new Pool({ connectionString: controlURL, max: 1 });
       try {
         await cleanup.query(`DROP DATABASE ${name} WITH (FORCE)`);

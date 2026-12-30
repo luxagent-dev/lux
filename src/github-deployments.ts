@@ -1,4 +1,9 @@
-import { ConnectionRestart, connectionState } from "./integration-workspace.ts";
+import { notifyPull } from "./outcome-github.ts";
+import {
+  ConnectionRestart,
+  connectionState,
+  githubRestartPage,
+} from "./integration-workspace.ts";
 import { githubLimit } from "./github-limit.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import {
@@ -79,6 +84,7 @@ export function githubJwt() {
 const login = z.object({ login: z.string() });
 const sha = z.object({ sha: z.string() });
 const pull = z.object({
+  id: id.optional(),
   number: z.number(),
   title: z.string(),
   state: z.string(),
@@ -140,6 +146,7 @@ export const gh = {
   pull,
   pulls: z.array(pull),
   publishedPull: z.object({
+    id: id.optional(),
     number: z.number(),
     html_url: z.string(),
     draft: z.boolean().optional(),
@@ -410,10 +417,16 @@ export function installationStart(
   agentId: string | undefined,
   actor: string,
   returnTo?: string,
+  restart?: z.infer<typeof githubRestartPage>,
 ) {
   ensure(configured(), "GitHub deployment connection is unavailable.", 503);
   if (agentId) agentId = z.string().uuid().parse(agentId);
-  const state = connectionState("github", owner, actor, returnTo, agentId);
+  if (restart) restart = githubRestartPage.parse(restart);
+  const state = connectionState("github", owner, actor, {
+    returnTo,
+    agentId,
+    restart,
+  });
   const cookie = seal(
     JSON.stringify({
       owner,
@@ -778,6 +791,8 @@ export async function receiveGithubWebhook(
   type: string | null,
   payload: unknown,
 ) {
+  if (type === "pull_request" || type === "pull_request_review")
+    return notifyPull(store, payload);
   if (type === "github_app_authorization") {
     const event = z
       .object({ action: z.string(), sender: z.object({ id }) })

@@ -41,11 +41,15 @@ export function PostList({ topic, posts }: { topic?: string; posts: Post[] }) {
               className="relative min-w-0 rounded-[4px] bg-[#111] transition-colors duration-200 hover:bg-[#171717]"
             >
               {post.cover ? (
-                <img
-                  src={post.cover}
-                  alt={post.coverAlt}
-                  className={`${COVER} rounded-t-[4px] object-cover`}
-                />
+                // React fetches a plain image as soon as any page prefetches
+                // this one. It leaves an image inside a picture to the browser.
+                <picture>
+                  <img
+                    src={post.cover}
+                    alt={post.coverAlt}
+                    className={`${COVER} rounded-t-[4px] object-cover`}
+                  />
+                </picture>
               ) : (
                 <div
                   className={`${COVER} flex items-center justify-center opacity-60`}

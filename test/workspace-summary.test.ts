@@ -1,4 +1,5 @@
-// Failures: the last 30 days read every run again for each day shown; the
+// Failures: the last 30 days read every run, or compare every run and bug,
+// again for each day shown; the
 // checks and duplicates behind the bugs are looked up again for each bug; a run
 // lands on the wrong day around midnight or a clock change; a repair, a run
 // older than the range or another workspace's run is counted; or the counts
@@ -18,6 +19,7 @@ import { summarizeWorkspace } from "../src/workspace-summary.ts";
 type Plan = {
   "Relation Name"?: string;
   "Actual Loops": number;
+  "CTE Name"?: string;
   Plans?: Plan[];
 };
 const nodes = (plan: Plan): Plan[] => [
@@ -117,7 +119,13 @@ test(
       // This check's finding was deleted.
       check(bug(at(5)), 4),
     );
-    await save("run", runs);
+    findings.push(
+      // Closed or checked before it was saved, and saved just before the clock
+      // of this machine.
+      bug(at(30), { queueState: closed[0], updatedAt: at(200) }),
+      bug(at(-30)),
+    );
+    await save("run", [...runs, run(at(-30))]);
     await save("finding", findings);
     await save("run", [run(at(2)), run(at(50))], `other-${randomUUID()}`);
 
@@ -150,6 +158,15 @@ test(
       reads.map((node) => node["Actual Loops"]),
       [1, 1],
       "The findings and runs were not each read once.",
+    );
+    // Rows of saved results that were read again for each day.
+    assert.deepEqual(
+      nodes(plan)
+        .filter((node) => node["Actual Loops"] >= 30)
+        .map((node) => node["CTE Name"])
+        .filter((name) => ["bugs", "runs", "started"].includes(name!)),
+      [],
+      "Bugs or runs were compared with every day.",
     );
   },
 );

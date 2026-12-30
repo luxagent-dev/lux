@@ -1,5 +1,9 @@
 name: Locked dependencies
 description: Restore the exact dependency tree seeded by main
+inputs:
+  install:
+    default: "true"
+    description: Set to "false" for a job whose scripts import no packages
 outputs:
   cache-hit:
     description: Whether the exact locked dependency tree was restored
@@ -7,25 +11,33 @@ outputs:
 runs:
   using: composite
   steps:
+    # The cache also holds Bun and Node, so the next two steps find them here and
+    # download nothing.
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      if: inputs.install == 'true' && runner.environment != 'self-hosted'
+      id: dependencies
+      with:
+        path: |
+          node_modules
+          ~/.bun/bin
+          ${{ runner.tool_cache }}/node/24.19.0
+        key: deps-v3-bun1.5.0-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock') }}
     - uses: oven-sh/setup-bun@v2
       with:
         bun-version: 1.5.0
     - uses: actions/setup-node@v4
       with:
         node-version: 24.19.0
-    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: runner.environment != 'self-hosted'
-      id: dependencies
-      with:
-        path: node_modules
-        key: deps-v2-bun1.5.0-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock') }}
-    - if: runner.environment == 'self-hosted' || steps.dependencies.outputs.cache-hit != 'true'
+    - if: inputs.install == 'true' && (runner.environment == 'self-hosted' || steps.dependencies.outputs.cache-hit != 'true')
       shell: bash
       run: bun install --frozen-lockfile
     - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: runner.environment != 'self-hosted' && github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+      if: inputs.install == 'true' && runner.environment != 'self-hosted' && github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
       with:
-        path: node_modules
+        path: |
+          node_modules
+          ~/.bun/bin
+          ${{ runner.tool_cache }}/node/24.19.0
         key: ${{ steps.dependencies.outputs.cache-primary-key }}
     - shell: bash
       run: |

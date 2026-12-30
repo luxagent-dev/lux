@@ -1,7 +1,9 @@
 // Failures: a larger export repeats the list's queries for every hundred
 // findings; it loses, repeats or reorders a finding where one read ends and the
 // next begins; it ignores a filter or includes another customer's findings; a
-// column changes; too many findings are loaded before the export is refused.
+// column changes; too many findings are loaded before the export is refused; the
+// server's variables are searched for secrets again for every text; a secret is
+// exported, or one that was set after an earlier export.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -17,6 +19,15 @@ test(
     process.env.DATABASE_URL = db.url;
     process.env.APP_ORIGIN = "https://lux.test";
     const pool = database();
+    // Counts how often the server's variables are listed to find its secrets.
+    const environment = process.env;
+    let scans = 0;
+    process.env = new Proxy(environment, {
+      ownKeys(target) {
+        scans++;
+        return Reflect.ownKeys(target);
+      },
+    });
     const account = async (count: number) => {
       const userId = `user_${randomUUID()}`;
       const store = new PostgresStore(`clerk:${userId}`, pool);
@@ -38,7 +49,7 @@ test(
         title: `Bug ${index}`,
         severity: index % 2 ? "high" : "low",
         status: "confirmed",
-        surface: "/checkout",
+        surface: "https://shop.test/checkout",
         expected: "It works",
         actual: "It fails",
         basis: "The page",
@@ -53,6 +64,7 @@ test(
       const run = async (query: object = {}) => {
         let statements = 0,
           rows = 0;
+        const before = scans;
         const read = store.query.bind(store);
         store.query = async (...args: Parameters<typeof read>) => {
           statements++;
@@ -69,7 +81,7 @@ test(
           const [header, ...lines] = (await response.text())
             .trimEnd()
             .split("\r\n");
-          return { header, lines, statements, rows };
+          return { header, lines, statements, rows, scans: scans - before };
         } catch (error) {
           return { error: error as Error, lines: [], statements, rows };
         } finally {
@@ -113,12 +125,38 @@ test(
         `150 findings take ${some.statements} statements; 1,001 take ${all.statements}`,
       );
 
+      assert.equal(
+        all.scans,
+        some.scans,
+        `150 findings search the variables ${some.scans} times; 1,001 search them ${all.scans} times`,
+      );
+
+      const secret = "export-secret-7391";
+      const leaky = await account(3);
+      await pool.query(
+        `UPDATE lux_records SET data=data||jsonb_build_object('actual',$2::text,
+           'surface','https://shop.test/'||$2,'note','Bearer abc','notABugReason',$2)
+         WHERE id=ANY($1::uuid[])`,
+        [leaky.findings.map(({ id }) => id), `The page shows ${secret}`],
+      );
+      assert.match((await leaky.run()).lines.join(), new RegExp(secret));
+      process.env.EXPORT_TEST_TOKEN = secret;
+      const clean = (await leaky.run()).lines;
+      assert.equal(clean.length, 3);
+      for (const line of clean) {
+        assert(!line.includes(secret), line);
+        assert.match(line, /"The page shows \[redacted\]"/);
+        assert.match(line, /"Bearer \[redacted\]"/);
+      }
+
       const refused = await (await account(5001)).run();
       assert.match(refused.error!.message, /at most 5,000 findings/);
       assert(refused.rows < 1000, `Read ${refused.rows} rows before refusing`);
       const most = await (await account(5000)).run();
       assert.equal(new Set(most.lines).size, 5000);
     } finally {
+      delete environment.EXPORT_TEST_TOKEN;
+      process.env = environment;
       await pool.end();
       await db.close();
     }

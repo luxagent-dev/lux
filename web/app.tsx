@@ -16,8 +16,14 @@ import {
   takeConnectionRestart,
 } from "../src/page-address.ts";
 import { followPagePaths } from "./page-paths.ts";
-import { dashboardAddress, dashboardHash, replaceAddress } from "./address.ts";
+import {
+  dashboardAddress,
+  dashboardHash,
+  hasPageHash,
+  replaceAddress,
+} from "./address.ts";
 import { findingHref } from "./finding-address.ts";
+import { readFindingTeam } from "./finding-team.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
 import {
   savedColorScheme,
@@ -109,7 +115,6 @@ import { Menu } from "./arc/menu.tsx";
 import { Select as ArcSelect } from "./arc/select.tsx";
 import {
   Suspense,
-  lazy,
   use,
   useCallback,
   useEffect,
@@ -123,7 +128,6 @@ import {
   type ReactNode,
   type ReactElement,
   type RefObject,
-  type ReactPromise,
   useSyncExternalStore,
   type MouseEvent,
 } from "react";
@@ -226,6 +230,7 @@ import {
   scopePurposeLabels,
   scopeEffectLabels,
   type Detail,
+  type RunResults,
   type CostReport,
   type FindingQueueDetail,
   type FindingQueueHistoryItem,
@@ -265,7 +270,7 @@ import { FirstInvestigation } from "./first-investigation.tsx";
 import { connectGithub } from "./connect-github.ts";
 import type { RepositoryChoice } from "./repository-picker.tsx";
 
-import { DeferredContent } from "./deferred.tsx";
+import { DeferredContent, lazy, loadOnce } from "./deferred.tsx";
 import { editorTitle } from "./editor-title.ts";
 import {
   forgetFindingView,
@@ -303,23 +308,7 @@ import { CheckTests } from "./check-tests.tsx";
 import { onPageReturn, pageAttended } from "./attention.ts";
 
 type DetailParts = typeof import("./detail-parts.ts");
-// React's use() reads status and value, so once the chunk has loaded every
-// caller gets it without suspending. Callers always call use(): skipping it
-// after the first load changes the hooks React replays and it warns.
-let detailPartsLoad: ReactPromise<DetailParts> | undefined;
-function detailParts() {
-  if (!detailPartsLoad) {
-    const load = import("./detail-parts.ts");
-    detailPartsLoad = load;
-    void load.then((parts) => {
-      detailPartsLoad = Object.assign(load, {
-        status: "fulfilled" as const,
-        value: parts,
-      });
-    });
-  }
-  return detailPartsLoad;
-}
+const detailParts = loadOnce<DetailParts>(() => import("./detail-parts.ts"));
 // DetailPage waits for the chunk once; after that each part renders at once,
 // so opening a menu or panel never swaps the page back to its skeleton.
 function detailPart<P extends object>(
@@ -357,13 +346,15 @@ const FindingSnoozeDialog = lazy(() =>
   })),
 );
 
+const loadMembers = () => import("./workspace-members.tsx");
 const WorkspaceMembers = lazy(() =>
-  import("./workspace-members.tsx").then((m) => ({
+  loadMembers().then((m) => ({
     default: m.WorkspaceMembers,
   })),
 );
+const loadManagement = () => import("./workspace-management.tsx");
 const WorkspaceRename = lazy(() =>
-  import("./workspace-management.tsx").then((m) => ({
+  loadManagement().then((m) => ({
     default: m.WorkspaceRename,
   })),
 );
@@ -435,15 +426,17 @@ const Tabs = lazy(() =>
     default: module.Tabs,
   })),
 );
+const loadUsage = () => import("./usage.tsx");
 const UsagePage = lazy(() =>
-  import("./usage.tsx").then((module) => ({ default: module.UsagePage })),
+  loadUsage().then((module) => ({ default: module.UsagePage })),
 );
 const loadReviews = () => import("./reviews.tsx");
 const Reviews = lazy(() =>
   loadReviews().then((module) => ({ default: module.Reviews })),
 );
+const loadCheckList = () => import("./check-list.tsx");
 const CheckList = lazy(() =>
-  import("./check-list.tsx").then((module) => ({ default: module.CheckList })),
+  loadCheckList().then((module) => ({ default: module.CheckList })),
 );
 const CheckPage = lazy(() =>
   import("./check-page.tsx").then((module) => ({ default: module.CheckPage })),
@@ -458,8 +451,9 @@ const FixSettingsDialog = lazy(() =>
     default: module.FixSettingsDialog,
   })),
 );
+const loadRepairs = () => import("./repairs.tsx");
 const Repairs = lazy(() =>
-  import("./repairs.tsx").then((module) => ({ default: module.Repairs })),
+  loadRepairs().then((module) => ({ default: module.Repairs })),
 );
 const RegressionSettingsDialog = lazy(() =>
   import("./regression-tests.tsx").then((module) => ({
@@ -480,8 +474,9 @@ const ContinueRunDialog = lazy(() =>
     default: module.ContinueRunDialog,
   })),
 );
+const loadDialogs = () => import("./dialogs.tsx");
 const OpenAISettingsDialog = lazy(() =>
-  import("./dialogs.tsx").then((module) => ({
+  loadDialogs().then((module) => ({
     default: module.OpenAISettingsDialog,
   })),
 );
@@ -503,13 +498,15 @@ const WorkspaceDialog = lazy(() =>
     default: module.WorkspaceDialog,
   })),
 );
+const loadConnections = () => import("./chat-settings.tsx");
 const ConnectionsDialog = lazy(() =>
-  import("./chat-settings.tsx").then((module) => ({
+  loadConnections().then((module) => ({
     default: module.ConnectionsDialog,
   })),
 );
+const loadInvestigation = () => import("./investigation.tsx");
 const InvestigationDialog = lazy(() =>
-  import("./investigation.tsx").then((module) => ({
+  loadInvestigation().then((module) => ({
     default: module.InvestigationDialog,
   })),
 );
@@ -518,11 +515,13 @@ const RunningAppDialog = lazy(() =>
     default: module.RunningAppDialog,
   })),
 );
+const loadEditor = () => import("./editor.tsx");
 const EditorDialog = lazy(() =>
-  import("./editor.tsx").then((module) => ({ default: module.EditorDialog })),
+  loadEditor().then((module) => ({ default: module.EditorDialog })),
 );
+const loadAgentAccess = () => import("./agent-connection.tsx");
 const AgentConnectionDialog = lazy(() =>
-  import("./agent-connection.tsx").then((module) => ({
+  loadAgentAccess().then((module) => ({
     default: module.AgentConnectionDialog,
   })),
 );
@@ -531,11 +530,34 @@ const JiraFindingDialog = lazy(() =>
     default: module.JiraFindingDialog,
   })),
 );
+const loadLinear = () => import("./linear.tsx");
 const LinearFindingAction = lazy(() =>
-  import("./linear.tsx").then((module) => ({
+  loadLinear().then((module) => ({
     default: module.LinearFindingAction,
   })),
 );
+
+// The page in the address starts loading its code as soon as this file runs,
+// not after the workspace has arrived and React has taken over the page. A
+// failed early load is ignored here; showing the page reports it.
+const pageCode: Record<string, () => PromiseLike<unknown>> = {
+  finding: detailParts,
+  agent: detailParts,
+  run: detailParts,
+  reviews: loadReviews,
+  checks: loadCheckList,
+  usage: loadUsage,
+};
+if (typeof window !== "undefined") {
+  const { hash, pathname } = window.location;
+  // "#runs", "/reviews", or "/workspace/runs".
+  const [first, second] = (
+    hasPageHash() ? hash.slice(1) : pathname.slice(1)
+  ).split(/[/?]/);
+  const page = (hasPageHash() || !second ? first : second) ?? "";
+  if (Object.hasOwn(pageCode, page))
+    void Promise.resolve(pageCode[page]!()).catch(() => undefined);
+}
 
 // How long a run read started from a resting pointer stays usable.
 const RUN_PRELOAD_MS = 10000;
@@ -575,6 +597,17 @@ const follow = (open: () => void) => (event: MouseEvent) => {
 const prefetchSection = (path: (typeof navigationItems)[number]["path"]) => {
   void sectionCode[path]?.().catch(() => undefined);
 };
+/** The same for a button that opens a page or a dialog. */
+const early = (load?: () => Promise<unknown>) => {
+  const start = () => void load?.().catch(() => undefined);
+  return { onPointerEnter: start, onFocus: start };
+};
+const settingsCode = (state: State) => () =>
+  !state.permissions
+    ? loadDialogs()
+    : state.permissions.includes("admin")
+      ? Promise.all([loadDialogs(), loadManagement()])
+      : loadMembers();
 
 type DialogName =
   | "command"
@@ -654,6 +687,12 @@ export function Dashboard({
   // Start the detail chunk with the page's data request, not after it.
   useEffect(() => {
     if (["run", "agent", "finding"].includes(route.name)) void detailParts();
+    // The fix panel and the Linear action make their own requests, so their
+    // code comes with the page too. A failed early load is ignored here;
+    // showing the part reports it.
+    if (["agent", "finding"].includes(route.name))
+      void loadRepairs().catch(() => undefined);
+    if (route.name === "finding") void loadLinear().catch(() => undefined);
   }, [route.name]);
   const [restartProvider, setRestartProvider] =
     useState<ReturnType<typeof takeConnectionRestart>>();
@@ -964,7 +1003,12 @@ export function Dashboard({
   }, [request]);
 
   const refresh = useCallback(
-    (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
+    (
+      forceQueueFinding = false,
+      stateOnly = false,
+      ifChanged = false,
+      routeOnly = false,
+    ) => {
       // Queued -> workspace read (with the run, agent or finding page's
       // reads) -> current route read -> settled.
       // Navigation skips obsolete route reads; workspace updates still publish.
@@ -1018,14 +1062,14 @@ export function Dashboard({
           read?.catch(() => undefined);
         try {
           const revision = ifChanged ? stateRevision.current : undefined;
-          const next = await request<
-            State | { revision: string; unchanged: true }
-          >(
-            revision === undefined
-              ? "/api/state"
-              : `/api/state?revision=${encodeURIComponent(revision)}`,
-          );
-          const changed = "unchanged" in next ? undefined : next;
+          const next = routeOnly
+            ? undefined
+            : await request<State | { revision: string; unchanged: true }>(
+                revision === undefined
+                  ? "/api/state"
+                  : `/api/state?revision=${encodeURIComponent(revision)}`,
+              );
+          const changed = next && "unchanged" in next ? undefined : next;
           if (changed) {
             stateRevision.current = changed.revision;
             csrf.current = changed.csrf;
@@ -1335,14 +1379,22 @@ export function Dashboard({
   }, []);
 
   useEffect(() => {
+    // The page in the address is not known yet.
+    if (starting) return;
     if (initialRead.current) {
       initialRead.current = false;
-      // Any other page reads its own details too.
-      if (routeRef.current.name === "findings") return;
+      const { name } = routeRef.current;
+      if (name === "findings") return;
+      // The workspace came with the page. Only these pages read more.
+      if (stateRef.current) {
+        if (["run", "agent", "finding"].includes(name))
+          void refresh(false, false, false, true);
+        return;
+      }
     }
     // Navigation only needs the workspace when it changed.
     void refresh(false, false, true);
-  }, [refresh]);
+  }, [refresh, starting]);
 
   useEffect(() => {
     const poll = () => {
@@ -1477,6 +1529,9 @@ export function Dashboard({
   );
   // The workspace list holds project summaries; load the full project first.
   const editProject = async (id: string) => {
+    // The form's code loads with the project, not after it. A failed early
+    // load is ignored here; opening the form reports it.
+    void loadEditor().catch(() => undefined);
     try {
       const project = await request<State["projects"][number]>(
         `/api/projects/${id}`,
@@ -1516,6 +1571,10 @@ export function Dashboard({
     setDialog("openai");
   };
   const openEditor = (next: EditorState) => {
+    const saved = state?.agents.find((agent) => agent.id === next.id);
+    // A regression test has its own form.
+    if (!saved?.regression && !saved?.nativeRegression)
+      void loadEditor().catch(() => undefined);
     void openEditorWithSettings(next);
   };
   const newInvestigation = (initial?: RepositoryChoice) =>
@@ -1523,10 +1582,21 @@ export function Dashboard({
   const openEditorWithSettings = async (next: EditorState) => {
     if (state?.bounded && next.id) {
       try {
+        const readProject = (projectId: string) =>
+          request<State["projects"][number]>(`/api/projects/${projectId}`);
+        // The list names the agent's project, so both start together.
+        const knownProjectId = state.agents.find(
+          (item) => item.id === next.id,
+        )?.projectId;
+        const projectRead = knownProjectId
+          ? readProject(knownProjectId)
+          : undefined;
+        // A failed agent read reports first.
+        projectRead?.catch(() => undefined);
         const agent = await request<Agent>(`/api/agents/${next.id}`);
-        const project = await request<State["projects"][number]>(
-          `/api/projects/${agent.projectId}`,
-        );
+        const project = await (projectRead && agent.projectId === knownProjectId
+          ? projectRead
+          : readProject(agent.projectId));
         setState((current) =>
           current
             ? {
@@ -1710,10 +1780,12 @@ export function Dashboard({
               : state.role === "billing"
                 ? {
                     label: "Usage and billing",
+                    early: early(loadUsage),
                     open: () => navigate("usage"),
                   }
                 : {
                     label: "Workspace settings",
+                    early: early(settingsCode(state)),
                     open: () => navigate(workspaceSettingsRoute(state)),
                   }
           }
@@ -1855,8 +1927,11 @@ export function Dashboard({
     },
   );
   const split = wide && route.name === "agent";
-  // Until a workspace has a finding, its setup has the page to itself.
+  // Until a workspace has a finding, its setup has the page to itself. The list
+  // waits for the address, which may name another page: loading it for nothing
+  // holds that page back.
   const findingSplit =
+    !starting &&
     roomForFinding &&
     (route.name === "finding" ||
       (route.name === "findings" && state.findings.length > 0));
@@ -1889,8 +1964,7 @@ export function Dashboard({
           : undefined;
   const restartDialog =
     route.name === "agents" &&
-    restartProvider &&
-    restartProvider !== "repositories" &&
+    (restartProvider === "github" || restartProvider === "linear") &&
     (restartProvider === "linear" || state.hosted) &&
     can("credentials") &&
     session === "ready"
@@ -1904,6 +1978,29 @@ export function Dashboard({
     route.name === "finding" &&
     detailError?.id === route.id &&
     queueFinding?.finding.id !== route.id;
+  const connectionStart = (source: NonNullable<typeof restartProvider>) => {
+    const params = new URLSearchParams();
+    if (
+      source === "fixes" &&
+      (route.name === "agent" || route.name === "finding")
+    ) {
+      params.set("restartFrom", route.name);
+      params.set("restartId", route.id);
+    } else if (source === "github" && route.name === "agent") {
+      params.set("agentId", route.id);
+    } else if (source === "linear" && route.name === "finding") {
+      params.set("findingId", route.id);
+    } else if (source === "investigation") {
+      params.set("returnTo", "repositories");
+      if (route.name === "agents") params.set("restartFrom", "agents");
+    } else if (source !== "linear" && returnTo)
+      params.set("returnTo", returnTo);
+    const path =
+      source === "linear"
+        ? "/api/integrations/linear/start"
+        : "/api/integrations/github/start";
+    return workspaceApi(params.size ? path + "?" + params : path);
+  };
   const restartNotice =
     restartProvider && session === "ready" ? (
       <div
@@ -1931,18 +2028,7 @@ export function Dashboard({
             pending={false}
             retry={() => {
               setRestartProvider(undefined);
-              const params = new URLSearchParams();
-              if (restartProvider === "linear" && route.name === "finding")
-                params.set("findingId", route.id);
-              if (restartProvider === "github" && route.name === "agent")
-                params.set("agentId", route.id);
-              if (returnTo && restartProvider !== "linear")
-                params.set("returnTo", returnTo);
-              const path =
-                restartProvider === "linear"
-                  ? "/api/integrations/linear/start"
-                  : "/api/integrations/github/start";
-              leaveFor(workspaceApi(params.size ? path + "?" + params : path));
+              leaveFor(connectionStart(restartProvider));
             }}
           />
         ) : null}
@@ -1970,7 +2056,7 @@ export function Dashboard({
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     restartNotice,
     route,
-    workspaceOwner: workspaces?.current,
+    workspaceOwner: selectedOwner ?? workspaces?.current,
     returnFindingId,
     returnDisclosures,
     state,
@@ -2301,6 +2387,7 @@ export function Dashboard({
                     id="new-agent"
                     className="primary-action"
                     icon={<PlusIcon />}
+                    {...early(loadInvestigation)}
                     onClick={() => newInvestigation()}
                   >
                     New investigation
@@ -2318,7 +2405,10 @@ export function Dashboard({
             {route.name === "agents" && !state.agents.length && can("write") ? (
               <FirstInvestigation
                 agentsPage
-                restarting={restartProvider === "repositories"}
+                restarting={
+                  restartProvider === "repositories" ||
+                  restartProvider === "investigation"
+                }
                 request={request}
                 open={newInvestigation}
                 canConnect={can("credentials")}
@@ -2403,7 +2493,9 @@ export function Dashboard({
                   )
                 }
               >
-                {findingSplit && route.name === "findings" ? (
+                {starting ? (
+                  <RoutePlaceholder route={route} />
+                ) : findingSplit && route.name === "findings" ? (
                   <NoFindingSelected unread={marksRead ? unreadFindings : 0} />
                 ) : route.name === "usage" ? (
                   <UsagePage
@@ -2444,6 +2536,7 @@ export function Dashboard({
           close={() => setInvestigation(undefined)}
         >
           <InvestigationDialog
+            connect={() => leaveFor(connectionStart("investigation"))}
             initial={investigation.initial}
             state={state}
             request={request}
@@ -2650,6 +2743,7 @@ export function Dashboard({
           close={() => setDialog(undefined)}
         >
           <FixSettingsDialog
+            githubStart={connectionStart("fixes")}
             readOnly={!allowed(state, "admin")}
             projectId={fixProjectId}
             projectName={
@@ -3361,6 +3455,8 @@ type SettingsAction = {
   separator?: boolean;
   /** Also in the workspace menu's preferences. */
   theme?: boolean;
+  /** Starts loading what it opens. */
+  early?: ReturnType<typeof early>;
   select: () => void;
 };
 
@@ -3391,11 +3487,13 @@ function workspaceSettingsActions(
     {
       label: "Usage and billing",
       icon: <BillingIcon />,
+      early: early(loadUsage),
       select: () => navigate("usage"),
     },
     {
       label: "Workspace settings",
       icon: <SettingsIcon />,
+      early: early(settingsCode(state)),
       select: () => navigate(workspaceSettingsRoute(state)),
     },
     ...(state.hosted
@@ -3403,6 +3501,7 @@ function workspaceSettingsActions(
           {
             label: "Agent access",
             icon: <AgentIcon />,
+            early: early(loadAgentAccess),
             select: () => setDialog("connections"),
           },
           ...(state.permissions
@@ -3417,6 +3516,7 @@ function workspaceSettingsActions(
           {
             label: "AI provider keys",
             icon: <KeyIcon />,
+            early: early(loadDialogs),
             select: () => setDialog("openai"),
           },
           {
@@ -3429,6 +3529,7 @@ function workspaceSettingsActions(
     {
       label: "Connections",
       icon: <ConnectionIcon />,
+      early: early(loadConnections),
       select: () => setDialog("integrations"),
     },
     // On a self-hosted server the owner's password is a server setting.
@@ -3445,6 +3546,7 @@ function workspaceSettingsActions(
       label: "Add repository",
       icon: <PlusIcon />,
       separator: true,
+      early: early(loadInvestigation),
       select: newInvestigation,
     },
     {
@@ -3569,6 +3671,7 @@ function MobileNavigation({
                 className="mobile-menu-row"
                 key={action.label}
                 type="button"
+                {...action.early}
                 onClick={() => setView({ name: "selecting", action })}
               >
                 {action.icon}
@@ -3825,10 +3928,8 @@ function DetailPage({
   children: ReactNode;
 }) {
   return (
-    <DeferredContent>
-      <Suspense fallback={placeholder}>
-        <DetailPartsReady>{children}</DetailPartsReady>
-      </Suspense>
+    <DeferredContent placeholder={placeholder}>
+      <DetailPartsReady>{children}</DetailPartsReady>
     </DeferredContent>
   );
 }
@@ -5841,6 +5942,7 @@ function FindingsView({
       beside={beside}
       changes={changes}
       request={props.request}
+      openWorkspace={props.workspaceOwner}
       search={props.search}
       setSearch={props.setSearch}
       projectId={props.projectFilter}
@@ -5956,6 +6058,7 @@ function BugFeedEmpty({
             <ArcButton
               id="start-testing"
               variant="primary"
+              {...early(loadInvestigation)}
               onClick={() => newInvestigation()}
             >
               New investigation
@@ -6076,7 +6179,7 @@ function FindingView({
   const [evidenceAttempt, setEvidenceAttempt] = useState(0);
   const [evidenceState, setEvidenceState] = useState<
     | { state: "loading" }
-    | { state: "ready"; detail: Detail }
+    | { state: "ready"; detail: RunResults }
     | { state: "failed"; message: string }
   >({ state: "loading" });
   const runDetail =
@@ -6095,7 +6198,7 @@ function FindingView({
   useEffect(() => {
     let current = true;
     setEvidenceState({ state: "loading" });
-    void request<Detail>(`/api/runs/${finding.runId}`)
+    void request<RunResults>(`/api/runs/${finding.runId}?view=results`)
       .then((detail) => {
         if (current) setEvidenceState({ state: "ready", detail });
       })
@@ -6114,11 +6217,7 @@ function FindingView({
     };
   }, [finding.runId, request, evidenceAttempt]);
   useEffect(() => {
-    void request<{
-      members: { userId: string; email: string; role: string }[];
-    }>(
-      `/api/findings/team?workspaceOwner=${encodeURIComponent(workspaceOwner)}`,
-    )
+    void readFindingTeam(request, workspaceOwner)
       .then((team) => setMembers(team.members))
       .catch(() => setMembers([]));
   }, [request, workspaceOwner]);
