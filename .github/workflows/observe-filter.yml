@@ -1,7 +1,7 @@
-name: Observe synthetic failed step rows
+name: Compare synthetic actions and failed rows
 on:
   push:
-    branches: [ci/synthetic-filter-537b4d43-887ecc66]
+    branches: [ci/synthetic-action-537b4d43-0758b71f]
 permissions: {}
 jobs:
   worker:
@@ -114,7 +114,7 @@ jobs:
           df -h "$HOME"
           free -b
           test "$(podman info --format '{{.Host.CgroupsVersion}}')" = v2
-      - name: Observe visible fixture labels before and after filtering
+      - name: Observe each viewport in a separate offline worker
         if: success() && steps.smoke.outcome == 'success'
         run: |
           set -euo pipefail
@@ -129,103 +129,134 @@ jobs:
           import { readFileSync } from "node:fs";
           import { pathToFileURL } from "node:url";
           const fixture = pathToFileURL("test/traces-browser.ts").href;
+          const allowed = /^(?:(?:before|after) (?:browser|open_page|unknown_tool) (?:pass|fail|absent)|action (?:browser|unknown_tool) (?:pass|fail) (?:none|unknown_tool|sandbox_denied|namespace_denied|launch_missing|threads|launch_timeout|launch_other|page_closed|proxy|navigation|timeout|scope|validation|permission|network|other)|login (?:reached|unreached)|filter (?:pass|fail|other_failure))$/;
+          function emit(line) {
+            if (allowed.test(line)) process.stdout.write(line + "\n");
+          }
+          function category(error) {
+            if (error === "Unknown tool.") return "unknown_tool";
+            if (/failed to move to new namespace|failed to unshare|cannot create (?:a )?new user namespace|user namespaces? (?:are )?(?:disabled|not supported)|unshare.*operation not permitted/i.test(error)) return "namespace_denied";
+            if (/no usable sandbox|chromium sandboxing failed|sandbox.*(?:not supported|not configured|permission denied)|setuid sandbox|zygote_host_impl_linux.*operation not permitted/i.test(error)) return "sandbox_denied";
+            if (/executable doesn'\''t exist|browser.*executable not found|missing dependencies/i.test(error)) return "launch_missing";
+            if (/resource temporarily unavailable|pthread_create|eagain|cannot fork/i.test(error)) return "threads";
+            if (/browserType\.launch/i.test(error)) return /timeout/i.test(error) ? "launch_timeout" : "launch_other";
+            if (/target page, context or browser has been closed|page crashed/i.test(error)) return "page_closed";
+            if (/proxy|tunnel_connection/i.test(error)) return "proxy";
+            if (/timeout|timed out|did not finish loading/i.test(error)) return "timeout";
+            if (/outside (?:this test|the|project)|origin is not|out of scope|not in scope|private address|local address/i.test(error)) return "scope";
+            if (/invalid_type|invalid_value|invalid_format|required field|expected string/i.test(error)) return "validation";
+            if (/operation not permitted|permission denied|eacces|eperm/i.test(error)) return "permission";
+            if (/net::err_|econnrefused|econnreset|enotfound/i.test(error)) return "network";
+            if (/page\.goto|navigation/i.test(error)) return "navigation";
+            return "other";
+          }
+          globalThis.observeResult = (action, result, target) => {
+            const browser = action.call_id === "page-call" && action.name === "browser";
+            if (!browser && !(action.call_id === "failed-call" && action.name === "unknown_tool")) return;
+            const label = browser ? "browser" : "unknown_tool";
+            emit("action " + label + " " + (result.success === true ? "pass none" : "fail " + category(result.error)));
+            if (browser) emit(target.requests.some(r => r.path === "/login" && r.method === "GET") ? "login reached" : "login unreached");
+          };
           function observe() {
-            const rows = () => Array.from(document.querySelectorAll(".trace-step-button"))
-              .filter(button => button.checkVisibility({visibilityProperty:true}))
-              .map(button => {
-                const title = button.querySelector(".trace-step-label");
-                const name = title?.firstChild?.nodeValue;
-                const labels = {
-                  "Call unknown tool": "unknown_tool",
-                  "Open page": "open_page",
-                  "Call browser": "browser",
-                  "Recorded action": "recorded_action",
-                  "Agent session": "session",
-                  "Model turn": "turn",
-                  "Run command": "command",
-                  "Call external tool": "external_tool",
-                  "Read run evidence": "inspect_run",
-                  "Agent message": "agent_message",
-                  "User message": "user_message",
-                  "Tool result": "tool_result",
-                  "GET": "get"
-                };
-                let label = Object.hasOwn(labels, name) ? labels[name] : null;
-                if (name === "GET") {
-                  const target = title.querySelector("small")?.textContent || "";
-                  if (target.endsWith("/login")) label = "get_login";
-                  if (target.endsWith("/favicon.ico")) label = "get_favicon";
-                  if (target.endsWith("/api/status")) label = "get_status";
+            function rows() {
+              const states = {browser:"absent", unknown_tool:"absent"};
+              for (const button of document.querySelectorAll(".trace-step-button")) {
+                if (!button.checkVisibility({visibilityProperty:true})) continue;
+                const name = button.querySelector(".trace-step-label")?.firstChild?.nodeValue;
+                const state = button.querySelector(".trace-result.trace-failed") ? "fail" : "pass";
+                if (name === "Open page") {
+                  delete states.browser;
+                  states.open_page = state;
                 }
-                return {label, state: button.querySelector(".trace-result.trace-failed") ? "fail" : "pass"};
-              });
+                if (name === "Call browser") states.browser = state;
+                if (name === "Call unknown tool") states.unknown_tool = state;
+              }
+              return states;
+            }
             document.addEventListener("click", event => {
-              const button = event.target.closest?.('\''button'\'');
+              const button = event.target.closest?.("button");
               if (!button?.closest('\''[aria-label="Trace filter"]'\'') || button.textContent !== "Failed steps") return;
               const before = rows();
               const observer = new MutationObserver(() => {
                 if (button.getAttribute("aria-pressed") !== "true") return;
                 observer.disconnect();
-                const after = rows();
-                if (after.length > 2) return;
-                for (const row of after) {
-                  if (!row.label) continue;
-                  const matches = before.filter(item => item.label === row.label);
-                  if (matches.length === 1) console.debug("before " + row.label + " " + matches[0].state);
-                  console.debug("after " + row.label + " " + row.state);
-                }
+                for (const [key, state] of Object.entries(before)) console.debug("before " + key + " " + state);
+                for (const [key, state] of Object.entries(rows())) console.debug("after " + key + " " + state);
               });
               observer.observe(button, {attributes:true, attributeFilter:["aria-pressed"]});
             }, {capture:true, passive:true});
           }
           globalThis.observeFixture = async page => {
             page.on("console", message => {
-              if (message.type() === "debug" && /^(before|after) (unknown_tool|open_page|browser|recorded_action|session|turn|command|external_tool|inspect_run|agent_message|user_message|tool_result|get|get_login|get_favicon|get_status) (pass|fail)$/.test(message.text()))
-                process.stdout.write(message.text() + "\n");
+              if (message.type() === "debug") emit(message.text());
             });
             await page.addInitScript(observe);
           };
+          globalThis.filterPassed = () => emit("filter pass");
+          process.on("uncaughtExceptionMonitor", error => {
+            if (error?.code === "ERR_ASSERTION" && /test\/traces-browser\.ts:366:/.test(error.stack || "")) {
+              emit(error.actual === 2 && error.expected === 1 ? "filter fail" : "filter other_failure");
+            }
+          });
           registerHooks({
             load(url, context, next) {
               if (url !== fixture) return next(url, context);
               const lines = readFileSync(new URL(url), "utf8").split("\n");
-              if (lines[365].trim() !== '\''assert.equal(await page.locator(".trace-step-button").count(), 1);'\'' ||
-                  lines[431].trim() !== "}" || lines[571] !== "} finally {") throw Error();
-              // Run the two viewport cases, ending before the touch export and artifact work.
-              // Leave all assertions, waits and source locations in the viewport cases in place.
+              const width = process.argv[2];
+              if (!["1440","390"].includes(width) ||
+                  lines[48].trim() !== "app.runner.api.result = async () => {};" ||
+                  lines[242].trim() !== "for (const width of [1440, 390]) {" ||
+                  lines[365].trim() !== '\''assert.equal(await page.locator(".trace-step-button").count(), 1);'\'' ||
+                  lines[571] !== "} finally {") throw Error();
+              const assertions = lines.filter(line => /\bassert\b/.test(line));
+              lines[48] = "  app.runner.api.result = async (_, action, result) => { globalThis.observeResult(action, result, target); };";
               lines[231] += " await globalThis.observeFixture(page);";
-              for (const from of [291,401,428]) {
-                if (!lines[from-1].includes("await page.screenshot(")) throw Error();
+              lines[242] = "  for (const width of [" + width + "]) {";
+              lines[366] = "    globalThis.filterPassed(); " + lines[366];
+              // No screenshot or preview artifacts. Keep all original assertions including export checks.
+              for (const from of [291,401,428,439,476]) {
+                if (!lines[from-1].includes(".screenshot(")) throw Error();
                 lines.fill("", from-1, from+3);
               }
-              lines.fill("", 432, 571);
+              lines.fill("", 480, 500);
+              lines.fill("", 505, 571);
+              if (JSON.stringify(assertions) !== JSON.stringify(lines.filter(line => /\bassert\b/.test(line)))) throw Error();
               return {format:"module", shortCircuit:true, source:stripTypeScriptTypes(lines.join("\n"))};
             }
           });' > "$tools/observer.mjs"
-          # Reuse only the verified controller's worker setup, steps and cleanup, with the browser command scoped to this fixture.
+          # Use the pinned worker isolation and cleanup separately for each viewport.
           {
             sed -n '25,39p;44,51p;174,204p' scripts/mini-backup.mjs
             printf '%s\n' '  const preload = "data:text/javascript;base64," + Buffer.from(readFileSync(process.env.OBSERVER)).toString("base64");
             const commands = [
               ["bash", ["scripts/ci-browser-tools.sh", "browser"]],
               ["bun", ["scripts/build-web.mjs"]],
-              ["node", ["--import", preload, "test/traces-browser.ts"]]
+              ["node", ["--import", preload, "test/traces-browser.ts", process.argv[4]]]
             ];'
             sed -n '210,254p' scripts/mini-backup.mjs
-            printf '%s\n' '      outputTail: command === "node" ? (child.stdout ?? "").split(/\r?\n/).filter(line => /^(before|after) (unknown_tool|open_page|browser|recorded_action|session|turn|command|external_tool|inspect_run|agent_message|user_message|tool_result|get|get_login|get_favicon|get_status) (pass|fail)$/.test(line)).join("\n") : "",'
+            printf '%s\n' '      outputTail: command === "node" ? (child.stdout ?? "").split(/\r?\n/).filter(line => /^(?:(?:before|after) (?:browser|open_page|unknown_tool) (?:pass|fail|absent)|action (?:browser|unknown_tool) (?:pass|fail) (?:none|unknown_tool|sandbox_denied|namespace_denied|launch_missing|threads|launch_timeout|launch_other|page_closed|proxy|navigation|timeout|scope|validation|permission|network|other)|login (?:reached|unreached)|filter (?:pass|fail|other_failure))$/.test(line)).join("\n") : "",'
             sed -n '259,428p' scripts/mini-backup.mjs
             printf '%s\n' 'try {
-            const receipt = {baseSha:process.argv[2], head:process.argv[3], steps:[]};
+            const receipt = {baseSha: process.argv[2], head: process.argv[3], steps: []};
+            const width = process.argv[4];
+            if (!["1440","390"].includes(width)) throw Error();
             runChecks(receipt);
-            const result = receipt.steps.find(step => step.command.endsWith(" test/traces-browser.ts"));
-            const rows = (result?.outputTail || "").split(/\r?\n/).filter(line => /^(before|after) (unknown_tool|open_page|browser|recorded_action|session|turn|command|external_tool|inspect_run|agent_message|user_message|tool_result|get|get_login|get_favicon|get_status) (pass|fail)$/.test(line));
-            for (const row of rows) console.log(row);
+            const result = receipt.steps.find(step => step.command.endsWith(" test/traces-browser.ts " + width));
+            const rows = (result?.outputTail || "").split(/\r?\n/).filter(line => /^(?:(?:before|after) (?:browser|open_page|unknown_tool) (?:pass|fail|absent)|action (?:browser|unknown_tool) (?:pass|fail) (?:none|unknown_tool|sandbox_denied|namespace_denied|launch_missing|threads|launch_timeout|launch_other|page_closed|proxy|navigation|timeout|scope|validation|permission|network|other)|login (?:reached|unreached)|filter (?:pass|fail|other_failure))$/.test(line));
+            for (const row of rows) console.log(width, row);
             if (receipt.steps.some(step => step.exitCode !== 0) ||
+                !rows.some(row => row.startsWith("action browser ")) ||
+                !rows.some(row => row.startsWith("action unknown_tool ")) ||
                 !rows.some(row => row.startsWith("before ")) ||
-                !rows.some(row => row.startsWith("after "))) process.exitCode = 1;
+                !rows.some(row => row.startsWith("after ")) ||
+                !rows.includes("filter pass")) process.exitCode = 1;
           } catch {
             process.exitCode = 1;
           }'
           } > scripts/observe-filter.mjs
-          env -i HOME="$HOME" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" PATH="$tools:/usr/bin:/bin" LUX_MINI_CHECK_IMAGE="$LUX_MINI_CHECK_IMAGE" OBSERVER="$tools/observer.mjs" \
-            node scripts/observe-filter.mjs "$base" "$head" >&3
+          status=0
+          for width in 1440 390; do
+            env -i HOME="$HOME" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" PATH="$tools:/usr/bin:/bin" LUX_MINI_CHECK_IMAGE="$LUX_MINI_CHECK_IMAGE" OBSERVER="$tools/observer.mjs" \
+              node scripts/observe-filter.mjs "$base" "$head" "$width" >&3 || status=1
+          done
+          exit "$status"
