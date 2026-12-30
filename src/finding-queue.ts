@@ -917,18 +917,27 @@ export async function findingTeam(store: PostgresStore) {
   };
 }
 
+// Ask before taking a workspace lock, and once for a person in many queues.
+export async function memberAddresses(userId: string) {
+  const [known, verified] = await Promise.all([
+    personAddresses(personOwner(userId)),
+    verifiedAddress(personOwner(userId)),
+  ]);
+  return { known, verified };
+}
+
 export async function removeFindingTeamMember(
   store: PostgresStore,
   userId: string,
   actor: string,
+  addresses?: Awaited<ReturnType<typeof memberAddresses>>,
 ) {
   ensure(
     userId !== findingUserId(store.owner),
     "The workspace owner cannot leave its own queue.",
     409,
   );
-  const addresses = await personAddresses(personOwner(userId));
-  const verified = await verifiedAddress(personOwner(userId));
+  const { known, verified } = addresses ?? (await memberAddresses(userId));
   await store.transaction(async () => {
     await lockWorkspace(store);
     if (actor !== userId && actor !== "lux")
@@ -944,12 +953,7 @@ export async function removeFindingTeamMember(
       [result.rows[0].email, verified].filter(Boolean),
     );
     await cancelInvitationsFrom(store, personOwner(userId), store.owner);
-    await cancelInvitationsTo(
-      store,
-      personOwner(userId),
-      addresses,
-      store.owner,
-    );
+    await cancelInvitationsTo(store, personOwner(userId), known, store.owner);
     await clearFormerMember(store, userId, actor);
   });
   return { removed: true };
@@ -1009,6 +1013,8 @@ export async function leaveFindingQueues(
     "SELECT owner FROM lux_finding_team_members WHERE user_id=$1 ORDER BY owner",
     [userId],
   );
+  if (!queues.rowCount) return;
+  const addresses = await memberAddresses(userId);
   let failure: Error | undefined;
   for (const { owner } of queues.rows)
     try {
@@ -1016,6 +1022,7 @@ export async function leaveFindingQueues(
         new PostgresStore(owner, store.pool),
         userId,
         actor,
+        addresses,
       );
     } catch (error) {
       // Someone else removed them first.
