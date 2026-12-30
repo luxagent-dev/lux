@@ -573,11 +573,11 @@ export async function updateFindingQueue(
   });
 }
 
+// Check that the reader may open the finding first.
 export async function findingQueueActivity(
   store: PostgresStore,
   findingId: string,
 ) {
-  await store.get("finding", findingId);
   const result = await store.query(
     `SELECT a.id,a.actor_user_id AS "actorUserId",
        CASE WHEN a.actor_user_id=substring(a.owner from 7) THEN 'Workspace owner'

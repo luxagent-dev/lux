@@ -1633,8 +1633,54 @@ async function handleHostedAPI(
       const finding = await workspace.get("finding", id);
       const root = finding.duplicateOf || finding.id;
       const seen = ["confirmed", "duplicate"];
-      // Deleting a project keeps its findings, so the project may be gone.
-      const [project, newest, related, activity, workflow] = await Promise.all([
+      const withFinding = <T extends GroupingFinding>(
+        rows: { data: T }[],
+        opened: T,
+      ) => {
+        const items = rows
+          .map((row) => row.data)
+          .filter((item) => item.projectId === finding.projectId);
+        return items.some((item) => item.id === finding.id)
+          ? items
+          : [...items, opened];
+      };
+      const readResolved = async () => {
+        // Only this finding, its original and their duplicates decide its result.
+        // They are all in one project. Asking for that here would make Postgres
+        // read the whole project.
+        const related = await workspace.query(
+          `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+           AND data->>'status'=ANY($2::text[])
+           AND (id=$3::uuid OR data->>'duplicateOf'=$3::text)
+           ORDER BY sequence DESC`,
+          [workspace.owner, seen, root],
+        );
+        const family = withFinding<Finding>(related.rows, finding);
+        const runs = await workspace.query(
+          `SELECT ${resolutionRunSql} AS data FROM lux_records WHERE owner=$1 AND kind='run'
+               AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
+          [
+            workspace.owner,
+            family
+              .filter((item) => ["suspected", ...seen].includes(item.status))
+              .map((item) => item.id),
+          ],
+        );
+        return findingResolutions(
+          family,
+          runs.rows.map((row) => row.data),
+        );
+      };
+      const [
+        project,
+        newest,
+        resolved,
+        activity,
+        workflow,
+        fixStatus,
+        fixDeploys,
+      ] = await Promise.all([
+        // Deleting a project keeps its findings, so the project may be gone.
         workspace
           .query(
             "SELECT data->>'name' AS name FROM lux_records WHERE owner=$1 AND kind='project' AND id=$2",
@@ -1648,45 +1694,12 @@ async function handleHostedAPI(
            ORDER BY sequence DESC LIMIT ${GROUPING_FINDINGS}`,
           [workspace.owner, finding.projectId, seen],
         ),
-        // Only this finding, its original and their duplicates decide its result.
-        // They are all in one project. Asking for that here would make Postgres
-        // read the whole project.
-        workspace.query(
-          `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
-           AND data->>'status'=ANY($2::text[])
-           AND (id=$3::uuid OR data->>'duplicateOf'=$3::text)
-           ORDER BY sequence DESC`,
-          [workspace.owner, seen, root],
-        ),
+        readResolved(),
         findingQueueActivity(workspace, id),
         getFindingWorkflow(workspace),
+        findingFixStatus(workspace, finding),
+        projectWatchesDeploys(workspace, finding.projectId),
       ]);
-      const withFinding = <T extends GroupingFinding>(
-        rows: { data: T }[],
-        opened: T,
-      ) => {
-        const items = rows
-          .map((row) => row.data)
-          .filter((item) => item.projectId === finding.projectId);
-        return items.some((item) => item.id === finding.id)
-          ? items
-          : [...items, opened];
-      };
-      const family = withFinding<Finding>(related.rows, finding);
-      const runs = await workspace.query(
-        `SELECT ${resolutionRunSql} AS data FROM lux_records WHERE owner=$1 AND kind='run'
-             AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
-        [
-          workspace.owner,
-          family
-            .filter((item) => ["suspected", ...seen].includes(item.status))
-            .map((item) => item.id),
-        ],
-      );
-      const resolved = findingResolutions(
-        family,
-        runs.rows.map((row) => row.data),
-      );
       return send({
         workspaceOwner: workspace.owner,
         canVerify: workspace.owner === owner,
@@ -1707,8 +1720,8 @@ async function handleHostedAPI(
           .slice(0, GROUPING_FINDINGS),
         activity,
         workflow: workflow.states,
-        fixStatus: await findingFixStatus(workspace, finding),
-        fixDeploys: await projectWatchesDeploys(workspace, finding.projectId),
+        fixStatus,
+        fixDeploys,
       });
     }
     if (queueItem[2] === "activity" && method === "GET")
