@@ -455,36 +455,38 @@ async function storeOperation(
         result.observedAt = evidence.createdAt;
         result.comparison = evaluateAssertion(evidence, run.fixCheck.assertion);
       }
-      const sessions = [
-        data.sessionId,
-        data.explorerSessionId,
-        ...(Array.isArray(data.verifierSessionIds)
-          ? data.verifierSessionIds
-          : []),
-      ].filter((s): s is string => typeof s === "string");
-      for (const session of sessions) {
+      const sessions = new Set(
+        [
+          data.sessionId,
+          data.explorerSessionId,
+          ...(Array.isArray(data.verifierSessionIds)
+            ? data.verifierSessionIds
+            : []),
+        ].filter((s): s is string => typeof s === "string"),
+      );
+      if (sessions.size) {
+        const saved = await store.query(
+          "SELECT session_id FROM lux_sessions WHERE session_id=ANY($1::text[]) AND run_id=$2 AND owner=$3",
+          [[...sessions], id, store.owner],
+        );
         ensure(
-          (
-            await store.query(
-              "SELECT 1 FROM lux_sessions WHERE session_id=$1 AND run_id=$2 AND owner=$3",
-              [session, id, store.owner],
-            )
-          ).rowCount === 1,
+          saved.rowCount === sessions.size,
           "Session is outside this run.",
           403,
         );
       }
-      const job = (
-        await store.query("SELECT expires_at FROM lux_jobs WHERE run_id=$1", [
-          id,
-        ])
-      ).rows[0]!;
-      if (data.deadline !== undefined)
+      if (data.deadline !== undefined) {
+        const job = (
+          await store.query("SELECT expires_at FROM lux_jobs WHERE run_id=$1", [
+            id,
+          ])
+        ).rows[0]!;
         ensure(
           typeof data.deadline === "number" &&
             data.deadline <= new Date(job.expires_at).getTime() - 120000,
           "Run exceeds its hard limit.",
         );
+      }
     }
     if (kind !== "run") {
       const {
