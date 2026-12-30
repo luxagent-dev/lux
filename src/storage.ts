@@ -1,3 +1,4 @@
+import type { StagedEvidence } from "./postgres.ts";
 import type {
   KnownFindingsQuery,
   KnownFindings,
@@ -6,7 +7,6 @@ import type {
   FindingHistory,
 } from "./finding-history.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
-import type { StagedEvidence } from "./postgres.ts";
 
 export type Result<T> = T | Promise<T>;
 export type TraceCursor = {
