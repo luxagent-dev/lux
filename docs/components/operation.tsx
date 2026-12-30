@@ -79,7 +79,12 @@ export function Operation({
       `${id} has the fields ${names.join(", ")}. Explain each one.`,
     );
   const facts = [
-    `Token permission: ${permission}`,
+    ...(found.companyToken
+      ? [
+          `Personal token permission: ${permission}`,
+          `Company workspaces need a ${found.companyToken} token`,
+        ]
+      : [`Token permission: ${permission}`]),
     ...(roles.length
       ? [`Company roles: ${roles.length === 4 ? "all" : roles.join(", ")}`]
       : []),

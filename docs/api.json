@@ -1326,6 +1326,8 @@
     "/account/launch-defaults": {
       "patch": {
         "x-permission": "write",
+        "x-company-permission": "admin",
+        "x-company-token": "Full access",
         "x-roles": ["Administrator"],
         "parameters": [],
         "requestBody": {

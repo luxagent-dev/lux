@@ -242,11 +242,15 @@ except HTTPError as error:
 
 </Operation>
 
-To update scheduled agents, your token also needs `run`. Save a key for the new provider before switching schedules to it.
+In a personal workspace, your token also needs `run` to update agents with active schedules. If the new model requires a provider key, save one first.
 
-If any schedules would switch from Lux credits to your provider key, Lux saves nothing and returns `409` with the code `schedule_payment_confirmation_required`. Each entry in `schedules` gives the agent’s `id` and `name`, its current and proposed payment methods (`from` and `to`), the `provider` and where it runs (`execution`).
+If any agents would switch from Lux credits to a provider key, Lux saves nothing and returns `409` with the code `schedule_payment_confirmation_required`.
 
-To accept the change, repeat the request with `confirmScheduleChanges` set to the returned `revision`. If the plan changes, Lux returns the new plan for review. Otherwise, Lux saves the default and updates the agents together. Runs already in progress keep their settings.
+Each entry in `schedules` identifies the agent (`id` and `name`) and where it runs (`execution`). It shows the current and proposed payment methods (`from` and `to`), the `provider` and the key’s name (`keyName`). If `scheduled` is `false`, the schedule stays off but Lux still saves the new payment method when you confirm.
+
+To accept the change, repeat the request with `confirmScheduleChanges` set to the returned `revision`. If the plan changes, Lux returns the new plan for review. If `schedules` is empty, repeat the request without `confirmScheduleChanges`.
+
+Lux saves the default and updates the agents together. Runs already in progress keep their settings.
 
 ## List agents
 
