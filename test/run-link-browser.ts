@@ -10,6 +10,7 @@ import { performanceNext } from "./performance-next.ts";
 // query; public anchors redirect; hash-only navigation is missed; an existing
 // session loops through sign-in; signed-out visitors can read protected runs.
 // Check findings queue invitation returns on phone and desktop.
+// Opening a run looks up its readable address more than once.
 const output = "test-results/run-link";
 await mkdir(output, { recursive: true });
 const app = await performanceNext(".");
@@ -151,6 +152,16 @@ try {
         url: app.origin,
       },
     ]);
+    let lookups = 0;
+    const lookup = (url: URL) => url.origin === app.origin;
+    await page.route(lookup, async (route) => {
+      if (route.request().headers()["next-action"]) {
+        lookups++;
+        // Long enough for everything that asks to do so before the answer.
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      await route.continue();
+    });
     await page.goto(app.origin + destination);
     await page
       .getByRole("heading", { name: "Discord run link", exact: true })
@@ -169,6 +180,9 @@ try {
     ).rows[0];
     const readable = `${app.origin}/${slug}/run/${number}`;
     await page.waitForURL(readable);
+    await page.waitForLoadState("networkidle");
+    assert.equal(lookups, 1, "One lookup names the run's address.");
+    await page.unroute(lookup);
     await page.reload();
     await page
       .getByRole("heading", { name: "Discord run link", exact: true })
