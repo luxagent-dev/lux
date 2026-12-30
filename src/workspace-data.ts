@@ -70,13 +70,24 @@ export async function requireRunNotDeleting(store: Store, runId: string) {
     409,
   );
 }
-export async function requireRunDataWritable(store: Store, runId: string) {
+// Takes the run, or a saved record that belongs to one.
+export async function requireRunDataWritable(
+  store: Store,
+  target: string | { kind: string; id: string },
+) {
   if (!store.owner.startsWith("workspace:")) return;
   const row = (
-    await store.query(
-      "SELECT state,deletion_started_at FROM lux_run_data_deletions WHERE owner=$1 AND run_id=$2",
-      [store.owner, runId],
-    )
+    typeof target === "string"
+      ? await store.query(
+          "SELECT state,deletion_started_at FROM lux_run_data_deletions WHERE owner=$1 AND run_id=$2",
+          [store.owner, target],
+        )
+      : await store.query(
+          `SELECT d.state,d.deletion_started_at FROM lux_records r
+           JOIN lux_run_data_deletions d ON d.owner=r.owner AND d.run_id=(r.data->>'runId')::uuid
+           WHERE r.owner=$1 AND r.kind=$2 AND r.id=$3`,
+          [store.owner, target.kind, target.id],
+        )
   ).rows[0];
   ensure(
     !row || (row.state === "stopping" && !row.deletion_started_at),
