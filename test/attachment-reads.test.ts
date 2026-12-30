@@ -100,7 +100,7 @@ test(
         );
         try {
           await new Promise((resolve) => setTimeout(resolve, 20));
-          return await send.apply(this, args);
+          return await (send.apply(this, args) as unknown as Promise<unknown>);
         } finally {
           open--;
         }

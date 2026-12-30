@@ -164,7 +164,7 @@ export async function saveAttachments(
     await store.get("finding", findingId),
     attachments,
   );
-  return store.transaction(() =>
+  return store.transaction(async () =>
     store.update("finding", findingId, { reportAttachments: attachments }),
   );
 }
