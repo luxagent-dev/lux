@@ -33,7 +33,7 @@ import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
-import { checkAccountPage } from "./account-page-audit.ts";
+import { auditAccountPage } from "./account-page-audit.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { agentSchema, projectSchema, type Finding } from "../src/domain.ts";
@@ -261,21 +261,8 @@ try {
     );
   };
   // The page an email opens looks like the homepage, not like the dashboard.
-  const auditEmailPage = async (page: Page, name: string) => {
-    for (const [width, height] of [
-      [1440, 960],
-      [390, 844],
-    ] as const) {
-      await page.setViewportSize({ width, height });
-      const { failures, ...report } = await checkAccountPage(page, policy);
-      await page.screenshot({ path: `${output}/${name}-${width}.png` });
-      await writeFile(
-        `${output}/${name}-${width}.json`,
-        JSON.stringify(report, null, 2),
-      );
-      assert.deepEqual(failures, [], `${name}-${width}`);
-    }
-  };
+  const auditEmailPage = (page: Page, name: string) =>
+    auditAccountPage(page, policy, `${output}/${name}`);
   const openConnections = async (page: Page) => {
     await page.goto(origin);
     await openSetting(page, "Connections");

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
 import type { Page } from "playwright";
 import { checkPage } from "./typeface-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
@@ -53,8 +54,10 @@ export async function checkAccountPage(
       { selector: ".bar-skip, footer p, footer a", sizes: [root] },
       { selector: ".bar-link, .bar-start", sizes: [Math.max(root, 16)] },
       { selector: "h1", sizes: [(wide ? 2.5 : 2.25) * root] },
+      // Who or what an approval is about.
+      { selector: "[data-subject]", sizes: [root] },
       {
-        selector: "button, input",
+        selector: "button, input, select",
         sizes: [wide ? Math.max(0.9375 * root, 13) : 16],
       },
     ],
@@ -68,4 +71,22 @@ export async function checkAccountPage(
       (finding) => !measured.has(finding.selector),
     ),
   };
+}
+
+/** Checks and saves the page at desktop and phone width, as `file`-1440 and so on. */
+export async function auditAccountPage(
+  page: Page,
+  policy: { exceptions: object[] },
+  file: string,
+) {
+  for (const [width, height] of [
+    [390, 844],
+    [1440, 960],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const { failures, ...report } = await checkAccountPage(page, policy);
+    await page.screenshot({ path: `${file}-${width}.png` });
+    await writeFile(`${file}-${width}.json`, JSON.stringify(report, null, 2));
+    assert.deepEqual(failures, [], `${file}-${width}`);
+  }
 }

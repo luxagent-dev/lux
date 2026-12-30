@@ -269,7 +269,7 @@ test("only public, sign-in and account pages use a file on the list", async () =
       importers.set(path, [...(importers.get(path) ?? []), file]);
   const selected = [...siteTests.browser, ...siteTests.hosted];
   const allowed = (file: string) =>
-    /^app\/(\(public\)|sign-in|sign-up|reset-password|account\/password|alert-emails|llms\.txt|markdown)\//.test(
+    /^app\/(\(public\)|sign-in|sign-up|reset-password|account\/password|alert-emails|approve|llms\.txt|markdown)\//.test(
       file,
     ) ||
     ["app/demo/page.tsx", "app/robots.ts", "app/sitemap.ts"].includes(file) ||
