@@ -1,6 +1,6 @@
 import { Button } from "./arc/button.tsx";
 import { Menu } from "./arc/menu.tsx";
-import { AgentIcon, NewIcon, PlusIcon } from "./icons.tsx";
+import { AgentIcon, PlusIcon } from "./icons.tsx";
 import { ControlTooltip, useClientReady } from "./ui.tsx";
 import type { State } from "./model.ts";
 
@@ -32,7 +32,7 @@ export function NewRunMenu({
               aria-label="Run an agent"
               // Nothing can open it until the page handles clicks.
               disabled={!ready}
-              icon={<NewIcon size={17} />}
+              icon={<PlusIcon size={17} />}
             />
           }
         />

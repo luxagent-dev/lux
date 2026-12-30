@@ -42,6 +42,7 @@ import {
   workspaceName,
   WorkspaceMenu,
 } from "./workspace-switcher.tsx";
+import { PersonalMenu } from "./personal-menu.tsx";
 import { WorkspaceSettingsPage } from "./workspace-settings.tsx";
 import { isNotABugState } from "../src/finding-decision.ts";
 import { runDuration } from "../src/run-cost-copy.ts";
@@ -954,11 +955,11 @@ export function Dashboard({
     },
     [selectedOwner, signingOut],
   );
-  const { list: workspaces, error: workspaceError } = useWorkspaceList(
-    request,
-    !!state?.hosted,
-    state?.csrf,
-  );
+  const {
+    list: workspaces,
+    error: workspaceError,
+    updateProfile,
+  } = useWorkspaceList(request, !!state?.hosted, state?.csrf);
   useEffect(() => {
     if (!resolveAddress) return;
     // Back can arrive before the switcher loads. The server already named
@@ -1704,6 +1705,36 @@ export function Dashboard({
   }, [tab]);
 
   const section = sectionFor(route);
+  const lastPage = useRef<{
+    href: string;
+    label: string;
+    index?: number;
+    owner?: string;
+  }>(undefined);
+  const owner = selectedOwner ?? workspaces?.current;
+  useLayoutEffect(() => {
+    if (section === "workspace" || starting) return;
+    lastPage.current = {
+      href: location.href,
+      label:
+        navigationItems.find((item) => item.path === section)?.label ||
+        tab ||
+        "Findings",
+      index: window.navigation?.currentEntry?.index,
+      owner,
+    };
+  }, [section, starting, route, tab, owner]);
+  const personalMenu = workspaces?.actor ? (
+    <PersonalMenu
+      key={workspaces.actor}
+      email={accountEmail}
+      profile={workspaces.profile}
+      save={updateProfile}
+      request={request}
+      signOut={signOut}
+    />
+  ) : null;
+
   const backLink = backLinkFor(route);
   const frame = (
     actions: SettingsAction[],
@@ -1724,6 +1755,7 @@ export function Dashboard({
       session={session}
       section={section}
       actions={actions}
+      personalMenu={personalMenu}
       accountAction={accountAction}
       projects={
         state && state.role !== "billing"
@@ -2162,6 +2194,10 @@ export function Dashboard({
         <WorkspaceSettingsPage
           key={currentWorkspace?.owner}
           section={route.section}
+          back={
+            lastPage.current?.owner === owner ? lastPage.current : undefined
+          }
+          personalMenu={personalMenu}
           notice={noticeBanner}
           more={settings.filter(
             ({ label, theme }) =>
@@ -3119,6 +3155,7 @@ function useRemembered(key: string) {
 // Navigation and settings. Identical while loading and after, so the frame
 // never moves when data arrives.
 function WorkspaceFrame({
+  personalMenu,
   slug,
   starting,
   csrf,
@@ -3134,6 +3171,7 @@ function WorkspaceFrame({
   children,
 }: {
   slug?: string;
+  personalMenu?: ReactNode;
   /** The page in the address is not known yet. */
   starting: boolean;
   csrf?: string;
@@ -3164,6 +3202,7 @@ function WorkspaceFrame({
           </a>
         )}
       </div>
+      {newRun}
       {search ? (
         <ControlTooltip label="Search" portal placement="below">
           <ArcButton
@@ -3183,7 +3222,6 @@ function WorkspaceFrame({
           />
         </ControlTooltip>
       ) : null}
-      {newRun}
     </>
   );
   return (
@@ -3191,7 +3229,7 @@ function WorkspaceFrame({
       <Sidebar.Provider
         key={session}
         className={starting ? "lux-workspace starting" : "lux-workspace"}
-        open={phone ? drawer : open}
+        open={phone ? drawer : section === "workspace" || open}
         onOpenChange={phone ? setDrawer : setOpen}
         mobileBreakpoint={900}
         animationDuration={220}
@@ -3201,17 +3239,21 @@ function WorkspaceFrame({
           "--sidebar-easing": "cubic-bezier(0.4, 0, 0.2, 1)",
         }}
       >
-        <WorkspaceSidebar
-          slug={slug}
-          starting={starting}
-          section={section}
-          projects={projects}
-          counts={counts}
-          header={header}
-          search={search}
-        />
+        {section !== "workspace" || phone ? (
+          <WorkspaceSidebar
+            personalMenu={personalMenu}
+            slug={slug}
+            starting={starting}
+            section={section}
+            projects={projects}
+            counts={counts}
+            header={header}
+            search={search}
+          />
+        ) : null}
         <header className="mobile-topbar">{header}</header>
         <MobileNavigation
+          personalMenu={personalMenu}
           slug={slug}
           starting={starting}
           section={section}
@@ -3556,6 +3598,7 @@ function SidebarProjects({
 }
 
 function WorkspaceSidebar({
+  personalMenu,
   slug,
   starting,
   section,
@@ -3564,6 +3607,7 @@ function WorkspaceSidebar({
   header,
   search,
 }: {
+  personalMenu?: ReactNode;
   slug?: string;
   starting: boolean;
   section: string;
@@ -3663,6 +3707,7 @@ function WorkspaceSidebar({
         {projects ? <SidebarProjects {...projects} /> : null}
       </Sidebar.Content>
       <Sidebar.Footer>
+        {open ? personalMenu : null}
         {/* The workspace menu and the [ key collapse it; this brings it back. */}
         {open ? null : (
           <ControlTooltip label="Expand sidebar" portal>
@@ -3802,12 +3847,14 @@ function workspaceSettingsActions(
 }
 
 function MobileNavigation({
+  personalMenu,
   slug,
   starting,
   section,
   actions,
   accountAction,
 }: {
+  personalMenu?: ReactNode;
   slug?: string;
   starting: boolean;
   section: string;
@@ -3907,6 +3954,7 @@ function MobileNavigation({
                 </span>
               </button>
             ))}
+            {personalMenu}
             {accountAction ? (
               <div
                 className="mobile-menu-account"

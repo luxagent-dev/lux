@@ -275,7 +275,9 @@ const figure = (page: Page, label: string) =>
 
 async function openActivity(page: Page) {
   await openSetting(page, "Last 30 days");
-  const dialog = page.getByRole("dialog", { name: "Last 30 days" });
+  const dialog = page.locator(
+    '.workspace-settings-content[data-section="activity"]',
+  );
   await dialog.waitFor();
   return dialog;
 }
@@ -304,7 +306,7 @@ async function busy(page: Page, label: string) {
   assert.equal(await figure(page, "Found").innerText(), "4");
   assert.equal(await figure(page, "Fixed").innerText(), "1");
   await audit(page, `${label}-activity`);
-  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: /^Back to / }).click();
   await activity.waitFor({ state: "detached" });
 }
 

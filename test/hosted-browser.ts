@@ -908,7 +908,13 @@ async function verify() {
     .filter({ hasText: "Stop this project's runs" })
     .waitFor();
   await page.getByRole("button", { name: "Discard", exact: true }).click();
-  await page.goBack();
+  await page.evaluate(() => history.back());
+  await page
+    .locator('.workspace-settings-nav a[aria-current="page"]')
+    .getByText("General", { exact: true })
+    .or(page.getByRole("heading", { name: "General", exact: true }))
+    .first()
+    .waitFor();
   // Return through General to the run.
   await page.evaluate(() => history.back());
   await page

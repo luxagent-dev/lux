@@ -315,9 +315,7 @@ export async function verifyNamedKeys({
     "sk-test-named-replacement",
   );
   await audit("protected-key");
-  await page
-    .getByRole("button", { name: "Close AI provider keys", exact: true })
-    .click();
+  await page.getByRole("link", { name: /^Back to / }).click();
   await pool.query(
     "UPDATE lux_records SET data=data||jsonb_build_object('state','stopped','completedAt',now()::text) WHERE owner=$1 AND kind='run'",
     [owner],

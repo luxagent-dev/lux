@@ -13719,17 +13719,14 @@ body {
   width: 100%;
   padding: calc(var(--space-1) * 2.5) calc(var(--space-1) * 3.5);
 }
-.sidebar-projects .project-name {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.35;
-}
-.sidebar-projects :is(a, li):has(.project-name) {
-  height: auto;
-  min-height: 34px;
-}
-.sidebar-projects a:has(.project-name) {
-  padding-block: var(--space-2);
+@media (pointer: coarse) {
+  .sidebar-projects :is(a, li):has(.project-name) {
+    height: auto;
+    min-height: var(--sidebar-target);
+  }
+  .sidebar-projects a:has(.project-name) {
+    padding-block: var(--space-2);
+  }
 }
 .direct-providers {
   display: grid;
@@ -14294,7 +14291,7 @@ body input[type="number"]::-webkit-outer-spin-button {
   align-content: center;
 }
 #workspace-dialog.settings-surface .project-controls {
-  gap: var(--space-1);
+  gap: var(--space-2);
   display: flex;
   align-items: center;
 }
@@ -14351,12 +14348,7 @@ body input[type="number"]::-webkit-outer-spin-button {
     scroll-padding: 0 9px;
   }
   .workspace-settings-page .workspace-settings-nav .arc-sections a {
-    min-height: 32px;
-  }
-  .workspace-settings-page .workspace-settings-nav .arc-sections a::before {
-    content: "";
-    position: absolute;
-    inset: -6px 0;
+    min-height: 44px;
   }
   .workspace-settings-page .arc-sections a:first-child {
     margin-left: 0;
@@ -14406,10 +14398,8 @@ body input[type="number"]::-webkit-outer-spin-button {
     justify-content: center;
   }
 }
-/* Surface changes need a visible placeholder immediately. Inline waits retain their normal delay. */
-.lux-workspace .app-main .pending:not(button *),
-.lux-workspace > .pending,
-.lux-workspace .starting .pending {
+/* Keep the page in view while switching settings. Initial rows retain the loading delay. */
+.workspace-settings-content .pending:not(button *) {
   animation: none;
 }
 .tk {
@@ -14837,13 +14827,6 @@ body input[type="number"]::-webkit-outer-spin-button {
 .mp-popup label {
   display: none;
 }
-.integration-filter label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
 .mp-popup .mp-options {
   display: grid;
   gap: var(--space-2);
@@ -14909,6 +14892,10 @@ body input[type="number"]::-webkit-outer-spin-button {
 }
 .run-steps .run-summary {
   padding-bottom: calc(var(--space-1) * 3.5);
+}
+.run-steps h3 button,
+.run-steps h3 button > span {
+  font-size: var(--text-field);
 }
 .run-steps h3 {
   margin: 0;
@@ -15178,5 +15165,256 @@ body input[type="number"]::-webkit-outer-spin-button {
   .workspace-settings-page .arc-sections a[aria-current="page"] {
     background: var(--general-bg);
     box-shadow: inset 0 0 0 1px var(--general-line);
+  }
+}
+
+/* Settings replace the navigation inside the same sidebar frame. */
+.settings-sidebar .workspace-settings-nav {
+  position: static;
+  display: block;
+}
+.settings-exit,
+.settings-breadcrumb,
+.personal-summary,
+.personal-trigger.arc-button,
+.pull-state,
+.pull-reference,
+.review-fix-links {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.settings-exit,
+.settings-breadcrumb {
+  min-height: calc(var(--u)*2.75);
+  color: var(--foreground);
+  font-size: var(--text-md);
+  text-decoration: none;
+}
+.settings-exit {
+  padding-inline: var(--space-2);
+}
+.workspace-settings-page .workspace-settings-name .settings-exit {
+  color: var(--arc-text-secondary);
+}
+.settings-exit:hover {
+  color: var(--arc-foreground);
+}
+.settings-breadcrumb {
+  padding-inline: var(--space-6);
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.settings-group-label {
+  padding: var(--space-3) var(--space-2) var(--space-1);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+@media (min-width: 900px) {
+  .workspace-settings-page .workspace-settings {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .workspace-settings-page .workspace-settings .workspace-settings-content {
+    margin-inline: auto;
+    max-width: calc(var(--u)*60);
+    grid-area: auto;
+    padding-top: var(--space-8);
+  }
+}
+@media (max-width: 899px) {
+  .workspace-settings-page .workspace-settings .workspace-settings-nav {
+    position: relative;
+    top: auto;
+    padding-block: var(--space-1);
+    gap: var(--space-1);
+  }
+}
+.personal-trigger.arc-button {
+  width: 100%;
+  min-height: calc(var(--u)*2.75);
+  justify-content: flex-start;
+}
+.personal-trigger > span:nth-child(2) {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.profile-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: calc(var(--u)*1.75);
+  aspect-ratio: 1;
+  background: var(--arc-surface-muted);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+.profile-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.personal-menu {
+  width: min(calc(var(--u)*16), 90vw);
+}
+.personal-summary {
+  padding: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.personal-summary small {
+  display: block;
+  color: var(--text-muted);
+}
+.personal-form {
+  display: grid;
+  gap: var(--space-5);
+}
+.personal-form .profile-avatar {
+  width: calc(var(--u)*4);
+}
+.personal-form .personal-summary {
+  flex-wrap: wrap;
+  padding: 0;
+}
+.finding-queue-detail .finding-content > section {
+  padding-block: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+.finding-queue-detail .finding-content:first-of-type > section:first-child {
+  border-top: 0;
+}
+.finding-queue-detail .finding-comparison {
+  grid-template-columns: minmax(0, 1fr);
+}
+.finding-fix-status strong[role="status"] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.personal-form .actions {
+  justify-content: flex-end;
+}
+.workspace-settings-page .workspace-settings {
+  background: inherit;
+}
+.review-meta > span[role="status"] {
+  margin-left: auto;
+}
+.review-fix-links .arc-button {
+  text-decoration: none;
+}
+.review-fix-links .pull-reference a:focus-visible,
+.review-link:focus-visible {
+  outline: 2px solid var(--color-kumo-focus);
+  outline-offset: var(--space-1);
+}
+.review-meta .pull-reference a:hover,
+.review-fix-links .pull-reference a:hover {
+  color: var(--foreground);
+}
+#review-action-dialog .actions button[type="submit"] {
+  min-width: calc(var(--u)*8);
+}
+.profile-avatar:empty::before {
+  content: attr(data-initial);
+}
+.review-landing {
+  width: min(100%, calc(var(--u)*56));
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-4);
+}
+.review-row {
+  display: grid;
+  align-items: center;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 3fr) 1fr 1fr 1fr;
+  border-bottom: 1px solid var(--border);
+  padding-block: var(--space-4);
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+.review-row > :last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.review-link {
+  display: block;
+  font-weight: var(--font-weight-medium);
+  margin-bottom: var(--space-1);
+}
+.review-meta,
+.review-fix-links,
+.review-landing > a,
+.review-meta > a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+}
+.review-meta > a,
+.review-landing > a {
+  gap: var(--space-1);
+}
+.review-meta,
+.pull-reference,
+.review-columns {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.pull-reference {
+  flex-wrap: wrap;
+}
+.pull-reference a,
+.review-meta a,
+.review-landing a {
+  color: var(--foreground);
+  text-decoration: none;
+}
+.pull-reference a:hover,
+.review-meta a:hover,
+.review-landing a:hover {
+  text-decoration: underline;
+}
+.pull-state {
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+.pull-state[data-pull="Open"] svg {
+  color: var(--arc-success);
+}
+.pull-state[data-pull="Merged"] svg {
+  color: var(--merged);
+}
+.pull-state[data-pull="Closed"] svg {
+  color: var(--arc-danger);
+}
+.review-fix-links {
+  justify-content: space-between;
+}
+@media (max-width: 760px) {
+  .review-row {
+    grid-template-columns: auto 1fr auto;
+    gap: var(--space-2);
+  }
+  .review-row > div {
+    grid-column: 1/-1;
+  }
+  .review-columns {
+    display: none;
+  }
+  .review-landing {
+    padding-inline: 0;
+  }
+  .review-meta a,
+  .pull-reference a {
+    display: inline-flex;
+    align-items: center;
+    min-height: calc(var(--u)*2.75);
   }
 }

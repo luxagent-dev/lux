@@ -19,6 +19,18 @@ export async function openSettingsMenu(page: Page) {
 /** Opens one setting by the name people see. */
 export async function openSetting(page: Page, name: string) {
   const starts = new RegExp(`^${name}(?:\\s|$)`);
+  const current = page.locator(".workspace-settings-nav");
+  if (!isPhone(page) && (await current.isVisible())) {
+    const dest = name === "Workspace settings" ? /^General$/ : starts;
+    const target = current
+      .getByRole("link", { name: dest })
+      .or(current.getByRole("button", { name: dest }));
+    if (await target.count()) {
+      await target.click();
+      return;
+    }
+    await page.locator(".settings-exit").click();
+  }
   await openSettingsMenu(page);
   if (isPhone(page)) {
     await page
