@@ -28,6 +28,7 @@ import { testMatrix } from "../scripts/test-cases.mjs";
 import {
   chooseAgentModel,
   closeAgentSetting,
+  nameAgent,
   openAgentSetting,
 } from "./agent-actions.ts";
 import { insideOpenMenu } from "./ui-audit.ts";
@@ -38,6 +39,14 @@ import { MODELS } from "../src/models.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { suggestedCostCents } from "../src/run-advice.ts";
 import { enqueueScheduled } from "../src/hosted-runs.ts";
+import { settlePrepaid } from "../src/prepaid.ts";
+import { settleReservation } from "../src/account-allowances.ts";
+import { Runner } from "../src/runner.ts";
+import { callCustomerTool } from "../src/customer-mcp.ts";
+import {
+  executeDiscordCommand,
+  parseDiscordCommand,
+} from "../src/discord-commands.ts";
 import { seal } from "../src/secrets.ts";
 
 const f = await enterpriseFixture("credits-first");
@@ -52,12 +61,14 @@ for (const name of [
   process.env[name] ||= "offline-test";
 publicGithub({ "northwind/invoices": ["main"] });
 const transport = globalThis.fetch;
+let providerRequests = 0;
 // Lux may ask Anthropic whether its key and model work. Session work is refused,
 // so a run can hold credits here but never does paid work.
 globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
   const url = new URL(request.url);
   if (url.hostname !== "api.anthropic.com") return transport(input, init);
+  providerRequests++;
   if (request.method === "GET" && url.pathname.startsWith("/v1/models/"))
     return Response.json({
       id: url.pathname.split("/").at(-1),
@@ -278,7 +289,9 @@ try {
     assert.equal(chosen.status, 200);
     // Too little: skipped, with no run and no hold, and it stays scheduled.
     await setBalance(owner, 249);
+    const before = providerRequests;
     result = await due(owner, id);
+    assert.equal(providerRequests, before);
     assert.equal(result.runs.length, 0);
     assert.deepEqual(result.holds, []);
     assert.equal(
@@ -292,6 +305,7 @@ try {
     await setBalance(owner, 250);
     result = await due(owner, id);
     assert.equal(result.runs.length, 1);
+    assert(providerRequests > before);
     assert.equal(result.runs[0].billing.mode, "prepaid");
     assert.equal(result.runs[0].model, SONNET);
     assert.deepEqual(result.holds, [250]);
@@ -325,15 +339,256 @@ try {
       assert.equal(response.status, 409);
       assert.match(response.data.error, /Lux credits run Anthropic models/);
     }
-    // One schedule on credits must not stop a change to every agent.
-    const all = await f.call(user, "/account/launch-defaults", "PATCH", {
+    // Turning off credits on the server leaves compatible schedules intact.
+    delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
+    const owner = `clerk:${user}`;
+    const bulk = await f.call(user, "/account/launch-defaults", "PATCH", {
+      model: "claude-opus-5-5",
+      applyToExistingAgents: true,
+    });
+    assert.equal(bulk.status, 200);
+    const changed = await agentRow(owner, id);
+    assert.equal(changed.model, "claude-opus-5-5");
+    assert.equal(changed.schedulePaymentMethod, "prepaid");
+    const { page, context } = await app.page(user, owner, 1440, "dark");
+    await page.goto(`${process.env.APP_ORIGIN}/#agent/${id}`);
+    await page
+      .getByRole("button", { name: "Edit agent settings", exact: true })
+      .click();
+    const editor = page.locator("#editor");
+    await nameAgent(page, "Daily review");
+    await editor.getByRole("button", { name: "Save settings" }).click();
+    await editor.waitFor({ state: "hidden" });
+    const renamed = await agentRow(owner, id);
+    assert.equal(renamed.name, "Daily review");
+    assert.equal(renamed.schedulePaymentMethod, "prepaid");
+    await context.close();
+    process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-offline-test";
+    const change = {
       model: "gpt-6-luna",
       applyToExistingAgents: true,
+    };
+    const review = await f.call(
+      user,
+      "/account/launch-defaults",
+      "PATCH",
+      change,
+    );
+    assert.equal(review.status, 409);
+    assert.equal(review.data.schedules[0].name, renamed.name);
+    assert.deepEqual(await agentRow(owner, id), renamed);
+    const all = await f.call(user, "/account/launch-defaults", "PATCH", {
+      ...change,
+      confirmScheduleChanges: review.data.revision,
     });
     assert.equal(all.status, 200);
     const saved = await agentRow(`clerk:${user}`, id);
     assert.equal(saved.model, "gpt-6-luna");
     assert.equal(saved.schedulePaymentMethod, "customer_key");
+  }
+
+  {
+    // Two schedules share a balance that covers one start.
+    const user = person();
+    const owner = `clerk:${user}`;
+    const store = new PostgresStore(owner);
+    const create = async (name: string) => {
+      const made = await f.call(
+        user,
+        "/setup",
+        "POST",
+        setup({
+          name,
+          intervalMinutes: 60,
+          maxCostCents: 250,
+          schedulePaymentMethod: "prepaid",
+        }),
+      );
+      assert.equal(made.status, 201);
+      return made.data.agent.id as string;
+    };
+    const first = await create("First");
+    const second = await create("Second");
+    await setBalance(owner, 250);
+    const results = await Promise.all([due(owner, first), due(owner, second)]);
+    const runs = results.flatMap((result) => result.runs);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].scheduled, true);
+    assert.equal(runs[0].billing.mode, "prepaid");
+    const skipped = results.find((result) => !result.runs.length)!;
+    assert.equal(skipped.agent.skippedScheduledRuns, 1);
+    assert.equal(
+      skipped.agent.lastScheduleSkipReason,
+      "Not enough Lux credits.",
+    );
+    assert.deepEqual(skipped.holds, [250]);
+    assert.equal(await balance(owner), 0);
+
+    // A dollar of simulated usage plus markup leaves $1.20 of the hold.
+    const session = randomUUID();
+    const run = await store.update("run", runs[0].id, {
+      state: "completed",
+      completedAt: new Date().toISOString(),
+    });
+    await store.query(
+      "INSERT INTO lux_sessions(owner,run_id,session_id,closed,attempt_id,phase) VALUES($1,$2,$3,true,$4,'explore')",
+      [owner, run.id, session, run.sessionAttempt],
+    );
+    await store.query(
+      "INSERT INTO lux_model_usage(owner,run_id,session_id,turn_id,phase,model,state,estimated_usd_micros) VALUES($1,$2,$3,'__session__','explore',$4,'estimated',1000000)",
+      [owner, run.id, session, run.model],
+    );
+    await settleReservation(store, run.id, run.sessionAttempt!);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await settlePrepaid(store, run);
+      assert.equal(await balance(owner), 120);
+      const charges = await store.query(
+        "SELECT event FROM lux_metronome_usage_events WHERE owner=$1 AND run_id=$2",
+        [owner, run.id],
+      );
+      assert.equal(charges.rowCount, 1);
+      assert.equal(
+        charges.rows[0].event.properties.charged_usd_micros,
+        1300000,
+      );
+    }
+  }
+  {
+    // A full workspace skips this time. Only the next start takes a hold.
+    const user = person();
+    const owner = `clerk:${user}`;
+    const store = new PostgresStore(owner);
+    const runner = new Runner(store);
+    const occupied = [];
+    for (const name of ["First", "Second"]) {
+      const made = await f.call(
+        user,
+        "/setup",
+        "POST",
+        setup({ name, mode: "vanilla" }),
+      );
+      assert.equal(made.status, 201);
+      occupied.push(await runner.startRun(made.data.agent.id));
+    }
+    const scheduled = await f.call(
+      user,
+      "/setup",
+      "POST",
+      setup({
+        intervalMinutes: 60,
+        maxCostCents: 250,
+        schedulePaymentMethod: "prepaid",
+      }),
+    );
+    const { id } = scheduled.data.agent;
+    await setBalance(owner, 250);
+    // Ten seconds remain in the hour, less than the next retry interval.
+    await store.update("agent", id, {
+      scheduleWaitingSince: Date.now() - (60 * 60 - 10) * 1000,
+    });
+    const skipped = await due(owner, id);
+    assert.equal(
+      skipped.agent.lastScheduleSkipReason,
+      "No run slot opened in time.",
+    );
+    assert.equal(skipped.runs.length, 0);
+    assert.deepEqual(skipped.holds, []);
+    assert.equal(await balance(owner), 250);
+    await store.update("run", occupied[0]!.id, { state: "completed" });
+    const started = await due(owner, id);
+    assert.equal(started.runs.length, 1);
+    assert.deepEqual(started.holds, [250]);
+    assert.equal(await balance(owner), 0);
+  }
+  {
+    const admin = person();
+    const owner = (
+      await f.call(admin, "/workspaces", "POST", { name: "Northwind" })
+    ).data.owner;
+    const made = await f.call(
+      admin,
+      "/setup",
+      "POST",
+      setup({ ...daily, schedulePaymentMethod: "prepaid" }),
+      owner,
+    );
+    await setBalance(owner, 1000);
+    const { revision, ...policy } = (
+      await f.call(admin, "/workspace/policy", "GET", undefined, owner)
+    ).data;
+    const restricted = await f.call(
+      admin,
+      "/workspace/policy",
+      "PUT",
+      {
+        ...policy,
+        expectedRevision: revision,
+        spendingRoles: ["admin", "billing"],
+      },
+      owner,
+    );
+    assert.equal(restricted.status, 200);
+    const skipped = await due(owner, made.data.agent.id);
+    assert.match(skipped.agent.lastScheduleSkipReason, /authorize spending/);
+    assert.equal(skipped.runs.length, 0);
+    assert.deepEqual(skipped.holds, []);
+    assert.equal(await balance(owner), 1000);
+  }
+  for (const channel of ["MCP", "Discord"]) {
+    const user = person();
+    const owner = `clerk:${user}`;
+    const made = await f.call(
+      user,
+      "/setup",
+      "POST",
+      setup({ ...daily, schedulePaymentMethod: "customer_key" }),
+    );
+    const { id } = made.data.agent;
+    for (const allowed of [false, true]) {
+      const access = {
+        owner,
+        id: channel === "Discord" ? "chat:discord:fixture" : "fixture",
+        scopes: allowed ? ["read", "write", "run"] : ["read", "write"],
+      };
+      const change = { schedulePaymentMethod: "prepaid" };
+      if (channel === "MCP") {
+        const result = await callCustomerTool(
+          "lux_patch_agents_by_id",
+          { id, body: change, idempotencyKey: randomUUID() },
+          access,
+        );
+        assert.equal(Boolean(result.isError), !allowed, JSON.stringify(result));
+        if (!allowed)
+          assert.match(JSON.stringify(result.content), /run permission/);
+      } else {
+        const save = executeDiscordCommand(
+          {
+            origin: process.env.APP_ORIGIN!,
+            async request<T>(path: string, method = "GET", body?: unknown) {
+              const result = await f.call(
+                user,
+                path,
+                method,
+                body,
+                undefined,
+                access,
+              );
+              if (result.status !== 200) throw new Error(result.data.error);
+              return result.data as T;
+            },
+          },
+          parseDiscordCommand(`configure ${id} ${JSON.stringify(change)}`),
+          randomUUID(),
+        );
+        if (allowed) await save;
+        else await assert.rejects(save, /run permission/);
+      }
+      assert.equal(
+        (await agentRow(owner, id)).schedulePaymentMethod,
+        allowed ? "prepaid" : "customer_key",
+        channel,
+      );
+    }
   }
 
   // The same journey in the dashboard.
@@ -482,23 +737,43 @@ try {
       await check("credits-ran-out");
 
       // The full settings show the same choice.
-      await page
-        .getByRole("button", { name: "Edit agent settings", exact: true })
-        .click();
+      const edit = page.getByRole("button", {
+        name: "Edit agent settings",
+        exact: true,
+      });
+      await edit.click();
       const editor = page.locator("#editor");
       await editor.waitFor();
-      const editorPay = (await openAgentSetting(page, "Schedule")).getByLabel(
-        "Pay with",
-        { exact: true },
-      );
+      const schedule = await openAgentSetting(page, "Schedule");
+      const editorPay = schedule.getByLabel("Pay with", { exact: true });
       assert.equal(await editorPay.inputValue(), "prepaid");
       await check("settings");
-      // A model that nothing pays for can't be saved, and the form says why.
-      await closeAgentSetting(page);
-      const model = editor.locator("#f-model");
       const saveSettings = editor.getByRole("button", {
         name: "Save settings",
       });
+      for (const frequency of ["Off", "Daily"]) {
+        await schedule
+          .getByRole("group", { name: "How often" })
+          .getByRole("button", { name: frequency, exact: true })
+          .click();
+        if (frequency === "Daily")
+          assert.equal(await editorPay.inputValue(), "prepaid");
+        await closeAgentSetting(page);
+        await saveSettings.click();
+        if (frequency === "Daily")
+          await page
+            .getByRole("button", { name: "Schedule agent", exact: true })
+            .click();
+        await editor.waitFor({ state: "hidden" });
+        const saved = await agentRow(owner, agent.id);
+        assert.equal(Boolean(saved.nextRunAt), frequency === "Daily");
+        assert.equal(saved.schedulePaymentMethod, "prepaid");
+        await edit.click();
+        await openAgentSetting(page, "Schedule");
+      }
+      // A model that nothing pays for can't be saved, and the form says why.
+      await closeAgentSetting(page);
+      const model = editor.locator("#f-model");
       for (const [id, name, show, needs] of [
         [
           "gemini-4-carbon",

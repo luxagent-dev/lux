@@ -103,24 +103,29 @@ export async function selectedProviderKey(
   return { ...key, apiKey: unseal(key.value, `${store.owner}:${provider}`) };
 }
 export async function providerKeyCatalog(store: PostgresStore) {
+  const keys = await providerKeyMetadata(store);
+  return { keys: keys.map(({ revision: _revision, ...key }) => key) };
+}
+
+export async function providerKeyMetadata(store: PostgresStore) {
   const rows = await store.query(
     `WITH keys AS (
-    SELECT 'openai'::text provider,'default'::text id,NULL::text name,validated,updated_at FROM lux_openai_keys WHERE owner=$1 AND value IS NOT NULL AND deleted_at IS NULL
-    UNION ALL SELECT provider,'default',NULL,validated,updated_at FROM lux_provider_keys WHERE owner=$1 AND value IS NOT NULL
-    UNION ALL SELECT provider,id,name,validated,updated_at FROM lux_saved_provider_keys WHERE owner=$1 AND value IS NOT NULL
-  ) SELECT k.provider,k.id,CASE WHEN k.id='default' THEN COALESCE(d.legacy_name,'Default') ELSE k.name END AS name,k.validated,k.updated_at,k.id=COALESCE(d.key_id,'default') AS is_default FROM keys k LEFT JOIN lux_provider_key_defaults d ON d.owner=$1 AND d.provider=k.provider ORDER BY k.provider,name,k.id`,
+    SELECT 'openai'::text provider,'default'::text id,NULL::text name,validated,updated_at,revision FROM lux_openai_keys WHERE owner=$1 AND value IS NOT NULL AND deleted_at IS NULL
+    UNION ALL SELECT provider,'default',NULL,validated,updated_at,revision FROM lux_provider_keys WHERE owner=$1 AND value IS NOT NULL
+    UNION ALL SELECT provider,id,name,validated,updated_at,revision FROM lux_saved_provider_keys WHERE owner=$1 AND value IS NOT NULL
+  ) SELECT k.provider,k.id,CASE WHEN k.id='default' THEN COALESCE(d.legacy_name,'Default') ELSE k.name END AS name,k.validated,k.updated_at,k.revision,k.id=COALESCE(d.key_id,'default') AS is_default FROM keys k LEFT JOIN lux_provider_key_defaults d ON d.owner=$1 AND d.provider=k.provider ORDER BY k.provider,name,k.id`,
     [store.owner],
   );
-  const keys: SavedProviderKey[] = rows.rows.map((row) => ({
+  return rows.rows.map((row): SavedProviderKey & { revision: number } => ({
     provider: row.provider,
     id: row.id,
     name: row.name,
+    revision: row.revision,
     configured: true,
     validated: row.validated,
     updatedAt: row.updated_at,
     isDefault: row.is_default,
   }));
-  return { keys };
 }
 // Status of the key a provider uses by default, read from the catalog.
 export function defaultKeyStatus(

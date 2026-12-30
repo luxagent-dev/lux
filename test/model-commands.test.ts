@@ -42,6 +42,22 @@ test("CLI and connected chat select models without configuration JSON", async ()
     execution: "local_worker",
     model: "gpt-6-luna",
   };
+  const review = {
+    code: "schedule_payment_confirmation_required",
+    revision: "a".repeat(64),
+    schedules: [
+      {
+        id,
+        name: agent.name,
+        from: "prepaid",
+        to: "customer_key",
+        provider: "google",
+        keyName: "Shop",
+        scheduled: false,
+        execution: "openai_hosted",
+      },
+    ],
+  };
   const reply = (path: string, method = "GET", body?: any) => {
     calls.push({ path, method, body });
     if (path === "/history/search") return { items: [agent] };
@@ -71,14 +87,16 @@ test("CLI and connected chat select models without configuration JSON", async ()
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
     const text = Buffer.concat(chunks).toString();
+    const body = text ? JSON.parse(text) : undefined;
     response.setHeader("content-type", "application/json");
+    if (body?.applyToExistingAgents && !body.confirmScheduleChanges) {
+      response.statusCode = 409;
+      response.end(JSON.stringify(review));
+      return;
+    }
     response.end(
       JSON.stringify(
-        reply(
-          request.url!.replace("/api/v1", ""),
-          request.method,
-          text ? JSON.parse(text) : undefined,
-        ),
+        reply(request.url!.replace("/api/v1", ""), request.method, body),
       ),
     );
   });
@@ -167,6 +185,35 @@ test("CLI and connected chat select models without configuration JSON", async ()
       "synthetic_models_command",
     );
     assert.match(listed.text, /claude-sonnet-5-5/);
+    const bulk = { model: "gemini-4-carbon", applyToExistingAgents: true };
+    const command = ["api", "PATCH", "/account/launch-defaults"];
+    for (const entry of ["scripts/lux.mjs", script]) {
+      await assert.rejects(
+        execute([...command, JSON.stringify(bulk)], entry),
+        (error: { stderr: string }) => {
+          assert.deepEqual(JSON.parse(error.stderr), review);
+          return true;
+        },
+      );
+    }
+    const confirmed = { ...bulk, confirmScheduleChanges: review.revision };
+    const args = [...command, JSON.stringify(confirmed)];
+    const count = calls.length;
+    await assert.rejects(
+      resolveAdvancedCommand(args.join(" "), async () => []),
+      /API or CLI/,
+    );
+    await assert.rejects(
+      executeDiscordCommand(
+        api,
+        parseDiscordCommand(args.join(" ")),
+        "synthetic_review",
+      ),
+      /API or CLI/,
+    );
+    assert.equal(calls.length, count);
+    await execute(args, script);
+    assert.deepEqual(calls.at(-1)!.body, confirmed);
     await assert.rejects(
       resolveAdvancedCommand('model "Checkout tests" gpt-6-luna', async () => [
         agent,

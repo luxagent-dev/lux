@@ -29,17 +29,26 @@ export const launchDefaultsPatchSchema = launchDefaultsSchema
       .optional(),
     model: modelInput.nullable().optional(),
     applyToExistingAgents: z.boolean().optional(),
+    confirmScheduleChanges: z.string().optional(),
   })
   .refine(
     (input) => !input.applyToExistingAgents || !!input.model,
     "Choose a model to apply to existing agents.",
+  )
+  .refine(
+    (input) =>
+      input.confirmScheduleChanges === undefined || input.applyToExistingAgents,
+    "Use confirmScheduleChanges with applyToExistingAgents.",
   );
+
+export type DefaultsPatch = Omit<
+  z.infer<typeof launchDefaultsPatchSchema>,
+  "applyToExistingAgents" | "confirmScheduleChanges"
+>;
+
 export async function patchLaunchDefaults(
   store: PostgresStore,
-  input: Omit<
-    z.infer<typeof launchDefaultsPatchSchema>,
-    "applyToExistingAgents"
-  >,
+  input: DefaultsPatch,
 ) {
   const result = await store.query(
     "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,jsonb_strip_nulls($2::jsonb)) ON CONFLICT(owner) DO UPDATE SET settings=jsonb_strip_nulls(lux_launch_defaults.settings || $2::jsonb) RETURNING settings",

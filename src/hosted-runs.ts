@@ -77,6 +77,8 @@ import {
   OpenAIKeyError,
 } from "./account-openai.ts";
 import {
+  availableCreditMicros,
+  insufficientCredits,
   CREDITS_NEED_HOSTED,
   reservePrepaid,
   selectedPaymentMethod,
@@ -557,6 +559,12 @@ export async function enqueue(
     const reservedCents = agent.maxCostCents;
     await requireProjectAllowance(store, agent.projectId, reservedCents);
     const limits = await requireWorkspaceCapacity(store);
+    if (method === "prepaid")
+      ensure(
+        (await availableCreditMicros(store)) >= reservedCents * 10000,
+        insufficientCredits,
+        402,
+      );
     const selectedKey =
       method === "prepaid"
         ? undefined

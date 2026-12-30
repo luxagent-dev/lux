@@ -3874,12 +3874,16 @@ ol.reproduction-steps li {
   gap: var(--space-4);
   margin-bottom: var(--space-4);
 }
-.review-source > .review-empty {
-  flex-basis: 100%;
-}
 .review-source > [role="status"] {
   margin: var(--space-2) 0 0;
   color: var(--color-kumo-default);
+}
+:is(.page-shell, .review-workspace, .checks) > [data-connection-restart] {
+  margin-bottom: var(--space-3);
+}
+.review-workspace > [data-connection-restart] + .review-empty,
+.checks > [data-connection-restart] + .empty-card {
+  padding-top: 0;
 }
 .read-error {
   display: flex;
@@ -4696,6 +4700,9 @@ ol.reproduction-steps li {
   }
   .review-source {
     gap: var(--space-2);
+  }
+  .review-source:has(+ .review-empty) {
+    margin-bottom: var(--space-2);
   }
   .review-source-actions a {
     min-width: 44px;
