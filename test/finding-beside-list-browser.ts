@@ -202,6 +202,25 @@ try {
       await row(page, ids[0]!).waitFor();
     }
 
+    // The list and the finding beside it share one read of the team.
+    {
+      const teamReads: string[] = [];
+      const countTeamReads = (request: Request) => {
+        if (new URL(request.url()).pathname === "/api/findings/team")
+          teamReads.push(request.url());
+      };
+      await page.goto("about:blank");
+      page.on("request", countTeamReads);
+      await page.goto(origin + "/#finding/" + ids[0]);
+      await heading(page, "Finding 1").waitFor();
+      await page.waitForLoadState("networkidle");
+      page.off("request", countTeamReads);
+      assert.equal(teamReads.length, 1, `${label}: ${teamReads.join(" ")}`);
+      await page.goto("about:blank");
+      await page.goto(origin + "/#findings");
+      await ready(page).waitFor();
+    }
+
     // Another tab reads the last item on page two while the list is away.
     if (!workspace) {
       const changed = ids.slice(unread, FINDINGS_PAGE + 1);
