@@ -58,11 +58,11 @@ export interface Storage {
     data: Omit<Records[K], keyof RecordBase>,
   ): Result<Records[K]>;
   // Saves trace steps of one run in the given order. Steps saved before are
-  // skipped, and a failure saves none of them.
+  // skipped, and a failure saves none of them. Returns the ID of every step.
   insertTraces(
     runId: string,
     steps: Omit<Records["evidence"], keyof RecordBase>[],
-  ): Result<void>;
+  ): Result<string[]>;
   update<K extends keyof Records>(
     kind: K,
     id: string,

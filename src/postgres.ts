@@ -651,7 +651,8 @@ export class PostgresStore implements Storage {
   async insertTraces(
     runId: string,
     steps: Omit<Records["evidence"], keyof RecordBase>[],
-  ): Promise<void> {
+  ): Promise<string[]> {
+    const ids = new Map<string, string>();
     const sources = steps.map((step) => {
       const trace = traceStepSchema.parse(step.trace);
       ensure(
@@ -667,10 +668,13 @@ export class PostgresStore implements Storage {
       const saved = new Set(
         (
           await this.query(
-            "SELECT data->'trace'->>'source' AS source FROM lux_records WHERE owner=$1 AND kind='evidence' AND data ? 'trace' AND data->>'runId'=$2 AND data->'trace'->>'source'=ANY($3::text[])",
+            "SELECT id::text,data->'trace'->>'source' AS source FROM lux_records WHERE owner=$1 AND kind='evidence' AND data ? 'trace' AND data->>'runId'=$2 AND data->'trace'->>'source'=ANY($3::text[])",
             [this.owner, runId, sources],
           )
-        ).rows.map((row) => row.source as string),
+        ).rows.map((row) => {
+          ids.set(row.source, row.id);
+          return row.source as string;
+        }),
       );
       return rows.filter((row) => {
         if (saved.has(source(row))) return false;
@@ -679,7 +683,8 @@ export class PostgresStore implements Storage {
       });
     };
     const pending = await unsaved(steps, (step) => step.trace!.source);
-    if (!pending.length) return;
+    const saved = () => sources.map((source) => ids.get(source)!);
+    if (!pending.length) return saved();
     const privacy = await dataPrivacy(this);
     const uploads: {
       row: Records["evidence"];
@@ -720,12 +725,15 @@ export class PostgresStore implements Storage {
            ORDER BY position`,
           [this.owner, JSON.stringify(rows.map(({ saved }) => saved))],
         );
-        for (const { row } of rows)
+        for (const { row } of rows) {
+          ids.set(row.trace!.source, row.id);
           this.noteAuditResource("evidence", row.id, "create");
+        }
         return true;
       });
       // Data settings changed during the upload. Prepare the steps again.
       if (!current) return await this.insertTraces(runId, steps);
+      return saved();
     } finally {
       await this.discardUploads(
         uploads

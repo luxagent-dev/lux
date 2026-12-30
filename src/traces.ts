@@ -164,11 +164,13 @@ async function saveTraceBody(
   trace: TraceStep,
   body: string,
   secrets: string[],
+  // Workers save one record at a time.
+  together = false,
 ) {
-  const parts = [];
+  const steps: Parameters<Storage["insertTraces"]>[1] = [];
   for (let offset = TRACE_PART; offset < body.length; offset += TRACE_PART) {
     const source = `${trace.source}:part:${offset / TRACE_PART}`;
-    const part = await store.insert("evidence", {
+    steps.push({
       runId: run.id,
       phase: run.phase,
       kind: "trace",
@@ -184,8 +186,13 @@ async function saveTraceBody(
       action: { action: "Saved content part" },
       observation: { body: body.slice(offset, offset + TRACE_PART) },
     });
-    parts.push(part.id);
   }
+  const parts: string[] = [];
+  if (together && steps.length)
+    parts.push(...(await store.insertTraces(run.id, steps)));
+  else
+    for (const step of steps)
+      parts.push((await store.insert("evidence", step)).id);
   const complete = parts.length
     ? {
         ...trace,
@@ -211,7 +218,7 @@ function traceBatch(store: Storage, run: Run, secrets: string[]) {
     if (body.length > TRACE_PART) {
       // Its parts are separate records that it refers to by ID.
       await flush();
-      await saveTraceBody(store, run, trace, body, secrets);
+      await saveTraceBody(store, run, trace, body, secrets, true);
       return;
     }
     steps.push(traceEvidence(run, trace, body, secrets));
