@@ -4,20 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export type CopyFeedbackState = "idle" | "copied" | "error";
 
-/**
- * Writes text to the clipboard. Uses the async Clipboard API and falls back to a hidden textarea with
- * document.execCommand("copy") when the API is missing or refused (sandboxed or cross-origin iframes, Safari
- * inside embedded previews, insecure contexts). Must be called from a user gesture. Rejects only when both fail.
- */
+/** A refusal must reach the caller so the visitor can select the text.
+ * Use the legacy path only in browsers without the Clipboard API. */
 export async function writeClipboard(text: string): Promise<void> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return;
-    }
-  } catch {
-    // Fall through to the legacy path below.
-  }
+  if (navigator.clipboard?.writeText)
+    return navigator.clipboard.writeText(text);
   const active = document.activeElement as HTMLElement | null;
   const selection = document.getSelection();
   const ranges = selection
