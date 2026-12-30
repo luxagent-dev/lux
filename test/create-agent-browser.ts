@@ -486,7 +486,7 @@ try {
       const agentPath = `**/api/agents/${last.id}`;
       await page.route(agentPath, async (route) => {
         await agentHeld;
-        await route.continue();
+        await route.fallback();
       });
       const projectRead = page.waitForRequest(
         `**/api/projects/${last.projectId}`,
