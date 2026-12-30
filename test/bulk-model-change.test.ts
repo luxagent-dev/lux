@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { performanceDatabase } from "./performance-database.ts";
-import { agentSchema, projectSchema } from "../src/domain.ts";
+import { agentSchema, projectSchema, type Agent } from "../src/domain.ts";
 import { csrf, hostedAPI } from "../src/hosted-api.ts";
 import type { CustomerAccess } from "../src/customer-access.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
@@ -76,7 +76,7 @@ test(
           providerKeyId: "team-key",
         });
       };
-      const agents = [];
+      const agents: Agent[] = [];
       for (let index = 0; index < 30; index++) agents.push(await add(index));
       const archived = await store.update("agent", (await add(30)).id, {
         archivedAt: new Date().toISOString(),
