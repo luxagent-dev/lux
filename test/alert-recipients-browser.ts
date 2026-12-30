@@ -30,7 +30,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium, type Page } from "playwright";
-import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { clerkBuildFixture, refuseClerk } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
 import { auditAccountPage } from "./account-page-audit.ts";
@@ -227,7 +227,7 @@ try {
       hasTouch: width === 390,
       deviceScaleFactor: 2,
     });
-    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route(`${clerk.issuer}/**`, refuseClerk);
     // Read before the session is signed. Clerk sends a browser to its own site
     // when the session is older than this.
     const signedInAt = String(Math.floor(Date.now() / 1000));

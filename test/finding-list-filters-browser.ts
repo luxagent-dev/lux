@@ -11,7 +11,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { chromium, type Page } from "playwright";
-import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { clerkBuildFixture, refuseClerk } from "./clerk-build-fixture.ts";
 import { pickInFindingsMenu } from "./findings-page.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
@@ -201,7 +201,7 @@ try {
       viewport: { width, height: 844 },
       reducedMotion: "reduce",
     });
-    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route(`${clerk.issuer}/**`, refuseClerk);
     if (!entries)
       await context.addInitScript(() =>
         Object.defineProperty(window, "navigation", { value: undefined }),

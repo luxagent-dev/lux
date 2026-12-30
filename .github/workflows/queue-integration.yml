@@ -265,6 +265,14 @@ jobs:
       LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 8 }}
     steps:
       - *a2
+      # Podman starts and downloads the database and storage images while the other
+      # tools are set up. If this fails, the tests download the images themselves.
+      - &early-images
+        name: Download the test images early
+        if: runner.environment == 'github-hosted'
+        run: |
+          grep -oE '(docker\.io/library/postgres|ghcr\.io/coollabsio/minio)[:@]\S+' compose.yaml |
+            xargs podman pull --quiet > "$RUNNER_TEMP/images.log" 2>&1 &
       - *a3
       - id: plan
         run: bun scripts/ci-partitions.mjs plan unit ${{ matrix.shard }}
@@ -362,6 +370,7 @@ jobs:
       LUX_CI_SLOTS: ${{ vars.LUX_CHECKS_RUNNER && 5 || 6 }}
     steps:
       - *a2
+      - *early-images
       - *a3
       # Builds the image that self-hosters run and starts it with compose.yaml and
       # empty volumes, then signs in, runs a test and restarts it. A build alone
@@ -391,7 +400,7 @@ jobs:
         env:
           LUX_TEST_SHARD: "2"
           LUX_TEST_SHARDS: "2"
-          LUX_TEST_CONCURRENCY: "4"
+          LUX_TEST_CONCURRENCY: "5"
         run: |
           (
             node scripts/local.ts test-unit && result=success || result=failure
@@ -548,6 +557,7 @@ jobs:
       LUX_CI_WAIT_FOR_BUILD: "true"
     steps: &service-steps
       - *a2
+      - *early-images
       - *a3
       - uses: ./.github/actions/browser-tools
         with:
