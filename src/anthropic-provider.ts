@@ -64,6 +64,16 @@ export function anthropicUsage(
     ),
   };
 }
+// Waits for all of the work before it reports a failure, so cleanup knows about
+// everything that was created.
+async function allSettled<T>(work: Promise<T>[]) {
+  const results = await Promise.allSettled(work);
+  return results.map((result) => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
+}
+
 export class AnthropicAgentsAPI extends AgentsAPI {
   readonly anthropic: Anthropic;
   budgetCents = 100;
@@ -827,20 +837,22 @@ export class AnthropicAgentsAPI extends AgentsAPI {
         });
         await this.resources?.remember("vault", vault.id);
         vaultIds.push(vault.id);
-        for (const tool of authenticated) {
-          if (tool.type !== "mcp" || tool.transport?.type !== "http") continue;
-          const transport = tool.transport;
-          await this.call(() =>
-            this.anthropic.beta.vaults.credentials.create(vault.id, {
-              display_name: tool.server_label,
-              auth: {
-                type: "static_bearer",
-                mcp_server_url: transport.server_url,
-                token: transport.authorization!.replace(/^Bearer /, ""),
-              },
-            }),
-          );
-        }
+        await allSettled(
+          authenticated.map(async (tool) => {
+            if (tool.type !== "mcp" || tool.transport?.type !== "http") return;
+            const transport = tool.transport;
+            await this.call(() =>
+              this.anthropic.beta.vaults.credentials.create(vault.id, {
+                display_name: tool.server_label,
+                auth: {
+                  type: "static_bearer",
+                  mcp_server_url: transport.server_url,
+                  token: transport.authorization!.replace(/^Bearer /, ""),
+                },
+              }),
+            );
+          }),
+        );
       }
       const agent = await this.call(() =>
         this.anthropic.beta.agents.create({
@@ -885,34 +897,39 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       );
       agentId = agent.id;
       await this.resources?.remember("agent", agent.id);
-      const resources: { type: "file"; file_id: string; mount_path: string }[] =
-        [];
-      for (const [name, content] of [
-        ["lux-config.json", runtime.config],
-        ["lux-bootstrap.cjs", runtime.bootstrap],
-      ] as const) {
-        const file = await this.call(async () =>
-          this.anthropic.files.upload({
-            file: await toFile(
-              Buffer.from(content),
-              `${metadata.lux_attempt}-${name}`,
-            ),
-          }),
-        );
-        uploads.push(file.id);
-        await this.resources?.remember("file", file.id);
-        resources.push({
-          type: "file" as const,
-          file_id: file.id,
-          mount_path: `/mnt/session/uploads/${name}`,
-        });
-      }
+      const resources = await allSettled(
+        (
+          [
+            ["lux-config.json", runtime.config],
+            ["lux-bootstrap.cjs", runtime.bootstrap],
+          ] as const
+        ).map(async ([name, content]) => {
+          const file = await this.call(async () =>
+            this.anthropic.files.upload({
+              file: await toFile(
+                Buffer.from(content),
+                `${metadata.lux_attempt}-${name}`,
+              ),
+            }),
+          );
+          uploads.push(file.id);
+          await this.resources?.remember("file", file.id);
+          return {
+            type: "file" as const,
+            file_id: file.id,
+            mount_path: `/mnt/session/uploads/${name}`,
+          };
+        }),
+      );
       const session = await this.call(() =>
         this.anthropic.beta.sessions.create({
           agent: agent.id,
           environment_id: environment.id,
           resources,
-          metadata: { ...metadata, lux_uploads: uploads.join(",") },
+          metadata: {
+            ...metadata,
+            lux_uploads: resources.map((file) => file.file_id).join(","),
+          },
           vault_ids: vaultIds,
           budget: {
             type: "limit",
