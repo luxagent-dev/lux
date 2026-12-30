@@ -44375,11 +44375,19 @@
       "number": 2004,
       "head": "1561faa4d0b4279e8ba7123b87fa943381c85d3b",
       "devSha": "1561faa4d0b4279e8ba7123b87fa943381c85d3b",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-30T14:31:08.630Z",
       "requestedAt": "2026-12-30T14:30:53.000Z",
       "separateRelease": false,
-      "checkId": 163334103435
+      "checkId": 163334103435,
+      "base": "10d8276bda4088bd949e5ff9a2ef7a061e7d1250",
+      "candidate": {
+        "sha": "e856d92d2b4a458cf46c1205f6a52bd1caa7b391",
+        "tree": "1f299c881d0060b9663d92487effbf589de78193",
+        "base": "10d8276bda4088bd949e5ff9a2ef7a061e7d1250",
+        "head": "1561faa4d0b4279e8ba7123b87fa943381c85d3b",
+        "branch": "lux-queue/candidate/2004-1561faa4d0b4-10d8276bda40"
+      }
     }
   ],
   "release": null,
