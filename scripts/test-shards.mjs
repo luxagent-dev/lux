@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 
 // These fail when the machine is slow, so they avoid machines with other work.
 const timedTests = ["test/enterprise-directory.ts"];
+// These need ffmpeg. The first browser machine always has it and also runs the
+// last part of the unit tests, so no other machine has to install it.
+export const videoTests = ["test/repair.test.ts"];
 
 export function balancedTestShards(files, durations, count, suite = "") {
   assert(Number.isInteger(count) && count >= 1 && count <= 8);
@@ -22,8 +25,8 @@ export function balancedTestShards(files, durations, count, suite = "") {
   // - The first service machine also builds the worker image and runs its checks.
   const reserved =
     {
-      "unit/2": [0, 800_000],
-      "browser/2": [350_000, 120_000],
+      "unit/2": [0, 740_000],
+      "browser/2": [560_000, 120_000],
       "hosted/4": [600_000, 0, 0, 0],
     }[`${suite}/${count}`] ?? [];
   const groups = Array.from({ length: count }, (_, index) => ({
@@ -36,11 +39,13 @@ export function balancedTestShards(files, durations, count, suite = "") {
   )) {
     // A small inventory still needs a receipt from each machine.
     const empty = groups.filter((group) => !group.files.length);
-    const quiet = timedTests.includes(file)
-      ? groups.filter((_, index) => !reserved[index])
-      : [];
-    const eligible =
-      remaining === empty.length ? empty : quiet.length ? quiet : groups;
+    const free = remaining === empty.length ? empty : groups;
+    const suited = free.filter((group) =>
+      videoTests.includes(file)
+        ? group === groups.at(-1)
+        : !timedTests.includes(file) || !reserved[groups.indexOf(group)],
+    );
+    const eligible = suited.length ? suited : free;
     const next = eligible.reduce((smallest, group) =>
       group.elapsed < smallest.elapsed ? group : smallest,
     );
