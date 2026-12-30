@@ -45197,11 +45197,19 @@
       "number": 2033,
       "head": "f61587542d9aee330da0545b89d277dc0629105c",
       "devSha": "f61587542d9aee330da0545b89d277dc0629105c",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-30T16:52:49.683Z",
       "requestedAt": "2026-12-30T16:52:34.000Z",
       "separateRelease": true,
-      "checkId": 163421821805
+      "checkId": 163421821805,
+      "base": "df0308b69bfd53bef7cd24df81883388fb53aaa9",
+      "candidate": {
+        "sha": "802c586cd5f32e7d84373ee5e572a8a7f9abce07",
+        "tree": "b92a7daa82fbe52e712d951aca38c17a293ce5a6",
+        "base": "df0308b69bfd53bef7cd24df81883388fb53aaa9",
+        "head": "f61587542d9aee330da0545b89d277dc0629105c",
+        "branch": "lux-queue/candidate/2033-f61587542d9a-df0308b69bfd"
+      }
     }
   ],
   "release": null,
