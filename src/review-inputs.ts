@@ -17,7 +17,7 @@ export const reviewDecisionSchema = reviewRepositorySchema
   .extend({
     number: z.number().int().positive().safe(),
     sha: z.string().regex(/^[a-f0-9]{40}$/),
-    action: z.enum(["merge", "deny", "changes"]),
+    action: z.enum(["ready", "merge", "deny", "changes"]),
     feedback: z.string().trim().min(1).max(2000).optional(),
     requestId: z.string().uuid(),
   })

@@ -1,3 +1,4 @@
+import { verifyMergedPull } from "./fix-request.ts";
 import { notifyPull } from "./outcome-github.ts";
 import {
   ConnectionRestart,
@@ -85,6 +86,7 @@ const login = z.object({ login: z.string() });
 const sha = z.object({ sha: z.string() });
 const pull = z.object({
   id: id.optional(),
+  node_id: z.string().min(1).optional(),
   number: z.number(),
   title: z.string(),
   state: z.string(),
@@ -786,11 +788,58 @@ export function verifyGithubWebhook(body: Buffer, signature: string | null) {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
+const mergedPull = z.object({
+  action: z.literal("closed"),
+  installation: z.object({ id }),
+  repository: z.object({ full_name: z.string(), default_branch: z.string() }),
+  pull_request: z.object({
+    id,
+    number: id,
+    merged: z.literal(true),
+    head: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) }),
+    base: z.object({
+      ref: z.string(),
+      repo: z.object({ full_name: z.string() }),
+    }),
+  }),
+});
+
+export async function checkMergedPull(
+  store: PostgresStore,
+  payload: unknown,
+  start?: Parameters<typeof verifyMergedPull>[3],
+) {
+  const parsed = mergedPull.safeParse(payload);
+  if (!parsed.success) return;
+  const { repository, installation, pull_request: pull } = parsed.data;
+  const name = repository.full_name.toLowerCase();
+  if (
+    pull.base.ref !== repository.default_branch ||
+    pull.base.repo.full_name.toLowerCase() !== name
+  )
+    return;
+  const { rows } = await store.query(
+    `SELECT DISTINCT p.owner FROM lux_outcome_pulls p
+     JOIN lux_github_installations i ON p.owner=i.owner
+     WHERE i.installation_id=$1 AND p.github_id=$2 AND p.number=$3
+       AND coalesce(p.current_repository,p.repository)=$4 AND p.fix='lux'`,
+    [installation.id, pull.id, pull.number, name],
+  );
+  for (const row of rows)
+    await verifyMergedPull(
+      new PostgresStore(row.owner, store.pool),
+      name,
+      pull,
+      start,
+    );
+}
+
 export async function receiveGithubWebhook(
   store: PostgresStore,
   type: string | null,
   payload: unknown,
 ) {
+  if (type === "pull_request") await checkMergedPull(store, payload);
   if (type === "pull_request" || type === "pull_request_review")
     return notifyPull(store, payload);
   if (type === "github_app_authorization") {

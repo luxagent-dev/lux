@@ -1182,7 +1182,7 @@ async function handleHostedAPI(
     });
     return send(
       hostedReviewMedia(
-        await listReviews(api, input),
+        await listReviews(api, input, store),
         input.installationId,
         access ? "/api/v1" : "/api",
         access ? undefined : store.owner,
@@ -1199,7 +1199,7 @@ async function handleHostedAPI(
         installationId: input.installationId,
         repository: input.repository,
       });
-      return send(await decideReview(api, input));
+      return send(await decideReview(api, input, store));
     });
   }
   if (path === "/api/repositories/branches" && method === "GET") {

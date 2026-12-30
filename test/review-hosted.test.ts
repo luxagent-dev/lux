@@ -1,3 +1,9 @@
+import { checkMergedPull } from "../src/github-deployments.ts";
+import {
+  findingFixStatus,
+  settleFixRequest,
+  verifyMergedPull,
+} from "../src/fix-request.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -43,6 +49,8 @@ test(
       "\n```";
     const pr = {
       number: 7,
+      id: 700,
+      node_id: "PR_700",
       html_url: "https://github.com/owner/repo/pull/7",
       created_at: "2026-10-27T00:00:00Z",
       state: "open",
@@ -77,11 +85,25 @@ test(
       if (path === "/repos/owner/repo/pulls")
         return Response.json([
           pr,
-          { ...pr, number: 3, created_at: "2026-10-26T00:00:00Z" },
+          { ...pr, id: 300, number: 3, created_at: "2026-10-26T00:00:00Z" },
+          { ...pr, number: 4, id: 400, user: { login: "someone" } },
+          { ...pr, number: 5, id: 500 },
+          { ...pr, number: 6, id: 600 },
           { ...pr, number: 8, body: "Code review only" },
           { ...pr, number: 9, body: "```patch-review\ninvalid\n```" },
           { ...pr, number: 10, head: { sha: "b".repeat(40) } },
         ]);
+      if (path === "/graphql") {
+        assert.deepEqual(body.variables, { id: pr.node_id });
+        assert.match(body.query, /markPullRequestReadyForReview/);
+        return Response.json({
+          data: {
+            markPullRequestReadyForReview: {
+              pullRequest: { id: pr.node_id, isDraft: false, headRefOid: sha },
+            },
+          },
+        });
+      }
       if (path === "/repos/owner/repo/pulls/7/merge")
         return Response.json({ merged: true });
       if (path === "/repos/owner/repo/pulls/7") return Response.json(pr);
@@ -149,6 +171,63 @@ test(
         "owner/repo",
       );
       const input = { installationId, repository: "owner/repo" };
+      const ready = {
+        ...input,
+        number: 7,
+        sha,
+        action: "ready",
+        requestId: randomUUID(),
+      };
+      assert.deepEqual(
+        (await (await call("/reviews/search", "POST", input)).json()).bugs,
+        [],
+      );
+      assert.equal(
+        (await call("/reviews/search", "POST", { ...input, number: 7 })).status,
+        404,
+      );
+      for (const action of ["ready", "merge", "deny", "changes"])
+        assert.equal(
+          (
+            await call(
+              "/reviews/decision",
+              "POST",
+              { ...ready, action, feedback: "Please retry." },
+              ["review"],
+            )
+          ).status,
+          404,
+        );
+      const source = randomUUID(),
+        finding = randomUUID();
+      const insert = async (kind: string, id: string, data: object) =>
+        store.query(
+          "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
+          [
+            owner,
+            kind,
+            id,
+            { id, createdAt: new Date().toISOString(), ...data },
+          ],
+        );
+      await insert("run", source, { state: "completed" });
+      await insert("finding", finding, { runId: source, status: "confirmed" });
+      for (const number of [3, 5, 6, 7]) {
+        const run = randomUUID();
+        await insert("run", run, {
+          state: "completed",
+          repair: {
+            findingId: finding,
+            repository: number === 5 ? "owner/other" : input.repository,
+            revision: 1,
+          },
+          repairResult: { number, commit: sha },
+        });
+        await store.recordPublication(
+          await store.get("run", run),
+          number === 6 ? 601 : number * 100,
+        );
+      }
       const list = await call("/reviews/search", "POST", input);
       assert.equal(list.status, 200);
       const feed = await list.json();
@@ -181,6 +260,126 @@ test(
         ).status,
         403,
       );
+      assert.equal(feed.bugs[0].publication.findingId, finding);
+      assert.equal(
+        (await call("/reviews/decision", "POST", ready, ["review"])).status,
+        409,
+      );
+      pr.draft = true;
+      assert.equal(
+        (await call("/reviews/decision", "POST", ready)).status,
+        403,
+      );
+      assert.equal(
+        (
+          await call(
+            "/reviews/decision",
+            "POST",
+            { ...ready, sha: "b".repeat(40) },
+            ["review"],
+          )
+        ).status,
+        409,
+      );
+      assert(!calls.some((c) => c.path === "/graphql"));
+      assert.equal(
+        (await call("/reviews/decision", "POST", ready, ["review"])).status,
+        200,
+      );
+      assert.equal(calls.filter((c) => c.path === "/graphql").length, 1);
+      pr.draft = false;
+      let starts = 0;
+      for (const [outcome, expected] of [
+        ["still_failing", "still_broken"],
+        ["inconclusive", "check_failed"],
+        ["fixed", "passed"],
+      ] as const) {
+        const number = starts + 11,
+          run = randomUUID(),
+          issue = randomUUID(),
+          check = randomUUID();
+        await insert("finding", issue, { runId: source, status: "confirmed" });
+        await insert("run", run, {
+          state: "completed",
+          repair: {
+            findingId: issue,
+            repository: input.repository,
+            revision: 1,
+          },
+          repairResult: { number, commit: sha },
+        });
+        await store.recordPublication(
+          await store.get("run", run),
+          number * 100,
+        );
+        const pull = { ...pr, id: number * 100, number, merged: true };
+        const webhook = {
+          action: "closed",
+          installation: { id: 42 },
+          repository: { full_name: input.repository, default_branch: "main" },
+          pull_request: pull,
+        };
+        const start = async (tx: PostgresStore) => {
+          starts++;
+          await tx.query(
+            "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+            [
+              owner,
+              check,
+              {
+                id: check,
+                createdAt: new Date().toISOString(),
+                state: "queued",
+                fixCheck: { findingId: issue },
+              },
+            ],
+          );
+        };
+        await checkMergedPull(
+          store,
+          { ...webhook, pull_request: { ...pull, merged: false } },
+          start,
+        );
+        await checkMergedPull(
+          store,
+          { ...webhook, installation: { id: 43 } },
+          start,
+        );
+        await verifyMergedPull(
+          store,
+          input.repository,
+          { ...pull, head: { sha: "f".repeat(40) } },
+          start,
+        );
+        assert.equal(starts, number - 11);
+        if (outcome === "fixed")
+          await verifyMergedPull(store, input.repository, pull, start);
+        await checkMergedPull(store, webhook, start);
+        await checkMergedPull(store, webhook, start);
+        await verifyMergedPull(store, input.repository, pull, start);
+        assert.equal(starts, number - 10);
+        const pending = await store.get("finding", issue);
+        assert.equal(pending.fixRequest?.mergedRevision, sha);
+        assert.equal(
+          (await findingFixStatus(store, pending))?.state,
+          "checking",
+        );
+        assert.equal(await settleFixRequest(store, issue), undefined);
+        await store.query(
+          "UPDATE lux_records SET data=data || $3::jsonb WHERE owner=$1 AND id=$2",
+          [
+            owner,
+            check,
+            { state: "completed", fixResult: { status: outcome } },
+          ],
+        );
+        assert.equal((await settleFixRequest(store, issue))?.state, expected);
+        const settled = await store.get("finding", issue);
+        assert.equal((await findingFixStatus(store, settled))?.state, expected);
+        assert.equal(settled.queueState === "fixed", expected === "passed");
+        await checkMergedPull(store, webhook, start);
+        assert.equal(starts, number - 10);
+      }
       const decision = {
         ...input,
         number: 7,
@@ -239,6 +438,10 @@ test(
         200,
       );
       assert.equal(calls.find((c) => c.path.endsWith("/merge")).body.sha, sha);
+      assert.equal(
+        (await store.get("finding", finding)).fixRequest?.checkUnavailable,
+        true,
+      );
       const mediaPath = feed.bugs[0].evidence.before.replace("/api/v1", "");
       const media = await call(mediaPath, "GET", undefined, ["read"], owner, {
         range: "bytes=2-5",
@@ -295,6 +498,7 @@ test(
       await store.query("DELETE FROM lux_github_installations WHERE owner=$1", [
         owner,
       ]);
+      await store.query("DELETE FROM lux_records WHERE owner=$1", [owner]);
       await pool.end();
     }
   },

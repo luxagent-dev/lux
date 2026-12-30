@@ -1,8 +1,9 @@
+import { reviewPublications } from "./review-publications.ts";
 import { runFinished } from "./run-transitions.ts";
 import { ensure } from "./domain.ts";
 import type { Snapshot, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
-import type { PostgresStore } from "./postgres.ts";
+import { PostgresStore } from "./postgres.ts";
 import { identityDirectory, isPersonOwner } from "./identity.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
 import {
@@ -212,6 +213,22 @@ export async function prepareRepair(
 export async function repairStatus(store: Storage, projectId: string) {
   const project = await store.get("project", projectId);
   const runs = await store.listRuns({ projectId, repairOnly: true });
+  const links = new Set<string>();
+  const repositories = new Map<string, number[]>();
+  for (const run of runs) {
+    if (!run.repair || !run.repairResult) continue;
+    const name = run.repair.repository;
+    const numbers = repositories.get(name) || [];
+    numbers.push(run.repairResult.number);
+    repositories.set(name, numbers);
+  }
+  if (store instanceof PostgresStore)
+    for (const [name, numbers] of repositories) {
+      for (const publication of (
+        await reviewPublications(store, name, numbers)
+      ).values())
+        links.add(publication.run_id);
+    }
   return {
     settings: repairSettingsSchema.parse(
       project.repairSettings || { enabled: false },
@@ -227,6 +244,10 @@ export async function repairStatus(store: Storage, projectId: string) {
         publicationPending: r.repairPublishing && !r.repairResult,
         repair: r.repair,
         result: r.repairResult,
+        ...(links.has(r.id) && {
+          published: true,
+          mergeVerification: r.mergeVerification,
+        }),
       })),
     reviewUrl: "#reviews",
   };

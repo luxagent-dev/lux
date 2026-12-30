@@ -827,6 +827,7 @@ export interface Run extends RecordBase {
   // Verified at request time, separate from the plan sent to the model.
   repairRequesterId?: number;
   repairResult?: RepairResult;
+  mergeVerification?: "started" | "unavailable";
   repairPublishing?: boolean;
   // The commit Lux made for this fix, saved before any branch points at it.
   repairCommit?: string;
@@ -1271,6 +1272,8 @@ export interface FixRequest {
   requestedBy: string;
   // The one automatic check a deploy may start for this request.
   autoCheckedAt?: string;
+  mergedRevision?: string;
+  checkUnavailable?: boolean;
   deploymentId?: string;
   settledAt?: string;
   outcome?: "passed" | "still_broken" | "check_failed";

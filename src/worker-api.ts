@@ -339,6 +339,7 @@ async function storeOperation(
         "previewReport",
         "repair",
         "repairResult",
+        "mergeVerification",
         "repairPublishing",
         "repairCommit",
         "repairSettleAfter",

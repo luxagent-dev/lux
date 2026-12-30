@@ -1,3 +1,9 @@
+import { currentWorkspaceRequest } from "./workspace-request.ts";
+import {
+  reviewPublications,
+  matchesPublication,
+  type PublishedPull,
+} from "./review-publications.ts";
 import { randomUUID } from "node:crypto";
 import {
   findingFixRequestStatus,
@@ -79,6 +85,68 @@ type StartFixCheck = (
 export async function startFixCheck(store: PostgresStore, finding: Finding) {
   const source = await store.get("run", finding.runId);
   return enqueue(store, source.agentId, false, finding.id, "api");
+}
+
+// Only a confirmed merge of the recorded revision can schedule a check.
+// The workspace lock serializes the decision with webhook retries. Keep the
+// receipt on the publication run, even if someone later cancels the check.
+export async function verifyMergedPull(
+  store: PostgresStore,
+  repository: string,
+  pull: PublishedPull,
+  start: StartFixCheck = startFixCheck,
+) {
+  return store.transaction(async () => {
+    const publication = (
+      await reviewPublications(store, repository, [pull.number])
+    ).get(pull.number);
+    if (
+      !publication ||
+      !matchesPublication(publication, pull) ||
+      publication.commit_sha !== pull.head.sha ||
+      publication.attempted
+    )
+      return;
+    const context = currentWorkspaceRequest();
+    const id = publication.finding_id;
+    const finding = await store.get("finding", id);
+    const eligible =
+      !finding.duplicateOf &&
+      !finding.pullRequest &&
+      ["confirmed", "suspected"].includes(finding.status) &&
+      (await openState(store, finding)).state.category === "open" &&
+      (await findingFixStatus(store, finding))?.state !== "checking";
+    let started = false;
+    if (eligible) {
+      const now = new Date().toISOString();
+      const fixRequest: FixRequest = {
+        requestedAt: now,
+        requestedBy: context?.actor || "lux",
+        autoCheckedAt: now,
+        mergedRevision: pull.head.sha,
+      };
+      const current = await store.update("finding", id, { fixRequest });
+      await recordActivity(store, id, fixRequest.requestedBy, "fix_requested");
+      try {
+        ensure(
+          !context || context.scopes.includes("run"),
+          "Run access is required for verification.",
+          403,
+        );
+        await store.savepoint(() => start(store, current));
+        started = true;
+      } catch (error) {
+        log.error("Verification after merge did not start.", id, error);
+        await store.update("finding", id, {
+          fixRequest: { ...fixRequest, checkUnavailable: true },
+        });
+      }
+    }
+    await store.update("run", publication.run_id, {
+      mergeVerification: started ? "started" : "unavailable",
+    });
+    return started;
+  });
 }
 
 // Marks a finding fixed. Repeating the request while it is unsettled changes
