@@ -535,6 +535,32 @@ export class PostgresStore implements Storage {
       if (!staged.used) await this.discardStaged(staged);
     }
   }
+  // The same for several records, uploaded together.
+  async withUploads<T>(
+    evidence: Omit<Records["evidence"], keyof RecordBase>[],
+    work: (uploads: (StagedEvidence | undefined)[]) => Promise<T>,
+  ): Promise<T> {
+    const uploads: (StagedEvidence | undefined)[] = [];
+    try {
+      for (let at = 0; at < evidence.length; at += TRACE_UPLOADS) {
+        const results = await Promise.allSettled(
+          evidence
+            .slice(at, at + TRACE_UPLOADS)
+            .map((data) => this.stageEvidence(data)),
+        );
+        for (const result of results)
+          uploads.push(
+            result.status === "fulfilled" ? result.value : undefined,
+          );
+        for (const result of results)
+          if (result.status === "rejected") throw result.reason;
+      }
+      return await work(uploads);
+    } finally {
+      for (const upload of uploads)
+        if (upload && !upload.used) await this.discardStaged(upload);
+    }
+  }
   private discardStaged({ row, saved }: StagedEvidence) {
     return this.discardUploads([
       { runId: row.runId, id: row.id, key: saved.blob.key },

@@ -6,6 +6,7 @@ import type {
   FindingHistory,
 } from "./finding-history.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
+import type { StagedEvidence } from "./postgres.ts";
 
 export type Result<T> = T | Promise<T>;
 export type TraceCursor = {
@@ -56,7 +57,14 @@ export interface Storage {
   insert<K extends keyof Records>(
     kind: K,
     data: Omit<Records[K], keyof RecordBase>,
+    upload?: StagedEvidence,
   ): Result<Records[K]>;
+  // Uploads evidence before a transaction, so slow storage doesn't hold the
+  // account lock. Insert it inside work with the same data.
+  withUploads?<T>(
+    evidence: Omit<Records["evidence"], keyof RecordBase>[],
+    work: (uploads: (StagedEvidence | undefined)[]) => Promise<T>,
+  ): Promise<T>;
   // Saves trace steps of one run in the given order. Steps saved before are
   // skipped, and a failure saves none of them.
   insertTraces(
