@@ -1418,6 +1418,32 @@ try {
 
   if (parts.has("links")) {
     {
+      // A page that links to the blog leaves the covers of its posts alone.
+      const context = await browser.newContext(desktop);
+      const page = await context.newPage();
+      const covers: string[] = [];
+      page.on("request", (request) => {
+        const { pathname } = new URL(request.url());
+        if (pathname.endsWith("/cover.webp")) covers.push(pathname);
+      });
+      const prepared = page.waitForRequest(
+        (request) =>
+          new URL(request.url()).pathname === "/blog" &&
+          request.resourceType() === "fetch",
+      );
+      await page.goto(`${app.origin}/guides`, { waitUntil: "networkidle" });
+      await prepared;
+      await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+      // Links near the edge of the screen are prepared a moment later.
+      await page.waitForTimeout(1000);
+      await page.waitForLoadState("networkidle");
+      assert.deepEqual(covers, [], "The covers wait for the blog");
+      await page.goto(`${app.origin}/blog`, { waitUntil: "networkidle" });
+      assert(covers.length > 0, "The blog shows its covers");
+      checks.push("blog covers load only on the blog");
+      await context.close();
+    }
+    {
       const context = await browser.newContext(desktop);
       const page = await context.newPage();
       await page.goto(`${app.origin}/privacy`, { waitUntil: "networkidle" });
@@ -1547,6 +1573,17 @@ try {
           path,
         );
         await checkHomepageLayout(page);
+      }
+      // The browser asks for the icon again at every new address unless told to
+      // keep it.
+      for (const icon of ["/brand/lux-icon.png", "/logo.png"]) {
+        const response = await page.request.get(app.origin + icon);
+        assert.equal(response.status(), 200, icon);
+        assert.match(
+          response.headers()["cache-control"] ?? "",
+          /max-age=[1-9]/,
+          `${icon} can be reused`,
+        );
       }
       checks.push("old prices, unknown addresses and app addresses lead on");
       await context.close();

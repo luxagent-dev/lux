@@ -26,7 +26,9 @@ export function configuredPartitionCounts(value) {
   // Keep the previous topology as the upgrade default. The trusted workflow
   // supplies its own counts, so candidate edits cannot reinterpret its matrix.
   if (value === undefined) return { unit: 4, browser: 8, hosted: 3 };
-  const counts = JSON.parse(value);
+  // "images" is 0 where the machine that tests the worker also builds it.
+  const { images, ...counts } = JSON.parse(value);
+  assert([undefined, 0, 1].includes(images), "Invalid CI image count.");
   assert.deepEqual(Object.keys(counts).sort(), ["browser", "hosted", "unit"]);
   for (const [suite, maximum] of Object.entries({
     unit: 8,
@@ -39,7 +41,7 @@ export function configuredPartitionCounts(value) {
         counts[suite] <= maximum,
       "Invalid CI partition count.",
     );
-  return counts;
+  return images === undefined ? counts : { ...counts, images };
 }
 export const partitionCounts = configuredPartitionCounts(
   process.env.LUX_CI_PARTITION_COUNTS,
@@ -147,8 +149,8 @@ export function partitionPlan(inventory, counts = partitionCounts) {
   }
   for (const suite of ["prepare", "contracts", "security", "local"])
     partitions.push({ suite, shard: 1, tasks: [suite] });
-  for (const [index, task] of ["worker"].entries())
-    partitions.push({ suite: "images", shard: index + 1, tasks: [task] });
+  if (counts.images !== 0)
+    partitions.push({ suite: "images", shard: 1, tasks: ["worker"] });
   for (const [index, task] of workerCases.entries())
     partitions.push({ suite: "worker", shard: index + 1, tasks: [task] });
   return partitions;

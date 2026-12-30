@@ -472,10 +472,30 @@ try {
       await f.call(user, `/agents/${last.id}`, "PATCH", LOW, owner);
       await page.goto("about:blank");
       await page.goto(`${process.env.APP_ORIGIN}/#agent/${last.id}`);
-      await page
-        .getByRole("button", { name: "Edit agent settings", exact: true })
-        .click();
+      const edit = page.getByRole("button", {
+        name: "Edit agent settings",
+        exact: true,
+      });
+      await edit.waitFor();
+      await page.waitForLoadState("networkidle");
+      // The agent and its project are read together, not one after the other.
+      let releaseAgent!: () => void;
+      const agentHeld = new Promise<void>((resolve) => {
+        releaseAgent = resolve;
+      });
+      const agentPath = `**/api/agents/${last.id}`;
+      await page.route(agentPath, async (route) => {
+        await agentHeld;
+        await route.fallback();
+      });
+      const projectRead = page.waitForRequest(
+        `**/api/projects/${last.projectId}`,
+      );
+      await edit.click();
+      await projectRead;
+      releaseAgent();
       await note.waitFor();
+      await page.unroute(agentPath);
       await check("edit-low");
       await minutes.fill("20");
       await editor.getByRole("button", { name: "Save settings" }).click();

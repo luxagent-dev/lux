@@ -202,6 +202,31 @@ try {
       await row(page, ids[0]!).waitFor();
     }
 
+    // The list and the finding beside it share one read of the team. This
+    // finding is read already, so the counts below stay the same.
+    {
+      const tab = await context.newPage();
+      const team = "**/api/findings/team?*";
+      let teamReads = 0;
+      let answer!: () => void;
+      const held = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      await tab.route(team, async (route) => {
+        teamReads++;
+        await held;
+        await route.fallback();
+      });
+      await tab.goto(origin + "/#finding/" + ids[unread]);
+      await heading(tab, "Finding " + (unread + 1)).waitFor();
+      await ready(tab).waitFor();
+      await tab.waitForTimeout(300);
+      answer();
+      await tab.waitForLoadState("networkidle");
+      assert.equal(teamReads, 1, `${label}: the team is read once`);
+      await tab.close();
+    }
+
     // Another tab reads the last item on page two while the list is away.
     if (!workspace) {
       const changed = ids.slice(unread, FINDINGS_PAGE + 1);
