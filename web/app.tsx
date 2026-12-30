@@ -1982,7 +1982,7 @@ export function Dashboard({
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     restartNotice,
     route,
-    workspaceOwner: workspaces?.current,
+    workspaceOwner: selectedOwner ?? workspaces?.current,
     returnFindingId,
     returnDisclosures,
     state,
@@ -5854,6 +5854,7 @@ function FindingsView({
       beside={beside}
       changes={changes}
       request={props.request}
+      openWorkspace={props.workspaceOwner}
       search={props.search}
       setSearch={props.setSearch}
       projectId={props.projectFilter}

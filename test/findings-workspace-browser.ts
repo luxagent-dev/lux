@@ -169,6 +169,22 @@ try {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(new URL("#findings", page.url()).toString());
+    // The list opens without waiting for the names of the other queues.
+    const queues = "**/api/findings/workspaces";
+    let release = () => {};
+    const listed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(queues, async (route) => {
+      await listed;
+      await route.fallback();
+    });
+    await page.reload();
+    await rows(page, 50);
+    const names = page.waitForResponse(queues);
+    release();
+    await names;
+    await page.unroute(queues);
     // Nothing opens, or becomes read, by itself.
     await rows(page, 50);
     await page.waitForLoadState("networkidle");
