@@ -1418,6 +1418,25 @@ try {
 
   if (parts.has("links")) {
     {
+      // A page that links to the blog leaves the blog's pictures alone.
+      const context = await browser.newContext(desktop);
+      const page = await context.newPage();
+      const pictures: string[] = [];
+      page.on("request", (request) => {
+        const { pathname } = new URL(request.url());
+        if (pathname.startsWith("/blog/") && request.resourceType() === "image")
+          pictures.push(pathname);
+      });
+      await page.goto(`${app.origin}/privacy`, { waitUntil: "networkidle" });
+      await page.locator("footer").last().scrollIntoViewIfNeeded();
+      await page.waitForLoadState("networkidle");
+      assert.deepEqual(pictures, [], "The blog's pictures wait for the blog");
+      await page.goto(`${app.origin}/blog`, { waitUntil: "networkidle" });
+      assert(pictures.length > 0, "The blog shows its pictures");
+      checks.push("blog pictures load only on the blog");
+      await context.close();
+    }
+    {
       const context = await browser.newContext(desktop);
       const page = await context.newPage();
       await page.goto(`${app.origin}/privacy`, { waitUntil: "networkidle" });
