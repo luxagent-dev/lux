@@ -364,10 +364,22 @@ try {
     assert.equal(renamed.schedulePaymentMethod, "prepaid");
     await context.close();
     process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-offline-test";
-    // One schedule on credits must not stop a change to every agent.
-    const all = await f.call(user, "/account/launch-defaults", "PATCH", {
+    const change = {
       model: "gpt-6-luna",
       applyToExistingAgents: true,
+    };
+    const review = await f.call(
+      user,
+      "/account/launch-defaults",
+      "PATCH",
+      change,
+    );
+    assert.equal(review.status, 409);
+    assert.equal(review.data.schedules[0].name, renamed.name);
+    assert.deepEqual(await agentRow(owner, id), renamed);
+    const all = await f.call(user, "/account/launch-defaults", "PATCH", {
+      ...change,
+      confirmScheduleChanges: review.data.revision,
     });
     assert.equal(all.status, 200);
     const saved = await agentRow(`clerk:${user}`, id);

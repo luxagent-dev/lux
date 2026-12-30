@@ -70,6 +70,16 @@ function fixture(
   // Read back only the fields a JSON record would store.
   const persist = (kind: string, data: object) =>
     (records[kind] = JSON.parse(JSON.stringify(data)));
+  const defaults: object[] = [];
+  const keys = providers.map((provider) => ({
+    provider,
+    id: "default",
+    name: "Main",
+    revision: 1,
+    validated: true,
+    is_default: true,
+  }));
+  const rows = [{ data: agent, archived: false }];
   const store = {
     transaction: (work: () => Promise<unknown>) => work(),
     get: (kind: string, id: string) =>
@@ -89,29 +99,26 @@ function fixture(
     pool: {},
     owner: "clerk:user_test",
     query: (sql: string, args: unknown[]) => {
-      if (sql.includes("INSERT INTO lux_launch_defaults"))
-        return { rows: [{ settings: JSON.parse(String(args[1])) }] };
-      if (sql.includes("FROM lux_records a LEFT JOIN lux_tests"))
-        return { rows: [{ data: records.agent, archived: false }] };
+      if (sql.includes("INSERT INTO lux_launch_defaults")) {
+        const settings = JSON.parse(String(args[1]));
+        defaults.push(settings);
+        return { rows: [{ settings }] };
+      }
+      if (sql.includes("FROM lux_records a LEFT JOIN lux_tests")) {
+        rows[0]!.data = records.agent as typeof agent;
+        return { rows };
+      }
       if (sql.includes("lux_connectors"))
         return { rows: [{ origins: [project.origin] }] };
       if (sql.includes("lux_migrations"))
         return { rows: [{ version: SCHEMA_VERSION }] };
-      if (sql.includes("lux_saved_provider_keys"))
-        return {
-          rows: providers.map((provider) => ({
-            provider,
-            id: "default",
-            validated: true,
-            is_default: true,
-          })),
-        };
+      if (sql.includes("lux_saved_provider_keys")) return { rows: keys };
       if (sql.includes("lux_openai_keys") || sql.includes("lux_tests"))
         return { rows: [], rowCount: 0 };
       assert.fail("Unexpected query: " + sql);
     },
   } as unknown as PostgresStore;
-  return { store, finding, agent };
+  return { store, finding, agent, defaults, rows, keys };
 }
 
 for (const mode of ["vanilla", "first"] as const) {
@@ -182,6 +189,7 @@ async function request(
   path: string,
   body: object,
   verb: "PATCH" | "PUT" | "POST" = "PATCH",
+  expected = verb === "POST" ? 201 : 200,
 ) {
   process.env.APP_ORIGIN = "https://lux.example.test";
   process.env.LUX_CSRF_SECRET = "offline-test";
@@ -199,7 +207,7 @@ async function request(
     undefined,
     store,
   );
-  assert.equal(response.status, verb === "POST" ? 201 : 200);
+  assert.equal(response.status, expected);
   return response.json();
 }
 
@@ -255,12 +263,24 @@ for (const method of ["prepaid", "customer_key"] as const) {
   });
 
   test(`bulk model changes keep ${method} where supported`, async () => {
-    const { store, agent } = fixture("vanilla", ["openai", "google"]);
+    const { store, agent } = fixture("vanilla", [
+      "openai",
+      "google",
+      "anthropic",
+    ]);
     const change = async (model: string, expected: string) => {
-      const result = await request(store, "/account/launch-defaults", {
-        model,
-        applyToExistingAgents: true,
-      });
+      const path = "/account/launch-defaults";
+      const body = { model, applyToExistingAgents: true };
+      const before = await store.get("agent", agent.id);
+      const confirmation =
+        before.schedulePaymentMethod === expected
+          ? {}
+          : {
+              confirmScheduleChanges: (
+                await request(store, path, body, "PATCH", 409)
+              ).revision,
+            };
+      const result = await request(store, path, { ...body, ...confirmation });
       assert.equal(result.agentModels.updated[0].id, agent.id);
       const saved = await store.get("agent", agent.id);
       assert.equal(saved.model, model);
@@ -280,6 +300,148 @@ for (const method of ["prepaid", "customer_key"] as const) {
     await change("claude-opus-5-5", "customer_key");
   });
 }
+
+const path = "/account/launch-defaults";
+const bulk = {
+  model: "gpt-6-luna",
+  applyToExistingAgents: true,
+  maxMinutes: 12,
+};
+
+test("the review keeps the selected key only for the same provider", async () => {
+  const { store, agent, keys } = fixture("vanilla", ["anthropic", "openai"]);
+  keys.push({ ...keys[0]!, id: "team", name: "Team", is_default: false });
+  await store.update("agent", agent.id, {
+    execution: "local_worker",
+    connectorId: randomUUID(),
+    providerKeyId: "team",
+  });
+  const same = await request(
+    store,
+    path,
+    { ...bulk, model: "claude-opus-5-5" },
+    "PATCH",
+    409,
+  );
+  assert.equal(same.schedules[0].keyName, "Team");
+  const other = await request(store, path, bulk, "PATCH", 409);
+  assert.equal(other.schedules[0].keyName, "Main");
+});
+
+test("the payment review covers the complete bulk change", async () => {
+  const { store, agent, defaults } = fixture("vanilla", ["openai"]);
+  const review = await request(store, path, bulk, "PATCH", 409);
+  assert.equal(review.code, "schedule_payment_confirmation_required");
+  assert.equal(review.model, bulk.model);
+  assert.deepEqual(review.schedules, [
+    {
+      id: agent.id,
+      name: agent.name,
+      from: "prepaid",
+      to: "customer_key",
+      provider: "openai",
+      keyName: "Main",
+      scheduled: true,
+      execution: "openai_hosted",
+    },
+  ]);
+  assert.match(review.revision, /^[a-f0-9]{64}$/);
+  assert.deepEqual(defaults, []);
+  assert.deepEqual(await store.get("agent", agent.id), agent);
+  const confirmed = { ...bulk, confirmScheduleChanges: review.revision };
+  const saved = await request(store, path, confirmed);
+  assert.deepEqual(defaults, [{ model: bulk.model, maxMinutes: 12 }]);
+  assert.equal(saved.agentModels.updated.length, 1);
+  assert.equal(
+    (await store.get("agent", agent.id)).schedulePaymentMethod,
+    "customer_key",
+  );
+  const again = await request(store, path, confirmed, "PATCH", 409);
+  assert.deepEqual(again.schedules, []);
+  assert.equal(defaults.length, 1);
+});
+
+test("confirmation follows the current agents, workspace and request", async () => {
+  const { store, agent, defaults, rows } = fixture("vanilla", [
+    "openai",
+    "google",
+  ]);
+  const review = await request(store, path, bulk, "PATCH", 409);
+  const confirm = { ...bulk, confirmScheduleChanges: review.revision };
+  const stale = async (patch = {}, expected = 1) => {
+    const before = await store.get("agent", agent.id);
+    const updated = await request(
+      store,
+      path,
+      { ...confirm, ...patch },
+      "PATCH",
+      409,
+    );
+    assert.notEqual(updated.revision, review.revision);
+    assert.equal(updated.schedules.length, expected);
+    assert.deepEqual(await store.get("agent", agent.id), before);
+    assert.deepEqual(defaults, []);
+    return updated.schedules[0];
+  };
+  assert.equal((await stale({ model: "gemini-4-carbon" })).provider, "google");
+  await stale({ model: "claude-sonnet-5-5" }, 0);
+  await stale({ maxMinutes: 15 });
+  const wrong = await request(
+    store,
+    path,
+    { ...bulk, confirmScheduleChanges: "unrecognized" },
+    "PATCH",
+    409,
+  );
+  assert.deepEqual(wrong, review);
+  const another = Object.assign(Object.create(store) as PostgresStore, {
+    owner: "clerk:user_other",
+  });
+  const foreign = await request(another, path, confirm, "PATCH", 409);
+  assert.deepEqual(foreign.schedules, review.schedules);
+  assert.notEqual(foreign.revision, review.revision);
+  const other = { ...agent, id: randomUUID(), name: "Daily review" };
+  rows.push({ data: other, archived: false });
+  await stale({}, 2);
+  rows.pop();
+  rows[0]!.archived = true;
+  await stale({}, 0);
+  rows[0]!.archived = false;
+  await store.update("agent", agent.id, { name: "New name" });
+  assert.equal((await stale()).name, "New name");
+  await store.update("agent", agent.id, {
+    name: agent.name,
+    execution: "local_worker",
+    connectorId: randomUUID(),
+  });
+  assert.equal((await stale()).execution, "local_worker");
+  await store.update("agent", agent.id, {
+    execution: undefined,
+    connectorId: undefined,
+    schedulePaymentMethod: "customer_key",
+  });
+  await stale({}, 0);
+});
+
+test("provider keys are checked before listing schedules", async () => {
+  const { store, agent, defaults } = fixture();
+  await assert.rejects(request(store, path, bulk), /needs an OpenAI key/);
+  delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
+  try {
+    await assert.rejects(request(store, path, bulk), /needs an OpenAI key/);
+  } finally {
+    process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "offline-test";
+  }
+  await store.update("agent", agent.id, {
+    execution: "local_worker",
+    connectorId: randomUUID(),
+  });
+  await assert.rejects(
+    request(store, path, { ...bulk, model: "claude-opus-5-5" }),
+    /needs an Anthropic key/,
+  );
+  assert.deepEqual(defaults, []);
+});
 
 test("changing to GPT requires choosing a provider key for the schedule", async () => {
   const save = editor();

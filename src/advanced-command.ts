@@ -169,8 +169,21 @@ export function parseAdvancedCommand(text: string): AdvancedRequest | null {
 export async function resolveAdvancedCommand(
   text: string,
   agents: (name: string) => Promise<{ id: string; name: string }[]>,
+  options: { showsScheduleChanges?: boolean } = {},
 ): Promise<AdvancedRequest | null> {
   const parsed = parseAdvancedCommand(text);
+  // Web and chat commands show only the error message, not the list to review.
+  if (
+    !options.showsScheduleChanges &&
+    parsed?.method === "PATCH" &&
+    /^\/(?:v1\/)?account\/launch-defaults\/?$/.test(parsed.path) &&
+    parsed.body &&
+    typeof parsed.body === "object" &&
+    "confirmScheduleChanges" in parsed.body
+  )
+    throw Error(
+      "Use the API or CLI to confirm the switch from Lux credits to a provider key.",
+    );
   if (parsed) return parsed;
   const command = text.trim().split(/\s/, 1)[0]?.toLowerCase();
   const isModel = command === "model",
