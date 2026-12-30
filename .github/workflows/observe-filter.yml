@@ -1,7 +1,7 @@
-name: Compare synthetic actions and failed rows
+name: Identify synthetic browser startup failures
 on:
   push:
-    branches: [ci/synthetic-action-537b4d43-0758b71f]
+    branches: [ci/synthetic-launch-537b4d43-1f24384e]
 permissions: {}
 jobs:
   worker:
@@ -114,149 +114,148 @@ jobs:
           df -h "$HOME"
           free -b
           test "$(podman info --format '{{.Host.CgroupsVersion}}')" = v2
-      - name: Observe each viewport in a separate offline worker
+      - name: Start the action browser once in the offline worker
         if: success() && steps.smoke.outcome == 'success'
         run: |
           set -euo pipefail
           exec 3>&1 >/dev/null 2>&1
           tools="$RUNNER_TEMP/tools"
           test "$(git write-tree)" = 1c7e421e95364853dea65a21994eddc233e24e26
-          test "$(git rev-parse :test/traces-browser.ts)" = 86169301c87fb081f6940ff4e1a2e386dea59d59
+          test "$(git rev-parse :src/browser-network.ts)" = c19b12640729399d7333df38083fa988d0060a33
+          test "$(git rev-parse :src/executor.ts)" = 457c807a716a5b3a87a4b27b8819b3c0ce805213
           git diff --exit-code "$BASE" -- test/traces-browser.ts test/target.ts test/local-server.ts web src
           base=$(git commit-tree "$BASE^{tree}" -m base)
           head=$(git commit-tree "$(git write-tree)" -p "$base" -m candidate)
-          printf '%s\n' 'import { registerHooks, stripTypeScriptTypes } from "node:module";
-          import { readFileSync } from "node:fs";
-          import { pathToFileURL } from "node:url";
-          const fixture = pathToFileURL("test/traces-browser.ts").href;
-          const allowed = /^(?:(?:before|after) (?:browser|open_page|unknown_tool) (?:pass|fail|absent)|action (?:browser|unknown_tool) (?:pass|fail) (?:none|unknown_tool|sandbox_denied|namespace_denied|launch_missing|threads|launch_timeout|launch_other|page_closed|proxy|navigation|timeout|scope|validation|permission|network|other)|login (?:reached|unreached)|filter (?:pass|fail|other_failure))$/;
-          function emit(line) {
-            if (allowed.test(line)) process.stdout.write(line + "\n");
+          printf '%s\n' 'import { ChildProcess } from "node:child_process";
+          import { basename } from "node:path";
+          import { errorMonitor } from "node:events";
+
+          let stage = "imports";
+          let spawned = false;
+          let launched = false;
+          let status = "not_started";
+          const causes = new Set();
+          const stages = new Set();
+          const signalNames = new Set(["SIGABRT","SIGBUS","SIGILL","SIGKILL","SIGSEGV","SIGSYS","SIGTERM","SIGTRAP","SIGFPE","SIGPIPE"]);
+          function exitStatus(code, signal) {
+            if (signalNames.has(signal)) return signal;
+            if (Number.isInteger(code) && code >= 0 && code <= 255) return String(code);
+            return "unknown";
           }
-          function category(error) {
-            if (error === "Unknown tool.") return "unknown_tool";
-            if (/failed to move to new namespace|failed to unshare|cannot create (?:a )?new user namespace|user namespaces? (?:are )?(?:disabled|not supported)|unshare.*operation not permitted/i.test(error)) return "namespace_denied";
-            if (/no usable sandbox|chromium sandboxing failed|sandbox.*(?:not supported|not configured|permission denied)|setuid sandbox|zygote_host_impl_linux.*operation not permitted/i.test(error)) return "sandbox_denied";
-            if (/executable doesn'\''t exist|browser.*executable not found|missing dependencies/i.test(error)) return "launch_missing";
-            if (/resource temporarily unavailable|pthread_create|eagain|cannot fork/i.test(error)) return "threads";
-            if (/browserType\.launch/i.test(error)) return /timeout/i.test(error) ? "launch_timeout" : "launch_other";
-            if (/target page, context or browser has been closed|page crashed/i.test(error)) return "page_closed";
-            if (/proxy|tunnel_connection/i.test(error)) return "proxy";
-            if (/timeout|timed out|did not finish loading/i.test(error)) return "timeout";
-            if (/outside (?:this test|the|project)|origin is not|out of scope|not in scope|private address|local address/i.test(error)) return "scope";
-            if (/invalid_type|invalid_value|invalid_format|required field|expected string/i.test(error)) return "validation";
-            if (/operation not permitted|permission denied|eacces|eperm/i.test(error)) return "permission";
-            if (/net::err_|econnrefused|econnreset|enotfound/i.test(error)) return "network";
-            if (/page\.goto|navigation/i.test(error)) return "navigation";
-            return "other";
+          // Only the categories survive the observer. Never retain subprocess text.
+          function classify(line) {
+            if (line.includes("<launching>") || line.includes("--remote-debugging-pipe")) return;
+            const fatal = /fatal:|:fatal|check failed|fatal error|assertion .*failed|:error:|error while loading/i.test(line);
+            if (/failed to move to new namespace|moveToNewUserNS|failed to unshare|unshare\(|create.*user namespace|user namespace.*(?:disabled|not supported)|cannot create.*namespace|clone.*namespace|namespace_sandbox/i.test(line)) stages.add("namespace");
+            if (/no usable sandbox|chromium sandboxing failed|setuid sandbox|suid sandbox|chrome-sandbox|setuid_sandbox|sandbox_host/i.test(line)) stages.add("sandbox_setup");
+            if (/zygote_host_impl|zygote_communication|zygote_linux|zygote_main|failed to launch zygote|zygote process/i.test(line)) stages.add("zygote");
+            if (/sandbox_linux\.cc|credentials\.cc|sandbox::credentials|sandbox::namespace|initializeSandbox|sandbox\.cc/i.test(line)) stages.add("sandbox_init");
+            if (/seccomp|bpf_dsl/i.test(line)) stages.add("syscall_filter");
+            if (/crashpad.*(?:required|failed|error)|crashpad_handler:/i.test(line)) stages.add("crash_handler");
+            if (/processsingleton|user data directory|cannot create.*profile|profile.*(?:in use|failed)/i.test(line)) stages.add("profile");
+            if (/error while loading shared libraries|symbol lookup error|cannot open shared object|version .*not found|missing dependencies/i.test(line)) stages.add("runtime_loader");
+            if (/missing x server|cannot open display/i.test(line)) stages.add("display");
+            if (/remote debugging pipe.*(?:closed|not open)|protocol error|browser\.getversion|pipe.*broken/i.test(line)) stages.add("handshake");
+            if (/no usable sandbox|chromium sandboxing failed|sandbox.*not supported/i.test(line)) causes.add("sandbox_unavailable");
+            if (/setuid.*not configured|suid.*not configured/i.test(line)) causes.add("sandbox_helper");
+            if (/failed to move to new namespace|failed to unshare|movetonewuserns|user namespaces? (?:disabled|not supported)/i.test(line)) causes.add("namespace_creation");
+            if (/operation not permitted|\bEPERM\b/i.test(line)) causes.add("not_permitted");
+            if (/permission denied|\bEACCES\b/i.test(line)) causes.add("permission_denied");
+            if (/invalid argument|\bEINVAL\b/i.test(line)) causes.add("invalid_argument");
+            if (/function not implemented|\bENOSYS\b/i.test(line)) causes.add("unsupported_syscall");
+            if (/resource temporarily unavailable|\bEAGAIN\b|pthread_create|cannot fork/i.test(line)) causes.add("process_limit");
+            if (/cannot allocate memory|out of memory|\bENOMEM\b/i.test(line)) causes.add("memory");
+            if (/no space left|\bENOSPC\b/i.test(line)) causes.add("disk_full");
+            if (/read-only file system|\bEROFS\b/i.test(line)) causes.add("read_only");
+            if (/too many open files|\bEMFILE\b/i.test(line)) causes.add("file_limit");
+            if (/executable doesn.t exist|spawn .*ENOENT|executable not found/i.test(line)) causes.add("missing_binary");
+            if (/error while loading shared libraries|cannot open shared object|missing dependencies/i.test(line)) causes.add("missing_library");
+            if (/symbol lookup error|version .*not found/i.test(line)) causes.add("library_version");
+            if (/crashpad.*database is required/i.test(line)) causes.add("crash_database");
+            if (/timeout .*exceeded|timed out/i.test(line)) causes.add("timeout");
+            if (/check failed|assertion .*failed/i.test(line)) causes.add("check_failed");
+            if (/bad system call/i.test(line)) causes.add("syscall_denied");
+            if (/failed to (?:fork|clone)|clone\(\) failed/i.test(line)) causes.add("clone_failed");
+            if (fatal && /no such file or directory/i.test(line) && !/dbus|bus\.cc|d-bus/i.test(line)) causes.add("missing_file");
+            if (fatal && /chroot/i.test(line)) causes.add("chroot_failed");
+            if (fatal && /prctl/i.test(line)) causes.add("prctl_failed");
+            if (fatal && /\/proc\/|procfs/i.test(line)) causes.add("proc_access");
+            if (fatal && /\/dev\/shm|shared memory/i.test(line)) causes.add("shared_memory");
+            if (fatal && /fontconfig/i.test(line)) causes.add("font_config");
+            if (fatal && /icu.*data/i.test(line)) causes.add("icu_data");
+            if (fatal && /file.*descriptor|bad fd/i.test(line)) causes.add("descriptor");
+            if (fatal && /running as root/i.test(line)) causes.add("root_refused");
           }
-          globalThis.observeResult = (action, result, target) => {
-            const browser = action.call_id === "page-call" && action.name === "browser";
-            if (!browser && !(action.call_id === "failed-call" && action.name === "unknown_tool")) return;
-            const label = browser ? "browser" : "unknown_tool";
-            emit("action " + label + " " + (result.success === true ? "pass none" : "fail " + category(result.error)));
-            if (browser) emit(target.requests.some(r => r.path === "/login" && r.method === "GET") ? "login reached" : "login unreached");
-          };
-          function observe() {
-            function rows() {
-              const states = {browser:"absent", unknown_tool:"absent"};
-              for (const button of document.querySelectorAll(".trace-step-button")) {
-                if (!button.checkVisibility({visibilityProperty:true})) continue;
-                const name = button.querySelector(".trace-step-label")?.firstChild?.nodeValue;
-                const state = button.querySelector(".trace-result.trace-failed") ? "fail" : "pass";
-                if (name === "Open page") {
-                  delete states.browser;
-                  states.open_page = state;
-                }
-                if (name === "Call browser") states.browser = state;
-                if (name === "Call unknown tool") states.unknown_tool = state;
-              }
-              return states;
-            }
-            document.addEventListener("click", event => {
-              const button = event.target.closest?.("button");
-              if (!button?.closest('\''[aria-label="Trace filter"]'\'') || button.textContent !== "Failed steps") return;
-              const before = rows();
-              const observer = new MutationObserver(() => {
-                if (button.getAttribute("aria-pressed") !== "true") return;
-                observer.disconnect();
-                for (const [key, state] of Object.entries(before)) console.debug("before " + key + " " + state);
-                for (const [key, state] of Object.entries(rows())) console.debug("after " + key + " " + state);
+          // Delegate the original call once, unchanged. Watch only the Chromium child.
+          const spawn = ChildProcess.prototype.spawn;
+          ChildProcess.prototype.spawn = function(...args) {
+            const result = Reflect.apply(spawn, this, args);
+            if (/^(?:headless_shell|chrome-headless-shell|chrome|chromium|chromium-headless-shell)$/.test(basename(this.spawnfile || ""))) {
+              stage = "spawn";
+              this.once(errorMonitor, error => classify(error.message));
+              this.once("spawn", () => { spawned = true; stage = "browser_startup"; status = "unknown"; });
+              this.once("exit", (code, signal) => { status = exitStatus(code, signal); });
+              this.stderr?.on("data", bytes => {
+                for (const line of bytes.toString().split(/\r?\n/)) classify(line);
               });
-              observer.observe(button, {attributes:true, attributeFilter:["aria-pressed"]});
-            }, {capture:true, passive:true});
-          }
-          globalThis.observeFixture = async page => {
-            page.on("console", message => {
-              if (message.type() === "debug") emit(message.text());
-            });
-            await page.addInitScript(observe);
+            }
+            return result;
           };
-          globalThis.filterPassed = () => emit("filter pass");
-          process.on("uncaughtExceptionMonitor", error => {
-            if (error?.code === "ERR_ASSERTION" && /test\/traces-browser\.ts:366:/.test(error.stack || "")) {
-              emit(error.actual === 2 && error.expected === 1 ? "filter fail" : "filter other_failure");
+          try {
+            const {browserTrustHome, startBrowser} = await import("./src/browser-network.ts");
+            stage = "trust";
+            let home;
+            try { home = browserTrustHome(); } catch {}
+            stage = "launch";
+            const browser = await startBrowser(home ? {env:{...process.env, HOME:home}} : {});
+            launched = true;
+            stage = "close";
+            await browser.close();
+            stage = "ready";
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "";
+            for (const line of message.split(/\r?\n/)) classify(line);
+            if (message.includes("<launched>") && !spawned) stage = "browser_startup";
+            if (message.includes("<launching>") && stage === "launch") stage = "spawn";
+            if (stage === "launch" && /certificate|x509|keypair/i.test(message)) stage = "certificate";
+            const closed = message.match(/<process did exit: exitCode=(\d+|null), signal=(SIG[A-Z]+|null)>/);
+            if (closed && !spawned) status = exitStatus(closed[1] === "null" ? null : Number(closed[1]), closed[2]);
+            process.exitCode = 1;
+          } finally {
+            ChildProcess.prototype.spawn = spawn;
+          }
+          process.once("beforeExit", () => {
+            console.log("startup", stage);
+            if (!launched || stage !== "ready") {
+              for (const value of stages) console.log("stage", value);
+              if (causes.size === 0) causes.add("unclassified");
+              for (const value of causes) console.log("cause", value);
             }
-          });
-          registerHooks({
-            load(url, context, next) {
-              if (url !== fixture) return next(url, context);
-              const lines = readFileSync(new URL(url), "utf8").split("\n");
-              const width = process.argv[2];
-              if (!["1440","390"].includes(width) ||
-                  lines[48].trim() !== "app.runner.api.result = async () => {};" ||
-                  lines[242].trim() !== "for (const width of [1440, 390]) {" ||
-                  lines[365].trim() !== '\''assert.equal(await page.locator(".trace-step-button").count(), 1);'\'' ||
-                  lines[571] !== "} finally {") throw Error();
-              const assertions = lines.filter(line => /\bassert\b/.test(line));
-              lines[48] = "  app.runner.api.result = async (_, action, result) => { globalThis.observeResult(action, result, target); };";
-              lines[231] += " await globalThis.observeFixture(page);";
-              lines[242] = "  for (const width of [" + width + "]) {";
-              lines[366] = "    globalThis.filterPassed(); " + lines[366];
-              // No screenshot or preview artifacts. Keep all original assertions including export checks.
-              for (const from of [291,401,428,439,476]) {
-                if (!lines[from-1].includes(".screenshot(")) throw Error();
-                lines.fill("", from-1, from+3);
-              }
-              lines.fill("", 480, 500);
-              lines.fill("", 505, 571);
-              if (JSON.stringify(assertions) !== JSON.stringify(lines.filter(line => /\bassert\b/.test(line)))) throw Error();
-              return {format:"module", shortCircuit:true, source:stripTypeScriptTypes(lines.join("\n"))};
-            }
-          });' > "$tools/observer.mjs"
-          # Use the pinned worker isolation and cleanup separately for each viewport.
+            console.log("browser_exit", status);
+          });' > "$tools/launch.mjs"
+          # Retain the pinned worker's setup, isolation, time limits, offline install and cleanup.
           {
             sed -n '25,39p;44,51p;174,204p' scripts/mini-backup.mjs
-            printf '%s\n' '  const preload = "data:text/javascript;base64," + Buffer.from(readFileSync(process.env.OBSERVER)).toString("base64");
-            const commands = [
-              ["bash", ["scripts/ci-browser-tools.sh", "browser"]],
-              ["bun", ["scripts/build-web.mjs"]],
-              ["node", ["--import", preload, "test/traces-browser.ts", process.argv[4]]]
-            ];'
+            printf '%s\n' '  const commands = [["node", ["--input-type=module", "-e", readFileSync(process.env.PROBE, "utf8")]]];'
             sed -n '210,254p' scripts/mini-backup.mjs
-            printf '%s\n' '      outputTail: command === "node" ? (child.stdout ?? "").split(/\r?\n/).filter(line => /^(?:(?:before|after) (?:browser|open_page|unknown_tool) (?:pass|fail|absent)|action (?:browser|unknown_tool) (?:pass|fail) (?:none|unknown_tool|sandbox_denied|namespace_denied|launch_missing|threads|launch_timeout|launch_other|page_closed|proxy|navigation|timeout|scope|validation|permission|network|other)|login (?:reached|unreached)|filter (?:pass|fail|other_failure))$/.test(line)).join("\n") : "",'
+            printf '%s\n' '      outputTail: command === "node" ? (child.stdout ?? "").split(/\r?\n/).filter(line => allowed.test(line)).join("\n") : "",'
             sed -n '259,428p' scripts/mini-backup.mjs
-            printf '%s\n' 'try {
+            printf '%s\n' 'const allowed = /^(?:startup (?:imports|trust|certificate|launch|spawn|browser_startup|close|ready)|stage (?:namespace|sandbox_setup|zygote|sandbox_init|syscall_filter|crash_handler|profile|runtime_loader|display|handshake)|cause (?:sandbox_unavailable|sandbox_helper|namespace_creation|not_permitted|permission_denied|invalid_argument|unsupported_syscall|process_limit|memory|disk_full|read_only|file_limit|missing_binary|missing_library|library_version|crash_database|timeout|check_failed|syscall_denied|clone_failed|missing_file|chroot_failed|prctl_failed|proc_access|shared_memory|font_config|icu_data|descriptor|root_refused|unclassified)|browser_exit (?:[0-9]{1,3}|SIGABRT|SIGBUS|SIGILL|SIGKILL|SIGSEGV|SIGSYS|SIGTERM|SIGTRAP|SIGFPE|SIGPIPE|not_started|unknown))$/;
+          try {
             const receipt = {baseSha: process.argv[2], head: process.argv[3], steps: []};
-            const width = process.argv[4];
-            if (!["1440","390"].includes(width)) throw Error();
             runChecks(receipt);
-            const result = receipt.steps.find(step => step.command.endsWith(" test/traces-browser.ts " + width));
-            const rows = (result?.outputTail || "").split(/\r?\n/).filter(line => /^(?:(?:before|after) (?:browser|open_page|unknown_tool) (?:pass|fail|absent)|action (?:browser|unknown_tool) (?:pass|fail) (?:none|unknown_tool|sandbox_denied|namespace_denied|launch_missing|threads|launch_timeout|launch_other|page_closed|proxy|navigation|timeout|scope|validation|permission|network|other)|login (?:reached|unreached)|filter (?:pass|fail|other_failure))$/.test(line));
-            for (const row of rows) console.log(width, row);
+            const result = receipt.steps.find(step => step.command.startsWith("node --input-type=module "));
+            const labels = (result?.outputTail || "").split(/\r?\n/).filter(line => allowed.test(line));
+            for (const line of labels) console.log(line);
+            if (result) console.log("probe_exit", result.exitCode);
+            else console.log("startup worker_setup");
             if (receipt.steps.some(step => step.exitCode !== 0) ||
-                !rows.some(row => row.startsWith("action browser ")) ||
-                !rows.some(row => row.startsWith("action unknown_tool ")) ||
-                !rows.some(row => row.startsWith("before ")) ||
-                !rows.some(row => row.startsWith("after ")) ||
-                !rows.includes("filter pass")) process.exitCode = 1;
+                !labels.includes("startup ready") ||
+                !labels.some(line => line.startsWith("browser_exit "))) process.exitCode = 1;
           } catch {
+            console.log("startup worker_setup");
             process.exitCode = 1;
           }'
-          } > scripts/observe-filter.mjs
-          status=0
-          for width in 1440 390; do
-            env -i HOME="$HOME" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" PATH="$tools:/usr/bin:/bin" LUX_MINI_CHECK_IMAGE="$LUX_MINI_CHECK_IMAGE" OBSERVER="$tools/observer.mjs" \
-              node scripts/observe-filter.mjs "$base" "$head" "$width" >&3 || status=1
-          done
-          exit "$status"
+          } > scripts/observe-startup.mjs
+          env -i HOME="$HOME" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" PATH="$tools:/usr/bin:/bin" LUX_MINI_CHECK_IMAGE="$LUX_MINI_CHECK_IMAGE" PROBE="$tools/launch.mjs" \
+            node scripts/observe-startup.mjs "$base" "$head" >&3
