@@ -43235,11 +43235,19 @@
       "number": 1955,
       "head": "d989d53b9895020fc4065625c900f756c964e962",
       "devSha": "d989d53b9895020fc4065625c900f756c964e962",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-30T04:21:10.749Z",
       "requestedAt": "2026-12-30T04:20:55.000Z",
       "separateRelease": true,
-      "checkId": 163025645059
+      "checkId": 163025645059,
+      "base": "826fb48abe00569afe7310a14007f29a52c47762",
+      "candidate": {
+        "sha": "18d76f0ad4fbbfed26ddef2f2c553284d4102221",
+        "tree": "16ac544396fe44749993e5dbeff2ac028d1f2e8e",
+        "base": "826fb48abe00569afe7310a14007f29a52c47762",
+        "head": "d989d53b9895020fc4065625c900f756c964e962",
+        "branch": "lux-queue/candidate/1955-d989d53b9895-826fb48abe00"
+      }
     }
   ],
   "release": null,
