@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PullReference, type PullState } from "./pull-reference.tsx";
+import { PullRequestIcon } from "./icons.tsx";
 import { Button, LinkButton } from "./arc/button.tsx";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import type { RequestFn } from "./model.ts";
@@ -24,6 +26,8 @@ type Status = {
     createdAt?: string;
     maxMinutes?: number;
     error?: string;
+    published?: boolean;
+    mergeVerification?: "started" | "unavailable";
     publicationPending?: boolean;
     repair: RepairPlan;
     result?: RepairResult;
@@ -255,6 +259,17 @@ export function Repairs({
               : phase === "setup"
                 ? "Let Lux draft this fix"
                 : "Fix this bug";
+  if (findingId && phase === "draft" && latest?.result && latest.published)
+    return (
+      <PublishedFix
+        key={latest.id}
+        result={latest.result}
+        repository={latest.repair.repository}
+        merged={!!latest.mergeVerification}
+        installationId={status?.settings.installationId}
+        request={request}
+      />
+    );
   if (findingId && phase === "draft" && latest?.result)
     return (
       <LayerCard className="panel repair-panel finding-fix-panel">
@@ -477,5 +492,115 @@ export function Repairs({
         </p>
       ) : null}
     </LayerCard>
+  );
+}
+
+function PublishedFix({
+  repository,
+  result,
+  merged,
+  installationId,
+  request,
+}: {
+  repository: string;
+  result: RepairResult;
+  merged: boolean;
+  installationId?: number;
+  request: RequestFn;
+}) {
+  const [state, setState] = useState<PullState | undefined>(
+    merged ? "Merged" : undefined,
+  );
+  const [retry, setRetry] = useState(0);
+  const [error, setError] = useState("");
+  const id = String(result.number);
+  useEffect(() => {
+    if (merged) {
+      setState("Merged");
+      return;
+    }
+    let active = true,
+      reading = false;
+    const refresh = async () => {
+      if (reading || document.visibilityState === "hidden") return;
+      reading = true;
+      try {
+        const installation =
+          installationId ||
+          (
+            await request<{
+              installations: {
+                installation_id: number;
+                account_login: string;
+              }[];
+            }>("/api/reviews")
+          ).installations.find(
+            (item) =>
+              item.account_login.toLowerCase() ===
+              repository.split("/")[0]?.toLowerCase(),
+          )?.installation_id;
+        if (!installation)
+          throw new Error("Connect GitHub to refresh this pull request.");
+        const feed = await request<import("../src/reviews.ts").ReviewFeed>(
+          "/api/reviews/search",
+          "POST",
+          { installationId: installation, repository, number: result.number },
+        );
+        if (!active) return;
+        const pull = feed.bugs.find((item) => item.id === id);
+        if (feed.closed?.id === id)
+          setState(feed.closed.merged ? "Merged" : "Closed");
+        else if (pull?.publication) setState(pull.draft ? "Draft" : "Open");
+        else
+          throw new Error(
+            "Review unavailable. Check the pull request on GitHub.",
+          );
+        setError("");
+      } catch (e) {
+        if (active)
+          setError(
+            e instanceof Error
+              ? e.message
+              : "Check the pull request on GitHub.",
+          );
+      } finally {
+        reading = false;
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 60000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [merged, id, installationId, repository, request, result.number, retry]);
+  return (
+    <div className="review-fix-links">
+      {state ? (
+        <PullReference id={id} state={state} url={result.url} />
+      ) : (
+        <a href={result.url} target="_blank" rel="noreferrer">
+          #{id} · Open in GitHub
+        </a>
+      )}
+      {state && state !== "Merged" && state !== "Closed" && !error && (
+        <LinkButton
+          icon={<PullRequestIcon />}
+          href={reviewPath(repository, id)}
+        >
+          Review fix
+        </LinkButton>
+      )}
+      {error && (
+        <>
+          <span role="alert">{error}</span>
+          <Button size="sm" onClick={() => setRetry((v) => v + 1)}>
+            Retry status
+          </Button>
+        </>
+      )}
+    </div>
   );
 }

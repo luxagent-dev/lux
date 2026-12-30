@@ -2076,6 +2076,9 @@ export function Dashboard({
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     restartNotice,
     route,
+    reviewer:
+      workspaces?.profile ||
+      (accountEmail ? { name: accountEmail } : undefined),
     workspaceOwner: selectedOwner ?? workspaces?.current,
     returnFindingId,
     returnDisclosures,
@@ -4022,6 +4025,7 @@ function WorkspaceView(props: {
   fixesRevision: number;
   resumeLinearFindingId?: string;
   clearResumeLinearFinding: () => void;
+  reviewer?: { name: string; photo?: string | null };
   /** The open workspace, for links that name it. */
   workspaceOwner?: string;
 }) {
@@ -4030,6 +4034,7 @@ function WorkspaceView(props: {
       <Reviews
         request={props.request}
         location={props.route}
+        reviewer={props.reviewer}
         canDecide={
           !props.state.permissions || props.state.permissions.includes("admin")
         }
@@ -6546,6 +6551,8 @@ function FindingView({
     (item) => item.key === (finding.queueState || "triage"),
   );
   const displayedState = findingState(finding, workflow);
+  const verifyingMerge =
+    !!finding.fixRequest?.mergedRevision && fixStatus?.state === "checking";
   const focusActions = () =>
     requestAnimationFrame(() => actionsTrigger.current?.focus());
   // A settled check can be followed by another fix attempt.
@@ -6618,7 +6625,9 @@ function FindingView({
                 <SeverityMark level={finding.severity} />
                 <span className="finding-status">
                   <FindingStateMark state={displayedState} />
-                  {displayedState?.name || finding.queueState || "Triage"}
+                  {verifyingMerge
+                    ? "Verifying fix"
+                    : displayedState?.name || finding.queueState || "Triage"}
                 </span>
                 <FindingCheck finding={finding} />
                 <FindingResolutionBadge finding={finding} />
@@ -6653,9 +6662,14 @@ function FindingView({
             status={fixStatus}
             deploys={fixDeploys}
             deployed={!!finding.fixRequest?.deploymentId}
+            merged={!!finding.fixRequest?.mergedRevision}
+            unavailable={!!finding.fixRequest?.checkUnavailable}
             request={request}
             refresh={changed}
-            readOnly={readOnly}
+            readOnly={
+              readOnly ||
+              (!!state.permissions && !state.permissions.includes("run"))
+            }
           />
         ) : null}
         {finding.pullRequest ? (

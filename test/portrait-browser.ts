@@ -31,7 +31,7 @@ try {
         colorScheme,
         reducedMotion: "reduce",
       });
-      await page.goto(app.origin + "/#reviews");
+      await page.goto(app.origin + "/reviews/gholtzap/hexmix/pull/87");
       await page.locator('[data-recording-ready="true"]').waitFor();
       // The workspace follows the system color scheme.
       assert.equal(

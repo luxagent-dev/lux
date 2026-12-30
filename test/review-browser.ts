@@ -267,7 +267,9 @@ try {
     const deadline = Date.now() + 180000;
     for (const viewport of policy.viewports ?? auditViewports) {
       const probe = await browser.newPage({ viewport });
-      await probe.goto(app.origin + "/#reviews");
+      await probe.goto(
+        app.origin + "/reviews/" + headingRepository + "/pull/1",
+      );
       await probe.locator("[data-review-ready]").waitFor();
       const resolved = await onPage(probe, policy);
       await probe.close();
@@ -293,7 +295,11 @@ try {
             "--json",
           ],
           {
-            env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
+            env: {
+              ...process.env,
+              LUX_UI_URL:
+                app.origin + "/reviews/" + headingRepository + "/pull/1",
+            },
             timeout: Math.max(1, deadline - Date.now()),
             stdio: ["ignore", outputFile.fd, "inherit"],
           },

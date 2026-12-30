@@ -1,3 +1,6 @@
+import { PullReference } from "./pull-reference.tsx";
+import { Avatar } from "./personal-menu.tsx";
+import { MergedPullIcon, OpenPullIcon, ArrowLeftIcon } from "./icons.tsx";
 import { Progress } from "./uiarc/progress/progress";
 import ArcButton from "./uiarc/button/button";
 import { ReadError, readFailure, useRead } from "./read-error.tsx";
@@ -72,12 +75,14 @@ type Connection = {
 };
 type Repository = { id: number; full_name: string };
 export function Reviews({
+  reviewer,
   canDecide,
   request,
   location,
 }: {
   request: RequestFn;
   location: ReviewLocation;
+  reviewer?: { name: string; photo?: string | null };
   canDecide: boolean;
 }) {
   const [connection, setConnection] = useState<Connection>();
@@ -356,6 +361,7 @@ export function Reviews({
       {repository && installation > 0 && (
         <ReviewSession
           canDecide={canDecide}
+          reviewer={reviewer}
           key={`${installation}:${repository}`}
           installationId={installation}
           repository={repository}
@@ -367,6 +373,7 @@ export function Reviews({
   );
 }
 function ReviewSession({
+  reviewer,
   canDecide,
   installationId,
   repository,
@@ -374,6 +381,7 @@ function ReviewSession({
   request,
 }: {
   installationId: number;
+  reviewer?: { name: string; photo?: string | null };
   repository: string;
   number?: string;
   canDecide: boolean;
@@ -446,7 +454,7 @@ function ReviewSession({
       setExpanded(true);
     }
   }
-  const selectedId = number || bugs[0]?.id;
+  const selectedId = number;
   const bug = bugs.find((item) => item.id === selectedId),
     index = bugs.findIndex((item) => item.id === selectedId);
   useEffect(() => {
@@ -520,7 +528,10 @@ function ReviewSession({
   }, []);
   useEffect(() => {
     root.current?.querySelectorAll("video").forEach((v) => v.pause());
-    if (number && bugs.some((item) => item.id === number)) {
+    if (
+      number &&
+      bugs.some((item) => item.id === number && !item.publication)
+    ) {
       setLoading(false);
       setError("");
     } else void load(1, number);
@@ -559,16 +570,13 @@ function ReviewSession({
         selected.getBoundingClientRect().left -
         queueRoot.getBoundingClientRect().left;
   }, [selectedId, queueRoot, mobile, bugs]);
-  async function load(
-    nextPage = 1,
-    requestedNumber = bug ? undefined : number,
-  ) {
+  async function load(nextPage = 1, requestedNumber = number, quiet = false) {
     const version = ++revision.current;
     // The color scheme lives in the query string. Changing it leaves the
     // selected review alone, even while a decision refreshes the queue.
     const currentReview = () => dashboardAddress() || window.location.pathname;
     const opened = currentReview();
-    setLoading(true);
+    if (!quiet) setLoading(true);
     setError("");
     try {
       const value = await request<ReviewFeed>("/api/reviews/search", "POST", {
@@ -596,17 +604,40 @@ function ReviewSession({
               ? 1e6
               : order.current.indexOf(b.id)) || oldestReviewFirst(a, b),
       );
-      const preferred = requestedNumber || selectedId;
-      const selected = next.find((item) => item.id === preferred) || next[0];
       setBugs(next);
-      if (currentReview() === opened)
-        navigate(reviewPath(repository, selected?.id), true);
+      if (currentReview() === opened && requestedNumber === "")
+        navigate(reviewPath(repository, next[0]?.id), true);
+      else if (
+        currentReview() === opened &&
+        !number &&
+        !location.pathname.endsWith("/" + repository)
+      )
+        navigate(reviewPath(repository), true);
     } catch (e) {
       if (version === revision.current) setError((e as Error).message);
     } finally {
       if (version === revision.current) setLoading(false);
     }
   }
+  useEffect(() => {
+    const refresh = () => {
+      if (
+        document.visibilityState === "visible" &&
+        !dialog &&
+        !lock.current &&
+        !loading &&
+        !error &&
+        page === 1
+      )
+        void load(1, number, true);
+    };
+    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(refresh, 60000);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(timer);
+    };
+  }, [number, dialog, loading, error, page, request, repository]);
   function select(id: string) {
     navigationFocus.current =
       root.current
@@ -646,25 +677,52 @@ function ReviewSession({
     setBusy(true);
     setSubmitError("");
     try {
-      const result = await request<{ message: string }>(
-        "/api/reviews/decision",
-        "POST",
-        {
-          installationId,
-          repository,
-          number: Number(bug.id),
-          sha: bug.sha,
-          action: dialog,
-          requestId: receipt.current,
-          ...(dialog === "changes" ? { feedback: feedback.trim() } : {}),
-        },
-      );
+      const result = await request<{
+        message: string;
+        verification?: "started" | "unavailable";
+      }>("/api/reviews/decision", "POST", {
+        installationId,
+        repository,
+        number: Number(bug.id),
+        sha: bug.sha,
+        action: dialog,
+        requestId: receipt.current,
+        ...(dialog === "changes" ? { feedback: feedback.trim() } : {}),
+      });
       setHistory((old) => [...old, result.message]);
-      setNotice(result.message);
+      setNotice(
+        result.verification === "unavailable"
+          ? result.message +
+              " Verification unavailable. Open the finding to start a check."
+          : result.verification === "started"
+            ? result.message + " Verifying fix."
+            : result.message,
+      );
       setDialog("");
-      if (revision.current === submitted && root.current) await load();
+      if (revision.current === submitted && root.current) {
+        if ((dialog === "merge" || dialog === "deny") && !bug.publication) {
+          await load(1, "");
+        } else if (dialog === "merge" || dialog === "deny") {
+          setFeed(
+            (old) =>
+              old && {
+                ...old,
+                closed: {
+                  id: bug.id,
+                  merged: dialog === "merge",
+                  findingId: bug.publication?.findingId || "",
+                },
+              },
+          );
+          setBugs((old) => old.filter((item) => item.id !== bug.id));
+        } else await load(1, bug.id, true);
+      }
     } catch (e) {
-      setSubmitError((e as Error).message);
+      if (dialog === "ready" || dialog === "merge") {
+        setDialog("");
+        setNotice((e as Error).message);
+        await load(1, bug.id, true);
+      } else setSubmitError((e as Error).message);
     } finally {
       lock.current = false;
       setBusy(false);
@@ -730,7 +788,10 @@ function ReviewSession({
   }
   const showDialog =
     dialog && (canDecide || dialog === "history" || dialog === "details");
-  const unavailable = !bug || loading || !!error;
+  const unavailable = !bug || busy || loading || !!error;
+  const blocked =
+    !!bug?.publication &&
+    (!bug.checked || !bug.publication.current || !!bug.mergeBlocker);
   const leading = null;
   const trailing = (
     <>
@@ -768,16 +829,31 @@ function ReviewSession({
               Request changes
             </ArcButton>
           </ControlTooltip>
-          <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
+          {bug?.draft && bug.publication ? (
             <ArcButton
               size="sm"
               className="primary-action"
-              disabled={unavailable || !bug?.evidence || bug.draft}
-              onClick={() => open("merge")}
+              disabled={unavailable || blocked}
+              onClick={() => open("ready")}
             >
-              Merge to {feed?.targetBranch || "branch"}
+              <OpenPullIcon />
+              Mark ready
             </ArcButton>
-          </ControlTooltip>
+          ) : (
+            <ControlTooltip
+              label={`Merge to ${feed?.targetBranch || "branch"}`}
+            >
+              <ArcButton
+                size="sm"
+                className="primary-action"
+                disabled={unavailable || !bug?.evidence || bug.draft || blocked}
+                onClick={() => open("merge")}
+              >
+                <MergedPullIcon />
+                Merge to {feed?.targetBranch || "branch"}
+              </ArcButton>
+            </ControlTooltip>
+          )}
         </div>
       )}
     </>
@@ -809,7 +885,7 @@ function ReviewSession({
               <span className="queue-copy">
                 <span>{item.title} </span>
                 <small>
-                  PR #{item.id} · {item.author}
+                  PR #{item.id} · {item.publication ? "Lux" : item.author}
                   {item.draft ? " · Draft" : ""}
                 </small>
               </span>
@@ -828,6 +904,89 @@ function ReviewSession({
       )}
     </div>
   );
+  const closed = feed?.closed;
+  if (!number || closed?.id === number)
+    return (
+      <section
+        className="review-landing"
+        data-review-ready={!loading || undefined}
+      >
+        {closed && number ? (
+          <>
+            <a href={reviewPath(repository)}>
+              <ArrowLeftIcon /> Review queue
+            </a>
+            <PullReference
+              id={closed.id}
+              state={closed.merged ? "Merged" : "Closed"}
+              url={`https://github.com/${repository}/pull/${closed.id}`}
+            />
+            <p role="status">{notice}</p>
+            {closed.findingId && (
+              <a href={`#finding/${closed.findingId}`}>View finding</a>
+            )}
+          </>
+        ) : (
+          <>
+            <h2>Review queue</h2>
+            {error ? (
+              <>
+                <p role="alert">{error}</p>
+                <Button onClick={() => void load()}>Try again</Button>
+              </>
+            ) : null}
+            {bugs.length ? (
+              <>
+                <div className="review-row review-columns">
+                  <span>Pull request</span>
+                  <span>Author</span>
+                  <span>Evidence</span>
+                  <span>Opened</span>
+                </div>
+                {bugs.map((item) => (
+                  <div key={item.id} className="review-row">
+                    <div>
+                      <a
+                        className="review-link"
+                        href={reviewPath(repository, item.id)}
+                      >
+                        {item.title}
+                      </a>
+                      <PullReference
+                        id={item.id}
+                        state={item.draft ? "Draft" : "Open"}
+                        url={item.url}
+                      />
+                    </div>
+                    <span>{item.publication ? "Lux" : item.author}</span>
+                    <span>
+                      {item.evidence?.kind === "video"
+                        ? "Video"
+                        : item.evidence
+                          ? "Before / after"
+                          : "Missing"}
+                    </span>
+                    <span>
+                      {item.createdAt
+                        ? new Date(item.createdAt).toLocaleDateString()
+                        : null}
+                    </span>
+                  </div>
+                ))}
+              </>
+            ) : !loading && !error ? (
+              <p>Nothing waiting for review</p>
+            ) : null}
+            {loading && <p role="status">Loading the review queue…</p>}
+            {feed?.hasMore && (
+              <Button disabled={loading} onClick={() => void load(page + 1)}>
+                Load more PRs
+              </Button>
+            )}
+          </>
+        )}
+      </section>
+    );
   return (
     <div
       className="review-session"
@@ -853,6 +1012,24 @@ function ReviewSession({
       }}
       data-review-ready={!loading || undefined}
     >
+      {bug?.publication && (
+        <div className="review-meta">
+          <a href={reviewPath(repository)}>
+            <ArrowLeftIcon /> Review queue
+          </a>
+          <span>Lux</span>
+          <a href={`#finding/${bug.publication.findingId}`}>View finding</a>
+          <PullReference
+            id={bug.id}
+            state={bug.draft ? "Draft" : "Open"}
+            url={bug.url}
+          />
+          <span role="status">
+            {bug.mergeBlocker ||
+              (bug.draft ? "" : bug.checked ? "Checks passed" : "Checking…")}
+          </span>
+        </div>
+      )}
       <header className="review-header">
         <ControlTooltip label="Review queue">
           <Button
@@ -874,7 +1051,7 @@ function ReviewSession({
           >
             <h2 tabIndex={0} />
           </TruncatedText>
-          {bug && (
+          {bug && !bug.publication && (
             <TruncatedText
               className="review-reference"
               text={`${repository} · PR #${bug.id}${bug.draft ? " · Draft" : ""}`}
@@ -1134,15 +1311,17 @@ function ReviewSession({
             id="review-action-dialog"
             container={fullscreen ? root.current : undefined}
             title={
-              dialog === "merge"
-                ? `Merge to ${feed?.targetBranch}?`
-                : dialog === "deny"
-                  ? "Close this PR?"
-                  : dialog === "changes"
-                    ? "Request changes"
-                    : dialog === "details"
-                      ? "Pull request details"
-                      : "Review history"
+              dialog === "ready"
+                ? "Mark ready for review?"
+                : dialog === "merge"
+                  ? `Merge to ${feed?.targetBranch}?`
+                  : dialog === "deny"
+                    ? "Close this PR?"
+                    : dialog === "changes"
+                      ? "Request changes"
+                      : dialog === "details"
+                        ? "Pull request details"
+                        : "Review history"
             }
             onClose={() => {
               if (!busy) setDialog("");
@@ -1165,22 +1344,33 @@ function ReviewSession({
                 }}
               >
                 <p>
-                  {dialog === "merge"
-                    ? `Merge PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, into ${feed?.targetBranch}.`
-                    : dialog === "deny"
-                      ? `Close PR #${bug?.id}. Its branch and evidence will remain.`
-                      : `PR #${bug?.id}`}
+                  {dialog === "ready"
+                    ? `Mark PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, ready on GitHub.`
+                    : dialog === "merge"
+                      ? `Merge PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, into ${feed?.targetBranch}.`
+                      : dialog === "deny"
+                        ? `Close PR #${bug?.id}. Its branch and evidence will remain.`
+                        : `PR #${bug?.id}`}
                 </p>
                 {dialog === "changes" && (
-                  <Input
-                    label="What should change?"
-                    render={<textarea rows={4} />}
-                    required
-                    maxLength={2000}
-                    value={feedback}
-                    disabled={busy}
-                    onChange={(e) => setFeedback(e.target.value)}
-                  />
+                  <>
+                    <div className="personal-summary">
+                      <Avatar
+                        label={reviewer?.name || "You"}
+                        photo={reviewer?.photo}
+                      />
+                      {reviewer?.name || "You"}
+                    </div>
+                    <Input
+                      label="What should change?"
+                      render={<textarea rows={4} />}
+                      required
+                      maxLength={2000}
+                      value={feedback}
+                      disabled={busy}
+                      onChange={(e) => setFeedback(e.target.value)}
+                    />
+                  </>
                 )}
                 {submitError && (
                   <p role="alert" className="form-error">
@@ -1196,14 +1386,25 @@ function ReviewSession({
                   >
                     Cancel
                   </Button>
-                  <Button type="submit" disabled={busy}>
+                  <Button
+                    type="submit"
+                    disabled={busy}
+                    aria-busy={busy}
+                    aria-live="polite"
+                  >
                     {busy
-                      ? "Sending…"
-                      : dialog === "merge"
-                        ? `Merge to ${feed?.targetBranch}`
-                        : dialog === "deny"
-                          ? "Close pull request"
-                          : "Send request"}
+                      ? dialog === "ready"
+                        ? "Marking ready…"
+                        : dialog === "merge"
+                          ? "Merging…"
+                          : "Sending…"
+                      : dialog === "ready"
+                        ? "Mark ready"
+                        : dialog === "merge"
+                          ? `Merge to ${feed?.targetBranch}`
+                          : dialog === "deny"
+                            ? "Close pull request"
+                            : "Send request"}
                   </Button>
                 </div>
               </form>

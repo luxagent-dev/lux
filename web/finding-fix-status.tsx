@@ -1,3 +1,4 @@
+import { CheckIcon } from "./icons.tsx";
 import { useState } from "react";
 import { Button, LinkButton } from "./arc/button.tsx";
 import { date, type FindingQueueDetail, type RequestFn } from "./model.ts";
@@ -45,6 +46,8 @@ export function FindingFixStatus({
   status,
   deploys,
   deployed,
+  merged,
+  unavailable,
   request,
   refresh,
   readOnly,
@@ -53,6 +56,8 @@ export function FindingFixStatus({
   status: FixStatus;
   deploys: boolean;
   deployed: boolean;
+  merged?: boolean;
+  unavailable?: boolean;
   request: RequestFn;
   refresh: () => Promise<unknown>;
   /** The person's role may follow the check but not start or undo it. */
@@ -90,8 +95,24 @@ export function FindingFixStatus({
       aria-label="Fix check"
     >
       <p>
-        <strong>{labels[status.state]}</strong>{" "}
-        {sentence(status, deploys, deployed, readOnly)}
+        <strong role="status">
+          {merged && status.state === "checking" ? (
+            "Verification in progress"
+          ) : merged && status.state === "passed" ? (
+            <>
+              <CheckIcon /> Fixed
+            </>
+          ) : unavailable && status.state === "waiting_for_deploy" ? (
+            "Verification unavailable"
+          ) : (
+            labels[status.state]
+          )}
+        </strong>{" "}
+        {unavailable && status.state === "waiting_for_deploy"
+          ? readOnly
+            ? "Someone with run access can start a check."
+            : "Start a check to confirm the fix."
+          : sentence(status, deploys, deployed, readOnly)}
       </p>
       <div className="finding-fix-status-actions">
         {readOnly &&

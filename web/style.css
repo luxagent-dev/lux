@@ -2,6 +2,7 @@
    spacing, radii, and shadows. scripts/check-design.mjs enforces this.
    Each color holds its light and dark value; data-mode sets color-scheme. */
 :root {
+  --merged: #ab7df8;
   --arc-control-on: light-dark(#286be1,#347ff1);
   --arc-control-glyph: white;
   --arc-foreground: light-dark(#18181b,#f0f0f0);
