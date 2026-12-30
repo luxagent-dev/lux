@@ -179,13 +179,13 @@ test(
     );
     assert.equal(await deliverProjectIssue(f.pool), false);
     await finding({ severity: "low" });
-    const attemptedAt = new Date().toISOString();
+    const attemptedAt = Date.now();
     const hosted = await finding({
       status: "suspected",
       impact: "Charge",
       suggestedFix: "Remember the request",
       evidenceIds: [randomUUID()],
-      verificationAutoAttemptedAt: attemptedAt,
+      verificationAutoAttemptedAt: new Date(attemptedAt).toISOString(),
     });
     assert.equal((await preview(hosted)).status, 200);
     const metrics = (await call(settings)).data;
@@ -261,14 +261,17 @@ test(
       findingId: string,
       status: string,
       uncertainWrite = false,
+      createdAt = attemptedAt - 1000,
     ) =>
       insert("run", {
         nativeCheck: { findingId },
         state: "completed",
         fixResult: { status },
         uncertainWrite,
-        createdAt: attemptedAt,
+        createdAt: new Date(createdAt).toISOString(),
       });
+    await reproduce(hosted, "still_failing", false, attemptedAt + 1);
+    assert.equal(await deliverProjectIssue(f.pool), false);
     await reproduce(hosted, "still_failing", true);
     assert.equal(await deliverProjectIssue(f.pool), false);
     await reproduce(hosted, "still_failing");
