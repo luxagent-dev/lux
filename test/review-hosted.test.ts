@@ -1,5 +1,11 @@
-import { checkMergedPull } from "../src/github-deployments.ts";
+import { withWorkspaceRequest } from "../src/workspace-request.ts";
 import {
+  checkMergedPull,
+  productionRevision,
+} from "../src/github-deployments.ts";
+import {
+  checkFixesAfterDeploy,
+  markFindingFixed,
   findingFixStatus,
   settleFixRequest,
   verifyMergedPull,
@@ -82,6 +88,10 @@ test(
           permissions: { push: true },
           allow_squash_merge: true,
         });
+      if (path.endsWith("/compare/" + "d".repeat(40) + "..." + "b".repeat(40)))
+        return Response.json({ status: "behind" });
+      if (path.endsWith("/compare/" + "d".repeat(40) + "..." + "c".repeat(40)))
+        return Response.json({ status: "ahead" });
       if (path === "/repos/owner/repo/pulls")
         return Response.json([
           pr,
@@ -431,6 +441,171 @@ test(
         await checkMergedPull(store, webhook, start);
         assert.equal(starts, number - 10);
       }
+      const projectId = randomUUID(),
+        agentId = randomUUID();
+      await insert("project", projectId, { origin: "https://shop.example" });
+      await insert("agent", agentId, { projectId });
+      await store.query(
+        `INSERT INTO lux_deployment_rules(id,owner,installation_id,repository_id,repository_name,agent_id)
+         VALUES(gen_random_uuid(),$1,42,1,$2,$3)`,
+        [owner, input.repository, agentId],
+      );
+      const mergedCommit = "d".repeat(40);
+      const publish = async (number: number, project = projectId) => {
+        const issue = randomUUID(),
+          run = randomUUID();
+        await insert("finding", issue, {
+          projectId: project,
+          runId: source,
+          status: "confirmed",
+        });
+        await insert("run", run, {
+          state: "completed",
+          repair: {
+            findingId: issue,
+            repository: input.repository,
+            revision: 1,
+          },
+          repairResult: { number, commit: sha },
+        });
+        await store.recordPublication(
+          await store.get("run", run),
+          number * 100,
+        );
+        return {
+          issue,
+          run,
+          pull: {
+            ...pr,
+            id: number * 100,
+            number,
+            merged: true,
+            merge_commit_sha: mergedCommit,
+          },
+        };
+      };
+      const checked: string[] = [];
+      const start = async (_tx: PostgresStore, issue: { id: string }) => {
+        checked.push(issue.id);
+        await insert("run", randomUUID(), {
+          state: "queued",
+          fixCheck: { findingId: issue.id },
+        });
+      };
+      const watched = await publish(21);
+      await checkMergedPull(
+        store,
+        {
+          action: "closed",
+          installation: { id: 42 },
+          repository: { full_name: input.repository, default_branch: "main" },
+          pull_request: watched.pull,
+        },
+        start,
+      );
+      assert.deepEqual(
+        checked,
+        [],
+        "A merge must not check the old running app",
+      );
+      const waiting = await store.get("finding", watched.issue);
+      assert.equal(waiting.fixRequest?.autoCheckedAt, undefined);
+      assert.equal(
+        (await findingFixStatus(store, waiting))?.state,
+        "waiting_for_deploy",
+      );
+      assert.equal(
+        (await store.get("run", watched.run)).mergeVerification,
+        "waiting_for_deploy",
+      );
+      await verifyMergedPull(store, input.repository, watched.pull, start);
+      assert.deepEqual(checked, []);
+      const created_at = new Date(Date.now() + 1000).toISOString();
+      const deployed = (sha: string, time = created_at) =>
+        productionRevision(input.repository, "private-review-token", 32, {
+          sha,
+          created_at: time,
+        });
+      const deployment = deployed(mergedCommit);
+      const deploy = (id: string, details = deployment, project = projectId) =>
+        checkFixesAfterDeploy(store, project, id, start, details);
+      assert.deepEqual(
+        await deploy("other-project", deployment, randomUUID()),
+        [],
+      );
+      assert.deepEqual(
+        await deploy("unrelated", {
+          ...deployment,
+          repository: "owner/elsewhere",
+        }),
+        [],
+      );
+      assert.deepEqual(
+        await deploy("stale", deployed(mergedCommit, "2021-01-01T00:00:00Z")),
+        [],
+      );
+      assert.deepEqual(await deploy("rollback", deployed("b".repeat(40))), []);
+      assert.deepEqual(checked, []);
+      assert.equal(
+        await deployed("c".repeat(40)).includes(
+          mergedCommit,
+          waiting.fixRequest!.requestedAt,
+        ),
+        true,
+      );
+      await Promise.all([deploy("production"), deploy("production")]);
+      assert.deepEqual(checked, [watched.issue]);
+      assert.equal(
+        (await store.get("finding", watched.issue)).fixRequest?.deploymentId,
+        "production",
+      );
+      assert.deepEqual(await deploy("later"), []);
+      const manual = await publish(22);
+      await verifyMergedPull(store, input.repository, manual.pull, start);
+      assert.equal(
+        (
+          await call(
+            "/findings/" + manual.issue + "/fix-request/check",
+            "POST",
+            {},
+            ["read"],
+          )
+        ).status,
+        403,
+      );
+      assert.deepEqual(checked, [watched.issue]);
+      const now = await withWorkspaceRequest(
+        new Request(
+          "https://lux.example.test/api/v1/findings/" +
+            manual.issue +
+            "/fix-request/check",
+          { method: "POST" },
+        ),
+        owner,
+        access(["run"]),
+        () => markFindingFixed(store, manual.issue, owner, true, start),
+      );
+      assert.equal(now.fixStatus?.state, "checking");
+      await deploy("after-manual");
+      assert.deepEqual(checked, [watched.issue, manual.issue]);
+      const immediate = await publish(23, randomUUID());
+      await verifyMergedPull(store, input.repository, immediate.pull, start);
+      assert.deepEqual(checked, [watched.issue, manual.issue, immediate.issue]);
+      await store.update("project", projectId, {
+        origin: "https://github.com/owner/repo",
+      });
+      const code = await publish(24);
+      await verifyMergedPull(store, input.repository, code.pull, start);
+      assert.deepEqual(checked, [
+        watched.issue,
+        manual.issue,
+        immediate.issue,
+        code.issue,
+      ]);
+      await store.update("project", projectId, {
+        origin: "https://shop.example",
+      });
+      await store.update("finding", finding, { projectId });
       const decision = {
         ...input,
         number: 7,
@@ -493,6 +668,13 @@ test(
         (await store.get("finding", finding)).fixRequest?.checkUnavailable,
         true,
       );
+      await deploy("after-denied");
+      assert.deepEqual(checked, [
+        watched.issue,
+        manual.issue,
+        immediate.issue,
+        code.issue,
+      ]);
       const mediaPath = feed.bugs[0].evidence.before.replace("/api/v1", "");
       const media = await call(mediaPath, "GET", undefined, ["read"], owner, {
         range: "bytes=2-5",

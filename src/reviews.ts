@@ -312,16 +312,11 @@ export async function decideReview(
     : await applyReviewDecision(api, input);
   // Verification takes the account lock and rechecks the publication.
   // Release the pull request's connection before starting that transaction.
-  const started =
+  const verification =
     store &&
     merged &&
     (await verifyMergedPull(store, input.repository, merged));
-  return {
-    message,
-    ...(started !== undefined && {
-      verification: started ? "started" : "unavailable",
-    }),
-  };
+  return { message, ...(verification && { verification }) };
 }
 
 async function applyReviewDecision(
@@ -454,7 +449,7 @@ async function applyReviewDecision(
       "GitHub did not merge this PR. Check its reviews, branch rules, or merge queue on GitHub.",
       409,
     );
-    return { message, merged: pr };
+    return { message, merged: { ...pr, merge_commit_sha: result.sha } };
   } else if (input.action === "deny")
     await api(`${root}/pulls/${input.number}`, "PATCH", { state: "closed" });
   else {

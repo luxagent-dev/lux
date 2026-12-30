@@ -47,6 +47,7 @@ const eventInput = z.object({
     id,
     environment: z.string(),
     sha: z.string().optional(),
+    created_at: z.string().optional(),
   }),
   deployment_status: z.object({
     id,
@@ -92,6 +93,7 @@ const pull = z.object({
   state: z.string(),
   draft: z.boolean().optional(),
   merged: z.boolean().optional(),
+  merge_commit_sha: z.string().nullish(),
   body: z.string().nullish(),
   html_url: z.string(),
   created_at: z.string(),
@@ -198,7 +200,9 @@ export const gh = {
     }),
   ),
   permission: z.object({ permission: z.string() }),
-  merge: z.object({ merged: z.boolean() }),
+  merge: z.object({ merged: z.boolean(), sha: z.string().optional() }),
+  deploymentRevision: z.object({ sha: z.string(), created_at: z.string() }),
+  comparison: z.object({ status: z.string() }),
 };
 
 export async function github<T>(
@@ -853,6 +857,7 @@ const mergedPull = z.object({
     id,
     number: id,
     merged: z.literal(true),
+    merge_commit_sha: z.string().nullish(),
     head: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) }),
     base: z.object({
       ref: z.string(),
@@ -981,10 +986,48 @@ export async function receiveGithubWebhook(
     }
     await startProductionDeployment(account, rule.id, event.deployment.id, {
       statusId: event.deployment_status.id,
+      deployment: event.deployment,
       repository: event.repository.full_name,
       installationId: event.installation.id,
     });
   }
+}
+
+// Dispatch retries have the deployment ID but no webhook body. Fetch its
+// original creation time and SHA only if a merged fix is actually waiting.
+export function productionRevision(
+  repository: string,
+  token: string,
+  id: number,
+  observed?: { sha?: string; created_at?: string },
+) {
+  let revision = observed;
+  return {
+    repository,
+    async includes(commit: string, requestedAt: string) {
+      revision ??= await github(
+        gh.deploymentRevision,
+        `/repos/${repository}/deployments/${id}`,
+        token,
+      );
+      const { sha, created_at } = revision;
+      if (
+        !sha ||
+        !created_at ||
+        !(Date.parse(created_at) >= Date.parse(requestedAt)) ||
+        !/^[a-f0-9]{40}$/.test(sha) ||
+        !/^[a-f0-9]{40}$/.test(commit)
+      )
+        return false;
+      if (sha === commit) return true;
+      const result = await github(
+        gh.comparison,
+        `/repos/${repository}/compare/${commit}...${sha}?per_page=1`,
+        token,
+      );
+      return result.status === "ahead" || result.status === "identical";
+    },
+  };
 }
 
 // A duplicate webhook never claims a pending event. Only dispatch retries it,
@@ -993,15 +1036,20 @@ async function startProductionDeployment(
   account: PostgresStore,
   ruleId: string,
   deploymentId: number,
-  delivery?: { statusId: number; repository: string; installationId: number },
+  delivery?: {
+    deployment: z.infer<typeof eventInput>["deployment"];
+    statusId: number;
+    repository: string;
+    installationId: number;
+  },
 ) {
   let deployedProject: string | undefined;
-  const readRepository = async (installationId: number, name: string) =>
-    github(
-      gh.repositoryId,
-      `/repos/${name}`,
-      await userAccessToken(account, installationId),
-    );
+  let revision: ReturnType<typeof productionRevision> | undefined;
+  const readRepository = async (installationId: number, name: string) => {
+    const token = await userAccessToken(account, installationId);
+    const repository = await github(gh.repositoryId, `/repos/${name}`, token);
+    return { repository, token };
+  };
   // GitHub can be slow, so ask before holding the account. Skip it for an event
   // that will not start a run.
   const next = (
@@ -1085,7 +1133,7 @@ async function startProductionDeployment(
     }
     await account.query("SAVEPOINT deployment_admission");
     try {
-      const repository = await (asked ??
+      const { repository, token } = await (asked ??
         readRepository(current.installation_id, repositoryName));
       ensure(
         repository.id === Number(current.repository_id),
@@ -1128,6 +1176,12 @@ async function startProductionDeployment(
       );
       await account.query("RELEASE SAVEPOINT deployment_admission");
       deployedProject = agent.projectId;
+      revision = productionRevision(
+        repositoryName,
+        token,
+        deploymentId,
+        delivery?.deployment,
+      );
     } catch (error) {
       await account.query("ROLLBACK TO SAVEPOINT deployment_admission");
       logFailure("A deployment could not start its run", error, {
@@ -1165,7 +1219,13 @@ async function startProductionDeployment(
   // Findings someone marked fixed get one check after this deploy. Each
   // check starts in its own transaction, after the deploy run is saved.
   if (deployedProject)
-    await checkFixesAfterDeploy(account, deployedProject, String(deploymentId));
+    await checkFixesAfterDeploy(
+      account,
+      deployedProject,
+      String(deploymentId),
+      undefined,
+      revision,
+    );
 }
 
 export async function retryDeployments(deadline: number) {

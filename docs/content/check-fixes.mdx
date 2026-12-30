@@ -7,7 +7,7 @@ A check is a short run that looks for one bug. For code, another agent reads the
 
 ## After merging a draft fix
 
-A [merged Lux pull request](/github#review-draft-fixes) can start a paid check automatically. Lux runs the check once per published revision. If it cannot start, open the finding and select **Check now** with an account that can run agents. A running app may still serve the old version until you deploy it.
+A [merged Lux pull request](/github#review-draft-fixes) can start a paid check automatically. For a running app with production deployments connected, Lux waits for a successful deployment that includes the merged fix. For code and other apps, Lux can check at merge. To check sooner or retry, open the finding and select **Check now** with an account that can run agents.
 
 ## After you fix a bug
 

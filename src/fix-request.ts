@@ -1,3 +1,4 @@
+import { projectRepository } from "./repository-address.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import {
   reviewPublications,
@@ -116,36 +117,46 @@ export async function verifyMergedPull(
       ["confirmed", "suspected"].includes(finding.status) &&
       (await openState(store, finding)).state.category === "open" &&
       (await findingFixStatus(store, finding))?.state !== "checking";
-    let started = false;
+    let verification: NonNullable<Run["mergeVerification"]> = "unavailable";
     if (eligible) {
       const now = new Date().toISOString();
+      const mayRun = !context || context.scopes.includes("run");
+      const wait =
+        mayRun &&
+        !finding.sourceCode?.length &&
+        (await projectWatchesDeploys(store, finding.projectId)) &&
+        !projectRepository(await store.get("project", finding.projectId));
       const fixRequest: FixRequest = {
         requestedAt: now,
         requestedBy: context?.actor || "lux",
-        autoCheckedAt: now,
+        ...(wait
+          ? {
+              mergedRepository: repository.toLowerCase(),
+              mergeCommit: pull.merge_commit_sha ?? undefined,
+            }
+          : { autoCheckedAt: now }),
         mergedRevision: pull.head.sha,
       };
       const current = await store.update("finding", id, { fixRequest });
       await recordActivity(store, id, fixRequest.requestedBy, "fix_requested");
-      try {
-        ensure(
-          !context || context.scopes.includes("run"),
-          "Run access is required for verification.",
-          403,
-        );
-        await store.savepoint(() => start(store, current));
-        started = true;
-      } catch (error) {
-        log.error("Verification after merge did not start.", id, error);
-        await store.update("finding", id, {
-          fixRequest: { ...fixRequest, checkUnavailable: true },
-        });
+      if (wait) verification = "waiting_for_deploy";
+      else {
+        try {
+          ensure(mayRun, "Run access is required for verification.", 403);
+          await store.savepoint(() => start(store, current));
+          verification = "started";
+        } catch (error) {
+          log.error("Verification after merge did not start.", id, error);
+          await store.update("finding", id, {
+            fixRequest: { ...fixRequest, checkUnavailable: true },
+          });
+        }
       }
     }
     await store.update("run", publication.run_id, {
-      mergeVerification: started ? "started" : "unavailable",
+      mergeVerification: verification,
     });
-    return started;
+    return verification;
   });
 }
 
@@ -236,6 +247,10 @@ export async function checkFixesAfterDeploy(
   projectId: string,
   deploymentId: string,
   start: StartFixCheck = startFixCheck,
+  deployment?: {
+    repository: string;
+    includes: (commit: string, requestedAt: string) => Promise<boolean>;
+  },
 ) {
   const waiting = (
     await store.query(
@@ -243,25 +258,53 @@ export async function checkFixesAfterDeploy(
        AND data ? 'fixRequest' AND NOT (data->'fixRequest' ? 'settledAt')
        AND NOT (data->'fixRequest' ? 'autoCheckedAt') AND data->>'projectId'=$2
        AND NOT data ? 'pullRequest'
+       AND (NOT (data->'fixRequest' ? 'mergedRevision') OR data#>>'{fixRequest,mergedRepository}'=$4)
        ORDER BY data#>>'{fixRequest,requestedAt}' LIMIT $3`,
-      [store.owner, projectId, DEPLOY_FIX_CHECK_LIMIT],
+      [
+        store.owner,
+        projectId,
+        DEPLOY_FIX_CHECK_LIMIT,
+        deployment?.repository.toLowerCase(),
+      ],
     )
   ).rows.map((row) => row.data as Finding);
   const started: string[] = [];
-  for (const finding of waiting) {
+  for (const candidate of waiting) {
+    const request = candidate.fixRequest!;
     try {
+      // A squash merge has a different commit from the published head.
+      // Check GitHub outside the workspace lock, then re-read under it.
+      if (
+        request.mergedRevision &&
+        (!request.mergeCommit ||
+          !(await deployment?.includes(
+            request.mergeCommit,
+            request.requestedAt,
+          )))
+      )
+        continue;
       await store.transaction(async () => {
-        const status = fixRequestStatus(
-          finding.fixRequest!,
-          await checkRuns(store, finding.id),
-          finding.id,
-        );
-        // A failed start rolls back with this transaction, so the next
-        // deploy can try again. A started check is the only automatic one.
-        if (status.state !== "checking") await start(store, finding);
+        const finding = await store.get("finding", candidate.id);
+        const current = finding.fixRequest;
+        if (
+          !current ||
+          current.requestedAt !== request.requestedAt ||
+          current.mergeCommit !== request.mergeCommit ||
+          current.autoCheckedAt ||
+          current.checkUnavailable ||
+          current.settledAt ||
+          finding.pullRequest ||
+          finding.projectId !== projectId ||
+          finding.duplicateOf ||
+          (await findingFixStatus(store, finding))?.state !==
+            "waiting_for_deploy" ||
+          (await openState(store, finding)).state.category !== "open"
+        )
+          return;
+        await start(store, finding);
         await store.update("finding", finding.id, {
           fixRequest: {
-            ...finding.fixRequest!,
+            ...current,
             autoCheckedAt: new Date().toISOString(),
             deploymentId,
           },
@@ -270,7 +313,7 @@ export async function checkFixesAfterDeploy(
       });
     } catch (error) {
       // The request stays waiting. A person can still choose Check now.
-      log.error("A fix check after deploy did not start.", finding.id, error);
+      log.error("A fix check after deploy did not start.", candidate.id, error);
     }
   }
   return started;

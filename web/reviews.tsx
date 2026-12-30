@@ -669,7 +669,7 @@ function ReviewSession({
     try {
       const result = await request<{
         message: string;
-        verification?: "started" | "unavailable";
+        verification?: "started" | "waiting_for_deploy" | "unavailable";
       }>("/api/reviews/decision", "POST", {
         installationId,
         repository,
@@ -686,7 +686,9 @@ function ReviewSession({
               " Verification unavailable. Open the finding to start a check."
           : result.verification === "started"
             ? result.message + " Verifying fix."
-            : result.message,
+            : result.verification === "waiting_for_deploy"
+              ? result.message + " Waiting for deployment."
+              : result.message,
       );
       setDialog("");
       if (revision.current === submitted && root.current) {
@@ -1323,7 +1325,7 @@ function ReviewSession({
                   {dialog === "ready"
                     ? `Mark PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, ready on GitHub.`
                     : dialog === "merge"
-                      ? `Merge PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, into ${feed?.targetBranch}.`
+                      ? `Merge PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, into ${feed?.targetBranch}. Lux may run one paid check after merge or deployment.`
                       : dialog === "deny"
                         ? `Close PR #${bug?.id}. Its branch and evidence will remain.`
                         : `PR #${bug?.id}`}

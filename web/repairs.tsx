@@ -28,7 +28,7 @@ type Status = {
     maxMinutes?: number;
     error?: string;
     published?: boolean;
-    mergeVerification?: "started" | "unavailable";
+    mergeVerification?: "started" | "waiting_for_deploy" | "unavailable";
     publicationPending?: boolean;
     repair: RepairPlan;
     result?: RepairResult;

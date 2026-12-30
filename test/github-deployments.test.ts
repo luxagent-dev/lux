@@ -469,6 +469,11 @@ test("GitHub webhooks require a valid signature and successful production status
   assert.equal(statements.length, 0);
   await receiveGithubWebhook(store, "deployment_status", {
     ...event,
+    deployment_status: { id: 80, state: "failure" },
+  });
+  assert.equal(statements.length, 0);
+  await receiveGithubWebhook(store, "deployment_status", {
+    ...event,
     deployment_status: { id: 79, state: "success" },
   });
   assert.equal(statements.length, 1);
