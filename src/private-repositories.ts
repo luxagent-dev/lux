@@ -214,21 +214,23 @@ async function savedRepository(store: PostgresStore, projectId: string) {
 /** Stops everything that reads the repository, until access returns. */
 export async function loseRepositoryAccess(
   store: PostgresStore,
-  projectId: string,
+  projects: string | string[],
   reason = ACCESS_LOST,
 ) {
   const { command } = await import("./hosted-runs.ts");
   await store.transaction(async () => {
     const lost = await store.query(
       `UPDATE lux_private_repositories SET lost_at=now(),lost_reason=$3
-       WHERE owner=$1 AND project_id=$2 AND lost_at IS NULL RETURNING project_id`,
-      [store.owner, projectId, reason],
+       WHERE owner=$1 AND project_id=ANY($2::uuid[]) AND lost_at IS NULL RETURNING project_id`,
+      [store.owner, [projects].flat(), reason],
     );
     if (!lost.rowCount) return;
-    await store.update("project", projectId, {
-      privateRepository: { lost: reason },
-    });
-    for (const agent of await store.projectAgents(projectId))
+    const ids = lost.rows.map((row) => row.project_id as string);
+    for (const id of ids)
+      await store.update("project", id, {
+        privateRepository: { lost: reason },
+      });
+    for (const agent of await store.agentsOfProjects(ids))
       if (agent.intervalMinutes || agent.cronExpression || agent.queuedStart)
         await store.update("agent", agent.id, {
           intervalMinutes: 0,
@@ -240,7 +242,7 @@ export async function loseRepositoryAccess(
         });
     for (const run of await store.active())
       if (
-        run.snapshot.project.id === projectId &&
+        ids.includes(run.snapshot.project.id) &&
         !runFinished(run) &&
         !["stopping", "cleaning"].includes(run.state)
       )
@@ -487,6 +489,8 @@ export async function restoreRepositoryAccess(
   }
 }
 
+const LOST_AT_ONCE = 50;
+
 /** GitHub said that these repositories, or a whole connection, are gone. */
 export async function loseInstallationAccess(
   store: PostgresStore,
@@ -498,13 +502,16 @@ export async function loseInstallationAccess(
        AND ($3::text IS NULL OR owner=$3) AND lost_at IS NULL`,
     [where.installationId, where.repositoryIds ?? null, where.owner ?? null],
   );
-  for (const row of rows)
-    await loseRepositoryAccess(
-      row.owner === store.owner
-        ? store
-        : new PostgresStore(row.owner, store.pool),
-      row.project_id,
-    );
+  for (const owner of new Set(rows.map((row) => row.owner as string))) {
+    const account =
+      owner === store.owner ? store : new PostgresStore(owner, store.pool);
+    const ids = rows
+      .filter((row) => row.owner === owner)
+      .map((row) => row.project_id as string);
+    // Groups keep each hold on the account short.
+    for (let at = 0; at < ids.length; at += LOST_AT_ONCE)
+      await loseRepositoryAccess(account, ids.slice(at, at + LOST_AT_ONCE));
+  }
 }
 
 const codeContext = (owner: string, findingId: string) =>

@@ -375,6 +375,9 @@ export class PostgresStore implements Storage {
   projectAgents(projectId: string) {
     return this.agentsWhere("data->>'projectId'=$2", projectId);
   }
+  agentsOfProjects(projectIds: string[]) {
+    return this.agentsWhere("data->>'projectId'=ANY($2::text[])", projectIds);
+  }
   regressionAgents(findingId?: string) {
     return this.agentsWhere(
       `(data->>'regression' IS NOT NULL OR data->>'nativeRegression' IS NOT NULL)
@@ -382,7 +385,7 @@ export class PostgresStore implements Storage {
       findingId,
     );
   }
-  private async agentsWhere(condition: string, value?: string) {
+  private async agentsWhere(condition: string, value?: string | string[]) {
     const { rows } = await this.query(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='agent'
        AND ${condition} ORDER BY sequence DESC`,
