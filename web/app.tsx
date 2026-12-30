@@ -1336,14 +1336,19 @@ export function Dashboard({
   }, []);
 
   useEffect(() => {
+    // The page in the address is not known yet.
+    if (starting) return;
     if (initialRead.current) {
       initialRead.current = false;
-      // Any other page reads its own details too.
-      if (routeRef.current.name === "findings") return;
+      const { name } = routeRef.current;
+      if (name === "findings") return;
+      // The workspace came with the page. Only these pages read more with it.
+      if (stateRef.current && !["run", "agent", "finding"].includes(name))
+        return;
     }
     // Navigation only needs the workspace when it changed.
     void refresh(false, false, true);
-  }, [refresh]);
+  }, [refresh, starting]);
 
   useEffect(() => {
     const poll = () => {

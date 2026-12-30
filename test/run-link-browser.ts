@@ -196,6 +196,19 @@ try {
       path: `${output}/${width}-${colorScheme}.png`,
       fullPage: true,
     });
+    // The server sent the workspace with the page, so nothing reads it again.
+    let reads = 0;
+    const countReads = (request: { url(): string }) => {
+      if (new URL(request.url()).pathname === "/api/state") reads++;
+    };
+    page.on("request", countReads);
+    for (const name of ["Agents", "Runs"]) {
+      await page.goto(`${app.origin}/${slug}/${name.toLowerCase()}`);
+      await page.getByRole("heading", { name, exact: true }).waitFor();
+      await page.waitForLoadState("networkidle");
+      assert.equal(reads, 0, `${name} came with the workspace.`);
+    }
+    page.off("request", countReads);
     const accept = "**/api/findings/team/invites/accept";
     await page.route(accept, (route) =>
       route.fulfill({
