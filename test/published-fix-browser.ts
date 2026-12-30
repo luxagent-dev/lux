@@ -332,6 +332,32 @@ try {
         await review.waitFor();
         await review.scrollIntoViewIfNeeded();
         await shot("finding");
+        const refresh = async (status: number) => {
+          failure = status === 200 ? 0 : status;
+          const response = page.waitForResponse("**/api/reviews/search", {
+            timeout: 5000,
+          });
+          await focusPage();
+          assert.equal((await response).status(), status);
+        };
+        await refresh(503);
+        await page.waitForLoadState("networkidle");
+        await shot("finding-transient");
+        assert(await review.isVisible(), "A transient failure hid Review fix");
+        assert.equal(await button("Retry status").count(), 0);
+        await refresh(403);
+        await button("Retry status").waitFor();
+        assert.equal(await review.count(), 0);
+        assert.equal(
+          await page.getByText("Draft #7", { exact: true }).count(),
+          0,
+        );
+        await refresh(503);
+        await page.waitForLoadState("networkidle");
+        assert.equal(await review.count(), 0);
+        failure = 0;
+        await button("Retry status").click();
+        await review.waitFor();
         pr.head.sha = "b".repeat(40);
         await focusPage();
         await page
@@ -384,14 +410,6 @@ try {
           assert.equal(await button("Merge to main").count(), 0);
           assert.equal(readyCalls, calls);
         }
-        const refresh = async (status: number) => {
-          failure = status === 200 ? 0 : status;
-          const response = page.waitForResponse("**/api/reviews/search", {
-            timeout: 5000,
-          });
-          await focusPage();
-          assert.equal((await response).status(), status);
-        };
         await refresh(503);
         await page.waitForLoadState("networkidle");
         assert(await media.isVisible());

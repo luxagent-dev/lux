@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { readFailure, transientRead } from "./read-error.tsx";
 import { PullReference, type PullState } from "./pull-reference.tsx";
 import { PullRequestIcon } from "./icons.tsx";
 import { Button, LinkButton } from "./arc/button.tsx";
@@ -262,7 +263,13 @@ export function Repairs({
   if (findingId && phase === "draft" && latest?.result && latest.published)
     return (
       <PublishedFix
-        key={latest.id}
+        key={[
+          latest.id,
+          latest.repair.repository,
+          latest.result.commit,
+          latest.result.number,
+          status?.settings.installationId,
+        ].join("/")}
         result={latest.result}
         repository={latest.repair.repository}
         merged={!!latest.mergeVerification}
@@ -521,7 +528,15 @@ function PublishedFix({
       return;
     }
     let active = true,
-      reading = false;
+      reading = false,
+      loaded = false;
+    const unavailable = (message: string) => {
+      if (!active) return;
+      loaded = false;
+      setState(undefined);
+      setStale("");
+      setError(message);
+    };
     const refresh = async () => {
       if (reading || document.visibilityState === "hidden") return;
       reading = true;
@@ -541,7 +556,7 @@ function PublishedFix({
               repository.split("/")[0]?.toLowerCase(),
           )?.installation_id;
         if (!installation)
-          throw new Error("Connect GitHub to refresh this pull request.");
+          return unavailable("Connect GitHub to refresh this pull request.");
         const feed = await request<import("../src/reviews.ts").ReviewFeed>(
           "/api/reviews/search",
           "POST",
@@ -555,18 +570,18 @@ function PublishedFix({
           setState(feed.stale.draft ? "Draft" : "Open");
         else if (pull?.publication) setState(pull.draft ? "Draft" : "Open");
         else
-          throw new Error(
+          return unavailable(
             "Review unavailable. Check the pull request on GitHub.",
           );
+        loaded = true;
         setStale(feed.stale?.message || "");
         setError("");
       } catch (e) {
-        if (active)
-          setError(
-            e instanceof Error
-              ? e.message
-              : "Check the pull request on GitHub.",
-          );
+        const { status, message } = readFailure(
+          e,
+          "Check the pull request on GitHub.",
+        );
+        if (!loaded || !transientRead(status)) unavailable(message);
       } finally {
         reading = false;
       }

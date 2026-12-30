@@ -3,7 +3,12 @@ import { Avatar } from "./personal-menu.tsx";
 import { MergedPullIcon, OpenPullIcon, ArrowLeftIcon } from "./icons.tsx";
 import { Progress } from "./uiarc/progress/progress";
 import ArcButton from "./uiarc/button/button";
-import { ReadError, readFailure, useRead } from "./read-error.tsx";
+import {
+  ReadError,
+  readFailure,
+  transientRead,
+  useRead,
+} from "./read-error.tsx";
 import {
   useEffect,
   useCallback,
@@ -616,11 +621,7 @@ function ReviewSession({
     } catch (e) {
       if (version !== revision.current) return;
       const { status, message } = readFailure(e);
-      const transient =
-        status === undefined ||
-        status === 408 ||
-        status === 429 ||
-        status >= 500;
+      const transient = transientRead(status);
       if (quiet && transient && !lock.current) return;
       if (!transient) {
         setFeed(undefined);
