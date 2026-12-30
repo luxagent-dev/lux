@@ -7,6 +7,7 @@ import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { nameAgent } from "./agent-actions.ts";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { seal } from "../src/secrets.ts";
+import { releaseCases, releaseShare } from "../scripts/test-cases.mjs";
 
 const f = await enterpriseFixture("replaced-model-browser");
 Object.assign(process.env, {
@@ -79,40 +80,38 @@ try {
       model: "gemini-4-carbon",
     })
   ).data;
-  for (const [actor, workspace, id, label] of [
+  const agents = [
     [member, owner, agent.id, "company"],
     [user, `clerk:${user}`, personalAgent.id, "personal"],
-  ] as const) {
+  ] as const;
+  for (const [, workspace, id] of agents)
     await f.pool.query(
       "UPDATE lux_records SET data=data || jsonb_build_object('model','gemini-4-argon'::text) WHERE owner=$1 AND kind='agent' AND id=$2",
       [workspace, id],
     );
-    for (const width of [1440, 390, 320]) {
-      const { page, context } = await app.page(
-        actor,
-        workspace,
-        width,
-        "light",
-      );
-      page.setDefaultTimeout(15000);
-      await page.goto(new URL(`#agent/${id}`, page.url()).toString());
-      const model = page.getByText("Gemini 4 Carbon", { exact: true }).first();
-      await model.waitFor();
-      assert.equal(await page.getByText(/Argon/).count(), 0);
-      await model.evaluate((row) => row.scrollIntoView({ block: "center" }));
-      assert(
-        await page.evaluate(
-          () => document.documentElement.scrollWidth <= innerWidth,
-        ),
-      );
-      assert.deepEqual(
-        (await app.audit(page, `${label}-${width}-light-agent`)).findings,
-        [],
-      );
-      await context.close();
-    }
+  for (const [[actor, workspace, id, label], width] of releaseCases(
+    agents,
+    [1440, 390, 320],
+  )) {
+    const { page, context } = await app.page(actor, workspace, width, "light");
+    page.setDefaultTimeout(15000);
+    await page.goto(new URL(`#agent/${id}`, page.url()).toString());
+    const model = page.getByText("Gemini 4 Carbon", { exact: true }).first();
+    await model.waitFor();
+    assert.equal(await page.getByText(/Argon/).count(), 0);
+    await model.evaluate((row) => row.scrollIntoView({ block: "center" }));
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    assert.deepEqual(
+      (await app.audit(page, `${label}-${width}-light-agent`)).findings,
+      [],
+    );
+    await context.close();
   }
-  for (const width of [1440, 390]) {
+  for (const width of releaseShare([1440, 390], 0)) {
     const { page, context } = await app.page(user, owner, width, "light");
     page.setDefaultTimeout(15000);
     await app.openSettings(page, width, "Policies");
@@ -131,7 +130,8 @@ try {
       [],
     );
     await context.close();
-
+  }
+  for (const width of releaseShare([1440, 390], 1)) {
     const personalView = await app.page(user, `clerk:${user}`, width, "light");
     const settings = personalView.page;
     settings.setDefaultTimeout(15000);
