@@ -28,6 +28,10 @@ try {
       theme,
       "sess_fixture",
     );
+    // Settings open on General, which reads the workspace too. Let it finish, so
+    // the failed read below is the one for this page.
+    await app.openSettings(page, width, "General");
+    await page.locator(".workspace-rename input:enabled").waitFor();
     await page.route(
       "**/api/workspace/sso",
       (route) =>

@@ -244,6 +244,29 @@ try {
       assert.equal(receipt.shown, 0);
     }
   }
+  // Opening a page from its address starts its code without waiting for the
+  // workspace read.
+  for (const [hash, chunk] of [
+    ["reviews", "reviews"],
+    ["usage", "usage"],
+    [`agent/${agent.id}`, "detail-parts"],
+  ]) {
+    const page = await browser.newPage();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/state*", async (route) => {
+      await held;
+      await route.continue();
+    });
+    const code = page.waitForRequest(`**/chunks/${chunk}-*.js`);
+    await page.goto(`${app.origin}/#${hash}`);
+    await code;
+    release();
+    await page.locator("main h1").first().waitFor();
+    await page.close();
+  }
   // Opening a run or a finding starts its read without waiting for the
   // workspace read, and still shows the page once both reads finish.
   for (const overlap of [

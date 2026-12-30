@@ -1361,6 +1361,31 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   checks.push(`${name}: someone who is signed in gets one Dashboard button`);
 }
 
+// On a slow device the click arrives while React is still starting.
+async function slowReview() {
+  const { page, context, errors } = await open("home", desktop);
+  const slow = await context.newCDPSession(page);
+  await slow.send("Emulation.setCPUThrottlingRate", { rate: 20 });
+  await page.reload();
+  await page
+    .getByRole("link", { name: "Refuse API keys of removed users" })
+    .click();
+  await slow.detach();
+  await shownReview(page).waitFor();
+  assert.deepEqual(errors, []);
+  await context.close();
+  checks.push("A link opens its finding when the page is slow to start");
+}
+
+const shownReview = (page: Page) =>
+  page
+    .getByRole("region", { name: "Product" })
+    .getByRole("heading", {
+      level: 3,
+      name: "Refuse API keys of removed users",
+    })
+    .filter({ visible: true });
+
 async function openReview(page: Page, sendScripts?: () => void) {
   const product = page.getByRole("region", { name: "Product" });
   await product.waitFor();
@@ -1374,13 +1399,7 @@ async function openReview(page: Page, sendScripts?: () => void) {
   sendScripts?.();
   await page.waitForURL((url) => url.hash === "#console");
   assert.equal(new URL(page.url()).pathname, "/home");
-  await product
-    .getByRole("heading", {
-      level: 3,
-      name: "Refuse API keys of removed users",
-    })
-    .filter({ visible: true })
-    .waitFor();
+  await shownReview(page).waitFor();
 }
 
 async function legalTheme() {
@@ -1797,7 +1816,7 @@ try {
       legalLinks,
       skipLink,
       blog,
-      ...(engine === "chrome" ? [largeText] : []),
+      ...(engine === "chrome" ? [largeText, slowReview] : []),
       logLine,
       pushes,
       copying,

@@ -417,19 +417,11 @@ export async function buildImage(kind) {
     await rm(directory, { recursive: true, force: true });
   }
 }
-export async function loadWorkerImage() {
-  const receipt = JSON.parse(await readFile("worker-image.json", "utf8"));
-  validateImageReceipt(receipt, {
-    ...productionBuildIdentity(),
-    kind: "worker",
-    inputs: await imageInputs("worker"),
-    platform: "linux/amd64",
-    repository: imageRepository("worker"),
-  });
-  assert(process.env.GH_TOKEN);
+async function withRegistry(use) {
+  assert(process.env.GH_TOKEN, "The image registry credential is required.");
   const directory = await mkdtemp(join(tmpdir(), "lux-ci-image-"));
+  const authfile = join(directory, "auth.json");
   try {
-    const authfile = join(directory, "auth.json");
     command(
       [
         "login",
@@ -442,30 +434,129 @@ export async function loadWorkerImage() {
       ],
       process.env.GH_TOKEN,
     );
+    return await use(authfile, directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+// The tests use the image only when it holds this exact source for the worker.
+function useWorkerImage(name, sha) {
+  const [image] = JSON.parse(command(["image", "inspect", name]));
+  assert.equal(
+    image.Config.Labels["org.opencontainers.image.revision"],
+    sha,
+    "The worker image is from another commit.",
+  );
+  assert.equal(`${image.Os}/${image.Architecture}`, "linux/amd64");
+  assert.equal(image.Config.User, "node");
+  assert.equal(image.Config.WorkingDir, "/app");
+  assert.deepEqual(image.Config.Cmd, ["node", "src/worker.ts"]);
+  command([
+    "tag",
+    image.Id,
+    process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
+  ]);
+  return image.Id;
+}
+export async function loadWorkerImage() {
+  const receipt = JSON.parse(await readFile("worker-image.json", "utf8"));
+  validateImageReceipt(receipt, {
+    ...productionBuildIdentity(),
+    kind: "worker",
+    inputs: await imageInputs("worker"),
+    platform: "linux/amd64",
+    repository: imageRepository("worker"),
+  });
+  return withRegistry(async (authfile) => {
     const pulled = await pullImage(receipt.image, authfile);
     assert(
       pulled.status === 0 && !pulled.error,
       `The checked worker image could not be read. ${pulled.error?.message || pulled.stderr?.slice(-1500)}`,
     );
-    const [image] = JSON.parse(command(["image", "inspect", receipt.image]));
-    assert.equal(
-      image.Config.Labels["org.opencontainers.image.revision"],
-      receipt.sha,
-    );
-    assert.equal(`${image.Os}/${image.Architecture}`, receipt.platform);
-    assert.equal(image.Config.User, "node");
-    assert.equal(image.Config.WorkingDir, "/app");
-    assert.deepEqual(image.Config.Cmd, ["node", "src/worker.ts"]);
-    command([
-      "tag",
-      image.Id,
-      process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
-    ]);
+    const id = useWorkerImage(receipt.image, receipt.sha);
     pruneLocalWorkerImages([receipt.image]);
-    return image.Id;
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+    return id;
+  });
+}
+async function workerBuild() {
+  const { sha } = productionBuildIdentity();
+  assert.equal(process.env.GITHUB_ACTIONS, "true");
+  assertBuildRef();
+  assert.equal(process.env.GITHUB_REPOSITORY, repository);
+  assert.equal(sha, process.env.CANDIDATE);
+  assert.equal(process.platform, "linux");
+  execFileSync("git", ["diff", "--exit-code", "HEAD"]);
+  return {
+    sha,
+    dependencyTag: `${imageRepository("worker")}:deps-${await imageInputs("worker")}`,
+    build: (authfile, args) =>
+      command([
+        "build",
+        "--authfile",
+        authfile,
+        "--platform",
+        "linux/amd64",
+        "--label",
+        `org.opencontainers.image.source=https://github.com/${repository}`,
+        "-f",
+        "Dockerfile.worker",
+        ...args,
+        ".",
+      ]),
+  };
+}
+// The machine that tests the worker builds it. Its package layer is about 2 GB
+// and rarely changes, so it comes from the registry. Only the source is new.
+// Without a published layer this builds everything, and "publish-dependencies"
+// saves the layer for the next release once the tests have passed.
+export async function buildTestedWorker() {
+  const { sha, dependencyTag, build } = await workerBuild();
+  return withRegistry(async (authfile) => {
+    const reused = dependencyCacheHit(
+      process.env.LUX_CI_COLD_CACHE === "true"
+        ? null
+        : await pullImage(dependencyTag, authfile),
+    );
+    let base;
+    if (reused) {
+      // Build on the exact layer that was read, not on a tag that can move.
+      const [image] = JSON.parse(command(["image", "inspect", dependencyTag]));
+      base = image.RepoDigests.find((value) =>
+        value.startsWith(`${imageRepository("worker")}@sha256:`),
+      );
+      assert(base, "Worker dependency digest is missing.");
+    }
+    const tag = `${imageRepository("worker")}:sha-${sha}`;
+    build(authfile, [
+      "--layers",
+      "--skip-unused-stages=true",
+      "--label",
+      `org.opencontainers.image.revision=${sha}`,
+      "-t",
+      tag,
+      ...(base ? ["--build-arg", `WORKER_BASE=${base}`] : []),
+    ]);
+    const image = useWorkerImage(tag, sha);
+    pruneLocalWorkerImages([image, ...(base ? [base] : [])]);
+    await mkdir("test-results", { recursive: true });
+    await writeFile(
+      "test-results/ci-worker-image.json",
+      JSON.stringify({ sha, image, base, reused }) + "\n",
+    );
+    return image;
+  });
+}
+export async function publishWorkerDependencies() {
+  const { dependencyTag, build } = await workerBuild();
+  await withRegistry(async (authfile, directory) => {
+    build(authfile, ["--target", "dependencies", "-t", dependencyTag]);
+    const digestfile = join(directory, "digest");
+    pushWorkerImage(dependencyTag, authfile, digestfile);
+    const digest = (await readFile(digestfile, "utf8")).trim();
+    assert.match(digest, /^sha256:[a-f0-9]{64}$/);
+    await retainWorkerImages([`${imageRepository("worker")}@${digest}`]);
+    console.log(`Published the worker's packages as ${dependencyTag}.`);
+  });
 }
 if (
   process.argv[1] &&
@@ -475,6 +566,16 @@ if (
   else if (process.argv[2] === "prefetch-worker")
     console.log(JSON.stringify(await prefetchWorkerDependencies()));
   else if (process.argv[2] === "load-worker")
-    console.log(await loadWorkerImage());
-  else throw Error("Choose build, prefetch-worker, or load-worker.");
+    // A release that builds the worker in its own job hands over a receipt.
+    console.log(
+      process.env.LUX_CI_WAIT_FOR_WORKER === "true"
+        ? await loadWorkerImage()
+        : await buildTestedWorker(),
+    );
+  else if (process.argv[2] === "publish-dependencies")
+    await publishWorkerDependencies();
+  else
+    throw Error(
+      "Choose build, prefetch-worker, load-worker, or publish-dependencies.",
+    );
 }

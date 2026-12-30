@@ -18,7 +18,8 @@ import { SectionHeading } from "./ui.tsx";
 
 // Both links point to #console. Remember which one was clicked even before
 // React attaches its handlers. The console consumes the choice in takeAskedView.
-const rememberView = `document.currentScript.parentElement.addEventListener("click", event => {
+// While React starts, it stops clicks at the document, so listen on the window.
+const rememberView = `window.addEventListener("click", event => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const link = event.target.closest("a[data-console-view]");
   if (link) document.documentElement.dataset.askedView = link.dataset.consoleView;
