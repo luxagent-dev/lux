@@ -266,10 +266,12 @@ jobs:
     steps:
       - *a2
       - *a3
+      - id: plan
+        run: bun scripts/ci-partitions.mjs plan unit ${{ matrix.shard }}
+      # Video tools come with 85 packages, and one test file uses them.
       - uses: ./.github/actions/browser-tools
         with:
-          mode: full
-      - run: bun scripts/ci-partitions.mjs plan
+          mode: ${{ steps.plan.outputs.needs-ffmpeg == 'true' && 'full' || 'services' }}
       # GitHub's machines start empty and are thrown away.
       - &clean
         run: scripts/ci-clean-local.sh
