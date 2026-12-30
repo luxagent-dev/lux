@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
+import { accessLevels, scopes } from "../src/customer-permissions.ts";
+import { writeProviderKey } from "../src/provider-key-storage.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { seal } from "../src/secrets.ts";
@@ -83,8 +85,82 @@ test(
       (await f.call(admin, path, "GET", undefined, owner)).data;
     assert.deepEqual(await defaults(), {});
 
+    // A different default can have exactly the same display name and revision.
+    const key = { provider: "openai", id: "shop" } as const;
+    await store.transaction(() =>
+      writeProviderKey(
+        store,
+        key.provider,
+        key.id,
+        "offline-second",
+        "Default",
+      ),
+    );
+    assert.equal(
+      (await f.call(admin, "/account/provider-key-default", "PUT", key, owner))
+        .status,
+      200,
+    );
+    const changed = await patch(admin, review.data.revision);
+    assert.equal(changed.status, 409);
+    assert.deepEqual(changed.data.schedules, review.data.schedules);
+    assert.notEqual(changed.data.revision, review.data.revision);
+    assert.equal(
+      (
+        await f.call(
+          admin,
+          "/account/provider-keys",
+          "PUT",
+          { ...key, name: "Store account" },
+          owner,
+        )
+      ).status,
+      200,
+    );
+    const renamed = await patch(admin, changed.data.revision);
+    assert.equal(renamed.status, 409);
+    assert.equal(renamed.data.schedules[0].keyName, "Store account");
+    assert.notEqual(renamed.data.revision, changed.data.revision);
+    await store.transaction(() =>
+      writeProviderKey(
+        store,
+        key.provider,
+        key.id,
+        "offline-replacement",
+        "Store account",
+      ),
+    );
+    const replaced = await patch(admin, renamed.data.revision);
+    assert.equal(replaced.status, 409);
+    assert.deepEqual(replaced.data.schedules, renamed.data.schedules);
+    assert.notEqual(replaced.data.revision, renamed.data.revision);
+    assert.deepEqual(await store.list("agent"), before);
+    assert.deepEqual(await defaults(), {});
+
+    const runTests = accessLevels(scopes).find((level) => level.id === "run")!;
+    assert.equal(runTests.label, "Run tests");
+    const denied = await f.call(admin, path, "PATCH", body, owner, {
+      owner,
+      actor: `clerk:${admin}`,
+      role: "admin",
+      id: "synthetic-run",
+      scopes: runTests.scopes,
+    });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.data.schedules, undefined);
+    for (const name of [first.name, second.name, "Store account"])
+      assert(!JSON.stringify(denied.data).includes(name));
+
+    await store.update("agent", second.id, { intervalMinutes: 0 });
+    const paused = await patch(admin, replaced.data.revision);
+    assert.equal(paused.status, 409);
+    assert.deepEqual(
+      paused.data.schedules.map((s: { scheduled: boolean }) => s.scheduled),
+      [true, false],
+    );
+    assert.notEqual(paused.data.revision, replaced.data.revision);
     const addition = await create("New checkout");
-    const added = await patch(admin, review.data.revision);
+    const added = await patch(admin, paused.data.revision);
     assert.equal(added.status, 409);
     assert.deepEqual(
       added.data.schedules.map((s: { id: string }) => s.id),
@@ -95,7 +171,7 @@ test(
     });
     const removed = await patch(admin, added.data.revision);
     assert.equal(removed.status, 409);
-    assert.deepEqual(removed.data.schedules, review.data.schedules);
+    assert.deepEqual(removed.data.schedules, paused.data.schedules);
     assert.deepEqual(await defaults(), {});
 
     // The last agent needs a connector. A refusal there rolls back earlier saves.
@@ -103,10 +179,10 @@ test(
       execution: "local_worker",
       connectorId: randomUUID(),
     });
-    const stale = await patch(admin, review.data.revision);
+    const stale = await patch(admin, removed.data.revision);
     assert.equal(stale.status, 409);
-    assert.deepEqual(stale.data.schedules, review.data.schedules);
-    assert.notEqual(stale.data.revision, review.data.revision);
+    assert.deepEqual(stale.data.schedules, removed.data.schedules);
+    assert.notEqual(stale.data.revision, removed.data.revision);
     const prior = await store.list("agent");
     const refused = await patch(admin, stale.data.revision);
     assert.equal(refused.status, 409);
@@ -135,7 +211,7 @@ test(
       (tool.content[0] as { text: string }).text,
     );
     assert.equal(status, 409, JSON.stringify(result));
-    assert.deepEqual(result.schedules, review.data.schedules);
+    assert.deepEqual(result.schedules, paused.data.schedules);
     const [direct, generic] = await Promise.all([
       patch(admin, result.revision),
       callCustomerTool(
@@ -160,7 +236,10 @@ test(
       const saved = await store.get("agent", agent.id);
       assert.equal(saved.model, body.model);
       assert.equal(saved.schedulePaymentMethod, "customer_key");
-      assert.equal(saved.intervalMinutes, agent.intervalMinutes);
+      assert.equal(
+        saved.intervalMinutes,
+        agent === second ? 0 : agent.intervalMinutes,
+      );
     }
     assert.equal((await store.get("agent", archived.id)).model, archived.model);
     assert.equal(

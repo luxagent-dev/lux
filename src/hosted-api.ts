@@ -168,13 +168,12 @@ import {
   launchDefaultsSchema,
   launchDefaultsPatchSchema,
   patchLaunchDefaults,
-  schedulePaymentPlan,
 } from "./launch-defaults.ts";
 import {
   accountDefaultModel,
   payableModel,
   requirePayableModel,
-  requireSavedModelKey,
+  schedulePaymentPlan,
   withDefaultModel,
 } from "./default-model.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
@@ -2248,9 +2247,11 @@ async function handleHostedAPI(
         const agents: Agent[] = rows.rows
           .filter((row) => !row.archived)
           .map((row) => row.data);
-        const plan = schedulePaymentPlan(owner, { ...patch, model }, agents);
-        if (plan.schedules.length) await requireSavedModelKey(store, model);
-        else await requirePayableModel(store, { model });
+        const plan = await schedulePaymentPlan(
+          store,
+          { ...patch, model },
+          agents,
+        );
         for (const agent of agents) requireSchedulePermission(access, agent);
         if (
           (plan.schedules.length || confirmScheduleChanges !== undefined) &&
@@ -2260,8 +2261,8 @@ async function handleHostedAPI(
             {
               code: "schedule_payment_confirmation_required",
               error: plan.schedules.length
-                ? "Review and confirm the switch from Lux credits to your provider key in the API or CLI."
-                : "The plan changed. No schedules would switch payment methods. Repeat the request without confirmScheduleChanges.",
+                ? "Use the API or CLI to review and confirm which agents will switch from Lux credits to a provider key."
+                : "The plan changed. No agents would switch payment methods. Repeat the request without confirmScheduleChanges.",
               ...plan,
             },
             409,

@@ -71,6 +71,14 @@ function fixture(
   const persist = (kind: string, data: object) =>
     (records[kind] = JSON.parse(JSON.stringify(data)));
   const defaults: object[] = [];
+  const keys = providers.map((provider) => ({
+    provider,
+    id: "default",
+    name: "Main",
+    revision: 1,
+    validated: true,
+    is_default: true,
+  }));
   const rows = [{ data: agent, archived: false }];
   const store = {
     transaction: (work: () => Promise<unknown>) => work(),
@@ -104,21 +112,13 @@ function fixture(
         return { rows: [{ origins: [project.origin] }] };
       if (sql.includes("lux_migrations"))
         return { rows: [{ version: SCHEMA_VERSION }] };
-      if (sql.includes("lux_saved_provider_keys"))
-        return {
-          rows: providers.map((provider) => ({
-            provider,
-            id: "default",
-            validated: true,
-            is_default: true,
-          })),
-        };
+      if (sql.includes("lux_saved_provider_keys")) return { rows: keys };
       if (sql.includes("lux_openai_keys") || sql.includes("lux_tests"))
         return { rows: [], rowCount: 0 };
       assert.fail("Unexpected query: " + sql);
     },
   } as unknown as PostgresStore;
-  return { store, finding, agent, defaults, rows };
+  return { store, finding, agent, defaults, rows, keys };
 }
 
 for (const mode of ["vanilla", "first"] as const) {
@@ -308,6 +308,26 @@ const bulk = {
   maxMinutes: 12,
 };
 
+test("the review keeps the selected key only for the same provider", async () => {
+  const { store, agent, keys } = fixture("vanilla", ["anthropic", "openai"]);
+  keys.push({ ...keys[0]!, id: "team", name: "Team", is_default: false });
+  await store.update("agent", agent.id, {
+    execution: "local_worker",
+    connectorId: randomUUID(),
+    providerKeyId: "team",
+  });
+  const same = await request(
+    store,
+    path,
+    { ...bulk, model: "claude-opus-5-5" },
+    "PATCH",
+    409,
+  );
+  assert.equal(same.schedules[0].keyName, "Team");
+  const other = await request(store, path, bulk, "PATCH", 409);
+  assert.equal(other.schedules[0].keyName, "Main");
+});
+
 test("the payment review covers the complete bulk change", async () => {
   const { store, agent, defaults } = fixture("vanilla", ["openai"]);
   const review = await request(store, path, bulk, "PATCH", 409);
@@ -320,6 +340,8 @@ test("the payment review covers the complete bulk change", async () => {
       from: "prepaid",
       to: "customer_key",
       provider: "openai",
+      keyName: "Main",
+      scheduled: true,
       execution: "openai_hosted",
     },
   ]);
