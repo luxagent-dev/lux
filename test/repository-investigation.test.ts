@@ -623,7 +623,7 @@ test("Lux prepares a file once, however many quotes come from it", async () => {
     "src/two.js": file(`const other = "Bearer abcdefghijklmnop1234";\n`),
   };
   const read = codeReader(
-    { repository: "acme/shop", commit: "a".repeat(40) },
+    { repository: "acme/shop", branch: "main", commit: "a".repeat(40) },
     (path) => files[path],
   );
   const quotes = lines.map((text, i) => ({
