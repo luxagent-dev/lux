@@ -24,7 +24,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { BrowserContextOptions, Locator, Page } from "playwright";
 import { testParts } from "../scripts/test-cases.mjs";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
-import { checkHomepageLayout } from "./homepage-layout.ts";
+import { checkHomepageLayout, checkPhoneHeader } from "./homepage-layout.ts";
 import { checkAccountPage } from "./account-page-audit.ts";
 import { startProductionApp } from "./production-app.ts";
 import {
@@ -256,13 +256,12 @@ try {
       const { context, page, errors } = await homepage(options);
       await page.getByRole("heading", { level: 1, name: HEADLINE }).waitFor();
       await page.screenshot({ path: `${output}/${name}.png` });
-      await page
-        .getByRole("navigation", { name: "Primary" })
-        .getByRole("link", {
-          name: name === "phone" ? "Get started" : "Sign in",
-          exact: true,
-        })
-        .click({ trial: true });
+      if (name === "phone") await checkPhoneHeader(page);
+      else
+        await page
+          .getByRole("navigation", { name: "Primary" })
+          .getByRole("link", { name: "Sign in", exact: true })
+          .click({ trial: true });
       await checkHomepageLayout(page);
       checks.push(`${name}: fits the screen and loads its three fonts`);
 

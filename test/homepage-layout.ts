@@ -28,3 +28,19 @@ export async function checkHomepageLayout(page: Page) {
     JSON.stringify(fonts),
   );
 }
+
+export async function checkPhoneHeader(page: Page) {
+  const bar = page.getByRole("banner");
+  const start = bar.getByRole("link", { name: "Get started", exact: true });
+  const menu = bar.getByRole("button", { name: "Menu", exact: true });
+  assert.equal(await start.count(), 0);
+  await menu.tap();
+  await start.waitFor({ state: "visible" });
+  assert.equal(await start.count(), 1);
+  assert.equal(await start.getAttribute("href"), "/sign-up");
+  await start.click({ trial: true });
+  await page.keyboard.press("Escape");
+  await start.waitFor({ state: "hidden" });
+  assert.equal(await start.count(), 0);
+  assert.ok(await menu.evaluate((button) => document.activeElement === button));
+}
