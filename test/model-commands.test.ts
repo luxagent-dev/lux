@@ -42,6 +42,22 @@ test("CLI and connected chat select models without configuration JSON", async ()
     execution: "local_worker",
     model: "gpt-6-luna",
   };
+  const review = {
+    code: "schedule_payment_confirmation_required",
+    revision: "a".repeat(64),
+    schedules: [
+      {
+        id,
+        name: agent.name,
+        from: "prepaid",
+        to: "customer_key",
+        provider: "google",
+        keyName: "Shop",
+        scheduled: false,
+        execution: "openai_hosted",
+      },
+    ],
+  };
   const reply = (path: string, method = "GET", body?: any) => {
     calls.push({ path, method, body });
     if (path === "/history/search") return { items: [agent] };
@@ -71,21 +87,23 @@ test("CLI and connected chat select models without configuration JSON", async ()
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
     const text = Buffer.concat(chunks).toString();
+    const body = text ? JSON.parse(text) : undefined;
     response.setHeader("content-type", "application/json");
+    if (body?.applyToExistingAgents && !body.confirmScheduleChanges) {
+      response.statusCode = 409;
+      response.end(JSON.stringify(review));
+      return;
+    }
     response.end(
       JSON.stringify(
-        reply(
-          request.url!.replace("/api/v1", ""),
-          request.method,
-          text ? JSON.parse(text) : undefined,
-        ),
+        reply(request.url!.replace("/api/v1", ""), request.method, body),
       ),
     );
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const address = server.address();
   assert(address && typeof address !== "string");
-  const execute = (args: string[], script = "scripts/lux.mjs") =>
+  const execute = (args: string[], script: string) =>
     promisify(execFile)(process.execPath, [script, ...args], {
       env: {
         ...process.env,
@@ -95,48 +113,52 @@ test("CLI and connected chat select models without configuration JSON", async ()
       timeout: 15000,
     });
   try {
-    for (const script of ["scripts/lux.mjs", "scripts/lux.ts"]) {
-      await execute(["models"], script);
-      assert.equal(calls.at(-1)!.path, "/models");
-      await execute(["model", "Checkout tests", "claude-sonnet-5-5"], script);
-      assert.equal(calls.at(-1)!.path, `/agents/${id}`);
-      assert.deepEqual(calls.at(-1)!.body, { model: "claude-sonnet-5-5" });
-      assert.equal(calls.at(-1)!.method, "PATCH");
-      assert.equal(agent.maxMinutes, 5);
-      await execute(
-        ["config", "set", "default-model", "gemini-4-hydrogen"],
+    // The package's command hands every command over. The other one first decides
+    // which commands stay on this computer, so each command is tried there.
+    await execute(["models"], "scripts/lux.mjs");
+    assert.equal(calls.at(-1)!.path, "/models");
+    calls.length = 0;
+    const script = "scripts/lux.ts";
+    await execute(["models"], script);
+    assert.equal(calls.at(-1)!.path, "/models");
+    await execute(["model", "Checkout tests", "claude-sonnet-5-5"], script);
+    assert.equal(calls.at(-1)!.path, `/agents/${id}`);
+    assert.deepEqual(calls.at(-1)!.body, { model: "claude-sonnet-5-5" });
+    assert.equal(calls.at(-1)!.method, "PATCH");
+    assert.equal(agent.maxMinutes, 5);
+    await execute(
+      ["config", "set", "default-model", "gemini-4-hydrogen"],
+      script,
+    );
+    assert.equal(calls.at(-1)!.method, "PATCH");
+    assert.deepEqual(calls.at(-1)!.body, { model: "gemini-4-hydrogen" });
+    assert.equal(defaults.maxMinutes, 7);
+    await execute(["default-model", "claude-sonnet-5-5"], script);
+    await execute(["config", "get", "default-model"], script);
+    assert.equal(calls.at(-1)!.method, "GET");
+    await execute(["config", "unset", "default-model"], script);
+    assert.deepEqual(calls.at(-1)!.body, { model: null });
+    await execute(
+      ["launch", "https://example.com", "--model", "gpt-6-luna"],
+      script,
+    );
+    assert.equal(calls.at(-1)!.body.agent.model, "gpt-6-luna");
+    const before = calls.length;
+    await assert.rejects(
+      execute(
+        [
+          "launch",
+          "https://example.com",
+          '{"maxMinutes":1}',
+          "--model",
+          "gpt-6-luna",
+        ],
         script,
-      );
-      assert.equal(calls.at(-1)!.method, "PATCH");
-      assert.deepEqual(calls.at(-1)!.body, { model: "gemini-4-hydrogen" });
-      assert.equal(defaults.maxMinutes, 7);
-      await execute(["default-model", "claude-sonnet-5-5"], script);
-      await execute(["config", "get", "default-model"], script);
-      assert.equal(calls.at(-1)!.method, "GET");
-      await execute(["config", "unset", "default-model"], script);
-      assert.deepEqual(calls.at(-1)!.body, { model: null });
-      await execute(
-        ["launch", "https://example.com", "--model", "gpt-6-luna"],
-        script,
-      );
-      assert.equal(calls.at(-1)!.body.agent.model, "gpt-6-luna");
-      const before = calls.length;
-      await assert.rejects(
-        execute(
-          [
-            "launch",
-            "https://example.com",
-            '{"maxMinutes":1}',
-            "--model",
-            "gpt-6-luna",
-          ],
-          script,
-        ),
-      );
-      assert.equal(calls.length, before);
-      await assert.rejects(execute(["model", id, "unaccepted-model"], script));
-      assert.equal(calls.length, before);
-    }
+      ),
+    );
+    assert.equal(calls.length, before);
+    await assert.rejects(execute(["model", id, "unaccepted-model"], script));
+    assert.equal(calls.length, before);
     const api = {
       origin: "https://lux.test",
       async request<T>(path: string, method = "GET", body?: unknown) {
@@ -163,6 +185,35 @@ test("CLI and connected chat select models without configuration JSON", async ()
       "synthetic_models_command",
     );
     assert.match(listed.text, /claude-sonnet-5-5/);
+    const bulk = { model: "gemini-4-carbon", applyToExistingAgents: true };
+    const command = ["api", "PATCH", "/account/launch-defaults"];
+    for (const entry of ["scripts/lux.mjs", script]) {
+      await assert.rejects(
+        execute([...command, JSON.stringify(bulk)], entry),
+        (error: { stderr: string }) => {
+          assert.deepEqual(JSON.parse(error.stderr), review);
+          return true;
+        },
+      );
+    }
+    const confirmed = { ...bulk, confirmScheduleChanges: review.revision };
+    const args = [...command, JSON.stringify(confirmed)];
+    const count = calls.length;
+    await assert.rejects(
+      resolveAdvancedCommand(args.join(" "), async () => []),
+      /API or CLI/,
+    );
+    await assert.rejects(
+      executeDiscordCommand(
+        api,
+        parseDiscordCommand(args.join(" ")),
+        "synthetic_review",
+      ),
+      /API or CLI/,
+    );
+    assert.equal(calls.length, count);
+    await execute(args, script);
+    assert.deepEqual(calls.at(-1)!.body, confirmed);
     await assert.rejects(
       resolveAdvancedCommand('model "Checkout tests" gpt-6-luna', async () => [
         agent,

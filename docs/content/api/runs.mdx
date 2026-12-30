@@ -188,6 +188,8 @@ with urlopen(request) as response:
 
 This starts nothing. When `ready` is `false`, the checks with the status `fail` say what to change. A `warning` doesn't stop a run.
 
+A small model or [low limits](/limits#too-low-to-find-bugs) add a `Run settings` warning and `settingsAdvice`, which has the settings to use instead.
+
 ```json title="Response"
 {
   "ready": false,
@@ -210,6 +212,7 @@ This starts nothing. When `ready` is `false`, the checks with the status `fail` 
     id: "The run to read.",
     after:
       "Leaves out the `events` and `evidence` saved before this time. Send the newest `createdAt` you have, to follow a run without reading it all again.",
+    view: "Send `results` to get only the run, its findings and the evidence its tools saved, without activity, model steps, coverage, resources or cost.",
   }}
 >
 

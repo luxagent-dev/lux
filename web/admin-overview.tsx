@@ -839,6 +839,22 @@ function Work({ work, now }: { work: Ready<"work">; now: number }) {
   );
 }
 
+// How old the proof behind the headline is. No check starts a run, so the last
+// successful one is the only sign that runs work.
+function Proof({ data, now }: { data: Overview; now: number }) {
+  const full =
+    "data" in data.synthetics ? data.synthetics.data.latest.full : null;
+  const runs = "data" in data.work ? data.work.data.runs : null;
+  const facts = [
+    full && `API, MCP and sign-in checked ${ago(full.checkedAt, now)}.`,
+    runs &&
+      (runs.lastSucceededAt
+        ? `Last successful run ended ${ago(runs.lastSucceededAt, now)}.`
+        : "No run has succeeded yet."),
+  ].filter(Boolean);
+  return facts.length ? <p>{facts.join(" ")}</p> : null;
+}
+
 // Totals for the whole window. They stay put while the pointer explores.
 function Vitals({ data, now }: { data: Overview; now: number }) {
   const traffic = "data" in data.traffic ? data.traffic.data : null;
@@ -1040,6 +1056,7 @@ export default function AdminOverview({
                 )}
               </p>
             )}
+            {data && <Proof data={data} now={now} />}
           </div>
         </div>
         <div className="overview-controls">

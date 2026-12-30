@@ -98,15 +98,20 @@ test("agents see a page after its data has loaded", async () => {
       };
     };
     // A page that holds up an action holds up every try. A busy machine holds up
-    // one, so the fastest try shows which it was.
-    const fastest = async (action: string, args: object, expected: RegExp) => {
+    // one, so one of three tries within the limit shows which it was.
+    const within = async (
+      limit: number,
+      problem: string,
+      attempt: (n: number) => [string, object, RegExp],
+    ) => {
       let ms = Infinity;
-      for (let n = 0; n < 3; n++) {
+      for (let n = 1; n <= 3 && ms >= limit; n++) {
+        const [action, args, expected] = attempt(n);
         const result = await act(action, args);
         assert.match(result.body, expected);
-        ms = Math.min(ms, result.ms);
+        ms = result.ms;
       }
-      return ms;
+      assert(ms < limit, `${problem}: ${ms} ms`);
     };
     await act("inspect");
 
@@ -131,36 +136,36 @@ test("agents see a page after its data has loaded", async () => {
       /Drawn late/,
     );
 
-    const busy = await fastest(
+    await within(6000, "opening a busy page took too long", () => [
       "navigate",
       { url: origin + "/busy" },
       /Loaded busy/,
-    );
-    assert(busy < 6000, `opening a busy page took ${busy} ms`);
-    const again = await fastest(
+    ]);
+    await within(2000, "an old request held up a click", () => [
       "click",
       { selector: "#reload" },
       /Loaded again/,
-    );
-    assert(again < 2000, `an old request held up a click: ${again} ms`);
+    ]);
 
+    await act("navigate", { url: origin + "/polling" });
+    await act("click", { selector: "#save" });
+    await within(1500, "polling held up a click", (n) => [
+      "click",
+      { selector: "#save" },
+      new RegExp(`Loaded saved${n}`),
+    ]);
+    await within(1000, "looking at the page took too long", () => [
+      "inspect",
+      {},
+      /Save/,
+    ]);
+
+    // This page keeps a processor busy for as long as it is open, so it is last.
     const drawing = await act("navigate", {
       url: origin + "/drawing",
       identity: "drawing",
     });
     assert.match(drawing.body, /Drawing the chart/);
-
-    await act("navigate", { url: origin + "/polling" });
-    await act("click", { selector: "#save" });
-    let saved = Infinity;
-    for (let n = 1; n <= 3; n++) {
-      const click = await act("click", { selector: "#save" });
-      assert.match(click.body, new RegExp(`Loaded saved${n}`));
-      saved = Math.min(saved, click.ms);
-    }
-    assert(saved < 1500, `polling held up a click: ${saved} ms`);
-    const look = await fastest("inspect", {}, /Save/);
-    assert(look < 1000, `looking at the page took ${look} ms`);
   } finally {
     await runner.executor.browser?.close();
     site.closeAllConnections();

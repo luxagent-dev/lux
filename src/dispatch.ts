@@ -1,3 +1,4 @@
+import { refreshOutcomes, outcomeDueSql } from "./outcome-refresh.ts";
 import { RUN_PROBLEM_ALERT, recentRunProblemSql } from "./run-problems.ts";
 import { checkProjectCostAlerts } from "./project-allowances.ts";
 import { processRunDataDeletions } from "./run-data-deletions.ts";
@@ -43,8 +44,9 @@ import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { modelProvider } from "./models.ts";
 import { AgentsAPI } from "./provider.ts";
 import { activeRunCountSql, enqueueScheduled } from "./hosted-runs.ts";
-import { DEFAULT_ACCOUNT_LIMITS } from "./pricing.ts";
-import { HOSTED_RUN_LIMIT, HOSTED_RUN_COUNT_SQL } from "./hosted-capacity.ts";
+import { DEFAULT_ACCOUNT_LIMITS, DEFAULT_PLATFORM_LIMITS } from "./pricing.ts";
+import { PLATFORM_OWNER } from "./platform-limits.ts";
+import { HOSTED_RUN_COUNT_SQL } from "./hosted-capacity.ts";
 import { processRunAdmissions } from "./run-admission.ts";
 import { ensure, UserError, type Run } from "./domain.ts";
 import { APIError } from "openai";
@@ -223,7 +225,8 @@ export async function dueSchedules(tick: number) {
        SELECT candidates.*,slots,
          project_full OR (hosted AND row_number() OVER (
            PARTITION BY owner,hosted ORDER BY project_full,coalesce(waiting,due),sequence
-         )>$3-(${HOSTED_RUN_COUNT_SQL})) AS blocked
+         )>coalesce((SELECT concurrent_runs FROM lux_platform_limits WHERE owner=$5),$3)
+           - (${HOSTED_RUN_COUNT_SQL})) AS blocked
        FROM candidates JOIN workspaces USING(owner)
      ), queues AS (
        SELECT *,row_number() OVER (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence) AS place
@@ -251,7 +254,13 @@ export async function dueSchedules(tick: number) {
      )
      SELECT owner,id,cycle,place>row_number() OVER (PARTITION BY owner ORDER BY place) AS defer
      FROM selected ORDER BY owner,place`,
-    [tick, 20, HOSTED_RUN_LIMIT, DEFAULT_ACCOUNT_LIMITS.concurrentRuns],
+    [
+      tick,
+      20,
+      DEFAULT_PLATFORM_LIMITS.concurrentRuns,
+      DEFAULT_ACCOUNT_LIMITS.concurrentRuns,
+      PLATFORM_OWNER,
+    ],
   );
   // Rotate first use of the directory budget without changing admission order.
   const owners = [...new Set(result.rows.map((row) => row.owner))];
@@ -352,6 +361,7 @@ export async function nextDispatchDue(changedSince: Date | null) {
           AND f.data->>'status' IN ('confirmed','suspected')
           AND coalesce(f.data->>'duplicateOf','')='' AND coalesce(f.data->>'repairAutoAttemptedAt','')=''
           AND NOT f.data ? 'pullRequest')
+      UNION ALL ${outcomeDueSql}
       UNION ALL ${previewCheckDueSql}
     ) SELECT min(at) AS at FROM due`,
     [changedSince],
@@ -438,8 +448,10 @@ async function dispatchCurrent(
 ) {
   const pool = database(),
     started = Date.now();
+  let evidenceFinished = false;
   try {
-    await deleteExpiredEvidence(20, started + 1000);
+    evidenceFinished = (await deleteExpiredEvidence(20, started + 1000))
+      .finished;
     await sweepExpiredEvidence(20, started + 1500);
   } catch (error) {
     log.error("Evidence retention needs another attempt.", error);
@@ -539,10 +551,6 @@ async function dispatchCurrent(
   if (startWork)
     await settleFixRequests(20, reportFixCheckToLinear).catch((error) =>
       log.error("Fix request settlement needs another attempt.", error),
-    );
-  if (startWork)
-    await retryDeployments(started + 15000).catch((error) =>
-      log.error("Deployment runs need another attempt.", error),
     );
   if (startWork)
     await advancePreviewChecks(10, started + 15000).catch((error) =>
@@ -984,6 +992,12 @@ async function dispatchCurrent(
   } catch (error) {
     log.error("Hosted agent dispatch needs another attempt.", error);
   }
+  // Each retry waits for GitHub. Workers and hosted agents go first, so a slow
+  // answer cannot leave a silent worker running.
+  if (startWork)
+    await retryDeployments(started + 30000).catch((error) =>
+      log.error("Deployment runs need another attempt.", error),
+    );
   // Reconcile workers first. Rotate failed test cleanups so one unresolved
   // target cannot prevent other tests from being cleaned up.
   const expiredTests = await pool.query(
@@ -1000,7 +1014,7 @@ async function dispatchCurrent(
       log.error("Test cleanup needs another attempt", row.id, error);
     }
   }
-  if (Date.now() - started < 30000)
+  if (!evidenceFinished && Date.now() - started < 30000)
     try {
       await deleteExpiredEvidence(
         100,
@@ -1101,5 +1115,10 @@ async function dispatchCurrent(
     } catch (error) {
       log.error("Run data deletion needs another attempt.", error);
     }
+  if (startWork && Date.now() - started < 49000)
+    await refreshOutcomes(
+      pool,
+      Math.min(started + 54000, Date.now() + 5000),
+    ).catch(() => log.error("Pull outcomes need another attempt."));
   return { processed };
 }

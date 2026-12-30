@@ -126,7 +126,7 @@ test(
       store.query = async (sql, values) => {
         const result = await query(sql, values);
         transferred += result.rows.filter(
-          (r) => r.data?.agentId && r.data?.snapshot,
+          (r) => r.data?.createdAt && r.data?.state,
         ).length;
         return result;
       };

@@ -6,7 +6,7 @@ import { findingResolutions } from "./fix-check.ts";
 import { softwareSurfaces } from "./software-plan.ts";
 import * as z from "zod";
 import { ensure, fingerprint, inScope, UserError } from "./domain.ts";
-import type { Evidence, Run, Finding } from "./domain.ts";
+import type { CodeExcerpt, Evidence, Run, Finding } from "./domain.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export type { BugSuggestion } from "./bug-suggestions.ts";
 import type { Storage } from "./storage.ts";
@@ -246,13 +246,20 @@ export async function saveAutonomousFindings(
   run: Run,
   answer: string,
   secrets: string[],
+  // For a private repository: how to read its files, and where its quoted lines
+  // go instead of into the finding.
+  privateCode?: {
+    read: (path: string) => string | undefined;
+    save: (finding: BugSuggestion, excerpts: CodeExcerpt[]) => Promise<void>;
+  },
 ): Promise<BugSuggestion[]> {
   ensure(
     answer.length <= 100000,
     "The agent report exceeds the storage limit.",
   );
   const report = parseRunReport(run, redactReport(answer, secrets));
-  const readCode = run.investigation && codeReader(run.investigation);
+  const readCode =
+    run.investigation && codeReader(run.investigation, privateCode?.read);
   const origins = new Set([
     run.snapshot.project.origin,
     ...(run.snapshot.agent.additionalOrigins ?? []),
@@ -265,7 +272,9 @@ export async function saveAutonomousFindings(
   // identities its evidence came from, even when the agent didn't cite them.
   let runEvidence: Evidence[] | undefined;
   const withReproductionMedia = async (ids: string[], sources = ids) => {
-    runEvidence ??= await store.forRun("evidence", run.id, false);
+    runEvidence ??= await store.forRun("evidence", run.id, false, {
+      trace: false,
+    });
     const contexts = new Set(
       runEvidence
         .filter((e) => sources.includes(e.id) && e.kind === "browser")
@@ -315,7 +324,9 @@ export async function saveAutonomousFindings(
   // Pictures explain a bug; the cited evidence proves it. A wrong picture ID is
   // left out instead of losing the report.
   const stepPictures = async (ids: string[]) => {
-    runEvidence ??= await store.forRun("evidence", run.id, false);
+    runEvidence ??= await store.forRun("evidence", run.id, false, {
+      trace: false,
+    });
     const pictures = new Set(
       runEvidence
         .filter((e) => e.observation.hasScreenshot || e.observation.screenshot)
@@ -557,6 +568,13 @@ export async function saveAutonomousFindings(
             ? `Found by reading the code at commit ${run.investigation.commit.slice(0, 7)}. Lux did not run it.`
             : "Reproduced by the testing agent.",
           observedAt,
+          ...(privateCode && finding.sourceCode
+            ? {
+                sourceCode: finding.sourceCode.map(
+                  ({ text: _text, ...place }) => place,
+                ),
+              }
+            : {}),
           evidenceIds: [
             ...(await withReproductionMedia(
               input.evidenceIds || [],
@@ -570,6 +588,8 @@ export async function saveAutonomousFindings(
         "finding",
         suggestion,
       )) as BugSuggestion;
+      if (privateCode && finding.sourceCode)
+        await privateCode.save(occurrence, finding.sourceCode);
       occurrences.push(occurrence);
       saved.push(occurrence);
     }

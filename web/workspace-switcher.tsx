@@ -82,7 +82,11 @@ export function WorkspaceMenu({
   error?: ReturnType<typeof useRead>;
   accountEmail?: string;
   /** The settings page this person's role opens first. */
-  settings?: { label: string; open: () => void };
+  settings?: {
+    label: string;
+    early: { onPointerEnter: () => void; onFocus: () => void };
+    open: () => void;
+  };
   /** Read when the menu opens, so it is always the saved choice. */
   theme: () => ColorScheme | "system";
   setTheme: (theme: ColorScheme | "system") => void;
@@ -145,6 +149,7 @@ export function WorkspaceMenu({
         </Menu.Sub>
         {settings ? (
           <Menu.Item
+            {...settings.early}
             onClick={() => {
               if (isMobile) setOpenMobile(false);
               settings.open();

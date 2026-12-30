@@ -33,7 +33,12 @@ export type PreviewPreparation = {
   pullRequest: PullRequestCheck;
 };
 export const nativeExecution = (
-  run: Pick<Run, "execution" | "snapshot"> & Partial<Pick<Run, "fixCheck">>,
+  run: Pick<Run, "execution"> &
+    Partial<Pick<Run, "fixCheck">> & {
+      snapshot:
+        | Run["snapshot"]
+        | { agent: Pick<Run["snapshot"]["agent"], "mode"> };
+    },
 ) =>
   run.execution === "openai_hosted" ||
   (run.execution !== "local_worker" &&

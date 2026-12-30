@@ -1,4 +1,4 @@
-import { findingFilters } from "../src/page-address.ts";
+import { findingFilters } from "../src/page-query.ts";
 import { openWorkspace } from "./workspace-api.ts";
 import { dashboardHash, openedFindingQueue } from "./address.ts";
 import { validTimeZone } from "../src/time-zone.ts";

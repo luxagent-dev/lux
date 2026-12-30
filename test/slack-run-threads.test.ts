@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
 import { database, PostgresStore } from "../src/postgres.ts";
 import {
   saveConnectedWebhook,
@@ -10,22 +9,19 @@ import {
 import { deliverSlackRunThreads } from "../src/slack-run-threads.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import type { safeRequest } from "../src/network.ts";
+import { performanceDatabase } from "./performance-database.ts";
 
 test(
   "Slack run thread recovers lost posts and sends updates once",
-  { skip: !process.env.LUX_TEST_DATABASE_URL },
-  async () => {
-    const url = process.env.LUX_TEST_DATABASE_URL!;
-    assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
-    process.env.DATABASE_URL = url;
+  { timeout: 120000 },
+  async (t) => {
+    // Other tests share the database, and some leave it migrated.
+    const db = await performanceDatabase();
+    t.after(() => db.close());
+    process.env.DATABASE_URL = db.url;
     process.env.APP_ORIGIN = "https://luxagent.dev";
     process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
     const pool = database();
-    const directory = new URL("../migrations/", import.meta.url);
-    for (const file of (await readdir(directory))
-      .filter((name) => name.endsWith(".sql"))
-      .sort())
-      await pool.query(await readFile(new URL(file, directory), "utf8"));
     const owner = `slack-thread-${randomUUID()}`;
     const store = new PostgresStore(owner);
     await saveConnectedWebhook(

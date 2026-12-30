@@ -1,8 +1,7 @@
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { NATIVE_RUN_SQL } from "./native-execution.ts";
+import { platformLimits } from "./platform-limits.ts";
 import type { PostgresStore } from "./postgres.ts";
-
-export const HOSTED_RUN_LIMIT = 5;
 
 // A paused run does no hosted work, so it frees its platform slot. An accepted
 // budget resume takes the slot again before the provider confirms it.
@@ -18,7 +17,8 @@ export async function lockHostedAdmission(store: PostgresStore) {
 }
 
 export async function requireHostedCapacity(store: PostgresStore) {
-  if ((await hostedRunCount(store)) >= HOSTED_RUN_LIMIT)
+  const { concurrentRuns } = await platformLimits(store);
+  if ((await hostedRunCount(store)) >= concurrentRuns)
     throw new AdmissionCapacityError(
       "hosted_capacity",
       "Hosted agent capacity is full. Try again later.",
