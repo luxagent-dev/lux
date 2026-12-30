@@ -211,8 +211,9 @@ try {
       };
       await page.goto("about:blank");
       page.on("request", countTeamReads);
-      await page.goto(origin + "/#finding/" + ids[0]);
-      await heading(page, "Finding 1").waitFor();
+      // This one is read already, so the counts below stay the same.
+      await page.goto(origin + "/#finding/" + ids[unread]);
+      await heading(page, "Finding " + (unread + 1)).waitFor();
       await page.waitForLoadState("networkidle");
       page.off("request", countTeamReads);
       assert.equal(teamReads.length, 1, `${label}: ${teamReads.join(" ")}`);
