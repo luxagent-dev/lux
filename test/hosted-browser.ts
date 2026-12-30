@@ -584,7 +584,7 @@ async function verify() {
       .querySelector("#usage-ledger")
       ?.textContent?.includes("$0.00 / $29.00"),
   );
-  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  await page.getByRole("link", { name: "Back to Agents", exact: true }).click();
   await openSetting("Lux API tokens");
   await page.getByRole("button", { name: "Create token", exact: true }).click();
   await page
@@ -625,7 +625,7 @@ async function verify() {
     ).status,
     401,
   );
-  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  await page.getByRole("link", { name: "Back to Agents", exact: true }).click();
   assert.equal(await page.getByLabel("New token (shown once)").count(), 0);
   await openSetting("Add a running app");
   await page.getByRole("button", { name: /^Project options/ }).click();
@@ -1034,6 +1034,7 @@ async function verify() {
     .filter({ hasText: "Stop OpenAI runs" })
     .waitFor();
 
+  await page.getByRole("link", { name: "Back to Runs", exact: true }).click();
   await page.getByRole("link", { name: "Agents", exact: true }).click();
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
