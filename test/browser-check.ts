@@ -203,10 +203,21 @@ try {
   assert.equal(starts, 1);
   assert.equal(app.store.list("run").length, 1);
   const run = app.store.list("run")[0]!;
+<<<<<<< Updated upstream
   const control = `${app.origin}/api/runs/${run.id}/control`;
   const pause = page.waitForResponse(control);
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   assert.ok((await pause).ok());
+=======
+  // Wait for the server to have each command before the run takes its next step.
+  const accepted = () =>
+    page.waitForResponse((response) =>
+      response.url().endsWith(`/api/runs/${run.id}/control`),
+    );
+  const paused = accepted();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  assert((await paused).ok());
+>>>>>>> Stashed changes
   await app.runner.step(run.id);
   await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
   await page.getByRole("button", { name: "Resume", exact: true }).click();
@@ -214,11 +225,19 @@ try {
   await page
     .getByRole("button", { name: "Stop and clean up", exact: true })
     .click();
+<<<<<<< Updated upstream
   const stop = page.waitForResponse(control);
   await page
     .getByRole("button", { name: "Stop and clean up", exact: true })
     .click();
   assert.ok((await stop).ok());
+=======
+  const stopped = accepted();
+  await page
+    .getByRole("button", { name: "Stop and clean up", exact: true })
+    .click();
+  assert((await stopped).ok());
+>>>>>>> Stashed changes
   await app.runner.step(run.id);
   assert.equal(app.store.get("run", run.id).state, "stopped");
   receipts.push({
