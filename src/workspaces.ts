@@ -33,6 +33,7 @@ import {
   requireWorkspaceGrant,
 } from "./workspace-request.ts";
 import {
+  personalProfileInput,
   workspaceInput,
   workspaceInvitationInput,
   workspaceAcceptInput,
@@ -82,6 +83,19 @@ export async function workspaceAPI(
       actor,
     });
   }
+  if (path === "/api/workspace/profile" && method === "PUT") {
+    ensure(
+      !context.accessId && !context.serviceAccountId && actor === store.owner,
+      "Sign in to edit your profile.",
+      403,
+    );
+    const profile = personalProfileInput.parse(await jsonBody(request, 42000));
+    await store.query(
+      "INSERT INTO lux_personal_profiles(owner,name,photo) VALUES($1,$2,$3) ON CONFLICT(owner) DO UPDATE SET name=excluded.name,photo=excluded.photo",
+      [actor, profile.name, profile.photo],
+    );
+    return respond(profile);
+  }
   if (path === "/api/workspaces" && method === "GET") {
     const personal = (
       await store.query(`SELECT ${workspaceSlugSql("$1::text")}`, [actor])
@@ -92,6 +106,14 @@ export async function workspaceAPI(
       [actor],
     );
     return respond({
+      profile: context.accessId
+        ? undefined
+        : (
+            await store.query(
+              "SELECT name,photo FROM lux_personal_profiles WHERE owner=$1",
+              [actor],
+            )
+          ).rows[0],
       workspaces: [
         {
           owner: actor,

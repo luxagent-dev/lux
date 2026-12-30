@@ -373,6 +373,7 @@ const erasable = `k.deleted_at IS NOT NULL AND NOT (
 // customer write, which wakes the dispatcher, or dispatcher work, which keeps
 // it awake.
 export const ERASABLE_DELETED_ACCOUNT = `${erasable} AND (k.value IS NOT NULL
+  OR EXISTS(SELECT 1 FROM lux_personal_profiles p WHERE p.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_files f WHERE f.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_google_journal j WHERE j.owner=k.owner)
@@ -395,6 +396,7 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
       [store.owner],
     );
     for (const table of [
+      "lux_personal_profiles",
       "lux_secrets",
       "lux_files",
       "lux_github_installations",
