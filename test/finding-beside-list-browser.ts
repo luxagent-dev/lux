@@ -202,21 +202,29 @@ try {
       await row(page, ids[0]!).waitFor();
     }
 
-    // The list and the finding beside it share one read of the team.
+    // The list and the finding beside it share one read of the team. This
+    // finding is read already, so the counts below stay the same.
     {
-      const teamReads: string[] = [];
-      const countTeamReads = (request: Request) => {
-        if (new URL(request.url()).pathname === "/api/findings/team")
-          teamReads.push(request.url());
-      };
+      const team = "**/api/findings/team?*";
+      let teamReads = 0;
+      let answer!: () => void;
+      const held = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
       await page.goto("about:blank");
-      page.on("request", countTeamReads);
-      // This one is read already, so the counts below stay the same.
+      await page.route(team, async (route) => {
+        teamReads++;
+        await held;
+        await route.fallback();
+      });
       await page.goto(origin + "/#finding/" + ids[unread]);
       await heading(page, "Finding " + (unread + 1)).waitFor();
+      await ready(page).waitFor();
+      await page.waitForTimeout(300);
+      answer();
       await page.waitForLoadState("networkidle");
-      page.off("request", countTeamReads);
-      assert.equal(teamReads.length, 1, `${label}: ${teamReads.join(" ")}`);
+      assert.equal(teamReads, 1, `${label}: the team is read once`);
+      await page.unroute(team);
       await page.goto("about:blank");
       await page.goto(origin + "/#findings");
       await ready(page).waitFor();
