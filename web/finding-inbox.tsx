@@ -211,6 +211,7 @@ const onFindings = () =>
 
 export function FindingInbox({
   request,
+  openWorkspace,
   search,
   setSearch,
   projectId,
@@ -227,6 +228,8 @@ export function FindingInbox({
   /** The open company workspace, or nothing in a personal one. */
   companyName?: string;
   request: RequestFn;
+  /** The open workspace's owner, when it is known before the list loads. */
+  openWorkspace?: string;
   search: string;
   setSearch: (v: string) => void;
   projectId: string;
@@ -657,6 +660,21 @@ export function FindingInbox({
           )?.owner || "",
     );
   }, [request]);
+  useEffect(() => {
+    // A link or a queue chosen before may name another workspace. Otherwise
+    // the list opens on this one, so it need not wait for the others.
+    const chosen = localStorage.getItem("lux-finding-workspace");
+    if (
+      !openWorkspace ||
+      linkWorkspace.current ||
+      (chosen &&
+        chosen !== openWorkspace &&
+        !openWorkspace.startsWith("workspace:"))
+    )
+      return;
+    ownWorkspace.current ||= openWorkspace;
+    setWorkspaceOwner((current) => current || openWorkspace);
+  }, [openWorkspace]);
   useEffect(() => {
     void loadWorkspaces().catch((cause) => {
       if (alive.current)
