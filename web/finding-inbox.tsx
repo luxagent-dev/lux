@@ -6,6 +6,7 @@ import {
 import { onPageReturn, pageAttended } from "./attention.ts";
 import { FindingDateFields } from "./finding-date-fields.tsx";
 import { useTypingDelay } from "./typing-delay.ts";
+import { readFindingTeam } from "./finding-team.ts";
 import {
   datePeriodLabels,
   findingDateInputSchema,
@@ -689,9 +690,7 @@ export function FindingInbox({
     if (!workspaceOwner) return;
     let current = true;
     localStorage.setItem("lux-finding-workspace", workspaceOwner);
-    void request<{ members: typeof members }>(
-      `/api/findings/team?workspaceOwner=${encodeURIComponent(workspaceOwner)}`,
-    )
+    void readFindingTeam(request, workspaceOwner)
       .then((v) => {
         if (current) setMembers(v.members);
       })

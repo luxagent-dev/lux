@@ -18,6 +18,7 @@ import {
 import { followPagePaths } from "./page-paths.ts";
 import { dashboardAddress, dashboardHash, replaceAddress } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
+import { readFindingTeam } from "./finding-team.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
 import {
   savedColorScheme,
@@ -6137,11 +6138,7 @@ function FindingView({
     };
   }, [finding.runId, request, evidenceAttempt]);
   useEffect(() => {
-    void request<{
-      members: { userId: string; email: string; role: string }[];
-    }>(
-      `/api/findings/team?workspaceOwner=${encodeURIComponent(workspaceOwner)}`,
-    )
+    void readFindingTeam(request, workspaceOwner)
       .then((team) => setMembers(team.members))
       .catch(() => setMembers([]));
   }, [request, workspaceOwner]);
