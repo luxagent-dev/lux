@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { ensure } from "./domain.ts";
-import { tokenOrigin } from "./administrator-access.ts";
+import { tokenCreators, tokenOrigin } from "./administrator-access.ts";
 import { cancelInvitationsFrom } from "./invitation-access.ts";
 import type { Agent } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -50,7 +50,16 @@ export async function serviceAccountAPI(
             [store.owner],
           )
         : { rows: [] };
-    return send({ accounts: accounts.rows, tokens: tokens.rows });
+    const creators = tokens.rows.length
+      ? await tokenCreators(store)
+      : undefined;
+    return send({
+      accounts: accounts.rows,
+      tokens: tokens.rows.map((token) => ({
+        ...token,
+        ...creators?.(token.id),
+      })),
+    });
   }
   if (path === "/api/workspace/service-accounts" && method === "POST") {
     const input = serviceAccountInput.parse(await jsonBody(request));
@@ -85,13 +94,16 @@ export async function serviceAccountAPI(
       [store.owner, id],
     );
     ensure(account.rowCount, "Service account not found.", 404);
+    const tokens = await store.query(
+      "SELECT id,name,scopes,created_at,expires_at,revoked_at,last_used_at FROM lux_customer_tokens WHERE owner=$1 AND service_account_id=$2 ORDER BY created_at DESC LIMIT 100",
+      [store.owner, id],
+    );
+    const creators = await tokenCreators(store);
     return send(
-      (
-        await store.query(
-          "SELECT id,name,scopes,created_at,expires_at,revoked_at,last_used_at FROM lux_customer_tokens WHERE owner=$1 AND service_account_id=$2 ORDER BY created_at DESC LIMIT 100",
-          [store.owner, id],
-        )
-      ).rows,
+      tokens.rows.map((token) => ({
+        ...token,
+        ...creators(token.id),
+      })),
     );
   }
   if (!match[2] && method === "PATCH") {

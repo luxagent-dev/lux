@@ -20,6 +20,11 @@ import {
   type WorkspaceRole,
 } from "../src/workspace-roles.ts";
 import type { WorkspaceDetails } from "../src/workspace-inputs.ts";
+import type {
+  ServiceAccountSummary,
+  ServiceTokenSummary,
+} from "../src/service-account-inputs.ts";
+import type { ConnectorView } from "../src/connector-inputs.ts";
 import { date, type RequestFn } from "./model.ts";
 import {
   MailIcon,
@@ -434,6 +439,52 @@ export function WorkspaceMembers({
       setBusy(false);
     }
   };
+  // What happens to the tokens and connectors a member created, or nothing.
+  const tokenNote = async (memberId: string) => {
+    const [{ accounts, tokens }, connectors] = await Promise.all([
+      request<{
+        accounts: ServiceAccountSummary[];
+        tokens: ServiceTokenSummary[];
+      }>("/api/workspace/service-accounts"),
+      request<ConnectorView[]>("/api/workspace/connectors"),
+    ]);
+    const theirs = tokens.filter(
+      (token) =>
+        !token.stopped &&
+        token.creators.some((person) => person.memberId === memberId),
+    );
+    const listed = (names: string[]) =>
+      `${names.slice(0, 5).join("; ")}${names.length > 5 ? `; and ${names.length - 5} more` : ""}.`;
+    const named = (list: ServiceTokenSummary[]) =>
+      listed(
+        list.map((token) => {
+          const account = accounts.find(
+            (item) => item.id === token.serviceAccountId,
+          );
+          return account
+            ? `${token.name} (${account.name}, ${workspaceRoleLabels[account.role as WorkspaceRole]})`
+            : token.name;
+        }),
+      );
+    const running = connectors
+      .filter((item) => !item.revokedAt && item.tokenCreatedBy === memberId)
+      .map((item) => item.name);
+    const stopping = theirs.filter((token) => token.scopes.includes("admin"));
+    const staying = theirs.filter((token) => !token.scopes.includes("admin"));
+    return [
+      stopping.length
+        ? `Admin tokens they created stop working: ${named(stopping)}`
+        : "",
+      staying.length
+        ? `Other tokens they created keep working: ${named(staying)}`
+        : "",
+      running.length
+        ? `Private connectors they set up keep working: ${listed(running)}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
   if (!details)
     return (
       <div className="workspace-members">
@@ -510,15 +561,26 @@ export function WorkspaceMembers({
                     value={member.role as WorkspaceRole}
                     disabled={busy}
                     onChange={(role) =>
-                      void act(() =>
-                        request(
+                      void act(async () => {
+                        const note =
+                          member.role === "admin" && role !== "admin"
+                            ? await tokenNote(member.id)
+                            : "";
+                        if (
+                          note &&
+                          !(await confirmChoice(
+                            `Change ${label} to ${workspaceRoleLabels[role]}?`,
+                            note,
+                            "Change role",
+                          ))
+                        )
+                          return;
+                        await request(
                           `/api/workspace/members/${member.id}`,
                           "PATCH",
-                          {
-                            role,
-                          },
-                        ),
-                      )
+                          { role },
+                        );
+                      })
                     }
                   />
                 ) : (
@@ -566,18 +628,18 @@ export function WorkspaceMembers({
                         <DropdownMenu.Item
                           variant="danger"
                           onClick={() =>
-                            void confirmChoice(
-                              `Remove ${label}?`,
-                              "They lose access to this workspace right away. Their runs and findings stay.",
-                              "Remove",
-                              true,
-                            ).then((yes) => {
+                            void act(async () => {
+                              const note = await tokenNote(member.id);
+                              const yes = await confirmChoice(
+                                `Remove ${label}?`,
+                                `They lose access to this workspace right away. Their runs and findings stay.${note ? ` ${note}` : ""}`,
+                                "Remove",
+                                true,
+                              );
                               if (yes)
-                                void act(() =>
-                                  request(
-                                    `/api/workspace/members/${member.id}`,
-                                    "DELETE",
-                                  ),
+                                await request(
+                                  `/api/workspace/members/${member.id}`,
+                                  "DELETE",
                                 );
                             })
                           }

@@ -330,13 +330,14 @@ export function TokenDialog({
   const ended = tokens.filter((token) => !current.includes(token));
   const row = (token: TokenRecord) => {
     const ending = endedLabel(token);
+    const former = token.creators?.find((person) => !person.administrator);
     return (
       <li key={token.id} className="token-row">
         <div className="token-identity">
           <strong>{token.name}</strong>
           <p>
             <span>{scopeSummary(token.scopes)}</span>
-            {ending ? null : (
+            {ending || token.stopped ? null : (
               <span className="token-expiry" title={date(token.expires_at)}>
                 <span className="token-separator" aria-hidden="true">
                   ·
@@ -345,6 +346,14 @@ export function TokenDialog({
               </span>
             )}
           </p>
+          {!ending && (token.stopped || former) ? (
+            <p>
+              {token.stopped ? "Stopped: created by " : "Created by "}
+              {former
+                ? `${former.email ?? "someone"}, who is no longer an administrator`
+                : "someone Lux can’t identify"}
+            </p>
+          ) : null}
         </div>
         {ending ? (
           <span className="token-ended">{ending}</span>
