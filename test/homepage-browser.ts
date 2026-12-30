@@ -1574,6 +1574,17 @@ try {
         );
         await checkHomepageLayout(page);
       }
+      // The browser asks for the icon again at every new address unless told to
+      // keep it.
+      for (const icon of ["/brand/lux-icon.png", "/logo.png"]) {
+        const response = await page.request.get(app.origin + icon);
+        assert.equal(response.status(), 200, icon);
+        assert.match(
+          response.headers()["cache-control"] ?? "",
+          /max-age=[1-9]/,
+          `${icon} can be reused`,
+        );
+      }
       checks.push("old prices, unknown addresses and app addresses lead on");
       await context.close();
     }
