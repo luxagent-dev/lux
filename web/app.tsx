@@ -1519,10 +1519,21 @@ export function Dashboard({
   const openEditorWithSettings = async (next: EditorState) => {
     if (state?.bounded && next.id) {
       try {
+        const readProject = (projectId: string) =>
+          request<State["projects"][number]>(`/api/projects/${projectId}`);
+        // The list names the agent's project, so both start together.
+        const knownProjectId = state.agents.find(
+          (item) => item.id === next.id,
+        )?.projectId;
+        const projectRead = knownProjectId
+          ? readProject(knownProjectId)
+          : undefined;
+        // A failed agent read reports first.
+        projectRead?.catch(() => undefined);
         const agent = await request<Agent>(`/api/agents/${next.id}`);
-        const project = await request<State["projects"][number]>(
-          `/api/projects/${agent.projectId}`,
-        );
+        const project = await (projectRead && agent.projectId === knownProjectId
+          ? projectRead
+          : readProject(agent.projectId));
         setState((current) =>
           current
             ? {
