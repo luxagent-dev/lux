@@ -1035,7 +1035,8 @@ async function dashboard(app: App, journey: string) {
       page.locator(list).evaluate((element) => element.scrollTop);
     await page.locator(list).evaluate((element) => element.scrollTo(0, 500));
     await page.keyboard.press("ControlOrMeta+k");
-    const field = page.getByPlaceholder("Search", { exact: true });
+    const field = page.getByRole("combobox", { name: "Search", exact: true });
+    assert.equal(await field.getAttribute("placeholder"), "Search Lux");
     await field.fill("typed text");
     const top = await scroll();
     assert(top > 0, "The list was scrolled");

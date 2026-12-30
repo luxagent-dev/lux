@@ -324,10 +324,19 @@ try {
       verified += contrast.length;
       uiFindingCount += report.findings.length;
       // Saving and reopening must keep the model name and provider mark together.
+      if (phone)
+        await navigation
+          .getByRole("link", { name: "Findings", exact: true })
+          .click();
+      else
+        await page
+          .getByRole("link", { name: "Back to Findings", exact: true })
+          .click();
+      await form.waitFor({ state: "detached" });
       await navigation
         .getByRole("link", { name: "Findings", exact: true })
-        .click();
-      await form.waitFor({ state: "detached" });
+        .and(page.locator('[aria-current="page"]'))
+        .waitFor();
       await openWorkspace();
       assert.equal((await control.textContent())?.trim(), label);
     }
