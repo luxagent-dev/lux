@@ -466,6 +466,36 @@ try {
       assert.deepEqual(pageErrors, []);
       await page.close();
     }
+  // The editor's code loads with the agent it edits, not after it.
+  {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 1000 },
+    });
+    await stubRepairsOff(page);
+    await page.route("**/api/state*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), bounded: true },
+      });
+    });
+    await openAgent(page, other.id);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`**/api/agents/${other.id}`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const code = page.waitForRequest("**/chunks/editor-*.js");
+    await page.getByRole("button", { name: "Edit agent settings" }).click();
+    await code;
+    release();
+    await page.getByRole("dialog").waitFor();
+    receipts.push({ check: "editor-code-with-agent", passed: true });
+    await page.close();
+  }
   // On hosted Lux, After deployment names the connected repository or Off.
   {
     const page = await browser.newPage({
