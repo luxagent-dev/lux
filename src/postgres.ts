@@ -794,15 +794,8 @@ export class PostgresStore implements Storage {
     if (!this.context.getStore())
       return this.transaction(() => this.updateRecord(kind, id, changes));
     if (kind === "run") await requireRunDataWritable(this, id);
-    else if (!["project", "agent"].includes(kind)) {
-      const source = (
-        await this.query(
-          "SELECT data->>'runId' AS run_id FROM lux_records WHERE owner=$1 AND kind=$2 AND id=$3",
-          [this.owner, kind, id],
-        )
-      ).rows[0];
-      if (source?.run_id) await requireRunDataWritable(this, source.run_id);
-    }
+    else if (!["project", "agent"].includes(kind))
+      await requireRunDataWritable(this, { kind, id });
     ensure(
       !["evidence", "event"].includes(kind),
       "Evidence and activity are immutable.",
