@@ -839,9 +839,11 @@ export async function storeForFindingMember(
   userOwner: string,
   userId: string,
   findingId: string,
+  // The caller reads the finding first, which also refuses a missing one.
+  { readsFinding = false }: { readsFinding?: boolean } = {},
 ) {
   if (currentWorkspaceRequest()?.company) {
-    await store.get("finding", findingId);
+    if (!readsFinding) await store.get("finding", findingId);
     return store;
   }
   const result = await store.query(
