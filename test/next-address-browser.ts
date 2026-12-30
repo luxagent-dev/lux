@@ -16,7 +16,7 @@ import { keptPageScript } from "../web/kept-page.ts";
 import { publicRoots } from "../src/page-address.ts";
 import { messageLink } from "../src/message-links.ts";
 import { chromium, type Page } from "playwright";
-import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { clerkBuildFixture, refuseClerk } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
@@ -181,7 +181,11 @@ try {
     const title = page.locator("main h1").filter({ hasText: /^Agents$/ });
     const left = (item: typeof row) =>
       item.evaluate((el) => el.getBoundingClientRect().left);
-    for (const provider of ["github", "linear"]) {
+    // A release takes one of them in each workspace, and a viewer tries both.
+    const providers = ["github", "linear"];
+    for (const provider of workspace
+      ? releaseShare(providers, workspace === company ? 1 : 0)
+      : providers) {
       const callback = agents + "?" + provider + "=restart&mode=dark";
       await page.goto(callback);
       await notice.waitFor();
@@ -299,7 +303,7 @@ try {
       viewport: { width: 1440, height: 900 },
     });
     try {
-      await tabs.route(clerk.issuer + "/**", (r) => r.abort());
+      await tabs.route(clerk.issuer + "/**", refuseClerk);
       await tabs.addCookies([
         {
           name: "__client_uat",
@@ -527,7 +531,7 @@ try {
         reducedMotion: "reduce",
       });
       try {
-        await context.route(clerk.issuer + "/**", (route) => route.abort());
+        await context.route(clerk.issuer + "/**", refuseClerk);
         const { id, run } = (
           await pool.query(
             "SELECT id,data->>'runId' AS run FROM lux_records WHERE owner=$1 AND kind='finding'",
@@ -681,7 +685,7 @@ try {
       viewport: { width, height: 844 },
       reducedMotion: "reduce",
     });
-    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route(`${clerk.issuer}/**`, refuseClerk);
     await context.addCookies(
       [
         // Not later than the session, or Clerk asks its own site again.
