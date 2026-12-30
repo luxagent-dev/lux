@@ -21,7 +21,7 @@ export type ActionApprovalProps = {
 
 function outcome(state: ApprovalState, accessName: string) {
   if (state === "approved")
-    return `Approved. Go back to ${accessName} and ask it to continue.`;
+    return `Approved. ${accessName} continues by itself if it's waiting. If it doesn't, ask it to continue.`;
   if (state === "used") return `${accessName} completed this action.`;
   if (state === "denied") return `Denied. ${accessName} can't do this.`;
   if (state === "expired")

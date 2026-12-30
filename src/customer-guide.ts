@@ -74,7 +74,7 @@ export const customerGuide = {
   verification:
     "Findings need meaningful user impact and evidence from the original test. They do not require another paid run. New projects check each new finding once automatically, within the project's lifetime check budget; other projects check on demand. GET /findings/{id}/verify-fix reviews a focused replay and projected limits; POST with its revision starts it. An optional maxMinutes query/body value sets the time for one check. Time resolves from that choice, agent.verificationMaxMinutes, account verificationMaxMinutes, then the agent normal maxMinutes. PATCH /account/launch-defaults changes verificationMaxMinutes; null clears it. Completed checks that reproduce the problem expose verificationRunId and verifiedAt. Existing result values remain compatible: still_failing means reproduced, fixed means not reproduced, and an incomplete check is inconclusive. A passing check alone does not establish a code fix. GET/PUT /projects/{id}/verification controls automatic checks. Each new reported root gets at most one automatic attempt after opt-in and source cleanup. totalBudgetCents bounds the sum of reserved projected check limits, not actual provider invoices; reservations never reset when settings are toggled. Increase the total explicitly to permit more checks. Existing run cost/time stops apply; delayed provider metering can exceed projected limits.",
   approvals:
-    "Some actions need the account owner's approval in the browser. The first call returns HTTP 403 with approval.url. Give that link to the user. After they approve, repeat the same call with the same body and query. Read GET /approvals/requests/{id} to check the decision without repeating the call. Approval of one request lasts an hour. The owner can also allow an agent to repeat some actions for a set time; those standing approvals are listed at GET /approvals.",
+    "Some actions need the account owner's approval in the browser. The first call returns HTTP 403 with approval.url. Give that link to the user. Then call GET /approvals/requests/{id}/wait with approval.id until waiting is false, so the user doesn't have to tell you. If state is approved, repeat the same call with the same body and query. Approval of one request lasts an hour. The owner can also allow an agent to repeat some actions for a set time; those standing approvals are listed at GET /approvals.",
   operations: [
     [
       "POST",
@@ -490,6 +490,12 @@ export const customerGuide = {
       "/approvals/requests/{id}",
       "read",
       "Read one approval request. state is pending, approved, denied, expired, or used.",
+    ],
+    [
+      "GET",
+      "/approvals/requests/{id}/wait",
+      "read",
+      "Wait for the account owner's decision. Answers as soon as they decide, or within 45 seconds with waiting:true; then call it again. next says what to do.",
     ],
     ["DELETE", "/approvals/grants/{id}", "write", "End a standing approval."],
     [
@@ -1293,6 +1299,12 @@ export const customerGuide = {
       "Cancel a waiting start before it allocates resources",
     ],
     [
+      "GET",
+      "/agents/{id}/queued-start/wait",
+      "read",
+      "Wait for a start that answered 202. Pass requestedAt from that answer. Answers as soon as the start leaves the queue, or within 45 seconds with waiting:true; then call it again. state is queued, started (with runId), failed, or canceled.",
+    ],
+    [
       "POST",
       "/agents/{id}/preflight",
       "run",
@@ -1303,6 +1315,12 @@ export const customerGuide = {
       "/runs/{id}",
       "read",
       "State, worker expiry, actions used, sessionsStarted, findings, coverage, resources, evidence summaries. To follow a live run, pass after (the newest createdAt among the events and evidence you hold): events and evidence then hold only records saved at or after it, and recordsDigest is the hex SHA-256 of all sorted event IDs joined by commas, then |, then all sorted evidence IDs joined by commas. Read without after again when your merged IDs do not match it. With view=results, the answer holds only the run, its findings, and the evidence its tools saved: no activity, model steps, coverage, resources, or cost.",
+    ],
+    [
+      "GET",
+      "/runs/{id}/wait",
+      "read",
+      "Wait for a run or fix check to end. Answers as soon as it ends, pauses or is blocked, or within 45 seconds with waiting:true; then call it again. Use it instead of polling GET /runs/{id}.",
     ],
     [
       "GET",

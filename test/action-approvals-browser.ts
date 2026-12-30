@@ -222,7 +222,9 @@ try {
   await audit(page, "invite-pending");
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await page
-    .getByText("Approved. Go back to Release helper and ask it to continue.")
+    .getByText(
+      "Approved. Release helper continues by itself if it's waiting. If it doesn't, ask it to continue.",
+    )
     .waitFor();
   await audit(page, "invite-approved");
   const otherRetry = await invite(otherAgent, "Ana@Example.test");
