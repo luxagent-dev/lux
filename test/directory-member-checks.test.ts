@@ -18,13 +18,16 @@ test(
     const answer = globalThis.fetch;
     let open = 0,
       most = 0,
-      personOutage = false;
+      personOutage = false,
+      personGone = false;
     globalThis.fetch = async (input, init) => {
       most = Math.max(most, ++open);
       try {
         await new Promise((resolve) => setTimeout(resolve, 20));
         if (personOutage && new Request(input).url.includes("/v1/users/"))
           return clerkReply({ errors: [{ code: "unavailable" }] }, 503);
+        if (personGone && new Request(input).url.includes("/v1/users/"))
+          return clerkReply({ errors: [{ code: "resource_not_found" }] }, 404);
         return await answer(input, init);
       } finally {
         open--;
@@ -105,6 +108,12 @@ test(
       await event(failed);
       assert.equal((await access()).revoked, true);
       native.state.deprovisioned = false;
+      await event();
+      assert.deepEqual(await access(), member);
+      personGone = true;
+      await event();
+      assert.equal((await access()).revoked, true);
+      personGone = false;
       await event();
       assert.deepEqual(await access(), member);
       native.state.membershipRole = null;
