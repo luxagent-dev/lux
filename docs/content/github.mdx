@@ -1,0 +1,39 @@
+---
+title: GitHub
+description: Connect GitHub to choose repositories, get draft fixes, and run agents after a deployment.
+---
+
+## Connect
+
+Select **Connect GitHub** when you choose a repository, or open **Workspace settings** and select **Connections**. GitHub asks which repositories Lux may use. You can choose all of them or only some.
+
+In a company workspace, only an administrator can connect GitHub.
+
+A public repository works without this: enter its address when you [start an investigation](/quickstart#3-choose-a-repository).
+
+## What Lux does with it
+
+- It lists your repositories and reads the ones you investigate.
+- If you turn on [draft fixes](/draft-fixes), it adds a branch and a draft pull request.
+- If you set up [tests of pull requests](/pull-requests), it reads each pull request and keeps one comment on it.
+- It gets told about new deployments.
+
+The Lux app opens draft pull requests under its own name. The person who connected GitHub must still be able to push to the public repository. You can choose a fork you can write to. The pull request opens in that fork.
+
+## Run an agent after a deployment
+
+Lux can [test your app](/running-apps) each time it goes to production. Your host has to report deployments to GitHub.
+
+1. In **Workspace settings**, open **Connections**, then **GitHub**.
+2. Choose the GitHub account, the repository, and an agent that has a cost limit.
+3. Set **Maximum runs per 24 hours**, and select **Enable production runs**.
+
+The same rule makes Lux check the findings that you marked as fixed.
+
+## Review draft fixes
+
+**Reviews** shows open pull requests one at a time, with pictures from before and after the change. You can ask for changes, close a pull request or merge it. GitHub's own rules for the branch still apply.
+
+## Change or remove access
+
+To add repositories, open **Connections**, then **GitHub**, and select **Add GitHub repository access**. **Disconnect** deletes the access token and the deployment rules. Pull requests and comments stay on GitHub. You can also remove the Lux app in GitHub's settings.

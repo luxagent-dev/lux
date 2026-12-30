@@ -5,6 +5,7 @@ import type { Run, PaymentMethod } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { workerCharge } from "./costs.ts";
 import { coverBudgetOverrun } from "./billing.ts";
+import { dailyCreditMicros, platformLimits } from "./platform-limits.ts";
 import { HOSTED_MARKUP_PERCENT } from "./pricing.ts";
 import { DELIVERY_ATTEMPTS, DELIVERY_RETRY_SECONDS } from "./delivery-retry.ts";
 import { log } from "./operational-logs.ts";
@@ -39,6 +40,18 @@ export function selectedPaymentMethod(
   }
   return selected;
 }
+/** Refuses a schedule that Lux credits can't pay for. */
+export function requireSchedulePayment(agent: {
+  schedulePaymentMethod?: PaymentMethod;
+  model?: string;
+  execution?: string;
+}) {
+  if (agent.schedulePaymentMethod !== "prepaid") return;
+  selectedPaymentMethod("prepaid", agent.model);
+  ensure(agent.execution !== "local_worker", CREDITS_NEED_HOSTED, 409);
+}
+export const CREDITS_NEED_HOSTED =
+  "Lux credits run in the hosted sandbox. Use your own key for a local worker.";
 export const PREPAID_MARKUP_PERCENT = HOSTED_MARKUP_PERCENT;
 // Credits pay the provider before markup. Keep a small margin under the
 // customer's limit, because the provider stops a few steps after its limit.
@@ -59,6 +72,16 @@ export const runMarkupPercent = (run: Run) =>
   run.billing?.markupPercent ??
   (run.prepaidBudgetCents ? PREPAID_MARKUP_PERCENT : 0);
 
+export const insufficientCredits = "Add prepaid credits before starting a run.";
+
+export async function availableCreditMicros(store: PostgresStore) {
+  const result = await store.query(
+    "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
+    [store.owner],
+  );
+  return Number(result.rows[0]?.available_usd_micros || 0);
+}
+
 export async function reservePrepaid(store: PostgresStore, run: Run) {
   if (
     runBillingMode(run) !== "prepaid" ||
@@ -71,19 +94,9 @@ export async function reservePrepaid(store: PostgresStore, run: Run) {
   const reserved = Math.ceil((budget * 10000 * (100 + markup)) / 100);
   // A platform-wide daily ceiling on credit-funded work, so a bug or abuse
   // cannot run up Lux's provider bill. Callers hold the global admission lock.
-  const dailyCents = Number(process.env.LUX_HOSTED_DAILY_LIMIT_CENTS || 5000);
+  const { dailyCreditCents } = await platformLimits(store);
   ensure(
-    Number.isSafeInteger(dailyCents) && dailyCents > 0,
-    "Invalid daily credit limit.",
-    503,
-  );
-  const today = await store.query(
-    `SELECT COALESCE(sum(COALESCE(charged_usd_micros,reserved_usd_micros)
-       +uncovered_usd_micros),0)::bigint AS micros
-     FROM lux_prepaid_reservations WHERE created_at > now()-interval '24 hours'`,
-  );
-  ensure(
-    Number(today.rows[0].micros) + reserved <= dailyCents * 10000,
+    (await dailyCreditMicros(store)) + reserved <= dailyCreditCents * 10000,
     "Lux credits have reached today's limit. Try again later or use your own provider key.",
     503,
   );
@@ -95,11 +108,7 @@ export async function reservePrepaid(store: PostgresStore, run: Run) {
        AND NOT payment_blocked AND available_usd_micros >= $2 RETURNING owner`,
     [store.owner, reserved],
   );
-  ensure(
-    result.rowCount === 1,
-    "Add prepaid credits before starting a run.",
-    402,
-  );
+  ensure(result.rowCount === 1, insufficientCredits, 402);
   await store.query(
     `INSERT INTO lux_prepaid_reservations(run_id,owner,reserved_usd_micros)
      VALUES($1,$2,$3)`,

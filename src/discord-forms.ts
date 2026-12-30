@@ -149,7 +149,7 @@ export async function createAgentModalOptions(
       model: defaults.model,
       keys: saved.keys,
     });
-    return { defaultModel: runModel(parsed.model), keys: parsed.keys };
+    return { defaultModel: parsed.model, keys: parsed.keys };
   } catch {
     return undefined;
   } finally {
@@ -506,6 +506,15 @@ export function agentForm(
         ],
         [String(agent.stopOnFinding ?? false)],
       ),
+      select(
+        "schedulePayment",
+        "Pay with",
+        [
+          ["customer_key", "Your AI key"],
+          ["prepaid", "Lux credits (Claude models only)"],
+        ],
+        [agent.schedulePaymentMethod ?? "customer_key"],
+      ),
     );
   } else if (section === "clis") {
     const input = new StringSelectMenuBuilder()
@@ -756,6 +765,10 @@ export function agentFormCommand(
                           10000000,
                         ),
                         stopOnFinding: one("stopOnFinding") === "true",
+                        // A form that opened before this choice existed.
+                        ...(selections("schedulePayment").length
+                          ? { schedulePaymentMethod: one("schedulePayment") }
+                          : {}),
                       }
                     : section === "notifications"
                       ? {

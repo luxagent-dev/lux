@@ -1,0 +1,156 @@
+# Runs on the current dev commit, or on the branch it is started from. Nothing
+# waits for it: it is not a required check, and the release queue ignores it.
+name: Browser tests outside releases
+on:
+  schedule:
+    - cron: "41 9 * * *"
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: Test files, separated by spaces. Leave empty for all
+        type: string
+      rounds:
+        description: How often each test runs, 1 to 20
+        type: string
+        default: "3"
+permissions:
+  contents: read
+concurrency:
+  group: lux-outside-tests-${{ github.ref }}
+env:
+  NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+  # The settings that a release uses, but with every pair of widths and color
+  # schemes. A release checks each width and each color scheme once.
+  LUX_RELEASE_TESTS: "true"
+  LUX_TEST_MATRIX: full
+  LUX_CI_CASES: "true"
+  LUX_CI_IMAGE_REGISTRY: "true"
+  LUX_CI_SLOTS: "5"
+jobs:
+  build:
+    # To run this on the Mac mini, set LUX_OUTSIDE_RUNNER to lux-mini-arm64.
+    runs-on: ${{ vars.LUX_OUTSIDE_RUNNER || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 15
+    outputs:
+      commit: ${{ steps.commit.outputs.sha }}
+      machines: ${{ steps.plan.outputs.machines }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name == 'main' && 'dev' || github.ref }}
+          persist-credentials: false
+      - id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - id: plan
+        run: node scripts/outside-tests.mjs plan
+        env:
+          TESTS: ${{ inputs.tests }}
+          ROUNDS: ${{ inputs.rounds }}
+      - run: bun run build
+      - run: bun scripts/build-web.mjs
+      - name: Save the app for the tests
+        run: |
+          node --input-type=module <<'JS'
+          import {saveProductionBuild} from './scripts/ci-production-build.mjs';
+          await saveProductionBuild({clerkPublishableKey:process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,browserAssets:true});
+          JS
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: outside-app-${{ github.run_id }}-${{ github.run_attempt }}
+  tests:
+    name: ${{ matrix.group }} ${{ matrix.shard }}, round ${{ matrix.round }}
+    needs: build
+    strategy:
+      fail-fast: false
+      # Leaves machines for pull requests and releases.
+      max-parallel: 6
+      matrix:
+        include: ${{ fromJSON(needs.build.outputs.machines) }}
+    runs-on: ${{ vars.LUX_OUTSIDE_RUNNER || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: ${{ matrix.group == 'hosted' && 'services' || 'pages' }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: outside-app-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - if: matrix.group == 'hosted'
+        run: |
+          node scripts/ci-production-build.mjs restore
+          node scripts/local.ts test-hosted
+        env:
+          LUX_WORKER_PLATFORM: linux/amd64
+          LUX_CI_PRODUCTION_BUILD: "true"
+          LUX_TEST_CONCURRENCY: "4"
+          LUX_TEST_SHARD: ${{ matrix.shard }}
+          LUX_TEST_SHARDS: ${{ matrix.shards }}
+      - if: matrix.group != 'hosted'
+        run: node scripts/ci-production-build.mjs restore-browser
+      - if: matrix.group != 'hosted'
+        run: |
+          files="$(node scripts/outside-tests.mjs files "$GROUP")"
+          node scripts/test-suite.mjs browser --concurrency=4 $files
+        env:
+          GROUP: ${{ matrix.group }}
+          TESTS: ${{ inputs.tests }}
+          LUX_CI_PRODUCTION_BUILD: "true"
+          LUX_TEST_SHARD: ${{ matrix.shard }}
+          LUX_TEST_SHARDS: ${{ matrix.shards }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-result-${{ matrix.group }}-${{ matrix.shard }}-${{ matrix.round }}
+          path: |
+            test-results/suite-browser.json
+            test-results/suite-hosted.json
+            test-results/durations-browser.json
+            test-results/durations-hosted.json
+          retention-days: 14
+  report:
+    needs: [build, tests]
+    if: always() && needs.build.result == 'success'
+    runs-on: ${{ vars.LUX_OUTSIDE_RUNNER || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # The code that may open issues comes from the branch of this workflow.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/dependencies
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: browser-result-*
+          path: results
+      - run: node scripts/outside-tests.mjs report ${{ github.ref_name == 'main' && '--issues' || '' }}
+        env:
+          COMMIT: ${{ needs.build.outputs.commit }}
+          MACHINES: ${{ needs.build.outputs.machines }}
+          RESULTS: results
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-results
+          path: test-results/browser-results.json
+          retention-days: 90

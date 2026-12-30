@@ -27,6 +27,7 @@ const cli = (...args: string[]) =>
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
       LUX_ROLLBACK_WORKTREE_ROOT: trees,
+      CAPTURE_BODY: join(path, "body.md"),
     },
     timeout: 30000,
   });
@@ -56,7 +57,19 @@ try {
   await git("update-ref", "refs/remotes/origin/dev", sha);
   await writeFile(
     join(bin, "gh"),
-    `#!/bin/sh\nif [ "$1" = repo ]; then echo luxagent-dev/lux; else echo https://github.com/luxagent-dev/lux/pull/123; fi\n`,
+    `#!/bin/sh
+if [ "$1" = repo ]; then echo luxagent-dev/lux; exit 0; fi
+[ "$1 $2" = "pr create" ] || exit 1
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = --body-file ]; then
+    cp "$2" "$CAPTURE_BODY" || exit 1
+    echo https://github.com/luxagent-dev/lux/pull/123
+    exit 0
+  fi
+  shift
+done
+exit 1
+`,
     { mode: 0o700 },
   );
   // Push to a local bare remote, with origin/dev remaining the reviewed base.
@@ -70,6 +83,16 @@ try {
   assert.equal(plan.state, "planned");
   const result = JSON.parse((await cli("open", sha)).stdout);
   assert.equal(result.state, "opened");
+  const body = await readFile(join(path, "body.md"), "utf8");
+  const template = await readFile(".github/pull_request_template.md", "utf8");
+  assert.deepEqual(body.match(/^## .+$/gm), template.match(/^## .+$/gm));
+  assert.ok(body.includes(sha));
+  // The draft fills in every section, so a template change can't empty one.
+  for (const section of body
+    .replace(/<!--[^]*?-->/g, "")
+    .split(/^## .+$/m)
+    .slice(1))
+    assert.ok(section.trim());
   assert.match(result.pullRequest, /\/pull\/123$/);
   assert.equal(
     await readFile(join(result.worktree, "app.js"), "utf8"),

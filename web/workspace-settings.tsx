@@ -25,7 +25,11 @@ export function WorkspaceSettingsPage({
   sections: WorkspaceSettingsSection[];
   workspaceName: string;
   /** What opens over the page instead of in it. */
-  more: { label: string; select: () => void }[];
+  more: {
+    label: string;
+    early?: { onPointerEnter: () => void; onFocus: () => void };
+    select: () => void;
+  }[];
   /** Results and errors from the last action. */
   notice?: ReactNode;
 }) {
@@ -53,7 +57,12 @@ export function WorkspaceSettingsPage({
           {more.length ? (
             <div className="workspace-settings-more">
               {more.map((item) => (
-                <Button key={item.label} variant="ghost" onClick={item.select}>
+                <Button
+                  key={item.label}
+                  variant="ghost"
+                  {...item.early}
+                  onClick={item.select}
+                >
                   {item.label}
                 </Button>
               ))}

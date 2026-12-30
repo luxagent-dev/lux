@@ -16,6 +16,7 @@
 // Jira: a non-Atlassian or plain-HTTP site is accepted (request forgery); the
 //   API token leaks back to the browser; retries create duplicate issues;
 //   rejected findings are sent; disconnecting keeps the token.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import {
   openFindingsMenu,
   pickInFindingMenu,
@@ -25,8 +26,7 @@ import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { execFileSync } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { chromium, type Page } from "playwright";
 import { findingFeatureFixture } from "./finding-feature-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
@@ -38,6 +38,8 @@ import {
   queueReportedFinding,
   deliverPendingWebhooks,
 } from "../src/outgoing-webhook.ts";
+import { openPage } from "../src/open-page.ts";
+import { pageAddress } from "../src/page-address.ts";
 import { readKnownFindings } from "../src/finding-history.ts";
 import policy from "../ui-policy.json" with { type: "json" };
 
@@ -453,20 +455,7 @@ try {
   await journey.close();
   assert.deepEqual(errors, []);
   const video = await page.video()!.path();
-  execFileSync("ffmpeg", [
-    "-y",
-    "-loglevel",
-    "error",
-    "-i",
-    video,
-    "-c:v",
-    "libx264",
-    "-pix_fmt",
-    "yuv420p",
-    "-movflags",
-    "+faststart",
-    `${output}/journey.mp4`,
-  ]);
+  await copyFile(video, `${output}/journey.webm`);
   checks.push(
     "Browser journey: edit note, not a bug, inbox note, CSV download, email on and test, Jira connect, Jira issue.",
   );
@@ -531,7 +520,20 @@ try {
   assert.equal(await deliverPendingWebhooks(5, Date.now() + 10000), 1);
   const alert = emails.at(-1)!;
   assert.equal(alert.body.subject, `Bug found: ${finding.title}`);
-  assert.match(String(alert.body.text), new RegExp(`#finding/${finding.id}`));
+  const link = String(alert.body.text).match(/^Open in Lux: (\S+)$/m)?.[1];
+  assert.ok(link);
+  const { slug, code } = (
+    await app.pool.query(
+      "SELECT lux_workspace_slug(owner) AS slug, data->>'code' AS code FROM lux_records WHERE owner=$1 AND kind='finding' AND id=$2",
+      [app.owner, finding.id],
+    )
+  ).rows[0];
+  assert.equal(link, `${app.origin}/${slug}/finding/${code}`);
+  const opened = await openPage(
+    { owner: app.owner, personId: app.reader },
+    pageAddress(new URL(link).pathname)!,
+  );
+  assert.equal(opened?.address, "#finding/" + finding.id);
   assert(!JSON.stringify(alert.body).includes("email-test-key"));
   emailStatus = 500;
   await app.pool.query("DELETE FROM lux_webhook_deliveries WHERE owner=$1", [
@@ -573,81 +575,83 @@ try {
   );
 
   // Visual policy at both widths and themes for the changed states.
-  for (const width of [1440, 390])
-    for (const theme of ["dark", "light"] as const) {
-      const view = await browser.newPage({
-        viewport: { width, height: 960 },
-        colorScheme: theme,
-        reducedMotion: "reduce",
-        hasTouch: width === 390,
-      });
-      await view.addInitScript(
-        (mode) =>
-          window.addEventListener("DOMContentLoaded", () => {
-            document.documentElement.dataset.mode = mode;
-            document.documentElement.style.colorScheme = mode;
-          }),
-        theme,
-      );
-      const audit = async (state: string) => {
-        const report = await checkPage(view, policy);
-        const controls = await reviewBoxlessControlContrast(
-            view,
-            report.findings,
-          ),
-          measured = new Set(controls.map((p) => p.selector));
-        const contrastProof = [
-          ...controls,
-          ...(await reviewUnmeasuredContrast(
-            view,
-            report.findings.filter((f) => !measured.has(f.selector)),
-          )),
-        ];
-        for (const item of contrastProof) measured.add(item.selector);
-        await writeFile(
-          `${output}/${width}-${theme}-${state}.json`,
-          JSON.stringify({ ...report, contrastProof }, null, 2),
-        );
-        assert.deepEqual(
+  for (const [width, theme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
+    const view = await browser.newPage({
+      viewport: { width, height: 960 },
+      colorScheme: theme,
+      reducedMotion: "reduce",
+      hasTouch: width === 390,
+    });
+    await view.addInitScript(
+      (mode) =>
+        window.addEventListener("DOMContentLoaded", () => {
+          document.documentElement.dataset.mode = mode;
+          document.documentElement.style.colorScheme = mode;
+        }),
+      theme,
+    );
+    const audit = async (state: string) => {
+      const report = await checkPage(view, policy);
+      const controls = await reviewBoxlessControlContrast(
+          view,
+          report.findings,
+        ),
+        measured = new Set(controls.map((p) => p.selector));
+      const contrastProof = [
+        ...controls,
+        ...(await reviewUnmeasuredContrast(
+          view,
           report.findings.filter((f) => !measured.has(f.selector)),
-          [],
-          `${width} ${theme} ${state}`,
-        );
-        await view.screenshot({
-          path: `${output}/${width}-${theme}-${state}.png`,
-          fullPage: true,
-        });
-      };
-      await view.goto(app.origin + `/#finding/${finding.id}`);
-      await view.getByText("owned by checkout.").waitFor();
-      await audit("finding-note");
-      await view.goto(app.origin + `/#finding/${second.id}`);
-      await view.getByText(/^Not a bug: /).waitFor();
-      await audit("not-a-bug");
-      await view.goto(app.origin + "/#findings");
-      await view.locator(`[data-finding-id="${finding.id}"]`).waitFor();
-      const menu = await openFindingsMenu(view);
-      await menu
-        .getByRole("menuitem", { name: "Export CSV", exact: true })
-        .waitFor();
-      await view.keyboard.press("Escape");
-      await menu.waitFor({ state: "hidden" });
-      await audit("inbox");
-      await openConnections(view);
-      await view
-        .getByRole("dialog", { name: "Connections" })
-        .getByRole("button", { name: /^Jira/ })
-        .click();
-      await view
-        .locator(".connections-pane")
-        .getByText("Fieldwork (FW)")
-        .waitFor();
-      await audit("connections");
-      await view.close();
-      checks.push(
-        `${width}px ${theme}: UI policy on note, not a bug, inbox, connections.`,
+        )),
+      ];
+      for (const item of contrastProof) measured.add(item.selector);
+      await writeFile(
+        `${output}/${width}-${theme}-${state}.json`,
+        JSON.stringify({ ...report, contrastProof }, null, 2),
       );
-    }
+      assert.deepEqual(
+        report.findings.filter((f) => !measured.has(f.selector)),
+        [],
+        `${width} ${theme} ${state}`,
+      );
+      await view.screenshot({
+        path: `${output}/${width}-${theme}-${state}.png`,
+        fullPage: true,
+      });
+    };
+    await view.goto(app.origin + `/#finding/${finding.id}`);
+    await view.getByText("owned by checkout.").waitFor();
+    await audit("finding-note");
+    await view.goto(app.origin + `/#finding/${second.id}`);
+    await view.getByText(/^Not a bug: /).waitFor();
+    await audit("not-a-bug");
+    await view.goto(app.origin + "/#findings");
+    await view.locator(`[data-finding-id="${finding.id}"]`).waitFor();
+    const menu = await openFindingsMenu(view);
+    await menu
+      .getByRole("menuitem", { name: "Export CSV", exact: true })
+      .waitFor();
+    await view.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    await audit("inbox");
+    await openConnections(view);
+    await view
+      .getByRole("dialog", { name: "Connections" })
+      .getByRole("button", { name: /^Jira/ })
+      .click();
+    await view
+      .locator(".connections-pane")
+      .getByText("Fieldwork (FW)")
+      .waitFor();
+    await audit("connections");
+    await view.close();
+    checks.push(
+      `${width}px ${theme}: UI policy on note, not a bug, inbox, connections.`,
+    );
+  }
 
   await request("DELETE", "/integrations/jira");
   assert.equal(

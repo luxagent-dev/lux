@@ -1,6 +1,7 @@
 // Failures this catches, listed before the code was written: a message with a
 // reason that is not listed; a needed reason taken off the list; the agent's
 // own words about the tested app lost; a completed run described as stopped.
+import { messageLinks } from "../src/message-links.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { reportText } from "../src/discord-commands.ts";
@@ -17,6 +18,7 @@ import { slackRunMessage } from "../src/slack-run-threads.ts";
 
 const STOPPED_EARLY = "Testing stopped early. The reason is in Lux.";
 const origin = "https://lux.test";
+const links = await messageLinks(origin, "github");
 const id = "33333333-3333-4333-8333-333333333333";
 const HIDDEN = [
   { stopReason: "A reason added later" },
@@ -63,8 +65,8 @@ function messages(fields: Partial<Run>, mode: "first" | "vanilla") {
       result: previewResult(run, [], [], new Set()),
       findings: [],
       earlier: [],
-      page: `${origin}/#check/${id}`,
-      appOrigin: origin,
+      checkId: id,
+      links,
     }),
     slackBlocked: slackRunMessage({ stage: "blocked", run, origin }),
     slackFinal: slackRunMessage({

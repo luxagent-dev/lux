@@ -2,22 +2,37 @@ import {
   runDataDeletionInput,
   runDataRetryInput,
   dataPageInput,
+  workspaceDataInput,
+  workspaceDataUpdateInput,
 } from "./workspace-data-inputs.ts";
 import { requestRunDataDeletion } from "./run-data-deletions.ts";
 import * as z from "zod";
 import type { PostgresStore } from "./postgres.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
-import { workspaceData } from "./workspace-data.ts";
-import { workspaceDataUpdateInput } from "./workspace-data-inputs.ts";
+import { dataPrivacy } from "./workspace-data.ts";
 import {
   settingRevision,
   requireSettingRevision,
 } from "./setting-revisions.ts";
-import { saveEvidenceRetention } from "./evidence-retention.ts";
-import { jsonBody } from "./hosted-api.ts";
+import {
+  evidenceRetention,
+  saveEvidenceRetention,
+} from "./evidence-retention.ts";
+import { jsonBody } from "./request-body.ts";
 import { ensure } from "./domain.ts";
 const send = (data: unknown) =>
   Response.json(data, { headers: { "Cache-Control": "no-store" } });
+async function workspaceData(store: PostgresStore) {
+  const [privacy, retention] = await Promise.all([
+    dataPrivacy(store),
+    evidenceRetention(store),
+  ]);
+  return workspaceDataInput.parse({
+    ...privacy,
+    evidenceDays: retention.days,
+  });
+}
+
 export async function workspaceDataAPI(
   request: Request,
   store: PostgresStore,

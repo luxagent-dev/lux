@@ -1,12 +1,8 @@
 import type { PostgresStore } from "./postgres.ts";
 import type { Evidence } from "./domain.ts";
 import { ensure } from "./domain.ts";
-import {
-  dataPrivacyInput,
-  workspaceDataInput,
-} from "./workspace-data-inputs.ts";
+import { dataPrivacyInput } from "./workspace-data-inputs.ts";
 import type { DataPrivacy } from "./workspace-data-inputs.ts";
-import { evidenceRetention } from "./evidence-retention.ts";
 type Store = Pick<PostgresStore, "owner" | "query">;
 export async function dataPrivacy(store: Store): Promise<DataPrivacy> {
   if (!store.owner.startsWith("workspace:")) return dataPrivacyInput.parse({});
@@ -18,29 +14,20 @@ export async function dataPrivacy(store: Store): Promise<DataPrivacy> {
   ).rows[0];
   return dataPrivacyInput.parse(row?.settings || {});
 }
-export async function workspaceData(store: PostgresStore) {
-  const privacy = await dataPrivacy(store);
-  return workspaceDataInput.parse({
-    ...privacy,
-    evidenceDays: (await evidenceRetention(store)).days,
-  });
-}
 const email =
   /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Z0-9.-]{1,253}\.[A-Z]{2,63}/gi;
-function redactEmailText(value: unknown, key = ""): unknown {
-  // Binary bytes and their integrity metadata must remain byte-for-byte intact.
-  if (["data", "sha256", "mediaType"].includes(key)) return value;
-  if (typeof value === "string") return value.replace(email, "[redacted]");
+function redactEmailText(value: unknown): unknown {
+  // Base64 attachments and integrity hashes contain no email separator.
+  if (typeof value === "string")
+    return value.includes("@") ? value.replace(email, "[redacted]") : value;
   if (Array.isArray(value)) return value.map((item) => redactEmailText(item));
   if (value && typeof value === "object")
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [
-        key,
-        redactEmailText(item, key),
-      ]),
+      Object.entries(value).map(([key, item]) => [key, redactEmailText(item)]),
     );
   return value;
 }
+export { email as evidenceEmailPattern };
 export async function retainedEvidence(
   store: Store,
   evidence: Evidence,
@@ -83,13 +70,24 @@ export async function requireRunNotDeleting(store: Store, runId: string) {
     409,
   );
 }
-export async function requireRunDataWritable(store: Store, runId: string) {
+// Takes the run, or a saved record that belongs to one.
+export async function requireRunDataWritable(
+  store: Store,
+  target: string | { kind: string; id: string },
+) {
   if (!store.owner.startsWith("workspace:")) return;
   const row = (
-    await store.query(
-      "SELECT state,deletion_started_at FROM lux_run_data_deletions WHERE owner=$1 AND run_id=$2",
-      [store.owner, runId],
-    )
+    typeof target === "string"
+      ? await store.query(
+          "SELECT state,deletion_started_at FROM lux_run_data_deletions WHERE owner=$1 AND run_id=$2",
+          [store.owner, target],
+        )
+      : await store.query(
+          `SELECT d.state,d.deletion_started_at FROM lux_records r
+           JOIN lux_run_data_deletions d ON d.owner=r.owner AND d.run_id=(r.data->>'runId')::uuid
+           WHERE r.owner=$1 AND r.kind=$2 AND r.id=$3`,
+          [store.owner, target.kind, target.id],
+        )
   ).rows[0];
   ensure(
     !row || (row.state === "stopping" && !row.deletion_started_at),

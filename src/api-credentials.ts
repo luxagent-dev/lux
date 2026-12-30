@@ -144,12 +144,12 @@ export async function readApiCredentials(
   projectId: string,
   names?: string[],
 ) {
-  await store.get("project", projectId);
-  const rows = await store.query(
-    "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name LIKE 'api:%' AND ($3::text[] IS NULL OR name=ANY($3)) ORDER BY name",
-    [store.owner, projectId, names ? names.map(secretName) : null],
+  const rows = await store.projectRows<{ name: string; value: string }>(
+    projectId,
+    "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2::uuid AND name LIKE 'api:%' AND ($3::text[] IS NULL OR name=ANY($3)) ORDER BY name",
+    [names ? names.map(secretName) : null],
   );
-  return rows.rows.map((row) =>
+  return rows.map((row) =>
     apiCredentialSchema.parse(
       JSON.parse(
         openApiCredential(row.value, `${store.owner}:${projectId}:${row.name}`),

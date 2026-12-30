@@ -2,9 +2,10 @@ import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { ensure } from "./domain.ts";
 import { stripe } from "./billing.ts";
-import { isOperator, changeAllowance } from "./account-allowances.ts";
+import { changeAllowance } from "./account-allowances.ts";
+import { requireOperator } from "./operator-access.ts";
 import { digest } from "./secrets.ts";
-import { jsonBody } from "./hosted-api.ts";
+import { jsonBody } from "./request-body.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import {
   billingBindingInput,
@@ -87,11 +88,8 @@ export async function workspaceBillingAPI(
     path === "/api/operator/workspace-allowance"
   ) {
     const context = currentWorkspaceRequest();
-    ensure(
-      context && !context.company && isOperator(context.actor),
-      "Operator access is required.",
-      403,
-    );
+    ensure(context && !context.company, "Operator access is required.", 403);
+    await requireOperator(store, "edit", context.actor);
     ensure(request.method === "PUT", "Method not allowed.", 405);
     const input = path.endsWith("allowance")
       ? workspaceAllowanceInput.parse(await jsonBody(request))

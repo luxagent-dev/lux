@@ -14,6 +14,27 @@ export function homeReturnPath(search: string) {
   return "/";
 }
 
+// Both readable paths and dashboard fragments can carry search filters.
+function withoutSearchWords(part: string) {
+  const index = part.indexOf("?");
+  if (index < 0) return part;
+  const params = new URLSearchParams(part.slice(index + 1));
+  if (!params.has("q") && !params.has("search")) return part;
+  params.delete("q");
+  params.delete("search");
+  return part.slice(0, index) + (params.size ? "?" + params : "");
+}
+
+function returnAddress(path: string) {
+  const stable = withoutPageTitle(path);
+  const hash = stable.indexOf("#");
+  if (hash < 0) return withoutSearchWords(stable);
+  return (
+    withoutSearchWords(stable.slice(0, hash)) +
+    withoutSearchWords(stable.slice(hash)).replace(/^#$/, "")
+  );
+}
+
 export function safeAuthRedirect(value: string | string[] | undefined) {
   if (
     typeof value !== "string" ||
@@ -25,14 +46,22 @@ export function safeAuthRedirect(value: string | string[] | undefined) {
     return "/";
   try {
     const url = new URL(value, "https://lux.invalid");
-    return url.origin === "https://lux.invalid" ? withoutPageTitle(value) : "/";
+    return url.origin === "https://lux.invalid" ? returnAddress(value) : "/";
   } catch {
     return "/";
   }
 }
 
+// The browser carries an old dashboard fragment to sign-in. An explicit
+// destination, such as an invitation, takes precedence.
+export function localAuthRedirect(path: string, hash: string) {
+  return safeAuthRedirect(
+    path === "/" && hash.startsWith("#") ? "/" + hash : path,
+  );
+}
+
 export function authUrl(path: string, redirectUrl: string) {
-  return `${path}?redirect_url=${encodeURIComponent(withoutPageTitle(redirectUrl))}`;
+  return `${path}?redirect_url=${encodeURIComponent(returnAddress(redirectUrl))}`;
 }
 
 // Sign-in opened because the workspace rejected an expired session.

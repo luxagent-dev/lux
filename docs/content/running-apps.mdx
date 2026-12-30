@@ -1,0 +1,56 @@
+---
+title: Test a running app
+description: Give Lux the address of your app, API or MCP server, so it can try what it suspects.
+---
+
+Lux can use your software the way a customer would. It signs in, fills in forms, calls the API, and reports what goes wrong, with screenshots and requests as evidence.
+
+<Note>
+
+Only add software that you own or have written permission to test.
+
+</Note>
+
+## Add the app to a repository
+
+1. Open the repository's agent. Under **This agent**, select **Running app**.
+2. Enter the address, such as `https://staging.example.com`, and select **Add app**.
+3. Select **New investigation**, and tick the app.
+
+Lux reads the code first, lists what could go wrong, and tries each of those in the app.
+
+## Add an app without its code
+
+Open **Workspace settings**, select **Add a running app**, and enter its address. Then create an agent for it and say what to test. Name the flows that matter most, how to sign in, and what must not be touched.
+
+If something looks like a bug but is meant to be that way, write it under **Expected behavior** in the project. Every agent there reads it.
+
+## Let Lux sign in
+
+Use an account made for testing, with only the access the test needs. In **Workspace settings**, select **Credentials**:
+
+- **Test login** has a username and password. If the account uses an authenticator app, add its setup key too, and Lux makes the codes.
+- **API token** has a name, a value and the hosts it may be sent to.
+
+The values are encrypted, and Lux never shows them again.
+
+By default, agents clean up the data they make. If the account is only for testing, turn on **Agents may keep the test data they create**, so later runs can use it.
+
+## Test an MCP server
+
+An MCP server can answer every call and still be wrong, and the agent that reads the answer won't notice. So tell Lux where the truth is. From [your coding agent](/coding-agents), send:
+
+```text
+Use Lux to test my MCP server at <address>. For each tool, check its answers against <the database, API or specification behind it>. Look for answers that are valid but wrong, and for bad input that is accepted. Only call tools that read data. Show me the settings and the cost limit before you start.
+```
+
+These find the most:
+
+- Values that look like something else, such as an ID that could be a status code.
+- Bad input: a negative limit, an empty string, an ID that doesn't exist. Each should give an error that says what to change.
+- The edges of a list: one item, more than there are, and the page after the last.
+- An answer from one tool as the input of another.
+
+## Test an app on your own computer
+
+Lux works in a sandbox on the internet and can't open `localhost` on your machine. Run [the `lux` command](/command-line) or [Lux itself](/self-host/local#test-an-app-on-this-computer) there instead.

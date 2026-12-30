@@ -9,6 +9,8 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { SeverityMark } from "../../web/severity-mark.tsx";
+import { levelOf } from "./severity-level.ts";
 import {
   consoleDemo,
   findings as FINDINGS,
@@ -35,9 +37,8 @@ import {
   outcome,
   pending,
   RunRow,
-  SeverityMark,
-  STATUS,
-  StatusMark,
+  ListMark,
+  stateOf,
   type ConsoleState,
   type Place,
 } from "./console-parts.tsx";
@@ -90,14 +91,16 @@ const isWide = () => window.matchMedia("(min-width: 1024px)").matches;
 function dateOf(run: Run, now: number) {
   const date = new Date(now);
   const n = parseInt(run.when) || 0;
-  if (run.when.endsWith("d")) date.setDate(date.getDate() - n);
-  else if (!run.at)
-    date.setMinutes(date.getMinutes() - n * (run.when.endsWith("h") ? 60 : 1));
+  const days = run.when.endsWith("d") ? n : 0;
+  // days are counted back from the last time the clock started a run
+  if (run.kind !== "scheduled") date.setDate(date.getDate() - days);
   if (run.at) {
     const [h, m] = run.at.split(":").map(Number);
     date.setHours(h!, m);
     if (date.getTime() > now) date.setDate(date.getDate() - 1);
-  }
+  } else if (!days)
+    date.setMinutes(date.getMinutes() - n * (run.when.endsWith("h") ? 60 : 1));
+  if (run.kind === "scheduled") date.setDate(date.getDate() - days);
   return date;
 }
 function dayOf(date: Date, now: number) {
@@ -161,9 +164,12 @@ export function ConsoleDemo() {
   const { place, only: project } = trail[trail.length - 1]!;
   const [view, id] = place.split("/") as [string, string?];
   /** How the last move was made: where to put focus and scroll once the new view is there. */
-  const moved = useRef<{ row?: string; top?: number; keep?: boolean } | null>(
-    null,
-  );
+  const moved = useRef<{
+    row?: string;
+    top?: number;
+    keep?: boolean;
+    fromLink?: boolean;
+  } | null>(null);
   const tops = useRef<Record<Place, number>>({});
   const opener = useRef<HTMLElement | null>(null);
 
@@ -225,12 +231,12 @@ export function ConsoleDemo() {
 
   // Links elsewhere on the page can open a place in the console.
   useEffect(() => {
-    const open = (to: Place) => {
+    const open = (to: Place, fromLink: boolean) => {
       setSearching(false);
       setPicked([]);
       setRunQuery("");
       setRunProject("");
-      moved.current = { keep: true };
+      moved.current = { keep: true, fromLink };
       setTrail(
         (to.includes("/") ? [to.split("/")[0]!, to] : [to]).map((p) => ({
           place: p,
@@ -238,9 +244,12 @@ export function ConsoleDemo() {
         })),
       );
     };
-    const hear = (e: Event) => open((e as CustomEvent<string>).detail);
+    const hear = (e: Event) => {
+      const asked = takeAskedView();
+      open(asked ?? (e as CustomEvent<string>).detail, asked !== undefined);
+    };
     const asked = takeAskedView();
-    if (asked) queueMicrotask(() => open(asked));
+    if (asked) queueMicrotask(() => open(asked, true));
     window.addEventListener(VIEW_EVENT, hear);
     return () => window.removeEventListener(VIEW_EVENT, hear);
   }, []);
@@ -261,7 +270,9 @@ export function ConsoleDemo() {
           (move.row && seen(`[data-row="${move.row}"]`)) ||
           seen("[data-title]")
         )?.focus({ preventScroll: true });
-      // on phones the console is as tall as its content, so start the new view at its top
+      // A link outside the console already scrolls the page.
+      if (move.fromLink) return;
+      // On phones the console is as tall as its content, so start the new view at its top.
       const top = frame.current?.getBoundingClientRect().top ?? 0;
       if (!isWide() && top < 0 && !move.row)
         window.scrollBy({ top: top - 72, behavior: "instant" });
@@ -303,8 +314,8 @@ export function ConsoleDemo() {
   }, [started]);
 
   const runs = RUNS.filter((r) => !r.starts || started !== "no").map((r) =>
-    // the nightly run is always at the same hour, so how long ago it was depends on the time now
-    r.kind === "scheduled"
+    // the last nightly run is always at the same hour, so how long ago it was depends on the time now
+    r.kind === "scheduled" && r.when.endsWith("h")
       ? {
           ...r,
           when: `${Math.max(1, Math.round((now - dateOf(r, now).getTime()) / 36e5))}h`,
@@ -339,6 +350,7 @@ export function ConsoleDemo() {
   const chosen = findings.find((f) => f.id === id);
   /** Beside the list there is always one open: the chosen one, or the first. */
   const shown = chosen ?? list[0];
+  const at = list.findIndex((f) => f.id === shown?.id);
 
   /** The button that was pressed may be gone, so focus waits at the title. */
   const catchFocus = () =>
@@ -404,7 +416,7 @@ export function ConsoleDemo() {
       if (status[fid] === to) return;
       setStatuses((all) => ({ ...all, [fid]: to }));
       setWaiting((all) => all.filter((x) => x !== fid));
-      say(`Moved to ${STATUS[to]}`);
+      say(`Moved to ${stateOf(to).name}`);
       if (!pending(to)) leave(fid);
       catchFocus();
     },
@@ -671,8 +683,8 @@ export function ConsoleDemo() {
     <div className="px-4 py-5 leading-[1.5]">
       <p className="font-medium text-[#ededeb]">No runs yet</p>
       <p className="text-[#9a9a98]">
-        The first one starts with the next pull request in{" "}
-        {projects.find((p) => p.name === name)?.repo}.
+        Run an agent on {projects.find((p) => p.name === name)?.repo}, or give
+        one a schedule.
       </p>
     </div>
   );
@@ -731,7 +743,7 @@ export function ConsoleDemo() {
         <div
           className={`flex min-h-0 min-w-0 flex-col border-line lg:border-r ${id ? "max-lg:hidden" : ""}`}
         >
-          <div className={`${bar} justify-between lg:pr-2`}>
+          <div className={`${bar} justify-between pl-6! lg:pr-2`}>
             <h3
               data-title={id ? undefined : true}
               tabIndex={-1}
@@ -747,7 +759,7 @@ export function ConsoleDemo() {
           <ul
             data-inbox
             data-keys
-            className="console-main min-h-0 flex-1 lg:overflow-y-auto lg:p-[0.375rem]"
+            className="console-main min-h-0 flex-1 lg:overflow-y-auto"
           >
             {list.map((f) => {
               const on = shown?.id === f.id;
@@ -758,25 +770,25 @@ export function ConsoleDemo() {
                     data-row={f.id}
                     aria-current={on ? "true" : undefined}
                     onClick={(e) => pick(e, f.id)}
-                    className={`grid w-full cursor-pointer grid-cols-[1.15em_minmax(0,1fr)_auto] gap-x-[0.7em] gap-y-[0.1875rem] px-[0.625rem] py-[0.5625rem] text-left leading-[1.45] focus-visible:-outline-offset-2 max-lg:border-b max-lg:border-white/[0.05] max-lg:px-4 max-lg:py-3 lg:rounded-[0.5rem] ${
+                    className={`grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1 border-b border-white/[0.05] py-3 pl-6 pr-4 text-left transition-colors duration-100 focus-visible:-outline-offset-2 ${
                       on ? "lg:bg-white/[0.07]" : "hover:bg-white/[0.035]"
                     }`}
                   >
-                    <span className="flex h-[1.45em] items-center">
-                      <StatusMark status={f.status} />
-                    </span>
                     <span
-                      className={`font-medium ${on ? "text-white" : "text-[#dcdcda]"}`}
+                      className={`leading-5 ${on ? "lg:text-white" : ""} text-[#ededeb]`}
                     >
                       {f.title}
                     </span>
-                    <span className="flex items-center gap-1 self-start tabular-nums text-[#858585]">
-                      {f.age}
-                      <Icon name="chevron" className="size-4 lg:hidden" />
+                    <ListMark
+                      status={f.status}
+                      checking={waiting.includes(f.id)}
+                    />
+                    <span className="flex min-w-0 items-center gap-2 text-[max(0.75rem,12px)] leading-4 text-[#858585]">
+                      <SeverityMark level={levelOf(f.severity)} />
+                      <span className="truncate">{f.page}</span>
                     </span>
-                    <span className="col-start-2 col-end-4 flex flex-wrap items-center gap-x-[0.7em] text-[#858585]">
-                      <SeverityMark level={f.severity} />
-                      <span>{f.page}</span>
+                    <span className="text-right text-[max(0.75rem,12px)] leading-4 tabular-nums text-[#858585]">
+                      {f.age}
                     </span>
                   </button>
                 </li>
@@ -791,7 +803,7 @@ export function ConsoleDemo() {
           className={`flex min-h-0 min-w-0 flex-col ${id ? "" : "max-lg:hidden"}`}
         >
           {shown && (
-            <div className={bar}>
+            <div className={`${bar} lg:pl-7`}>
               <span className={trail.length > 1 ? "" : "lg:hidden"}>
                 {backButton}
               </span>
@@ -803,6 +815,30 @@ export function ConsoleDemo() {
                 />
                 <span className="font-medium text-[#ededeb]">{shown.page}</span>
               </p>
+              {at >= 0 && (
+                <div className="ml-auto flex items-center max-lg:hidden">
+                  <span className="mr-2 whitespace-nowrap tabular-nums text-[#858585]">
+                    {at + 1} of {list.length}
+                  </span>
+                  {[-1, 1].map((step) => (
+                    <button
+                      key={step}
+                      type="button"
+                      aria-label={
+                        step < 0 ? "Previous finding" : "Next finding"
+                      }
+                      disabled={!list[at + step]}
+                      onClick={() => swap(list[at + step]!.id, true)}
+                      className={`${tool} disabled:cursor-default disabled:opacity-40`}
+                    >
+                      <Icon
+                        name="open"
+                        className={`size-[1.0625rem] ${step < 0 ? "rotate-180" : ""}`}
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
           <div
@@ -878,7 +914,7 @@ export function ConsoleDemo() {
     }
     body = (
       <>
-        <div className={bar}>
+        <div className={`${bar} ${id ? "lg:pl-7" : ""}`}>
           {id && backButton}
           {crumb ? (
             <p className="flex items-center gap-[0.4375rem] whitespace-nowrap">
@@ -1052,10 +1088,7 @@ export function ConsoleDemo() {
               {started === "no" ? "Pick an agent to run" : "Already started"}
             </p>
             <MenuItem icon="bolt" onSelect={() => app.start()}>
-              {newRun.title}
-              <span className="ml-auto pl-4 text-[#858585]">
-                {newRun.project}
-              </span>
+              {newRun.project}
             </MenuItem>
           </Menu>
         </div>

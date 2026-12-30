@@ -1,0 +1,146 @@
+.landing.landing {
+  /* A tool Lux connects to: its logo, its name and one line. */
+  .connection {
+    display: block;
+    height: 100%;
+    position: relative;
+    padding: 2px 0.875rem 2px 1rem;
+    border-left: 1px solid #1d1d1d;
+  }
+  .connection-arrow {
+    position: absolute;
+    top: 0.5rem;
+    right: 1rem;
+    width: 1.25rem;
+    height: 1.25rem;
+    color: #f4f4f2;
+  }
+  .connection-logo {
+    display: block;
+    width: 32px;
+    height: 32px;
+    object-fit: contain;
+    object-position: left;
+  }
+  /* a flat logo needs more width to look as large as the others */
+  .connection-wide {
+    width: 39px;
+  }
+  .connection-name {
+    margin-top: 30px;
+    color: #f4f4f2;
+    font-size: 1.125rem;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+  .connection-text {
+    margin-top: 0.1875rem;
+    color: #949494;
+    font-size: 0.9375rem;
+    line-height: 1.45;
+    text-wrap: balance;
+  }
+  /* at the middle of the logo */
+  .connection-soon {
+    position: absolute;
+    top: 2px;
+    right: 0.875rem;
+    color: #858585;
+    font-size: max(0.8125rem, 12px);
+    font-weight: 400;
+    line-height: 32px;
+  }
+  /* so that no line of text takes three rows on a phone from 360px */
+  @media (max-width: 389px) {
+    .connection {
+      padding-inline: 0.75rem 0.375rem;
+    }
+    .connection-text {
+      font-size: max(0.875rem, 12px);
+    }
+    .connection-soon {
+      right: 0.375rem;
+      font-size: max(0.75rem, 12px);
+    }
+  }
+  @media (min-width: 1024px) {
+    .connection {
+      padding-inline: 2rem 1.75rem;
+    }
+    .connection-logo {
+      width: 38px;
+      height: 38px;
+    }
+    .connection-wide {
+      width: 46px;
+    }
+    .connection-name {
+      margin-top: 44px;
+      font-size: 1.25rem;
+    }
+    .connection-text {
+      font-size: 1.25rem;
+    }
+    .connection-soon {
+      right: 1.75rem;
+      font-size: 1.0625rem;
+      line-height: 38px;
+    }
+  }
+
+  /* The logos of the agents share one place and take turns in it (agent-logos.tsx). */
+  .agent-logos {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .agent-logos img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+  }
+  .agent-logos img:first-child {
+    opacity: 1;
+  }
+
+  /* With a pointer, a logo is one flat gray until the pointer is on its square. */
+  @media (hover: hover) {
+    .connection-logo {
+      filter: brightness(0) invert(0.6);
+      transition: filter 0.25s ease;
+    }
+    /* the agents always show their own */
+    .connection-agents {
+      filter: none;
+    }
+    .connection-name,
+    .connection-text {
+      transition: color 0.25s ease;
+    }
+    .connection-name {
+      color: #c4c4c2;
+    }
+    .connection-arrow {
+      opacity: 0;
+      transition: opacity 100ms ease;
+    }
+    .connection:hover,
+    .connection:focus-visible {
+      .connection-arrow {
+        opacity: 1;
+      }
+      .connection-logo:not(.connection-agents) {
+        filter: brightness(1) invert(0);
+      }
+      .connection-name {
+        color: #f4f4f2;
+      }
+      .connection-text {
+        color: #c4c4c2;
+      }
+    }
+  }
+}

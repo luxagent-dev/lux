@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { releaseShare } from "../scripts/test-cases.mjs";
 
 const f = await enterpriseFixture("findings-workspace");
 const suffix = randomUUID().slice(0, 8);
@@ -168,6 +169,22 @@ try {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(new URL("#findings", page.url()).toString());
+    // The list opens without waiting for the names of the other queues.
+    const queues = "**/api/findings/workspaces";
+    let release = () => {};
+    const listed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(queues, async (route) => {
+      await listed;
+      await route.fallback();
+    });
+    await page.reload();
+    await rows(page, 50);
+    const names = page.waitForResponse(queues);
+    release();
+    await names;
+    await page.unroute(queues);
     // Nothing opens, or becomes read, by itself.
     await rows(page, 50);
     await page.waitForLoadState("networkidle");
@@ -422,78 +439,80 @@ try {
     await context.close();
 
     // Phone: one screen at a time, and the same place on the way back.
-    const phone = await app.page(user, workspace, 390, scheme);
-    phone.page.setDefaultTimeout(10_000);
-    await phone.page.goto(new URL("#findings", phone.page.url()).toString());
-    await row(phone.page, data.ids[0]!).waitFor();
-    assert.equal(await comingSoon(phone.page), 0);
-    await phone.page.goto(
-      new URL("#findings?search=Finding+1", phone.page.url()).toString(),
-    );
-    await rows(phone.page, 10);
-    await checkRowEdges(phone.page);
-    assert((await phone.page.locator(".finding-workflow-mark").count()) > 0);
-    assert(
-      await phone.page
-        .locator(".finding-workflow-touch-label")
-        .first()
-        .isVisible(),
-    );
-    assert(
-      await phone.page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-      "The touch status label must not cause horizontal overflow",
-    );
-
-    assert.deepEqual(
-      (await app.audit(phone.page, `${label}-phone-list`)).findings,
-      [],
-    );
-    await row(phone.page, data.ids[17]!).getByRole("link").tap();
-    await heading(phone.page, data.titles[17]!).waitFor();
-    assert.equal(await phone.page.locator(".finding-list-row").count(), 0);
-    assert(
-      await phone.page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    );
-    await phone.page
-      .getByRole("combobox", { name: "State", exact: true })
-      .waitFor();
-    assert.deepEqual(
-      (await app.audit(phone.page, `${label}-phone-finding`)).findings,
-      [],
-    );
-    await phone.page.reload();
-    await phone.page
-      .getByRole("navigation", { name: "Breadcrumb" })
-      .getByRole("link", { name: "Findings", exact: true })
-      .tap();
-    await rows(phone.page, 10);
-    // With no list beside it, J and K step from finding to finding.
-    await row(phone.page, data.ids[17]!).getByRole("link").tap();
-    await heading(phone.page, data.titles[17]!).waitFor();
-    const from = await place(phone.page);
-    await phone.page.keyboard.press("j");
-    await phone.page.waitForFunction(
-      (from) =>
-        ![from, undefined].includes(
-          document.querySelector(".finding-place")?.textContent ?? undefined,
+    for (const width of releaseShare([390], workspace ? 1 : 0)) {
+      const phone = await app.page(user, workspace, width, scheme);
+      phone.page.setDefaultTimeout(10_000);
+      await phone.page.goto(new URL("#findings", phone.page.url()).toString());
+      await row(phone.page, data.ids[0]!).waitFor();
+      assert.equal(await comingSoon(phone.page), 0);
+      await phone.page.goto(
+        new URL("#findings?search=Finding+1", phone.page.url()).toString(),
+      );
+      await rows(phone.page, 10);
+      await checkRowEdges(phone.page);
+      assert((await phone.page.locator(".finding-workflow-mark").count()) > 0);
+      assert(
+        await phone.page
+          .locator(".finding-workflow-touch-label")
+          .first()
+          .isVisible(),
+      );
+      assert(
+        await phone.page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
         ),
-      from,
-    );
-    await phone.page.keyboard.press("k");
-    await heading(phone.page, data.titles[17]!).waitFor();
-    await phone.page.goBack();
-    await rows(phone.page, 10);
-    await phone.page
-      .getByRole("button", { name: "Clear search: Finding 1", exact: true })
-      .waitFor();
-    await phone.page.goto(new URL("#agents", phone.page.url()).toString());
-    await phone.page.getByRole("heading", { name: "Agents" }).waitFor();
-    assert.equal(await comingSoon(phone.page), 0);
-    await phone.context.close();
+        "The touch status label must not cause horizontal overflow",
+      );
+
+      assert.deepEqual(
+        (await app.audit(phone.page, `${label}-phone-list`)).findings,
+        [],
+      );
+      await row(phone.page, data.ids[17]!).getByRole("link").tap();
+      await heading(phone.page, data.titles[17]!).waitFor();
+      assert.equal(await phone.page.locator(".finding-list-row").count(), 0);
+      assert(
+        await phone.page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      await phone.page
+        .getByRole("combobox", { name: "State", exact: true })
+        .waitFor();
+      assert.deepEqual(
+        (await app.audit(phone.page, `${label}-phone-finding`)).findings,
+        [],
+      );
+      await phone.page.reload();
+      await phone.page
+        .getByRole("navigation", { name: "Breadcrumb" })
+        .getByRole("link", { name: "Findings", exact: true })
+        .tap();
+      await rows(phone.page, 10);
+      // With no list beside it, J and K step from finding to finding.
+      await row(phone.page, data.ids[17]!).getByRole("link").tap();
+      await heading(phone.page, data.titles[17]!).waitFor();
+      const from = await place(phone.page);
+      await phone.page.keyboard.press("j");
+      await phone.page.waitForFunction(
+        (from) =>
+          ![from, undefined].includes(
+            document.querySelector(".finding-place")?.textContent ?? undefined,
+          ),
+        from,
+      );
+      await phone.page.keyboard.press("k");
+      await heading(phone.page, data.titles[17]!).waitFor();
+      await phone.page.goBack();
+      await rows(phone.page, 10);
+      await phone.page
+        .getByRole("button", { name: "Clear search: Finding 1", exact: true })
+        .waitFor();
+      await phone.page.goto(new URL("#agents", phone.page.url()).toString());
+      await phone.page.getByRole("heading", { name: "Agents" }).waitFor();
+      assert.equal(await comingSoon(phone.page), 0);
+      await phone.context.close();
+    }
   }
 
   // A member who may only read sees everything and is offered no change.

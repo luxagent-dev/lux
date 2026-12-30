@@ -1,3 +1,5 @@
+import { releaseCases } from "../scripts/test-cases.mjs";
+import { nameAgent } from "./agent-actions.ts";
 import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -54,162 +56,232 @@ const uiFindings: {
   findings: unknown[];
 }[] = [];
 try {
-  for (const width of [390, 1440]) {
-    for (const colorScheme of ["light", "dark"] as const) {
-      for (const view of ["agent", "finding", "connections"] as const) {
-        const context = await browser.newContext({
-          viewport: { width, height: 900 },
-          colorScheme,
+  // The fix panel's code loads with its page, not after the page's own reads.
+  for (const [hash, read] of [
+    [`agent/${agent.id}`, `**/api/agents/${agent.id}`],
+    [`finding/${finding.id}`, `**/api/findings/${finding.id}/queue`],
+  ] as const) {
+    const page = await browser.newPage();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(read, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const code = page.waitForRequest("**/chunks/repairs-*.js");
+    await page.goto(`${app.origin}/#${hash}`);
+    await code;
+    release();
+    await page
+      .getByRole("status", { name: "Loading" })
+      .first()
+      .waitFor({ state: "detached" });
+    await page.close();
+  }
+  for (const [width, colorScheme] of releaseCases([390, 1440], [
+    "light",
+    "dark",
+  ] as const)) {
+    for (const view of ["agent", "finding", "connections"] as const) {
+      const context = await browser.newContext({
+        viewport: { width, height: 900 },
+        colorScheme,
+      });
+      const page = await context.newPage();
+      const name = `${width}-${colorScheme}-${view}`;
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const audit = async (state: string) => {
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(200);
+        const path = `${output}/${name}-${state}`;
+        await page.screenshot({ path: `${path}.png`, fullPage: true });
+        if (!auditUI) return;
+        const report = await checkPage(page, uiPolicy);
+        await writeFile(`${path}.json`, JSON.stringify(report, null, 2));
+        uiFindings.push({ width, colorScheme, view, state, ...report });
+        await expectUI(
+          page,
+          {
+            attach: async (_name: string, attachment: { body: string }) =>
+              writeFile(`${path}-attachment.json`, attachment.body),
+          },
+          uiPolicy,
+        ).catch((cause: unknown) => {
+          if (!report.findings.length) throw cause;
         });
-        const page = await context.newPage();
-        const name = `${width}-${colorScheme}-${view}`;
-        let release!: () => void;
-        const pending = new Promise<void>((resolve) => {
-          release = resolve;
-        });
-        const audit = async (state: string) => {
-          await page.mouse.move(0, 0);
-          await page.waitForTimeout(200);
-          const path = `${output}/${name}-${state}`;
-          await page.screenshot({ path: `${path}.png`, fullPage: true });
-          if (!auditUI) return;
-          const report = await checkPage(page, uiPolicy);
-          await writeFile(`${path}.json`, JSON.stringify(report, null, 2));
-          uiFindings.push({ width, colorScheme, view, state, ...report });
-          await expectUI(
-            page,
-            {
-              attach: async (_name: string, attachment: { body: string }) =>
-                writeFile(`${path}-attachment.json`, attachment.body),
-            },
-            uiPolicy,
-          ).catch((cause: unknown) => {
-            if (!report.findings.length) throw cause;
+      };
+      try {
+        if (view === "connections") {
+          await page.route("**/api/account/webhooks", (route) =>
+            route.fulfill({ json: [] }),
+          );
+          const chunk = "**/chunks/chat-settings-*.js";
+          let held = false;
+          await page.route(chunk, async (route) => {
+            held = true;
+            await pending;
+            await route.continue();
           });
-        };
-        try {
-          if (view === "connections") {
-            await page.route("**/api/account/webhooks", (route) =>
-              route.fulfill({ json: [] }),
-            );
-            await page.route("**/chunks/chat-settings-*.js", async (route) => {
-              await pending;
-              await route.continue();
-            });
-            await page.goto(
+          await Promise.all([
+            page.waitForRequest(chunk),
+            page.goto(
               `${app.origin}/?notification=connected#agent/${agent.id}`,
-            );
-            await page
-              .getByRole("button", { name: "Close Connections", exact: true })
-              .waitFor();
-            await audit("pending");
-            await page
-              .getByRole("button", { name: "Close Connections", exact: true })
-              .click();
-            release();
-            await openSetting(page, "Connections");
-            const dialog = page.getByRole("dialog", {
-              name: "Connections",
-              exact: true,
-            });
-            await dialog.waitFor();
-            assert(
-              !(await dialog.innerText()).includes("Your agent is ready."),
-            );
-            await audit("reopened");
-            await dialog
-              .getByRole("navigation", { name: "Connections" })
-              .getByRole("button", { name: /^Slack\b/ })
-              .click();
-            await dialog
-              .getByRole("heading", { name: "Slack", exact: true })
-              .waitFor();
-            const choice = dialog.getByRole("combobox", {
-              name: "Notification choice",
-            });
-            await choice.click();
-            await page.getByRole("listbox").waitFor();
-            await audit("options-open");
-            await page.keyboard.press("Escape");
-            await page.getByRole("listbox").waitFor({ state: "hidden" });
-            let connectionUrl = "";
-            await page.route(
-              "**/api/integrations/notifications/slack/start*",
-              (route) => {
-                connectionUrl = route.request().url();
-                return route.fulfill({
-                  body: "Local check. No external connection started.",
-                });
-              },
-            );
-            await page
-              .getByRole("button", { name: "Connect Slack", exact: true })
-              .click();
-            await page.waitForURL(
-              "**/api/integrations/notifications/slack/start*",
-            );
-            assert.equal(
-              new URL(connectionUrl).searchParams.get("agentId"),
-              null,
-            );
-          } else {
-            await page.route("**/chunks/repairs-*.js", async (route) => {
-              await pending;
-              await route.abort("internetdisconnected");
-            });
-            await page.goto(
-              `${app.origin}/#${view}/${view === "agent" ? agent.id : finding.id}`,
-            );
-            const control =
-              view === "agent"
-                ? page.getByRole("button", {
-                    name: "Edit agent settings",
-                    exact: true,
-                  })
-                : page.getByRole("button", {
-                    name: "More actions",
-                    exact: true,
-                  });
-            await control.waitFor();
-            await page
-              .getByRole("status", {
-                name:
-                  view === "agent" ? "Loading automatic fixes" : "Loading fix",
-                exact: true,
-              })
-              .first()
-              .waitFor();
-            await audit("pending");
-            release();
-            await page
-              .getByRole("button", { name: "Reload", exact: true })
-              .waitFor();
-            assert(await control.isVisible());
-            await audit("failed");
-            if (view === "agent") {
-              await control.click();
-              await page.getByLabel("Agent name").fill("Still editable");
-              await page
-                .getByRole("button", { name: "Cancel", exact: true })
-                .click();
-            } else {
-              assert(
-                await page
-                  .getByText(finding.expected, { exact: true })
-                  .isVisible(),
-              );
-            }
-          }
-          results.push({ width, colorScheme, view, passed: true });
-        } catch (cause) {
-          failures.push({ name, error: String(cause) });
-        } finally {
+            ),
+          ]);
+          await page
+            .getByRole("status", { name: "Loading Connections", exact: true })
+            .waitFor();
+          await page
+            .getByRole("button", { name: "Close Connections", exact: true })
+            .waitFor();
+          await audit("pending");
+          assert(held, "The Connections chunk must be held before closing");
+          await page
+            .getByRole("button", { name: "Close Connections", exact: true })
+            .click();
           release();
-          await context.close();
+          await openSetting(page, "Connections");
+          const dialog = page.getByRole("dialog", {
+            name: "Connections",
+            exact: true,
+          });
+          await dialog.waitFor();
+          assert(!(await dialog.innerText()).includes("Your agent is ready."));
+          await audit("reopened");
+          await dialog
+            .getByRole("navigation", { name: "Connections" })
+            .getByRole("button", { name: /^Slack\b/ })
+            .click();
+          await dialog
+            .getByRole("heading", { name: "Slack", exact: true })
+            .waitFor();
+          const choice = dialog.getByRole("combobox", {
+            name: "Notification choice",
+          });
+          await choice.click();
+          await page.getByRole("listbox").waitFor();
+          await audit("options-open");
+          await page.keyboard.press("Escape");
+          await page.getByRole("listbox").waitFor({ state: "hidden" });
+          let connectionUrl = "";
+          await page.route(
+            "**/api/integrations/notifications/slack/start*",
+            (route) => {
+              connectionUrl = route.request().url();
+              return route.fulfill({
+                body: "Local check. No external connection started.",
+              });
+            },
+          );
+          await page
+            .getByRole("button", { name: "Connect Slack", exact: true })
+            .click();
+          await page.waitForURL(
+            "**/api/integrations/notifications/slack/start*",
+          );
+          assert.equal(
+            new URL(connectionUrl).searchParams.get("agentId"),
+            null,
+          );
+        } else {
+          await page.route("**/chunks/repairs-*.js", async (route) => {
+            await pending;
+            await route.abort("internetdisconnected");
+          });
+          await page.goto(
+            `${app.origin}/#${view}/${view === "agent" ? agent.id : finding.id}`,
+          );
+          const control =
+            view === "agent"
+              ? page.getByRole("button", {
+                  name: "Edit agent settings",
+                  exact: true,
+                })
+              : page.getByRole("button", {
+                  name: "More actions",
+                  exact: true,
+                });
+          await control.waitFor();
+          await page
+            .getByRole("status", {
+              name:
+                view === "agent" ? "Loading automatic fixes" : "Loading fix",
+              exact: true,
+            })
+            .first()
+            .waitFor();
+          await audit("pending");
+          release();
+          await page
+            .getByRole("button", { name: "Reload", exact: true })
+            .waitFor();
+          assert(await control.isVisible());
+          await audit("failed");
+          if (view === "agent") {
+            await control.click();
+            await nameAgent(page, "Still editable");
+            await page
+              .getByRole("button", { name: "Cancel", exact: true })
+              .click();
+          } else {
+            assert(
+              await page
+                .getByText(finding.expected, { exact: true })
+                .isVisible(),
+            );
+          }
         }
+        results.push({ width, colorScheme, view, passed: true });
+      } catch (cause) {
+        failures.push({ name, error: String(cause) });
+      } finally {
+        release();
+        await context.close();
       }
     }
   }
+  // Code that arrives late replaces its placeholder at once. React alone keeps
+  // the placeholder up for 300 ms. The best of three tries ignores a busy
+  // computer.
+  const waits: number[] = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const page = await browser.newPage();
+    let arrived!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    await page.route("**/chunks/usage-*.js", async (route) => {
+      await pending;
+      await route.continue();
+    });
+    await page.goto(`${app.origin}/#agents`);
+    await page.getByText(agent.name, { exact: true }).first().waitFor();
+    await page.evaluate(() => {
+      location.hash = "usage";
+      const watch = window as typeof window & { shownAt?: number };
+      new MutationObserver(() => {
+        if (document.querySelector(".usage-page")) watch.shownAt ??= Date.now();
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await page.getByRole("status", { name: "Loading" }).first().waitFor();
+    const response = page.waitForResponse("**/chunks/usage-*.js");
+    arrived();
+    await (await response).finished();
+    const arrivedAt = Date.now();
+    await page.locator(".usage-page").waitFor();
+    const shownAt = await page.evaluate(
+      () => (window as typeof window & { shownAt: number }).shownAt,
+    );
+    waits.push(shownAt - arrivedAt);
+    await page.close();
+  }
+  results.push({ view: "late code", waits });
+  assert(Math.min(...waits) < 150, `Late code took ${waits.join(", ")} ms`);
   await writeFile(
     `${output}/${auditUI ? "ui-results" : "results"}.json`,
     JSON.stringify({ results, failures, uiFindings }, null, 2),

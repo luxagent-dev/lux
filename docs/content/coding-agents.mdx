@@ -1,0 +1,100 @@
+---
+title: Coding agents
+description: Start runs, read findings and fix bugs from your coding agent.
+---
+
+Connect [Claude Code](#claude-code), [Codex](#codex), [Grok Build](#grok-build), [Gemini CLI](#gemini-cli) or [OpenCode](#opencode) to the [Lux MCP server](/mcp). You sign in once in your browser and choose what the agent may do.
+
+## Claude Code
+
+In your terminal:
+
+```bash
+claude mcp add --scope user --transport http lux https://luxagent.dev/mcp
+```
+
+Then start Claude Code, type `/mcp`, choose Lux and sign in.
+
+## Codex
+
+In your terminal:
+
+```bash
+codex mcp add lux --url https://luxagent.dev/mcp
+```
+
+Sign in when your browser opens. If it doesn't, run `codex mcp login lux`. In Codex, `/mcp` shows whether Lux is connected.
+
+## Grok Build
+
+In your terminal:
+
+```bash
+grok mcp add --transport http lux https://luxagent.dev/mcp
+```
+
+Your browser opens the first time Grok uses Lux. To sign in earlier, type `/mcps` in Grok, choose Lux and press `i`.
+
+## Gemini CLI
+
+In your terminal:
+
+```bash
+gemini mcp add --scope user --transport http lux https://luxagent.dev/mcp
+```
+
+Then start Gemini CLI and type `/mcp auth lux`.
+
+## OpenCode
+
+In your terminal:
+
+```bash
+opencode mcp add lux --global --url https://luxagent.dev/mcp
+```
+
+Then sign in:
+
+```bash
+opencode mcp auth lux
+```
+
+## What to ask for
+
+Find bugs in a repository:
+
+```text
+Use Lux to find bugs in https://github.com/owner/repository. Set a cost limit of $2 and show me the settings before you start.
+```
+
+Fix what it found:
+
+```text
+Read the newest Lux findings for this repository. Repeat each bug yourself, fix the ones that are real, and tell me which ones you don't agree with.
+```
+
+Keep looking:
+
+```text
+Have Lux look for bugs in this repository every day at 2:00 AM in my time zone, with a cost limit of $2 a run. Show me the settings before you save them.
+```
+
+Try a change you just made:
+
+```text
+Use Lux to test the sign-up flow on https://staging.example.com. Set a cost limit of $2 and show me the settings before you start.
+```
+
+Check a fix:
+
+```text
+Ask Lux to check that the last bug is fixed.
+```
+
+## Approvals
+
+Some actions need you, such as [connecting a deployment](/pull-requests#set-it-up) or [creating a token](/api#get-a-token). Your agent gives you a link, you approve it in the browser, and the agent goes on.
+
+## Disconnect
+
+Open **Workspace settings** and select **Agent access**. It lists each connected agent and when it was last used. A connection ends by itself after 90 days.

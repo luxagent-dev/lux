@@ -1,16 +1,10 @@
 import type { ReactNode } from "react";
 import "./landing.css";
-import { NAME } from "./content/name.ts";
-import { PhotoScene, type Photo } from "./photo-scene.tsx";
-import { grain, southStack } from "./south-stack.ts";
+import { LoadsAnew } from "./action-link.tsx";
+import { BlackHole } from "./black-hole.tsx";
+import { AccountFooter } from "./footer.tsx";
+import { LogoBar, SiteBar } from "./site-bar.tsx";
 import { typefaces } from "./typefaces.ts";
-import { LogoMark } from "./ui.tsx";
-
-/** The footer's lighthouse, with the lamp in the middle of a tall panel. */
-const lighthouse: Photo = {
-  ...southStack,
-  wide: { width: 1.24, height: 2.05, at: [0.5, 0.46] },
-};
 
 /**
  * The page around sign-in, sign-up and the other account forms. The form
@@ -18,59 +12,53 @@ const lighthouse: Photo = {
  * does not move the heading.
  */
 export function AccountPage({
-  links,
+  hosted,
+  signedIn,
+  redirectUrl,
   children,
 }: {
-  links: { label: string; href: string }[];
+  /** A self-hosted server has only the logo in the bar, and no footer. */
+  hosted: boolean;
+  /** Someone who is signed in needs no links to sign in or sign up. */
+  signedIn?: boolean;
+  /** The bar's links to the other form keep it, as the form's own link does. */
+  redirectUrl?: string;
   children: ReactNode;
 }) {
   return (
-    <main className={`landing ${typefaces}`} data-mode="dark">
-      <div className="min-h-svh lg:grid lg:grid-cols-2">
-        <div className="flex min-h-svh min-w-0 flex-col px-5 py-6 sm:px-6 lg:p-8">
-          <a
-            href="/"
-            aria-label="Lux home"
-            className="inline-flex items-center gap-3 self-start rounded-[0.25rem]"
-          >
-            <LogoMark size={34} />
-            <span
-              aria-hidden="true"
-              className="serif wordmark text-[1.5rem] leading-8 text-ink"
-            >
-              {NAME}
-            </span>
-          </a>
-          {/* the lighthouse waits for this form */}
+    <div className={`landing ${typefaces}`} data-mode="dark">
+      <LoadsAnew>
+        {hosted && !signedIn ? (
+          <SiteBar redirectUrl={redirectUrl} />
+        ) : (
+          <LogoBar />
+        )}
+      </LoadsAnew>
+      <main
+        id="content"
+        data-account=""
+        className="min-h-svh lg:grid lg:grid-cols-2"
+      >
+        <div className="flex min-h-svh min-w-0 flex-col px-5 pb-6 pt-16 sm:px-6 lg:px-8 lg:pb-8">
           <div
             data-scene-after
             className="mx-auto w-full max-w-[25rem] pb-12 pt-12 sm:pt-[max(3rem,13svh)]"
           >
             {children}
           </div>
-          {links.length > 0 && (
-            <nav
-              aria-label="Lux information"
-              className="mx-auto mt-auto flex w-full max-w-[25rem] flex-wrap gap-x-5"
-            >
-              {links.map(({ label, href }) => (
-                <a
-                  key={href}
-                  href={href}
-                  className="inline-flex h-10 items-center rounded-[0.25rem] font-ui text-[max(0.875rem,13px)] text-[#858585] transition-colors duration-200 hover:text-white lg:h-8"
-                >
-                  {label}
-                </a>
-              ))}
-            </nav>
+          {hosted && (
+            <LoadsAnew>
+              <AccountFooter />
+            </LoadsAnew>
           )}
         </div>
-        <div className="p-4 pl-0 max-lg:hidden">
-          <div className="sticky top-4 isolate h-[calc(100svh-2rem)] overflow-hidden rounded-[1.25rem] border border-line-strong">
-            <PhotoScene photo={lighthouse} grain={grain} />
+        <div className="p-4 pl-0 pt-16 max-lg:hidden">
+          <div className="sticky top-16 isolate flex h-[calc(100svh-5rem)] items-center justify-center overflow-hidden rounded-[1.25rem] border border-line-strong bg-page">
+            {/* wider than the panel, which cuts only the faint tips of the disk */}
+            <BlackHole besideForm className="w-[150%] shrink-0" />
           </div>
         </div>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }

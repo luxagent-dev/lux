@@ -12,6 +12,7 @@ import {
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 // Run the real synthetic check script against a local app and Axiom ingest
@@ -30,6 +31,14 @@ import { promisify } from "node:util";
 // - most minutes send an event and flood Axiom and the history file
 // - a missing or damaged state file blocks the next check
 //
+// The signed-in check opens the workspace in a browser. Ways it could be wrong,
+// each covered below:
+// - it waits for the app's own refresh, 30 seconds after the page loads, so a
+//   busy host runs out of time on a healthy app
+// - sign-in is refused and the public homepage reads as the workspace
+// - the workspace cannot read its data and the check passes
+// - the page stays blank while its data reads fine, and the check passes
+//
 // The usage check reads the compute hours Neon has metered, through the Vercel
 // CLI signed in on this host. Ways it could fail, each covered below:
 // - use climbs and nothing reports it until the quota is spent
@@ -47,6 +56,10 @@ let tokenScopes = ["read", "write", "cleanup"];
 let deployment: string | null = "dpl_first";
 let apiCalls = 0;
 let homeReads = 0;
+// How the signed-in page behaves.
+let signIn: "works" | "refused" = "works";
+let workspace: "renders" | "blank" = "renders";
+let stateStatus = 200;
 type Event = {
   tier: string;
   passed: boolean;
@@ -56,6 +69,7 @@ type Event = {
   computeHoursPerDay?: number;
   computeHoursPeriod?: number;
   computeBudgetPerDay?: number;
+  outcomes: { name: string; status: string; ms: number; detail?: string }[];
 };
 const events: Event[] = [];
 let authorization = "";
@@ -79,6 +93,28 @@ const server = createServer((req, res) => {
     if (path === "/") homeReads++;
     if (path === "/pricing" && pricingMovedTo)
       return res.writeHead(308, { location: pricingMovedTo }).end();
+    const signedIn = req.headers.cookie?.includes("fixture_session=1");
+    if (path === "/sign-in")
+      return res.writeHead(200, { "content-type": "text/html" }).end(
+        `<!doctype html><script>setTimeout(() => {
+          ${signIn === "works" ? 'document.cookie = "fixture_session=1; path=/";' : ""}
+          location.href = "/";
+        }, 200)</script>`,
+      );
+    if (path === "/api/state")
+      return res
+        .writeHead(signedIn ? stateStatus : 401, {
+          "content-type": "application/json",
+        })
+        .end("{}");
+    // Like the real app, the workspace arrives with its data and does not ask
+    // for it again while the check is watching.
+    if (path === "/" && signedIn)
+      return res
+        .writeHead(200, { "content-type": "text/html" })
+        .end(
+          `<!doctype html>${workspace === "renders" ? '<a href="/findings">Findings</a>' : ""}`,
+        );
     if (path === "/api/v1/tokens")
       return res.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify([
@@ -289,6 +325,53 @@ deployment = "dpl_fourth";
 await writeFile(paceFile(pace), "{damaged");
 await paced("a damaged state file runs the full check", pace, "ran");
 
+// The signed-in check, in a real browser. Clerk's API is the only stand-in: it
+// answers inside the check's own process.
+const clerk = join(
+  await mkdtemp(join(tmpdir(), "lux-synthetics-")),
+  "clerk.mjs",
+);
+await writeFile(
+  clerk,
+  `const real = globalThis.fetch;
+globalThis.fetch = (input, init) =>
+  String(input) === "https://api.clerk.com/v1/sign_in_tokens"
+    ? Promise.resolve(Response.json({ token: "fixture_ticket" }))
+    : real(input, init);
+`,
+);
+async function signedIn(name: string) {
+  events.length = 0;
+  await check("full", undefined, {
+    NODE_OPTIONS: `--import=${pathToFileURL(clerk).href}`,
+    LUX_SYNTHETIC_CLERK_SECRET_KEY: "fixture_secret",
+    LUX_SYNTHETIC_CLERK_USER_ID: "user_fixture",
+    LUX_SYNTHETIC_STEP_MS: "3000",
+  });
+  const outcome = events[0]!.outcomes.find(
+    (item) => item.name === "signed-in app",
+  )!;
+  receipts.push({ case: name, outcome });
+  return outcome;
+}
+deployment = "dpl_first";
+const loaded = await signedIn("a loaded workspace passes without a refresh");
+assert.equal(loaded.status, "passed", loaded.detail);
+signIn = "refused";
+const refusedSignIn = await signedIn("a refused sign-in fails");
+assert.equal(refusedSignIn.status, "failed");
+assert.match(refusedSignIn.detail!, /Workspace state returned 401/);
+signIn = "works";
+stateStatus = 500;
+const unread = await signedIn("a workspace that cannot read its data fails");
+assert.equal(unread.status, "failed");
+assert.match(unread.detail!, /Workspace state returned 500/);
+stateStatus = 200;
+workspace = "blank";
+const blank = await signedIn("a blank workspace fails");
+assert.equal(blank.status, "failed");
+assert.match(blank.detail!, /Findings/);
+
 // Usage. A stand-in for the Vercel CLI prints the answer saved beside it.
 const usage = await mkdtemp(join(tmpdir(), "lux-synthetics-"));
 const answer = join(usage, "answer.json");
@@ -457,7 +540,7 @@ await writeFile(
     {
       command: "node test/synthetics-report-http.ts",
       expected:
-        "Each pass sends one Axiom event. A failure names the failed step and reason. A run-capable token fails the full check before any write. The full check runs for a new deployment, a failure after 30 minutes, a day without a check, or an unreadable deployment after 30 minutes; otherwise it sends one waiting result every 30 minutes and nothing in between. The usage check fails when metered compute runs over its daily budget, the quota is spent, or the meter cannot be read.",
+        "Each pass sends one Axiom event. A failure names the failed step and reason. A run-capable token fails the full check before any write. The full check runs for a new deployment, a failure after 30 minutes, a day without a check, or an unreadable deployment after 30 minutes; otherwise it sends one waiting result every 30 minutes and nothing in between. The signed-in check passes once the workspace shows and its data reads, and fails when sign-in is refused, the data cannot be read, or the page is blank. The usage check fails when metered compute runs over its daily budget, the quota is spent, or the meter cannot be read.",
       receipts,
     },
     null,

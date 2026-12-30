@@ -8,6 +8,7 @@ import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
+import { auditAccountPage } from "./account-page-audit.ts";
 import { checkPage } from "./ui-audit.ts";
 import { digest } from "../src/secrets.ts";
 // Failures: an agent takes a sensitive action without approval; an agent or a
@@ -16,7 +17,11 @@ import { digest } from "../src/secrets.ts";
 // domain, another agent, or survives being turned off; an agent creates a
 // token with more access than it has; someone accepts an invitation for an
 // email they do not own; repeated calls flood the owner with requests; an
-// hourly limit is skipped.
+// hourly limit is skipped. On the page: the question leaves out what the owner
+// needs to decide; a longer approval is chosen by default; a standing approval
+// reads as if it ends in an hour, or as if it still works after it is turned
+// off; a request that is used, denied, expired or someone else's can still be
+// approved; a small phone scrolls sideways.
 const output = "test-results/action-approvals";
 await mkdir(output, { recursive: true });
 const database = await performanceDatabase();
@@ -135,6 +140,22 @@ try {
     }
     await page.setViewportSize({ width: 1440, height: 900 });
   };
+  const auditApproval = async (page: Page, name: string) => {
+    await auditAccountPage(page, policy, `${output}/${name}`);
+    await page.setViewportSize({ width: 320, height: 640 });
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+      0,
+      `${name} scrolls sideways at 320px`,
+    );
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
+  const openApproval = async (page: Page, url: string, title: string) => {
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await page.getByRole("heading", { name: title, exact: true }).waitFor();
+  };
   const decide = async (
     page: Page,
     url: string,
@@ -143,8 +164,7 @@ try {
   ) => {
     await page.goto(url, { waitUntil: "domcontentloaded" });
     await page.locator("#approval-title").waitFor();
-    if (duration)
-      await page.getByRole("radio", { name: duration, exact: true }).click();
+    if (duration) await page.getByRole("combobox").selectOption(duration);
     await page.getByRole("button", { name: decision, exact: true }).click();
     await page.getByRole("status").waitFor();
   };
@@ -203,28 +223,35 @@ try {
   // 3. The owner reviews the exact request and approves it once.
   const ownerBrowser = await signedIn(ownerId);
   const page = ownerBrowser.page;
-  await page.goto(approvalUrl, { waitUntil: "domcontentloaded" });
-  await page
-    .getByRole("heading", { name: "Invite someone to a finding queue" })
-    .waitFor();
+  await openApproval(page, approvalUrl, "Invite ana@example.test?");
   assert(await page.getByText("Requested by Release helper").isVisible());
+  assert(await page.getByText("Your queue", { exact: true }).isVisible());
+  assert.equal(
+    await page.getByRole("link", { name: /Get started|Sign in/ }).count(),
+    0,
+    "Someone who is signed in isn't asked to sign up.",
+  );
+  await page.getByText(/^Expires at \d+:\d\d [AP]M$/).waitFor();
+  const duration = page.getByRole("combobox", {
+    name: "Allow Release helper to invite people at @example.test as members",
+    exact: true,
+  });
+  assert.equal(await duration.inputValue(), "once");
+  assert.deepEqual(await duration.locator("option").allTextContents(), [
+    "Only this time",
+    "For 1 hour",
+    "For 24 hours",
+    "Until I turn it off",
+  ]);
+  await auditApproval(page, "invite-pending");
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await page.getByRole("heading", { name: "Approved", exact: true }).waitFor();
   await page
     .getByText(
-      "A longer approval lets Release helper invite people at @example.test as members.",
+      /^Release helper continues by itself if it’s waiting\. If it doesn’t, ask it to continue before \d+:\d\d [AP]M\.$/,
     )
     .waitFor();
-  assert(await page.getByText("ana@example.test", { exact: true }).isVisible());
-  assert(
-    await page
-      .getByRole("radio", { name: "Only this time", exact: true })
-      .isChecked(),
-  );
-  await audit(page, "invite-pending");
-  await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await page
-    .getByText("Approved. Go back to Release helper and ask it to continue.")
-    .waitFor();
-  await audit(page, "invite-approved");
+  await auditApproval(page, "invite-approved");
   const otherRetry = await invite(otherAgent, "Ana@Example.test");
   assert.equal(otherRetry.status, 403);
   assert.notEqual(otherRetry.approval.id, first.approval.id);
@@ -234,6 +261,8 @@ try {
   const reused = await invite(agent, "Ana@Example.test");
   assert.equal(reused.status, 403);
   assert.notEqual(reused.approval.id, first.approval.id);
+  await openApproval(page, approvalUrl, "Approval used");
+  assert.equal(await page.getByRole("button", { name: "Approve" }).count(), 0);
   checks.push("One approval runs one request for the agent that asked");
 
   // 4. A failed action gives its approval back.
@@ -256,16 +285,20 @@ try {
   const standing = await invite(agent, "bo@example.test");
   await page.goto(standing.approval.url, { waitUntil: "domcontentloaded" });
   await page.locator("#approval-title").waitFor();
-  for (const label of [
-    "Only this time",
-    "For 1 hour",
-    "For 24 hours",
-    "Until I turn it off",
-  ])
-    await page.getByRole("radio", { name: label, exact: true }).waitFor();
-  await page.getByRole("radio", { name: "For 24 hours", exact: true }).click();
+  await page.getByRole("combobox").selectOption("For 24 hours");
   await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await page.getByRole("status").waitFor();
+  const standingText = page.getByText(
+    /^Release helper can invite people at @example\.test as members until \w+ \d+ at \d+:\d\d [AP]M\. It continues by itself if it’s waiting\.$/,
+  );
+  await standingText.waitFor();
+  await auditApproval(page, "standing-approved");
+  // The request's own hour passes; the standing approval goes on.
+  await pool.query(
+    "UPDATE lux_action_approvals SET expires_at=now()-interval '1 minute' WHERE id=$1",
+    [standing.approval.id],
+  );
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await standingText.waitFor();
   assert(!(await invite(agent, "bo@example.test")).isError);
   assert(!(await invite(agent, "cy@example.test")).isError);
   assert.equal((await invite(agent, "cy@elsewhere.test")).status, 403);
@@ -298,6 +331,7 @@ try {
     .getByRole("heading", { name: "Standing approvals", exact: true })
     .waitFor({ state: "detached" });
   assert.equal((await invite(agent, "ed@example.test")).status, 403);
+  await openApproval(page, standing.approval.url, "This approval ended");
   checks.push("Agent access lists standing approvals and turns them off");
 
   // 7. A denied request stays denied; a token never exceeds its creator.
@@ -306,13 +340,14 @@ try {
     idempotencyKey: key(),
   });
   assert.equal(tokenRequest.status, 403);
-  await page.goto(tokenRequest.approval.url, { waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "Create an API token" }).waitFor();
-  assert.equal(await page.getByRole("radiogroup").count(), 0);
+  await openApproval(page, tokenRequest.approval.url, "Create an API token?");
+  assert.equal(await page.getByRole("combobox").count(), 0);
+  for (const fact of ["CI", "In 7 days"])
+    assert(await page.getByText(fact, { exact: true }).isVisible());
+  await auditApproval(page, "token-pending");
   await page.getByRole("button", { name: "Deny", exact: true }).click();
-  await page
-    .getByText("Denied. Release helper can't do this.", { exact: true })
-    .waitFor();
+  await page.getByRole("heading", { name: "Denied", exact: true }).waitFor();
+  await auditApproval(page, "token-denied");
   const denied = await call(agent, "lux_get_approvals_requests_by_id", {
     id: tokenRequest.approval.id,
   });
@@ -336,6 +371,11 @@ try {
   assert(!created.isError, JSON.stringify(created));
   assert.match(created.result.token, /^lux_/);
   checks.push("Denials stick; tokens stay within the agent's permissions");
+
+  const linear = await call(agent, "lux_delete_integrations_linear");
+  assert.equal(linear.status, 403, JSON.stringify(linear));
+  await openApproval(page, linear.approval.url, "Disconnect Linear?");
+  await auditApproval(page, "linear-pending");
 
   // 8. Only the invited person can approve joining a queue.
   const joinInvite = await call(agent, "lux_post_findings_team_invites", {
@@ -362,6 +402,7 @@ try {
     await page.getByRole("button", { name: "Approve", exact: true }).count(),
     0,
   );
+  await auditApproval(page, "join-blocked");
   const inviteeAgent = await connect(
     await token(`clerk:${inviteeId}`, ["read", "write"], "Invitee helper"),
   );
@@ -404,7 +445,29 @@ try {
     [owner],
   );
   assert.equal(waiting.rows[0].n, 20);
+  const late = await pool.query(
+    `UPDATE lux_action_approvals SET expires_at=now()-interval '1 minute' WHERE id=(
+       SELECT id FROM lux_action_approvals WHERE owner=$1 AND decision IS NULL AND expires_at>now() LIMIT 1)
+     RETURNING id`,
+    [owner],
+  );
+  await openApproval(
+    page,
+    `${origin}/approve/${late.rows[0].id}`,
+    "This request expired",
+  );
+  assert.equal(await page.getByRole("button", { name: "Approve" }).count(), 0);
+  await auditApproval(page, "expired");
+  await openApproval(
+    page,
+    `${origin}/approve/${randomUUID()}`,
+    "Request not found",
+  );
+  await auditApproval(page, "missing");
   checks.push("Hourly limits and the waiting-request cap hold");
+  checks.push(
+    "Used, denied, ended, expired and unknown requests offer nothing",
+  );
 
   assert.deepEqual(ownerBrowser.errors, []);
   assert.deepEqual(invitee.errors, []);
@@ -416,8 +479,7 @@ try {
         synthetic: true,
         productionServer: true,
         command: "node test/action-approvals-browser.ts",
-        viewports: [390, 1440],
-        colorSchemes: ["light", "dark"],
+        viewports: [320, 390, 1440],
         checks,
       },
       null,

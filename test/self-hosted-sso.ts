@@ -12,6 +12,7 @@
 // uninvited, unverified or removed person gets in; a callback without a
 // started sign-in is accepted; or LUX_REQUIRE_SSO doesn't limit passwords
 // to the server owner.
+// Also fails when sign-in drops the severity filter or keeps search words.
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -311,7 +312,7 @@ try {
   step("server started with single sign-on", { issuer });
 
   const owner = await newPage();
-  await owner.goto(origin);
+  await owner.goto(`${origin}/#findings?severity=high&search=words`);
   await owner.waitForURL(/\/sign-in\?/);
   await owner
     .getByRole("link", { name: `Continue with ${providerName}` })
@@ -323,9 +324,16 @@ try {
     .getByRole("link", { name: `Continue with ${providerName}` })
     .waitFor();
   await phone.screenshot({ path: `${output}/sign-in-phone.png` });
-  await continueWithSso(owner, ownerEmail);
-  await owner.waitForURL(`${origin}/`);
   await owner.waitForLoadState("networkidle");
+  await continueWithSso(owner, ownerEmail);
+  await owner.waitForURL(
+    (url) => url.origin === origin && url.pathname.endsWith("/findings"),
+  );
+  await owner.waitForLoadState("networkidle");
+  const landing = new URL(owner.url());
+  assert.equal(landing.searchParams.get("severity"), "high");
+  assert.equal(landing.searchParams.has("search"), false);
+  assert.equal(landing.hash, "");
   const ownerApi = apiFor(owner);
   assert.equal((await ownerApi("/state")).body.operator, true);
   step(

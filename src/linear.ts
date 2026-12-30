@@ -1,3 +1,6 @@
+import { ConnectionRestart, connectionState } from "./integration-workspace.ts";
+import { messageLinks } from "./message-links.ts";
+import { openPrivateRepository } from "./private-repositories.ts";
 import {
   linearCreateSchema,
   linearLinkSchema,
@@ -51,9 +54,13 @@ function clientId() {
 export function linearCallback() {
   return `${appOrigin()}/api/integrations/linear/callback`;
 }
-export function linearAuthorization(owner: string, findingId?: string) {
+export function linearAuthorization(
+  owner: string,
+  findingId: string | undefined,
+  actor: string,
+) {
   if (findingId) findingId = z.string().uuid().parse(findingId);
-  const state = randomBytes(32).toString("base64url");
+  const state = connectionState("linear", owner, actor, { findingId });
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const url = new URL("https://linear.app/oauth/authorize");
@@ -70,6 +77,7 @@ export function linearAuthorization(owner: string, findingId?: string) {
   const cookie = seal(
     JSON.stringify({
       owner,
+      actor,
       state,
       verifier,
       findingId,
@@ -79,7 +87,13 @@ export function linearAuthorization(owner: string, findingId?: string) {
   );
   return { url: url.toString(), cookie };
 }
-export function linearOAuthState(cookie: string, owner: string, state: string) {
+export function linearOAuthState(
+  cookie: string | undefined,
+  owner: string,
+  state: string,
+  actor: string,
+) {
+  if (!cookie) throw new ConnectionRestart();
   let decoded: unknown;
   try {
     decoded = JSON.parse(unseal(cookie, "linear-oauth-state"));
@@ -89,6 +103,7 @@ export function linearOAuthState(cookie: string, owner: string, state: string) {
   const parsed = z
     .object({
       owner: z.string(),
+      actor: z.string().optional(),
       state: z.string(),
       verifier: z.string(),
       findingId: z.string().uuid().optional(),
@@ -97,12 +112,13 @@ export function linearOAuthState(cookie: string, owner: string, state: string) {
     .safeParse(decoded);
   ensure(parsed.success, "Linear connection expired. Try again.");
   const value = parsed.data;
-  ensure(
-    value.owner === owner &&
-      value.state === state &&
-      value.expires > Date.now(),
-    "Linear connection expired. Try again.",
-  );
+  if (
+    value.state !== state ||
+    value.expires <= Date.now() ||
+    value.actor !== actor
+  )
+    throw new ConnectionRestart();
+  ensure(value.owner === owner, "Linear connection expired. Try again.");
   return { verifier: value.verifier, findingId: value.findingId };
 }
 async function tokenRequest(body: URLSearchParams) {
@@ -234,7 +250,7 @@ export async function linearStatus(store: PostgresStore) {
   };
 }
 export async function disconnectLinear(store: PostgresStore) {
-  return store.transaction(async () => {
+  const connection = async () => {
     await requireAccountNotDeleted(store);
     const row = (
       await store.query(
@@ -243,23 +259,35 @@ export async function disconnectLinear(store: PostgresStore) {
       )
     ).rows[0];
     ensure(row, "Linear is not connected.", 404);
-    const results = await Promise.all(
-      (["access", "refresh"] as const).map((kind) =>
-        fetch("https://api.linear.app/oauth/revoke", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            token: unseal(row[`${kind}_box`], `${store.owner}:linear:${kind}`),
-            token_type_hint: `${kind}_token`,
-          }),
-          signal: AbortSignal.timeout(6000),
+    return row;
+  };
+  // Linear can be slow, so ask before holding the account.
+  const asked = await connection();
+  const results = await Promise.all(
+    (["access", "refresh"] as const).map((kind) =>
+      fetch("https://api.linear.app/oauth/revoke", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          token: unseal(asked[`${kind}_box`], `${store.owner}:linear:${kind}`),
+          token_type_hint: `${kind}_token`,
         }),
-      ),
-    );
+        signal: AbortSignal.timeout(6000),
+      }),
+    ),
+  );
+  ensure(
+    results.every((result) => result.ok || result.status === 400),
+    "Linear could not revoke access. Try again.",
+    502,
+  );
+  return store.transaction(async () => {
+    const current = await connection();
     ensure(
-      results.every((result) => result.ok || result.status === 400),
-      "Linear could not revoke access. Try again.",
-      502,
+      current.access_box === asked.access_box &&
+        current.refresh_box === asked.refresh_box,
+      "The Linear connection changed. Try again.",
+      409,
     );
     await store.query("DELETE FROM lux_linear_connections WHERE owner=$1", [
       store.owner,
@@ -352,11 +380,14 @@ async function saveLink(
     return linearLink(store, findingId);
   });
 }
+type Hold = <T>(work: () => Promise<T>) => Promise<T>;
 export async function linkLinearIssue(
   store: PostgresStore,
   findingId: string,
   input: unknown,
   allowedTeamId?: string,
+  // Checks who is asking, and keeps the link as it is while the work runs.
+  hold: Hold = (work) => store.transaction(work),
 ) {
   const { issueId } = linearLinkSchema.parse(input);
   const finding = await originalFinding(store, findingId);
@@ -365,7 +396,7 @@ export async function linkLinearIssue(
     ["confirmed", "suspected"].includes(finding.status),
     "Only reported findings can be linked.",
   );
-  return store.transaction(async () => {
+  const linked = async () => {
     await requireAccountNotDeleted(store);
     const existing = await linearLink(store, findingId);
     if (existing) {
@@ -385,37 +416,42 @@ export async function linkLinearIssue(
       "Issue creation is still in progress. Check again before linking another issue.",
       409,
     );
-    const data = await graphQL<{ issue: unknown }>(
-      await accessToken(store),
-      "query($id: String!) { issue(id: $id) { id identifier title url state { name type } team { id } } }",
-      { id: issueId },
+  };
+  const existing = await hold(linked);
+  if (existing) return existing;
+  // Linear can be slow, so ask before holding the account again.
+  const data = await graphQL<{ issue: unknown }>(
+    await accessToken(store),
+    "query($id: String!) { issue(id: $id) { id identifier title url state { name type } team { id } } }",
+    { id: issueId },
+  );
+  ensure(data.issue, "Linear issue not found.", 404);
+  if (allowedTeamId) {
+    const selected = issue
+      .extend({ team: z.object({ id: z.string().uuid() }) })
+      .parse(data.issue);
+    ensure(
+      selected.team.id === allowedTeamId,
+      "Choose an issue in this project's configured Linear team.",
+      403,
     );
-    ensure(data.issue, "Linear issue not found.", 404);
-    if (allowedTeamId) {
-      const selected = issue
-        .extend({ team: z.object({ id: z.string().uuid() }) })
-        .parse(data.issue);
-      ensure(
-        selected.team.id === allowedTeamId,
-        "Choose an issue in this project's configured Linear team.",
-        403,
-      );
-    }
-    return saveLink(store, findingId, issue.parse(data.issue));
-  });
+  }
+  const found = issue.parse(data.issue);
+  return hold(
+    async () => (await linked()) ?? (await saveLink(store, findingId, found)),
+  );
 }
 export async function projectLinearSettings(
   store: PostgresStore,
   projectId: string,
 ) {
-  await store.get("project", projectId);
-  const result = await store.query(
+  const [team] = await store.projectRows<{ id: string; name: string }>(
+    projectId,
     `SELECT d.team_id AS "id",d.team_name AS "name" FROM lux_linear_project_defaults d
      JOIN lux_linear_connections c ON c.owner=d.owner AND c.workspace_id=d.workspace_id
-     WHERE d.owner=$1 AND d.project_id=$2`,
-    [store.owner, projectId],
+     WHERE d.owner=$1 AND d.project_id=$2::uuid`,
   );
-  return result.rows[0] || null;
+  return team || null;
 }
 export async function saveProjectLinear(
   store: PostgresStore,
@@ -489,6 +525,7 @@ export async function createLinearIssue(
   await requireAccountNotDeleted(store);
   const existing = await linearLink(store, findingId);
   if (existing) return existing;
+  await openPrivateRepository(store, finding.projectId);
   const previousAttempt = await store.query(
     `SELECT a.team_id FROM lux_linear_creations a JOIN lux_linear_connections c
      ON c.owner=a.owner AND c.workspace_id=a.workspace_id WHERE a.owner=$1 AND a.finding_id=$2`,
@@ -510,24 +547,38 @@ export async function createLinearIssue(
     "This Linear team is no longer available. Choose another team.",
     409,
   );
-  const marker = `${appOrigin()}/#finding/${findingId}`;
+  const links = await messageLinks(appOrigin(), "linear", store, [findingId]);
+  const marker = links.url("finding", findingId);
   const recover = async () => {
-    const prior = await graphQL<{ issues: { nodes: unknown[] } }>(
-      token,
-      `query($marker: String!) { issues(first: 1, filter: { description: { contains: $marker } }) { nodes { id identifier title url state { name type } } } }`,
-      { marker },
-    );
-    if (!prior.issues.nodes.length) return null;
-    const linked = await saveLink(
-      store,
-      findingId,
-      issue.parse(prior.issues.nodes[0]),
-    );
-    await store.query(
-      "UPDATE lux_linear_creations SET state='linked' WHERE owner=$1 AND finding_id=$2",
-      [store.owner, findingId],
-    );
-    return linked;
+    for (const path of links.paths("finding", findingId)) {
+      const prior = await graphQL<{ issues: { nodes: unknown[] } }>(
+        token,
+        `query($filter: IssueFilter!) { issues(first: 1, filter: $filter) {
+          nodes { id identifier title url state { name type } team { id } }
+        } }`,
+        {
+          filter: {
+            team: { id: { eq: teamId } },
+            description: {
+              contains: path.startsWith("/#")
+                ? appOrigin() + path
+                : "(" + appOrigin() + path + ")",
+            },
+          },
+        },
+      );
+      const recovered = issue
+        .extend({ team: z.object({ id: z.literal(teamId) }) })
+        .safeParse(prior.issues.nodes[0]);
+      if (!recovered.success) continue;
+      const linked = await saveLink(store, findingId, recovered.data);
+      await store.query(
+        "UPDATE lux_linear_creations SET state='linked' WHERE owner=$1 AND finding_id=$2",
+        [store.owner, findingId],
+      );
+      return linked;
+    }
+    return null;
   };
   // Recover older creations as well as a provider success whose response was lost.
   const recovered = await recover();
@@ -550,7 +601,9 @@ export async function createLinearIssue(
     const recovered = await recover();
     if (recovered) return recovered;
     throw new UserError(
-      "Linear has not confirmed this issue yet. Check again or link the issue from Linear.",
+      allowedTeamId
+        ? "Linear has not confirmed this issue yet. Check again or ask the findings queue owner to link it."
+        : "Linear has not confirmed this issue yet. Check again or link the issue from Linear.",
       409,
     );
   }
@@ -611,7 +664,7 @@ export async function createLinearIssue(
 export function linearIssueText(finding: Finding, marker: string) {
   const safe = findingReportFields(finding);
   return [
-    `Lux finding: ${marker}`,
+    `[Lux finding](${marker})`,
     `Verification: ${safe.verification || "Reproduced during testing"}`,
     ...(finding.impact ? [`Impact: ${safe.impact}`] : []),
     `Surface: ${safe.surface}`,

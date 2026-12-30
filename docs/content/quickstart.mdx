@@ -1,0 +1,84 @@
+---
+title: Find your first bug
+description: Choose a GitHub repository, start a run, and read what Lux finds.
+---
+
+Your app doesn't have to be running, and you don't need a pull request.
+
+## 1. Create an account
+
+[Sign up](https://luxagent.dev/sign-up). Lux opens on **Findings**, which is empty until your first run.
+
+## 2. Choose how to pay
+
+Each run uses an AI model, and that costs money. Open the menu with your workspace's name at the top left, then **Workspace settings**. On a phone, tap **Settings**.
+
+### Lux credits
+
+You don't need an account with an AI company.
+
+1. Choose **Usage and billing**, then **Manage credits**.
+2. Enter an amount and select **Buy credits**. You pay on Stripe's page and come back to Lux.
+
+### Your own AI key
+
+1. Choose **AI provider keys**.
+2. Pick OpenAI, Anthropic or Google, and save your key. That company bills you for each run.
+
+In a company workspace, only an administrator can do this step.
+
+## 3. Choose a repository
+
+Go back to **Findings**.
+
+<Picture
+  name="choose-repository"
+  alt="The empty Findings page. It has a Connect GitHub button, and below it a field for the address of a public repository with a Continue button."
+  width={648}
+  height={319}
+/>
+
+Select **Connect GitHub**, [approve access on GitHub](/github#connect), and choose a repository from the list. In a company workspace, only an administrator can connect GitHub.
+
+For a public repository, you can also enter its address and select **Continue**.
+
+## 4. Start the run
+
+<Picture
+  name="new-investigation"
+  alt="The New investigation window for acme/storefront. The branch is main, the cost limit is 2.50 dollars, the time limit is 120 minutes, and When is set to Now."
+  width={766}
+  height={498}
+/>
+
+You can keep every value as it is:
+
+- **Branch** is the one Lux reads. It takes the newest commit when the run starts.
+- **Cost limit (USD)** and **Time limit (minutes)** stop the run. Usage that the AI company reports late can add a little to the cost.
+- **When** is **Now** for your first run. **On a schedule** repeats it, paid with credits or your own key.
+
+Select **Start investigation**. If you pay with credits, check that **Pay with** says Lux credits and select **Start run**.
+
+The run's page opens. It lists what Lux reads, and shows the cost so far next to your limit. You can close it, and the run goes on.
+
+## 5. Read a finding
+
+Open **Findings**. Each row is one bug, with how serious it is and the file it's in.
+
+<Picture
+  name="finding"
+  alt="A finding titled Editing an order applies its discount twice. It shows what was expected, what happened, the root cause, and five lines of code from src/orders/update.ts."
+  width={693}
+  height={469}
+/>
+
+- **Root cause** says why the code does the wrong thing.
+- **Code** has the lines Lux means. The file name above them opens the same commit on GitHub.
+- **Steps to reproduce** give the input, or the order of events, that shows the bug.
+- **Suggested fix** describes a change that fixes the cause.
+
+If the code is meant to work that way, select **Triage** at the bottom of the finding, choose **Invalid** and say why. Later runs read your reason and leave it out. [Findings](/findings) has the rest of what you can do.
+
+## If there are no findings
+
+Look at the run's page. If the run stopped at a limit, [raise the limit](/limits#one-run) and run it again. If it finished, run it again too: the next run on the same branch starts with the parts this one didn't reach.

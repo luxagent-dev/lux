@@ -1,6 +1,12 @@
+import { testInventory } from "./ci-plan.mjs";
 import { checkedSourceSha } from "./checked-source.mjs";
-import { balancedTestShards } from "./test-shards.mjs";
-import { caseTasks, caseWrappers, caseDurations } from "./test-cases.mjs";
+import { balancedTestShards, testsWithoutApp } from "./test-shards.mjs";
+import {
+  caseTasks,
+  caseWrappers,
+  caseDurations,
+  testMatrix,
+} from "./test-cases.mjs";
 import { reuseProductionBuild } from "./ci-production-build.mjs";
 import { unitBrowserFiles, runtimeBrowserFiles } from "./ci-browser-lanes.mjs";
 import assert from "node:assert/strict";
@@ -22,21 +28,40 @@ const kind = process.argv[2];
 assert(["unit", "browser", "browser-unit", "hosted"].includes(kind));
 const arguments_ = process.argv.slice(3);
 const splitLanes = arguments_.includes("--split-lanes");
+const focused = arguments_.includes("--focused");
 const concurrencyOptions = arguments_.filter((value) =>
   value.startsWith("--concurrency="),
 );
 assert(concurrencyOptions.length <= 1, "Supply concurrency once.");
 const explicitFiles = arguments_.filter(
-  (value) => !value.startsWith("--concurrency=") && value !== "--split-lanes",
+  (value) =>
+    !value.startsWith("--concurrency=") &&
+    value !== "--split-lanes" &&
+    value !== "--focused",
 );
-const inventory = explicitFiles.length
-  ? explicitFiles
-  : JSON.parse(
-      readFileSync(
-        process.env.LUX_TEST_PLAN || "test-results/ci-plan.json",
-        "utf8",
-      ),
-    )[kind];
+if (focused) {
+  const [file] = explicitFiles;
+  assert(
+    kind === "unit" &&
+      explicitFiles.length === 1 &&
+      file &&
+      testInventory().unit.includes(file),
+    "Choose one unit test file: bun run test:unit test/name.test.ts",
+  );
+}
+const planned = () =>
+  JSON.parse(
+    readFileSync(
+      process.env.LUX_TEST_PLAN || "test-results/ci-plan.json",
+      "utf8",
+    ),
+  )[kind];
+// A release names every hosted test and runs those in its plan, which has fewer
+// when only public pages changed.
+const releasePlan =
+  kind === "hosted" && process.env.LUX_CI_UI_SCOPE === "candidate";
+const inventory =
+  explicitFiles.length && !releasePlan ? explicitFiles : planned();
 assert(
   Array.isArray(inventory) &&
     inventory.every((path) => /^test\/[\w-]+(?:\.test)?\.ts$/.test(path)),
@@ -112,29 +137,19 @@ for (let index = orderedFiles.length - 1; index > 0; index--) {
     orderedFiles[index],
   ];
 }
-// A release builds the app and its images on the same machine while unit tests
-// start. Browser tests have time limits that the build makes them miss, so they
-// run after the other unit files, which outlast the build. Each group stays
-// shuffled. If the build runs longer, a browser test only meets the same load as
-// before; a browser file this pattern misses keeps its random place.
-if (kind === "unit") {
-  const drivesBrowser = new Map(
-    executableFiles.map((file, index) => [
-      file,
-      /browserAction|\bchromium\b|native-browser/.test(
-        readFileSync(tasks[index].file, "utf8"),
-      ),
-    ]),
-  );
-  orderedFiles = [false, true].flatMap((browser) =>
-    orderedFiles.filter((file) => drivesBrowser.get(file) === browser),
-  );
-}
 // Browser processes already own separate state. Start long files first so a
 // seeded shuffle cannot leave one expensive check after the other slots empty.
 // Test order inside each file remains seeded, and unit file order stays shuffled.
 if (kind !== "unit")
   orderedFiles = balancedTestShards(orderedFiles, executionDurations, 1)[0];
+// The tests that can run before the app is built use the time until then.
+if (process.env.LUX_CI_APP_READY) {
+  const early = orderedFiles.filter((file) => testsWithoutApp.includes(file));
+  orderedFiles = [
+    ...early,
+    ...orderedFiles.filter((file) => !early.includes(file)),
+  ];
+}
 const started = performance.now();
 // Prepare the checked production application once before browser processes
 // start. Concurrent gallery/theme fixtures must not launch competing dev servers.
@@ -191,7 +206,7 @@ if (
     },
   );
 const release = process.env.LUX_RELEASE_TESTS === "true";
-const environment = { ...process.env };
+const environment = { ...process.env, LUX_TEST_MATRIX: testMatrix() };
 delete environment.LUX_RELEASE_TESTS;
 delete environment.LUX_SANDBOX_CLI;
 // Only the unit shard that owns the sandbox test needs the pinned CLI.
@@ -246,9 +261,9 @@ for (const key of [
   "LUX_BROWSER_SHARDS",
   "LUX_CI_CASES",
   "LUX_CI_PARTITION_COUNTS",
+  "LUX_CI_UI_SCOPE",
   "LUX_CI_IMAGE_REGISTRY",
   "LUX_CI_WAIT_FOR_BUILD",
-  "LUX_CI_WAIT_FOR_WORKER",
   "LUX_CI_COLD_CACHE",
   "LUX_CI_DIAGNOSTIC",
   "LUX_CI_SHARED_BROWSER_BUILD",
@@ -258,6 +273,9 @@ if (kind === "unit") {
   delete environment.LUX_CI_PRODUCTION_BUILD;
   delete environment.LUX_CI_SLOTS;
 }
+// Chromium's new way to take a picture can fail on a page that works.
+// https://github.com/microsoft/playwright/issues/44327
+environment.PLAYWRIGHT_LEGACY_SCREENSHOT = "1";
 // Test processes load the same modules. Compile each one once for the suite.
 environment.NODE_COMPILE_CACHE ??= resolve(".cache/node-compile");
 
@@ -343,27 +361,61 @@ const bunFiles =
     : [];
 const nodeFiles = orderedFiles.filter((file) => !bunFiles.includes(file));
 const bothRunners = bunFiles.length > 0 && nodeFiles.length > 0;
-const bunReport = "test-results/suite-unit-bun.xml";
+// Bun picks its own file order, so a long file can start last and leave the
+// machine waiting for it alone. The long files are less than half of the work and
+// get half of the workers, so they end first. The few Node files end long before.
+const longFiles = bunFiles.filter((file) => executionDurations[file] >= 15_000);
+const longWorkers = Math.floor(concurrency / 2);
+const bunGroups =
+  isolated &&
+  longWorkers > 0 &&
+  longFiles.length > 0 &&
+  longFiles.length < bunFiles.length
+    ? [
+        {
+          files: bunFiles.filter((file) => !longFiles.includes(file)),
+          concurrency: concurrency - longWorkers,
+          report: "test-results/suite-unit-bun.xml",
+        },
+        {
+          files: longFiles,
+          concurrency: longWorkers,
+          report: "test-results/suite-unit-bun-long.xml",
+        },
+      ]
+    : [
+        {
+          files: bunFiles,
+          concurrency,
+          report: "test-results/suite-unit-bun.xml",
+        },
+      ];
 let bunDurations = [];
 const bunRun = async () => {
-  const status = await runBunTests({
-    files: bunFiles,
-    concurrency: bothRunners ? Math.max(1, concurrency - 1) : concurrency,
-    seed,
-    env: environment,
-    signal: cancellation.signal,
-    report: bunReport,
-    rejectSkips: release,
-    onFailure: recordFailure,
-  });
-  code ||= status && 1;
-  bunDurations = bunTestDurations(bunReport, bunFiles, release);
+  const runs = await Promise.allSettled(
+    bunGroups.map(async (group) => {
+      const status = await runBunTests({
+        ...group,
+        seed,
+        env: environment,
+        signal: cancellation.signal,
+        rejectSkips: release,
+        onFailure: recordFailure,
+      });
+      code ||= status && 1;
+      return bunTestDurations(group.report, group.files, release);
+    }),
+  );
+  // Both have stopped by now, so nothing still uses the databases.
+  for (const run of runs) if (run.status === "rejected") throw run.reason;
+  bunDurations = runs.flatMap((run) => run.value);
 };
 let bunFinished = Promise.resolve();
 try {
   if (bunFiles.length) {
     delete process.env.NODE_TEST_CONTEXT;
-    rmSync(bunReport, { force: true });
+    for (const name of ["bun", "bun-long"])
+      rmSync(`test-results/suite-unit-${name}.xml`, { force: true });
     bunFinished = bunRun();
     // It is awaited below, after the Node files. Until then a rejection must not
     // stop this process, or the clean-up and the report would be lost.
@@ -382,6 +434,10 @@ try {
       // Randomize tests inside each isolated child, without serializing the
       // parent scheduler. The explicit inventory retains its shuffled order.
       execArgv: [
+        // A test that waits for the app must not hold a slot.
+        ...(environment.LUX_CI_APP_READY
+          ? ["--import", join(import.meta.dirname, "ci-app-preload.mjs")]
+          : []),
         // Unit files are light, and their time limit would include the wait.
         ...(environment.LUX_CI_SLOTS
           ? ["--import", join(import.meta.dirname, "ci-slot-preload.mjs")]

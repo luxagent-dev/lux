@@ -46,6 +46,15 @@ try {
     403,
   );
   await app.store.update("finding", base.id, { status: "suspected" });
+  // Linear returns the first description containing the search text. Put
+  // NOR-12 first so a partial match for NOR-1 would recover the wrong issue.
+  const second = app.findings[1]!;
+  await app.pool.query(
+    `UPDATE lux_records SET data = data || jsonb_build_object('code',
+       CASE WHEN id=$2 THEN 'NOR-12' ELSE 'NOR-1' END)
+     WHERE owner=$1 AND kind='finding' AND id IN ($2,$3)`,
+    [app.owner, base.id, second.id],
+  );
   const created = await Promise.all(
     [1, 2].map(() =>
       api("POST", `/findings/${base.id}/linear`, { teamId: linear.team.id }),
@@ -150,7 +159,6 @@ try {
   );
   assert.equal(mcpLinked.isError, false);
   assert.equal(linear.created.length, 1);
-  const second = app.findings[1]!;
   linear.loseNextResponse();
   assert.equal(
     (
@@ -169,6 +177,12 @@ try {
     201,
   );
   assert.equal(linear.created.length, 2);
+  assert(linear.created[0]!.description.includes("/finding/NOR-12)"));
+  assert(linear.created[1]!.description.includes("/finding/NOR-1)"));
+  const recovered = await (
+    await api("GET", `/findings/${second.id}/linear`)
+  ).json();
+  assert.equal(recovered.identifier, linear.created[1]!.identifier);
   const retryFinding = {
     ...base,
     id: randomUUID(),
@@ -304,6 +318,73 @@ try {
     201,
   );
   assert.equal(linear.created.length, 4);
+  const movedFinding = {
+    ...base,
+    id: randomUUID(),
+    title: "Address changes after checkout",
+    fingerprint: "shared-team-recovery",
+  };
+  await app.pool.query(
+    "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
+    [app.owner, movedFinding.id, movedFinding],
+  );
+  const movedPath = `/findings/${movedFinding.id}/linear`;
+  linear.loseNextResponse();
+  assert.equal((await api("POST", movedPath, {}, "other")).status, 409);
+  const movedIssue = linear.created.at(-1)!;
+  movedIssue.team.id = linear.otherTeam.id;
+  const failedRecovery = await api("POST", movedPath, {}, "other");
+  assert.equal(failedRecovery.status, 409);
+  assert.match(
+    (await failedRecovery.json()).error,
+    /ask the findings queue owner to link it/i,
+  );
+  assert.equal(
+    (await api("POST", movedPath, { issueId: movedIssue.id }, "other")).status,
+    403,
+  );
+  assert.equal(linear.created.length, 5);
+
+  const recoveryBrowser = await chromium.launch();
+  try {
+    for (const width of [390, 1440]) {
+      const page = await recoveryBrowser.newPage({
+        viewport: { width, height: 960 },
+      });
+      await page.route(
+        (url) => url.pathname.includes(movedPath),
+        (route) =>
+          route.continue({
+            headers: {
+              ...route.request().headers(),
+              authorization: "Bearer other",
+            },
+          }),
+      );
+      await page.goto(app.origin + `/#finding/${movedFinding.id}`);
+      await page.locator("[data-linear-ready]").waitFor();
+      await page
+        .getByRole("button", { name: "Check Linear issue", exact: true })
+        .click();
+      await page
+        .getByRole("alert")
+        .filter({ hasText: "Ask the findings queue owner" })
+        .waitFor();
+      assert(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      await page.screenshot({ path: `${output}/moved-issue-${width}.png` });
+      await page.close();
+    }
+  } finally {
+    await recoveryBrowser.close();
+  }
+  assert.equal(
+    (await api("POST", movedPath, { issueId: movedIssue.id })).status,
+    201,
+  );
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(

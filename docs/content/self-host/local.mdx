@@ -1,0 +1,44 @@
+---
+title: Host Lux on your computer
+description: Run the whole app locally, so agents can test software on localhost.
+---
+
+You need Node.js 24, [Bun](https://bun.sh) 1.5 and [Podman](https://podman.io). On a Mac, start the Podman machine. On Linux, also install `passt`.
+
+## Install
+
+1. Get the code.
+
+   ```bash
+   git clone https://github.com/luxagent-dev/lux
+   cd lux
+   bun install
+   ```
+
+2. Local accounts use [Clerk](https://clerk.com). Create a development instance for `localhost` and put its keys in `.env.local`:
+
+   ```bash
+   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
+   CLERK_SECRET_KEY=sk_test_...
+   CLERK_WEBHOOK_SIGNING_SECRET=whsec_...
+   ```
+
+3. Start Lux.
+
+   ```bash
+   bun run start:local
+   ```
+
+Open http://localhost:3100, sign in, and [save your key](/payment#your-own-ai-key) under **AI provider keys** in **Workspace settings**.
+
+## Test an app on this computer
+
+1. In **Workspace settings**, select **Add a running app** and enter its address, such as `http://localhost:3000`.
+2. In the project, tick **Allow this target on a local or private network (optional)**.
+3. In the agent's settings, set **Execution** to **Local Lux worker**. The agent then works in Podman on your computer.
+
+## Stop and back up
+
+Press Ctrl-C to stop Lux and its containers. After a crash, run `bun run local:stop`. Schedules only run while Lux does.
+
+Lux keeps its secrets in `.lux-local/config.json`. Back that file up together with the Podman volumes.

@@ -1,0 +1,39 @@
+---
+title: Run on a schedule
+description: Let Lux look for bugs every hour, day or week, and tell you what it finds.
+---
+
+A schedule starts a run on the newest commit at the times you choose. Each run starts with the parts of the code that the last one didn't reach.
+
+Pay for scheduled runs with [Lux credits](/payment#lux-credits) or [your own AI key](/payment#your-own-ai-key). Choose one under **Pay with**. With credits, Lux holds the run's cost limit before each run and refunds what it doesn't use.
+
+## Set one up
+
+When you start a **New investigation**, set **When** to **On a schedule**. For an agent you already have, open its page and select **Schedule**.
+
+Choose **Hourly**, **Daily** or **Weekly**, then the days, the time and the time zone. The form shows when the next run starts, and the most the schedule can cost.
+
+For other times, open the agent's settings, choose **Custom** and write a cron expression with five fields. `0 9 * * 1-5` runs at 9:00 on weekdays.
+
+## When it ends
+
+Under **End date and limits**, a schedule can end:
+
+- on a date
+- after a number of runs
+- when it has used an amount of money
+- after it finds a bug, with **Stop after an issue report**
+
+## When a run doesn't start
+
+- If another run is reading the same branch, the scheduled run waits for it, until its next time.
+- If all your run slots are taken, it waits for up to an hour.
+- If the key is missing or was refused, or you don't have enough credits for the run's cost limit, it is skipped. The agent's page says so.
+- If a [spending limit](/limits) is reached, the schedule turns off and the agent's page says why.
+- If the agent's service account can't start runs, the schedule turns off and the agent's page says why. Check that the account is active and is an Operator or Administrator, then ask a workspace administrator to set the schedule again.
+
+A run that is skipped isn't made up for later.
+
+## Get told
+
+Choose where new bugs go in [Slack](/slack) or [Discord](/discord), or by [email](/email) or [webhook](/webhooks). In the agent's settings, **Alerts** can add failed runs and the end of a schedule.

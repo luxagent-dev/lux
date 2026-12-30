@@ -1,7 +1,9 @@
+import { messageLinks } from "./message-links.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { ensure, UserError, type Project } from "./domain.ts";
 import { findingReportFields } from "./finding-report.ts";
 import { projectRepository } from "./repository-address.ts";
+import { isPrivateFinding } from "./shared-finding.ts";
 import type { Storage } from "./storage.ts";
 import {
   githubIssueRepository,
@@ -25,7 +27,8 @@ export async function githubIssueReport(
     if (!(error instanceof UserError && error.status === 404)) throw error;
   }
   const safe = findingReportFields(finding);
-  const sourceUrl = `${appOrigin()}/#finding/${finding.id}`;
+  const links = await messageLinks(appOrigin(), "github");
+  const sourceUrl = links.url("finding", finding.id);
   const repository = [
     project?.repairSettings?.repository,
     project?.sourceRepository,
@@ -55,5 +58,13 @@ export async function githubIssueReport(
   ]
     .filter(Boolean)
     .join("\n\n");
-  return { repository, title: safe.title, body, sourceUrl };
+  return {
+    repository,
+    title: safe.title,
+    body,
+    sourceUrl,
+    ...(project?.privateRepository || isPrivateFinding(finding)
+      ? { privateRepository: (project && projectRepository(project)) ?? "" }
+      : {}),
+  };
 }

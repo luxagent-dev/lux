@@ -1,4 +1,7 @@
+import { openPrivateRepository } from "./private-repositories.ts";
+import { sharedFinding } from "./shared-finding.ts";
 import { removedOwner } from "./administrator-conditions.ts";
+import { messageLink } from "./message-links.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { plannedScheduleStop } from "./agent-status.ts";
@@ -569,11 +572,15 @@ export async function queueNotReproduced(store: PostgresStore, run: Run) {
       (id,owner,webhook_id,event_type,event_key,event_payload)
      SELECT gen_random_uuid(),$1,webhook_id,'finding.not_reproduced',$2,$3::jsonb
      FROM lux_webhook_deliveries WHERE owner=$1 AND finding_id::text=$2 AND status<>'failed'
+       AND NOT EXISTS (
+         SELECT 1 FROM lux_run_data_deletions WHERE owner=$1 AND run_id=$4
+       )
      ON CONFLICT DO NOTHING`,
     [
       store.owner,
       findingId,
       JSON.stringify({ summary: "", findingId, run: { id: run.id } }),
+      finding.runId,
     ],
   );
 }
@@ -760,7 +767,11 @@ type AlertEvent =
 
 // One headline for every destination: what happened, the detail line, and
 // the Lux page to open.
-function alertHeadline(event: AlertEvent, summary: string) {
+function alertHeadline(
+  event: AlertEvent,
+  summary: string,
+  destination?: string,
+) {
   const origin = process.env.APP_ORIGIN?.replace(/\/$/, "");
   // Short, with no fix or severity: there may be no bug to act on.
   if (event.type === "finding.not_reproduced" && "finding" in event)
@@ -774,6 +785,7 @@ function alertHeadline(event: AlertEvent, summary: string) {
   const finding = "finding" in event ? event.finding : undefined;
   const link =
     finding?.url ||
+    destination ||
     (event.run && origin
       ? `${origin}/#run/${event.run.id}`
       : "agent" in event && event.agent && origin
@@ -800,8 +812,17 @@ function alertHeadline(event: AlertEvent, summary: string) {
   return { finding, origin, link, title, detail };
 }
 
-function emailAlert(event: AlertEvent, summary: string, to: string) {
-  const { finding, link, title, detail } = alertHeadline(event, summary);
+function emailAlert(
+  event: AlertEvent,
+  summary: string,
+  to: string,
+  destination?: string,
+) {
+  const { finding, link, title, detail } = alertHeadline(
+    event,
+    summary,
+    destination,
+  );
   const name =
     ("finding" in event && event.finding.title) ||
     ("agent" in event && event.agent ? event.agent.name : undefined);
@@ -864,10 +885,12 @@ export function chatAlert(
   event: AlertEvent,
   summary: string,
   mention?: string | null,
+  destination?: string,
 ) {
   const { finding, origin, link, title, detail } = alertHeadline(
     event,
     summary,
+    destination,
   );
   const canVerify =
     !!finding &&
@@ -956,7 +979,7 @@ export function chatAlert(
       "origin" in event.project
         ? event.project.origin
         : new URL(finding.surface, origin).origin,
-      origin!,
+      finding.url,
       { mentionId: mention || undefined },
     );
     return {
@@ -998,7 +1021,12 @@ export function chatAlert(
   };
 }
 
-function webhookRequest(row: WebhookRow, event: AlertEvent, summary: string) {
+function webhookRequest(
+  row: WebhookRow,
+  event: AlertEvent,
+  summary: string,
+  destination?: string,
+) {
   const target = unseal(row.target_box, context(row, "target"));
   const secret = row.secret_box
     ? unseal(row.secret_box, context(row, "secret"))
@@ -1015,7 +1043,7 @@ function webhookRequest(row: WebhookRow, event: AlertEvent, summary: string) {
     if (row.kind === "recipient") {
       ensure(secret && "finding" in event, "Notification is invalid.");
       message = recipientAlert(event, address, secret);
-    } else message = emailAlert(event, summary, address);
+    } else message = emailAlert(event, summary, address, destination);
     const request = emailRequest(message);
     ensure(
       Buffer.byteLength(request.body) <= 64000,
@@ -1033,7 +1061,7 @@ function webhookRequest(row: WebhookRow, event: AlertEvent, summary: string) {
     headers.authorization = `Bearer ${secret}`;
     headers["x-github-api-version"] = "2022-11-28";
   } else if (row.kind === "slack" || row.kind === "discord")
-    body = JSON.stringify(chatAlert(row, event, summary, mention));
+    body = JSON.stringify(chatAlert(row, event, summary, mention, destination));
   else {
     ensure(secret, "Signing secret is unavailable.");
     body = JSON.stringify(event);
@@ -1115,7 +1143,9 @@ export const sendableDeliveries = `lux_webhook_deliveries d
        JOIN lux_webhooks w ON w.id=d.webhook_id
        AND NOT EXISTS (SELECT 1 FROM lux_run_data_deletions x WHERE x.owner=d.owner AND
          (x.run_id::text=d.event_payload#>>'{run,id}' OR EXISTS
-           (SELECT 1 FROM lux_records f WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND f.data->>'runId'=x.run_id::text)))
+           (SELECT 1 FROM lux_records f WHERE f.owner=d.owner AND f.kind='finding'
+            AND (f.id=d.finding_id OR (d.event_type='finding.not_reproduced' AND f.id::text=d.event_payload->>'findingId'))
+            AND f.data->>'runId'=x.run_id::text)))
        WHERE NOT ${removedOwner("d.owner")}
        AND (w.kind<>'discord' OR d.finding_id IS NULL OR EXISTS (SELECT 1 FROM lux_records f JOIN lux_records r ON r.owner=f.owner AND r.kind='run' AND r.id=(f.data->>'runId')::uuid WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND (r.data->>'state' IN ('completed','stopped','failed') OR (r.data->>'state'='blocked' AND r.data ? 'completedAt')))) AND d.attempts<${DELIVERY_ATTEMPTS}`;
 async function claimDelivery() {
@@ -1200,6 +1230,8 @@ export async function deliverPendingWebhooks(
             };
           };
       let summary: string;
+      let destination: string | undefined;
+      const linkDestination = row.kind === "github" ? "github" : "webhook";
       if (delivery.finding_id) {
         finding = await store.get("finding", delivery.finding_id);
         const snoozedUntil = await findingSnoozedUntil(store, finding);
@@ -1213,18 +1245,34 @@ export async function deliverPendingWebhooks(
           "Finding has no reportable status.",
         );
         const run = await store.get("run", finding.runId);
+        if (run.investigation?.private)
+          await openPrivateRepository(store, run.snapshot.project.id);
+        finding = sharedFinding(finding);
         event = eventPayload(delivery, finding, run);
+        event.finding.url = await messageLink(
+          linkDestination,
+          store,
+          process.env.APP_ORIGIN!,
+          "finding",
+          event.finding.id,
+        );
         summary = `${finding.regressionOf ? "Bug returned: " : ""}${finding.title}\n${event.finding.url}`;
       } else if (delivery.event_payload?.findingId) {
         // Not kept in `finding`: that would post it as a new bug in Discord.
-        const checked = await store.get(
-          "finding",
-          delivery.event_payload.findingId,
+        const checked = sharedFinding(
+          await store.get("finding", delivery.event_payload.findingId),
         );
         event = notReproducedPayload(
           delivery,
           checked,
           await store.get("run", checked.runId),
+        );
+        event.finding.url = await messageLink(
+          linkDestination,
+          store,
+          process.env.APP_ORIGIN!,
+          "finding",
+          event.finding.id,
         );
         summary = `Couldn't confirm this bug: ${checked.title}\n${event.finding.url}`;
       } else {
@@ -1251,7 +1299,25 @@ export async function deliverPendingWebhooks(
         };
         const origin = process.env.APP_ORIGIN;
         ensure(origin, "APP_ORIGIN is required.", 503);
-        summary = `${text}\n${origin.replace(/\/$/, "")}${delivery.event_payload.cost ? "" : `/#${delivery.event_payload.run ? `run/${delivery.event_payload.run.id}` : `agent/${delivery.event_payload.agent?.id}`}`}`;
+        const endpoint = event.run
+          ? await messageLink(
+              linkDestination,
+              store,
+              origin,
+              "run",
+              event.run.id,
+            )
+          : event.agent
+            ? await messageLink(
+                linkDestination,
+                store,
+                origin,
+                "agent",
+                event.agent.id,
+              )
+            : origin;
+        if (event.run || event.agent) destination = endpoint;
+        summary = `${text}\n${endpoint}`;
       }
       if (
         row.kind === "discord" &&
@@ -1278,7 +1344,7 @@ export async function deliverPendingWebhooks(
         );
         status = 200;
       } else {
-        const request = webhookRequest(row, event, summary);
+        const request = webhookRequest(row, event, summary, destination);
         const response = await send(request.target, {
           method: "POST",
           body: request.body,

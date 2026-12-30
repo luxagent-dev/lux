@@ -4,6 +4,7 @@ import { parse } from "yaml";
 import { guidePaths, type ContentPath } from "./content-pages.ts";
 import { shareMetadata } from "./share-metadata.ts";
 
+export type PostPath = `blog/${string}`;
 export type Section = { title: string; body: string };
 export type ContentPage = {
   title: string;
@@ -24,11 +25,11 @@ export function readGuides() {
   });
 }
 
-export function readMarkdown(path: ContentPath) {
+export function readMarkdown(path: ContentPath | PostPath) {
   return readFileSync(join(process.cwd(), "content", `${path}.md`), "utf8");
 }
 
-export function readPage(path: ContentPath): ContentPage {
+export function readPage(path: ContentPath | PostPath): ContentPage {
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readMarkdown(path));
   if (!match) throw new Error(`content/${path}.md needs a --- header.`);
   const data = parse(match[1]!) as Record<string, unknown>;
@@ -80,24 +81,4 @@ export function section(page: ContentPage, title: string) {
   const found = page.sections.find((item) => item.title === title);
   if (!found) throw new Error(`"${page.title}" needs a "${title}" section.`);
   return found.body;
-}
-
-// Reads the first table in the text as one record per row.
-export function table(markdown: string) {
-  const rows = markdown
-    .split("\n")
-    .filter((line) => line.startsWith("|"))
-    .map((line) =>
-      line
-        .replace(/^\||\|\s*$/g, "")
-        .split(/(?<!\\)\|/)
-        .map((cell) => cell.trim().replaceAll("\\|", "|")),
-    );
-  const [names, , ...cells] = rows;
-  if (!names || !cells.length) throw new Error("A page is missing its table.");
-  return cells.map((row, index) => {
-    if (row.length !== names.length)
-      throw new Error(`Table row ${index + 1} has ${row.length} cells.`);
-    return Object.fromEntries(names.map((name, at) => [name, row[at]!]));
-  });
 }

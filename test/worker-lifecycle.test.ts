@@ -429,7 +429,7 @@ test("real worker lifecycle over HTTP", lifecycleLimits, async (t) => {
             .filter((line) => line.startsWith("{"))
             .map((line) => JSON.parse(line))
             .find((event) => event.level === "error");
-          assert.match(failure.error.stack, /src\/remote\.ts/);
+          assert.match(failure.error.stack, /src\/worker-transport\.ts/);
           assert.match(failure.error.message, /heartbeat\.get/);
         }
         receipts.push({

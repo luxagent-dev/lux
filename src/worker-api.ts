@@ -12,7 +12,7 @@ import { nativeBrowserAuthorization } from "./native-browser-access.ts";
 import { receiveOperationalLogs } from "./operational-log-ingest.ts";
 import { withLogContext, currentLogContext } from "./operational-logs.ts";
 import { describeRequest, observe } from "./observability.ts";
-import { repairGithub, publishRepair } from "./repair-github.ts";
+import { repairPublisher, publishRepair } from "./repair-github.ts";
 import { knownFindingsSchema, verdictSchema } from "./finding-history.ts";
 import { MAX_RUN_SESSIONS, runLimits, runCostLimit } from "./run-limits.ts";
 import {
@@ -36,7 +36,7 @@ import { matchingFixEvidence } from "./fix-check.ts";
 import { runsUntrustedCode } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { PostgresStore, database } from "./postgres.ts";
-import type { StagedEvidence } from "./postgres.ts";
+import type { StagedEvidence } from "./storage.ts";
 import { digest, seal, unseal } from "./secrets.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { Runner } from "./runner.ts";
@@ -85,9 +85,11 @@ const storeReads = new Set([
   "list",
   "forRun",
   "screenshotBytes",
+  "shouldRedactTraceEmails",
   "call",
   "knownFindings",
 ]);
+const OUTSIDE_RUN = "Record is outside this run.";
 async function ownedRecord(
   store: PostgresStore,
   runId: string,
@@ -97,10 +99,35 @@ async function ownedRecord(
   const row = await store.get(kind, id);
   ensure(
     kind === "run" ? id === runId : "runId" in row && row.runId === runId,
-    "Record is outside this run.",
+    OUTSIDE_RUN,
     403,
   );
   return row;
+}
+async function ownedEvidence(store: PostgresStore, runId: string, id: string) {
+  const evidence = await store.stored("evidence", id);
+  ensure(evidence.runId === runId, OUTSIDE_RUN, 403);
+  return evidence;
+}
+// What Lux keeps about records that a worker names. Their text and pictures are
+// stored apart, and checking whose a record is needs neither.
+async function namedEvidence(
+  store: PostgresStore,
+  runId: string,
+  ids: string[],
+) {
+  if (!ids.length) return [];
+  const own = new Map(
+    (await store.forRun("evidence", runId, false, { ids })).map((item) => [
+      item.id,
+      item,
+    ]),
+  );
+  const named = [];
+  // A record that is not here is refused with the reason.
+  for (const id of ids)
+    named.push(own.get(id) ?? (await ownedEvidence(store, runId, id)));
+  return named;
 }
 // Validates and redacts a worker insert. It only reads, so it can run once
 // before the store transaction to stage evidence and again inside it.
@@ -162,13 +189,15 @@ async function workerInsert(
     );
   if (kind === "finding") {
     ensure(data.projectId === run.snapshot.project.id, "Wrong project.", 403);
-    for (const evidenceId of data.evidenceIds as string[]) {
-      const evidence = await ownedRecord(store, id, "evidence", evidenceId);
+    for (const evidence of await namedEvidence(
+      store,
+      id,
+      data.evidenceIds as string[],
+    ))
       ensure(
-        "kind" in evidence && evidence.kind !== "trace",
+        evidence.kind !== "trace",
         "Model trace text is not test evidence.",
       );
-    }
   }
   if (kind === "evidence" && data.trace) {
     const trace = data.trace as Records["evidence"]["trace"];
@@ -188,19 +217,12 @@ async function workerInsert(
         "Trace session is outside this run.",
         403,
       );
-    for (const partId of trace.parts || []) {
-      const part = (await ownedRecord(
-        store,
-        id,
-        "evidence",
-        partId,
-      )) as Records["evidence"];
+    for (const part of await namedEvidence(store, id, trace.parts || []))
       ensure(
         part.trace?.fragmentOf === trace.spanId && !part.trace.parts,
         "Invalid trace content reference.",
         403,
       );
-    }
   }
   return {
     kind,
@@ -252,14 +274,17 @@ async function storeOperation(
           ),
         );
   }
-  if (method === "get")
-    return ownedRecord(
-      store,
-      id,
-      kindSchema.parse(args[0]),
-      idSchema.parse(args[1]),
-    );
+  if (method === "get") {
+    const kind = kindSchema.parse(args[0]);
+    const recordId = idSchema.parse(args[1]);
+    // The caller read the run for this request.
+    return kind === "run" && recordId === id
+      ? run
+      : ownedRecord(store, id, kind, recordId);
+  }
   if (method === "active") return [await store.get("run", id)];
+  if (method === "shouldRedactTraceEmails")
+    return store.shouldRedactTraceEmails();
   if (method === "list") {
     const kind = z.enum(["run", "finding"]).parse(args[0]);
     return kind === "run" ? [run] : store.forRun("finding", id);
@@ -270,6 +295,7 @@ async function storeOperation(
   }
   if (method === "forRun") {
     ensure(args[1] === id, "Wrong run.", 403);
+    ensure(!args[3], "Workers read all of a run's records.", 403);
     return store.forRun(relatedSchema.parse(args[0]), id, false);
   }
   if (method === "reserveAction") {
@@ -429,36 +455,38 @@ async function storeOperation(
         result.observedAt = evidence.createdAt;
         result.comparison = evaluateAssertion(evidence, run.fixCheck.assertion);
       }
-      const sessions = [
-        data.sessionId,
-        data.explorerSessionId,
-        ...(Array.isArray(data.verifierSessionIds)
-          ? data.verifierSessionIds
-          : []),
-      ].filter((s): s is string => typeof s === "string");
-      for (const session of sessions) {
+      const sessions = new Set(
+        [
+          data.sessionId,
+          data.explorerSessionId,
+          ...(Array.isArray(data.verifierSessionIds)
+            ? data.verifierSessionIds
+            : []),
+        ].filter((s): s is string => typeof s === "string"),
+      );
+      if (sessions.size) {
+        const saved = await store.query(
+          "SELECT session_id FROM lux_sessions WHERE session_id=ANY($1::text[]) AND run_id=$2 AND owner=$3",
+          [[...sessions], id, store.owner],
+        );
         ensure(
-          (
-            await store.query(
-              "SELECT 1 FROM lux_sessions WHERE session_id=$1 AND run_id=$2 AND owner=$3",
-              [session, id, store.owner],
-            )
-          ).rowCount === 1,
+          saved.rowCount === sessions.size,
           "Session is outside this run.",
           403,
         );
       }
-      const job = (
-        await store.query("SELECT expires_at FROM lux_jobs WHERE run_id=$1", [
-          id,
-        ])
-      ).rows[0]!;
-      if (data.deadline !== undefined)
+      if (data.deadline !== undefined) {
+        const job = (
+          await store.query("SELECT expires_at FROM lux_jobs WHERE run_id=$1", [
+            id,
+          ])
+        ).rows[0]!;
         ensure(
           typeof data.deadline === "number" &&
             data.deadline <= new Date(job.expires_at).getTime() - 120000,
           "Run exceeds its hard limit.",
         );
+      }
     }
     if (kind !== "run") {
       const {
@@ -513,6 +541,8 @@ async function recordRejectedRequest(
 
 class CostLimitError extends UserError {}
 
+// Stops a run that reached its cost limit. Returns the run's cost, or nothing
+// when the run has no limit.
 export async function enforceCostBudget(
   store: PostgresStore,
   run: Run,
@@ -522,23 +552,26 @@ export async function enforceCostBudget(
   const budget = runCostLimit(run);
   if (!budget) return;
   const report = await runCost(store, run);
-  const peak = (
-    await store.query(
-      `SELECT COALESCE(max(estimated_usd_micros),0)::bigint AS peak
-       FROM lux_model_usage WHERE owner=$1 AND run_id=$2 AND turn_id<>'__session__'`,
-      [store.owner, run.id],
-    )
-  ).rows[0]!.peak;
-  const projected =
-    report.totalEstimatedMicros +
-    (beforeInput ? Math.max(1000, Number(peak) * 2) : 0);
+  let projected = report.totalEstimatedMicros;
+  if (beforeInput) {
+    // Leave room for the next turn.
+    const { peak } = (
+      await store.query(
+        `SELECT COALESCE(max(estimated_usd_micros),0)::bigint AS peak
+         FROM lux_model_usage WHERE owner=$1 AND run_id=$2 AND turn_id<>'__session__'`,
+        [store.owner, run.id],
+      )
+    ).rows[0]!;
+    projected += Math.max(1000, Number(peak) * 2);
+  }
   const meteringUnknown =
     report.meteringUnknown &&
     (!allowUnknownModel ||
       report.workerAttempts.some(
         (attempt) => attempt.estimatedMicros === null,
       ));
-  if (projected < budget * 10000 && (!meteringUnknown || !beforeInput)) return;
+  if (projected < budget * 10000 && (!meteringUnknown || !beforeInput))
+    return report;
   await store.transaction(async () => {
     const current = await store.get("run", run.id);
     if (
@@ -568,6 +601,7 @@ export async function enforceCostBudget(
       "Projected cost limit reached. Cleanup is pending.",
       409,
     );
+  return report;
 }
 
 async function providerOperation(
@@ -781,8 +815,10 @@ async function providerOperation(
         sessionPhase,
       );
     }
-    await enforceCostBudget(store, run, false);
-    return (await runCost(store, run)).meteringUnknown ? null : turn;
+    const cost =
+      (await enforceCostBudget(store, run, false)) ??
+      (await runCost(store, run));
+    return cost.meteringUnknown ? null : turn;
   }
   if (method === "cancel") return api.cancel(sessionId);
   if (method === "message") {
@@ -1024,12 +1060,13 @@ export async function workerAPI(
   const job = (
     await database().query(
       `UPDATE lux_jobs SET rpc_count=rpc_count+1,
+        heartbeat_at=CASE WHEN $3 THEN now() ELSE heartbeat_at END,
         rpc_window_count=CASE WHEN rpc_window<now()-interval '10 seconds' THEN 1 ELSE rpc_window_count+1 END,
         rpc_window=CASE WHEN rpc_window<now()-interval '10 seconds' THEN now() ELSE rpc_window END
         WHERE run_id=$1 AND token_hash=$2 AND state IN ('launching','active') AND expires_at>now()
         AND (connector_id IS NULL OR EXISTS (SELECT 1 FROM lux_connectors c WHERE c.id=lux_jobs.connector_id AND c.revoked_at IS NULL))
         AND rpc_count<100000 AND (rpc_window<now()-interval '10 seconds' OR rpc_window_count<200) RETURNING *`,
-      [input.runId, digest(token)],
+      [input.runId, digest(token), operation === "heartbeat"],
     )
   ).rows[0];
   ensure(job, "Worker authorization expired or invalid.", 401);
@@ -1054,6 +1091,9 @@ interface WorkerJob {
   machine_id: string | null;
   expires_at: string;
 }
+// The job $1 still belongs to the attempt $2 with the token hash $3.
+const currentAttemptSql = `run_id=$1 AND attempt_id=$2 AND token_hash=$3 AND state IN ('launching','active') AND expires_at>now()
+  AND (connector_id IS NULL OR EXISTS (SELECT 1 FROM lux_connectors c WHERE c.id=lux_jobs.connector_id AND c.revoked_at IS NULL))`;
 async function handleWorkerOperation(
   input: z.infer<typeof requestSchema>,
   operation: string,
@@ -1062,10 +1102,11 @@ async function handleWorkerOperation(
   api?: AgentsAPI,
 ) {
   const store = new PostgresStore(job.owner);
+  const attemptValues = [input.runId, job.attempt_id, digest(token)];
   const authorizeAttempt = async () => {
     const current = await store.query(
-      "SELECT 1 FROM lux_jobs WHERE run_id=$1 AND attempt_id=$2 AND token_hash=$3 AND state IN ('launching','active') AND expires_at>now() AND (connector_id IS NULL OR EXISTS (SELECT 1 FROM lux_connectors c WHERE c.id=lux_jobs.connector_id AND c.revoked_at IS NULL))",
-      [input.runId, job.attempt_id, digest(token)],
+      `SELECT 1 FROM lux_jobs WHERE ${currentAttemptSql}`,
+      attemptValues,
     );
     ensure(
       current.rowCount === 1,
@@ -1073,6 +1114,28 @@ async function handleWorkerOperation(
       401,
     );
   };
+  if (operation === "heartbeat") {
+    // Every waiting worker asks this every two seconds, and the job update above
+    // saved the time. So this needs no account lock and no saved run. Two
+    // requests at once cannot both take a command: the second one finds it
+    // started. An attempt replaced since that update takes none.
+    const next = (
+      await store.query(
+        `WITH attempt AS (SELECT 1 FROM lux_jobs WHERE ${currentAttemptSql}),
+        taken AS (UPDATE lux_commands SET state='started' WHERE state='pending' AND EXISTS(SELECT 1 FROM attempt)
+          AND id=(SELECT id FROM lux_commands WHERE run_id=$1 AND state='pending' ORDER BY created_at LIMIT 1)
+          RETURNING id,command,message)
+        SELECT EXISTS(SELECT 1 FROM attempt) AS authorized,
+          (SELECT jsonb_build_object('id',id,'command',command,'message',message) FROM taken) AS command`,
+        attemptValues,
+      )
+    ).rows[0]!;
+    ensure(next.authorized, "Worker authorization expired or invalid.", 401);
+    return Response.json(
+      { value: next.command },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  }
   const run = await store.get("run", input.runId);
   let value: unknown;
   if (operation === "logs") {
@@ -1193,19 +1256,6 @@ async function handleWorkerOperation(
       });
       await store.event(run.id, error);
     });
-  } else if (operation === "heartbeat") {
-    value = await store.transaction(async () => {
-      await authorizeAttempt();
-      await store.query(
-        "UPDATE lux_jobs SET heartbeat_at=now() WHERE run_id=$1",
-        [run.id],
-      );
-      const result = await store.query(
-        "UPDATE lux_commands SET state='started' WHERE id=(SELECT id FROM lux_commands WHERE run_id=$1 AND state='pending' ORDER BY created_at LIMIT 1) RETURNING id,command,message",
-        [run.id],
-      );
-      return result.rows[0] || null;
-    });
   } else if (operation === "ack") {
     await store.transaction(async () => {
       await authorizeAttempt();
@@ -1224,33 +1274,37 @@ async function handleWorkerOperation(
       "Unknown operation.",
       404,
     );
-    // Journal before any effect. A lost response must not repeat a write.
-    const prior = await store.query(
-      "SELECT state,response FROM lux_rpc WHERE run_id=$1 AND request_id=$2",
-      [run.id, input.requestId],
+    // Journal before any effect. A lost response must not repeat a write. This
+    // needs no account lock: holding the job's row makes a change that stops
+    // this attempt wait until its receipt shows, and data deletion counts
+    // receipts only after the job stopped.
+    const started = await store.query(
+      `WITH attempt AS (SELECT 1 FROM lux_jobs WHERE ${currentAttemptSql} FOR SHARE)
+       INSERT INTO lux_rpc SELECT $1,$4,'started',NULL FROM attempt
+       ON CONFLICT DO NOTHING RETURNING 1`,
+      [...attemptValues, input.requestId],
     );
-    if (prior.rows[0]) {
-      if (prior.rows[0].state === "rejected") {
-        const error = JSON.parse(unseal(prior.rows[0].response, input.runId));
+    if (!started.rowCount) {
+      const prior = (
+        await store.query(
+          "SELECT state,response FROM lux_rpc WHERE run_id=$1 AND request_id=$2",
+          [run.id, input.requestId],
+        )
+      ).rows[0];
+      ensure(prior, "Worker authorization expired or invalid.", 401);
+      if (prior.state === "rejected") {
+        const error = JSON.parse(unseal(prior.response, input.runId));
         throw new UserError(error.message, error.status);
       }
       ensure(
-        prior.rows[0].state === "done",
+        prior.state === "done",
         "Previous operation has an unknown result.",
         409,
       );
-      return Response.json(
-        JSON.parse(unseal(prior.rows[0].response, input.runId)),
-        { headers: { "Cache-Control": "no-store" } },
-      );
+      return Response.json(JSON.parse(unseal(prior.response, input.runId)), {
+        headers: { "Cache-Control": "no-store" },
+      });
     }
-    await store.transaction(async () => {
-      await authorizeAttempt();
-      await store.query("INSERT INTO lux_rpc VALUES($1,$2,'started',NULL)", [
-        run.id,
-        input.requestId,
-      ]);
-    });
     value =
       operation === "repair"
         ? await (async () => {
@@ -1259,17 +1313,11 @@ async function handleWorkerOperation(
               "Invalid repair operation.",
               403,
             );
-            const project = await store.get("project", run.snapshot.project.id);
-            ensure(
-              project.repairSettings?.enabled,
-              "Repository fixes are disabled.",
-              409,
-            );
             return publishRepair(
               store,
               run,
               input.args[0],
-              await repairGithub(store, project.repairSettings),
+              await repairPublisher(store, run),
             );
           })()
         : operation === "store"

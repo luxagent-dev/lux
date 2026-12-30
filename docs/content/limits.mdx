@@ -1,0 +1,57 @@
+---
+title: Limit what Lux spends
+description: Set the most for one run, for a schedule, for a project and for the whole month.
+---
+
+## One run
+
+Every run stops at the first limit it reaches. You set them when you start an investigation, or later in the agent's settings.
+
+| Limit | Starts at | Most |
+| --- | --- | --- |
+| Cost | $2.50 | $1,000 |
+| Time | 120 minutes | 24 hours |
+| Findings | 10 | 50 |
+
+The AI company can report some usage late, so a run may cost a little more than its limit.
+
+If you pay with [your own Anthropic key](/payment#your-own-ai-key), a run pauses at its cost limit. You can raise the limit and continue where it stopped.
+
+### Too low to find bugs
+
+Give a run at least 60 minutes and $2.50. Models that cost more need more: the model list shows a suggested cost limit for each.
+
+Small models, such as Claude Haiku 5.5, are for one specific check. They start hidden. Choose **Show smaller models** to see them.
+
+With less than this, the agent's settings show a warning, and Lux asks before it starts a new agent. You can start it anyway. The [API](/api/runs) and MCP return the same advice as `settingsAdvice`, with the settings to use instead.
+
+## The month
+
+Open **Workspace settings**, then **General**. Under **Usage limits**:
+
+- **Monthly spending limit ($)** covers every run in the workspace. A run holds its full cost limit when it starts, and counts for its real cost when it ends. When the rest of the month is less than a run's limit, that run doesn't start.
+- **Concurrent runs** is how many may work at once. Others wait.
+
+A new account can spend $100 a month and run 2 at once. To go higher, [contact support](https://luxagent.dev/support).
+
+## A schedule
+
+A schedule can end after an amount of money or a number of runs. See [Run on a schedule](/schedules#when-it-ends).
+
+## A project
+
+In a company workspace, open **Usage and billing**. Under **Project budgets**, each project can have a monthly spending limit, a number of runs at once, and an amount that sends an alert.
+
+## Checks and fixes
+
+These have limits of their own, for each project:
+
+| | Each | In all |
+| --- | --- | --- |
+| [Second checks](/check-fixes) | $0.25 | $1, until you raise it |
+| [Draft fixes](/draft-fixes) | $1 and 10 minutes | 3 a day |
+| [Tests of pull requests](/pull-requests) | The agent's cost limit | 5 a day for each pull request |
+
+## Get an alert
+
+**Monthly cost alert** in **Usage and billing** sends one message when the month passes an amount you choose. It doesn't stop anything.

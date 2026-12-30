@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { repository as expectedRepository } from "../src/repository.ts";
 const run = promisify(execFile);
@@ -86,6 +86,10 @@ else {
   );
   const branch = `rollback/${source.slice(0, 12)}-${randomUUID().slice(0, 8)}`,
     worktree = join(root, branch.replaceAll("/", "-"));
+  const template = await readFile(
+    new URL("../.github/pull_request_template.md", import.meta.url),
+    "utf8",
+  );
   await git(["worktree", "add", "-b", branch, worktree, base]);
   try {
     await git(
@@ -113,7 +117,15 @@ else {
     // Keep review text outside tracked source. It is removed before returning.
     await writeFile(
       body,
-      `Reverts ${source} through the normal dev review and release queue. Database schema and worker protocol are unchanged.\n\nReview the source regression and run the required integration checks before release. This command did not deploy or restore data.\n`,
+      template
+        .replace(
+          "## ELI5",
+          `## ELI5\n\nRestores the previous behavior by reverting ${source}. Nothing has been deployed and no data has been restored.`,
+        )
+        .replace(
+          "## Evidence",
+          "## Evidence\n\nLint, format and type checks passed. The database schema and worker protocol are unchanged. Before you request review, describe the regression and run the integration checks.",
+        ),
     );
     let pullRequest;
     try {
@@ -131,7 +143,7 @@ else {
             branch,
             "--draft",
             "--title",
-            `Revert ${source.slice(0, 12)} to recover product behavior`,
+            "Restore the previous behavior after a regression",
             "--body-file",
             body,
           ],

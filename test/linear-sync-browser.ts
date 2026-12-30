@@ -6,6 +6,7 @@
 // it back, either without a comment; Linear's echo of Lux's own change marking
 // the finding fixed again; a failed Jira status read breaking the dialog; the
 // finding page hiding the issue state.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import { pickInFindingMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
@@ -299,12 +300,23 @@ try {
     ]),
   );
   const comments = calls.filter((c) => c.kind === "commentCreate");
+  const runLink = async (id: string) => {
+    const { slug, number } = (
+      await app.pool.query(
+        "SELECT lux_workspace_slug(owner) AS slug,number FROM lux_page_numbers WHERE owner=$1 AND kind='run' AND id=$2",
+        [app.owner, id],
+      )
+    ).rows[0];
+    return `${app.origin}/${slug}/run/${number}`;
+  };
+  const passed = await runLink(passRun);
+  const failed = await runLink(failRun);
   assert.ok(
     comments.some(
       (c) =>
         c.variables.issueId === issueA &&
         c.variables.body!.includes("the bug is gone") &&
-        c.variables.body!.includes(`#run/${passRun}`),
+        c.variables.body!.includes(passed),
     ),
   );
   assert.ok(
@@ -312,7 +324,7 @@ try {
       (c) =>
         c.variables.issueId === issueB &&
         c.variables.body!.includes("still there") &&
-        c.variables.body!.includes(`#run/${failRun}`),
+        c.variables.body!.includes(failed),
     ),
   );
   // Linear echoes both changes back. Neither may start a new request.
@@ -349,101 +361,101 @@ try {
   );
   checks.push("Jira: status read on open; a failed read returns no status.");
 
-  for (const width of [1440, 390])
-    for (const theme of ["dark", "light"] as const) {
-      const page = await browser.newPage({
-        viewport: { width, height: 960 },
-        colorScheme: theme,
-        reducedMotion: "reduce",
-        hasTouch: width === 390,
-      });
-      await page.addInitScript(
-        (mode) =>
-          window.addEventListener("DOMContentLoaded", () => {
-            document.documentElement.dataset.mode = mode;
-            document.documentElement.style.colorScheme = mode;
-          }),
-        theme,
-      );
-      const errors: string[] = [];
-      page.on("pageerror", (e) => errors.push(e.message));
-      const audit = async (state: string) => {
-        const report = await checkPage(page, policy);
-        const controls = await reviewBoxlessControlContrast(
-            page,
-            report.findings,
-          ),
-          measured = new Set(controls.map((p) => p.selector));
-        const contrastProof = [
-          ...controls,
-          ...(await reviewUnmeasuredContrast(
-            page,
-            report.findings.filter((f) => !measured.has(f.selector)),
-          )),
-        ];
-        for (const item of contrastProof) measured.add(item.selector);
-        await writeFile(
-          `${output}/${width}-${theme}-${state}.json`,
-          JSON.stringify({ ...report, contrastProof }, null, 2),
-        );
-        assert.deepEqual(
-          report.findings.filter((f) => !measured.has(f.selector)),
-          [],
-          state,
-        );
-        await page.screenshot({
-          path: `${output}/${width}-${theme}-${state}.png`,
-          fullPage: true,
-        });
-      };
-      await page.goto(app.origin + `/#finding/${second.id}`);
-      await page
-        .getByRole("link", { name: "Open ENG-141", exact: true })
-        .waitFor();
-      await page
-        .locator(".linear-issue-state", { hasText: "In Progress" })
-        .waitFor();
-      // At its end, where the bar with the actions covers nothing.
-      await page.evaluate(() =>
-        window.scrollTo({ top: document.body.scrollHeight }),
-      );
-      await audit("finding");
-      await pickInFindingMenu(page, "Jira issue");
-      const dialog = page.getByRole("dialog");
-      await dialog.getByText("Jira shows it as In Progress.").waitFor();
-      await dialog.getByText(/Status sync is not available in Jira/).waitFor();
-      await audit("jira");
-      await page.keyboard.press("Escape");
-      await page.goto(app.origin + `/#finding/${first.id}`);
-      await pickInFindingMenu(page, "Jira issue");
-      const createIssue = page.getByRole("button", {
-        name: "Create Jira issue",
-        exact: true,
-      });
-      await createIssue.waitFor();
-      await page.route(
-        "**/api/findings/*/jira",
-        (route) =>
-          route.fulfill({
-            status: 503,
-            json: { error: "Temporarily unavailable." },
-          }),
-        { times: 1 },
-      );
-      await createIssue.focus();
-      await page.keyboard.press("Enter");
-      await page.getByRole("dialog").getByRole("alert").waitFor();
-      assert(
-        await createIssue.evaluate(
-          (button) => button === document.activeElement,
+  for (const [width, theme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
+    const page = await browser.newPage({
+      viewport: { width, height: 960 },
+      colorScheme: theme,
+      reducedMotion: "reduce",
+      hasTouch: width === 390,
+    });
+    await page.addInitScript(
+      (mode) =>
+        window.addEventListener("DOMContentLoaded", () => {
+          document.documentElement.dataset.mode = mode;
+          document.documentElement.style.colorScheme = mode;
+        }),
+      theme,
+    );
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const audit = async (state: string) => {
+      const report = await checkPage(page, policy);
+      const controls = await reviewBoxlessControlContrast(
+          page,
+          report.findings,
         ),
+        measured = new Set(controls.map((p) => p.selector));
+      const contrastProof = [
+        ...controls,
+        ...(await reviewUnmeasuredContrast(
+          page,
+          report.findings.filter((f) => !measured.has(f.selector)),
+        )),
+      ];
+      for (const item of contrastProof) measured.add(item.selector);
+      await writeFile(
+        `${output}/${width}-${theme}-${state}.json`,
+        JSON.stringify({ ...report, contrastProof }, null, 2),
       );
-      assert.deepEqual(errors, []);
-      checks.push(
-        `${width}px ${theme}: Linear issue state beside the issue link; Jira dialog with status and the Jira limit.`,
+      assert.deepEqual(
+        report.findings.filter((f) => !measured.has(f.selector)),
+        [],
+        state,
       );
-      await page.close();
-    }
+      await page.screenshot({
+        path: `${output}/${width}-${theme}-${state}.png`,
+        fullPage: true,
+      });
+    };
+    await page.goto(app.origin + `/#finding/${second.id}`);
+    await page
+      .getByRole("link", { name: "Open ENG-141", exact: true })
+      .waitFor();
+    await page
+      .locator(".linear-issue-state", { hasText: "In Progress" })
+      .waitFor();
+    // At its end, where the bar with the actions covers nothing.
+    await page.evaluate(() =>
+      window.scrollTo({ top: document.body.scrollHeight }),
+    );
+    await audit("finding");
+    await pickInFindingMenu(page, "Jira issue");
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText("Jira shows it as In Progress.").waitFor();
+    await dialog.getByText(/Status sync is not available in Jira/).waitFor();
+    await audit("jira");
+    await page.keyboard.press("Escape");
+    await page.goto(app.origin + `/#finding/${first.id}`);
+    await pickInFindingMenu(page, "Jira issue");
+    const createIssue = page.getByRole("button", {
+      name: "Create Jira issue",
+      exact: true,
+    });
+    await createIssue.waitFor();
+    await page.route(
+      "**/api/findings/*/jira",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Temporarily unavailable." },
+        }),
+      { times: 1 },
+    );
+    await createIssue.focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("dialog").getByRole("alert").waitFor();
+    assert(
+      await createIssue.evaluate((button) => button === document.activeElement),
+    );
+    assert.deepEqual(errors, []);
+    checks.push(
+      `${width}px ${theme}: Linear issue state beside the issue link; Jira dialog with status and the Jira limit.`,
+    );
+    await page.close();
+  }
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(

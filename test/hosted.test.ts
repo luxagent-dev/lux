@@ -810,7 +810,7 @@ test(
         ).json();
         assert.deepEqual(report.attachments, []);
         assert.equal(report.finding.id, finding.id);
-        assert.equal(await deleteExpiredEvidence(5), 2);
+        assert.equal((await deleteExpiredEvidence(5)).deleted, 2);
         assert.equal(
           [...objects.keys()].filter((key) => key.includes(`/${source.id}/`))
             .length,
@@ -843,7 +843,7 @@ test(
           "INSERT INTO lux_commands(id,owner,run_id,command,message,state) VALUES($1,$2,$3,'message','late message','done')",
           [randomUUID(), owner, source.id],
         );
-        assert.equal(await deleteExpiredEvidence(5), 0);
+        assert.equal((await deleteExpiredEvidence(5)).deleted, 0);
         assert.equal(await commands(), 0, "A late message is purged too");
         assert.equal(
           (
@@ -1028,6 +1028,7 @@ test(
         assert.equal((read as { id: string }).id, run.id);
         assert.equal((await remote.forRun("event", run.id)).length > 0, true);
         assert.equal(typeof (await remote.screenshotBytes(run.id)), "number");
+        assert.equal(await remote.shouldRedactTraceEmails(), false);
       } finally {
         await accountLock.query("ROLLBACK");
         accountLock.release();
@@ -2105,9 +2106,15 @@ test(
       const deliveredBody = JSON.parse(deliveredWebhook.body);
       assert.equal(deliveredBody.type, "finding.confirmed");
       assert.equal(deliveredBody.finding.id, finding.id);
+      const { slug } = (
+        await alice.query("SELECT lux_workspace_slug($1) AS slug", [
+          alice.owner,
+        ])
+      ).rows[0];
+      assert(slug && confirmedFinding.code);
       assert.equal(
         deliveredBody.finding.url,
-        `${origin}/#finding/${finding.id}`,
+        `${origin}/${slug}/finding/${confirmedFinding.code}`,
       );
       assert.equal(deliveredBody.finding.reproduction, confirmedFinding.steps);
       assert.equal(
@@ -2407,11 +2414,17 @@ test(
         );
         const providerBody = JSON.parse(String(sent.options.body));
         if (provider.input.kind === "slack") {
-          assert.match(providerBody.text, new RegExp(finding.id));
+          assert.equal(
+            providerBody.text.split("\n").at(-1),
+            deliveredBody.finding.url,
+          );
           assert.match(providerBody.text, /<@U012AB3CD>/);
           assert.match(providerBody.text, /&lt;!here&gt;/);
           assert.equal(providerBody.blocks[0].type, "section");
-          assert.match(providerBody.blocks[0].text.text, /\|Bug found>\*$/);
+          assert.equal(
+            providerBody.blocks[0].text.text,
+            `*<${deliveredBody.finding.url}|Bug found>*`,
+          );
           assert.equal(providerBody.unfurl_links, false);
           assert.equal(providerBody.unfurl_media, false);
         }
@@ -2426,9 +2439,9 @@ test(
             providerBody.components[1].components[0].label,
             "View evidence",
           );
-          assert.match(
-            JSON.stringify(providerBody.components),
-            new RegExp(finding.id),
+          assert.equal(
+            providerBody.components[1].components[0].url,
+            deliveredBody.finding.url,
           );
           assert.deepEqual(providerBody.allowed_mentions, {
             parse: [],
@@ -2438,6 +2451,13 @@ test(
         if (provider.input.kind === "github") {
           assert.equal(providerBody.event_type, "lux_finding_confirmed");
           assert.equal(providerBody.client_payload.finding.id, finding.id);
+          assert.equal(
+            providerBody.client_payload.finding.url,
+            `${origin}/#finding/${finding.id}`,
+          );
+          const payload = JSON.stringify(providerBody.client_payload);
+          assert(!payload.includes(slug));
+          assert(!payload.includes(confirmedFinding.code));
           assert.equal(
             sent.options.headers?.authorization,
             `Bearer ${provider.input.token}`,

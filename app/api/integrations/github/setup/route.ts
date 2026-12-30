@@ -1,4 +1,8 @@
 import { withIntegrationWorkspace } from "../../workspace-request";
+import {
+  ConnectionRestart,
+  connectionReturn,
+} from "../../../../../src/integration-workspace";
 import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { currentIdentity } from "../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
@@ -14,6 +18,9 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 async function execute(request: NextRequest) {
+  const returnTo =
+    connectionReturn("github", request.nextUrl.searchParams.get("state"))
+      ?.returnTo ?? request.cookies.get("lux_github_return")?.value;
   try {
     const identity = await currentIdentity();
     ensure(identity, "Sign in to connect GitHub.", 401);
@@ -28,6 +35,7 @@ async function execute(request: NextRequest) {
       workspace,
       request.nextUrl.searchParams.get("state"),
       request.nextUrl.searchParams.get("installation_id"),
+      identity.owner,
     );
     const response = NextResponse.redirect(url);
     response.cookies.set("lux_github_install", cookie, {
@@ -39,16 +47,16 @@ async function execute(request: NextRequest) {
     });
     return response;
   } catch (error) {
+    if (error instanceof ConnectionRestart)
+      return NextResponse.redirect(
+        githubReturnDestination(undefined, returnTo, "restart"),
+      );
     const refusal = failure(error);
     // Signing in comes first. Anything else can be tried again in Lux.
     return refusal.status === 401
       ? refusal
       : NextResponse.redirect(
-          githubReturnDestination(
-            undefined,
-            request.cookies.get("lux_github_return")?.value,
-            "failed",
-          ),
+          githubReturnDestination(undefined, returnTo, "failed"),
         );
   }
 }

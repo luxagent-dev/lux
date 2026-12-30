@@ -1,0 +1,61 @@
+---
+title: Host Lux on a server
+description: Run Lux for your team with Podman, your own keys and your own database.
+---
+
+You can host Lux yourself for free for [noncommercial use](https://github.com/luxagent-dev/lux/blob/main/LICENSE). For commercial use, [contact us](https://luxagent.dev/support).
+
+You need a server with [Podman](https://podman.io) and Git, an `https://` address that reaches it, and an OpenAI or Anthropic key. The agents run in that company's sandbox and call back to your address.
+
+## Install
+
+1. Get the code and build the image.
+
+   ```bash
+   git clone https://github.com/luxagent-dev/lux
+   cd lux
+   podman build -f Containerfile --ignorefile Containerfile.dockerignore -t localhost/lux-server .
+   ```
+
+2. Create [the settings file](/self-host/settings). It holds new secrets, so do this only once.
+
+   ```bash
+   podman run --rm localhost/lux-server node scripts/serve.ts env > .env
+   echo "LUX_IMAGE=localhost/lux-server" >> .env
+   ```
+
+3. In `.env`, set `APP_ORIGIN` to the address of your server, such as `https://lux.example.com`, and `LUX_OWNER_EMAIL` to your email.
+
+4. Start Lux, the database and the storage.
+
+   ```bash
+   podman compose up -d
+   ```
+
+5. Point your HTTPS proxy at port 3000.
+
+Open the address and sign in with your email and the `LUX_OWNER_PASSWORD` from `.env`. Then save an AI key under **AI provider keys** in **Workspace settings** and [start your first run](/quickstart#3-choose-a-repository).
+
+## Invite people
+
+Create a company workspace and [invite them](/members#invite-people). For password accounts, Lux has to send a code by [email](/self-host/settings#email), so set `RESEND_API_KEY` and `LUX_EMAIL_FROM` first. With [single sign-on](/self-host/settings#single-sign-on) they don't need one.
+
+## Back up
+
+Save `.env` together with the `database` and `evidence` volumes.
+
+<Note>
+
+Without the `LUX_ENCRYPTION_KEY` from `.env`, saved keys can't be read again.
+
+</Note>
+
+## Update
+
+Back up first. Then get the new code, build the image again, and restart. Lux updates the database when it starts.
+
+```bash
+git pull
+podman build -f Containerfile --ignorefile Containerfile.dockerignore -t localhost/lux-server .
+podman compose up -d
+```

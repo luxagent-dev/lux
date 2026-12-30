@@ -25,13 +25,14 @@ export function testInventory(root = process.cwd()) {
     browser: filesFor("test:browser"),
     hosted: filesFor("test:hosted-browser"),
     ui: filesFor("test:ui"),
+    // A release leaves these out. scripts/outside-tests.mjs runs them.
+    outside: filesFor("test:outside"),
   };
 }
 
 // Feedback and integration use the same graph. Integration consumes only `ui`;
 // its core, unit, and hosted inventories always remain complete.
 export function dependencyPlan({ root = process.cwd(), changed }) {
-  const ts = createRequire(import.meta.url)("typescript");
   root = resolve(root);
   assert(
     Array.isArray(changed) && changed.every((file) => typeof file === "string"),
@@ -50,6 +51,27 @@ export function dependencyPlan({ root = process.cwd(), changed }) {
     .split("\0")
     .filter((path) => /\.[cm]?[jt]sx?$/.test(path));
   const known = new Set(source);
+  // The docs are their own app, which scripts/ci-docs.mjs checks. Nothing else
+  // uses them, not even a file whose imports are unknown.
+  const relevant = changed.filter((file) => !file.startsWith("docs/"));
+  const reasons = relevant.filter(
+    (file) =>
+      !/\.md$/i.test(file) &&
+      (!/^(src|web|app|test)\//.test(file) ||
+        !known.has(file) ||
+        !existsSync(resolve(root, file))),
+  );
+  if (reasons.length)
+    return {
+      full: true,
+      reason: `Conservative fallback: ${reasons.join(", ")}`,
+      changed,
+      unit,
+      browser,
+      ui,
+    };
+
+  const ts = createRequire(import.meta.url)("typescript");
   const graph = new Map();
   const opaque = new Set();
   const configPath = ts.findConfigFile(root, ts.sys.fileExists);
@@ -114,16 +136,8 @@ export function dependencyPlan({ root = process.cwd(), changed }) {
     visit(syntax);
     graph.set(file, dependencies);
   }
-  const reasons = changed.filter(
-    (file) =>
-      !/\.md$/i.test(file) &&
-      (!/^(src|web|app|test)\//.test(file) ||
-        !known.has(file) ||
-        !existsSync(resolve(root, file))),
-  );
-  const full = reasons.length > 0;
-  const affected = new Set(changed);
-  let progressed = true;
+  const affected = new Set(relevant);
+  let progressed = relevant.length > 0;
   while (progressed) {
     progressed = false;
     for (const [file, dependencies] of graph) {
@@ -140,15 +154,12 @@ export function dependencyPlan({ root = process.cwd(), changed }) {
 
   const rendered = [...affected].some((file) => /^(web|app)\//.test(file));
   return {
-    full,
-    reason: full
-      ? `Conservative fallback: ${reasons.join(", ")}`
-      : "Transitive source and runtime dependencies",
+    full: false,
+    reason: "Transitive source and runtime dependencies",
     changed,
-    unit: full ? unit : unit.filter((file) => affected.has(file)),
-    browser:
-      full || rendered ? browser : browser.filter((file) => affected.has(file)),
-    ui: full || rendered ? ui : ui.filter((file) => affected.has(file)),
+    unit: unit.filter((file) => affected.has(file)),
+    browser: rendered ? browser : browser.filter((file) => affected.has(file)),
+    ui: rendered ? ui : ui.filter((file) => affected.has(file)),
   };
 }
 

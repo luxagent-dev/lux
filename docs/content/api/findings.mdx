@@ -1,0 +1,315 @@
+---
+title: Findings API
+description: List bugs, close them, have a fix checked, and ask for a draft fix.
+---
+
+[A finding](/findings#read-one) has an `id` for the API, and a `code` such as `STO-12` that people see.
+
+## List findings
+
+<Operation
+  id="POST /findings/search"
+  others
+  explain={{
+    projectId: "Only this project.",
+    severity: "Only this severity.",
+    state: "Only this state, such as `triage`.",
+    search: "Words from the title, or a code.",
+    createdPeriod: "Only findings from this time.",
+    includeClosed: "`true` adds the ones that are fixed or closed.",
+    actionableOnly: "`true` leaves out findings without a suggested fix.",
+    sort: "The order.",
+    page: "Which page to read.",
+    pageSize: "How many on a page.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/findings/search \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"severity":"high","actionableOnly":true}'
+```
+
+```ts
+const response = await fetch("https://luxagent.dev/api/v1/findings/search", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ severity: "high", actionableOnly: true }),
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    "https://luxagent.dev/api/v1/findings/search",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({"severity": "high", "actionableOnly": True}).encode(),
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+```json title="Response"
+{
+  "items": [
+    {
+      "id": "3c2b1a09-8f7e-4d6c-9b5a-4c3d2e1f0a9b",
+      "code": "STO-12",
+      "title": "Editing an order applies its discount twice",
+      "severity": "high",
+      "queueState": "triage"
+    }
+  ],
+  "page": 1,
+  "pageSize": 50,
+  "total": 1
+}
+```
+
+`POST /findings/export` takes the same filters and returns CSV.
+
+## Read one
+
+<Operation
+  id="GET /findings/{id}/report"
+  explain={{
+    id: "The finding to read.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/findings/$FINDING_ID/report \
+  -H "Authorization: Bearer $LUX_TOKEN"
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/findings/${process.env.FINDING_ID}/report`;
+const response = await fetch(url, {
+  headers: { Authorization: `Bearer ${process.env.LUX_TOKEN}` },
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/findings/{os.environ['FINDING_ID']}/report",
+    headers={"Authorization": f"Bearer {os.environ['LUX_TOKEN']}"},
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+The answer has what was expected, what happened, the steps, the root cause and the suggested fix.
+
+## Change its state
+
+<Operation
+  id="PUT /findings/{id}/queue"
+  explain={{
+    id: "The finding to change.",
+    state:
+      "Where it goes, such as `planned`, `in_progress` or `invalid`. `GET /findings/workflow` lists the states of the workspace.",
+    reason:
+      "Why. Needed when you close a finding as `invalid` or open it again. Later runs read it.",
+    priority: "How soon someone should look.",
+    assigneeId:
+      "Who gets it. `POST /findings/team` lists the people. `null` takes it away from them.",
+    note: "A note for the team. `null` removes it.",
+    tags: "The tags it should have, instead of the ones it has.",
+    snoozedUntil: "Hides it until this time. `null` shows it again.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl -X PUT https://luxagent.dev/api/v1/findings/$FINDING_ID/queue \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"state":"invalid","reason":"Discounts add up on purpose."}'
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/findings/${process.env.FINDING_ID}/queue`;
+const response = await fetch(url, {
+  method: "PUT",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    state: "invalid",
+    reason: "Discounts add up on purpose.",
+  }),
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/findings/{os.environ['FINDING_ID']}/queue",
+    method="PUT",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({
+        "state": "invalid",
+        "reason": "Discounts add up on purpose.",
+    }).encode(),
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+
+## Check a fix
+
+<Operation
+  id="POST /findings/{id}/fix-request/check"
+  explain={{
+    id: "The finding you fixed.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/findings/$FINDING_ID/fix-request/check \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/findings/${process.env.FINDING_ID}/fix-request/check`;
+const response = await fetch(url, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({  }),
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/findings/{os.environ['FINDING_ID']}/fix-request/check",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({}).encode(),
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+This marks the finding as fixed and starts [a check](/check-fixes). If the bug is gone, Lux closes the finding. With `POST /findings/{id}/fix-request` instead, Lux waits for the next deployment.
+
+## Ask for a draft fix
+
+<Operation
+  id="POST /findings/{id}/repair"
+  idempotencyKey="required"
+  explain={{
+    id: "The finding to fix.",
+    retry: "`true` tries again after an attempt that failed.",
+    feedback: "What to change in the pull request Lux opened.",
+    sha: "With `feedback`: the commit you looked at.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/findings/$FINDING_ID/repair \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/findings/${process.env.FINDING_ID}/repair`;
+const response = await fetch(url, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Idempotency-Key": crypto.randomUUID(),
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({  }),
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+import uuid
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/findings/{os.environ['FINDING_ID']}/repair",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Idempotency-Key": str(uuid.uuid4()),
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({}).encode(),
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+[Draft fixes](/draft-fixes) have to be on for the project. The answer is the run that writes the fix. `GET /projects/{id}/repairs` has the link to the pull request when it's ready.

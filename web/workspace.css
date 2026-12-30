@@ -1,6 +1,8 @@
 /* Workspace components. Tokens and base element styles live in style.css,
    which every page loads; this file loads only on signed-in app screens. */
 
+@import "./finding-marks.css";
+
 /* The homepage's own fonts, so the app and its console read the same. */
 @font-face {
   font-family: "Inter";
@@ -2429,6 +2431,8 @@ p.leading-snug,
 #token-form,
 #outgoing-webhook-form,
 #continue-run-form,
+#operator-form,
+#admin-change-form fieldset,
 #workspace-form {
   display: grid;
   gap: var(--space-4);
@@ -2441,10 +2445,9 @@ p.leading-snug,
 #continue-run-form > p {
   margin: 0;
 }
-.model-pricing,
 #editor-model-rates {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 #editor-model-rates .hint {
   margin: 0;
@@ -2787,7 +2790,7 @@ p.leading-snug,
   max-height: 320px;
   overflow: auto;
 }
-.contract-goals h4 {
+.contract-goals h3 {
   margin: 0;
   font-size: var(--text-md);
   font-weight: var(--font-weight-medium);
@@ -2822,7 +2825,6 @@ p.leading-snug,
 .label-copy small,
 button small,
 [data-project-options] small,
-[data-agent-options] small,
 .agent-scope-details small {
   color: var(--color-kumo-subtle);
   font-size: var(--text-xs);
@@ -3101,8 +3103,7 @@ textarea,
 .scope-editor > #add-rule {
   justify-self: start;
 }
-[data-project-options],
-[data-agent-options] {
+[data-project-options] {
   padding-top: var(--space-4);
   border-top: 1px solid var(--color-border);
 }
@@ -3371,11 +3372,6 @@ textarea,
     scroll-behavior: auto !important;
     transition-duration: 0s !important;
     animation: none !important;
-  }
-  /* Agent options waits for height to settle before centering an invalid field. */
-  [data-agent-options] .options-panel {
-    transition-property: height !important;
-    transition-duration: 0.01ms !important;
   }
   svg[role="status"] circle:has(animate) {
     visibility: hidden;
@@ -3878,12 +3874,16 @@ ol.reproduction-steps li {
   gap: var(--space-4);
   margin-bottom: var(--space-4);
 }
-.review-source > .review-empty {
-  flex-basis: 100%;
-}
 .review-source > [role="status"] {
   margin: var(--space-2) 0 0;
   color: var(--color-kumo-default);
+}
+:is(.page-shell, .review-workspace, .checks) > [data-connection-restart] {
+  margin-bottom: var(--space-3);
+}
+.review-workspace > [data-connection-restart] + .review-empty,
+.checks > [data-connection-restart] + .empty-card {
+  padding-top: 0;
 }
 .read-error {
   display: flex;
@@ -4701,6 +4701,9 @@ ol.reproduction-steps li {
   .review-source {
     gap: var(--space-2);
   }
+  .review-source:has(+ .review-empty) {
+    margin-bottom: var(--space-2);
+  }
   .review-source-actions a {
     min-width: 44px;
     min-height: 44px;
@@ -5297,10 +5300,302 @@ ol.reproduction-steps li {
   width: 100%;
 }
 
-.page-shell:has([data-bug-feed-empty]) > .toolbar,
-.budget-consequence {
+.page-shell:has([data-bug-feed-empty]) > .toolbar {
   display: block;
 }
+/* Create agent and agent settings. */
+#editor .dialog-body form {
+  gap: var(--space-5);
+}
+#editor .dialog-body :is(.hint, .form-error) {
+  margin: 0;
+}
+.run-limits-row {
+  display: grid;
+  grid-template-columns: 1.8fr 1fr 1fr;
+  gap: var(--space-3);
+  align-items: start;
+}
+.run-limits-row[data-project] {
+  grid-template-columns: 1fr 1.3fr 0.72fr 0.72fr;
+}
+/* Choosing from a long list of projects needs the whole row. */
+.run-limits-row > .history-select:has(.history-picker) {
+  grid-column: 1 / -1;
+}
+.unit-input {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: text;
+}
+.unit-input:focus-within {
+  border-color: var(--console-focus);
+}
+.unit-input > span {
+  color: var(--color-subtle);
+}
+.dialog-body .unit-input > input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  outline: none;
+  appearance: textfield;
+}
+.unit-input > input::-webkit-inner-spin-button {
+  margin: 0;
+  appearance: none;
+}
+:is(.arc-select, .unit-input)[data-low] {
+  border-color: var(--color-kumo-warning);
+  color: var(--text-color-kumo-warning);
+}
+.low-settings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid
+    color-mix(in oklab, var(--color-kumo-warning) 32%, transparent);
+  border-radius: var(--radius-button);
+  background: color-mix(in oklab, var(--color-kumo-warning) 8%, transparent);
+  color: var(--color-strong);
+}
+.low-settings p {
+  margin: 0;
+}
+/* The help text color is too weak on the note's tint in the dark. */
+.low-settings .hint {
+  color: var(--color-default);
+}
+.model-menu {
+  max-height: min(440px, var(--available-height));
+}
+.model-menu-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+.model-menu-show {
+  margin-left: auto;
+}
+.editor-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-8);
+  border-top: 1px solid var(--color-kumo-line);
+}
+.editor-setting {
+  display: flex;
+  min-width: 0;
+  height: 40px;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-kumo-line);
+  background: none;
+  color: var(--color-strong);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.editor-setting > span:first-child {
+  flex: none;
+}
+.editor-setting > svg {
+  flex: none;
+  color: var(--color-subtle);
+}
+.editor-setting-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-subtle);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.editor-setting[data-changed] .editor-setting-value {
+  color: var(--color-strong);
+}
+.editor-setting[data-low] .editor-setting-value {
+  color: var(--text-color-kumo-warning);
+}
+.editor-setting[data-popup-open] {
+  background: var(--console-hover);
+}
+@media (hover: hover) {
+  .editor-setting:hover {
+    background: var(--console-hover);
+  }
+}
+.editor-setting:focus-visible {
+  outline: 2px solid var(--color-kumo-focus);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+.editor-setting-fields,
+.alert-places {
+  display: grid;
+  gap: var(--space-3);
+}
+.editor-setting-fields {
+  padding: var(--space-4);
+}
+.editor-setting-fields > * {
+  min-width: 0;
+}
+.editor-setting-fields
+  :is(.hint, .form-error, .model-choice, .alert-places-none) {
+  margin: 0;
+}
+.editor-setting-fields .setup-section {
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.editor-setting-fields .arc-textarea {
+  min-height: 0;
+}
+.editor-setting-fields
+  :is(input:not([type="checkbox"]), textarea, [data-kumo-component="Select"]) {
+  width: 100%;
+}
+.editor-setting-fields small {
+  font-size: var(--text-xs);
+}
+.editor-setting-fields h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-medium);
+}
+.alert-places {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-kumo-line);
+}
+.alert-places ul,
+.file-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.alert-places li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.alert-places li > span + span {
+  min-width: 0;
+  color: var(--color-subtle);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .editor-setting-fields label:has([data-kumo-component="Checkbox"]) {
+    min-height: 44px;
+  }
+}
+.alert-places-none {
+  color: var(--text-color-kumo-warning);
+}
+.file-drop {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.arc-button.file-drop-area {
+  display: grid;
+  width: 100%;
+  height: auto;
+  justify-items: center;
+  gap: var(--space-half);
+  padding: var(--space-5) var(--space-3);
+  border: 1px dashed var(--console-edge-hover);
+  border-radius: var(--radius-button);
+  color: var(--color-strong);
+  white-space: normal;
+}
+.file-drop-area > svg {
+  margin-bottom: var(--space-1);
+  color: var(--color-subtle);
+}
+.file-drop-area[data-over] {
+  border-color: var(--console-focus);
+  background: var(--console-hover);
+}
+.file-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.file-list li > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.file-list small {
+  flex: none;
+  color: var(--color-subtle);
+}
+.file-errors {
+  color: var(--color-kumo-danger);
+}
+.file-errors p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.contract-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.contract-workflow {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}
+#editor .editor-ask {
+  flex: 1;
+  margin: 0;
+  color: var(--color-strong);
+  font-weight: var(--font-weight-medium);
+  outline: none;
+}
+@media (max-width: 640px) {
+  .run-limits-row,
+  .run-limits-row[data-project] {
+    grid-template-columns: 1fr 1fr;
+  }
+  .run-limits-row[data-project] > :nth-child(-n + 2),
+  .run-limits-row:not([data-project]) > :first-child {
+    grid-column: 1 / -1;
+  }
+  .editor-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .editor-setting {
+    height: 44px;
+  }
+}
+@media (max-width: 480px) {
+  .low-settings {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
 @media (max-width: 600px) {
   .lux-dialog:has(#editor) {
     inset: 0;
@@ -5337,7 +5632,8 @@ ol.reproduction-steps li {
     min-height: 44px;
     justify-content: center;
   }
-  #save-run-editor {
+  #editor .editor-ask,
+  #editor .dialog-footer > .primary-action {
     grid-column: 1 / -1;
     width: 100%;
   }
@@ -5823,7 +6119,9 @@ ol.reproduction-steps li {
   overflow-wrap: anywhere;
 }
 /* The place for a message takes no room while it is empty. */
-.admin-people > [role="alert"]:empty {
+.admin-people > [role="alert"]:empty,
+#admin-change-form > [role="alert"]:empty,
+#operator-form > [role="alert"]:empty {
   position: absolute;
 }
 .admin-people .admin-heading {
@@ -5832,6 +6130,26 @@ ol.reproduction-steps li {
 .admin-people-intro {
   margin: 0;
   color: var(--color-default);
+}
+#admin-change-form {
+  display: grid;
+  gap: var(--space-4);
+}
+#admin-change-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.admin-limit-changes h2 {
+  margin: var(--space-4) 0 var(--space-2);
+}
+.admin-limit-changes ul {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .admin-people-reset {
   display: grid;
@@ -5869,6 +6187,9 @@ ol.reproduction-steps li {
   }
   .admin-people td {
     padding: var(--space-1) var(--space-3);
+  }
+  .admin-people td[data-label]::before {
+    content: attr(data-label) ": ";
   }
   .admin-people td:nth-child(2),
   .admin-people-sign-in {
@@ -6138,6 +6459,14 @@ ol.reproduction-steps li {
   fill: var(--chart-runs);
   background: var(--chart-runs);
 }
+.overview-ci {
+  fill: var(--chart-people);
+  background: var(--chart-people);
+}
+.overview-median {
+  color: var(--color-strong);
+  background: var(--color-strong);
+}
 .overview-p95 {
   color: var(--chart-latency);
   background: var(--chart-latency);
@@ -6197,6 +6526,10 @@ g[data-dim] > .overview-bar {
   position: relative;
   display: grid;
   gap: var(--space-5);
+}
+/* Lets a chart get narrower with the window. */
+.overview-track {
+  min-width: 0;
 }
 .overview-track > header {
   display: flex;
@@ -6329,6 +6662,18 @@ g[data-partial][data-dim] > .overview-bar {
 .overview-footnote {
   margin: var(--space-3) 0 0;
 }
+.overview-table {
+  grid-column: 1 / -1;
+}
+.overview-table > div {
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.overview-table a {
+  color: var(--color-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .overview-unavailable {
   margin: 0;
   padding: var(--space-6) 0;
@@ -6446,6 +6791,11 @@ g[data-partial][data-dim] > .overview-bar {
 .overview-work dd[data-level="warning"] {
   color: var(--chart-client);
 }
+@media (min-width: 901px) {
+  .overview-vitals[data-count="4"] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
 @media (max-width: 1100px) {
   .overview-problems,
   .overview-work {
@@ -6459,7 +6809,7 @@ g[data-partial][data-dim] > .overview-bar {
   .overview-vitals {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .overview-vitals > div:first-child {
+  .overview-vitals:not([data-count="4"]) > div:first-child {
     grid-column: 1 / -1;
   }
 }
@@ -7112,6 +7462,15 @@ g[data-partial][data-dim] > .overview-bar {
     align-items: flex-start;
   }
 }
+.model-needs-key > p {
+  margin: 0;
+}
+.model-needs-key > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
 .settings-list-note {
   margin: 0;
   color: var(--color-subtle);
@@ -7260,18 +7619,6 @@ g[data-partial][data-dim] > .overview-bar {
 #project-fix-settings [data-kumo-component="LinkButton"] > .contents,
 #project-fix-settings a > .contents {
   display: inline-flex;
-}
-
-.file-selection {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.file-selection > :first-child {
-  flex-basis: 100%;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .generated-files button {
@@ -8598,26 +8945,6 @@ body:has(.agent-list-resizer[data-dragging]) {
 .jira-form .hint {
   margin: 0;
 }
-.approval-header {
-  margin-bottom: var(--space-6);
-}
-.approval-header h1 {
-  margin: 0;
-  color: var(--color-strong);
-  font-size: var(--text-2xl);
-  font-weight: var(--font-weight-medium);
-  line-height: 1.25;
-  letter-spacing: -0.6px;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-}
-.approval-header p {
-  margin: var(--space-2) 0 0;
-  color: var(--color-subtle);
-  font-size: var(--text-base);
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
 .approval-facts {
   display: grid;
   gap: var(--space-3);
@@ -8643,19 +8970,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   font-size: var(--text-base);
   line-height: 20px;
   overflow-wrap: anywhere;
-}
-.approval-duration {
-  margin-top: var(--space-6);
-}
-.approval-blocked,
-.approval-outcome {
-  margin: var(--space-6) 0 0;
-  color: var(--color-default);
-  font-size: var(--text-base);
-  line-height: 20px;
-}
-.approval-blocked {
-  color: var(--color-kumo-danger);
 }
 @media (max-width: 600px) {
   .approval-facts div {
@@ -10047,12 +10361,6 @@ code.run-log-address {
 .checks-pulls a[data-tone="active"] svg {
   animation: check-spin 1s linear infinite;
 }
-@keyframes check-spin {
-  to {
-    rotate: 360deg;
-  }
-}
-
 /* One pull request test. The screenshots lead and the report sits beside them. */
 .check-page .page-shell {
   padding: 0;
@@ -10875,6 +11183,9 @@ input[type="search"]::-webkit-search-cancel-button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.arc-item[data-highlighted] .arc-item-value {
+  color: inherit;
+}
 .arc-item-value + .arc-indicator {
   margin-left: 0;
 }
@@ -10895,6 +11206,28 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--color-subtle);
   font-size: var(--text-menu);
   line-height: 1.5;
+}
+/* A panel of fields. On a phone it is a sheet at the bottom of the screen. */
+.arc-popover {
+  width: 320px;
+  min-width: 0;
+  padding: 0;
+}
+.arc-popover-wide {
+  width: 420px;
+  max-width: min(420px, var(--available-width));
+}
+@media (max-width: 640px) {
+  .arc-popover-positioner {
+    inset: auto 8px calc(8px + env(safe-area-inset-bottom)) !important;
+    width: auto !important;
+    transform: none !important;
+  }
+  .arc-popover {
+    width: 100%;
+    max-width: none;
+    max-height: 70dvh;
+  }
 }
 .arc-separator {
   height: 1px;
@@ -11038,14 +11371,6 @@ input[type="search"]::-webkit-search-cancel-button {
   --tw-ring-color: color-mix(in srgb, var(--color-subtle) 64%, transparent);
 }
 
-/* Severity and state, drawn as the console draws them. */
-.severity-mark {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(var(--em) * 0.45);
-  color: var(--console-fact);
-  white-space: nowrap;
-}
 .finding-state-mark {
   display: block;
   flex: none;
@@ -11489,30 +11814,10 @@ input[type="search"]::-webkit-search-cancel-button {
   gap: var(--space-2);
   flex: none;
 }
-.severity-grid {
-  display: inline-grid;
-  flex: none;
-  grid-template:
-    repeat(2, calc(var(--space-3) / 2 - var(--space-half) / 2)) /
-    repeat(2, calc(var(--space-3) / 2 - var(--space-half) / 2));
-  gap: var(--space-half);
-}
-.severity-grid > span {
-  border-radius: var(--radius-severity-cell);
-  background: var(--console-bar-off);
-}
-.severity-grid > [data-on] {
-  background: currentColor;
-}
 .finding-list-row[data-finding-id] .finding-list-state {
   height: auto;
   min-height: var(--space-5);
   align-self: start;
-}
-.finding-workflow-mark {
-  display: inline-flex;
-  flex: none;
-  color: var(--console-nav);
 }
 .finding-workflow-label {
   display: inline-flex;
@@ -11523,31 +11828,6 @@ input[type="search"]::-webkit-search-cancel-button {
   justify-content: flex-end;
   color: var(--console-nav);
   padding-inline-end: var(--space-half);
-}
-.finding-workflow-mark > svg {
-  flex: none;
-  width: var(--space-4);
-  height: var(--space-4);
-  color: inherit;
-}
-.finding-workflow-mark[data-tone="active"] {
-  color: var(--console-workflow-active);
-}
-.finding-workflow-mark[data-tone="fixed"] {
-  color: var(--console-success);
-}
-.finding-workflow-mark[data-tone="invalid"] {
-  color: var(--console-danger);
-}
-.finding-workflow-checking {
-  flex: none;
-  width: var(--space-4);
-  height: var(--space-4);
-  box-sizing: border-box;
-  border: var(--space-half) solid var(--console-bar-off);
-  border-right-color: currentColor;
-  border-radius: var(--radius-full);
-  animation: check-spin 1s linear infinite;
 }
 .finding-workflow-label:focus-visible {
   outline: 2px solid var(--console-focus);
@@ -11583,11 +11863,6 @@ input[type="search"]::-webkit-search-cancel-button {
     font-size: var(--text-xs);
     line-height: 1.333;
     overflow-wrap: anywhere;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .finding-workflow-checking {
-    animation: none;
   }
 }
 

@@ -5,7 +5,13 @@ import {
 } from "./settings-page.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { caseValues } from "../scripts/test-cases.mjs";
-import { createAgentButton, openManualAgentEditor } from "./agent-actions.ts";
+import {
+  closeAgentSetting,
+  createAgentButton,
+  nameAgent,
+  openAgentSetting,
+  openManualAgentEditor,
+} from "./agent-actions.ts";
 import { verifyNamedKeys } from "./named-keys-journey.ts";
 import { verifyApiTokenJourney } from "./api-token-journey.ts";
 import { historicalWorker } from "./historical-worker.ts";
@@ -25,8 +31,6 @@ import { migrate } from "../scripts/migrate.ts";
 import { testPort } from "./test-port.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { defaultScope } from "../src/scope.ts";
-import { DEFAULT_MODEL, MODELS, modelRates } from "../src/models.ts";
-import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
 // The monthly limit equals a new agent's projected cost, so one run holds all of it.
@@ -63,7 +67,9 @@ function sessionToken(sub: string, claims: Record<string, unknown> = {}) {
       sid: `sess_${sub}`,
       iss: clerk.issuer,
       azp: origin,
-      iat: now,
+      // Clerk refuses a token that is older than the sign-in time in the cookie.
+      // Tests read that time just after this, perhaps in the next second.
+      iat: now + 1,
       nbf: now - 5,
       exp: now + 300,
       sts: "active",
@@ -373,36 +379,7 @@ async function verify() {
     initialStateReads++;
     await route.continue();
   });
-  await page.goto(`${origin}/pricing`, { waitUntil: "domcontentloaded" });
-  // Your own key has no markup. Lux credits run Claude models and add the
-  // markup that billing charges, so only Anthropic rates offer that plan.
-  await page.getByText("No markup with your key").waitFor();
-  const defaultRate = modelRates(DEFAULT_MODEL);
-  const defaultRow = page
-    .getByRole("row")
-    .filter({ hasText: MODELS[DEFAULT_MODEL].name });
-  const ratesTable = page.getByRole("region", { name: "Model rates" });
-  await defaultRow
-    .getByText(`$${(defaultRate.input / 1e6).toFixed(2)}`, { exact: true })
-    .waitFor();
-  const creditsPlan = ratesTable.getByRole("button", {
-    name: `Lux credits +${HOSTED_MARKUP_PERCENT}%`,
-    exact: true,
-  });
-  assert.equal(await creditsPlan.count(), 0);
-  await ratesTable
-    .getByRole("button", { name: "Anthropic", exact: true })
-    .click();
-  await creditsPlan.click();
-  const claudeRate = modelRates("claude-sonnet-5-5");
-  await ratesTable
-    .getByRole("row")
-    .filter({ hasText: MODELS["claude-sonnet-5-5"].name })
-    .getByText(
-      `$${((claudeRate.input * (100 + HOSTED_MARKUP_PERCENT)) / 100 / 1e6).toFixed(2)}`,
-      { exact: true },
-    )
-    .waitFor();
+  await page.goto(`${origin}/privacy`, { waitUntil: "domcontentloaded" });
   await page.getByRole("link", { name: "Lux home", exact: true }).click();
   // For someone who is signed in, luxagent.dev is the dashboard.
   await page.waitForURL((address) => address.pathname === "/", {
@@ -749,8 +726,7 @@ async function verify() {
   );
   await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
   await openManualAgentEditor(page);
-  await page.getByRole("button", { name: "More options", exact: true }).click();
-  await page.getByLabel("Agent name").fill("Alert setup");
+  await nameAgent(page, "Alert setup");
   await page
     .locator("#editor")
     .getByLabel("What should Lux test?")
@@ -775,19 +751,24 @@ async function verify() {
   await createAgentButton(page).waitFor();
   assert.equal(await page.locator("#usage-ledger").count(), 0);
   await openManualAgentEditor(page);
-  await page.getByRole("button", { name: "More options", exact: true }).click();
-  await page.getByLabel("Agent name").fill("Hosted login");
+  await nameAgent(page, "Hosted login");
   await page
     .locator("#editor")
     .getByLabel("What should Lux test?")
     .fill("Invalid credentials must return 401.");
-  await page.getByRole("button", { name: /^Agent options/ }).click();
-  await page.getByLabel("Maximum findings").fill("1");
+  await (
+    await openAgentSetting(page, "Maximum findings")
+  )
+    .getByRole("spinbutton")
+    .fill("1");
+  await closeAgentSetting(page);
   // The hosted sandbox can't enforce path rules, strict browser scope or
   // required cleanup, so the hosted editor doesn't offer them.
-  await page.getByRole("button", { name: /^Other approved sites/ }).click();
-  await waitForMotion();
-  await page.getByLabel("Additional approved origins").waitFor();
+  await (
+    await openAgentSetting(page, "Other sites")
+  )
+    .getByLabel("Other sites Lux can use")
+    .waitFor();
   for (const name of [/^Limit test scope/, /^Add scope rule/])
     assert.equal(await page.getByRole("button", { name }).count(), 0);
   assert.equal(
@@ -796,23 +777,21 @@ async function verify() {
       .count(),
     0,
   );
-  await page.getByLabel("User role").fill("");
-  await page.getByLabel("Time limit (minutes)").fill("");
-  await page
-    .getByRole("group", { name: "How often" })
+  await closeAgentSetting(page);
+  await page.locator("#f-maxMinutes").fill("");
+  await (
+    await openAgentSetting(page, "Schedule")
+  )
     .getByRole("button", { name: "Hourly" })
     .click();
-  assert.equal(
-    await page
-      .locator("#editor")
-      .getByRole("button", { name: "Connect Slack" })
-      .count(),
-    0,
-  );
-  await page
-    .getByRole("group", { name: "Send notifications for" })
-    .scrollIntoViewIfNeeded();
+  await closeAgentSetting(page);
+  // With no place to send them, the setting says so before anyone saves.
+  const alerts = await openAgentSetting(page, "Alerts");
+  await alerts
+    .getByText("Nothing is connected, so no alerts will be sent.")
+    .waitFor();
   await page.screenshot({ path: "test-results/agent-alert-setup-desktop.png" });
+  await closeAgentSetting(page);
   await pool.query(
     "INSERT INTO lux_limits(owner,monthly_cents) VALUES($1,250) ON CONFLICT(owner) DO UPDATE SET monthly_cents=250",
     [owner],
@@ -931,12 +910,12 @@ async function verify() {
     .click();
   // Settings is a page of its own, so Back returns to the run.
   await page.evaluate(() => history.back());
-  await page
-    .getByRole("button", { name: "Stop and clean up", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Stop and clean up", exact: true })
-    .click();
+  const stop = page.getByRole("button", {
+    name: "Stop and clean up",
+    exact: true,
+  });
+  await stop.click();
+  await stop.click();
   assert(
     await page.getByText("Model sessions started", { exact: true }).isHidden(),
   );
@@ -950,6 +929,10 @@ async function verify() {
       .click();
   await page.getByText("Model sessions started", { exact: true }).waitFor();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
+  // The queued run already shows those facts. Wait for the stop result
+  // before leaving, since the held Usage read blocks the next run refresh.
+  const stopping = page.getByText("Stopping", { exact: true });
+  await stopping.waitFor();
   await refreshVisiblePage();
   assert.match(
     await page
@@ -960,6 +943,10 @@ async function verify() {
   );
   const stoppingRunUrl = `${origin}/${slug}/run/1`;
   await page.waitForURL(stoppingRunUrl, { waitUntil: "domcontentloaded" });
+  assert(
+    await stop.isHidden(),
+    "Stop must be unavailable before leaving the run.",
+  );
   let releaseUsage!: () => void, usageRequested!: () => void;
   const usageHeld = new Promise<void>((resolve) => {
     releaseUsage = resolve;
@@ -1007,13 +994,9 @@ async function verify() {
   await page.evaluate((id) => {
     location.hash = "#run/" + id;
   }, admitted.id);
-  await page.getByText("Stopping", { exact: true }).waitFor();
+  await stopping.waitFor();
   await page.getByRole("button", { name: "More", exact: true }).click();
-  assert(
-    await page
-      .getByRole("button", { name: "Stop and clean up", exact: true })
-      .isHidden(),
-  );
+  assert(await stop.isHidden());
   try {
     await page.getByRole("menuitem", { name: "Export", exact: true }).waitFor();
     releaseUsage();
@@ -1024,6 +1007,7 @@ async function verify() {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         ),
     );
+    assert(await stopping.isVisible(), "The stopping run must stay visible.");
     assert(
       await page
         .getByRole("menuitem", { name: "Export", exact: true })

@@ -1,6 +1,8 @@
 // Failure modes: recording reads unrelated blobs; cached evidence escapes its
 // report; scoped history loses duplicate/fix results; notifications leak another
-// workspace or recipient; parallel fragments reorder content or skip integrity.
+// workspace or recipient; parallel fragments reorder content or skip integrity;
+// opening one bug reads the project's other bugs and their fix checks, or loses
+// its own duplicates, checks or the newest bugs it can be grouped with.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -360,6 +362,109 @@ test(
         );
       },
     );
+
+    await t.test("opening a bug reads only its own fix checks", async () => {
+      const person = `clerk:user_${randomUUID().replaceAll("-", "")}`;
+      const workspace = new PostgresStore(person);
+      const { id: projectId } = await workspace.insert("project", project);
+      const { id: agentId } = await workspace.insert("agent", {
+        ...agent,
+        projectId,
+      });
+      const { id: runId } = await workspace.insert("run", {
+        ...run,
+        agentId,
+      });
+      const save = (extra: Record<string, unknown>) =>
+        workspace.insert("finding", {
+          ...finding,
+          projectId,
+          runId,
+          observedAt: "2026-01-01T00:00:00.000Z",
+          ...extra,
+        });
+      const check = (findingId: string, observedAt: string) =>
+        workspace.insert("run", {
+          ...run,
+          agentId,
+          nativeCheck: { findingId },
+          fixResult: { status: "fixed", evidenceId: randomUUID(), observedAt },
+        } as never);
+      const root = await save({ title: "Opened bug" });
+      const repeat = await save({
+        title: "Opened bug again",
+        status: "duplicate",
+        duplicateOf: root.id,
+      });
+      const fixed = await check(repeat.id, "2026-02-01T00:00:00.000Z");
+      const suspected = await save({
+        title: "Suspected bug",
+        status: "suspected",
+      });
+      const others = [];
+      for (let index = 0; index < 120; index++)
+        others.push(await save({ title: `Other bug ${index}` }));
+      for (const other of others.slice(0, 40))
+        await check(other.id, "2026-02-01T00:00:00.000Z");
+
+      const query = PostgresStore.prototype.query;
+      let runsRead = 0;
+      let findingsRead = 0;
+      const tracking = t.mock.method(
+        PostgresStore.prototype,
+        "query",
+        async function (
+          this: PostgresStore,
+          sql: string,
+          values: unknown[] = [],
+        ) {
+          const result = await query.call(this, sql, values);
+          for (const { data } of result.rows) {
+            if (data?.fixResult) runsRead++;
+            if (data?.title) findingsRead++;
+          }
+          return result;
+        },
+      );
+      const open = async (id: string) => {
+        runsRead = findingsRead = 0;
+        const response = await hostedAPI(
+          new Request(`https://lux.test/api/v1/findings/${id}/queue`),
+          person,
+          { id: "test", owner: person, scopes: ["read"] },
+          workspace,
+        );
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      try {
+        const opened = await open(root.id);
+        assert.equal(opened.finding.resolution, "fixed");
+        assert.equal(opened.finding.fixRunId, fixed.id);
+        assert.equal(opened.finding.occurrenceCount, 2);
+        // The newest 100 bugs, as before.
+        assert.deepEqual(
+          opened.groupingFindings.map((item: { id: string }) => item.id),
+          others
+            .slice(-100)
+            .reverse()
+            .map((item) => item.id),
+        );
+        assert.equal(runsRead, 1);
+        assert(findingsRead <= 105, `Read ${findingsRead} findings`);
+        receipt.openBug = { runsRead, findingsRead };
+
+        const second = await open(repeat.id);
+        assert.equal(second.finding.resolution, "fixed");
+        assert.equal(second.finding.occurrenceCount, 2);
+
+        const unchecked = await open(suspected.id);
+        assert.equal(unchecked.finding.resolution, "open");
+        assert.equal(runsRead, 0);
+      } finally {
+        tracking.mock.restore();
+      }
+    });
 
     await t.test(
       "report references share a download only within one report",

@@ -9,6 +9,7 @@ import type { Evidence, Run, TraceStep } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { AgentsAPI } from "./provider.ts";
 import { redactRecord } from "./finding-report.ts";
+import { evidenceEmailPattern } from "./workspace-data.ts";
 
 export const traceContext = new AsyncLocalStorage<TraceStep>();
 // Browser callbacks run outside the tool's async context. Capture this value
@@ -59,7 +60,28 @@ function publicContent(value: unknown): unknown {
       .map(([key, item]) => [key, publicContent(item)]),
   );
 }
-function traceBody(payload: unknown, secrets: string[]) {
+
+// Match decoded text so JSON escapes such as \n and \t stay intact.
+function redactTraceEmails(value: unknown): unknown {
+  if (typeof value === "string")
+    return value.replace(evidenceEmailPattern, "[redacted]");
+  if (Array.isArray(value)) return value.map(redactTraceEmails);
+  if (!value || typeof value !== "object") return value;
+
+  // Addresses can also be field names. Keep every value if names collide.
+  const fields = new Map<string, unknown>();
+  let suffix = 2;
+  for (const [key, item] of Object.entries(value)) {
+    const masked = key.replace(evidenceEmailPattern, "[redacted]");
+    let name = masked;
+    while (name !== key && (Object.hasOwn(value, name) || fields.has(name)))
+      name = `${masked} ${suffix++}`;
+    fields.set(name, redactTraceEmails(item));
+  }
+  return Object.fromEntries(fields);
+}
+
+async function traceBody(store: Storage, payload: unknown, secrets: string[]) {
   const safe = redactRecord({ value: publicContent(payload) }, secrets).value;
   if (
     safe &&
@@ -79,7 +101,22 @@ function traceBody(payload: unknown, secrets: string[]) {
         .map((key) => [key, usage[key]]),
     );
   }
-  const body = JSON.stringify(safe);
+  const serialized = JSON.stringify(safe);
+  checkTraceSize(serialized);
+  // An address can cross a part boundary. Split and hash the retained text.
+  if (!serialized.includes("@") || !(await store.shouldRedactTraceEmails()))
+    return serialized;
+  // Retention also checks raw worker evidence. An escape next to a decorator
+  // can look like an address (\n@pytest.fixture). Escape that @ in the JSON
+  // before splitting so even a part starting at the n stays intact.
+  const body = JSON.stringify(redactTraceEmails(safe)).replace(
+    /(\\(?:[bfnrt]|u[\da-f]{4}))@(?=[a-z\d.-])/gi,
+    "$1\\u0040",
+  );
+  checkTraceSize(body);
+  return body;
+}
+function checkTraceSize(body: string) {
   // Bound each object and each capture operation. An oversized item stops model
   // work with an explicit capture error; it is not silently discarded.
   ensure(
@@ -87,7 +124,6 @@ function traceBody(payload: unknown, secrets: string[]) {
     "Trace item exceeds the private storage limit.",
     413,
   );
-  return body;
 }
 function traceEvidence(
   run: Run,
@@ -119,11 +155,22 @@ export async function saveTrace(
   payload: unknown,
   secrets: string[] = [],
 ) {
-  const body = traceBody(payload, secrets);
-  const parts = [];
+  const body = await traceBody(store, payload, secrets);
+  return saveTraceBody(store, run, trace, body, secrets);
+}
+async function saveTraceBody(
+  store: Storage,
+  run: Run,
+  trace: TraceStep,
+  body: string,
+  secrets: string[],
+  // Workers save one record at a time.
+  together = false,
+) {
+  const steps: Parameters<Storage["insertTraces"]>[1] = [];
   for (let offset = TRACE_PART; offset < body.length; offset += TRACE_PART) {
     const source = `${trace.source}:part:${offset / TRACE_PART}`;
-    const part = await store.insert("evidence", {
+    steps.push({
       runId: run.id,
       phase: run.phase,
       kind: "trace",
@@ -139,8 +186,13 @@ export async function saveTrace(
       action: { action: "Saved content part" },
       observation: { body: body.slice(offset, offset + TRACE_PART) },
     });
-    parts.push(part.id);
   }
+  const parts: string[] = [];
+  if (together && steps.length)
+    parts.push(...(await store.insertTraces(run.id, steps)));
+  else
+    for (const step of steps)
+      parts.push((await store.insert("evidence", step)).id);
   const complete = parts.length
     ? {
         ...trace,
@@ -162,11 +214,11 @@ function traceBatch(store: Storage, run: Run, secrets: string[]) {
     if (batch.length) await store.insertTraces(run.id, batch);
   };
   const save = async (trace: TraceStep, payload: unknown) => {
-    const body = traceBody(payload, secrets);
+    const body = await traceBody(store, payload, secrets);
     if (body.length > TRACE_PART) {
       // Its parts are separate records that it refers to by ID.
       await flush();
-      await saveTrace(store, run, trace, payload, secrets);
+      await saveTraceBody(store, run, trace, body, secrets, true);
       return;
     }
     steps.push(traceEvidence(run, trace, body, secrets));
@@ -193,6 +245,31 @@ export async function captureSessionTrace(
   );
 }
 
+// A run on a private repository keeps what happened and when, and how much it
+// used, but no commands, file contents or messages: they can hold its code.
+function withoutCode(
+  { preview: _preview, ...trace }: TraceStep,
+  payload: unknown,
+): [TraceStep, unknown] {
+  const item = payload as { type?: unknown; status?: unknown; usage?: unknown };
+  const type = typeof item?.type === "string" ? item.type : trace.type;
+  return [
+    {
+      ...trace,
+      name:
+        trace.type === "tool"
+          ? type.replaceAll("_", " ").slice(0, 60)
+          : trace.name,
+    },
+    {
+      type,
+      status: trace.status,
+      ...(item?.usage ? { usage: item.usage } : {}),
+      note: "Lux does not save the contents of steps that read a private repository.",
+    },
+  ];
+}
+
 async function captureTracePages(
   store: Storage,
   run: Run,
@@ -201,16 +278,12 @@ async function captureTracePages(
   secrets: string[],
 ) {
   const batch = traceBatch(store, run, secrets);
+  const save: typeof batch.save = run.investigation?.private
+    ? (trace, payload) => batch.save(...withoutCode(trace, payload))
+    : batch.save;
   let complete: boolean;
   try {
-    complete = await readTracePages(
-      store,
-      run,
-      api,
-      session,
-      secrets,
-      batch.save,
-    );
+    complete = await readTracePages(store, run, api, session, secrets, save);
   } catch (error) {
     // Keep the steps read before the failure. The next check continues there.
     await batch.flush().catch(() => {});
@@ -493,9 +566,11 @@ export async function captureProviderDiagnostics(
   sessionId: string,
   secrets: string[],
 ) {
+  // They can hold a private repository's code.
+  if (run.investigation?.private) return;
   const source = `provider-diagnostics:${sessionId}`;
-  const saved = await store.forRun("evidence", run.id, false);
-  if (saved.some((e) => e.trace?.source === source)) return;
+  if ((await store.forRun("evidence", run.id, false, { source })).length)
+    return;
   let status = "completed";
   let payload: unknown;
   try {
@@ -536,6 +611,9 @@ export async function captureProviderDiagnostics(
         : {}),
     };
   }
+  const saved = run.blockers?.length
+    ? await store.forRun("evidence", run.id, false, { trace: false })
+    : [];
   await saveTrace(
     store,
     run,

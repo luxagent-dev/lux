@@ -1,13 +1,10 @@
 import { contentPages } from "../app/content-pages.ts";
+import { findingFilters } from "./page-query.ts";
+import { stableRecordPath, type PageRecord } from "./record-path.ts";
 import { reviewLocation, reviewPath } from "./review-route.ts";
 
-export type PageKind = "project" | "agent" | "finding" | "check" | "run";
-export type PageRecord = {
-  kind: PageKind;
-  key: string;
-  id: string;
-  title?: string;
-};
+export { findingFilters, listQuery } from "./page-query.ts";
+export type { PageKind, PageRecord } from "./record-path.ts";
 export type PageAddress = {
   workspace: string;
   route: string;
@@ -20,6 +17,10 @@ const code = /^[A-Z]{2,5}-[1-9]\d{0,9}$/i;
 const workspaceName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const settings =
   /^settings\/(general|members|security|service-accounts|policies|data|audit|connectors)$/;
+// The callback stays in the initial URL until the dashboard consumes it.
+// A saved address must still match after that one-time result is gone.
+export { clearConnectionResult, takeConnectionRestart } from "./page-query.ts";
+
 const lists = /^(agents|findings|runs|checks|usage|search)$/;
 
 export function pageAddress(
@@ -90,51 +91,31 @@ export function titlePart(title?: string) {
   );
 }
 
-export function findingFilters(query: URLSearchParams, project = false) {
-  const params = new URLSearchParams(query);
-  params.delete("workspaceOwner");
-  if (project) params.delete("projectId");
-  if (params.get("sort") === "default") params.delete("sort");
-  if (params.get("createdPeriod") === "all") params.delete("createdPeriod");
-  if (!params.has("createdPeriod")) params.delete("timeZone");
-  if (
-    params.get("snooze") === "active" &&
-    params.get("feedStatus") === "needs_review"
-  ) {
-    params.delete("snooze");
-    params.delete("feedStatus");
-  }
-  return params.size ? "?" + params : "";
-}
-
 export function pagePath(
   slug: string,
   route: string,
   query = new URLSearchParams(),
   record?: Pick<PageRecord, "key" | "kind" | "title">,
 ) {
-  let page = route
+  const page = route
     .replace(/^workspace\//, "settings/")
     .replace(/^\/reviews\/([^/]+\/[^/]+)\/pull\//, "review/$1/")
     .replace(/^\//, "");
   if (page === "new-workspace" || page === "new-workspace/invite")
     return "/" + page;
   if (page === "home") return "/" + slug;
-  if (record) {
-    const title = titlePart(record.title);
-    page =
-      record.kind +
-      "/" +
-      record.key +
-      (route === "logs" ? "/logs" : title ? "/" + title : "");
-  }
+  const title = titlePart(record?.title);
+  const path = record
+    ? stableRecordPath(slug, record) +
+      (route === "logs" ? "/logs" : title ? "/" + title : "")
+    : "/" + slug + "/" + page;
   const search =
     route === "findings" || route === "project"
       ? findingFilters(query, !!record)
       : query.size
         ? "?" + query
         : "";
-  return "/" + slug + "/" + page + search;
+  return path + search;
 }
 
 // Sign-in services only need the stable portion of an address.
@@ -188,7 +169,7 @@ export function sharedViewPath(here: URL, current: string, link: string) {
   const selected = new URLSearchParams(current.split("?")[1]);
   const project = query.get("projectId");
   if (
-    here.hash ||
+    (here.hash && !here.hash.startsWith("#?search=")) ||
     !page ||
     page.route !== (project ? "project" : "findings") ||
     project !== selected.get("projectId") ||
@@ -234,7 +215,12 @@ export const publicRoots: ReadonlySet<string> = new Set([
 
 export function workspaceRewrite(pathname: string) {
   // A new public page takes the bare name only. Existing record links stay valid.
-  if (Object.hasOwn(contentPages, pathname.slice(1))) return;
+  // /results was one, and still leads to the blog.
+  if (
+    ["/blog", "/results"].includes(pathname) ||
+    Object.hasOwn(contentPages, pathname.slice(1))
+  )
+    return;
   if (publicRoots.has(pathname.split("/")[1] ?? "")) return;
   if (pageAddress(pathname)) return "/dashboard" + pathname;
 }

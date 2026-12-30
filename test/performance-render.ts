@@ -1,3 +1,4 @@
+import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
@@ -204,66 +205,67 @@ try {
     JSON.stringify(results, null, 2),
   );
   const publicResults = [];
-  for (const width of [390, 1440]) {
-    for (const colorScheme of ["light", "dark"] as const) {
-      const bytes: Record<string, number> = {};
-      for (const path of ["/home", "/"]) {
-        const context = await browser.newContext({
-          viewport: { width, height: 900 },
-          colorScheme,
-        });
-        try {
-          await context.route(`${app.clerkIssuer}/**`, (route) =>
-            route.abort(),
-          );
-          const page = await context.newPage();
-          const errors: string[] = [];
-          page.on("pageerror", (error) => errors.push(error.message));
-          await page.goto(app.origin + path);
-          await page
-            .getByRole("link", { name: "See the test run", exact: true })
-            .waitFor();
-          await page.waitForLoadState("networkidle");
-          bytes[path] = await page.evaluate(() =>
-            performance
-              .getEntriesByType("resource")
-              .filter((entry) => new URL(entry.name).pathname.endsWith(".js"))
-              .reduce(
-                (sum, entry) =>
-                  sum + (entry as PerformanceResourceTiming).decodedBodySize,
-                0,
-              ),
-          );
-          const audit = async (state: string) => {
-            const name = `artifacts/performance/public-${width}-${colorScheme}-${path === "/" ? "root" : "home"}-${state}`;
-            await checkHomepageLayout(page);
-            await page.screenshot({ path: `${name}.png`, fullPage: true });
-          };
-          await audit("page");
-          await page
-            .getByRole("link", { name: "See the test run", exact: true })
-            .click();
-          await page
-            .getByRole("region", { name: "Product" })
-            .getByText("Open the same link as someone else", { exact: true })
-            .waitFor();
-          await audit("example");
-          assert.deepEqual(errors, []);
-        } finally {
-          await context.unrouteAll({ behavior: "ignoreErrors" });
-          await context.close();
-        }
+  for (const [width, colorScheme] of releaseCases([390, 1440], [
+    "light",
+    "dark",
+  ] as const)) {
+    const bytes: Record<string, number> = {};
+    for (const path of ["/home", "/"]) {
+      const context = await browser.newContext({
+        viewport: { width, height: 900 },
+        colorScheme,
+      });
+      try {
+        await context.route(`${app.clerkIssuer}/**`, (route) => route.abort());
+        const page = await context.newPage();
+        const errors: string[] = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        await page.goto(app.origin + path);
+        await page
+          .getByRole("heading", { level: 1, name: /^Lux is an autonomous/ })
+          .waitFor();
+        await page.waitForLoadState("networkidle");
+        bytes[path] = await page.evaluate(() =>
+          performance
+            .getEntriesByType("resource")
+            .filter((entry) => new URL(entry.name).pathname.endsWith(".js"))
+            .reduce(
+              (sum, entry) =>
+                sum + (entry as PerformanceResourceTiming).decodedBodySize,
+              0,
+            ),
+        );
+        const audit = async (state: string) => {
+          const name = `artifacts/performance/public-${width}-${colorScheme}-${path === "/" ? "root" : "home"}-${state}`;
+          await checkHomepageLayout(page);
+          await page.screenshot({ path: `${name}.png`, fullPage: true });
+        };
+        await audit("page");
+        const product = page.getByRole("region", { name: "Product" });
+        await product
+          .getByText("Discounts vanish at the bank check", { exact: true })
+          .first()
+          .click();
+        // Only the finding itself has its evidence.
+        await product
+          .getByText("Checkout asks for $80, the bank approved $64")
+          .waitFor();
+        await audit("example");
+        assert.deepEqual(errors, []);
+      } finally {
+        await context.unrouteAll({ behavior: "ignoreErrors" });
+        await context.close();
       }
-      publicResults.push({ width, colorScheme, jsBytes: bytes });
-      await writeFile(
-        "artifacts/performance/public-entry.json",
-        JSON.stringify(publicResults, null, 2),
-      );
-      assert(
-        bytes["/"]! <= bytes["/home"]! + 32768,
-        "The logged-out root page must not load the workspace JavaScript.",
-      );
     }
+    publicResults.push({ width, colorScheme, jsBytes: bytes });
+    await writeFile(
+      "artifacts/performance/public-entry.json",
+      JSON.stringify(publicResults, null, 2),
+    );
+    assert(
+      bytes["/"]! <= bytes["/home"]! + 32768,
+      "The logged-out root page must not load the workspace JavaScript.",
+    );
   }
   console.log(results);
 } finally {

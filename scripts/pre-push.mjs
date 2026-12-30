@@ -59,17 +59,39 @@ try {
     /\.(?:[cm]?[jt]sx?|jsonc?|ya?ml|css|html|md)$/i.test(path),
   );
   const code = present.filter((path) => /\.[cm]?[jt]sx?$/.test(path));
+  const docsCode = code.filter((path) => path.startsWith("docs/"));
+  const deferDocsTypes =
+    docsCode.length > 0 &&
+    ["fumadocs-core", "fumadocs-mdx"].some(
+      (name) => !existsSync(`docs/node_modules/${name}/package.json`),
+    );
+  const typedCode = deferDocsTypes
+    ? code.filter((path) => !path.startsWith("docs/"))
+    : code;
+  if (deferDocsTypes)
+    console.warn(
+      "Deferring docs type-aware lint because Fumadocs dependencies are missing. Run `bun install --cwd docs --frozen-lockfile` to enable it locally.",
+    );
   const checks = [
     ...(formatted.length
       ? [["bun", ["fmt", "--no-script", "--check", ...formatted]]]
       : []),
-    ...(code.length
+    ...(typedCode.length
       ? [
           [
             "bun",
-            ["lint", "--no-script", "--type-aware", "--deny-warnings", ...code],
+            [
+              "lint",
+              "--no-script",
+              "--type-aware",
+              "--deny-warnings",
+              ...typedCode,
+            ],
           ],
         ]
+      : []),
+    ...(deferDocsTypes
+      ? [["bun", ["lint", "--no-script", "--deny-warnings", ...docsCode]]]
       : []),
   ];
   if (typed) checks.push(["bun", ["check", "--no-script"]]);

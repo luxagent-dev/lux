@@ -44,7 +44,13 @@ import {
   findingTeamInviteSchema,
   findingTeamInviteAcceptSchema,
 } from "./finding-team-inputs.ts";
-import { findingResolutionSql, findingResolutions } from "./fix-check.ts";
+import {
+  checkedFindingSql,
+  findingIsFixedSql,
+  findingResolutions,
+  resolutionRunSql,
+} from "./fix-check.ts";
+import type { ResolutionRun } from "./fix-check.ts";
 import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import { findingTagsSchema, sameFindingTags } from "./finding-tags.ts";
 import {
@@ -99,12 +105,13 @@ export async function saveFindingWorkflow(store: PostgresStore, raw: unknown) {
   const { states } = workflowSchema.parse(raw);
   return store.transaction(async () => {
     await lockWorkspace(store);
-    const current = await store.list("finding");
-    const valid = new Set(states.map((state) => state.key));
+    const removed = await store.query(
+      `SELECT 1 FROM lux_records WHERE owner=$1 AND kind='finding'
+       AND data->>'queueState'<>'' AND data->>'queueState'<>ALL($2::text[]) LIMIT 1`,
+      [store.owner, states.map((state) => state.key)],
+    );
     ensure(
-      current.every(
-        (finding) => !finding.queueState || valid.has(finding.queueState),
-      ),
+      !removed.rowCount,
       "Move findings out of states that you plan to remove, then save the workflow.",
       409,
     );
@@ -129,11 +136,12 @@ export async function listFindingQueue(
   store: PostgresStore,
   raw: unknown = {},
   reader = memberId(store.owner),
+  // An export reads more findings at once than one page may hold.
+  limit?: number,
 ) {
   const query = findingQueueQuerySchema.parse(raw);
   // Filter on the resolution the results show, derived from fix checks. The
   // stored value is missing after saved-procedure checks and can go stale.
-  const resolution = findingResolutionSql("lux_records");
   const storedResolution = "AND data->>'resolution' IS DISTINCT FROM 'fixed'";
   ensure(
     ACTIONABLE_FINDING_SQL.includes(storedResolution),
@@ -142,14 +150,12 @@ export async function listFindingQueue(
   );
   const actionable = ACTIONABLE_FINDING_SQL.replace(
     storedResolution,
-    query.feedStatus === "reviewed"
-      ? ""
-      : `AND ${resolution} IS DISTINCT FROM 'fixed'`,
+    query.feedStatus === "reviewed" ? "" : `AND NOT ${findingIsFixedSql}`,
   );
   const feedFilter = !query.feedStatus
     ? ""
     : query.feedStatus === "reviewed"
-      ? `AND (coalesce(data->>'queueState','triage')=ANY($9::text[]) OR ${resolution}='fixed')`
+      ? `AND (coalesce(data->>'queueState','triage')=ANY($9::text[]) OR ${findingIsFixedSql})`
       : "AND NOT (coalesce(data->>'queueState','triage')=ANY($9::text[]))";
   const { states } = await getFindingWorkflow(store);
   const closedKeys = states
@@ -165,14 +171,40 @@ export async function listFindingQueue(
   ) => `AND ($${index}::date IS NULL OR (data->>'createdAt')::timestamptz >= ($${index}::date::timestamp AT TIME ZONE $${index + 2}::text))
     AND ($${index + 1}::date IS NULL OR (data->>'createdAt')::timestamptz < (($${index + 1}::date + 1)::timestamp AT TIME ZONE $${index + 2}::text))`;
   const created = "data->>'createdAt'";
+  const priority =
+    "CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END";
   const order = {
     // Someone who typed a whole code wants that finding, not NOR-12 for NOR-1.
-    default: `CASE WHEN lower(data->>'code')=lower($3) THEN 0 ELSE 1 END, CASE WHEN $12::boolean THEN ${created} ELSE NULL END DESC, CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, coalesce(data->>'updatedAt',${created}) DESC,id DESC`,
-    newest: `${created} DESC,id DESC`,
-    oldest: `${created} ASC,id ASC`,
-    severity: `CASE data->>'severity' WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,${created} DESC,id DESC`,
-    priority: `CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,${created} DESC,id DESC`,
+    default: [
+      ["CASE WHEN lower(data->>'code')=lower($3) THEN 0 ELSE 1 END", "ASC"],
+      [`CASE WHEN $10::boolean THEN ${created} ELSE NULL END`, "DESC"],
+      [priority, "ASC"],
+      [`coalesce(data->>'updatedAt',${created})`, "DESC"],
+      ["id", "DESC"],
+    ],
+    newest: [
+      [created, "DESC"],
+      ["id", "DESC"],
+    ],
+    oldest: [
+      [created, "ASC"],
+      ["id", "ASC"],
+    ],
+    severity: [
+      [
+        "CASE data->>'severity' WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END",
+        "ASC",
+      ],
+      [created, "DESC"],
+      ["id", "DESC"],
+    ],
+    priority: [
+      [priority, "ASC"],
+      [created, "DESC"],
+      ["id", "DESC"],
+    ],
   }[query.sort];
+  const orderBy = order.map(([, way], key) => `k${key} ${way}`).join(",");
   const snoozeFilter = (index: number) =>
     `AND ($${index}::text='all' OR (coalesce(data->>'snoozedUntil','') > $${index + 1}::text)=($${index}::text='snoozed'))`;
   // Exact tag match without regard to case; "checkout" never matches
@@ -189,23 +221,31 @@ export async function listFindingQueue(
       SELECT id::text FROM lux_records WHERE owner=$1 AND kind='project'
         AND data->>'origin'=ANY($${index}::text[])
     ))`;
-  const [countResult, result, projects, tags] = await Promise.all([
-    // Check the selection against the entire filtered list before pagination.
+  const [listed, projects, tags] = await Promise.all([
+    // Filter the workspace's findings once. The total and the selection cover
+    // the entire filtered list; the page is one part of it.
     store.query(
-      `SELECT count(*)::int AS total
-         ${query.selectedIds?.length ? ", array_agg(id) FILTER (WHERE id = ANY($21::uuid[])) AS selected" : ""}
-       FROM lux_records
-       WHERE owner=$1 AND kind='finding'
-         AND coalesce(data->>'status','') <> 'duplicate'
-         AND ($2='' OR data->>'projectId'=$2)
-         AND ($3='' OR ${matchesText})
-         AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
-         AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
-         AND ($6::text IS NULL OR data->>'severity'=$6)
-         AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
-         AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-         AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)} ${siteFilter(13)} ${snoozeFilter(14)} ${dateFilter(16)} ${tagFilter(19)}
-         AND (NOT $20::boolean OR coalesce(data->>'assigneeId','')=$11)`,
+      `WITH matching AS MATERIALIZED (
+         SELECT id,${order.map(([sql], key) => `${sql} AS k${key}`).join(",")}
+         FROM lux_records
+         WHERE owner=$1 AND kind='finding'
+           AND coalesce(data->>'status','') <> 'duplicate'
+           AND ($2='' OR data->>'projectId'=$2)
+           AND ($3='' OR ${matchesText})
+           AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
+           AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
+           AND ($6::text IS NULL OR data->>'severity'=$6)
+           AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
+           AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
+           AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)} ${siteFilter(13)} ${snoozeFilter(14)} ${dateFilter(16)} ${tagFilter(19)}
+           AND (NOT $20::boolean OR coalesce(data->>'assigneeId','')=$11)
+       )
+       SELECT count(*)::int AS total,
+         coalesce(array_agg(id) FILTER (WHERE id=ANY($21::uuid[])),'{}') AS selected,
+         (SELECT coalesce(jsonb_agg(f.data ORDER BY ${orderBy}),'[]') FROM (
+             SELECT * FROM matching ORDER BY ${orderBy} LIMIT $23 OFFSET $22) page
+           JOIN lux_records f ON f.owner=$1 AND f.kind='finding' AND f.id=page.id) AS page
+       FROM matching`,
       [
         store.owner,
         query.projectId || "",
@@ -227,47 +267,9 @@ export async function listFindingQueue(
         query.timeZone,
         query.tag || null,
         query.assignedToMe,
-        ...(query.selectedIds?.length ? [query.selectedIds] : []),
-      ],
-    ),
-    store.query(
-      `SELECT data FROM lux_records
-     WHERE owner=$1 AND kind='finding'
-       AND coalesce(data->>'status','') <> 'duplicate'
-       AND ($2='' OR data->>'projectId'=$2)
-       AND ($3::text IS NULL OR ${matchesText})
-       AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
-       AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
-       AND ($6::text IS NULL OR data->>'severity'=$6)
-       AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
-       AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-       AND (NOT $12::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(13)} ${siteFilter(15)} ${snoozeFilter(16)} ${dateFilter(18)} ${tagFilter(21)}
-       AND (NOT $22::boolean OR coalesce(data->>'assigneeId','')=$13)
-     ORDER BY ${order}
-     LIMIT $10 OFFSET $11`,
-      [
-        store.owner,
-        query.projectId || "",
-        query.search,
-        query.state || null,
-        query.priority || null,
-        query.severity || null,
-        query.assigneeId === undefined ? null : query.assigneeId,
-        query.feedStatus ? true : query.includeClosed,
-        closedKeys,
-        query.pageSize,
+        query.selectedIds ?? [],
         (query.page - 1) * query.pageSize,
-        query.actionableOnly,
-        reader,
-        query.unreadOnly,
-        origins,
-        query.snooze,
-        now,
-        dates.from,
-        dates.to,
-        query.timeZone,
-        query.tag || null,
-        query.assignedToMe,
+        limit ?? query.pageSize,
       ],
     ),
     store
@@ -292,7 +294,8 @@ export async function listFindingQueue(
   const projectNames = new Map(
     projects.map((project) => [project.id, project.name]),
   );
-  const pageFindings = result.rows.map(({ data }) => data as Finding);
+  const [{ total, selected, page }] = listed.rows;
+  const pageFindings = page as Finding[];
   const missingProjectIds = [
     ...new Set(pageFindings.map((f) => f.projectId)),
   ].filter((id) => !projectNames.has(id));
@@ -315,11 +318,13 @@ export async function listFindingQueue(
     const runs = runIds.length
       ? (
           await store.query(
-            `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-         AND (id=ANY($2::uuid[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[]))`,
+            // Only fix checks decide a resolution.
+            `SELECT ${resolutionRunSql} AS data FROM lux_records WHERE owner=$1 AND kind='run'
+         AND (id=ANY($2::uuid[]) OR ${checkedFindingSql}=ANY($3::text[]))
+         AND ${checkedFindingSql} IS NOT NULL`,
             [store.owner, runIds, rootIds],
           )
-        ).rows.map(({ data }) => data as import("./domain.ts").Run)
+        ).rows.map(({ data }) => data as ResolutionRun)
       : [];
     return { findings, runs };
   };
@@ -370,10 +375,8 @@ export async function listFindingQueue(
     }),
     page: query.page,
     pageSize: query.pageSize,
-    total: Number(countResult.rows[0]?.total || 0),
-    ...(query.selectedIds?.length
-      ? { matchingSelectedIds: countResult.rows[0]?.selected ?? [] }
-      : {}),
+    total,
+    ...(query.selectedIds?.length ? { matchingSelectedIds: selected } : {}),
     workflow: states,
     projects: projects.map(({ id, name, origin }) => ({ id, name, origin })),
     tags,
@@ -520,26 +523,26 @@ export async function updateFindingQueue(
     const items = Object.entries(changes).filter(
       ([key, value]) => key === "tags" || previous(key) !== value,
     );
-    for (const [key, value] of items) {
-      const before = previous(key);
-      // The state change row already carries these reasons.
-      if (key === "notABugReason" || key === "closeReason") continue;
-      const kind = key === "queueState" ? "state" : key;
+    // The state change row already carries these reasons.
+    const activity = items.filter(
+      ([key]) => key !== "notABugReason" && key !== "closeReason",
+    );
+    if (activity.length)
       await store.query(
         `INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
-         VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8)`,
+         SELECT $1,change.id,$2,$3,change.kind,change.from_value,change.to_value,$4
+         FROM unnest($5::uuid[],$6::text[],$7::jsonb[],$8::jsonb[]) AS change(id,kind,from_value,to_value)`,
         [
           store.owner,
-          randomUUID(),
           id,
           actor,
-          kind,
-          JSON.stringify(before ?? null),
-          JSON.stringify(value ?? null),
           reason || null,
+          activity.map(() => randomUUID()),
+          activity.map(([key]) => (key === "queueState" ? "state" : key)),
+          activity.map(([key]) => JSON.stringify(previous(key) ?? null)),
+          activity.map(([, value]) => JSON.stringify(value ?? null)),
         ],
       );
-    }
     const recipient =
       input.assigneeId === undefined ? finding.assigneeId : input.assigneeId;
     if (
@@ -570,11 +573,11 @@ export async function updateFindingQueue(
   });
 }
 
+// Check that the reader may open the finding first.
 export async function findingQueueActivity(
   store: PostgresStore,
   findingId: string,
 ) {
-  await store.get("finding", findingId);
   const result = await store.query(
     `SELECT a.id,a.actor_user_id AS "actorUserId",
        CASE WHEN a.actor_user_id=substring(a.owner from 7) THEN 'Workspace owner'
@@ -767,22 +770,32 @@ export async function findingWorkspaces(
   userId: string,
   email?: string,
 ) {
-  if (email) {
+  const read = async () =>
+    (
+      await store.query(
+        `SELECT w.owner,w.role,lux_workspace_slug(w.owner) AS slug,n.name,w.current
+         FROM (
+           SELECT $1::text AS owner,'admin'::text AS role,true AS current
+           UNION SELECT owner,role,false AS current FROM lux_finding_team_members WHERE user_id=$2
+         ) w LEFT JOIN lux_finding_workspaces n ON n.owner=w.owner ORDER BY w.current DESC,w.owner`,
+        [store.owner, userId],
+      )
+    ).rows;
+  let rows = await read();
+  // Only the first visit has a name to save. Later visits must not take the
+  // account lock or add an audit entry.
+  if (email && rows.some((row) => row.current && !row.name)) {
     const name = `${email.split("@")[0]}'s queue`.slice(0, 80);
     await store.query(
       "INSERT INTO lux_finding_workspaces(owner,name) VALUES($1,$2) ON CONFLICT(owner) DO NOTHING",
       [store.owner, name],
     );
+    rows = await read();
   }
-  const result = await store.query(
-    `SELECT w.owner,w.role,lux_workspace_slug(w.owner) AS slug,coalesce(n.name,'Shared finding queue') AS name,w.current
-     FROM (
-       SELECT $1::text AS owner,'admin'::text AS role,true AS current
-       UNION SELECT owner,role,false AS current FROM lux_finding_team_members WHERE user_id=$2
-     ) w LEFT JOIN lux_finding_workspaces n ON n.owner=w.owner ORDER BY w.current DESC,w.owner`,
-    [store.owner, userId],
-  );
-  return result.rows;
+  return rows.map((row) => ({
+    ...row,
+    name: row.name ?? "Shared finding queue",
+  }));
 }
 
 export async function requireFindingWorkspace(
@@ -826,14 +839,18 @@ export async function storeForFindingMember(
   userOwner: string,
   userId: string,
   findingId: string,
+  // The caller reads the finding first, which also refuses a missing one.
+  { readsFinding = false }: { readsFinding?: boolean } = {},
 ) {
   if (currentWorkspaceRequest()?.company) {
-    await store.get("finding", findingId);
+    if (!readsFinding) await store.get("finding", findingId);
     return store;
   }
   const result = await store.query(
-    `SELECT r.owner FROM lux_records r WHERE r.kind='finding' AND r.id=$1 AND
-     (r.owner=$2 OR EXISTS (SELECT 1 FROM lux_finding_team_members m WHERE m.owner=r.owner AND m.user_id=$3))`,
+    // Name the owners to search. Without them, Postgres reads every customer's
+    // findings.
+    `SELECT r.owner FROM lux_records r WHERE r.kind='finding' AND r.id=$1 AND r.owner IN (
+       SELECT $2::text UNION SELECT owner FROM lux_finding_team_members WHERE user_id=$3)`,
     [z.string().uuid().parse(findingId), userOwner, userId],
   );
   ensure(result.rows[0], "Finding not found.", 404);
@@ -912,18 +929,27 @@ export async function findingTeam(store: PostgresStore) {
   };
 }
 
+// Ask before taking a workspace lock, and once for a person in many queues.
+export async function memberAddresses(userId: string) {
+  const [known, verified] = await Promise.all([
+    personAddresses(personOwner(userId)),
+    verifiedAddress(personOwner(userId)),
+  ]);
+  return { known, verified };
+}
+
 export async function removeFindingTeamMember(
   store: PostgresStore,
   userId: string,
   actor: string,
+  addresses?: Awaited<ReturnType<typeof memberAddresses>>,
 ) {
   ensure(
     userId !== findingUserId(store.owner),
     "The workspace owner cannot leave its own queue.",
     409,
   );
-  const addresses = await personAddresses(personOwner(userId));
-  const verified = await verifiedAddress(personOwner(userId));
+  const { known, verified } = addresses ?? (await memberAddresses(userId));
   await store.transaction(async () => {
     await lockWorkspace(store);
     if (actor !== userId && actor !== "lux")
@@ -939,12 +965,7 @@ export async function removeFindingTeamMember(
       [result.rows[0].email, verified].filter(Boolean),
     );
     await cancelInvitationsFrom(store, personOwner(userId), store.owner);
-    await cancelInvitationsTo(
-      store,
-      personOwner(userId),
-      addresses,
-      store.owner,
-    );
+    await cancelInvitationsTo(store, personOwner(userId), known, store.owner);
     await clearFormerMember(store, userId, actor);
   });
   return { removed: true };
@@ -1004,6 +1025,8 @@ export async function leaveFindingQueues(
     "SELECT owner FROM lux_finding_team_members WHERE user_id=$1 ORDER BY owner",
     [userId],
   );
+  if (!queues.rowCount) return;
+  const addresses = await memberAddresses(userId);
   let failure: Error | undefined;
   for (const { owner } of queues.rows)
     try {
@@ -1011,6 +1034,7 @@ export async function leaveFindingQueues(
         new PostgresStore(owner, store.pool),
         userId,
         actor,
+        addresses,
       );
     } catch (error) {
       // Someone else removed them first.

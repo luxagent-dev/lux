@@ -1,3 +1,4 @@
+import { messageLinks } from "./message-links.ts";
 import { screenshotSchema } from "./finding-report.ts";
 import { safeText } from "./discord-text.ts";
 import { ensure, UserError } from "./domain.ts";
@@ -78,6 +79,10 @@ export async function deliverDiscordFinding(
   const receipt = (stage: string) =>
     discordNonce(webhookId + ":" + finding.id, stage);
   const options = {
+    links: await messageLinks(origin, "discord", store, [
+      run.id,
+      finding.duplicateOf || finding.id,
+    ]),
     preview: destination.preview,
     mentionId: destination.mentionId || undefined,
   };

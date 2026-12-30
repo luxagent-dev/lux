@@ -1,0 +1,41 @@
+---
+title: Check a fix
+description: Have Lux confirm that a bug is gone, and keep it from coming back.
+---
+
+A check is a short run that looks for one bug. For code, another agent reads the newest commit. For a running app, it repeats the saved steps.
+
+## After you fix a bug
+
+Open the finding, then **More actions**, and select **Mark fixed**. Select **Check now** when the fix is on the branch that Lux reads.
+
+If a [deployment to production](/github#run-an-agent-after-a-deployment) starts one of the project's agents, you don't have to: Lux checks the finding after the next deployment.
+
+- If the bug is gone, the finding is closed.
+- If it's still there, the finding stays open and says so.
+- If the check couldn't finish, nothing changes and you can try again.
+
+## Check a finding before you fix it
+
+In a new project, Lux checks each new finding once. Each check may cost [up to $0.25](/limits#checks-and-fixes), and all of them together up to $1. When that is used up, raise it on the agent's page: under **After it finds a bug**, open **Verification**.
+
+To check one yourself, open the finding, then **More actions**, and select **Verify**. You see the cost and time limit before it starts.
+
+## Keep it from coming back
+
+For a bug in a running app, select **Save as regression test** under **More actions**. Lux keeps the steps and the expected result as an agent of its own, which you can run after any change or [on a schedule](/schedules).
+
+If you already use Playwright, you can put the steps in your own test instead. This one is from a filter that sent an old name and found nothing:
+
+```ts
+import { expect, test } from "@playwright/test";
+
+test("the DeepSeek filter finds models", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Provider").selectOption({ label: "DeepSeek" });
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page.getByRole("row", { name: /^deepseek\// })).toHaveCount(7);
+});
+```
+
+Check the result that was wrong, here the number of rows. A test that only checks for a successful answer passes with the bug in place.

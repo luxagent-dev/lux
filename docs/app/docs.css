@@ -1,0 +1,149 @@
+/*
+ * The docs in the look of the homepage and the dashboard. Dark values are those
+ * of DESIGN.md. Light values are the ones web/style.css gives the same role;
+ * test/docs-site.test.ts compares them.
+ */
+@import "tailwindcss" source("..");
+
+/* What text shows in until its own font loads, as wide as the font. The sizes
+   are those of app/homepage/landing.css. */
+@font-face {
+  font-family: "ui Fallback";
+  src:
+    local("Arial"), local("Liberation Sans"), local("Arimo"), local("Roboto");
+  size-adjust: 107.89%;
+  ascent-override: 89.79%;
+  descent-override: 22.36%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "display Fallback";
+  src:
+    local("Arial"), local("Liberation Sans"), local("Arimo"), local("Roboto");
+  size-adjust: 100.99%;
+  ascent-override: 96.05%;
+  descent-override: 24.75%;
+  line-gap-override: 0%;
+}
+
+:root {
+  --console-raised: light-dark(#fafaf9, #101010);
+  --console-menu: light-dark(#ffffff, #171717);
+  --console-line: light-dark(#e7e7e5, #1d1d1d);
+  --console-ink: light-dark(#161615, #f4f4f2);
+  --console-name: light-dark(#1f1f1e, #ededeb);
+  --console-text: light-dark(#3a3a38, #c4c4c2);
+  --console-nav: light-dark(#545452, #a4a4a2);
+  --console-sub: light-dark(#626260, #858585);
+  --console-active: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.07));
+  --console-hover: light-dark(rgb(0 0 0 / 0.03), rgb(255 255 255 / 0.035));
+  --console-edge: light-dark(rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.1));
+  --console-strong: light-dark(#1a1a19, #f3efe6);
+  --console-strong-hover: light-dark(#000000, #ffffff);
+  --console-strong-ink: light-dark(#ffffff, #141414);
+  --console-success: light-dark(#1f7a45, #4cb862);
+  --console-focus: light-dark(#1d76ab, #5fb4e3);
+  --console-shadow: 0 12px 32px light-dark(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.45));
+  /* The page and the panel of the homepage. Light uses those of the dashboard. */
+  --side: light-dark(#fafaf9, #040404);
+  --main: light-dark(#ffffff, #0a0a0a);
+  /* One color marks what is chosen, and is the same as the focus outline. */
+  --accent-soft: color-mix(
+    in srgb,
+    var(--console-focus) light-dark(10%, 14%),
+    transparent
+  );
+  --shade: light-dark(rgb(0 0 0 / 0.2), rgb(0 0 0 / 0.6));
+}
+
+@theme inline {
+  --font-ui: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-lux-display), ui-serif, Georgia, serif;
+
+  --color-side: var(--side);
+  --color-main: var(--main);
+  --color-raised: var(--console-raised);
+  --color-menu: var(--console-menu);
+  --color-line: var(--console-line);
+  --color-ink: var(--console-ink);
+  --color-name: var(--console-name);
+  --color-text: var(--console-text);
+  --color-nav: var(--console-nav);
+  --color-sub: var(--console-sub);
+  --color-active: var(--console-active);
+  --color-hover: var(--console-hover);
+  --color-edge: var(--console-edge);
+  --color-strong: var(--console-strong);
+  --color-strong-hover: var(--console-strong-hover);
+  --color-strong-ink: var(--console-strong-ink);
+  --color-success: var(--console-success);
+  --color-accent: var(--console-focus);
+  --color-accent-soft: var(--accent-soft);
+  --color-shade: var(--shade);
+  --color-code-string: light-dark(#6b5a34, #d8cdb4);
+  --color-code-number: light-dark(#3a3a38, #f3efe6);
+}
+
+/* theme.tsx sets the mode before the page is drawn. */
+html {
+  color-scheme: dark;
+  background: var(--main);
+  scrollbar-color: light-dark(#c9c9c7, #333) transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+html[data-mode="light"] {
+  color-scheme: light;
+}
+html[data-mode="light"] .dark-only,
+html:not([data-mode="light"]) .light-only {
+  display: none;
+}
+
+body {
+  color: var(--console-text);
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  line-height: 1.5;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+:focus-visible {
+  outline: 2px solid var(--console-focus);
+  outline-offset: 2px;
+}
+
+/* The list of pages fades where it goes on. */
+.fades {
+  mask-image: linear-gradient(
+    transparent,
+    #000 0.75rem,
+    #000 calc(100% - 1.75rem),
+    transparent
+  );
+}
+.search::backdrop {
+  background: var(--shade);
+}
+.search[open] {
+  animation: appear 140ms ease-out;
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    scale: 0.985;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}

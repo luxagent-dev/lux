@@ -1,5 +1,6 @@
 import { spawn, execFileSync } from "node:child_process";
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { resolve } from "node:path";
 import { openSync, closeSync } from "node:fs";
 import { checkedSourceSha } from "./checked-source.mjs";
 import { reuseProductionBuild } from "./ci-production-build.mjs";
@@ -202,8 +203,6 @@ async function workerLane(prerequisite) {
     await Promise.all([
       suite === "services" ? checkedApplication() : Promise.resolve(),
       (async () => {
-        if (process.env.LUX_CI_WAIT_FOR_WORKER === "true")
-          await run(["node", ["scripts/ci-artifact.mjs", "worker"]]);
         await run(
           ["node", ["scripts/ci-images.mjs", "load-worker"]],
           "test-results/worker-build.log",
@@ -333,7 +332,24 @@ try {
   // only package files and src; tests and web builds do not change those inputs.
   await sequence(preflight);
   if (!failureCode) {
-    if (["hosted", "integration"].includes(suite)) {
+    if (
+      ["hosted", "integration"].includes(suite) &&
+      process.env.LUX_CI_WAIT_FOR_BUILD === "true"
+    ) {
+      // Tests start now. Those that use the app wait for this file.
+      const ready = resolve("test-results/ci-app-ready");
+      await rm(ready, { force: true });
+      lanes.push(
+        checkedApplication()
+          .then(() => run(["bun", ["scripts/build-web.mjs"]]))
+          .then(() => writeFile(ready, "")),
+        run([
+          "node",
+          ["scripts/test-suite.mjs", "hosted"],
+          { LUX_CI_APP_READY: ready },
+        ]),
+      );
+    } else if (["hosted", "integration"].includes(suite)) {
       const prepared =
         process.env.LUX_CI_PRODUCTION_BUILD === "true"
           ? checkedApplication()

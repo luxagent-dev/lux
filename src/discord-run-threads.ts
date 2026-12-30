@@ -1,3 +1,9 @@
+import {
+  messageLinks,
+  mentionsRun,
+  type MessageLinks,
+} from "./message-links.ts";
+import { findingsToShare } from "./shared-finding.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
 import { REPORTABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import type { Activity, Finding } from "./domain.ts";
@@ -73,14 +79,16 @@ export async function discordRunThreadUrl(
   runId: string,
   findingId?: string,
 ) {
-  const result = await store.query(
-    "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_run_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND (t.run_id=$2 OR t.run_id=(SELECT (COALESCE(data->'nativeCheck'->>'sourceRunId',data->'fixCheck'->>'sourceRunId'))::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2::uuid)) ORDER BY (t.run_id=$2) DESC LIMIT 1",
-    [store.owner, runId],
-  );
-  const findingThread = await store.query(
-    "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_finding_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND t.thread_id IS NOT NULL AND (t.finding_id=COALESCE($3::uuid,(SELECT COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2)) OR ($3::uuid IS NULL AND t.run_id=$2)) ORDER BY t.created_at DESC LIMIT 1",
-    [store.owner, runId, findingId || null],
-  );
+  const [result, findingThread] = await Promise.all([
+    store.query(
+      "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_run_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND (t.run_id=$2 OR t.run_id=(SELECT (COALESCE(data->'nativeCheck'->>'sourceRunId',data->'fixCheck'->>'sourceRunId'))::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2::uuid)) ORDER BY (t.run_id=$2) DESC LIMIT 1",
+      [store.owner, runId],
+    ),
+    store.query(
+      "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_finding_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND t.thread_id IS NOT NULL AND (t.finding_id=COALESCE($3::uuid,(SELECT COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2)) OR ($3::uuid IS NULL AND t.run_id=$2)) ORDER BY t.created_at DESC LIMIT 1",
+      [store.owner, runId, findingId || null],
+    ),
+  ]);
   const row = findingId
     ? findingThread.rows[0] || result.rows[0]
     : result.rows[0] || findingThread.rows[0];
@@ -95,6 +103,7 @@ const nonce = (runId: string, stage: string) =>
   createHash("sha256").update(`${runId}:${stage}`).digest("hex").slice(0, 25);
 
 async function existingMessage(
+  links: MessageLinks,
   channel: string,
   run: Run,
   stage: string,
@@ -114,7 +123,7 @@ async function existingMessage(
     send,
     (message) =>
       stage !== "activity" &&
-      (message.content || "").includes(`/#run/${run.id}`) &&
+      mentionsRun(message.content || "", links.paths("run", run.id)) &&
       (stage === "final"
         ? message.content.includes(prefix)
         : message.content.startsWith(prefix) ||
@@ -130,8 +139,10 @@ export function discordRunRootContent(
   run: Run,
   origin: string,
   findings?: Finding[],
+  links?: MessageLinks,
 ) {
-  const link = `${origin.replace(/\/$/, "")}/#run/${run.id}`;
+  const link =
+    links?.url("run", run.id) ?? `${origin.replace(/\/$/, "")}/#run/${run.id}`;
   const name = safeText(run.snapshot.agent.name)
     .replace(/([\\[\]()])/g, "\\$1")
     .replace(/\s+/g, " ");
@@ -143,7 +154,11 @@ export function discordRunRootContent(
         : discordRunOutcome(run, findings);
   return `[${label}: ${name}](${link})`;
 }
-export function discordRunRootComponents(run: Run, origin: string) {
+export function discordRunRootComponents(
+  run: Run,
+  origin: string,
+  links?: MessageLinks,
+) {
   return [
     {
       type: 1,
@@ -152,7 +167,9 @@ export function discordRunRootComponents(run: Run, origin: string) {
           type: 2,
           style: 5,
           label: "View run",
-          url: `${origin.replace(/\/$/, "")}/#run/${run.id}`,
+          url:
+            links?.url("run", run.id) ??
+            `${origin.replace(/\/$/, "")}/#run/${run.id}`,
         },
       ],
     },
@@ -160,6 +177,7 @@ export function discordRunRootComponents(run: Run, origin: string) {
 }
 
 async function sendOnce(
+  links: MessageLinks,
   channel: string,
   run: Run,
   stage: string,
@@ -168,7 +186,14 @@ async function sendOnce(
   mention?: string,
   send: typeof safeRequest = safeRequest,
 ) {
-  const previous = await existingMessage(channel, run, stage, since, send);
+  const previous = await existingMessage(
+    links,
+    channel,
+    run,
+    stage,
+    since,
+    send,
+  );
   if (previous) return previous.id;
   const message = await request(
     `/channels/${channel}/messages`,
@@ -176,7 +201,11 @@ async function sendOnce(
     {
       content: content.slice(0, 1900),
       ...(stage === "root" ? { flags: 1 << 2 } : {}),
-      components: discordRunRootComponents(run, process.env.APP_ORIGIN || ""),
+      components: discordRunRootComponents(
+        run,
+        process.env.APP_ORIGIN || "",
+        links,
+      ),
       nonce: nonce(run.id, stage),
       enforce_nonce: true,
       allowed_mentions: { parse: [], ...(mention ? { users: [mention] } : {}) },
@@ -192,6 +221,7 @@ async function sendOnce(
 }
 
 async function sendNativeOnce(
+  links: MessageLinks,
   channel: string,
   run: Run,
   stage: string,
@@ -201,13 +231,13 @@ async function sendNativeOnce(
   send: typeof safeRequest,
   mention?: string,
 ) {
-  const prior = await existingMessage(channel, run, stage, since, send);
+  const prior = await existingMessage(links, channel, run, stage, since, send);
   if (prior) return prior.id;
   const message = await request(
     `/channels/${channel}/messages`,
     "POST",
     {
-      ...renderDiscord(result, origin, nonce(run.id, stage)),
+      ...renderDiscord(result, origin, nonce(run.id, stage), links),
       nonce: nonce(run.id, stage),
       enforce_nonce: true,
       allowed_mentions: { parse: [], ...(mention ? { users: [mention] } : {}) },
@@ -227,7 +257,7 @@ async function threadReport(
   events: Activity[],
 ): Promise<RunReport> {
   const [findings, coverage, resources, worker] = await Promise.all([
-    store.forRun("finding", run.id),
+    findingsToShare(store, run),
     store.forRun("coverage", run.id),
     store.forRun("resource", run.id),
     store.query("SELECT state FROM lux_jobs WHERE owner=$1 AND run_id=$2", [
@@ -264,7 +294,15 @@ async function updateActivity(
   origin: string,
   send: typeof safeRequest,
 ) {
-  const previous = await existingMessage(thread, run, "activity", since, send);
+  const links = await messageLinks(origin, "discord", store, [run.id]);
+  const previous = await existingMessage(
+    links,
+    thread,
+    run,
+    "activity",
+    since,
+    send,
+  );
   // A reader paging through history keeps their place until they return to Newest.
   const olderPage = (value: unknown): boolean => {
     if (!value || typeof value !== "object") return false;
@@ -283,7 +321,8 @@ async function updateActivity(
   };
   const [events, evidence] = await Promise.all([
     store.forRun("event", run.id),
-    store.forRun("evidence", run.id, false),
+    // The activity never shows model steps.
+    store.forRun("evidence", run.id, false, { trace: false }),
   ]);
   const activity = recordedRunActivity(displayActivity(events, evidence));
   // Empty -> recorded: create history; recorded -> recorded: update unless the
@@ -318,6 +357,7 @@ async function updateActivity(
     },
     origin,
     nonce(run.id, "activity"),
+    links,
   );
   if (
     previous &&
@@ -347,6 +387,10 @@ async function processThread(
   const run = await store.get("run", row.run_id);
   const origin = process.env.APP_ORIGIN;
   ensure(origin, "APP_ORIGIN is required.", 503);
+  const links = await messageLinks(origin, "discord", store, [
+    run.id,
+    run.agentId,
+  ]);
   const hook = (
     await store.query(
       "SELECT discord_channel_id,mention_id,target_box FROM lux_webhooks WHERE id=$1 AND owner=$2",
@@ -394,10 +438,11 @@ async function processThread(
   let root = row.root_id;
   if (!root) {
     root = await sendOnce(
+      links,
       channel,
       run,
       "root",
-      discordRunRootContent("queued", run, origin),
+      discordRunRootContent("queued", run, origin, undefined, links),
       row.created_at,
       undefined,
       send,
@@ -465,7 +510,13 @@ async function processThread(
       `/channels/${channel}/messages/${root}`,
       "PATCH",
       {
-        content: discordRunRootContent("running", run, origin),
+        content: discordRunRootContent(
+          "running",
+          run,
+          origin,
+          undefined,
+          links,
+        ),
         flags: 1 << 2,
         allowed_mentions: { parse: [] },
       },
@@ -482,7 +533,13 @@ async function processThread(
       `/channels/${channel}/messages/${root}`,
       "PATCH",
       {
-        content: discordRunRootContent("outcome", run, origin, report.findings),
+        content: discordRunRootContent(
+          "outcome",
+          run,
+          origin,
+          report.findings,
+          links,
+        ),
         flags: 1 << 2,
         allowed_mentions: { parse: [] },
       },
@@ -490,6 +547,11 @@ async function processThread(
     );
     const mention = hook.mention_id || undefined;
     await sendNativeOnce(
+      await messageLinks(origin, "discord", store, [
+        run.id,
+        run.agentId,
+        ...report.findings.map((item) => item.duplicateOf || item.id),
+      ]),
       thread,
       run,
       "blocked",
@@ -520,13 +582,24 @@ async function processThread(
       `/channels/${channel}/messages/${root}`,
       "PATCH",
       {
-        content: discordRunRootContent("outcome", run, origin, report.findings),
+        content: discordRunRootContent(
+          "outcome",
+          run,
+          origin,
+          report.findings,
+          links,
+        ),
         flags: 1 << 2,
         allowed_mentions: { parse: [] },
       },
       send,
     );
     await sendNativeOnce(
+      await messageLinks(origin, "discord", store, [
+        run.id,
+        run.agentId,
+        ...report.findings.map((item) => item.duplicateOf || item.id),
+      ]),
       thread,
       run,
       "final",
