@@ -128,6 +128,9 @@ try {
     }
     await page.goto(app.origin);
     await homepageSignIn(page);
+    // Next writes the opened address again as it starts, which can drop a
+    // fragment that came before. test/site-details-browser.ts covers that.
+    await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
     await page.evaluate((id) => {
       window.location.hash = `run/${id}`;
     }, run.id);
