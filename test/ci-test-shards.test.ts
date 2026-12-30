@@ -28,14 +28,13 @@ test("equal duration estimates preserve the seeded input order", () => {
   );
 });
 
-test("service machines with other work get less hosted work and keep their receipts", () => {
+test("the service machine with other work gets less hosted work and keeps its receipt", () => {
   const files = Array.from({ length: 18 }, (_, i) => String(i));
   const times = Object.fromEntries(files.map((file) => [file, 120_000]));
   const groups = balancedTestShards(files, times, 4, "hosted");
-  // The first also runs the worker checks, and the last some unit tests.
-  const [first, second, third, last] = groups.map((group) => group.length);
-  for (const shared of [first!, last!])
-    assert(shared >= 1 && shared < Math.min(second!, third!));
+  // The first also builds the worker image and runs the worker checks.
+  const [first, ...others] = groups.map((group) => group.length);
+  assert(first! >= 1 && first! < Math.min(...others));
   assert.deepEqual(groups.flat().sort(), [...files].sort());
   assert.deepEqual(
     balancedTestShards(files.slice(0, 4), {}, 4, "hosted").map(
