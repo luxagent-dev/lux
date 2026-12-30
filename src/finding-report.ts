@@ -104,8 +104,17 @@ export async function reportAttachments(
   selected: AttachmentSelection,
 ) {
   const attachments = [];
-  for (const item of selected) {
-    const evidence = await store.get("evidence", item.evidenceId);
+  const records: Promise<Evidence>[] = [];
+  for (const [index, item] of selected.entries()) {
+    // Each record can hold a picture, so download a few at a time.
+    if (index % 8 === 0)
+      for (const { evidenceId } of selected.slice(index, index + 8)) {
+        const record = (async () => store.get("evidence", evidenceId))();
+        // The first problem in the list is the one reported, below.
+        record.catch(() => {});
+        records.push(record);
+      }
+    const evidence = await records[index]!;
     ensure(
       evidence.runId === finding.runId,
       "Attachment is outside this finding's run.",
@@ -149,13 +158,15 @@ export async function saveAttachments(
   input: unknown,
 ) {
   const { attachments } = attachmentSelectionSchema.parse(input);
-  return store.transaction(async () => {
-    const finding = await store.get("finding", findingId);
-    await reportAttachments(store, finding, attachments);
-    return store.update("finding", findingId, {
-      reportAttachments: attachments,
-    });
-  });
+  // A saved record never changes, so the workspace is not held for the downloads.
+  await reportAttachments(
+    store,
+    await store.get("finding", findingId),
+    attachments,
+  );
+  return store.transaction(async () =>
+    store.update("finding", findingId, { reportAttachments: attachments }),
+  );
 }
 export async function findingReport(store: Storage, findingId: string) {
   const raw = await store.get("finding", findingId);
