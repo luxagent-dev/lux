@@ -129,13 +129,17 @@ async function syncMember(
       );
       if (!saved.rowCount) return;
     }
-    const user = await clerkClient()
-      .users.getUser(requirePersonId(actor))
-      .catch((error) => {
-        if (error.status === 404) return null;
-        throw error;
-      });
-    const member = await nativeMember(current.organization_id, actor);
+    // The workspace is held until both answers are here, so a later event can't
+    // save its newer answer first.
+    const [user, member] = await Promise.all([
+      clerkClient()
+        .users.getUser(requirePersonId(actor))
+        .catch((error) => {
+          if (error.status === 404) return null;
+          throw error;
+        }),
+      nativeMember(current.organization_id, actor),
+    ]);
     const roles = directoryInput.shape.roles.parse(current.roles);
     let role = member && roles[member.role];
     try {
