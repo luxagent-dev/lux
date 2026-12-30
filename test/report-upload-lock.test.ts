@@ -22,6 +22,8 @@ test(
     const storage = await enterpriseStorage();
     process.env.DATABASE_URL = db.url;
     process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+    // With this set, every database write also saves a time to storage.
+    delete process.env.CRON_SECRET;
     const pool = database();
     const store = new PostgresStore(`clerk:user_${randomUUID()}`, pool);
     const bug = (name: string) => ({
