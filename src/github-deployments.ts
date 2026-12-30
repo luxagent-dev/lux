@@ -755,6 +755,37 @@ export async function changeDeploymentRule(
   enabled: boolean | null,
 ) {
   const uuid = z.string().uuid().parse(ruleId);
+  const allowed = async () => {
+    await requireAccountNotDeleted(store);
+    const current = await store.query(
+      "SELECT agent_id,installation_id,repository_id,repository_name FROM lux_deployment_rules WHERE owner=$1 AND id=$2",
+      [store.owner, uuid],
+    );
+    const rule = current.rows[0];
+    ensure(rule, "Deployment rule not found.", 404);
+    const agent = await store.get("agent", rule.agent_id);
+    requireAutomationAuthority(store, agent.automationId);
+    ensure(
+      agent.maxCostCents && agent.maxCostCents > 0,
+      "Set a cost limit on this agent first.",
+      409,
+    );
+    return rule;
+  };
+  // GitHub can be slow, so ask before holding the account.
+  const checked = enabled ? await allowed() : undefined;
+  if (checked) {
+    const repository = await github(
+      gh.repositoryId,
+      `/repos/${checked.repository_name}`,
+      await userAccessToken(store, checked.installation_id),
+    );
+    ensure(
+      repository.id === Number(checked.repository_id),
+      "GitHub repository access changed.",
+      409,
+    );
+  }
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
     if (enabled === null) {
@@ -764,27 +795,13 @@ export async function changeDeploymentRule(
       );
       ensure(deleted.rowCount, "Deployment rule not found.", 404);
     } else {
-      if (enabled) {
-        const current = await store.query(
-          "SELECT agent_id,installation_id,repository_id,repository_name FROM lux_deployment_rules WHERE owner=$1 AND id=$2",
-          [store.owner, uuid],
-        );
-        ensure(current.rows[0], "Deployment rule not found.", 404);
-        const agent = await store.get("agent", current.rows[0].agent_id);
-        requireAutomationAuthority(store, agent.automationId);
+      if (checked) {
+        const rule = await allowed();
         ensure(
-          agent.maxCostCents && agent.maxCostCents > 0,
-          "Set a cost limit on this agent first.",
-          409,
-        );
-        const repository = await github(
-          gh.repositoryId,
-          `/repos/${current.rows[0].repository_name}`,
-          await userAccessToken(store, current.rows[0].installation_id),
-        );
-        ensure(
-          repository.id === Number(current.rows[0].repository_id),
-          "GitHub repository access changed.",
+          rule.installation_id === checked.installation_id &&
+            rule.repository_id === checked.repository_id &&
+            rule.repository_name === checked.repository_name,
+          "This deployment rule changed. Try again.",
           409,
         );
       }
@@ -930,6 +947,35 @@ async function startProductionDeployment(
   delivery?: { statusId: number; repository: string; installationId: number },
 ) {
   let deployedProject: string | undefined;
+  const readRepository = async (installationId: number, name: string) =>
+    github(
+      gh.repositoryId,
+      `/repos/${name}`,
+      await userAccessToken(account, installationId),
+    );
+  // GitHub can be slow, so ask before holding the account. Skip it for an event
+  // that will not start a run.
+  const next = (
+    await account.query(
+      `SELECT r.installation_id,e.retry_repository FROM lux_deployment_rules r
+       LEFT JOIN lux_deployment_events e ON e.rule_id=r.id AND e.deployment_id=$3
+       WHERE r.owner=$1 AND r.id=$2 AND r.enabled AND r.environment='production'
+         AND CASE WHEN $4::bigint IS NULL
+           THEN e.result='pending' AND e.next_attempt_at<=now() AND e.retry_installation_id=r.installation_id
+           ELSE e.rule_id IS NULL AND r.installation_id=$4 END
+         AND (SELECT count(*) FROM lux_deployment_events d WHERE d.rule_id=r.id AND d.result='queued'
+           AND d.created_at>now()-interval '24 hours')<r.max_runs_per_day`,
+      [account.owner, ruleId, deploymentId, delivery?.installationId ?? null],
+    )
+  ).rows[0];
+  const asked =
+    next &&
+    readRepository(
+      next.installation_id,
+      delivery?.repository ?? next.retry_repository,
+    );
+  // The failure is saved on the event below.
+  await asked?.catch(() => {});
   await account.transaction(async () => {
     const current = (
       await account.query(
@@ -990,11 +1036,8 @@ async function startProductionDeployment(
     }
     await account.query("SAVEPOINT deployment_admission");
     try {
-      const repository = await github(
-        gh.repositoryId,
-        `/repos/${repositoryName}`,
-        await userAccessToken(account, current.installation_id),
-      );
+      const repository = await (asked ??
+        readRepository(current.installation_id, repositoryName));
       ensure(
         repository.id === Number(current.repository_id),
         "GitHub repository access changed.",
