@@ -44254,6 +44254,15 @@
         ]
       },
       "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52763879439 and bun run release:diagnose before retrying."
+    },
+    {
+      "number": 1985,
+      "head": "d0ab90db114db63432d6e6ddb61a091f4fbbab23",
+      "devSha": "d0ab90db114db63432d6e6ddb61a091f4fbbab23",
+      "phase": "queued",
+      "queuedAt": "2026-12-30T14:00:48.371Z",
+      "requestedAt": "2026-12-30T14:00:34.000Z",
+      "separateRelease": false
     }
   ],
   "release": null,
