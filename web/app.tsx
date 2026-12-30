@@ -947,7 +947,12 @@ export function Dashboard({
   }, [request]);
 
   const refresh = useCallback(
-    (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
+    (
+      forceQueueFinding = false,
+      stateOnly = false,
+      ifChanged = false,
+      routeOnly = false,
+    ) => {
       // Queued -> workspace read (with the run, agent or finding page's
       // reads) -> current route read -> settled.
       // Navigation skips obsolete route reads; workspace updates still publish.
@@ -1001,14 +1006,14 @@ export function Dashboard({
           read?.catch(() => undefined);
         try {
           const revision = ifChanged ? stateRevision.current : undefined;
-          const next = await request<
-            State | { revision: string; unchanged: true }
-          >(
-            revision === undefined
-              ? "/api/state"
-              : `/api/state?revision=${encodeURIComponent(revision)}`,
-          );
-          const changed = "unchanged" in next ? undefined : next;
+          const next = routeOnly
+            ? undefined
+            : await request<State | { revision: string; unchanged: true }>(
+                revision === undefined
+                  ? "/api/state"
+                  : `/api/state?revision=${encodeURIComponent(revision)}`,
+              );
+          const changed = next && "unchanged" in next ? undefined : next;
           if (changed) {
             stateRevision.current = changed.revision;
             csrf.current = changed.csrf;
@@ -1324,9 +1329,12 @@ export function Dashboard({
       initialRead.current = false;
       const { name } = routeRef.current;
       if (name === "findings") return;
-      // The workspace came with the page. Only these pages read more with it.
-      if (stateRef.current && !["run", "agent", "finding"].includes(name))
+      // The workspace came with the page. Only these pages read more.
+      if (stateRef.current) {
+        if (["run", "agent", "finding"].includes(name))
+          void refresh(false, false, false, true);
         return;
+      }
     }
     // Navigation only needs the workspace when it changed.
     void refresh(false, false, true);
