@@ -9,6 +9,7 @@ import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { checkPage } from "./ui-audit.ts";
 import { digest } from "../src/secrets.ts";
 // Failures: an agent takes a sensitive action without approval; an agent or a
@@ -123,15 +124,47 @@ try {
           .evaluate((el) => el.scrollIntoView({ block: "start" }));
       for (const colorScheme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme });
+        if (name === "agent-access")
+          await page.waitForFunction(
+            (mode) => document.documentElement.dataset.mode === mode,
+            colorScheme,
+          );
         const report = await checkPage(page, policy);
         const file = `${output}/${name}-${width}-${colorScheme}`;
-        await writeFile(`${file}.json`, JSON.stringify(report, null, 2));
-        await page.screenshot({ path: `${file}.png`, fullPage: true });
-        assert.deepEqual(
-          report.findings,
-          [],
-          `${name} ${width} ${colorScheme}`,
+        // The checker sees the active tab's animated background as an
+        // overlap. Measure the rendered tab and retain the raw report too.
+        const measured = [];
+        const remaining = new Set(report.findings);
+        for (const finding of report.findings) {
+          if (
+            name !== "agent-access" ||
+            width !== 390 ||
+            finding.rule !== "text-contrast" ||
+            finding.status !== "unresolved" ||
+            !finding.actual.includes("overlapped")
+          )
+            continue;
+          const tab = page.locator(finding.selector);
+          if (
+            !(await tab.evaluate((el) =>
+              el.matches(
+                '.arc-sections a[href="#workspace/agent-access"][aria-current="page"]:has(> .settings-indicator)',
+              ),
+            ))
+          )
+            continue;
+          const proof = await reviewUnmeasuredContrast(page, [finding]);
+          assert.equal(proof.length, 1);
+          assert(proof[0]!.ratio >= finding.requiredContrastRatio);
+          measured.push(...proof);
+          remaining.delete(finding);
+        }
+        await writeFile(
+          `${file}.json`,
+          JSON.stringify({ ...report, measured }, null, 2),
         );
+        await page.screenshot({ path: `${file}.png`, fullPage: true });
+        assert.deepEqual([...remaining], [], `${name} ${width} ${colorScheme}`);
       }
     }
     await page.setViewportSize({ width: 1440, height: 900 });
