@@ -404,6 +404,12 @@ test("confirmation follows the current agents, workspace and request", async () 
 test("provider keys are checked before listing schedules", async () => {
   const { store, agent, defaults } = fixture();
   await assert.rejects(request(store, path, bulk), /needs an OpenAI key/);
+  delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
+  try {
+    await assert.rejects(request(store, path, bulk), /needs an OpenAI key/);
+  } finally {
+    process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "offline-test";
+  }
   await store.update("agent", agent.id, {
     execution: "local_worker",
     connectorId: randomUUID(),

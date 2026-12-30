@@ -75,10 +75,21 @@ export async function requirePayableModel(
   if (!hostedCreditsEnabled()) return;
   if (current && modelProvider(current.model) === provider) return;
   if (hostedCreditKey(provider) && agent.execution !== "local_worker") return;
+  await requireSavedModelKey(store, agent.model ?? DEFAULT_MODEL);
+}
+
+export async function requireSavedModelKey(
+  store: PostgresStore,
+  model: ModelId,
+) {
+  const provider = modelProvider(model);
   const { keys } = await providerKeyCatalog(store);
   if (keys.some((key) => key.provider === provider)) return;
+  const next = hostedCreditsEnabled()
+    ? "Save one first, or choose a Claude model in the hosted sandbox to pay with Lux credits."
+    : "Save one first.";
   throw new UserError(
-    `${MODELS[agent.model ?? DEFAULT_MODEL].name} needs ${providerKeyName(provider)}. Save one first, or choose a Claude model in the hosted sandbox to pay with Lux credits.`,
+    `${MODELS[model].name} needs ${providerKeyName(provider)}. ${next}`,
     409,
   );
 }

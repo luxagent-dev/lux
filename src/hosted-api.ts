@@ -174,6 +174,7 @@ import {
   accountDefaultModel,
   payableModel,
   requirePayableModel,
+  requireSavedModelKey,
   withDefaultModel,
 } from "./default-model.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
@@ -2222,7 +2223,7 @@ async function handleHostedAPI(
         requireAvailableExecution(patch.execution);
       return store.transaction(async () => {
         await requireAccountNotDeleted(store);
-        if (patch.model) {
+        if (patch.model)
           ensure(
             allowedWorkspaceModels(await workspacePolicy(store)).includes(
               patch.model,
@@ -2230,10 +2231,11 @@ async function handleHostedAPI(
             "Choose a model allowed by workspace policy.",
             403,
           );
-          await requirePayableModel(store, { model: patch.model });
-        }
-        if (!applyToExistingAgents || !patch.model)
+        if (!applyToExistingAgents || !patch.model) {
+          if (patch.model)
+            await requirePayableModel(store, { model: patch.model });
           return send(await patchLaunchDefaults(store, patch));
+        }
         const model = patch.model;
         const updated: { id: string; name: string }[] = [];
         const skipped: { id: string; name: string; reason: "archived" }[] = [];
@@ -2246,14 +2248,10 @@ async function handleHostedAPI(
         const agents: Agent[] = rows.rows
           .filter((row) => !row.archived)
           .map((row) => row.data);
-        for (const agent of agents) requireSchedulePermission(access, agent);
         const plan = schedulePaymentPlan(owner, { ...patch, model }, agents);
-        // A local worker needs a key even for a model covered in the hosted sandbox.
-        if (supportsCredits(model) && plan.schedules.length)
-          await requirePayableModel(store, {
-            model,
-            execution: "local_worker",
-          });
+        if (plan.schedules.length) await requireSavedModelKey(store, model);
+        else await requirePayableModel(store, { model });
+        for (const agent of agents) requireSchedulePermission(access, agent);
         if (
           (plan.schedules.length || confirmScheduleChanges !== undefined) &&
           confirmScheduleChanges !== plan.revision
