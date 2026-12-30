@@ -9,8 +9,8 @@ import { Mark } from "./marks.tsx";
 import { LogoMark } from "./ui.tsx";
 
 /**
- * One bar across the top of every public page. It is clear at the top of the page and gets a
- * background once the page scrolls. Phones and tablets get the links in a list.
+ * One bar across the top of every public page. The phone homepage stays opaque. Other bars
+ * gain a background as the page scrolls. Phones and tablets get the links in a list.
  */
 export function Nav({
   brand,
@@ -36,14 +36,25 @@ export function Nav({
   const [scrolled, setScrolled] = useState(false);
   const [listed, setListed] = useState(false);
   const burger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const listId = useId();
 
   useEffect(() => {
     const read = () => setScrolled(window.scrollY > 8);
-    read();
-    window.addEventListener("scroll", read, { passive: true });
-    return () => window.removeEventListener("scroll", read);
-  }, []);
+    const wide = window.matchMedia("(min-width: 1024px)");
+    const sync = () => {
+      window.removeEventListener("scroll", read);
+      if (atHome && !wide.matches) return;
+      read();
+      window.addEventListener("scroll", read, { passive: true });
+    };
+    sync();
+    wide.addEventListener("change", sync);
+    return () => {
+      wide.removeEventListener("change", sync);
+      window.removeEventListener("scroll", read);
+    };
+  }, [atHome]);
 
   useLayoutEffect(() => {
     setListed(false);
@@ -62,13 +73,15 @@ export function Nav({
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       shut();
-      burger.current?.focus();
     };
     root.style.overflow = "hidden";
     for (const el of rest) el.inert = true;
+    const trigger = burger.current;
+    list.current?.querySelector("a")?.focus();
     wide.addEventListener("change", shut);
     document.addEventListener("keydown", key);
     return () => {
+      trigger?.focus({ preventScroll: true });
       root.style.overflow = "";
       for (const el of rest) el.inert = false;
       wide.removeEventListener("change", shut);
@@ -79,6 +92,7 @@ export function Nav({
   return (
     <header
       className="bar"
+      data-home={atHome || undefined}
       data-solid={scrolled || listed || undefined}
       data-listed={listed || undefined}
     >
@@ -135,7 +149,7 @@ export function Nav({
           </button>
         </div>
       </nav>
-      <div id={listId} className="bar-list" inert={!listed}>
+      <div ref={list} id={listId} className="bar-list" inert={!listed}>
         <ul onClick={() => setListed(false)}>
           {[...links, github].map((link) => (
             <li key={link.href}>
@@ -145,7 +159,6 @@ export function Nav({
           <li className="for-visitors">
             <a href={signIn.href}>{signIn.label}</a>
           </li>
-          {/* With large text the button of the bar is smaller than the rest. */}
           <li className="bar-more for-visitors">
             <a href={start.href}>{start.label}</a>
           </li>

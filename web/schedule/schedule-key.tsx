@@ -6,6 +6,7 @@ import {
   PROVIDERS,
   modelProvider,
   providerKeyName,
+  supportsCredits,
   type ModelId,
   type ProviderId,
 } from "../../src/models.ts";
@@ -27,8 +28,7 @@ export const creditsOffered = (
 ) =>
   !!state.hosted &&
   !!state.prepaid &&
-  modelProvider(agent?.model) === "anthropic" &&
-  agent?.execution !== "local_worker";
+  supportsCredits(agent?.model, agent?.execution);
 
 /** The Claude model an agent could switch to so that Lux credits can pay. */
 export function creditsModel(

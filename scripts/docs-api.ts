@@ -9,11 +9,13 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as z from "zod";
 import { customerGuide } from "../src/customer-guide.ts";
+import { accessLevels, scopes } from "../src/customer-permissions.ts";
 import {
   customerInputSchemas,
   customerQuerySchemas,
 } from "../src/customer-inputs.ts";
 import { workspaceAccess } from "../src/workspace-access.ts";
+import { workspacePermission } from "../src/workspace-permissions.ts";
 import { workspaceRoleLabels } from "../src/workspace-roles.ts";
 
 const content = join(import.meta.dirname, "../docs/content");
@@ -44,11 +46,22 @@ function operation(id: string) {
   if (!known || path.startsWith("/operator"))
     throw new Error(`The docs show ${id}, which is not a public operation.`);
   const access = workspaceAccess(method, path);
+  const companyPermission = workspacePermission(method, path, "admin");
+  const companyToken =
+    access !== "person" && companyPermission !== known[2]
+      ? accessLevels(scopes).find((level) =>
+          level.scopes.includes(companyPermission),
+        )
+      : undefined;
   const query = customerQuerySchemas[id];
   const fields = query ? jsonSchema(query) : {};
   const body = customerInputSchemas[id];
   return {
     "x-permission": known[2],
+    ...(companyToken && {
+      "x-company-permission": companyPermission,
+      "x-company-token": companyToken.label,
+    }),
     "x-roles":
       access === "person"
         ? []

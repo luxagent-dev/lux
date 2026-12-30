@@ -72,6 +72,16 @@ export const runMarkupPercent = (run: Run) =>
   run.billing?.markupPercent ??
   (run.prepaidBudgetCents ? PREPAID_MARKUP_PERCENT : 0);
 
+export const insufficientCredits = "Add prepaid credits before starting a run.";
+
+export async function availableCreditMicros(store: PostgresStore) {
+  const result = await store.query(
+    "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
+    [store.owner],
+  );
+  return Number(result.rows[0]?.available_usd_micros || 0);
+}
+
 export async function reservePrepaid(store: PostgresStore, run: Run) {
   if (
     runBillingMode(run) !== "prepaid" ||
@@ -98,11 +108,7 @@ export async function reservePrepaid(store: PostgresStore, run: Run) {
        AND NOT payment_blocked AND available_usd_micros >= $2 RETURNING owner`,
     [store.owner, reserved],
   );
-  ensure(
-    result.rowCount === 1,
-    "Add prepaid credits before starting a run.",
-    402,
-  );
+  ensure(result.rowCount === 1, insufficientCredits, 402);
   await store.query(
     `INSERT INTO lux_prepaid_reservations(run_id,owner,reserved_usd_micros)
      VALUES($1,$2,$3)`,

@@ -2433,6 +2433,12 @@ export function createServer(db: Db, onChange: () => void) {
       return json({ requested: true });
     if (path === "/api/account/launch-defaults") {
       if (method === "PATCH" || method === "PUT") {
+        ensure(
+          !input.applyToExistingAgents &&
+            input.confirmScheduleChanges === undefined,
+          "This action isn’t available in the demo.",
+          404,
+        );
         if (typeof input.model === "string")
           db.launchDefaults.model = currentModel(
             input.model as typeof db.launchDefaults.model,
@@ -2440,8 +2446,6 @@ export function createServer(db: Db, onChange: () => void) {
         if (typeof input.verificationMaxMinutes === "number")
           db.launchDefaults.verificationMaxMinutes =
             input.verificationMaxMinutes;
-        if (input.applyToExistingAgents)
-          for (const item of db.agents) item.model = db.launchDefaults.model;
         bump();
       }
       return json(db.launchDefaults);

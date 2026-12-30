@@ -1330,7 +1330,7 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   await page.getByRole("heading", { name: "Dashboard" }).waitFor();
   // The old public address still opens the homepage for a member.
   await page.goto(`${app.origin}/home`);
-  await openReview(page);
+  await openReview(page, name);
   // The link works as soon as the server sends it, before React takes over.
   let send = () => {};
   const scripts = new Promise<void>((resolve) => (send = resolve));
@@ -1341,7 +1341,7 @@ async function signedIn(name: string, options: BrowserContextOptions) {
     await route.continue();
   });
   await page.goto(`${app.origin}/home`, { waitUntil: "commit" });
-  await openReview(page, () => {
+  await openReview(page, name, () => {
     send();
     assert.ok(held > 0, "No page scripts were held back.");
   });
@@ -1386,13 +1386,36 @@ const shownReview = (page: Page) =>
     })
     .filter({ visible: true });
 
-async function openReview(page: Page, sendScripts?: () => void) {
+async function openReview(page: Page, name: string, sendScripts?: () => void) {
   const product = page.getByRole("region", { name: "Product" });
   await product.waitFor();
-  await page
-    .getByRole("link", { name: "Dashboard", exact: true })
-    .first()
-    .waitFor();
+  await page.locator("html[data-signed-in]").waitFor();
+  const bar = page.getByRole("banner");
+  const dashboard = bar.getByRole("link", { name: "Dashboard", exact: true });
+  if (name === "phone") {
+    assert.equal(await dashboard.count(), 0);
+    const menu = bar.getByRole("button", { name: "Menu" });
+    await menu.waitFor();
+    // Before React starts the menu is inert, but its member link is already there.
+    await bar
+      .locator(".bar-list")
+      .getByRole("link", {
+        name: "Dashboard",
+        exact: true,
+        includeHidden: true,
+      })
+      .waitFor({ state: "attached" });
+    if (!sendScripts) await menu.tap();
+  }
+  if (name !== "phone" || !sendScripts) await dashboard.waitFor();
+  assert.equal(
+    await bar.getByRole("link", { name: /Sign in|Get started/ }).count(),
+    0,
+  );
+  if (name === "phone" && !sendScripts) {
+    await page.keyboard.press("Escape");
+    await dashboard.waitFor({ state: "hidden" });
+  }
   await page
     .getByRole("link", { name: "Refuse API keys of removed users" })
     .click();
@@ -1768,12 +1791,12 @@ async function largeText() {
             : [];
         }),
       );
-      assert.equal(shown.length, 3, what);
+      assert.equal(shown.length, path ? 3 : 2, what);
       for (const { name, inside } of shown)
         assert.ok(inside, `${name} runs off ${what}.`);
       assert.equal(
         await bar.locator(".wordmark").isVisible(),
-        standard === 16,
+        !path || standard === 16,
         what,
       );
       if (path && path !== "sign-in")

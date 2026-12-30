@@ -128,7 +128,7 @@ import {
   providerKeyStatus,
   changeProviderKey,
 } from "./account-provider-keys.ts";
-import { modelProvider, PROVIDERS } from "./models.ts";
+import { modelProvider, PROVIDERS, supportsCredits } from "./models.ts";
 import { listGeneratedFiles, readGeneratedFile } from "./generated-files.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import {
@@ -173,6 +173,7 @@ import {
   accountDefaultModel,
   payableModel,
   requirePayableModel,
+  schedulePaymentPlan,
   withDefaultModel,
 } from "./default-model.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
@@ -264,6 +265,7 @@ import {
   saveDeploymentRule,
 } from "./github-deployments.ts";
 import {
+  availableCreditMicros,
   creditUnavailableReason,
   hostedCreditsEnabled,
   requireSchedulePayment,
@@ -2214,23 +2216,26 @@ async function handleHostedAPI(
   }
   if (path === "/api/account/launch-defaults") {
     if (method === "PATCH") {
-      const { applyToExistingAgents, ...patch } =
+      const { applyToExistingAgents, confirmScheduleChanges, ...patch } =
         launchDefaultsPatchSchema.parse(await jsonBody(request));
       if (patch.execution !== undefined)
         requireAvailableExecution(patch.execution);
-      if (patch.model)
-        ensure(
-          allowedWorkspaceModels(await workspacePolicy(store)).includes(
-            patch.model,
-          ),
-          "Choose a model allowed by workspace policy.",
-          403,
-        );
-      if (patch.model) await requirePayableModel(store, { model: patch.model });
       return store.transaction(async () => {
         await requireAccountNotDeleted(store);
-        const defaults = await patchLaunchDefaults(store, patch);
-        if (!applyToExistingAgents) return send(defaults);
+        if (patch.model)
+          ensure(
+            allowedWorkspaceModels(await workspacePolicy(store)).includes(
+              patch.model,
+            ),
+            "Choose a model allowed by workspace policy.",
+            403,
+          );
+        if (!applyToExistingAgents || !patch.model) {
+          if (patch.model)
+            await requirePayableModel(store, { model: patch.model });
+          return send(await patchLaunchDefaults(store, patch));
+        }
+        const model = patch.model;
         const updated: { id: string; name: string }[] = [];
         const skipped: { id: string; name: string; reason: "archived" }[] = [];
         const rows = await store.query(
@@ -2239,6 +2244,31 @@ async function handleHostedAPI(
           WHERE a.owner=$1 AND a.kind='agent' ORDER BY a.sequence`,
           [owner],
         );
+        const agents: Agent[] = rows.rows
+          .filter((row) => !row.archived)
+          .map((row) => row.data);
+        const plan = await schedulePaymentPlan(
+          store,
+          { ...patch, model },
+          agents,
+        );
+        for (const agent of agents) requireSchedulePermission(access, agent);
+        if (
+          (plan.schedules.length || confirmScheduleChanges !== undefined) &&
+          confirmScheduleChanges !== plan.revision
+        )
+          return send(
+            {
+              code: "schedule_payment_confirmation_required",
+              error: plan.schedules.length
+                ? "Use the API or CLI to review and confirm which agents will switch from Lux credits to a provider key."
+                : "The plan changed. No agents would switch payment methods. Repeat the request without confirmScheduleChanges.",
+              ...plan,
+            },
+            409,
+          );
+        const switching = new Set(plan.schedules.map(({ id }) => id));
+        const defaults = await patchLaunchDefaults(store, patch);
         for (const { data: agent, archived } of rows.rows) {
           const item = { id: agent.id, name: agent.name };
           if (archived) {
@@ -2253,14 +2283,11 @@ async function handleHostedAPI(
               method: "PATCH",
               headers: request.headers,
               body: JSON.stringify({
-                model: patch.model,
-                ...(modelProvider(agent.model) !== modelProvider(patch.model!)
+                model,
+                ...(modelProvider(agent.model) !== modelProvider(model)
                   ? { providerKeyId: null }
                   : {}),
-                // Credits can't pay for every model, and one schedule must not
-                // stop the change.
-                ...(agent.schedulePaymentMethod === "prepaid" &&
-                creditUnavailableReason(patch.model!)
+                ...(switching.has(agent.id)
                   ? { schedulePaymentMethod: "customer_key" }
                   : {}),
               }),
@@ -2693,14 +2720,10 @@ async function handleHostedAPI(
       if (!input.connectorId) requireAvailableExecution(input.execution);
       await requireAgentExecution(store, input);
       const existing = id ? await store.get("agent", id) : undefined;
-      // An agent already on credits stays editable if this server turns them off.
-      if (
-        existing?.schedulePaymentMethod !== "prepaid" ||
-        existing.model !== input.model ||
-        existing.execution !== input.execution
-      )
+      if (!id) {
         requireSchedulePayment(input);
-      await requirePayableModel(store, input, existing);
+        await requirePayableModel(store, input);
+      }
       if (access && input.software) {
         ensure(
           isCatalogPlan(input.software) ||
@@ -2729,6 +2752,15 @@ async function handleHostedAPI(
             "These settings changed. Review the target and limits again.",
             412,
           );
+          // Resolve the payer under the same lock as the save.
+          if (current.schedulePaymentMethod)
+            input.schedulePaymentMethod ??= current.schedulePaymentMethod;
+          if (
+            current.schedulePaymentMethod !== "prepaid" ||
+            !supportsCredits(input.model, input.execution)
+          )
+            requireSchedulePayment(input);
+          await requirePayableModel(store, input, current);
           // PUT keeps an omitted identity. Check it before the model-only
           // shortcut too, and authorize both sides of a replacement.
           await authorizeAutomationEdit(store, current, input);
@@ -2797,7 +2829,6 @@ async function handleHostedAPI(
           // The verification time limit has its own endpoint, and the settings
           // editor does not send it, so a PUT that omits it keeps it.
           providerKeyId: input.providerKeyId ?? undefined,
-          schedulePaymentMethod: input.schedulePaymentMethod,
           inputFiles: input.inputFiles,
           apiCredentials: input.apiCredentials,
           execution: input.execution,
@@ -2989,14 +3020,7 @@ async function handleHostedAPI(
             : `${PROVIDERS[selectedProvider]} billing key "${openaiKey.id}" is unavailable. Choose a saved, validated key in account settings.`),
     });
     if (paymentMethod === "prepaid" && !creditReason) {
-      const balance = Number(
-        (
-          await store.query(
-            "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
-            [owner],
-          )
-        ).rows[0]?.available_usd_micros || 0,
-      );
+      const balance = await availableCreditMicros(store);
       const needed = (result.agent.maxCostCents || 0) * 10000;
       result.checks.push({
         label: "Credits",

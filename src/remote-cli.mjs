@@ -29,6 +29,10 @@ To choose a model and execution in one request:
 To copy an agent: api POST /agents/<ID>/copy '{"name":"Copy","start":true}'
 Use execution "local_worker" with local Lux and Podman, or "openai_hosted".
 List model choices with models. Launch with --model <model>.
+If a model change lists agents switching from Lux credits to a provider key,
+check the key name and schedule status for each agent. To confirm, repeat
+the request with confirmScheduleChanges set to the returned revision.
+If schedules is empty, repeat the request without confirmScheduleChanges.
 Use keys to list billing accounts, key <agent> <alias|reset> to set an agent,
 and default-key <provider> <alias> to set a default. Launch or run with --key <alias>.
 
@@ -101,21 +105,26 @@ export async function remoteCli(args = process.argv.slice(2)) {
               ...positional.slice(1).map((part) => JSON.stringify(part)),
             ].join(" ")
           : positional.join(" ");
-  const advanced = await resolveAdvancedCommand(advancedText, async (name) => {
-    const response = await fetch(new URL("/api/v1/history/search", base), {
-      method: "POST",
-      body: JSON.stringify({ kind: "agent", name, pageSize: 2 }),
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      redirect: "error",
-      signal: AbortSignal.timeout(30000),
-    });
-    const data = await response.json();
-    if (!response.ok) throw Error(data.error || "Could not resolve the agent.");
-    return data.items;
-  });
+  const advanced = await resolveAdvancedCommand(
+    advancedText,
+    async (name) => {
+      const response = await fetch(new URL("/api/v1/history/search", base), {
+        method: "POST",
+        body: JSON.stringify({ kind: "agent", name, pageSize: 2 }),
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+        redirect: "error",
+        signal: AbortSignal.timeout(30000),
+      });
+      const data = await response.json();
+      if (!response.ok)
+        throw Error(data.error || "Could not resolve the agent.");
+      return data.items;
+    },
+    { showsScheduleChanges: true },
+  );
   if (advanced) ({ method, path, body } = advanced);
   else if (["agents", "findings", "feed"].includes(command)) {
     if (target) throw Error(`${command} does not accept an argument.`);
@@ -229,6 +238,11 @@ export async function remoteCli(args = process.argv.slice(2)) {
     throw Error(`HTTP ${response.status}: the API returned invalid JSON.`);
   }
   if (!response.ok) {
+    if (
+      response.status === 409 &&
+      result?.code === "schedule_payment_confirmation_required"
+    )
+      throw Error(JSON.stringify(result, null, 2));
     const message =
       typeof result?.error === "string" ? result.error : "Request rejected";
     throw Error(
