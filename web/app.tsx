@@ -1,7 +1,7 @@
 "use client";
 import { FindingActivity } from "./finding-activity";
 import { RunSteps } from "./run-steps";
-import { InlineId } from "./ui";
+import { InlineId, VisibleSidebarProject } from "./ui";
 import { ProjectDetail, openDetail, backToList } from "./settings-detail";
 
 import {
@@ -1331,7 +1331,16 @@ export function Dashboard({
     let syncedPath = window.location.pathname;
     const currentPage = () => dashboardAddress().split("?")[0];
     let syncedPage = currentPage();
-    const syncRoute = () => {
+    const syncRoute = (event?: HashChangeEvent) => {
+      // Findings replaces the current history entry as filters change.
+      // Remember the address we actually left, including those edits.
+      if (
+        event?.oldURL &&
+        syncedPage === "#findings" &&
+        currentPage()?.startsWith("#workspace/") &&
+        lastPage.current
+      )
+        lastPage.current.href = event.oldURL;
       if (
         window.location.hash &&
         (window.location.pathname.startsWith("/reviews") ||
@@ -3191,6 +3200,13 @@ function WorkspaceFrame({
   children: ReactNode;
 }) {
   const [open, setOpen] = useRemembered("lux-sidebar-open");
+  const projectGroup = useRemembered("lux-projects-open");
+  const visibleProject =
+    open &&
+    projectGroup[0] &&
+    projects?.items.some((item) => item.id === projects.selected)
+      ? projects.selected
+      : "";
   const ready = useClientReady();
   // On a phone the sidebar is a drawer, which never starts open.
   const phone = useMediaQuery("(max-width: 899px)");
@@ -3248,7 +3264,7 @@ function WorkspaceFrame({
             slug={slug}
             starting={starting}
             section={section}
-            projects={projects}
+            projects={projects && { ...projects, projectGroup }}
             counts={counts}
             header={header}
             search={search}
@@ -3263,7 +3279,9 @@ function WorkspaceFrame({
           actions={actions}
           accountAction={accountAction}
         />
-        {children}
+        <VisibleSidebarProject.Provider value={phone ? "" : visibleProject}>
+          {children}
+        </VisibleSidebarProject.Provider>
         {starting ? (
           <>
             <StartingPage />
@@ -3545,9 +3563,9 @@ function SidebarProjects({
   href,
   open: openProject,
   add,
-}: SidebarProjectsProps) {
+  projectGroup: [shown, setShown],
+}: SidebarProjectsProps & { projectGroup: ReturnType<typeof useRemembered> }) {
   const { isMobile, setOpenMobile } = useSidebar();
-  const [shown, setShown] = useRemembered("lux-projects-open");
   if (!items.length && !add) return null;
   return (
     <Sidebar.Group className="sidebar-projects">
@@ -3614,7 +3632,7 @@ function WorkspaceSidebar({
   slug?: string;
   starting: boolean;
   section: string;
-  projects?: SidebarProjectsProps;
+  projects?: ComponentProps<typeof SidebarProjects>;
   counts?: { findings: number; runs: number };
   header: ReactNode;
   search?: () => void;
