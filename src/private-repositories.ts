@@ -141,13 +141,9 @@ async function requireConnector(store: PostgresStore, actor: string | null) {
     throw new RepositoryAccessLost(gone);
 }
 
-/** Checks that the person who connected GitHub and the app can both read the
- * repository now, and makes a token that can do nothing else. */
-async function readAccess(
-  store: PostgresStore,
-  installationId: number,
-  repositoryId: number,
-) {
+/** Checks that the person who connected GitHub may still open repositories here,
+ * and returns their token. */
+async function connectionToken(store: PostgresStore, installationId: number) {
   ensure(
     privateRepositoriesEnabled(),
     "Private repositories are turned off on this server.",
@@ -161,13 +157,23 @@ async function readAccess(
   ).rows[0];
   if (!connection) throw new RepositoryAccessLost();
   await requireConnector(store, connection.connected_by);
-  // These modules import this one, so load them when they are needed.
-  const { githubJwt, userAccessToken } =
-    await import("./github-deployments.ts");
+  // That module imports this one, so load it when it is needed.
+  const { userAccessToken } = await import("./github-deployments.ts");
+  return userAccessToken(store, installationId);
+}
+
+/** Checks that the person who connected GitHub and the app can both read the
+ * repository now, and makes a token that can do nothing else. */
+async function repositoryAccess(
+  userToken: string,
+  installationId: number,
+  repositoryId: number,
+) {
+  const { githubJwt } = await import("./github-deployments.ts");
   const repository = await askGithub(
     repositorySchema,
     `/repositories/${repositoryId}`,
-    await userAccessToken(store, installationId),
+    userToken,
   );
   const access = await askGithub(
     tokenSchema,
@@ -184,6 +190,17 @@ async function readAccess(
     throw new Error("GitHub gave a token for something else.");
   return { ...repository, token: access.token };
 }
+
+const readAccess = async (
+  store: PostgresStore,
+  installationId: number,
+  repositoryId: number,
+) =>
+  repositoryAccess(
+    await connectionToken(store, installationId),
+    installationId,
+    repositoryId,
+  );
 
 async function savedRepository(store: PostgresStore, projectId: string) {
   return (
@@ -431,19 +448,32 @@ export async function restoreRepositoryAccess(
     "SELECT * FROM lux_private_repositories WHERE owner=$1 AND lost_at IS NOT NULL LIMIT 50",
     [store.owner],
   );
-  for (const saved of rows as SavedRepository[]) {
-    let found: Awaited<ReturnType<typeof readAccess>>;
-    try {
-      found = await readAccess(
-        store,
-        installationId,
-        Number(saved.repository_id),
-      );
-    } catch {
-      // It belongs to another connection, or is still not readable.
-      continue;
-    }
-    if (found.owner.id !== Number(saved.repository_owner_id)) continue;
+  if (!rows.length) return;
+  const userToken = await connectionToken(store, installationId).catch(
+    () => undefined,
+  );
+  if (!userToken) return;
+  const repositories = [];
+  // GitHub answers two questions for each, so ask about a few at a time.
+  for (let offset = 0; offset < rows.length; offset += 8)
+    repositories.push(
+      ...(await Promise.all(
+        (rows.slice(offset, offset + 8) as SavedRepository[]).map(
+          async (saved) => ({
+            saved,
+            // Without access, it belongs to another connection or is still not
+            // readable.
+            found: await repositoryAccess(
+              userToken,
+              installationId,
+              Number(saved.repository_id),
+            ).catch(() => undefined),
+          }),
+        ),
+      )),
+    );
+  for (const { saved, found } of repositories) {
+    if (found?.owner.id !== Number(saved.repository_owner_id)) continue;
     await store.transaction(async () => {
       await store.query(
         "UPDATE lux_private_repositories SET installation_id=$3,lost_at=NULL,lost_reason=NULL,checked_at=now() WHERE owner=$1 AND project_id=$2",
