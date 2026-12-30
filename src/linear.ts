@@ -380,11 +380,14 @@ async function saveLink(
     return linearLink(store, findingId);
   });
 }
+type Hold = <T>(work: () => Promise<T>) => Promise<T>;
 export async function linkLinearIssue(
   store: PostgresStore,
   findingId: string,
   input: unknown,
   allowedTeamId?: string,
+  // Checks who is asking, and keeps the link as it is while the work runs.
+  hold: Hold = (work) => store.transaction(work),
 ) {
   const { issueId } = linearLinkSchema.parse(input);
   const finding = await originalFinding(store, findingId);
@@ -393,7 +396,7 @@ export async function linkLinearIssue(
     ["confirmed", "suspected"].includes(finding.status),
     "Only reported findings can be linked.",
   );
-  return store.transaction(async () => {
+  const linked = async () => {
     await requireAccountNotDeleted(store);
     const existing = await linearLink(store, findingId);
     if (existing) {
@@ -413,24 +416,30 @@ export async function linkLinearIssue(
       "Issue creation is still in progress. Check again before linking another issue.",
       409,
     );
-    const data = await graphQL<{ issue: unknown }>(
-      await accessToken(store),
-      "query($id: String!) { issue(id: $id) { id identifier title url state { name type } team { id } } }",
-      { id: issueId },
+  };
+  const existing = await hold(linked);
+  if (existing) return existing;
+  // Linear can be slow, so ask before holding the account again.
+  const data = await graphQL<{ issue: unknown }>(
+    await accessToken(store),
+    "query($id: String!) { issue(id: $id) { id identifier title url state { name type } team { id } } }",
+    { id: issueId },
+  );
+  ensure(data.issue, "Linear issue not found.", 404);
+  if (allowedTeamId) {
+    const selected = issue
+      .extend({ team: z.object({ id: z.string().uuid() }) })
+      .parse(data.issue);
+    ensure(
+      selected.team.id === allowedTeamId,
+      "Choose an issue in this project's configured Linear team.",
+      403,
     );
-    ensure(data.issue, "Linear issue not found.", 404);
-    if (allowedTeamId) {
-      const selected = issue
-        .extend({ team: z.object({ id: z.string().uuid() }) })
-        .parse(data.issue);
-      ensure(
-        selected.team.id === allowedTeamId,
-        "Choose an issue in this project's configured Linear team.",
-        403,
-      );
-    }
-    return saveLink(store, findingId, issue.parse(data.issue));
-  });
+  }
+  const found = issue.parse(data.issue);
+  return hold(
+    async () => (await linked()) ?? (await saveLink(store, findingId, found)),
+  );
 }
 export async function projectLinearSettings(
   store: PostgresStore,

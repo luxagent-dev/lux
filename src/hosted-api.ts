@@ -1912,8 +1912,8 @@ async function handleHostedAPI(
       );
       return send(
         "issueId" in input
-          ? await asQueueMember(workspace, userId, () =>
-              linkLinearIssue(workspace, id, input, allowedTeamId),
+          ? await linkLinearIssue(workspace, id, input, allowedTeamId, (work) =>
+              asQueueMember(workspace, userId, work),
             )
           : await createLinearIssue(workspace, id, input, allowedTeamId, () =>
               asQueueMember(workspace, userId, async () => {}),
