@@ -65,7 +65,7 @@ process.execArgv = process.execArgv.filter((arg) => arg !== "--no-env-file");
 
 await import("../test/offline-openai.ts");
 const shared = process.env.LUX_TEST_DATABASE_URL;
-await import("./test-database.mjs");
+const { closePools } = await import("./test-database.mjs");
 const owned = process.env.LUX_TEST_DATABASE_URL;
 
 afterAll(async () => {
@@ -74,6 +74,7 @@ afterAll(async () => {
   // straight on to the next file. Wait here as well. Sleeping does not count.
   do await Bun.sleep(5);
   while (getEventLoopStats().eventLoopAlive);
+  await closePools();
   if (owned !== shared) {
     const cleanup = new Pool({ connectionString: shared, max: 1 });
     try {

@@ -134,6 +134,11 @@
                           }
                         ]
                       },
+                      "schedulePaymentMethod": {
+                        "description": "What pays for scheduled runs: customer_key (your provider key, the default) or prepaid (Lux credits, Claude models in the hosted sandbox only). With prepaid, Lux holds maxCostCents before each run and skips a run that the balance can't cover. Runs you start choose their own paymentMethod.",
+                        "type": "string",
+                        "enum": ["prepaid", "customer_key"]
+                      },
                       "inputFiles": {
                         "maxItems": 4,
                         "type": "array",
@@ -170,7 +175,7 @@
                         ]
                       },
                       "model": {
-                        "description": "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or gpt-6.2-sol. Existing runs keep their saved model and prices.",
+                        "description": "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or a model that your saved key or Lux credits can pay for. Existing runs keep their saved model and prices.",
                         "type": "string",
                         "enum": [
                           "gpt-6.2-sol",
@@ -761,6 +766,11 @@
                       }
                     ]
                   },
+                  "schedulePaymentMethod": {
+                    "description": "What pays for scheduled runs: customer_key (your provider key, the default) or prepaid (Lux credits, Claude models in the hosted sandbox only). With prepaid, Lux holds maxCostCents before each run and skips a run that the balance can't cover. Runs you start choose their own paymentMethod.",
+                    "type": "string",
+                    "enum": ["prepaid", "customer_key"]
+                  },
                   "inputFiles": {
                     "maxItems": 4,
                     "type": "array",
@@ -797,7 +807,7 @@
                     ]
                   },
                   "model": {
-                    "description": "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or gpt-6.2-sol. Existing runs keep their saved model and prices.",
+                    "description": "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or a model that your saved key or Lux credits can pay for. Existing runs keep their saved model and prices.",
                     "type": "string",
                     "enum": [
                       "gpt-6.2-sol",
@@ -1836,6 +1846,15 @@
               "type": "string",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "results"
             }
           }
         ]

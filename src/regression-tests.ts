@@ -35,12 +35,16 @@ export async function saveRegression(store: Storage, findingId: string) {
     );
     if (nativeExecution(source)) {
       const prepared = await prepareNativeFix(store, findingId);
-      const existing = (await store.list("agent")).find(
-        (a) => a.nativeRegression?.findingId === prepared.nativeCheck.findingId,
+      const { findingId: checked } = prepared.nativeCheck;
+      const existing = (await store.regressionAgents(checked)).find(
+        (a) => a.nativeRegression?.findingId === checked,
       );
       if (existing) return existing;
       const input = agentSchema.parse({
         ...prepared.snapshot.agent,
+        // A new test has its own schedule and no delegated identity.
+        automationId: undefined,
+        schedulePaymentMethod: undefined,
         name: finding.title.slice(0, 200),
         task: `Regression check: ${finding.expected}`,
         maxMinutes: Math.min(10, prepared.snapshot.agent.maxMinutes),
@@ -62,7 +66,7 @@ export async function saveRegression(store: Storage, findingId: string) {
       "Only confirmed findings can be saved.",
       409,
     );
-    const existing = (await store.list("agent")).find(
+    const existing = (await store.regressionAgents(findingId)).find(
       (agent) => agent.regression?.findingId === findingId,
     );
     if (existing) return existing;
@@ -76,6 +80,8 @@ export async function saveRegression(store: Storage, findingId: string) {
     );
     const input = agentSchema.parse({
       ...prepared.snapshot.agent,
+      automationId: undefined,
+      schedulePaymentMethod: undefined,
       name: finding.title.slice(0, 200),
       task: `Regression test: ${finding.expected}`,
       mode: "first",
@@ -110,7 +116,17 @@ export async function regressionDetail(store: Storage, id: string) {
   );
   return {
     agent,
-    runs: (await store.listRuns({ agentId: id })).map((run) => ({
+    runs: (
+      await store.listRuns({ agentId: id }, [
+        "id",
+        "createdAt",
+        "state",
+        "error",
+        "stopReason",
+        "uncertainWrite",
+        "fixResult",
+      ])
+    ).map((run) => ({
       id: run.id,
       createdAt: run.createdAt,
       state: run.state,

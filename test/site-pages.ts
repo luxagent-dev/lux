@@ -13,7 +13,8 @@ import {
 } from "./site-browser.ts";
 
 export const app = await startProductionApp();
-export const browser = await launchSiteBrowser();
+// test/homepage-browser.ts checks what moves.
+export const browser = await launchSiteBrowser({ still: true });
 export const phone =
   engine === "chrome" ? { ...phoneMode, isMobile: false } : phoneMode;
 export const paths = [...Object.keys(contentPages), "blog/bugs-lux-found"];

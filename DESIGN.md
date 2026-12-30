@@ -290,13 +290,13 @@ Don't copy these. Fix them when you next work on the file.
 
 ## Checklist
 
-Every pull request that changes what people see must include:
+Every pull request that changes what people see must show screenshots at 390 and 1440px wide, next to the homepage or console part it follows.
 
-1. Screenshots at 390 and 1440px wide, next to the homepage or console part it follows.
-2. The answers to these, with a reason for each "no":
-   - Does every color, size, corner and shadow come from this guide?
-   - Which components does it reuse? If one didn't fit, which was closest?
-   - Does it work by keyboard, with reduced motion, and without sideways scroll at 320px?
-   - Do titles keep their left edge in every state, and do repeated rows share a column/baseline template?
-   - Do spacing, type hierarchy and icon alignment follow the reference scale? Did we remove unnecessary decoration rather than adding it?
-   - Is every sentence needed and true?
+Check these before you open it. Mention only a "no", with the reason:
+
+- Does every color, size, corner and shadow come from this guide?
+- Does it reuse existing components?
+- Does it work by keyboard, with reduced motion, and without sideways scroll at 320px?
+- Do titles keep their left edge in every state, and do repeated rows share a column/baseline template?
+- Do spacing, type hierarchy and icon alignment follow the reference scale? Did we remove unnecessary decoration rather than adding it?
+- Is every sentence needed and true?

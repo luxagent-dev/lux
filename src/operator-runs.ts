@@ -1,22 +1,27 @@
-import { isOperator } from "./account-allowances.ts";
+import { requireOperator } from "./operator-access.ts";
 import { ensure, redact } from "./domain.ts";
 import { operatorRunsQuery } from "./operational-log-inputs.ts";
 import { admitOperationalUsage } from "./operator-logs.ts";
 import { RUN_PROBLEM_SQL } from "./run-problems.ts";
 import type { PostgresStore } from "./postgres.ts";
 
-// Shared by operator reads of other accounts' records.
-export async function admitOperatorRead(
+type Access = { owner: string; scopes: string[] };
+export async function requireOperatorRead(
   store: PostgresStore,
-  access?: { owner: string; scopes: string[] },
+  access?: Access,
 ) {
-  ensure(isOperator(store.owner), "Operator access is required.", 403);
+  await requireOperator(store, "read");
   ensure(
     !access ||
       (access.owner === store.owner && access.scopes.includes("observe")),
     "An observe scope is required.",
     403,
   );
+}
+
+// Shared by operator reads of other accounts' records.
+export async function admitOperatorRead(store: PostgresStore, access?: Access) {
+  await requireOperatorRead(store, access);
   await admitOperationalUsage(store, "operator-records", 1, 30, 2000);
 }
 
@@ -32,11 +37,12 @@ export async function listOperatorRuns(
   const input = operatorRunsQuery.parse(raw);
   await admitOperatorRead(store, access);
   const since = input.since || new Date(Date.now() - WINDOW_MS).toISOString();
-  const matching = `kind='run' AND (data->>'createdAt')::timestamptz >= $1
+  // Saved times are UTC text in one format, so they compare in time order.
+  const matching = `kind='run' AND data->>'createdAt'>=$1
     AND ($2::text IS NULL OR data->>'state'=$2) AND ($3::text IS NULL OR owner=$3)
     AND (NOT $4::boolean OR ${RUN_PROBLEM_SQL})`;
   const values = [
-    since,
+    new Date(since).toISOString(),
     input.state ?? null,
     input.owner ?? null,
     input.problems,

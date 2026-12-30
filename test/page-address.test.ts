@@ -5,6 +5,7 @@ import {
   sharedFindingPath,
   sharedViewPath,
   pageAddress,
+  takeConnectionRestart,
   pagePath,
   withoutPageTitle,
 } from "../src/page-address.ts";
@@ -401,6 +402,21 @@ test(
     }
   },
 );
+
+test("a GitHub retry remembers its source once without changing the saved address", () => {
+  for (const [from, source] of [
+    ["agent", "fixes"],
+    ["finding", "fixes"],
+    ["agents", "investigation"],
+    [undefined, "github"],
+  ] as const) {
+    const query = new URLSearchParams("mode=dark&github=restart");
+    if (from) query.set("restartFrom", from);
+    assert.equal(takeConnectionRestart(query), source);
+    assert.equal(query.toString(), "mode=dark");
+    assert.equal(takeConnectionRestart(query), undefined);
+  }
+});
 
 test("removing a connection result keeps the Agents page and its filters", async (t) => {
   const { installPage, dashboardAddress, knownPath } =

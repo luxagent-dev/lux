@@ -221,7 +221,7 @@ test(
       );
       assert.deepEqual(await (await call(`/runs/${run.id}/files`)).json(), []);
       await assert.rejects(() => call(`/evidence/${saved.id}/file`), /expired/);
-      assert.equal(await deleteExpiredEvidence(10), 4);
+      assert.equal((await deleteExpiredEvidence(10)).deleted, 4);
       await assert.rejects(
         () =>
           readEvidence(

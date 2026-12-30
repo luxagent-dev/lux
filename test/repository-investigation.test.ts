@@ -10,7 +10,9 @@
 // saved with code that is not in the repository, or with the wrong lines; one
 // wrong quote loses the other findings; quoted code with quotes and token=
 // breaks the report; a later run is not told which bugs are known, and reports
-// one again as new; the second check of a finding tests an app; an app's runs
+// one again as new; the second check of a finding tests an app; a browser that
+// never starts ends a run that only reads code, or that run then outlives its
+// time limit; a run whose session never started keeps its slot; an app's runs
 // change.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -179,6 +181,10 @@ class ReportingAPI extends AgentsAPI {
   }
   override async listDiagnostics() {
     return { data: [], has_more: false };
+  }
+  override async cancel() {}
+  override async findAttempt() {
+    return undefined;
   }
   override async delete() {}
 }
@@ -567,7 +573,7 @@ test("the branches of a public repository", async (t) => {
   await assert.rejects(repositoryBranches("acme/empty"), /has no commits/);
   await assert.rejects(repositoryBranches("acme/secret"), {
     message:
-      "Lux can't read acme/secret. Check its name and that it is public.",
+      "Lux can't read acme/secret. Check its name. If it is private, it must be added from your connected GitHub account.",
     status: 409,
   });
   github.down = true;
@@ -935,6 +941,39 @@ test(
       github.down = false;
       await reconcileVanillaRun(store, waiting.id, later);
       assert.equal(later.sessions, 1);
+
+      // Reading code needs no browser, so one that never starts ends nothing.
+      const reading = await makeRun(await makeAgent(shop));
+      const reader = new ReportingAPI(report());
+      reader.retrieve = async () => reader.view("in_progress");
+      await reconcileVanillaRun(store, reading.id, reader);
+      const slow = await store.get("run", reading.id);
+      assert.equal(slow.nativeBrowserReadyAt, undefined);
+      if (slow.nativeBrowserStartedAt)
+        await store.update("run", reading.id, {
+          nativeBrowserStartedAt: new Date(Date.now() - 240000).toISOString(),
+        });
+      await reconcileVanillaRun(store, reading.id, reader);
+      const still = await store.get("run", reading.id);
+      assert.equal(still.state, "running", still.stopReason);
+      // Its own time limit still ends it.
+      await store.update("run", reading.id, { deadline: Date.now() - 1000 });
+      await reconcileVanillaRun(store, reading.id, reader);
+      const late = await store.get("run", reading.id);
+      assert.notEqual(late.state, "running");
+      assert.doesNotMatch(late.stopReason!, /Browser/);
+      reader.retrieve = async () => reader.view("idle");
+      await finish(reading.id, reader);
+      await finish(waiting.id, later);
+      // A session that never started still gives its slot back.
+      const lost = await makeRun(await makeAgent(shop));
+      await store.update("run", lost.id, {
+        investigation: still.investigation,
+        sessionCreating: true,
+        nativeBrowserStartedAt: new Date(Date.now() - 240000).toISOString(),
+      });
+      await reconcileVanillaRun(store, lost.id, new ReportingAPI());
+      assert.notEqual((await store.get("run", lost.id)).state, "queued");
 
       // An app's run is what it was.
       const app = await makeProject("https://shop.example");

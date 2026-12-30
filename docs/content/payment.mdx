@@ -21,13 +21,14 @@ Save a key from OpenAI, Anthropic or Google under **AI provider keys** in **Work
 
 You can save several keys for one company, for example one for each client. Give each a name, then select **Use as default** for the one that most agents should use. An agent can have a key of its own.
 
+Credits only pay for Claude, so save a key before you create an agent on a GPT or Gemini model. If an agent you already have needs a key you don't have, **Run now** offers to switch it to Claude.
+
 New agents use a model that your key can run. To choose another, open **General** and set **Default model**. Agents you already have keep theirs.
 
 ## Which one pays
 
-Credits pay for the runs you start in Lux or [with the API](/api/runs). These use your own key:
+Credits pay for the runs you start in Lux or [with the API](/api/runs), and for [scheduled runs](/schedules) if you choose them under **Pay with**. These use your own key:
 
-- [Scheduled runs](/schedules)
 - [Second checks and fix checks](/check-fixes)
 - [Draft fixes](/draft-fixes)
 - [Tests of pull requests](/pull-requests) and runs after a deployment

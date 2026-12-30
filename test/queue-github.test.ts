@@ -335,6 +335,42 @@ test("a diagnostic validation cannot authorize a production merge", async () => 
   );
 });
 
+// Failures: GitHub's list still shows the run as unfinished when its end starts
+// the controller, so the release waits for hours; the end of another run counts
+// for this one; the end of an earlier attempt hides the attempt that runs now.
+test("the event that reports a finished run counts before GitHub's list shows it", async () => {
+  const run = {
+    display_title: "Integrate candidate",
+    head_branch: "main",
+    head_repository: { full_name: "luxagent-dev/lux" },
+    event: "workflow_dispatch",
+    id: 123,
+    run_attempt: 2,
+    status: "in_progress",
+    conclusion: null as string | null,
+  };
+  const ended = { ...run, status: "completed", conclusion: "success" };
+  const status = async (finishedRun?: typeof run) => {
+    const cloud = new GithubQueue({ finishedRun });
+    cloud.api = async () => ({ workflow_runs: [run] });
+    cloud.download = async () => ({
+      runId: 123,
+      runAttempt: 2,
+      sha: "candidate",
+      tree: "tree",
+    });
+    const result = await cloud.integration({
+      candidate: { sha: "candidate", tree: "tree" },
+    });
+    return [result.status, result.conclusion];
+  };
+  const unfinished = ["in_progress", null];
+  assert.deepEqual(await status(), unfinished);
+  assert.deepEqual(await status(ended), ["completed", "success"]);
+  assert.deepEqual(await status({ ...ended, id: 124 }), unfinished);
+  assert.deepEqual(await status({ ...ended, run_attempt: 1 }), unfinished);
+});
+
 // Missing artifacts remain an unknown failure; another candidate or attempt
 // cannot supply diagnostics for this failed run or authorize a merge.
 test("failed integration diagnostics are bound to the exact candidate and attempt", async () => {
@@ -394,6 +430,70 @@ test("failed integration diagnostics are bound to the exact candidate and attemp
 
 // Failure cases: a transient tree write strands admitted tests; repeated failures
 // retry forever; authorization errors retry; a mutable branch update is repeated.
+// Failure cases: GitHub answers a merge with a server error, then refuses the
+// repeat because the first attempt still runs, and a checked release fails; a
+// repeat merges a changed base; a merge that landed is sent again; a refusal
+// that comes first is repeated; the retries never end; the reason is lost.
+test("a merge GitHub could not confirm waits and is tried again", async (t) => {
+  const merged = { merged: true, sha: "merged" };
+  const scenarios = [
+    { answers: [502, 405, merged], puts: 3 },
+    { answers: [502], landed: true, puts: 1 },
+    { answers: [502, 405], moved: true, puts: 1, error: /base changed/ },
+    {
+      answers: [405],
+      puts: 1,
+      error: /\(405\)\. Pull Request is not mergeable\.$/,
+    },
+    { answers: [502, 409], puts: 2, error: /\(409\)/ },
+    { answers: [502, 405, 405, 405, 405], puts: 4, error: /\(405\)/ },
+  ];
+  for (const { answers, landed, moved, puts, error } of scenarios) {
+    const cloud = new GithubQueue({ mergeRetryMs: 0 });
+    cloud.token = async () => "test";
+    let sent = 0;
+    const mock = t.mock.method(
+      globalThis,
+      "fetch",
+      async (url: string, init: RequestInit) => {
+        const path = new URL(url).pathname.replace(
+          "/repos/luxagent-dev/lux",
+          "",
+        );
+        if (path === "/git/ref/heads/main")
+          return Response.json({
+            object: { sha: moved && sent ? "other" : "base" },
+          });
+        if (path === "/git/commits/merged")
+          return Response.json({ tree: { sha: "tree" } });
+        if (path === "/pulls/1")
+          return Response.json({
+            merged: Boolean(landed && sent),
+            merge_commit_sha: "merged",
+          });
+        assert.equal(`${init.method} ${path}`, "PUT /pulls/1/merge");
+        const answer = answers[sent++]!;
+        return typeof answer === "number"
+          ? Response.json(
+              {
+                message:
+                  answer === 502
+                    ? "Server Error"
+                    : "Pull Request is not mergeable",
+              },
+              { status: answer },
+            )
+          : Response.json(answer);
+      },
+    );
+    const merging = cloud.merge({ number: 1, head: "head", base: "base" });
+    if (error) await assert.rejects(merging, error);
+    else assert.deepEqual(await merging, { sha: "merged", tree: "tree" });
+    assert.equal(sent, puts);
+    mock.mock.restore();
+  }
+});
+
 test("state writes retry one uncertain immutable tree creation only", async () => {
   for (const mode of ["transient", "persistent", "denied", "branch"] as const) {
     const cloud = new GithubQueue();

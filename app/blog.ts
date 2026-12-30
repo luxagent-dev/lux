@@ -94,8 +94,9 @@ export const readPosts = () =>
     .sort((a, b) => b.date.localeCompare(a.date));
 
 /** The topics of the posts. The one of all posts would show the same list as /blog. */
-export function readTopics() {
-  const posts = readPosts();
+export function readTopics(
+  posts: readonly Pick<Post, "topic">[] = readPosts(),
+) {
   return [...new Set(posts.map(({ topic }) => topic))].map((name) => ({
     name,
     slug: slugOf(name),

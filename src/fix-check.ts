@@ -69,45 +69,57 @@ export const isSecondCheck = (
 ) =>
   !!finding.verificationAutoAttemptedAt &&
   run.createdAt <= finding.verificationAutoAttemptedAt;
-type ResolutionRun = Pick<
+export type ResolutionRun = Pick<
   Run,
   "id" | "createdAt" | "updatedAt" | "state" | "uncertainWrite" | "fixResult"
 > & { fixCheck?: { findingId: string }; nativeCheck?: { findingId: string } };
+// The finding a run checks, native or legacy. Matches an index.
+export const checkedFindingSql =
+  "COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')";
+// A ResolutionRun in SQL, without the run's report, prompts and task.
+export const resolutionRunSql = `jsonb_strip_nulls(jsonb_build_object(
+  'id',data->'id','createdAt',data->'createdAt','updatedAt',data->'updatedAt',
+  'state',data->'state','uncertainWrite',data->'uncertainWrite','fixResult',data->'fixResult',
+  'fixCheck',jsonb_build_object('findingId',${checkedFindingSql})))`;
 
-// findingResolutions in SQL, for a finding row `f` that SQL filters on. Keep
-// the two in step: the latest valid check of the finding or its duplicates
-// decides, unless the bug was seen again after it. Text compares use "C" to
-// match JavaScript string order. Other statuses keep their stored value.
-// The time the bug was last seen and its latest valid fix check, for `f`.
-const lastSeenSql = (f: string) =>
-  `(SELECT max(COALESCE(o.data->>'observedAt',o.data->>'verifiedAt',o.data->>'createdAt') COLLATE "C")
-        FROM lux_records o WHERE o.owner=${f}.owner AND o.kind='finding'
-          AND (o.id=${f}.id OR o.data->>'duplicateOf'=${f}.id::text)
-          AND o.data->>'status' IN ('confirmed','suspected','duplicate'))`;
-const latestCheckSql = (f: string) => {
-  const group = `SELECT o.id::text FROM lux_records o WHERE o.owner=${f}.owner AND o.kind='finding' AND (o.id=${f}.id OR o.data->>'duplicateOf'=${f}.id::text)`;
-  return `(SELECT 1) one LEFT JOIN LATERAL (
-      SELECT r.data#>>'{fixResult,status}' AS status,
-        COALESCE(r.data#>>'{fixResult,observedAt}',r.data->>'updatedAt',r.data->>'createdAt') COLLATE "C" AS checked_at
-      FROM lux_records r WHERE r.owner=${f}.owner AND r.kind='run'
-        AND COALESCE(r.data->'nativeCheck'->>'findingId',r.data->'fixCheck'->>'findingId') IN (${group})
-        AND r.data->>'state'='completed' AND r.data->>'uncertainWrite' IS DISTINCT FROM 'true'
-        AND jsonb_typeof(r.data->'fixResult')='object'
-      ORDER BY checked_at DESC LIMIT 1) c ON true`;
-};
-export const findingResolutionSql = (f: string) =>
-  `(CASE WHEN ${f}.data->>'status' NOT IN ('confirmed','suspected') THEN ${f}.data->>'resolution' ELSE (
-    SELECT CASE WHEN c.status IS NULL THEN 'open'
-      WHEN ${lastSeenSql(f)} > c.checked_at THEN 'still_failing'
-      ELSE c.status END
-    FROM ${latestCheckSql(f)}) END)`;
-// When the check behind a 'fixed' findingResolutionSql ran, as ISO text. NULL
-// while the bug is open, and for statuses other than confirmed or suspected.
-export const findingFixedAtSql = (f: string) =>
-  `(CASE WHEN ${f}.data->>'status' IN ('confirmed','suspected') THEN (
-    SELECT CASE WHEN c.status='fixed' AND NOT COALESCE(${lastSeenSql(f)} > c.checked_at,false)
-      THEN c.checked_at END
-    FROM ${latestCheckSql(f)}) END)`;
+// findingResolutions in SQL, for a query that groups a workspace's findings and
+// runs, so that it reads each of them once. Keep the two in step: the latest
+// valid check of the finding or its duplicates decides, unless the bug was seen
+// again after it. Text compares use "C" to match JavaScript string order.
+// When a finding was last seen. NULL for a status that does not count.
+export const findingSeenAtSql = `CASE WHEN data->>'status' IN ('confirmed','suspected','duplicate')
+  THEN COALESCE(data->>'observedAt',data->>'verifiedAt',data->>'createdAt') END COLLATE "C"`;
+// The finding a run checks, and when with its result. The largest `checked` is
+// the latest. As in findingResolutions, the newer run wins when two checks
+// observed the same instant. NULL unless the check is valid.
+export const fixCheckColumnsSql = `${checkedFindingSql} AS finding_id,
+  CASE WHEN ${checkedFindingSql} IS NOT NULL AND data->>'state'='completed'
+    AND data->>'uncertainWrite' IS DISTINCT FROM 'true' AND jsonb_typeof(data->'fixResult')='object'
+  THEN ARRAY[COALESCE(data#>>'{fixResult,observedAt}',data->>'updatedAt',data->>'createdAt'),
+    data->>'createdAt',data#>>'{fixResult,status}'] COLLATE "C" END AS checked`;
+// When the check that fixed a finding ran, as ISO text. NULL while it is open.
+export const fixedAtSql = (checked: string, seenAt: string) =>
+  `CASE WHEN (${checked})[3]='fixed' AND NOT COALESCE(${seenAt}>(${checked})[1],false)
+    THEN (${checked})[1] END`;
+// Whether a finding row's resolution is 'fixed', in the account $1. Works out
+// every fixed finding once, not again for each row, and only if it is needed. A
+// run also holds its task and report, so unpack each check once. >'' finds the
+// checks by their index; Postgres doesn't use it for IS NOT NULL.
+// Statuses other than confirmed or suspected keep their stored value.
+export const findingIsFixedSql = `(CASE WHEN data->>'status' IN ('confirmed','suspected') THEN id::text IN (
+    SELECT k.id FROM (
+      SELECT id,max(original) AS original,max(seen_at) AS seen_at,max(checked) AS checked FROM (
+        SELECT id::text AS id,data->>'duplicateOf' AS original,${findingSeenAtSql} AS seen_at,NULL::text[] AS checked
+        FROM lux_records WHERE owner=$1 AND kind='finding'
+        UNION ALL
+        SELECT finding_id,NULL,NULL,checked FROM (SELECT ${fixCheckColumnsSql} FROM (
+          SELECT data||'{}'::jsonb AS data FROM lux_records
+          WHERE owner=$1 AND kind='run' AND ${checkedFindingSql}>'' OFFSET 0) unpacked) checks
+      ) one GROUP BY id
+    ) f CROSS JOIN LATERAL (VALUES (f.id),(f.original)) k(id)
+    WHERE k.id IS NOT NULL GROUP BY k.id
+    HAVING ${fixedAtSql("max(f.checked)", "max(f.seen_at)")} IS NOT NULL)
+  ELSE coalesce(data->>'resolution','')='fixed' END)`;
 
 export function findingResolutions<T extends ResolutionFinding>(
   findings: T[],
@@ -225,7 +237,9 @@ export async function prepareFix(
     "Original cleanup is incomplete.",
     409,
   );
-  const metadata = await store.forRun("evidence", source.id, false);
+  const metadata = await store.forRun("evidence", source.id, false, {
+    trace: false,
+  });
   const contexts = new Set(
     metadata
       .filter((e) => finding.evidenceIds.includes(e.id) && e.phase === "verify")
@@ -234,7 +248,7 @@ export async function prepareFix(
   const evidence = await Promise.all(
     metadata
       .filter((e) => e.phase === "verify" && contexts.has(e.contextId))
-      .map(async (e) => store.get("evidence", e.id)),
+      .map(async (e) => store.hydrate(e)),
   );
   const targets = evidence.filter(
     (e) =>

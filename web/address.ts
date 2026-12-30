@@ -1,4 +1,4 @@
-import { clearConnectionResult } from "../src/page-address.ts";
+import { clearConnectionResult } from "../src/page-query.ts";
 import type { OpenPage } from "../src/open-page.ts";
 /**
  * Changes the address without telling Next. Next replaces these functions on

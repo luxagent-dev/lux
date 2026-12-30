@@ -1,4 +1,5 @@
 import type { MessageLinks } from "./message-links.ts";
+import { isPrivateFinding } from "./shared-finding.ts";
 import {
   commandTarget,
   sameProjectOrigin,
@@ -480,14 +481,18 @@ async function commandResult(
     }
     if (["models", "model", "default-model", "config"].includes(name)) {
       const text = modelCommandResult(advanced.path, result);
-      if (text && name === "default-model")
+      if (text && name === "default-model") {
+        const { model } = result as { model?: ModelId };
         return {
           text: safeText(text),
-          card: {
-            kind: "default-model",
-            model: runModel((result as { model?: ModelId }).model),
-          },
+          card: model
+            ? { kind: "default-model", model: runModel(model) }
+            : {
+                kind: "default-model-draft",
+                selection: { state: "needs-model", provider: "openai" },
+              },
         };
+      }
       if (text) return { text: safeText(text) };
     }
     const json = JSON.stringify(result, null, 2);
@@ -511,9 +516,10 @@ async function commandResult(
     return {
       text: feed.items.length
         ? feed.items
-            .map(
-              (finding) =>
-                `${safeText(finding.title).slice(0, 200)}\n${excerpt(finding.impact)}\nSuggested fix: ${excerpt(finding.suggestedFix)}\n${api.origin}/#finding/${finding.id}`,
+            .map((finding) =>
+              isPrivateFinding(finding)
+                ? `${safeText(finding.title).slice(0, 200)}\n${api.origin}/#finding/${finding.id}`
+                : `${safeText(finding.title).slice(0, 200)}\n${excerpt(finding.impact)}\nSuggested fix: ${excerpt(finding.suggestedFix)}\n${api.origin}/#finding/${finding.id}`,
             )
             .join("\n\n") +
           (feed.total > (page + 1) * 2 ? `\n\nMore: @Lux feed ${page + 1}` : "")

@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { randomBytes, createHash, randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import { Pool } from "pg";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
@@ -33,11 +31,19 @@ import { requestAccountDeletion } from "../src/account-openai.ts";
 import { customerGuide } from "../src/customer-guide.ts";
 import { UserError } from "../src/domain.ts";
 import { checkLastUsed } from "./last-used-fixture.ts";
+import { performanceDatabase } from "./performance-database.ts";
 
 process.env.APP_ORIGIN = "https://lux.example.test";
 process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
 process.env.LUX_CSRF_SECRET = randomBytes(32).toString("hex");
 const resource = "https://lux.example.test/mcp";
+// The process keeps its first database connection, so the tests share one.
+let db: Awaited<ReturnType<typeof performanceDatabase>>;
+before(async () => {
+  db = await performanceDatabase();
+  process.env.DATABASE_URL = db.url;
+});
+after(() => db.close());
 const verifier = randomBytes(32).toString("base64url");
 const client = registerClient({
   client_name: "Test agent",
@@ -156,6 +162,10 @@ test("MCP SDK discovery and tool schemas cover the customer guide with no arbitr
   });
   try {
     await sdk.connect(transport);
+    // An agent that only has this connection must learn where the docs are.
+    const docs = "https://docs.luxagent.dev/llms.txt";
+    assert(sdk.getInstructions()?.includes(docs));
+    assert(customerGuide.documentation.includes(docs));
     const listed = await sdk.listTools();
     assert(listed.tools.length > 5);
     assert(listed.tools.every((tool) => tool.annotations?.readOnlyHint));
@@ -190,30 +200,11 @@ test("MCP SDK discovery and tool schemas cover the customer guide with no arbitr
 
 test(
   "OAuth codes, refresh rotation, disconnect, account isolation, MCP writes and durable retries on PostgreSQL",
-  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  { timeout: 120000 },
   async () => {
-    const url = process.env.LUX_TEST_DATABASE_URL!;
-    assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
-    const admin = new Pool({ connectionString: url });
-    const schema = `oauth_${randomUUID().replaceAll("-", "")}`;
-    await admin.query(`CREATE SCHEMA ${schema}`);
-    const isolated = new URL(url);
-    isolated.searchParams.set("options", `-c search_path=${schema}`);
-    process.env.DATABASE_URL = isolated.toString();
     const pool = database();
     const alice = new PostgresStore("clerk:alice");
     const bob = new PostgresStore("clerk:bob");
-    for (const file of (
-      await readdir(new URL("../migrations/", import.meta.url))
-    )
-      .filter((name) => name.endsWith(".sql"))
-      .sort())
-      await pool.query(
-        await readFile(
-          new URL(`../migrations/${file}`, import.meta.url),
-          "utf8",
-        ),
-      );
     async function code(owner = alice, changes: Record<string, string> = {}) {
       const ticket = consentTicket(
         owner.owner,
@@ -710,8 +701,6 @@ test(
       await assert.rejects(authenticateCustomer(request(rawToken.token)));
     } finally {
       await pool.end();
-      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
-      await admin.end();
     }
   },
 );
