@@ -534,7 +534,7 @@ function approvalRequired(row: {
   const url = approvalUrl(row.id);
   return Response.json(
     {
-      error: `Ask the account owner to approve this at ${url}, then repeat the same request.`,
+      error: `Ask the account owner to approve this at ${url}. Then call GET /approvals/requests/${row.id}/wait until waiting is false. If it was approved, repeat the same request.`,
       approval: {
         id: row.id,
         action: row.action,
