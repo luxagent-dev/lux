@@ -86,6 +86,14 @@ const config: NextConfig = {
           },
         ],
       },
+      // The browser asks for the site icon again each time the address changes,
+      // twice for every finding someone opens. It may reuse its copy for a day.
+      ...["/brand/lux-icon.png", "/logo.png", "/landing/logo.png"].map(
+        (source) => ({
+          source,
+          headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
+        }),
+      ),
       {
         source: "/design/preview",
         headers: [

@@ -205,6 +205,15 @@ try {
       if (new URL(request.url()).pathname === "/api/state") reads++;
     };
     page.on("request", countReads);
+    for (const record of [`run/${run.id}`, `agent/${agent.id}`]) {
+      await page.goto("about:blank");
+      await page.goto(`${app.origin}/${slug}#${record}`);
+      await page
+        .getByRole("heading", { name: "Discord run link", exact: true })
+        .waitFor();
+      await page.waitForLoadState("networkidle");
+      assert.equal(reads, 0, `${record} came with the workspace.`);
+    }
     for (const name of ["Agents", "Runs"]) {
       await page.goto(`${app.origin}/${slug}/${name.toLowerCase()}`);
       await page.getByRole("heading", { name, exact: true }).waitFor();
