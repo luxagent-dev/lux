@@ -513,6 +513,7 @@ function PublishedFix({
   );
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState("");
+  const [stale, setStale] = useState("");
   const id = String(result.number);
   useEffect(() => {
     if (merged) {
@@ -550,11 +551,14 @@ function PublishedFix({
         const pull = feed.bugs.find((item) => item.id === id);
         if (feed.closed?.id === id)
           setState(feed.closed.merged ? "Merged" : "Closed");
+        else if (feed.stale?.id === id)
+          setState(feed.stale.draft ? "Draft" : "Open");
         else if (pull?.publication) setState(pull.draft ? "Draft" : "Open");
         else
           throw new Error(
             "Review unavailable. Check the pull request on GitHub.",
           );
+        setStale(feed.stale?.message || "");
         setError("");
       } catch (e) {
         if (active)
@@ -585,14 +589,19 @@ function PublishedFix({
           #{id} · Open in GitHub
         </a>
       )}
-      {state && state !== "Merged" && state !== "Closed" && !error && (
-        <LinkButton
-          icon={<PullRequestIcon />}
-          href={reviewPath(repository, id)}
-        >
-          Review fix
-        </LinkButton>
-      )}
+      {stale && !merged && !error && <span role="status">{stale}</span>}
+      {state &&
+        state !== "Merged" &&
+        state !== "Closed" &&
+        !error &&
+        !stale && (
+          <LinkButton
+            icon={<PullRequestIcon />}
+            href={reviewPath(repository, id)}
+          >
+            Review fix
+          </LinkButton>
+        )}
       {error && (
         <>
           <span role="alert">{error}</span>

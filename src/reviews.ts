@@ -99,6 +99,7 @@ export type ReviewFeed = {
   targetBranch: string;
   bugs: Review[];
   hasMore: boolean;
+  stale?: { id: string; draft: boolean; findingId: string; message: string };
   closed?: { id: string; merged: boolean; findingId: string };
 };
 // Repositories this process recently confirmed in an installation. Media
@@ -233,6 +234,27 @@ export async function listReviews(
           matchesPublication(publications.get(pr.number), pr),
       )
     : pulls;
+  // A direct lookup can identify the published PR after a push. Never
+  // attach the old comparison or admit it to the queue as a result.
+  if (
+    record &&
+    requested &&
+    eligible.includes(requested) &&
+    record.commit_sha !== requested.head.sha
+  ) {
+    return {
+      repository: input.repository,
+      targetBranch: repo.default_branch,
+      bugs: [],
+      hasMore: false,
+      stale: {
+        id: String(requested.number),
+        draft: Boolean(requested.draft),
+        findingId: record.finding_id,
+        message: "The commit changed since Lux published this fix.",
+      },
+    };
+  }
   if (publications && input.number)
     ensure(
       eligible.some(
@@ -247,8 +269,6 @@ export async function listReviews(
   if (record && requested) {
     if (!repo.permissions?.push || repo.archived || repo.disabled)
       mergeBlocker = "GitHub write access is required.";
-    else if (record.commit_sha !== requested.head.sha)
-      mergeBlocker = "The commit changed since Lux published this fix.";
     else if (!requested.draft) {
       if (!repo.allow_squash_merge)
         mergeBlocker = "Squash merges are disabled. Merge on GitHub.";
@@ -264,6 +284,11 @@ export async function listReviews(
     targetBranch: repo.default_branch,
     hasMore,
     bugs: eligible
+      .filter(
+        (pr) =>
+          !publications ||
+          publications.get(pr.number)?.commit_sha === pr.head.sha,
+      )
       .map((pr) => ({
         id: String(pr.number),
         title: pr.title,

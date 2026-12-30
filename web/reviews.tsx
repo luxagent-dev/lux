@@ -614,7 +614,23 @@ function ReviewSession({
       )
         navigate(reviewPath(repository), true);
     } catch (e) {
-      if (version === revision.current) setError((e as Error).message);
+      if (version !== revision.current) return;
+      const { status, message } = readFailure(e);
+      const transient =
+        status === undefined ||
+        status === 408 ||
+        status === 429 ||
+        status >= 500;
+      if (quiet && transient && !lock.current) return;
+      if (!transient) {
+        setFeed(undefined);
+        setBugs([]);
+        setDialog("");
+        setDetailsOpen(false);
+        setHistory([]);
+        setNotice("");
+      }
+      setError(message);
     } finally {
       if (version === revision.current) setLoading(false);
     }
@@ -905,25 +921,35 @@ function ReviewSession({
     </div>
   );
   const closed = feed?.closed;
-  if (!number || closed?.id === number)
+  const stale = feed?.stale;
+  const inactive = closed || stale;
+  if (!number || inactive?.id === number)
     return (
       <section
         className="review-landing"
         data-review-ready={!loading || undefined}
       >
-        {closed && number ? (
+        {inactive && number ? (
           <>
             <a href={reviewPath(repository)}>
               <ArrowLeftIcon /> Review queue
             </a>
             <PullReference
-              id={closed.id}
-              state={closed.merged ? "Merged" : "Closed"}
-              url={`https://github.com/${repository}/pull/${closed.id}`}
+              id={inactive.id}
+              state={
+                closed
+                  ? closed.merged
+                    ? "Merged"
+                    : "Closed"
+                  : stale?.draft
+                    ? "Draft"
+                    : "Open"
+              }
+              url={`https://github.com/${repository}/pull/${inactive.id}`}
             />
-            <p role="status">{notice}</p>
-            {closed.findingId && (
-              <a href={`#finding/${closed.findingId}`}>View finding</a>
+            <p role="status">{stale?.message || notice}</p>
+            {inactive.findingId && (
+              <a href={`#finding/${inactive.findingId}`}>View finding</a>
             )}
           </>
         ) : (

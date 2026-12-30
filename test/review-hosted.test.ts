@@ -271,6 +271,46 @@ test(
       assert.equal(selected.publication.findingId, finding);
       assert.equal(selected.checked, true);
       assert.equal(selected.mergeBlocker, undefined);
+      pr.head.sha = "b".repeat(40);
+      const changed = await call("/reviews/search", "POST", {
+        ...input,
+        number: 7,
+      });
+      assert.equal(changed.status, 200);
+      const stale = await changed.json();
+      assert.deepEqual(stale.bugs, []);
+      assert.deepEqual(stale.stale, {
+        id: "7",
+        draft: false,
+        findingId: finding,
+        message: "The commit changed since Lux published this fix.",
+      });
+      assert.equal(
+        (await call("/reviews/search", "POST", { ...input, number: 6 })).status,
+        404,
+      );
+      assert.equal(
+        (
+          await call(
+            "/reviews/decision",
+            "POST",
+            { ...ready, sha: pr.head.sha, action: "merge" },
+            ["review"],
+          )
+        ).status,
+        409,
+      );
+      assert(!calls.some((c) => c.path.endsWith("/merge")));
+      pr.body = manifest.replaceAll(sha, pr.head.sha);
+      const changedList = await call("/reviews/search", "POST", input);
+      assert.equal(
+        (await changedList.json()).bugs.some(
+          (bug: { id: string }) => bug.id === "7",
+        ),
+        false,
+      );
+      pr.body = manifest;
+      pr.head.sha = sha;
       assert.equal(feed.bugs[0].publication.findingId, finding);
       assert.equal(
         (await call("/reviews/decision", "POST", ready, ["review"])).status,
