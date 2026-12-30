@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "../button/button";
+import Tooltip from "../tooltip/tooltip";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FocusEvent, ReactNode } from "react";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
@@ -132,26 +133,26 @@ export function DropdownMenu({ label, items, icon }: DropdownMenuProps) {
         }
       }}
     >
-      <DropdownPrimitive.Trigger asChild>
-        <Button
-          variant="secondary"
-          size="sm"
-          className={styles.trigger}
-          type="button"
-        >
-          {icon ? (
-            <>
-              <span className="sr-only">{label}</span>
-              {icon}
-            </>
-          ) : (
-            <>
-              <TriggerLabel text={label} />
-              <Icon icon={ArrowDown01Icon} className={styles.chevron} />
-            </>
-          )}
-        </Button>
-      </DropdownPrimitive.Trigger>
+      <Tooltip content={label}>
+        <DropdownPrimitive.Trigger asChild>
+          <Button
+            variant="secondary"
+            size="sm"
+            className={styles.trigger}
+            type="button"
+            aria-label={icon ? label : undefined}
+          >
+            {icon ? (
+              icon
+            ) : (
+              <>
+                <TriggerLabel text={label} />
+                <Icon icon={ArrowDown01Icon} className={styles.chevron} />
+              </>
+            )}
+          </Button>
+        </DropdownPrimitive.Trigger>
+      </Tooltip>
       <DropdownPrimitive.Portal>
         <DropdownPrimitive.Content
           className={styles.menu}

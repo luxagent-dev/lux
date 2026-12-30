@@ -1,6 +1,7 @@
 "use client";
 import { ArcCopyGlyph, ArcCopiedGlyph, ArcCopyErrorGlyph } from "../../icons";
 
+import Tooltip from "../tooltip/tooltip";
 import { Button } from "../button/button";
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -144,35 +145,38 @@ export function CopyButton({
     } else onFailure?.();
   }
 
+  const button = (
+    <Button
+      type="button"
+      size="sm"
+      iconOnly={iconOnly}
+      variant={variant === "plain" ? "ghost" : "secondary"}
+      className={[styles.button, className].filter(Boolean).join(" ")}
+      onClick={() => void handleCopy()}
+      aria-label={text}
+      data-copy-state={state}
+      disabled={disabled}
+    >
+      <CopyGlyph state={state} reduced={reduced} />
+      {/* The label keeps the width of its longest word, so the button never resizes and nothing around it moves. */}
+      {!iconOnly && (
+        <span className={styles.label} aria-hidden="true">
+          {[...new Set([label, "Copied", "Failed"])].map((word) => (
+            <span
+              key={word}
+              className={styles.word}
+              data-visible={text === word}
+            >
+              {word}
+            </span>
+          ))}
+        </span>
+      )}
+    </Button>
+  );
   return (
     <>
-      <Button
-        type="button"
-        size="sm"
-        iconOnly={iconOnly}
-        variant={variant === "plain" ? "ghost" : "secondary"}
-        className={[styles.button, className].filter(Boolean).join(" ")}
-        onClick={() => void handleCopy()}
-        aria-label={label}
-        data-copy-state={state}
-        disabled={disabled}
-      >
-        <CopyGlyph state={state} reduced={reduced} />
-        {/* The label keeps the width of its longest word, so the button never resizes and nothing around it moves. */}
-        {!iconOnly && (
-          <span className={styles.label} aria-hidden="true">
-            {[...new Set([label, "Copied", "Failed"])].map((word) => (
-              <span
-                key={word}
-                className={styles.word}
-                data-visible={text === word}
-              >
-                {word}
-              </span>
-            ))}
-          </span>
-        )}
-      </Button>
+      {iconOnly ? <Tooltip content={text}>{button}</Tooltip> : button}
       <span className={styles.srOnly} role="status" aria-live="polite">
         {state === "idle"
           ? ""

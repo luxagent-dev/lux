@@ -417,8 +417,7 @@ export function AnimatedCounter({
           </span>
         </span>
       )}
-      <span className={styles.srOnly}>{text}</span>
-      <span className={styles.value} aria-hidden="true">
+      <span className={styles.value} role="img" aria-label={text}>
         {prefix && <span className={styles.symbol}>{prefix}</span>}
         <AnimatePresence initial={false}>
           {parts.map((part) =>

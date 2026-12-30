@@ -2,6 +2,7 @@
 
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -126,9 +127,11 @@ function TooltipText({ text }: { text: string }) {
 export function Tooltip({
   content,
   children,
-  descriptionId,
+  descriptionId: suppliedId,
   side = "top",
 }: TooltipProps) {
+  const generatedId = useId();
+  const descriptionId = suppliedId ?? generatedId;
   const isWarm = useSyncExternalStore(
     warmth.subscribe,
     warmth.get,
@@ -157,7 +160,7 @@ export function Tooltip({
         <TooltipPrimitive.Trigger
           asChild
           className={styles.trigger}
-          aria-describedby={open ? undefined : descriptionId}
+          {...(!open && { "aria-describedby": descriptionId })}
           onPointerLeave={(event) => {
             // A fast exit can skip the pointermove Radix waits for. Keep the
             // path to the bubble hoverable and close after a jump past both.
