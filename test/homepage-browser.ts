@@ -1428,7 +1428,9 @@ try {
           pictures.push(pathname);
       });
       await page.goto(`${app.origin}/privacy`, { waitUntil: "networkidle" });
-      await page.locator("footer").last().scrollIntoViewIfNeeded();
+      await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+      // Links near the edge of the screen are prepared a moment later.
+      await page.waitForTimeout(1000);
       await page.waitForLoadState("networkidle");
       assert.deepEqual(pictures, [], "The blog's pictures wait for the blog");
       await page.goto(`${app.origin}/blog`, { waitUntil: "networkidle" });
