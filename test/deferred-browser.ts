@@ -56,6 +56,30 @@ const uiFindings: {
   findings: unknown[];
 }[] = [];
 try {
+  // The fix panel's code loads with its page, not after the page's own reads.
+  for (const [hash, read] of [
+    [`agent/${agent.id}`, `**/api/agents/${agent.id}`],
+    [`finding/${finding.id}`, `**/api/findings/${finding.id}/queue`],
+  ] as const) {
+    const page = await browser.newPage();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(read, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const code = page.waitForRequest("**/chunks/repairs-*.js");
+    await page.goto(`${app.origin}/#${hash}`);
+    await code;
+    release();
+    await page
+      .getByRole("status", { name: "Loading" })
+      .first()
+      .waitFor({ state: "detached" });
+    await page.close();
+  }
   for (const [width, colorScheme] of releaseCases([390, 1440], [
     "light",
     "dark",

@@ -451,8 +451,9 @@ const FixSettingsDialog = lazy(() =>
     default: module.FixSettingsDialog,
   })),
 );
+const loadRepairs = () => import("./repairs.tsx");
 const Repairs = lazy(() =>
-  import("./repairs.tsx").then((module) => ({ default: module.Repairs })),
+  loadRepairs().then((module) => ({ default: module.Repairs })),
 );
 const RegressionSettingsDialog = lazy(() =>
   import("./regression-tests.tsx").then((module) => ({
@@ -529,8 +530,9 @@ const JiraFindingDialog = lazy(() =>
     default: module.JiraFindingDialog,
   })),
 );
+const loadLinear = () => import("./linear.tsx");
 const LinearFindingAction = lazy(() =>
-  import("./linear.tsx").then((module) => ({
+  loadLinear().then((module) => ({
     default: module.LinearFindingAction,
   })),
 );
@@ -685,6 +687,12 @@ export function Dashboard({
   // Start the detail chunk with the page's data request, not after it.
   useEffect(() => {
     if (["run", "agent", "finding"].includes(route.name)) void detailParts();
+    // The fix panel and the Linear action make their own requests, so their
+    // code comes with the page too. A failed early load is ignored here;
+    // showing the part reports it.
+    if (["agent", "finding"].includes(route.name))
+      void loadRepairs().catch(() => undefined);
+    if (route.name === "finding") void loadLinear().catch(() => undefined);
   }, [route.name]);
   const [restartProvider, setRestartProvider] =
     useState<ReturnType<typeof takeConnectionRestart>>();
