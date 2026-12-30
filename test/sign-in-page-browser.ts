@@ -608,13 +608,15 @@ async function dashboard(app: App, journey: string) {
       name: "Settings",
       address: "/#workspace/general",
       page: /^General$/,
-      mark: "",
+      mark: "General",
+      phoneMark: "",
     },
     {
       name: "a project's findings",
       address: `/#findings?projectId=${project.id}&snooze=active&feedStatus=needs_review`,
       page: /^Findings(, no finding open)?$/,
       mark: "Shop",
+      phoneMark: "Findings",
     },
     {
       name: "a finding",
@@ -636,6 +638,9 @@ async function dashboard(app: App, journey: string) {
     place: (typeof places)[number],
   ) => {
     await started(page);
+    const width = page.viewportSize()!.width;
+    const expectedMark =
+      width === 390 ? (place.phoneMark ?? place.mark) : place.mark;
     await page
       .waitForFunction(
         ({ page, mark }) => {
@@ -644,10 +649,7 @@ async function dashboard(app: App, journey: string) {
         },
         {
           page: place.page.source,
-          mark:
-            page.viewportSize()!.width === 390 && place.mark === "Shop"
-              ? "Findings"
-              : place.mark,
+          mark: expectedMark,
         },
       )
       // What it shows instead is reported below.
@@ -667,7 +669,6 @@ async function dashboard(app: App, journey: string) {
       assert.equal(page.url(), origin + canonical, how + " " + place.name);
     const before = shown[start - 1];
     let left = !before;
-    const width = page.viewportSize()!.width;
     const faults = shown.slice(start).filter(({ page, mark }) => {
       left ||= page !== before!.page || mark !== before!.mark;
       return (
@@ -680,18 +681,13 @@ async function dashboard(app: App, journey: string) {
             place.name === "a finding" &&
             page === "Findings"
           )) ||
-          // A phone has no row for a project.
-          (mark &&
-            mark !==
-              (width === 390 && place.mark === "Shop"
-                ? "Findings"
-                : place.mark)))
+          (mark && mark !== expectedMark))
       );
     });
     const last = shown.at(-1);
     const frames = (
       await page.evaluate(() => (window as unknown as Shown).frames)
-    ).filter((frame) => frame !== `announced ${place.mark}`);
+    ).filter((frame) => frame !== `announced ${expectedMark}`);
     const current = await page.evaluate(() =>
       [
         ...document.querySelectorAll<HTMLElement>(
@@ -707,6 +703,7 @@ async function dashboard(app: App, journey: string) {
       start < 0 ||
       faults.length ||
       frames.length ||
+      last?.mark !== expectedMark ||
       current.join() !== last?.mark ||
       !place.page.test(last?.page ?? "")
     )

@@ -9633,7 +9633,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   color: var(--text-color-kumo-default);
 }
 .workspace-settings-nav a[aria-current="page"] {
-  background: var(--color-kumo-tint);
   color: var(--text-color-kumo-default);
   font-weight: var(--font-weight-medium);
 }
@@ -13522,7 +13521,7 @@ body {
   isolation: isolate;
   min-height: 36px;
 }
-.workspace-settings-nav a[aria-current="page"] {
+.workspace-settings-nav .arc-sections a[aria-current="page"] {
   background: transparent;
 }
 .settings-indicator {
