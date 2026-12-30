@@ -15,6 +15,7 @@ import {
 import type { PostgresStore } from "./postgres.ts";
 import { hostedCreditKey, hostedCreditsEnabled } from "./prepaid.ts";
 import {
+  defaultProviderKeyId,
   providerKeyCatalog,
   providerKeyMetadata,
   ProviderKeyRequiredError,
@@ -125,7 +126,11 @@ export async function schedulePaymentPlan(
       modelProvider(agent.model) === provider ? agent.providerKeyId : undefined;
     const key = id ? byId.get(id) : defaultKey;
     if (!key?.validated)
-      throw new ProviderKeyRequiredError(provider, id ?? "default", !!key);
+      throw new ProviderKeyRequiredError(
+        provider,
+        key?.id ?? id ?? (await defaultProviderKeyId(store, provider)),
+        !!key,
+      );
     keyRevisions.push([key.id, key.revision]);
     schedules.push({
       id: agent.id,
