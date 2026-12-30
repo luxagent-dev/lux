@@ -519,8 +519,9 @@ const RunningAppDialog = lazy(() =>
     default: module.RunningAppDialog,
   })),
 );
+const loadEditor = () => import("./editor.tsx");
 const EditorDialog = lazy(() =>
-  import("./editor.tsx").then((module) => ({ default: module.EditorDialog })),
+  loadEditor().then((module) => ({ default: module.EditorDialog })),
 );
 const AgentConnectionDialog = lazy(() =>
   import("./agent-connection.tsx").then((module) => ({
@@ -1483,6 +1484,9 @@ export function Dashboard({
   );
   // The workspace list holds project summaries; load the full project first.
   const editProject = async (id: string) => {
+    // The form's code loads with the project, not after it. A failed early
+    // load is ignored here; opening the form reports it.
+    void loadEditor().catch(() => undefined);
     try {
       const project = await request<State["projects"][number]>(
         `/api/projects/${id}`,
@@ -1522,6 +1526,10 @@ export function Dashboard({
     setDialog("openai");
   };
   const openEditor = (next: EditorState) => {
+    const saved = state?.agents.find((agent) => agent.id === next.id);
+    // A regression test has its own form.
+    if (!saved?.regression && !saved?.nativeRegression)
+      void loadEditor().catch(() => undefined);
     void openEditorWithSettings(next);
   };
   const newInvestigation = (initial?: RepositoryChoice) =>
