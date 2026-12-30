@@ -147,7 +147,9 @@ function sessionToken(sub: string) {
       sid: `sess_${sub}`,
       iss: clerk.issuer,
       azp: origin,
-      iat: now,
+      // Clerk refuses a token that is older than the sign-in time in the cookie.
+      // Tests read that time just after this, perhaps in the next second.
+      iat: now + 1,
       nbf: now - 5,
       exp: now + 600,
       sts: "active",
@@ -304,9 +306,10 @@ try {
   // Most reports of the full check only say it is waiting for a deployment.
   // The time shown is when it last checked anything.
   const { full } = overview.synthetics.data.latest;
-  assert.equal(
-    Date.parse(full.checkedAt) % (6 * 3600000),
-    0,
+  // A real check starts every 6 hours. Until the next report it is the latest
+  // result itself, and its time is when it reported, 41 seconds after its start.
+  assert(
+    Date.parse(full.checkedAt) % (6 * 3600000) < 60000,
     `Not the last real check: ${JSON.stringify(full)}`,
   );
   const succeeded = Date.parse(overview.work.data.runs.lastSucceededAt);
@@ -367,6 +370,8 @@ try {
     "page",
   );
   const bars = page.locator(".overview-requests .overview-bar");
+  // The chart draws once it has measured its width, after the headline shows.
+  await bars.first().waitFor();
   assert((await bars.count()) > 40, "Request bars did not render.");
   await page.waitForTimeout(800);
   await shot(page, "desktop-dark", true);

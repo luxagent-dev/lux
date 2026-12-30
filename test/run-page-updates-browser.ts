@@ -1,3 +1,4 @@
+import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -144,38 +145,40 @@ try {
 
   // The run page looks the same as before at phone and desktop widths.
   const reports: unknown[] = [];
-  for (const colorScheme of ["light", "dark"] as const)
-    for (const width of [390, 1440]) {
-      const view = await browser.newPage({
-        viewport: { width, height: 960 },
-        colorScheme,
-      });
-      await view.goto(`${app.origin}/#run/${run.id}`);
-      await view.getByRole("tab", { name: "Activity", exact: true }).click();
-      await view
-        .getByRole("region", { name: "Run activity" })
-        .getByText("Test passed: Start a refund")
-        .first()
-        .waitFor();
-      reports.push({
-        width,
-        colorScheme,
-        ...(await checkPage(view, policy)),
-      });
-      await view.screenshot({
-        path: `${output}/run-${colorScheme}-${width}.png`,
-      });
-      assert.equal(
-        await view.evaluate(
-          () =>
-            document.documentElement.scrollWidth >
-            document.documentElement.clientWidth,
-        ),
-        false,
-        `Horizontal overflow at ${width}px`,
-      );
-      await view.close();
-    }
+  for (const [colorScheme, width] of releaseCases(
+    ["light", "dark"] as const,
+    [390, 1440],
+  )) {
+    const view = await browser.newPage({
+      viewport: { width, height: 960 },
+      colorScheme,
+    });
+    await view.goto(`${app.origin}/#run/${run.id}`);
+    await view.getByRole("tab", { name: "Activity", exact: true }).click();
+    await view
+      .getByRole("region", { name: "Run activity" })
+      .getByText("Test passed: Start a refund")
+      .first()
+      .waitFor();
+    reports.push({
+      width,
+      colorScheme,
+      ...(await checkPage(view, policy)),
+    });
+    await view.screenshot({
+      path: `${output}/run-${colorScheme}-${width}.png`,
+    });
+    assert.equal(
+      await view.evaluate(
+        () =>
+          document.documentElement.scrollWidth >
+          document.documentElement.clientWidth,
+      ),
+      false,
+      `Horizontal overflow at ${width}px`,
+    );
+    await view.close();
+  }
   const findings = reports.flatMap(
     (report) => (report as { findings: unknown[] }).findings,
   );

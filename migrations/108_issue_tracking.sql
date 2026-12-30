@@ -75,5 +75,5 @@ CREATE TRIGGER lux_reproduced_issue AFTER INSERT OR UPDATE OF data ON lux_record
       AND NEW.data->>'uncertainWrite' IS DISTINCT FROM 'true' AND NEW.data#>>'{fixResult,status}'='still_failing')
   EXECUTE FUNCTION lux_queue_reproduced_issue();
 
-INSERT INTO lux_migrations VALUES(100);
+INSERT INTO lux_migrations VALUES(108);
 COMMIT;

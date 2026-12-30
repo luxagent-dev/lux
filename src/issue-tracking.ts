@@ -1,7 +1,7 @@
 import { appOrigin } from "./agent-oauth.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { ensure, type Finding } from "./domain.ts";
-import { findingResolutionSql } from "./fix-check.ts";
+import { findingIsFixedSql } from "./fix-check.ts";
 import { findingCodePattern } from "./finding-code.ts";
 import { installationRepositories } from "./github-deployments.ts";
 import { githubIssueDraft } from "./github-issue-draft.ts";
@@ -221,7 +221,7 @@ const confirmed = `(f.data->>'status'='confirmed' OR (f.data->>'status'='suspect
     AND check_run.data->>'state'='completed' AND check_run.data->>'uncertainWrite' IS DISTINCT FROM 'true'
     AND check_run.data#>>'{fixResult,status}'='still_failing')))`;
 const eligible = `f.data->>'duplicateOf' IS NULL AND f.data->>'regressionOf' IS NULL
-  AND f.data->>'notABugReason' IS NULL AND ${findingResolutionSql("f")} IS DISTINCT FROM 'fixed' AND f.data->>'closeReason' IS NULL
+  AND f.data->>'notABugReason' IS NULL AND NOT ${findingIsFixedSql} AND f.data->>'closeReason' IS NULL
   AND l.owner IS NULL AND j.owner IS NULL AND a.owner IS NULL AND b.owner IS NULL`;
 
 export async function projectIssues(store: PostgresStore, id: string) {
@@ -327,7 +327,7 @@ export async function previewIssue(
     409,
   );
   const { rows } = await store.query(
-    `SELECT ${findingResolutionSql("f")} AS resolution,${confirmed} AS confirmed,l.issue_identifier AS linear,l.issue_url AS "linearUrl",j.issue_key AS jira,j.issue_url AS "jiraUrl",
+    `SELECT ${findingIsFixedSql} AS fixed,${confirmed} AS confirmed,l.issue_identifier AS linear,l.issue_url AS "linearUrl",j.issue_key AS jira,j.issue_url AS "jiraUrl",
     a.team_id AS "pendingTeam",b.project_key AS "pendingSpace",b.site_url AS "pendingSite",d.state AS delivery
     FROM lux_records f ${joins} LEFT JOIN lux_issue_deliveries d ON d.owner=f.owner AND d.finding_id=f.id
     WHERE f.kind='finding' AND f.owner=$1 AND f.id=$2`,
@@ -335,7 +335,7 @@ export async function previewIssue(
   );
   const row = rows[0];
   ensure(row, "Finding not found.", 404);
-  ensure(row.resolution !== "fixed", "Choose an open finding.", 409);
+  ensure(!row.fixed, "Choose an open finding.", 409);
   const link = row.linear
     ? { tracker: "linear", key: String(row.linear), url: String(row.linearUrl) }
     : row.jira

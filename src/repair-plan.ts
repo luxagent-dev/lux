@@ -127,8 +127,22 @@ const box = z
   .refine((b) => b.x + b.width <= 100 && b.y + b.height <= 100);
 export const repairSubmissionSchema = z
   .object({
-    summary: z.string().trim().min(1).max(2000),
-    description: z.string().trim().min(1).max(6000),
+    summary: z
+      .string()
+      .trim()
+      .min(1)
+      .max(2000)
+      .describe(
+        "The pull request title. Start with a verb and say what the whole fix does for a user, in at most 70 characters. Do not describe the bug or name code.",
+      ),
+    description: z
+      .string()
+      .trim()
+      .min(1)
+      .max(6000)
+      .describe(
+        "Two or three short, plain sentences: what went wrong for a user, and what happens now. Do not name code or files, or list tests. Lux adds the evidence.",
+      ),
     kind: z.enum(["image", "video"]),
     focus: z.object({ before: box, after: box }).strict().optional(),
   })

@@ -156,7 +156,10 @@ test(
       changes: Partial<Run> = {},
       plan: Partial<NonNullable<Run["repair"]>> = {},
     ) => {
-      // Earlier cases leave attempts behind; keep each case to its own.
+      // Reset earlier publications along with their pending GitHub checks.
+      await store.query("DELETE FROM lux_outcome_pulls WHERE owner=$1", [
+        store.owner,
+      ]);
       await store.query(
         "UPDATE lux_records SET data=(data-'repairResult')||'{\"state\":\"stopped\",\"repairPublishing\":false}' WHERE owner=$1 AND kind='run'",
         [store.owner],
@@ -207,6 +210,7 @@ test(
         github.refs = [{ ref: `refs/heads/${branch}`, object: { sha } }];
       };
       const pull = (sha: string, more: Pull = {}): Pull => ({
+        id: 808,
         number: 123,
         title: finding.title,
         state: "open",
@@ -289,6 +293,14 @@ test(
         state: "draft",
       });
       assert(!result.body.error);
+      const publication = await store.query(
+        `SELECT p.github_id,l.finding_id,l.commit_sha FROM lux_outcome_publications l JOIN lux_outcome_pulls p ON p.id=l.pull_id WHERE l.owner=$1 AND l.run_id=$2`,
+        [store.owner, item.attempt.id],
+      );
+      assert.deepEqual(publication.rows, [
+        { github_id: "808", finding_id: item.finding.id, commit_sha: checked },
+      ]);
+      assert((await nextDispatchDue(null))! <= Date.now());
       assert.equal((await attempts(item.finding.id)).length, 1);
     });
 

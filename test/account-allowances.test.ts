@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
-import { Pool } from "pg";
+import { Pool, type QueryResult } from "pg";
 import { PostgresStore } from "../src/postgres.ts";
 import {
   accountLimits,
@@ -10,20 +10,25 @@ import {
   recordReservation,
   settleReservation,
   allowanceChangeSchema,
-  isOperator,
 } from "../src/account-allowances.ts";
+import { isOperator as operator } from "../src/operator-access.ts";
 import { hostedAPI, csrf } from "../src/hosted-api.ts";
 import { usageLedger } from "../src/hosted-runs.ts";
 
-test("allowance validation and operator identity fail closed", () => {
+test("allowance validation and operator identity fail closed", async () => {
   const old = process.env.LUX_OPERATOR_USER_IDS;
+  const isOperator = (owner: string) =>
+    operator({
+      owner,
+      query: async () => ({ rows: [] }) as unknown as QueryResult,
+    });
   try {
     delete process.env.LUX_OPERATOR_USER_IDS;
-    assert(!isOperator("clerk:user_owner"));
+    assert(!(await isOperator("clerk:user_owner")));
     process.env.LUX_OPERATOR_USER_IDS = " user_owner , user_second ";
-    assert(isOperator("clerk:user_owner"));
-    assert(!isOperator("clerk:user_owner_extra"));
-    assert(!isOperator("user_owner"));
+    assert(await isOperator("clerk:user_owner"));
+    assert(!(await isOperator("clerk:user_owner_extra")));
+    assert(!(await isOperator("user_owner")));
     for (const value of [-1, 0, 1.5, 100000001, Infinity])
       assert(
         !allowanceChangeSchema.safeParse({
@@ -231,7 +236,7 @@ test(
             ON CONFLICT(owner,month) DO UPDATE SET cents=lux_usage.cents+EXCLUDED.cents`,
               [account, cents],
             );
-          await recordReservation(store, runId, attemptId, 10, cents);
+          await recordReservation(store, { id: runId }, attemptId, 10, cents);
         });
         return { runId, attemptId };
       }

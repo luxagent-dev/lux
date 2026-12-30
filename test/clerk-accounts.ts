@@ -10,6 +10,7 @@ export const deletedAccounts = new Set<string>();
 export const savedAddresses = new Map<string, string[] | "unavailable">();
 // Addresses with the status "unverified".
 export const unverifiedAddresses = new Set<string>();
+export const externalAccounts = new Map<string, unknown[]>();
 process.env.CLERK_SECRET_KEY ||= "sk_test_offline";
 const upstream = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
@@ -39,7 +40,7 @@ globalThis.fetch = async (input, init) => {
         status: unverifiedAddresses.has(address) ? "unverified" : "verified",
       },
     })),
-    external_accounts: [],
+    external_accounts: externalAccounts.get(id) ?? [],
     enterprise_accounts: [],
     phone_numbers: [],
     web3_wallets: [],

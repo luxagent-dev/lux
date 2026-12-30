@@ -17,7 +17,9 @@ export function generatedFileMetadata(evidence: Evidence[]) {
     }));
 }
 export async function listGeneratedFiles(store: PostgresStore, runId: string) {
-  return generatedFileMetadata(await store.forRun("evidence", runId, false));
+  return generatedFileMetadata(
+    await store.forRun("evidence", runId, false, { trace: false }),
+  );
 }
 export async function readGeneratedFile(store: PostgresStore, id: string) {
   const evidence = await store.get("evidence", id);
@@ -57,7 +59,9 @@ export async function retainGeneratedFiles(
   }[],
   secrets: string[],
 ) {
-  const saved = await store.forRun("evidence", run.id, false);
+  const saved = await store.forRun("evidence", run.id, false, {
+    trace: false,
+  });
   let count = generatedFileMetadata(saved).length;
   const skipped = new Set<string>();
   for (const artifact of artifacts) {
@@ -112,7 +116,9 @@ export async function retainGeneratedFiles(
     // The existing trace-source identity and account transaction deduplicate
     // retries, including two dispatchers that finish the same download together.
     await store.transaction(async () => {
-      const current = await store.forRun("evidence", run.id, false);
+      const current = await store.forRun("evidence", run.id, false, {
+        trace: false,
+      });
       if (current.some((item) => item.trace?.source === source)) return;
       if (generatedFileMetadata(current).length >= 4) {
         skipped.add("Only four generated files are retained per run.");

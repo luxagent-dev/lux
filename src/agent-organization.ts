@@ -53,9 +53,7 @@ export async function organizeAgent(store: Storage, id: string, raw: unknown) {
     [agents[index], agents[target]] = [agents[target]!, agents[index]!];
     // Only changed ranks are written. The first reorder gives the existing
     // finite list stable ranks; new agents appear first until moved.
-    for (const [position, item] of agents.entries())
-      if (item.listOrder !== position + 1)
-        await store.update("agent", item.id, { listOrder: position + 1 });
+    await store.orderAgents(agents.map((item) => item.id));
     return store.get("agent", id);
   });
 }

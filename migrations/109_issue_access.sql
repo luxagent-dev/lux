@@ -21,5 +21,5 @@ CREATE TABLE lux_issue_activity (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX lux_issue_activity_owner ON lux_issue_activity(owner,created_at);
-INSERT INTO lux_migrations VALUES(101);
+INSERT INTO lux_migrations VALUES(109);
 COMMIT;

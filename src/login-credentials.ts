@@ -2,8 +2,7 @@ import { ensure, loginCredentialsSchema, loginUpdateSchema } from "./domain.ts";
 import type { LoginCredentials } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
-import { runsCleanup } from "./customer-lifecycle.ts";
-import type { Run } from "./domain.ts";
+import { cleanupConfirmed } from "./customer-lifecycle.ts";
 
 export const LOGIN_CREDENTIAL = "login";
 
@@ -52,16 +51,8 @@ export async function saveLogin(
       "Stop this project's runs and wait for worker cleanup before changing its login credentials.",
       409,
     );
-    const runs = (
-      await store.query(
-        "SELECT data FROM lux_records WHERE owner=$1 AND kind='run' AND data#>>'{snapshot,project,id}'=$2",
-        [store.owner, projectId],
-      )
-    ).rows.map(({ data }) => data as Run);
     ensure(
-      (await runsCleanup(store, runs)).every(
-        (report) => report.cleanupComplete,
-      ),
+      await cleanupConfirmed(store, { projectId }),
       "Finish resource and session cleanup before changing login credentials.",
       409,
     );

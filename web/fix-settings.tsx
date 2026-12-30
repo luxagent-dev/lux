@@ -4,7 +4,6 @@ import { useContext as useInline } from "react";
 import { InlineId } from "./ui";
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useState, type FormEvent, type ReactNode } from "react";
-import { workspaceApi } from "./workspace-api.ts";
 import { flushSync } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
 
@@ -127,6 +126,7 @@ function NameList({
 }
 
 export function FixSettingsDialog({
+  githubStart,
   readOnly,
   projectId,
   projectName,
@@ -134,6 +134,7 @@ export function FixSettingsDialog({
   onSaved,
   onClose,
 }: {
+  githubStart: string;
   readOnly?: boolean;
   projectId: string;
   projectName?: string;
@@ -354,11 +355,7 @@ export function FixSettingsDialog({
                     ) : null}
                     <ControlRow label="Repository">
                       {installations && !installations.length ? (
-                        <a
-                          href={workspaceApi("/api/integrations/github/start")}
-                        >
-                          Connect GitHub
-                        </a>
+                        <a href={githubStart}>Connect GitHub</a>
                       ) : (
                         <NativeSelect
                           aria-label="Repository"

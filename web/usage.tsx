@@ -1,4 +1,5 @@
 import AnimatedCounter from "./uiarc/animated-counter/animated-counter";
+import { PROVIDERS } from "../src/models.ts";
 import { onPageReturn, pageAttended } from "./attention.ts";
 import { WorkspaceBilling } from "./workspace-billing.tsx";
 import { centsText } from "../src/pricing.ts";
@@ -431,8 +432,10 @@ export function UsagePage({
                         <p
                           key={`${item.provider}-${item.period_start}-${item.scope}`}
                         >
-                          {item.provider === "fly" ? "Fly" : "OpenAI"} ·{" "}
-                          {item.scope} · {item.period_start} to{" "}
+                          {item.provider === "fly"
+                            ? "Fly"
+                            : PROVIDERS[item.provider]}{" "}
+                          · {item.scope} · {item.period_start} to{" "}
                           {item.period_end}:{" "}
                           {exactDollars(item.actual_usd_micros)}
                           {item.period_estimated_usd_micros !== null

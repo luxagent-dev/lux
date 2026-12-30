@@ -1,5 +1,6 @@
 import { guardIssue, type IssuePayload } from "./issue-guard.ts";
 import { messageLinks } from "./message-links.ts";
+import { openPrivateRepository } from "./private-repositories.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
@@ -477,6 +478,10 @@ export async function createJiraIssue(
   const ids = [store.owner, findingId];
   const origin = appOrigin();
   const links = await messageLinks(origin, "jira", store, [findingId]);
+  await openPrivateRepository(
+    store,
+    (await store.get("finding", findingId)).projectId,
+  );
   const check = async () => {
     await requireAccountNotDeleted(store);
     await store.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [

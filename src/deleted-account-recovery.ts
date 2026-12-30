@@ -19,7 +19,7 @@ export async function acknowledgeDeletedAccountCleanup(
   input: unknown,
   access?: CustomerAccess,
 ) {
-  requireCleanupAcknowledgementAccess(actor.owner, access);
+  await requireCleanupAcknowledgementAccess(actor, access);
   const data = cleanupAcknowledgementSchema.parse(input);
   ensure(
     personOwner(data.userId) !== actor.owner,
@@ -108,6 +108,8 @@ export async function acknowledgeDeletedAccountCleanup(
       OR EXISTS(SELECT 1 FROM lux_files WHERE owner=$1)
       OR EXISTS(SELECT 1 FROM lux_google_journal WHERE owner=$1)
       OR EXISTS(SELECT 1 FROM lux_github_installations WHERE owner=$1)
+      OR EXISTS(SELECT 1 FROM lux_private_repositories WHERE owner=$1)
+      OR EXISTS(SELECT 1 FROM lux_private_code WHERE owner=$1)
       OR EXISTS(SELECT 1 FROM lux_trace_secrets WHERE owner=$1)
       OR EXISTS(SELECT 1 FROM lux_saved_provider_keys WHERE owner=$1)
       OR EXISTS(SELECT 1 FROM lux_provider_keys WHERE owner=$1)`,

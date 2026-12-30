@@ -7,28 +7,30 @@ import {
   treePath,
 } from "../src/repository-address.ts";
 import { ServiceLogo } from "./icons.tsx";
-import { leaveFor } from "./leave.ts";
 import { PlaceholderRows } from "./loading.tsx";
 import type { RequestFn, State } from "./model.ts";
 import { ReadError, readFailure, useRead } from "./read-error.tsx";
-import { workspaceApi } from "./workspace-api.ts";
 
 /** A repository to investigate, and the branch its link opened. */
-export type RepositoryChoice = { repository: string; branch?: string };
+export type RepositoryChoice = {
+  repository: string;
+  branch?: string;
+  /** Set for a private repository that this workspace must still add. */
+  add?: PrivateRepository;
+};
+export type PrivateRepository = {
+  installationId: number;
+  repositoryId: number;
+};
 
 export type GithubConnection = {
   configured: boolean;
+  /** Whether this server reads private repositories. */
+  privateRepositories?: boolean;
   installations: { installation_id: number; account_login: string }[];
 };
 type GithubRepository = { id: number; full_name: string; private?: boolean };
-
-export const connectGithub = (agentsPage = false) =>
-  leaveFor(
-    workspaceApi(
-      "/api/integrations/github/start?returnTo=repositories" +
-        (agentsPage ? "-agents" : ""),
-    ),
-  );
+type ListedRepository = GithubRepository & { installationId: number };
 
 /** Reads "owner/name", "github.com/owner/name" or a full GitHub address. */
 export function typedRepository(text: string): RepositoryChoice | undefined {
@@ -48,12 +50,14 @@ export const REPOSITORY_EXAMPLE = "https://github.com/owner/repository";
 export const repositoryAddressError = `Enter a GitHub repository like ${REPOSITORY_EXAMPLE}.`;
 export const privateRepositoryMessage = (repository: string) =>
   `${repository} is private. Lux can only read public repositories for now.`;
+export const addPrivateMessage = (repository: string) =>
+  `${repository} is private. Ask someone who can connect GitHub in this workspace to add it.`;
 
 /** Chooses a repository: by its public address, or from connected GitHub. */
 export function RepositoryPicker({
   projects,
   request,
-  canConnect,
+  connect,
   busy,
   error,
   address,
@@ -63,7 +67,7 @@ export function RepositoryPicker({
   projects: State["projects"];
   request: RequestFn;
   /** Only some roles may connect GitHub. */
-  canConnect: boolean;
+  connect?: () => void;
   busy: boolean;
   /** Why the last choice was refused. */
   error: string;
@@ -72,7 +76,7 @@ export function RepositoryPicker({
   choose: (choice: RepositoryChoice) => void;
 }) {
   const [connection, setConnection] = useState<GithubConnection>();
-  const [repositories, setRepositories] = useState<GithubRepository[]>();
+  const [repositories, setRepositories] = useState<ListedRepository[]>();
   // The next page to read for each GitHub account that has more.
   const [pages, setPages] = useState<Record<number, number>>({});
   // The page that could not be read, and why, for each account it failed for.
@@ -108,7 +112,13 @@ export function RepositoryPicker({
         return [
           ...known,
           ...answers
-            .flatMap((item) => item.answer?.repositories ?? [])
+            .flatMap(
+              (item) =>
+                item.answer?.repositories.map((repository) => ({
+                  ...repository,
+                  installationId: item.installation,
+                })) ?? [],
+            )
             .filter((item) => !ids.has(item.id)),
         ];
       });
@@ -161,7 +171,30 @@ export function RepositoryPicker({
     setRefused(repositoryAddressError);
     field.current?.focus();
   }
-  const saved = projects.flatMap((project) => projectRepository(project) ?? []);
+  const saved = projects.flatMap((project) => {
+    const repository = projectRepository(project);
+    return repository
+      ? [{ repository, access: project.privateRepository }]
+      : [];
+  });
+  // One that lost access is chosen under GitHub again, or not at all.
+  const readable = saved.filter(({ access }) => !access?.lost);
+  function chooseListed(item: ListedRepository) {
+    const known = saved.find(
+      ({ repository }) =>
+        repository.toLowerCase() === item.full_name.toLowerCase(),
+    )?.access;
+    setRefused("");
+    if (!item.private || (known && !known.lost))
+      return choose({ repository: item.full_name });
+    if (!connection?.privateRepositories)
+      return setRefused(privateRepositoryMessage(item.full_name));
+    if (!connect) return setRefused(addPrivateMessage(item.full_name));
+    choose({
+      repository: item.full_name,
+      add: { installationId: item.installationId, repositoryId: item.id },
+    });
+  }
   const query = filter.trim().toLowerCase();
   const connected = connection?.configured && connection.installations.length;
   const shown = (repositories ?? []).filter((item) =>
@@ -200,14 +233,15 @@ export function RepositoryPicker({
           {message}
         </p>
       ) : null}
-      {saved.length ? (
+      {readable.length ? (
         <section aria-labelledby="saved-repositories">
           <h3 id="saved-repositories">In this workspace</h3>
           <ul>
-            {saved.map((repository) => (
+            {readable.map(({ repository, access }) => (
               <RepositoryRow
                 key={repository}
                 name={repository}
+                isPrivate={!!access}
                 disabled={busy}
                 onClick={() => {
                   setRefused("");
@@ -219,14 +253,14 @@ export function RepositoryPicker({
         </section>
       ) : null}
       {readError ? <ReadError {...readError} /> : null}
-      {connection?.configured && !connected && canConnect ? (
+      {connection?.configured && !connected && connect ? (
         <section aria-labelledby="github-repositories">
           <h3 id="github-repositories">On GitHub</h3>
           <Button
             type="button"
             variant="secondary"
             icon={<ServiceLogo service="github" />}
-            onClick={() => connectGithub()}
+            onClick={connect}
           >
             Connect GitHub
           </Button>
@@ -236,13 +270,8 @@ export function RepositoryPicker({
         <section aria-labelledby="github-repositories">
           <div className="repository-picker-heading">
             <h3 id="github-repositories">On GitHub</h3>
-            {canConnect ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => connectGithub()}
-              >
+            {connect ? (
+              <Button type="button" variant="ghost" size="sm" onClick={connect}>
                 Change access
               </Button>
             ) : null}
@@ -267,14 +296,7 @@ export function RepositoryPicker({
                   name={item.full_name}
                   isPrivate={item.private}
                   disabled={busy}
-                  onClick={() => {
-                    if (item.private)
-                      return setRefused(
-                        privateRepositoryMessage(item.full_name),
-                      );
-                    setRefused("");
-                    choose({ repository: item.full_name });
-                  }}
+                  onClick={() => chooseListed(item)}
                 />
               ))}
             </ul>

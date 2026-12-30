@@ -13,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
 import type { RequestFn } from "./model.ts";
+import { Select as ArcSelect } from "./arc/select.tsx";
 import { RefreshIcon } from "./icons.tsx";
 import { Waiting } from "./loading.tsx";
 import { ControlTooltip } from "./ui.tsx";
@@ -298,6 +299,7 @@ export function HistorySelect({
   value,
   onChange,
   label,
+  arc = false,
   initialItems,
   optional = false,
 }: {
@@ -307,6 +309,8 @@ export function HistorySelect({
   value: string;
   onChange: (value: string) => void;
   label: string;
+  /** Beside the console's own controls. */
+  arc?: boolean;
   initialItems: Record<string, string>;
   optional?: boolean;
 }) {
@@ -331,25 +335,37 @@ export function HistorySelect({
     onChange(id);
     setOpen(false);
   };
+  const items = {
+    ...(optional ? { "": "All projects" } : {}),
+    ...initialItems,
+    ...chosen,
+    __history__: `Search all ${kind}s`,
+  };
+  const pick = (id: unknown) => {
+    const next = String(id || "");
+    if (next === "__history__") setOpen(true);
+    else onChange(next);
+  };
   return (
     <div className="history-select">
-      <Select
-        aria-label={label}
-        label={label === "Filter by project" ? undefined : label}
-        placeholder={optional ? "All projects" : label}
-        value={value || null}
-        items={{
-          ...(optional ? { "": "All projects" } : {}),
-          ...initialItems,
-          ...chosen,
-          __history__: `Search all ${kind}s`,
-        }}
-        onValueChange={(id) => {
-          const next = String(id || "");
-          if (next === "__history__") setOpen(true);
-          else onChange(next);
-        }}
-      />
+      {arc ? (
+        <ArcSelect
+          label={label}
+          placeholder={label}
+          value={value || null}
+          items={items}
+          onValueChange={pick}
+        />
+      ) : (
+        <Select
+          aria-label={label}
+          label={label === "Filter by project" ? undefined : label}
+          placeholder={optional ? "All projects" : label}
+          value={value || null}
+          items={items}
+          onValueChange={pick}
+        />
+      )}
       {open ? (
         <div className="options-panel history-picker">
           <Input

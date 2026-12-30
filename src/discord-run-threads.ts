@@ -3,6 +3,7 @@ import {
   mentionsRun,
   type MessageLinks,
 } from "./message-links.ts";
+import { findingsToShare } from "./shared-finding.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
 import { REPORTABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import type { Activity, Finding } from "./domain.ts";
@@ -254,7 +255,7 @@ async function threadReport(
   events: Activity[],
 ): Promise<RunReport> {
   const [findings, coverage, resources, worker] = await Promise.all([
-    store.forRun("finding", run.id),
+    findingsToShare(store, run),
     store.forRun("coverage", run.id),
     store.forRun("resource", run.id),
     store.query("SELECT state FROM lux_jobs WHERE owner=$1 AND run_id=$2", [
@@ -318,7 +319,8 @@ async function updateActivity(
   };
   const [events, evidence] = await Promise.all([
     store.forRun("event", run.id),
-    store.forRun("evidence", run.id, false),
+    // The activity never shows model steps.
+    store.forRun("evidence", run.id, false, { trace: false }),
   ]);
   const activity = recordedRunActivity(displayActivity(events, evidence));
   // Empty -> recorded: create history; recorded -> recorded: update unless the
