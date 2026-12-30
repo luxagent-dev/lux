@@ -70,6 +70,32 @@ try {
       assert.deepEqual(errors, []);
       await page.close();
     }
+  // A button that opens a dialog starts its code the same way.
+  for (const intent of ["pointer", "focus"] as const) {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+    });
+    const chunk = "**/chunks/investigation-*.js";
+    let early = 0;
+    await page.route(chunk, (route) => {
+      early++;
+      return route.continue();
+    });
+    await page.goto(`${app.origin}/#agents`);
+    await page.waitForLoadState("networkidle");
+    assert.equal(early, 0, "Nobody asked for the dialog yet");
+    const button = page
+      .getByRole("button", { name: "New investigation", exact: true })
+      .first();
+    const requested = page.waitForRequest(chunk);
+    if (intent === "pointer") await button.hover();
+    else await button.focus();
+    await requested;
+    await button.click();
+    await page.getByRole("dialog").waitFor();
+    assert.equal(early, 1, "The dialog's code downloads once");
+    await page.close();
+  }
   await writeFile(`${output}/receipt.json`, JSON.stringify(receipts, null, 2));
   for (const receipt of receipts) {
     assert.equal(receipt.beforeIntent, 0, JSON.stringify(receipt));
