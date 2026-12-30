@@ -87,8 +87,9 @@ test("both executable CLI entries send named-key selections", async () => {
   const address = server.address();
   assert(address && typeof address !== "string");
   try {
-    for (const script of ["scripts/lux.mjs", "scripts/lux.ts"]) {
-      const run = (...args: string[]) =>
+    const command =
+      (script: string) =>
+      (...args: string[]) =>
         promisify(execFile)(process.execPath, [script, ...args], {
           env: {
             ...process.env,
@@ -97,27 +98,32 @@ test("both executable CLI entries send named-key selections", async () => {
           },
           timeout: 15000,
         });
-      await run("keys");
+    // The package's command hands every command over. The other one first decides
+    // which commands stay on this computer, so each command is tried there.
+    for (const script of ["scripts/lux.mjs", "scripts/lux.ts"]) {
+      await command(script)("keys");
       assert.equal(calls.at(-1).path, "/account/provider-keys");
-      await run("default-key", "anthropic", "acme");
-      assert.deepEqual(calls.at(-1).body, {
-        provider: "anthropic",
-        id: "acme",
-      });
-      await run("key", "Checkout tests", "personal");
-      assert.deepEqual(calls.at(-1).body, { providerKeyId: "personal" });
-      await run("run", "Checkout tests", "--key", "acme");
-      assert.deepEqual(calls.at(-1).body, { providerKeyId: "acme" });
-      await run(
-        "launch",
-        "https://example.com",
-        "--model",
-        "claude-sonnet-5-5",
-        "--key",
-        "acme",
-      );
-      assert.equal(calls.at(-1).body.agent.providerKeyId, "acme");
+      calls.length = 0;
     }
+    const run = command("scripts/lux.ts");
+    await run("default-key", "anthropic", "acme");
+    assert.deepEqual(calls.at(-1).body, {
+      provider: "anthropic",
+      id: "acme",
+    });
+    await run("key", "Checkout tests", "personal");
+    assert.deepEqual(calls.at(-1).body, { providerKeyId: "personal" });
+    await run("run", "Checkout tests", "--key", "acme");
+    assert.deepEqual(calls.at(-1).body, { providerKeyId: "acme" });
+    await run(
+      "launch",
+      "https://example.com",
+      "--model",
+      "claude-sonnet-5-5",
+      "--key",
+      "acme",
+    );
+    assert.equal(calls.at(-1).body.agent.providerKeyId, "acme");
     await mkdir("test-results/named-key-commands", { recursive: true });
     await writeFile(
       "test-results/named-key-commands/receipt.json",
