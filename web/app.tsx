@@ -531,7 +531,6 @@ const LinearFindingAction = lazy(() =>
 // not after the workspace has arrived and React has taken over the page. A
 // failed early load is ignored here; showing the page reports it.
 const pageCode: Record<string, () => PromiseLike<unknown>> = {
-  findings: loadFindingInbox,
   finding: detailParts,
   agent: detailParts,
   run: detailParts,
@@ -546,7 +545,7 @@ if (typeof window !== "undefined") {
   const [first, second] = (
     hasPageHash() ? hash.slice(1) : pathname.slice(1)
   ).split(/[/?]/);
-  const page = hasPageHash() || !second ? first || "findings" : second;
+  const page = (hasPageHash() || !second ? first : second) ?? "";
   if (Object.hasOwn(pageCode, page))
     void Promise.resolve(pageCode[page]!()).catch(() => undefined);
 }
