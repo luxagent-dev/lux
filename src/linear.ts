@@ -250,7 +250,7 @@ export async function linearStatus(store: PostgresStore) {
   };
 }
 export async function disconnectLinear(store: PostgresStore) {
-  return store.transaction(async () => {
+  const connection = async () => {
     await requireAccountNotDeleted(store);
     const row = (
       await store.query(
@@ -259,23 +259,35 @@ export async function disconnectLinear(store: PostgresStore) {
       )
     ).rows[0];
     ensure(row, "Linear is not connected.", 404);
-    const results = await Promise.all(
-      (["access", "refresh"] as const).map((kind) =>
-        fetch("https://api.linear.app/oauth/revoke", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            token: unseal(row[`${kind}_box`], `${store.owner}:linear:${kind}`),
-            token_type_hint: `${kind}_token`,
-          }),
-          signal: AbortSignal.timeout(6000),
+    return row;
+  };
+  // Linear can be slow, so ask before holding the account.
+  const asked = await connection();
+  const results = await Promise.all(
+    (["access", "refresh"] as const).map((kind) =>
+      fetch("https://api.linear.app/oauth/revoke", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          token: unseal(asked[`${kind}_box`], `${store.owner}:linear:${kind}`),
+          token_type_hint: `${kind}_token`,
         }),
-      ),
-    );
+        signal: AbortSignal.timeout(6000),
+      }),
+    ),
+  );
+  ensure(
+    results.every((result) => result.ok || result.status === 400),
+    "Linear could not revoke access. Try again.",
+    502,
+  );
+  return store.transaction(async () => {
+    const current = await connection();
     ensure(
-      results.every((result) => result.ok || result.status === 400),
-      "Linear could not revoke access. Try again.",
-      502,
+      current.access_box === asked.access_box &&
+        current.refresh_box === asked.refresh_box,
+      "The Linear connection changed. Try again.",
+      409,
     );
     await store.query("DELETE FROM lux_linear_connections WHERE owner=$1", [
       store.owner,
