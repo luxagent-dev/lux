@@ -329,12 +329,15 @@ try {
       viewport: { width: 1440, height: 900 },
     });
     await page.goto(`${app.origin}/#runs`);
-    const tabs = page.locator(".lux-filter-tabs > button");
+    const tabs = page
+      .getByRole("group", { name: "Filter runs by result" })
+      .getByRole("button");
     await tabs.first().waitFor();
+    assert.equal(await tabs.count(), 3);
     const spacing = await tabs.evaluateAll((buttons) =>
       buttons.map((button) => {
         const range = document.createRange();
-        range.selectNodeContents(button);
+        range.selectNodeContents(button.querySelector("span:last-child")!);
         const text = range.getBoundingClientRect();
         const box = button.getBoundingClientRect();
         const middle = box.top + box.height / 2;

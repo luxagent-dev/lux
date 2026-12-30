@@ -13633,6 +13633,12 @@ body {
   min-width: 0;
   max-width: 100%;
 }
+/* Use the gap for the hit area without moving the labels. */
+.run-filter.arc-filter button::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(var(--space-1) * -0.75);
+}
 .arc-filter button {
   cursor: pointer;
 }
