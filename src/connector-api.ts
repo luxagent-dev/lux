@@ -28,9 +28,11 @@ export async function workspaceConnectorAPI(
   const context = currentWorkspaceRequest();
   ensure(context?.company, "Select a company workspace.", 409);
   if (request.method === "GET" && path === "/api/workspace/connectors") {
-    const connectors = await listConnectors(store);
-    if (context.role !== "admin" || !connectors.length) return send(connectors);
-    const creators = await connectorTokenCreators(store);
+    if (context.role !== "admin") return send(await listConnectors(store));
+    const [connectors, creators] = await Promise.all([
+      listConnectors(store),
+      connectorTokenCreators(store),
+    ]);
     return send(
       connectors.map((connector) => ({
         ...connector,

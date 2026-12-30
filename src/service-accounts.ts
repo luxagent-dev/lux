@@ -43,21 +43,19 @@ export async function serviceAccountAPI(
   ensure(context?.company, "Select a company workspace.", 409);
   const method = request.method;
   if (path === "/api/workspace/service-accounts" && method === "GET") {
-    const [accounts, tokens] = await Promise.all([
+    const [accounts, tokens, creators] = await Promise.all([
       store.query(
-        'SELECT id,name,role,purpose,created_at AS "createdAt",revoked_at AS "revokedAt" FROM lux_workspace_service_accounts WHERE owner=$1 ORDER BY created_at,id LIMIT 100',
+        'SELECT id,name,role,purpose,created_at AS "createdAt",revoked_at AS "revokedAt" FROM lux_workspace_service_accounts WHERE owner=$1 ORDER BY revoked_at IS NULL DESC,created_at,id LIMIT 100',
         [store.owner],
       ),
       context.role === "admin"
         ? store.query(
-            'SELECT id,name,service_account_id AS "serviceAccountId",scopes,expires_at AS "expiresAt",revoked_at AS "revokedAt",last_used_at AS "lastUsedAt" FROM lux_customer_tokens WHERE owner=$1 AND service_account_id IS NOT NULL ORDER BY created_at DESC LIMIT 500',
+            'SELECT id,name,service_account_id AS "serviceAccountId",scopes,expires_at AS "expiresAt",revoked_at AS "revokedAt",last_used_at AS "lastUsedAt" FROM lux_customer_tokens WHERE owner=$1 AND service_account_id IS NOT NULL ORDER BY (revoked_at IS NULL AND expires_at>now()) DESC,created_at DESC LIMIT 500',
             [store.owner],
           )
         : { rows: [] },
+      context.role === "admin" ? tokenCreators(store) : undefined,
     ]);
-    const creators = tokens.rows.length
-      ? await tokenCreators(store)
-      : undefined;
     return send({
       accounts: accounts.rows,
       tokens: tokens.rows.map((token) => ({
@@ -100,7 +98,7 @@ export async function serviceAccountAPI(
     );
     ensure(account.rowCount, "Service account not found.", 404);
     const tokens = await store.query(
-      "SELECT id,name,scopes,created_at,expires_at,revoked_at,last_used_at FROM lux_customer_tokens WHERE owner=$1 AND service_account_id=$2 ORDER BY created_at DESC LIMIT 100",
+      "SELECT id,name,scopes,created_at,expires_at,revoked_at,last_used_at FROM lux_customer_tokens WHERE owner=$1 AND service_account_id=$2 ORDER BY (revoked_at IS NULL AND expires_at>now()) DESC,created_at DESC LIMIT 100",
       [store.owner, id],
     );
     const creators = await tokenCreators(store);

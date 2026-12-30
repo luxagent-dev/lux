@@ -63,7 +63,7 @@ export async function connectorTokenCreators(
   store: Pick<PostgresStore, "query" | "owner">,
 ) {
   const { rows } = await store.query(
-    `SELECT DISTINCT ON (r.id) r.id,m.id AS "memberId"
+    `SELECT DISTINCT ON (r.id) r.id,m.id AS "memberId",m.email
      FROM lux_workspace_audit a
      CROSS JOIN LATERAL jsonb_to_recordset(a.resources) AS r(kind text,id text,operation text)
      LEFT JOIN lux_workspace_members m ON m.owner=a.owner AND m.actor=a.actor
@@ -73,8 +73,11 @@ export async function connectorTokenCreators(
      ORDER BY r.id,a.id DESC`,
     [store.owner],
   );
-  return new Map<string, string | null>(
-    rows.map((row) => [row.id, row.memberId]),
+  return new Map<string, ConnectorView["tokenCreatedBy"]>(
+    rows.map(({ id, memberId, email }) => [
+      id,
+      memberId ? { memberId, email } : null,
+    ]),
   );
 }
 export async function requireAgentExecution(

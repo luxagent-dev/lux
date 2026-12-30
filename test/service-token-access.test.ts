@@ -31,13 +31,13 @@ test(
     const f = await enterpriseFixture("service-token-access");
     t.after(() => f.close());
     const alice = person();
-    const company = async () => {
+    const company = async (owner = alice) => {
       const workspace = (
-        await f.call(alice, "/workspaces", "POST", { name: "Acme" })
+        await f.call(owner, "/workspaces", "POST", { name: "Acme" })
       ).data.owner as string;
       const bob = person();
       const invited = await f.call(
-        alice,
+        owner,
         "/workspace/invitations",
         "POST",
         { email: email(bob), role: "admin" },
@@ -51,7 +51,7 @@ test(
       );
       assert.equal(joined.status, 200);
       const { members } = (
-        await f.call(alice, "/workspace", "GET", undefined, workspace)
+        await f.call(owner, "/workspace", "GET", undefined, workspace)
       ).data;
       const member = members.find(
         (m: { actor: string }) => m.actor === `clerk:${bob}`,
@@ -60,7 +60,7 @@ test(
         assert.equal(
           (
             await f.call(
-              alice,
+              owner,
               `/workspace/members/${member}`,
               method,
               role ? { role } : undefined,
@@ -667,8 +667,9 @@ test(
     });
 
     await t.test("who last received a connector's token", async () => {
-      const c = await company();
-      const a = { user: alice, workspace: c.workspace };
+      const owner = person();
+      const c = await company(owner);
+      const a = { user: owner, workspace: c.workspace };
       const b = { user: c.bob, workspace: c.workspace };
       const connector = async (by: Caller, name: string) => {
         const made = await as(by, "/workspace/connectors", "POST", {
@@ -694,15 +695,23 @@ test(
         members.find((m: { actor: string }) => m.actor === `clerk:${user}`).id;
       const holders = async (by: Caller) =>
         (await as(by, "/workspace/connectors")).data.map(
-          (item: { name: string; tokenCreatedBy?: string }) => [
-            item.name,
-            item.tokenCreatedBy,
-          ],
+          (item: {
+            name: string;
+            tokenCreatedBy?: { memberId: string; email: string | null } | null;
+          }) => [item.name, item.tokenCreatedBy],
         );
       assert.deepEqual(await holders(a), [
-        ["one", id(c.bob)],
-        ["two", id(alice)],
-        ["three", id(c.bob)],
+        ["one", { memberId: id(c.bob), email: email(c.bob) }],
+        ["two", { memberId: id(owner), email: email(owner) }],
+        ["three", { memberId: id(c.bob), email: email(c.bob) }],
+      ]);
+      await f.pool.query("DELETE FROM lux_workspace_audit WHERE owner=$1", [
+        c.workspace,
+      ]);
+      assert.deepEqual(await holders(a), [
+        ["one", null],
+        ["two", null],
+        ["three", null],
       ]);
       // Only administrators see it.
       await c.change("PATCH", "operator");
