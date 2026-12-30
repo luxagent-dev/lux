@@ -28,6 +28,7 @@ import {
 } from "./ended-session.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { AgentSessionItem } from "openai/resources/beta/agents/agents";
+import { allSettled, eachTogether } from "./settled.ts";
 
 type PageOptions = { limit: number; order: "asc" | "desc"; after?: string };
 type TraceSnapshot = {
@@ -63,15 +64,6 @@ export function anthropicUsage(
       ((usage.active_seconds || 0) * ANTHROPIC_SESSION_HOUR_MICROS) / 3600,
     ),
   };
-}
-// Waits for all of the work before it reports a failure, so cleanup knows about
-// everything that was created.
-async function allSettled<T>(work: Promise<T>[]) {
-  const results = await Promise.allSettled(work);
-  return results.map((result) => {
-    if (result.status === "rejected") throw result.reason;
-    return result.value;
-  });
 }
 
 export class AnthropicAgentsAPI extends AgentsAPI {
@@ -974,25 +966,29 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     }
   }
   override async cleanupAttempt() {
-    for (const resource of (await this.resources?.pending()) || []) {
-      try {
-        if (resource.kind === "file")
-          await this.call(() => this.anthropic.files.delete(resource.id));
-        else if (resource.kind === "agent")
-          await this.call(() =>
-            this.anthropic.beta.agents.archive(resource.id),
-          );
-        else if (resource.kind === "vault") await this.vaultDelete(resource.id);
-        else if (resource.kind === "environment")
-          await this.call(() =>
-            this.anthropic.beta.environments.delete(resource.id),
-          );
-        else throw new Error("Unknown Anthropic resource kind.");
-      } catch (error) {
-        if (!(error instanceof APIError) || error.status !== 404) throw error;
-      }
-      await this.resources?.closed(resource.id);
-    }
+    await eachTogether(
+      (await this.resources?.pending()) || [],
+      async (resource) => {
+        try {
+          if (resource.kind === "file")
+            await this.call(() => this.anthropic.files.delete(resource.id));
+          else if (resource.kind === "agent")
+            await this.call(() =>
+              this.anthropic.beta.agents.archive(resource.id),
+            );
+          else if (resource.kind === "vault")
+            await this.vaultDelete(resource.id);
+          else if (resource.kind === "environment")
+            await this.call(() =>
+              this.anthropic.beta.environments.delete(resource.id),
+            );
+          else throw new Error("Unknown Anthropic resource kind.");
+        } catch (error) {
+          if (!(error instanceof APIError) || error.status !== 404) throw error;
+        }
+        await this.resources?.closed(resource.id);
+      },
+    );
   }
   override async delete(id: string) {
     const raw = await this.call(() =>

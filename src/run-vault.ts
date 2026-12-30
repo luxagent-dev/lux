@@ -10,6 +10,7 @@ import {
   isPublicApiHost,
   readApiCredentials,
 } from "./api-credentials.ts";
+import { allSettled } from "./settled.ts";
 
 const identity = (store: PostgresStore, run: Run) => ({
   lux_owner: digest(store.owner),
@@ -41,12 +42,6 @@ async function saveVault(
       },
     });
   });
-}
-// Waits for all of the work before it reports a failure, so nothing still runs
-// when cleanup starts.
-async function allSettled(work: Promise<unknown>[]) {
-  for (const result of await Promise.allSettled(work))
-    if (result.status === "rejected") throw result.reason;
 }
 const rejected = (error: unknown) =>
   error instanceof APIError &&
