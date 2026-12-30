@@ -70,10 +70,25 @@ if [[ "$*" == fonts-liberation && "$restored" -eq 1 ]]; then
 fi
 verify_cache
 
+# Fonts and ffmpeg work once their files are in place and indexed, which takes
+# under a second. dpkg needs up to 10. Other packages need their setup scripts.
+unpack() {
+  local name libraries="/usr/lib/$(uname -m)-linux-gnu"
+  for name; do
+    [[ "$name" =~ ^(x?fonts-.+|ffmpeg)$ ]] || return 1
+  done
+  printf '%s\0' "$cache"/*.deb | sudo xargs -0 -P4 -I{} dpkg-deb --extract {} / || return 1
+  # These two would register themselves in the library path.
+  printf '%s\n' "$libraries/blas" "$libraries/lapack" | sudo tee /etc/ld.so.conf.d/lux-ffmpeg.conf >/dev/null
+  sudo ldconfig && sudo fc-cache || return 1
+  [[ " $* " != *" ffmpeg "* ]] || ffmpeg -version >/dev/null
+}
+
 # An exact cache holds all the packages that this job installed on this runner
 # image before. If a signed index lists every one of them, install them
 # without APT, which would need 10 to 15 seconds to choose the same packages.
 if [[ "${LUX_APT_EXACT:-}" == true && "$restored" -gt 0 && "$(count)" -eq "$restored" ]]; then
+  if unpack "$@"; then exit 0; fi
   if sudo dpkg --force-unsafe-io -i "$cache"/*.deb; then exit 0; fi
 fi
 
