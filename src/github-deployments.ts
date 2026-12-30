@@ -522,6 +522,14 @@ export async function finishInstallation(
     code,
     redirect_uri: `${appOrigin()}/api/integrations/github/callback`,
   });
+  // Ask together, but say first when this person can't use the installation.
+  const user = github(gh.account, "/user", token.access_token);
+  const connected = github(
+    gh.installation,
+    `/app/installations/${selected.installationId}`,
+    githubJwt(),
+  );
+  for (const answer of [user, connected]) answer.catch(() => {});
   let authorized = false;
   for (let page = 1; page <= 10; page++) {
     const result = await github(
@@ -538,12 +546,8 @@ export async function finishInstallation(
     if (result.installations.length < 100) break;
   }
   ensure(authorized, "Your GitHub account cannot use this installation.", 403);
-  const user = await github(gh.account, "/user", token.access_token);
-  const installation = await github(
-    gh.installation,
-    `/app/installations/${selected.installationId}`,
-    githubJwt(),
-  );
+  const { id: githubUserId } = await user;
+  const installation = await connected;
   ensure(
     !installation.suspended_at,
     "This GitHub installation is suspended.",
@@ -561,7 +565,7 @@ export async function finishInstallation(
         store.owner,
         selected.installationId,
         installation.account.login,
-        user.id,
+        githubUserId,
         seal(
           token.access_token,
           `${store.owner}:${selected.installationId}:github:access`,
