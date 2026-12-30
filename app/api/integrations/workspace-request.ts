@@ -71,16 +71,11 @@ async function withWorkspace(
             connectionReturn(
               provider,
               request.nextUrl.searchParams.get("state"),
+              { actor: identity.owner, owner },
             );
           response.headers.set(
             "Location",
-            connectionDestination(
-              target,
-              slug,
-              attempt?.actor === identity.owner && attempt.owner === owner
-                ? attempt
-                : undefined,
-            ).href,
+            connectionDestination(target, slug, attempt).href,
           );
         }
         return response;

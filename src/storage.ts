@@ -21,7 +21,13 @@ export type RunSelection = {
   repairOnly?: boolean;
 };
 export type RunCheck = Pick<Run, "state" | "deadline">;
+export type RunRecordSelection = {
+  ids?: string[];
+  source?: string;
+  trace?: false;
+};
 export interface Storage {
+  recordPublication?(run: Run, githubId?: number): Promise<void>;
   shouldRedactTraceEmails(): Result<boolean>;
   traceCursor(runId: string, sessionId: string): Result<TraceCursor>;
   knownFindings(
@@ -38,6 +44,9 @@ export interface Storage {
   ): Result<Records["finding"][]>;
   findingHistory(projectId: string, rootIds: string[]): Result<FindingHistory>;
   list<K extends keyof Records>(kind: K): Result<Records[K][]>;
+  // The agents that repeat a saved bug, newest first. Few agents do, so the
+  // others aren't read.
+  regressionAgents(findingId?: string): Result<Records["agent"][]>;
   // Name the fields a list needs. A saved run also holds its settings and report.
   listRuns<K extends keyof Run = keyof Run>(
     selection: RunSelection,
@@ -66,9 +75,12 @@ export interface Storage {
     kind: K,
     runId: string,
     hydrate?: boolean,
-    // Reads only these records of the run.
-    ids?: string[],
+    // Reads only these records of the run. Most of a run's evidence is trace
+    // steps, so leave them out where only what the tools saved matters.
+    only?: RunRecordSelection,
   ): Result<Records[K][]>;
+  // Adds the full content to a record that forRun returned without it.
+  hydrate<T extends Records[keyof Records]>(record: T): Result<T>;
   screenshotBytes(runId: string): Result<number>;
   event(runId: string, message: string): Result<Records["event"]>;
   active(): Result<Run[]>;

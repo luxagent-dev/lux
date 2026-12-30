@@ -3,13 +3,17 @@
 // smaller read loses a field the totals need, so a run moves to another source
 // or project, loses its markup, or is charged for a sandbox it did not use; a
 // deleted run, an old run without a model or a run without a project breaks the
-// totals; last month's runs or another account's runs count.
+// totals; last month's runs or another account's runs count; each total unpacks
+// every saved run, although its cost facts are also saved apart; a run saved
+// before those facts, or a session missing from its records, is counted wrong.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { performanceDatabase } from "./performance-database.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
-import { projectCosts, runSourceCosts } from "../src/costs.ts";
+import { accountCost, projectCosts, runSourceCosts } from "../src/costs.ts";
+import { recordRunAttribution } from "../src/run-attribution.ts";
+import type { Run } from "../src/domain.ts";
 
 test(
   "monthly cost totals read only what they add up",
@@ -23,10 +27,12 @@ test(
     const store = new PostgresStore(owner, pool);
     let bytes = 0;
     let sweeps = 0;
+    let reads: Parameters<typeof store.query>[] = [];
     const query = store.query.bind(store);
     store.query = async (...args: Parameters<typeof query>) => {
+      reads.push(args);
       const result = await query(...args);
-      if (result.rows.length > 200) sweeps++;
+      if (result.rows.length > 200 && "data" in result.rows[0]) sweeps++;
       bytes += JSON.stringify(result.rows).length;
       return result;
     };
@@ -71,11 +77,21 @@ test(
         [owner, id, `session-${id}`, micros],
       );
     };
-    const save = (run: Facts, runOwner = owner) =>
-      pool.query(
+    const save = async (run: Facts, runOwner = owner, withFacts = true) => {
+      await pool.query(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
-        [runOwner, run.id, { ...run, report: "x".repeat(8000) }],
+        [
+          runOwner,
+          run.id,
+          { ...run, report: randomBytes(6000).toString("base64") },
+        ],
       );
+      if (withFacts)
+        await recordRunAttribution(
+          new PostgresStore(runOwner, pool),
+          run as unknown as Run,
+        );
+    };
     const worked = (run: Facts, micros: number) =>
       pool.query(
         `INSERT INTO lux_reservations(owner,run_id,attempt_id,month,reserved_minutes,machine_started_at,machine_stopped_at,worker_estimated_usd_micros)
@@ -84,7 +100,7 @@ test(
       );
     try {
       const web = facts({ billing: billing(20, 1) });
-      await save(web);
+      await save(web, owner, false);
       await addSession(web.id, 1000);
       await worked(web, 500);
       const claude = facts({ model: "claude-opus-5", source: "api" });
@@ -125,13 +141,22 @@ test(
           project: { id: "unattributed", name: "Deleted project" },
         },
       });
-      await pool.query(
-        "INSERT INTO lux_run_attribution(owner,run_id,project_id,project_name,facts) VALUES($1,$2,'unattributed','Deleted project',$3)",
-        [owner, deleted.id, deleted],
-      );
+      const erase = (run: Facts) =>
+        pool.query(
+          "INSERT INTO lux_run_attribution(owner,run_id,project_id,project_name,facts) VALUES($1,$2,$3,$4,$5)",
+          [
+            owner,
+            run.id,
+            run.snapshot.project.id,
+            run.snapshot.project.name,
+            run,
+          ],
+        );
+      await erase(deleted);
       // It opened a session, but the session was never recorded.
-      await save(facts({ source: "cli", hasNativeSession: true }));
-      await save(facts({ source: "cli" }));
+      await erase(facts({ source: "cli", hasNativeSession: true }));
+      // The run names a session that has no record, so it adds no sandbox.
+      await save(facts({ source: "cli", sessionId: "lost" }));
       await save(facts({ createdAt: at(-1), source: "old" }));
       await save(facts({ source: "other" }), "test:other");
 
@@ -176,14 +201,34 @@ test(
       assert.deepEqual(await totals([blog]), { [blog]: projects[blog] });
       assert.deepEqual(await totals([]), {});
 
-      for (let index = 0; index < 200; index++) await save(facts());
+      for (let index = 0; index < 200; index++) {
+        const run = facts();
+        await save(run);
+        await addSession(run.id, 1);
+        await worked(run, 0);
+      }
+      await pool.query("ANALYZE");
       for (const [name, read] of [
         ["by source", () => runSourceCosts(store)],
         ["by project", () => projectCosts(store)],
+        ["for the account", () => accountCost(store)],
       ] as const) {
         bytes = sweeps = 0;
+        reads = [];
         await read();
-        assert.equal(sweeps, 1, `Totals ${name} listed every run again`);
+        assert(sweeps <= 1, `Totals ${name} listed every run again`);
+        let blocks = 0;
+        for (const [sql, values] of reads) {
+          const plan = (
+            await pool.query(
+              `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${sql}`,
+              values,
+            )
+          ).rows[0]["QUERY PLAN"][0].Plan;
+          blocks += plan["Shared Hit Blocks"] + plan["Shared Read Blocks"];
+        }
+        // Unpacking 200 saved runs once takes at least 800 blocks.
+        assert(blocks < 800, `Totals ${name} read ${blocks} blocks`);
         assert(
           bytes < 200 * 1500,
           `Totals ${name} read ${Math.round(bytes / 1024)} KB for 200 runs`,

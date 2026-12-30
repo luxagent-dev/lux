@@ -272,7 +272,9 @@ export async function saveAutonomousFindings(
   // identities its evidence came from, even when the agent didn't cite them.
   let runEvidence: Evidence[] | undefined;
   const withReproductionMedia = async (ids: string[], sources = ids) => {
-    runEvidence ??= await store.forRun("evidence", run.id, false);
+    runEvidence ??= await store.forRun("evidence", run.id, false, {
+      trace: false,
+    });
     const contexts = new Set(
       runEvidence
         .filter((e) => sources.includes(e.id) && e.kind === "browser")
@@ -322,7 +324,9 @@ export async function saveAutonomousFindings(
   // Pictures explain a bug; the cited evidence proves it. A wrong picture ID is
   // left out instead of losing the report.
   const stepPictures = async (ids: string[]) => {
-    runEvidence ??= await store.forRun("evidence", run.id, false);
+    runEvidence ??= await store.forRun("evidence", run.id, false, {
+      trace: false,
+    });
     const pictures = new Set(
       runEvidence
         .filter((e) => e.observation.hasScreenshot || e.observation.screenshot)

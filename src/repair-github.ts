@@ -457,7 +457,12 @@ export async function publishRepair(
     commit: commit.sha,
     state: pr.draft ? "draft" : "review",
   };
-  await store.update("run", run.id, { repairResult: result });
+  await store.transaction(async () => {
+    const published = await store.update("run", run.id, {
+      repairResult: result,
+    });
+    await store.recordPublication?.(published, pr.id);
+  });
   await store.event(run.id, `Draft PR #${pr.number} is available for review.`);
   return result;
 }

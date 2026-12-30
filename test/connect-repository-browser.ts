@@ -192,6 +192,14 @@ try {
       await restart.waitFor({ state: "hidden" });
       await oneEdge(page);
       if (!role) {
+        // Agents without an agent offers GitHub only in the notice too.
+        await page.goto(
+          new URL("/?github=restart&restartFrom=agents#agents", page.url())
+            .href,
+        );
+        await retry.waitFor();
+        await page.locator("#first-repository").waitFor();
+        assert.equal(await connect.count(), 0);
         await page.goto(callback.href);
         const path = "**/api/integrations/github/start*";
         await page.route(path, (r) => r.fulfill({ status: 204 }), { times: 1 });
@@ -324,6 +332,41 @@ try {
         assert(edit!.height >= 44);
       }
       await shot("saved");
+
+      // Both GitHub actions restart on Agents. A completed connection
+      // still opens the picker on Findings.
+      if (!role) {
+        await page.goto(new URL("/#agents", page.url()).href);
+        for (const [state, name] of [
+          ["offered", "Connect GitHub"],
+          ["connected", "Change access"],
+        ] as const) {
+          await withGithub(page, state);
+          await page.locator("#new-agent").click();
+          const [request] = await Promise.all([
+            page.waitForRequest("**/api/integrations/github/start*"),
+            form.getByRole("button", { name }).click(),
+          ]);
+          const query = new URL(request.url()).searchParams;
+          assert.equal(query.get("returnTo"), "repositories");
+          assert.equal(query.get("restartFrom"), "agents");
+          await page.keyboard.press("Escape");
+          await form.waitFor({ state: "detached" });
+        }
+        await page.goto(
+          new URL("/?github=restart&restartFrom=agents#agents", page.url())
+            .href,
+        );
+        await retry.waitFor();
+        assert.equal(new URL(page.url()).search, "");
+        const [again] = await Promise.all([
+          page.waitForRequest("**/api/integrations/github/start*"),
+          retry.click(),
+        ]);
+        const params = new URL(again.url()).searchParams;
+        assert.equal(params.get("returnTo"), "repositories");
+        assert.equal(params.get("restartFrom"), "agents");
+      }
 
       // A link to a branch chooses it. A known repository keeps one project.
       await page.evaluate(() => {

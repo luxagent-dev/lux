@@ -28,10 +28,11 @@ test("equal duration estimates preserve the seeded input order", () => {
   );
 });
 
-test("the worker machine gets less hosted work and keeps its receipt", () => {
+test("the service machine with other work gets less hosted work and keeps its receipt", () => {
   const files = Array.from({ length: 18 }, (_, i) => String(i));
   const times = Object.fromEntries(files.map((file) => [file, 120_000]));
   const groups = balancedTestShards(files, times, 4, "hosted");
+  // The first also builds the worker image and runs the worker checks.
   const [first, ...others] = groups.map((group) => group.length);
   assert(first! >= 1 && first! < Math.min(...others));
   assert.deepEqual(groups.flat().sort(), [...files].sort());
@@ -45,4 +46,24 @@ test("the worker machine gets less hosted work and keeps its receipt", () => {
     balancedTestShards(files, times, 3, "unit").map((group) => group.length),
     [6, 6, 6],
   );
+});
+
+// On a machine with other work, this test starts fewer runs in time and fails.
+test("a test that checks speed gets a machine without other work", () => {
+  const timed = "test/enterprise-directory.ts";
+  // A short test goes last, to whichever machine then has the least work.
+  for (let others = 56; others < 64; others++) {
+    const files = [timed, ...Array.from({ length: others }, (_, i) => `${i}`)];
+    const times: Record<string, number> = Object.fromEntries(
+      files.map((file) => [file, 60_000]),
+    );
+    times[timed] = 1;
+    const groups: string[][] = balancedTestShards(files, times, 4, "hosted");
+    assert(
+      [1, 2, 3].includes(groups.findIndex((group) => group.includes(timed))),
+    );
+    assert.deepEqual(groups.flat().sort(), [...files].sort());
+  }
+  // Without a quiet machine it still runs.
+  assert.deepEqual(balancedTestShards([timed], {}, 1, "hosted"), [[timed]]);
 });

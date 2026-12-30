@@ -1,5 +1,6 @@
-// Failures: the last 30 days read every run again for each day shown; the fix
-// check behind a bug is looked up more than once for that bug; a run
+// Failures: the last 30 days read every run, or compare every run and bug,
+// again for each day shown; the
+// checks and duplicates behind the bugs are looked up again for each bug; a run
 // lands on the wrong day around midnight or a clock change; a repair, a run
 // older than the range or another workspace's run is counted; or the counts
 // differ from the ones local and demo workspaces compute in memory.
@@ -17,8 +18,8 @@ import { summarizeWorkspace } from "../src/workspace-summary.ts";
 
 type Plan = {
   "Relation Name"?: string;
-  Filter?: string;
   "Actual Loops": number;
+  "CTE Name"?: string;
   Plans?: Plan[];
 };
 const nodes = (plan: Plan): Plan[] => [
@@ -87,7 +88,44 @@ test(
         fixResult: { status: "fixed", observedAt: at(9) },
       }),
     );
-    await save("run", runs);
+    const check = (finding: Finding, hours: number, extra: object = {}) =>
+      run(at(hours + 1), {
+        fixCheck: { findingId: finding.id },
+        fixResult: { status: "fixed", observedAt: at(hours) },
+        ...extra,
+      });
+    const repeat = (finding: Finding, hours: number) =>
+      bug(at(hours), { status: "duplicate", duplicateOf: finding.id });
+    const [again, viaRepeat, later, uncertain, unfinished] = findings.slice(10);
+    const copy = repeat(viaRepeat!, 90);
+    findings.push(
+      repeat(again!, 20),
+      copy,
+      bug(at(70), { status: "rejected" }),
+      bug(at(60), { status: "suspected" }),
+    );
+    runs.push(
+      // Seen again after its check, so it is open.
+      check(again!, 30),
+      // The check of a repeat fixes the first report.
+      check(copy, 40),
+      // The latest check decides.
+      check(later!, 80),
+      check(later!, 45, {
+        fixResult: { status: "failed", observedAt: at(45) },
+      }),
+      check(uncertain!, 35, { uncertainWrite: true }),
+      check(unfinished!, 33, { state: "running" }),
+      // This check's finding was deleted.
+      check(bug(at(5)), 4),
+    );
+    findings.push(
+      // Closed or checked before it was saved, and saved just before the clock
+      // of this machine.
+      bug(at(30), { queueState: closed[0], updatedAt: at(200) }),
+      bug(at(-30)),
+    );
+    await save("run", [...runs, run(at(-30))]);
     await save("finding", findings);
     await save("run", [run(at(2)), run(at(50))], `other-${randomUUID()}`);
 
@@ -113,27 +151,22 @@ test(
     const plan = (
       await pool.query(`EXPLAIN (ANALYZE, FORMAT JSON) ${read![0]}`, read![1])
     ).rows[0]["QUERY PLAN"][0].Plan as Plan;
-    // Only the read of the started runs leaves repairs out.
-    const runScans = nodes(plan).filter(
-      (node) =>
-        node["Relation Name"] === "lux_records" &&
-        node.Filter?.includes("repair"),
+    const reads = nodes(plan).filter(
+      (node) => node["Relation Name"] === "lux_records",
     );
     assert.deepEqual(
-      runScans.map((node) => node["Actual Loops"]),
-      [1],
-      "The runs were read again for each day.",
+      reads.map((node) => node["Actual Loops"]),
+      [1, 1],
+      "The findings and runs were not each read once.",
     );
-    // Only the search for a bug's latest fix check looks at this field.
-    const checkReads = nodes(plan).filter(
-      (node) =>
-        node["Relation Name"] === "lux_records" &&
-        node.Filter?.includes("uncertainWrite"),
-    );
-    assert.equal(
-      checkReads.length,
-      1,
-      "A bug's latest fix check was looked up more than once.",
+    // Rows of saved results that were read again for each day.
+    assert.deepEqual(
+      nodes(plan)
+        .filter((node) => node["Actual Loops"] >= 30)
+        .map((node) => node["CTE Name"])
+        .filter((name) => ["bugs", "runs", "started"].includes(name!)),
+      [],
+      "Bugs or runs were compared with every day.",
     );
   },
 );

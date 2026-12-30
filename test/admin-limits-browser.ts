@@ -12,6 +12,7 @@ import {
   account,
   adminFixture,
   clerkState,
+  openReady,
   type Account,
 } from "./admin-fixture.ts";
 // Real Next production server, Clerk session check, PostgreSQL and Chromium.
@@ -76,7 +77,7 @@ try {
   const button = (page: Page, name: string) =>
     page.getByRole("button", { name, exact: true });
   const open = async (page: Page, path: string, heading: string) => {
-    await page.goto(`${origin}${path}`, { waitUntil: "domcontentloaded" });
+    await openReady(page, `${origin}${path}`);
     await page
       .getByRole("heading", { name: heading, exact: true })
       .waitFor({ timeout: 15000 });
@@ -484,9 +485,7 @@ try {
     const asked = await tool(name, args);
     assert.equal(asked.status, 403, JSON.stringify(asked));
     assert(asked.result?.approval, `${name}: ${JSON.stringify(asked)}`);
-    await page.goto(asked.result.approval.url, {
-      waitUntil: "domcontentloaded",
-    });
+    await openReady(page, asked.result.approval.url);
     for (const fact of facts)
       await page.getByText(fact, { exact: true }).first().waitFor();
     return () => tool(name, args);

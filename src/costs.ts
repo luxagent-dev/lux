@@ -468,14 +468,19 @@ export async function accountModelEstimate(
            bool_or(state='unknown') AND
              max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') IS NULL AS unknown
          FROM lux_model_usage WHERE owner=$1 GROUP BY run_id,session_id
+       ), runs AS MATERIALIZED (
+         -- Take the two facts out before the join, or it sorts every run's
+         -- whole record, which can need a temporary file.
+         SELECT id,(data#>>'{billing,markupPercent}')::int AS markup_percent,
+           data->>'createdAt' AS created_at FROM ${billingRunRows} facts
        ), rated AS (
          SELECT s.*,
-           coalesce((r.data#>>'{billing,markupPercent}')::int,
+           coalesce(r.markup_percent,
              CASE WHEN p.run_id IS NOT NULL THEN 30 ELSE 0 END) AS markup_percent
          FROM sessions s
-         LEFT JOIN ${billingRunRows} r ON r.owner=$1 AND r.id=s.run_id AND r.kind='run'
+         LEFT JOIN runs r ON r.id=s.run_id
          LEFT JOIN lux_prepaid_reservations p ON p.owner=$1 AND p.run_id=s.run_id
-         WHERE $2::timestamptz IS NULL OR (r.data->>'createdAt')::timestamptz >= $2
+         WHERE $2::timestamptz IS NULL OR r.created_at::timestamptz >= $2
        ) SELECT coalesce(sum(ceil(greatest(coalesce(session_cost,0),turn_cost)::numeric
            * (100+markup_percent)/100)),0)::bigint AS micros,
          count(*) FILTER (WHERE pending)::int AS pending_sessions,
@@ -489,8 +494,8 @@ export async function accountModelEstimate(
   );
 }
 
-// The saved run fields that monthly totals add up. A deleted run keeps the same
-// fields in its financial facts, where missingUsageSessions is also saved.
+// The cost facts that monthly totals add up. A run saved before Lux kept them
+// has the same fields in its saved run. Erased runs add their missing sessions.
 type CostRun = Pick<
   Run,
   | "createdAt"
@@ -501,22 +506,11 @@ type CostRun = Pick<
   | "billing"
   | "fixCheck"
 > & {
-  missingUsageSessions?: number;
   snapshot?: {
     agent?: Pick<Run["snapshot"]["agent"], "mode">;
     project?: Pick<Run["snapshot"]["project"], "id" | "name">;
   };
 };
-const costFields = [
-  "createdAt",
-  "completedAt",
-  "vanillaStartedAt",
-  "source",
-  "model",
-  "billing",
-  "fixCheck",
-  "missingUsageSessions",
-] as const satisfies readonly (keyof CostRun)[];
 
 async function attributedCosts(
   store: PostgresStore,
@@ -526,46 +520,44 @@ async function attributedCosts(
   const month = new Date();
   month.setUTCDate(1);
   month.setUTCHours(0, 0, 0, 0);
-  const [runRows, modelRows, workerRows] = await Promise.all([
-    store.query(
-      // A saved run also holds its task and report. Unpack each run once.
-      `SELECT id,jsonb_build_object(${costFields.map((field) => `'${field}',run->'${field}'`).join(",")},
-        'snapshot',jsonb_build_object('agent',jsonb_build_object('mode',run#>'{snapshot,agent,mode}'),
-          'project',jsonb_build_object('id',run#>'{snapshot,project,id}','name',run#>'{snapshot,project,name}'))) AS data,
-        run->>'hasNativeSession'='true'
-          OR EXISTS(SELECT 1 FROM lux_sessions s WHERE s.owner=$1 AND s.run_id=saved.id) AS "openedSession"
-      FROM (SELECT id,data||'{}'::jsonb AS run FROM ${billingRunRows} r WHERE owner=$1 AND kind='run'
-        AND (data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR data#>>'{snapshot,project,id}'=ANY($3)) OFFSET 0) saved`,
+  const runs = (
+    await store.query(
+      `SELECT r.id,r.data,
+        CASE WHEN live.id IS NULL THEN (r.data->>'missingUsageSessions')::int END AS "missingSessions",
+        (live.id IS NULL AND r.data->>'hasNativeSession'='true')
+          OR EXISTS(SELECT 1 FROM lux_sessions s WHERE s.owner=$1 AND s.run_id=r.id) AS "openedSession"
+      FROM ${billingRunRows} r
+      LEFT JOIN lux_records live ON live.owner=$1 AND live.kind='run' AND live.id=r.id
+      WHERE (r.data->>'createdAt')::timestamptz >= $2
+        AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))`,
       [store.owner, month, projectIds || null],
-    ),
+    )
+  ).rows as {
+    id: string;
+    data: CostRun;
+    missingSessions: number | null;
+    openedSession: boolean;
+  }[];
+  const runIds = runs.map((run) => run.id);
+  const [modelRows, workerRows] = await Promise.all([
     store.query(
-      `WITH sessions AS (
-        SELECT u.run_id,u.session_id,
+      `SELECT u.run_id,
           max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') AS session_cost,
-          coalesce(sum(estimated_usd_micros) FILTER (WHERE turn_id<>'__session__'),0) AS turn_cost,bool_or(state IN ('unknown','pending')) AS incomplete
-        FROM lux_model_usage u JOIN ${billingRunRows} r ON r.owner=u.owner AND r.id=u.run_id AND r.kind='run'
-        WHERE u.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))
-        GROUP BY u.run_id,u.session_id
-      ) SELECT s.run_id,s.session_cost,s.turn_cost,(s.incomplete AND s.session_cost IS NULL) AS incomplete,
-          coalesce((r.data#>>'{billing,markupPercent}')::int,
-            CASE WHEN p.run_id IS NOT NULL THEN 30 ELSE 0 END) AS markup_percent
-        FROM sessions s JOIN ${billingRunRows} r ON r.owner=$1 AND r.id=s.run_id AND r.kind='run'
-        LEFT JOIN lux_prepaid_reservations p ON p.owner=$1 AND p.run_id=s.run_id WHERE $3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3)`,
-      [store.owner, month, projectIds || null],
+          coalesce(sum(estimated_usd_micros) FILTER (WHERE turn_id<>'__session__'),0) AS turn_cost,
+          bool_or(state IN ('unknown','pending'))
+            AND max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') IS NULL AS incomplete,
+          EXISTS(SELECT 1 FROM lux_prepaid_reservations p WHERE p.owner=$1 AND p.run_id=u.run_id) AS prepaid
+        FROM lux_model_usage u WHERE u.owner=$1 AND u.run_id=ANY($2::uuid[])
+        GROUP BY u.run_id,u.session_id`,
+      [store.owner, runIds],
     ),
     store.query(
       `SELECT run_id,worker_estimated_usd_micros,machine_started_at,
-      machine_stopped_at,worker_nanos_per_second FROM lux_reservations w
-      JOIN ${billingRunRows} r ON r.owner=w.owner AND r.id=w.run_id AND r.kind='run'
-      WHERE w.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))`,
-      [store.owner, month, projectIds || null],
+        machine_stopped_at,worker_nanos_per_second
+       FROM lux_reservations WHERE owner=$1 AND run_id=ANY($2::uuid[])`,
+      [store.owner, runIds],
     ),
   ]);
-  const runs = runRows.rows as {
-    id: string;
-    data: CostRun;
-    openedSession: boolean | null;
-  }[];
   const byRun = new Map(runs.map((row) => [row.id, row.data]));
   const totals = new Map<
     string,
@@ -598,7 +590,7 @@ async function attributedCosts(
       incomplete: false,
     };
     entry.runs++;
-    entry.incomplete ||= (row.data.missingUsageSessions || 0) > 0;
+    entry.incomplete ||= (row.missingSessions || 0) > 0;
     totals.set(source, entry);
   }
   const entryFor = (runId: string) => totals.get(group(byRun.get(runId)));
@@ -610,7 +602,11 @@ async function attributedCosts(
       Number(row.turn_cost || 0),
     );
     entryFor(row.run_id)!.modelEstimatedMicros += Math.ceil(
-      (micros * (100 + Number(row.markup_percent))) / 100,
+      (micros *
+        (100 +
+          (byRun.get(row.run_id)?.billing?.markupPercent ??
+            (row.prepaid ? 30 : 0)))) /
+        100,
     );
   }
   let workerProviderEstimatedMicros = 0;
@@ -695,7 +691,7 @@ export async function accountCost(store: PostgresStore) {
     store.query(
       `SELECT w.worker_app,w.machine_started_at,w.machine_stopped_at,w.settled_at,
         w.worker_nanos_per_second,w.worker_estimated_usd_micros,r.data->'billing' AS billing
-       FROM lux_reservations w JOIN ${billingRunRows} r ON r.owner=w.owner AND r.id=w.run_id AND r.kind='run' WHERE w.owner=$1`,
+       FROM lux_reservations w JOIN ${billingRunRows} r ON r.id=w.run_id WHERE w.owner=$1`,
       [store.owner],
     ),
     store.query(

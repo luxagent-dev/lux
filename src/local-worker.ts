@@ -46,7 +46,7 @@ export async function queueLocalWorker(
   );
   await recordReservation(
     store,
-    run.id,
+    run,
     attempt,
     minutes,
     cents,
