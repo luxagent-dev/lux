@@ -43119,11 +43119,19 @@
       "number": 1953,
       "head": "61a9dcfbba13d10fff487f3803225c67cd50f600",
       "devSha": "61a9dcfbba13d10fff487f3803225c67cd50f600",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-30T02:30:55.224Z",
       "requestedAt": "2026-12-30T02:30:42.000Z",
       "separateRelease": true,
-      "checkId": 162977117214
+      "checkId": 162977117214,
+      "base": "787ae457a45aa0d4169c42b97b26b6662e7c7863",
+      "candidate": {
+        "sha": "3e9b6a37179a0a11edb14a105710e653331c78ba",
+        "tree": "9ea8acd277f303e4addb74d52dc04ad6a5f7c4ee",
+        "base": "787ae457a45aa0d4169c42b97b26b6662e7c7863",
+        "head": "61a9dcfbba13d10fff487f3803225c67cd50f600",
+        "branch": "lux-queue/candidate/1953-61a9dcfbba13-787ae457a45a"
+      }
     }
   ],
   "release": null,
