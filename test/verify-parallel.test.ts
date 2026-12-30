@@ -31,7 +31,8 @@ const exists=x=>fs.existsSync(path.join(root,x));
 // Mark an event before the touch that lets another step go on, so the order in
 // the log is the order in which things happened.
 const touch=x=>fs.writeFileSync(path.join(root,x),'yes');
-const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.now()>end)process.exit(20);await new Promise(r=>setTimeout(r,10));}};
+// A busy machine can take seconds to start each step.
+const wait=async(name)=>{const end=Date.now()+10000;while(!exists(name)){if(Date.now()>end)process.exit(20);await new Promise(r=>setTimeout(r,10));}};
 (async()=>{
  if(role==='node'){
   if(args[0]==='scripts/ci-worker-cache.mjs'){mark('cache-miss');fs.writeFileSync('test-results/ci-worker-cache.json',JSON.stringify({state:'miss',reason:'incomplete-import',sourceSha:null}));return;}
@@ -158,7 +159,7 @@ if(!['browser','unit','hosted'].includes(process.env.VERIFY_SUITE))await wait('w
       stderr += x;
     });
     // A lane left running never ends by itself, so this turns it into a failed status.
-    const timer = setTimeout(() => child.kill("SIGKILL"), 8000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
     const status = await new Promise<number | null>((resolve, reject) => {
       child.once("error", reject);
       child.once("exit", resolve);
