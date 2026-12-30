@@ -22,9 +22,9 @@ export function balancedTestShards(files, durations, count, suite = "") {
   // - The first service machine also runs the worker and local checks.
   const reserved =
     {
-      "unit/2": [0, 550_000],
+      "unit/2": [0, 600_000],
       "browser/2": [400_000, 60_000],
-      "hosted/4": [800_000, 0, 0, 0],
+      "hosted/4": [650_000, 0, 0, 0],
     }[`${suite}/${count}`] ?? [];
   const groups = Array.from({ length: count }, (_, index) => ({
     files: [],
