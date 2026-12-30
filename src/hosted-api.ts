@@ -3258,9 +3258,7 @@ async function handleHostedAPI(
       !runMatch[2] && method === "GET" && !view
         ? await runRevision(store, owner, id)
         : undefined;
-    const run = await store.get("run", id);
-    if (runMatch[2] === "diagnostics" && method === "GET")
-      return send(await readRunDiagnostics(store, run));
+    // The log shows only what the run saved. Those reads refuse a missing run.
     if (runMatch[2] === "logs" && method === "GET") {
       const { runLogPage } = await import("./run-logs.ts");
       const [evidence, findings] = await Promise.all([
@@ -3269,6 +3267,9 @@ async function handleHostedAPI(
       ]);
       return send(runLogPage(evidence, findings, operationQuery(request)));
     }
+    const run = await store.get("run", id);
+    if (runMatch[2] === "diagnostics" && method === "GET")
+      return send(await readRunDiagnostics(store, run));
     if (runMatch[2] === "trace" && method === "GET") {
       const { traceExport } = await import("./traces.ts");
       const summaries = (await store.forRun("evidence", id, false)).filter(
