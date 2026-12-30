@@ -9,7 +9,7 @@ import { ensure, fingerprint, inScope, UserError } from "./domain.ts";
 import type { CodeExcerpt, Evidence, Run, Finding } from "./domain.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export type { BugSuggestion } from "./bug-suggestions.ts";
-import type { Storage } from "./storage.ts";
+import type { StagedEvidence, Storage } from "./storage.ts";
 
 const text = z.string().trim().min(1).max(4000);
 export const autonomousReportSchema = z
@@ -473,7 +473,31 @@ export async function saveAutonomousFindings(
   }
   if (refused[0] && !findings.length)
     throw refusedFinding(refused[0].index, refused[0].error);
-  return store.transaction(async () => {
+  const fingerprintOf = (finding: (typeof findings)[number]) =>
+    fingerprint(finding, run.snapshot.project.id, run.snapshot.agent.role);
+  const matches =
+    (input: (typeof findings)[number], value = fingerprintOf(input)) =>
+    (finding: import("./domain.ts").Finding) =>
+      finding.fingerprint === value &&
+      finding.title === input.title &&
+      finding.actual === input.actual &&
+      finding.steps === input.steps;
+  const reportEvidence = (
+    finding: (typeof findings)[number],
+  ): Omit<Evidence, "id" | "createdAt" | "updatedAt"> => ({
+    runId: run.id,
+    phase: "explore",
+    kind: "agent_report",
+    contextId: run.sessionId || run.id,
+    action: {
+      action: run.investigation ? "Agent report" : "Agent reproduction",
+      steps: finding.steps,
+    },
+    observation: { url: finding.surface, body: finding.evidence },
+  });
+  const save = async (
+    uploads = new Map<object, StagedEvidence | undefined>(),
+  ) => {
     const saved: BugSuggestion[] = [];
     const occurrences = await store.forRun("finding", run.id);
     for (const item of refused)
@@ -482,22 +506,15 @@ export async function saveAutonomousFindings(
         `Finding ${item.index + 1} was not saved: ${item.error.message} Its text is in the run result.`,
       );
     let remaining = run.snapshot.agent.maxFindings;
-    for (const { duplicateOf, ...input } of findings) {
+    for (const reported of findings) {
+      const { duplicateOf, ...input } = reported;
       const repeated = await repeatedBug(store, run, duplicateOf);
       if (repeated?.notABugReason) continue;
       // The limit counts new bugs, so a known one cannot push them out.
       if (!repeated && remaining-- <= 0) continue;
-      const fingerprintValue = fingerprint(
-        input,
-        run.snapshot.project.id,
-        run.snapshot.agent.role,
-      );
-      const matches = (finding: import("./domain.ts").Finding) =>
-        finding.fingerprint === fingerprintValue &&
-        finding.title === input.title &&
-        finding.actual === input.actual &&
-        finding.steps === input.steps;
-      if (occurrences.some(matches)) continue;
+      const fingerprintValue = fingerprintOf(reported);
+      const same = matches(reported, fingerprintValue);
+      if (occurrences.some(same)) continue;
       const prior =
         repeated ||
         (
@@ -506,7 +523,7 @@ export async function saveAutonomousFindings(
             query: input.title,
             fingerprint: fingerprintValue,
           })
-        ).find(matches);
+        ).find(same);
       const observedAt = new Date().toISOString();
       const history = prior
         ? await store.findingHistory(run.snapshot.project.id, [prior.id])
@@ -526,18 +543,12 @@ export async function saveAutonomousFindings(
         await store.update("finding", regressionOf, {
           resolution: "still_failing",
         });
-      const { evidence: body, ...finding } = input;
-      const evidence = await store.insert("evidence", {
-        runId: run.id,
-        phase: "explore",
-        kind: "agent_report",
-        contextId: run.sessionId || run.id,
-        action: {
-          action: run.investigation ? "Agent report" : "Agent reproduction",
-          steps: finding.steps,
-        },
-        observation: { url: finding.surface, body },
-      });
+      const { evidence: _evidence, ...finding } = input;
+      const evidence = await store.insert(
+        "evidence",
+        reportEvidence(reported),
+        uploads.get(reported),
+      );
       const suggestion: Omit<BugSuggestion, "id" | "createdAt" | "updatedAt"> =
         {
           ...finding,
@@ -594,5 +605,17 @@ export async function saveAutonomousFindings(
       saved.push(occurrence);
     }
     return saved;
-  });
+  };
+  if (!store.withUploads || !findings.length)
+    return store.transaction(() => save());
+  // A repeated report has nothing to upload.
+  const occurrences = await store.forRun("finding", run.id);
+  const unsaved = findings.filter(
+    (finding) => !occurrences.some(matches(finding)),
+  );
+  return store.withUploads(unsaved.map(reportEvidence), (uploads) =>
+    store.transaction(() =>
+      save(new Map(unsaved.map((finding, index) => [finding, uploads[index]]))),
+    ),
+  );
 }

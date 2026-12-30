@@ -54,6 +54,7 @@ import type {
   TraceCursor,
   RunSelection,
   RunRecordSelection,
+  StagedEvidence,
 } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
@@ -126,16 +127,6 @@ export async function requireRuntimeDatabase() {
   // installations keep working until their operator provisions and switches it.
   if (process.env.LUX_RUNTIME_DATABASE_URL)
     await requireRestrictedDatabase(database());
-}
-// Evidence uploaded before the account lock, with the input and retention
-// settings it was made from. An insert uses it only when both still match.
-export interface StagedEvidence {
-  input: string;
-  privacy: string;
-  row: Records["evidence"];
-  saved: { blob: { key: string; hash: string } };
-  // Set when an insert saves the staged object's record.
-  used?: boolean;
 }
 // How many trace steps upload at once.
 const TRACE_UPLOADS = 10;
@@ -533,6 +524,32 @@ export class PostgresStore implements Storage {
       return await work();
     } finally {
       if (!staged.used) await this.discardStaged(staged);
+    }
+  }
+  // The same for several records, uploaded together.
+  async withUploads<T>(
+    evidence: Omit<Records["evidence"], keyof RecordBase>[],
+    work: (uploads: (StagedEvidence | undefined)[]) => Promise<T>,
+  ): Promise<T> {
+    const uploads: (StagedEvidence | undefined)[] = [];
+    try {
+      for (let at = 0; at < evidence.length; at += TRACE_UPLOADS) {
+        const results = await Promise.allSettled(
+          evidence
+            .slice(at, at + TRACE_UPLOADS)
+            .map((data) => this.stageEvidence(data)),
+        );
+        for (const result of results)
+          uploads.push(
+            result.status === "fulfilled" ? result.value : undefined,
+          );
+        for (const result of results)
+          if (result.status === "rejected") throw result.reason;
+      }
+      return await work(uploads);
+    } finally {
+      for (const upload of uploads)
+        if (upload && !upload.used) await this.discardStaged(upload);
     }
   }
   private discardStaged({ row, saved }: StagedEvidence) {
