@@ -1250,16 +1250,15 @@ async function handleHostedAPI(
   }
   if (path === "/api/reviews/decision" && method === "POST") {
     const input = reviewDecisionSchema.parse(await jsonBody(request, 4096));
-    return store.transaction(async () => {
-      await store.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-        `review:${input.repository}:${input.number}`,
-      ]);
-      const { api } = await reviewGithub(store, {
-        installationId: input.installationId,
-        repository: input.repository,
-      });
-      return send(await decideReview(api, input));
+    const { api } = await reviewGithub(store, {
+      installationId: input.installationId,
+      repository: input.repository,
     });
+    // GitHub answers slowly, so only this pull request waits for it.
+    return store.withLock(
+      `review:${input.repository}:${input.number}`,
+      async () => send(await decideReview(api, input)),
+    );
   }
   if (path === "/api/repositories/branches" && method === "GET") {
     const { repository, link } = repositoryBranchesSchema.parse(
