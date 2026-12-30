@@ -430,35 +430,6 @@ function ReviewSession({
     order = useRef<string[]>([]),
     revision = useRef(0),
     receipt = useRef("");
-  const [nativeFullscreen, setNativeFullscreen] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const fullscreen = nativeFullscreen || expanded;
-  const restoreFocus = useRef<HTMLElement | null>(null);
-  useInertBackground(expanded ? root.current : null);
-  useEffect(() => {
-    const update = () =>
-      setNativeFullscreen(document.fullscreenElement === root.current);
-    document.addEventListener("fullscreenchange", update);
-    return () => document.removeEventListener("fullscreenchange", update);
-  }, []);
-  useEffect(() => {
-    if (!expanded) return;
-    root.current?.focus();
-    return () => restoreFocus.current?.focus();
-  }, [expanded]);
-  async function toggleFullscreen() {
-    if (expanded) {
-      setExpanded(false);
-      return;
-    }
-    restoreFocus.current = document.activeElement as HTMLElement;
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await root.current?.requestFullscreen();
-    } catch {
-      setExpanded(true);
-    }
-  }
   const selectedId = number;
   const bug = bugs.find((item) => item.id === selectedId),
     index = bugs.findIndex((item) => item.id === selectedId);
@@ -1018,25 +989,6 @@ function ReviewSession({
     <div
       className="review-session"
       ref={root}
-      data-expanded={expanded}
-      role={expanded ? "dialog" : undefined}
-      aria-modal={expanded || undefined}
-      aria-label={expanded ? "Review" : undefined}
-      tabIndex={fullscreen ? -1 : undefined}
-      onKeyDown={(event) => {
-        if (!expanded) return;
-        containTabFocus(event);
-        if (
-          event.key === "Escape" &&
-          !event.defaultPrevented &&
-          !(mobile && queueOpen) &&
-          !dialog &&
-          !moreMenu
-        ) {
-          event.preventDefault();
-          setExpanded(false);
-        }
-      }}
       data-review-ready={!loading || undefined}
     >
       {bug?.publication && (
@@ -1109,7 +1061,6 @@ function ReviewSession({
             </ControlTooltip>
             <DropdownMenu.Content
               ref={setMoreMenu}
-              container={fullscreen ? root.current : undefined}
               align="end"
               className="review-more-menu"
             >
@@ -1255,8 +1206,6 @@ function ReviewSession({
               leadingActions={leading}
               trailingActions={trailing}
               controlsContainer={comparisonControls}
-              fullscreen={fullscreen}
-              onToggleFullscreen={toggleFullscreen}
             />
           )}
           {(!bug?.evidence || loading || !!error) && (
@@ -1308,7 +1257,6 @@ function ReviewSession({
         >
           <DialogFrame
             id="review-queue-dialog"
-            container={fullscreen ? root.current : undefined}
             title="Review queue"
             onClose={() => {
               setQueueOpen(false);
@@ -1336,7 +1284,6 @@ function ReviewSession({
         >
           <DialogFrame
             id="review-action-dialog"
-            container={fullscreen ? root.current : undefined}
             title={
               dialog === "ready"
                 ? "Mark ready for review?"

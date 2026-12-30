@@ -485,8 +485,24 @@ try {
     await page.getByRole("tab", { name: "Both", exact: true }).click();
     assert.equal(await page.locator(".image-surface img").count(), 2);
     await capture("image-review");
-    await action("Fullscreen");
-    await page.waitForFunction(() => document.fullscreenElement !== null);
+    const checkImageActions = async (view: Page) => {
+      assert.equal(
+        await view.locator(".comparison-toolbar, .change-outline").count(),
+        0,
+      );
+      const offset = await view
+        .locator(".review-navigation")
+        .evaluate(
+          (nav) =>
+            nav.getBoundingClientRect().top -
+            nav.closest(".review-actions")!.getBoundingClientRect().top,
+        );
+      assert.ok(
+        offset <= 1,
+        `Empty space above review navigation: ${offset}px`,
+      );
+    };
+    await checkImageActions(page);
     const closeQueue = page.getByRole("button", {
       name: "Close queue",
       exact: true,
@@ -495,16 +511,6 @@ try {
       name: "Close queue",
       exact: true,
     });
-    await closeQueue.hover();
-    await queueHelp.waitFor();
-    assert.equal(
-      await queueHelp.evaluate((help) =>
-        document.fullscreenElement?.contains(help),
-      ),
-      true,
-    );
-    await action("Exit fullscreen");
-    await page.waitForFunction(() => document.fullscreenElement === null);
     await closeQueue.hover();
     await queueHelp.waitFor();
     assert.equal(
@@ -665,8 +671,6 @@ try {
       "Toggle review queue",
       "More review actions",
       "Description",
-      "Show change outlines",
-      "Fullscreen",
       "Previous review",
       "Next review",
       "Request changes",
@@ -719,6 +723,7 @@ try {
     small.on("pageerror", (error) => errors.push(error.message));
     await small.goto(`${app.origin}/reviews/${headingRepository}/pull/1`);
     await small.locator('[data-recording-ready="true"]').waitFor();
+    await checkImageActions(small);
     await small.getByRole("button", { name: "Toggle review queue" }).click();
     const phoneLast = small
       .locator("#review-queue-dialog .review-queue-entry")
@@ -819,6 +824,10 @@ try {
       "true",
     );
     await page.getByRole("tab", { name: "After", exact: true }).click();
+    assert.equal(
+      await page.getByRole("button", { name: "Fullscreen" }).count(),
+      0,
+    );
     await action("Play video");
     await page.waitForFunction(() =>
       [...document.querySelectorAll("video[aria-label]")].some(
