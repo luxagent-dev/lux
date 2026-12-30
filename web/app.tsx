@@ -1856,8 +1856,11 @@ export function Dashboard({
     },
   );
   const split = wide && route.name === "agent";
-  // Until a workspace has a finding, its setup has the page to itself.
+  // Until a workspace has a finding, its setup has the page to itself. The list
+  // waits for the address, which may name another page: loading it for nothing
+  // holds that page back.
   const findingSplit =
+    !starting &&
     roomForFinding &&
     (route.name === "finding" ||
       (route.name === "findings" && state.findings.length > 0));
@@ -2416,7 +2419,9 @@ export function Dashboard({
                   )
                 }
               >
-                {findingSplit && route.name === "findings" ? (
+                {starting ? (
+                  <RoutePlaceholder route={route} />
+                ) : findingSplit && route.name === "findings" ? (
                   <NoFindingSelected unread={marksRead ? unreadFindings : 0} />
                 ) : route.name === "usage" ? (
                   <UsagePage

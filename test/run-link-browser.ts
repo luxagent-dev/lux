@@ -198,6 +198,21 @@ try {
       await page.waitForURL(`${app.origin}/${slug}/findings`);
       assert.equal(page.url(), `${app.origin}/${slug}/findings`);
     }
+    // Another page does not load the findings list, unseen, and wait for it.
+    const listReads: string[] = [];
+    const countListReads = (request: { url(): string }) => {
+      const { pathname } = new URL(request.url());
+      if (/^\/api\/findings\/(workspaces|notifications)$/.test(pathname))
+        listReads.push(pathname);
+    };
+    // The findings page above may still be reading its list.
+    await page.goto("about:blank");
+    page.on("request", countListReads);
+    await page.goto(`${app.origin}/${slug}/agents`);
+    await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+    await page.waitForLoadState("networkidle");
+    assert.deepEqual(listReads, [], "Agents does not load the findings list.");
+    page.off("request", countListReads);
     results.push({
       width,
       colorScheme,
