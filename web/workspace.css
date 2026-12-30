@@ -11933,7 +11933,10 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 /* The focus outline of a field without a box: the line under it, shown to
    people who got there with a key. */
-.search-page-top[data-by-key] > .arc-search:has(> input:focus)::after {
+.search-page-top div:has(> input[type="search"]:focus) {
+  position: relative;
+}
+.search-page-top[data-by-key] div:has(> input[type="search"]:focus)::after {
   position: absolute;
   right: 0;
   bottom: -1px;

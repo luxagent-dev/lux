@@ -1,4 +1,5 @@
 "use client";
+import Tooltip from "../tooltip/tooltip";
 import Button from "../button/button";
 import { forwardRef, useId, useRef } from "react";
 import type { InputHTMLAttributes } from "react";
@@ -51,16 +52,22 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(
           />
           {/* The clear button has a reserved slot, so the field never changes width when it appears or leaves. */}
           <span className={styles.clearSlot} inert={!value}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={props.disabled || props.readOnly}
-              aria-label="Clear search"
-              onClick={clear}
+            <Tooltip
+              content="Clear search"
+              side="bottom"
+              descriptionId={`${generated}-clear`}
             >
-              <Icon icon={Cancel01Icon} />
-            </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={props.disabled || props.readOnly}
+                aria-label="Clear search"
+                onClick={clear}
+              >
+                <Icon icon={Cancel01Icon} />
+              </Button>
+            </Tooltip>
           </span>
         </div>
       </div>
