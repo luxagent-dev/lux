@@ -221,6 +221,48 @@ try {
       }
     }
   }
+  // Code that arrives late replaces its placeholder at once. React alone keeps
+  // the placeholder up for 300 ms. The best of three tries ignores a busy
+  // computer.
+  const waits: number[] = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const page = await browser.newPage();
+    let arrived!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    await page.route("**/chunks/usage-*.js", async (route) => {
+      await pending;
+      await route.continue();
+    });
+    await page.goto(`${app.origin}/#agents`);
+    await page.getByText(agent.name, { exact: true }).first().waitFor();
+    await page.evaluate(() => {
+      location.hash = "usage";
+      const watch = window as typeof window & { shownAt?: number };
+      new MutationObserver(() => {
+        const shown = [...document.querySelectorAll("h1")].some(
+          (heading) => heading.textContent === "Usage and billing",
+        );
+        if (shown) watch.shownAt ??= Date.now();
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await page.getByRole("status", { name: "Loading" }).first().waitFor();
+    const response = page.waitForResponse("**/chunks/usage-*.js");
+    arrived();
+    await (await response).finished();
+    const arrivedAt = Date.now();
+    await page
+      .getByRole("heading", { name: "Usage and billing", exact: true })
+      .waitFor();
+    const shownAt = await page.evaluate(
+      () => (window as typeof window & { shownAt: number }).shownAt,
+    );
+    waits.push(shownAt - arrivedAt);
+    await page.close();
+  }
+  results.push({ view: "late code", waits });
+  assert(Math.min(...waits) < 150, `Late code took ${waits.join(", ")} ms`);
   await writeFile(
     `${output}/${auditUI ? "ui-results" : "results"}.json`,
     JSON.stringify({ results, failures, uiFindings }, null, 2),
