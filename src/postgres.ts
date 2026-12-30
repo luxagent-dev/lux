@@ -63,7 +63,7 @@ import {
   putEvidence,
   readEvidence,
 } from "./evidence-bucket.ts";
-import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
+import { expiredRun } from "./evidence-retention.ts";
 import { queueDiscordRunThread } from "./discord-run-threads.ts";
 import { queueSlackRunThread } from "./slack-run-threads.ts";
 import { seal, digest } from "./secrets.ts";
@@ -938,8 +938,16 @@ export class PostgresStore implements Storage {
       .filter(Boolean)
       .join("");
     ensure(validId(runId), "run not found.", 404);
+    // The run is one row, so Postgres works out its expiry once, not once for
+    // each piece of evidence.
+    const expired =
+      kind === "evidence"
+        ? `,(SELECT (${expiredRun}) FROM lux_records r
+             LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+             WHERE r.owner=$1 AND r.kind='run' AND r.id=$3::uuid) AS expired`
+        : "";
     const result = await this.query(
-      `SELECT related.data FROM lux_records AS run
+      `SELECT related.data${expired} FROM lux_records AS run
        LEFT JOIN lux_records AS related ON related.owner=run.owner
          AND related.kind=$2 AND related.data->>'runId'=$3${matching}
        WHERE run.owner=$1 AND run.kind='run' AND run.id=$3::uuid
@@ -947,7 +955,7 @@ export class PostgresStore implements Storage {
       values,
     );
     ensure(result.rows.length, "run not found.", 404);
-    if (kind === "evidence" && (await evidenceExpired(this, runId))) return [];
+    if (result.rows[0].expired) return [];
     const rows = result.rows.filter((r) => r.data !== null);
     if (!hydrate) return rows.map((r) => r.data as Records[K]);
     const records: Records[K][] = [];
