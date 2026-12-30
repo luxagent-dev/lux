@@ -65,6 +65,9 @@ export default function DesignPreview() {
   useEffect(() => {
     if (!selection.screen) return;
     const screen = selection.screen;
+    const steps = screen.steps?.filter(
+      ({ media }) => !media || matchMedia(media).matches,
+    );
     let step = 0;
     let finished = false;
     let settle: ReturnType<typeof setTimeout> | undefined;
@@ -105,7 +108,7 @@ export default function DesignPreview() {
         document.querySelector('main[aria-busy="true"]')
       )
         return;
-      const action = screen.steps?.[step];
+      const action = steps?.[step];
       if (action) {
         const target = [
           ...document.querySelectorAll<HTMLElement>(action.selector),

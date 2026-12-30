@@ -14,7 +14,7 @@ export type Screen = {
   group: string;
   route: string;
   states: readonly SampleState[];
-  steps?: readonly { selector: string; text?: string }[];
+  steps?: readonly { selector: string; text?: string; media?: string }[];
   ready: string;
 };
 const lists = ["populated", "empty", "loading", "error"] as const;
@@ -139,11 +139,13 @@ export const screens: readonly Screen[] = [
     states: ["populated"],
     steps: [
       {
+        media: "(max-width: 899px)",
         selector:
           ".workspace-settings-more, .mobile-menu-shell button:last-child",
       },
       {
-        selector: ".workspace-settings-more button, .mobile-menu-row",
+        selector:
+          ".settings-sidebar .workspace-settings-nav button, .workspace-settings-more button, .mobile-menu-row",
         text: "Add a running app",
       },
     ],
