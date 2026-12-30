@@ -10,6 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { DELIVERY_ATTEMPTS } from "../src/delivery-retry.ts";
+import { UserError } from "../src/domain.ts";
 import { accessToken } from "../src/linear.ts";
 import {
   deliverPendingWebhooks,
@@ -108,12 +109,24 @@ test(
         seal("refresh", `${store.owner}:linear:refresh`),
       ],
     );
-    t.mock.method(globalThis, "fetch", async () => {
-      throw new TypeError("fetch failed");
+    const outage = new TypeError("fetch failed");
+    const refresh = t.mock.method(globalThis, "fetch", async () => {
+      throw outage;
     });
     await assert.rejects(accessToken(store), (error: Error) => {
+      assert(error instanceof UserError);
+      assert.equal(error.status, 502);
+      assert.equal(error.message, "Linear is unavailable. Try again.");
+      assert.equal(error.cause, outage);
+      return true;
+    });
+    refresh.mock.mockImplementation(
+      async () => new Response(null, { status: 401 }),
+    );
+    await assert.rejects(accessToken(store), (error: Error) => {
+      assert(error instanceof UserError);
+      assert.equal(error.status, 409);
       assert.equal(error.message, "Reconnect Linear in Settings.");
-      assert.match(String(error.cause), /fetch failed/);
       return true;
     });
 
