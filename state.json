@@ -44776,7 +44776,7 @@
       "number": 2025,
       "head": "9f0f11979fc65e987e31f6fc244f58d686de4960",
       "devSha": "9f0f11979fc65e987e31f6fc244f58d686de4960",
-      "phase": "testing",
+      "phase": "merging",
       "queuedAt": "2026-12-30T15:31:09.679Z",
       "requestedAt": "2026-12-30T15:30:53.000Z",
       "separateRelease": true,
@@ -44788,7 +44788,9 @@
         "base": "66d8de6ac6d8d50a745aea2ec9e67cecf13bdfb7",
         "head": "9f0f11979fc65e987e31f6fc244f58d686de4960",
         "branch": "lux-queue/candidate/2025-9f0f11979fc6-66d8de6ac6d8"
-      }
+      },
+      "integrationRunId": 52781461575,
+      "integrationConclusion": "success"
     }
   ],
   "release": null,
