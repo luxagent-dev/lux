@@ -904,6 +904,8 @@ export class PostgresStore implements Storage {
         ` AND related.data ? 'trace' AND related.data->'trace'->>'source'=$${values.push(only.source)}`,
       only.trace === false &&
         " AND related.data->>'kind' IS DISTINCT FROM 'trace'",
+      only.evidence &&
+        ` AND related.data->>'kind'=$${values.push(only.evidence)}`,
     ]
       .filter(Boolean)
       .join("");
