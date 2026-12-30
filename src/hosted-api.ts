@@ -2988,7 +2988,10 @@ async function handleHostedAPI(
         );
         return saved.rowCount === new Set(names).size;
       },
-      { hostedServer: true },
+      {
+        hostedServer: true,
+        saved: { agent: policyAgent, project: policyProject },
+      },
     );
     ensure(
       result.agent.execution !== "local_worker" ||
