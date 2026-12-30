@@ -523,26 +523,26 @@ export async function updateFindingQueue(
     const items = Object.entries(changes).filter(
       ([key, value]) => key === "tags" || previous(key) !== value,
     );
-    for (const [key, value] of items) {
-      const before = previous(key);
-      // The state change row already carries these reasons.
-      if (key === "notABugReason" || key === "closeReason") continue;
-      const kind = key === "queueState" ? "state" : key;
+    // The state change row already carries these reasons.
+    const activity = items.filter(
+      ([key]) => key !== "notABugReason" && key !== "closeReason",
+    );
+    if (activity.length)
       await store.query(
         `INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
-         VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8)`,
+         SELECT $1,change.id,$2,$3,change.kind,change.from_value,change.to_value,$4
+         FROM unnest($5::uuid[],$6::text[],$7::jsonb[],$8::jsonb[]) AS change(id,kind,from_value,to_value)`,
         [
           store.owner,
-          randomUUID(),
           id,
           actor,
-          kind,
-          JSON.stringify(before ?? null),
-          JSON.stringify(value ?? null),
           reason || null,
+          activity.map(() => randomUUID()),
+          activity.map(([key]) => (key === "queueState" ? "state" : key)),
+          activity.map(([key]) => JSON.stringify(previous(key) ?? null)),
+          activity.map(([, value]) => JSON.stringify(value ?? null)),
         ],
       );
-    }
     const recipient =
       input.assigneeId === undefined ? finding.assigneeId : input.assigneeId;
     if (
