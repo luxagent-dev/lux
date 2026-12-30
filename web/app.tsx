@@ -346,13 +346,15 @@ const FindingSnoozeDialog = lazy(() =>
   })),
 );
 
+const loadMembers = () => import("./workspace-members.tsx");
 const WorkspaceMembers = lazy(() =>
-  import("./workspace-members.tsx").then((m) => ({
+  loadMembers().then((m) => ({
     default: m.WorkspaceMembers,
   })),
 );
+const loadManagement = () => import("./workspace-management.tsx");
 const WorkspaceRename = lazy(() =>
-  import("./workspace-management.tsx").then((m) => ({
+  loadManagement().then((m) => ({
     default: m.WorkspaceRename,
   })),
 );
@@ -471,8 +473,9 @@ const ContinueRunDialog = lazy(() =>
     default: module.ContinueRunDialog,
   })),
 );
+const loadDialogs = () => import("./dialogs.tsx");
 const OpenAISettingsDialog = lazy(() =>
-  import("./dialogs.tsx").then((module) => ({
+  loadDialogs().then((module) => ({
     default: module.OpenAISettingsDialog,
   })),
 );
@@ -494,13 +497,15 @@ const WorkspaceDialog = lazy(() =>
     default: module.WorkspaceDialog,
   })),
 );
+const loadConnections = () => import("./chat-settings.tsx");
 const ConnectionsDialog = lazy(() =>
-  import("./chat-settings.tsx").then((module) => ({
+  loadConnections().then((module) => ({
     default: module.ConnectionsDialog,
   })),
 );
+const loadInvestigation = () => import("./investigation.tsx");
 const InvestigationDialog = lazy(() =>
-  import("./investigation.tsx").then((module) => ({
+  loadInvestigation().then((module) => ({
     default: module.InvestigationDialog,
   })),
 );
@@ -512,8 +517,9 @@ const RunningAppDialog = lazy(() =>
 const EditorDialog = lazy(() =>
   import("./editor.tsx").then((module) => ({ default: module.EditorDialog })),
 );
+const loadAgentAccess = () => import("./agent-connection.tsx");
 const AgentConnectionDialog = lazy(() =>
-  import("./agent-connection.tsx").then((module) => ({
+  loadAgentAccess().then((module) => ({
     default: module.AgentConnectionDialog,
   })),
 );
@@ -588,6 +594,17 @@ const follow = (open: () => void) => (event: MouseEvent) => {
 const prefetchSection = (path: (typeof navigationItems)[number]["path"]) => {
   void sectionCode[path]?.().catch(() => undefined);
 };
+/** The same for a button that opens a page or a dialog. */
+const early = (load?: () => Promise<unknown>) => {
+  const start = () => void load?.().catch(() => undefined);
+  return { onPointerEnter: start, onFocus: start };
+};
+const settingsCode = (state: State) => () =>
+  !state.permissions
+    ? loadDialogs()
+    : state.permissions.includes("admin")
+      ? Promise.all([loadDialogs(), loadManagement()])
+      : loadMembers();
 
 type DialogName =
   | "command"
@@ -1747,10 +1764,12 @@ export function Dashboard({
               : state.role === "billing"
                 ? {
                     label: "Usage and billing",
+                    early: early(loadUsage),
                     open: () => navigate("usage"),
                   }
                 : {
                     label: "Workspace settings",
+                    early: early(settingsCode(state)),
                     open: () => navigate(workspaceSettingsRoute(state)),
                   }
           }
@@ -2352,6 +2371,7 @@ export function Dashboard({
                     id="new-agent"
                     className="primary-action"
                     icon={<PlusIcon />}
+                    {...early(loadInvestigation)}
                     onClick={() => newInvestigation()}
                   >
                     New investigation
@@ -3417,6 +3437,8 @@ type SettingsAction = {
   separator?: boolean;
   /** Also in the workspace menu's preferences. */
   theme?: boolean;
+  /** Starts loading what it opens. */
+  early?: ReturnType<typeof early>;
   select: () => void;
 };
 
@@ -3447,11 +3469,13 @@ function workspaceSettingsActions(
     {
       label: "Usage and billing",
       icon: <BillingIcon />,
+      early: early(loadUsage),
       select: () => navigate("usage"),
     },
     {
       label: "Workspace settings",
       icon: <SettingsIcon />,
+      early: early(settingsCode(state)),
       select: () => navigate(workspaceSettingsRoute(state)),
     },
     ...(state.hosted
@@ -3459,6 +3483,7 @@ function workspaceSettingsActions(
           {
             label: "Agent access",
             icon: <AgentIcon />,
+            early: early(loadAgentAccess),
             select: () => setDialog("connections"),
           },
           ...(state.permissions
@@ -3473,6 +3498,7 @@ function workspaceSettingsActions(
           {
             label: "AI provider keys",
             icon: <KeyIcon />,
+            early: early(loadDialogs),
             select: () => setDialog("openai"),
           },
           {
@@ -3485,6 +3511,7 @@ function workspaceSettingsActions(
     {
       label: "Connections",
       icon: <ConnectionIcon />,
+      early: early(loadConnections),
       select: () => setDialog("integrations"),
     },
     // On a self-hosted server the owner's password is a server setting.
@@ -3501,6 +3528,7 @@ function workspaceSettingsActions(
       label: "Add repository",
       icon: <PlusIcon />,
       separator: true,
+      early: early(loadInvestigation),
       select: newInvestigation,
     },
     {
@@ -3625,6 +3653,7 @@ function MobileNavigation({
                 className="mobile-menu-row"
                 key={action.label}
                 type="button"
+                {...action.early}
                 onClick={() => setView({ name: "selecting", action })}
               >
                 {action.icon}
@@ -6009,6 +6038,7 @@ function BugFeedEmpty({
             <ArcButton
               id="start-testing"
               variant="primary"
+              {...early(loadInvestigation)}
               onClick={() => newInvestigation()}
             >
               New investigation
