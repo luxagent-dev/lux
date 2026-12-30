@@ -4,8 +4,9 @@ import { admitOperatorRead } from "./operator-runs.ts";
 import { admitOperator, knownEmails } from "./operator-admins.ts";
 import { personId } from "./identity.ts";
 import { RUN_PROBLEM_SQL } from "./run-problems.ts";
-import type { PostgresStore } from "./postgres.ts";
-import { ACCOUNT_LIMITS_SQL } from "./account-allowances.ts";
+import { PostgresStore } from "./postgres.ts";
+import { ACCOUNT_LIMITS_SQL, accountLimits } from "./account-allowances.ts";
+import { monthlyCommittedCents } from "./platform-limits.ts";
 
 export type OperatorAccount = {
   owner: string;
@@ -162,3 +163,24 @@ export async function readAccountDirectory(store: PostgresStore) {
   };
 }
 export type AccountDirectory = Awaited<ReturnType<typeof readAccountDirectory>>;
+
+// One account as an operator reads it in the browser. Like the directory, it
+// has a person's address, so agents must not get it.
+export async function readNamedAccount(store: PostgresStore, owner: string) {
+  await admitOperator(store);
+  const target = new PostgresStore(owner, store.pool);
+  const userId = personId(owner);
+  const [limits, usedCents, emails] = await Promise.all([
+    accountLimits(target),
+    monthlyCommittedCents(target, owner),
+    knownEmails(userId ? [userId] : []),
+  ]);
+  return {
+    email: userId && emails.get(userId),
+    usedCents,
+    monthlyCents: limits.monthly_cents,
+    allowedMonthlyCents: limits.allowed_monthly_cents,
+    concurrentRuns: limits.concurrent_runs,
+    allowedConcurrentRuns: limits.allowed_concurrent_runs,
+  };
+}

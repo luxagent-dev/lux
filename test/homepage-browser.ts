@@ -317,6 +317,14 @@ try {
           );
         }
       }
+      const more = product.getByRole("button", { name: "More actions" });
+      // A menu gives focus back to its button a moment after it closes. A menu
+      // that opens before that loses the focus and closes again.
+      const focused = async (button: Locator) =>
+        page.waitForFunction(
+          (element) => document.activeElement === element,
+          await button.elementHandle(),
+        );
       if (name === "desktop") {
         // The open finding shows the same marks as its row, and a check that is
         // still to come shows above it while its saved state stays.
@@ -327,19 +335,21 @@ try {
         const wrench = await shape(rows.first());
         assert.equal(await shape(open), wrench);
         assert.equal(await shape(state), wrench);
-        await product.getByRole("button", { name: "More actions" }).click();
+        await more.click();
         await page.getByRole("menuitem", { name: "Mark fixed" }).click();
         await open.getByText("Checking fix", { exact: true }).waitFor();
         assert.equal(
           await state.getAttribute("aria-label"),
           "State: In progress",
         );
-        await page.getByRole("menu").waitFor({ state: "detached" });
-        await product.getByRole("button", { name: "More actions" }).click();
+        await focused(more);
+        await more.click();
         await page.getByRole("menuitem", { name: "Undo mark fixed" }).click();
         await open.locator("p").first().getByText("In progress").waitFor();
+        await focused(more);
       }
-      await product.getByRole("button", { name: "Filter" }).last().click();
+      const filter = product.getByRole("button", { name: "Filter" }).last();
+      await filter.click();
       const menu = page.getByRole("menu", { name: "Filter" });
       await menu.waitFor();
       // Its styles only apply inside the page's root.
@@ -352,7 +362,8 @@ try {
       await page.screenshot({ path: `${output}/${name}-menu.png` });
       await page.keyboard.press("Escape");
       if (name === "desktop") {
-        await product.getByRole("button", { name: "More actions" }).click();
+        await focused(filter);
+        await more.click();
         await page.getByRole("menuitem", { name: "Mark fixed" }).click();
         await page
           .getByRole("menu", { name: "More actions" })

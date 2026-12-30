@@ -8945,26 +8945,6 @@ body:has(.agent-list-resizer[data-dragging]) {
 .jira-form .hint {
   margin: 0;
 }
-.approval-header {
-  margin-bottom: var(--space-6);
-}
-.approval-header h1 {
-  margin: 0;
-  color: var(--color-strong);
-  font-size: var(--text-2xl);
-  font-weight: var(--font-weight-medium);
-  line-height: 1.25;
-  letter-spacing: -0.6px;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-}
-.approval-header p {
-  margin: var(--space-2) 0 0;
-  color: var(--color-subtle);
-  font-size: var(--text-base);
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
 .approval-facts {
   display: grid;
   gap: var(--space-3);
@@ -8990,19 +8970,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   font-size: var(--text-base);
   line-height: 20px;
   overflow-wrap: anywhere;
-}
-.approval-duration {
-  margin-top: var(--space-6);
-}
-.approval-blocked,
-.approval-outcome {
-  margin: var(--space-6) 0 0;
-  color: var(--color-default);
-  font-size: var(--text-base);
-  line-height: 20px;
-}
-.approval-blocked {
-  color: var(--color-kumo-danger);
 }
 @media (max-width: 600px) {
   .approval-facts div {

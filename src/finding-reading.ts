@@ -8,6 +8,10 @@ export async function markFindingRead(
   id: string,
   reader: string,
 ) {
+  // Every open of a bug asks for this. Only the first one has a mark to save, so
+  // the others must not wait for the account lock.
+  const marked = (await store.get("finding", id)).readBy?.[reader];
+  if (marked) return { id, readAt: marked };
   return store.transaction(async () => {
     const finding = await store.get("finding", id);
     const readAt = finding.readBy?.[reader] || new Date().toISOString();

@@ -32,7 +32,10 @@ export function SiteBar({
   );
 }
 
-/** The top of a self-hosted server's forms. It has no public site of its own. */
+/**
+ * Only the logo: for a self-hosted server's forms, which have no public site of
+ * their own, and for someone who is signed in.
+ */
 export const LogoBar = () => (
   <header className="bar" data-still="">
     <a href="#content" className="bar-skip">

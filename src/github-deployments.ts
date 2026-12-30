@@ -522,6 +522,14 @@ export async function finishInstallation(
     code,
     redirect_uri: `${appOrigin()}/api/integrations/github/callback`,
   });
+  // Ask together, but say first when this person can't use the installation.
+  const user = github(gh.account, "/user", token.access_token);
+  const connected = github(
+    gh.installation,
+    `/app/installations/${selected.installationId}`,
+    githubJwt(),
+  );
+  for (const answer of [user, connected]) answer.catch(() => {});
   let authorized = false;
   for (let page = 1; page <= 10; page++) {
     const result = await github(
@@ -538,12 +546,8 @@ export async function finishInstallation(
     if (result.installations.length < 100) break;
   }
   ensure(authorized, "Your GitHub account cannot use this installation.", 403);
-  const user = await github(gh.account, "/user", token.access_token);
-  const installation = await github(
-    gh.installation,
-    `/app/installations/${selected.installationId}`,
-    githubJwt(),
-  );
+  const { id: githubUserId } = await user;
+  const installation = await connected;
   ensure(
     !installation.suspended_at,
     "This GitHub installation is suspended.",
@@ -561,7 +565,7 @@ export async function finishInstallation(
         store.owner,
         selected.installationId,
         installation.account.login,
-        user.id,
+        githubUserId,
         seal(
           token.access_token,
           `${store.owner}:${selected.installationId}:github:access`,
@@ -618,17 +622,53 @@ export async function installationRepositories(
   return installationRepositoryPage(token, installationId, page);
 }
 
-// Reuse an already-authorized token only within the current operation.
-export async function installationRepositoryPage(
+const readRepositoryPage = (
   token: string,
   installationId: number,
   page: number,
-) {
-  const result = await github(
+) =>
+  github(
     gh.installationRepositories,
     `/user/installations/${installationId}/repositories?per_page=100&page=${page}`,
     token,
   );
+
+/** Looks for one repository in an installation, on at most 100 pages. The first
+ * page says how many there are, so the others are asked for a few at a time. */
+export async function installationHasRepository(
+  token: string,
+  installationId: number,
+  repository: string,
+) {
+  const name = repository.toLowerCase();
+  for (let page = 1, last = 1; page <= last;) {
+    const size = page === 1 ? 1 : Math.min(8, last - page + 1);
+    const pages = Array.from({ length: size }, (_, index) =>
+      readRepositoryPage(token, installationId, page + index),
+    );
+    // A page that fails doesn't matter when an earlier one has the repository.
+    for (const pending of pages) pending.catch(() => {});
+    for (const pending of pages) {
+      const result = await pending;
+      if (
+        result.repositories.some(
+          (item) => item.full_name.toLowerCase() === name,
+        )
+      )
+        return true;
+      last = Math.min(100, Math.ceil(result.total_count / 100));
+    }
+    page += size;
+  }
+  return false;
+}
+
+async function installationRepositoryPage(
+  token: string,
+  installationId: number,
+  page: number,
+) {
+  const result = await readRepositoryPage(token, installationId, page);
   return {
     repositories: result.repositories.map((repository) => ({
       id: repository.id,
@@ -715,6 +755,37 @@ export async function changeDeploymentRule(
   enabled: boolean | null,
 ) {
   const uuid = z.string().uuid().parse(ruleId);
+  const allowed = async () => {
+    await requireAccountNotDeleted(store);
+    const current = await store.query(
+      "SELECT agent_id,installation_id,repository_id,repository_name FROM lux_deployment_rules WHERE owner=$1 AND id=$2",
+      [store.owner, uuid],
+    );
+    const rule = current.rows[0];
+    ensure(rule, "Deployment rule not found.", 404);
+    const agent = await store.get("agent", rule.agent_id);
+    requireAutomationAuthority(store, agent.automationId);
+    ensure(
+      agent.maxCostCents && agent.maxCostCents > 0,
+      "Set a cost limit on this agent first.",
+      409,
+    );
+    return rule;
+  };
+  // GitHub can be slow, so ask before holding the account.
+  const checked = enabled ? await allowed() : undefined;
+  if (checked) {
+    const repository = await github(
+      gh.repositoryId,
+      `/repos/${checked.repository_name}`,
+      await userAccessToken(store, checked.installation_id),
+    );
+    ensure(
+      repository.id === Number(checked.repository_id),
+      "GitHub repository access changed.",
+      409,
+    );
+  }
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
     if (enabled === null) {
@@ -724,27 +795,13 @@ export async function changeDeploymentRule(
       );
       ensure(deleted.rowCount, "Deployment rule not found.", 404);
     } else {
-      if (enabled) {
-        const current = await store.query(
-          "SELECT agent_id,installation_id,repository_id,repository_name FROM lux_deployment_rules WHERE owner=$1 AND id=$2",
-          [store.owner, uuid],
-        );
-        ensure(current.rows[0], "Deployment rule not found.", 404);
-        const agent = await store.get("agent", current.rows[0].agent_id);
-        requireAutomationAuthority(store, agent.automationId);
+      if (checked) {
+        const rule = await allowed();
         ensure(
-          agent.maxCostCents && agent.maxCostCents > 0,
-          "Set a cost limit on this agent first.",
-          409,
-        );
-        const repository = await github(
-          gh.repositoryId,
-          `/repos/${current.rows[0].repository_name}`,
-          await userAccessToken(store, current.rows[0].installation_id),
-        );
-        ensure(
-          repository.id === Number(current.rows[0].repository_id),
-          "GitHub repository access changed.",
+          rule.installation_id === checked.installation_id &&
+            rule.repository_id === checked.repository_id &&
+            rule.repository_name === checked.repository_name,
+          "This deployment rule changed. Try again.",
           409,
         );
       }
@@ -890,6 +947,35 @@ async function startProductionDeployment(
   delivery?: { statusId: number; repository: string; installationId: number },
 ) {
   let deployedProject: string | undefined;
+  const readRepository = async (installationId: number, name: string) =>
+    github(
+      gh.repositoryId,
+      `/repos/${name}`,
+      await userAccessToken(account, installationId),
+    );
+  // GitHub can be slow, so ask before holding the account. Skip it for an event
+  // that will not start a run.
+  const next = (
+    await account.query(
+      `SELECT r.installation_id,e.retry_repository FROM lux_deployment_rules r
+       LEFT JOIN lux_deployment_events e ON e.rule_id=r.id AND e.deployment_id=$3
+       WHERE r.owner=$1 AND r.id=$2 AND r.enabled AND r.environment='production'
+         AND CASE WHEN $4::bigint IS NULL
+           THEN e.result='pending' AND e.next_attempt_at<=now() AND e.retry_installation_id=r.installation_id
+           ELSE e.rule_id IS NULL AND r.installation_id=$4 END
+         AND (SELECT count(*) FROM lux_deployment_events d WHERE d.rule_id=r.id AND d.result='queued'
+           AND d.created_at>now()-interval '24 hours')<r.max_runs_per_day`,
+      [account.owner, ruleId, deploymentId, delivery?.installationId ?? null],
+    )
+  ).rows[0];
+  const asked =
+    next &&
+    readRepository(
+      next.installation_id,
+      delivery?.repository ?? next.retry_repository,
+    );
+  // The failure is saved on the event below.
+  await asked?.catch(() => {});
   await account.transaction(async () => {
     const current = (
       await account.query(
@@ -950,11 +1036,8 @@ async function startProductionDeployment(
     }
     await account.query("SAVEPOINT deployment_admission");
     try {
-      const repository = await github(
-        gh.repositoryId,
-        `/repos/${repositoryName}`,
-        await userAccessToken(account, current.installation_id),
-      );
+      const repository = await (asked ??
+        readRepository(current.installation_id, repositoryName));
       ensure(
         repository.id === Number(current.repository_id),
         "GitHub repository access changed.",

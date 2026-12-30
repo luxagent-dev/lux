@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import type { Route } from "playwright";
 
 export function clerkBuildFixture(
   directory = ".",
@@ -34,3 +35,8 @@ export function clerkBuildFixture(
   assert(deploymentId === undefined || typeof deploymentId === "string");
   return { publishableKey, issuer: `https://${host}`, deploymentId };
 }
+
+// When a page's own route is removed, Playwright lets a request go that is
+// being refused at that moment, and the refusal throws. Nothing answers at
+// Clerk's test address, so that request fails either way.
+export const refuseClerk = (route: Route) => route.abort().catch(() => {});

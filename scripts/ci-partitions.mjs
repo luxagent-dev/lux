@@ -11,7 +11,7 @@ import { dependencyPlan, testInventory } from "./ci-plan.mjs";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { caseTasks, caseDurations } from "./test-cases.mjs";
-import { balancedTestShards } from "./test-shards.mjs";
+import { balancedTestShards, videoTests } from "./test-shards.mjs";
 import { siteSelection } from "./site-release.mjs";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
 
@@ -389,7 +389,7 @@ if (
       if (process.env.GITHUB_OUTPUT)
         await appendFile(
           process.env.GITHUB_OUTPUT,
-          `needs-ffmpeg=${partition.tasks.includes("test/repair.test.ts")}\n`,
+          `needs-ffmpeg=${partition.tasks.some((task) => videoTests.includes(task))}\n`,
         );
     }
     console.log(JSON.stringify(plan));

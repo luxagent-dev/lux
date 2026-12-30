@@ -152,6 +152,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "DELETE /integrations/linear": { roles: ["admin", "operator"] },
   "GET /approvals": { roles: ["admin"] },
   "GET /approvals/requests/{id}": { roles: ["admin"] },
+  "GET /approvals/requests/{id}/wait": { roles: ["admin"] },
   "DELETE /approvals/grants/{id}": { roles: ["admin"] },
   "GET /tokens": { roles: ["admin"] },
   "POST /tokens": { roles: ["admin"] },
@@ -371,8 +372,12 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
     policy: "spending",
   },
   "DELETE /agents/{id}/queued-start": { roles: ["admin", "operator"] },
+  "GET /agents/{id}/queued-start/wait": {
+    roles: ["admin", "operator", "viewer"],
+  },
   "POST /agents/{id}/preflight": { roles: ["admin", "operator"] },
   "GET /runs/{id}": { roles: ["admin", "operator", "viewer"] },
+  "GET /runs/{id}/wait": { roles: ["admin", "operator", "viewer"] },
   "GET /runs/{id}/cost": { roles: ["admin", "operator", "viewer"] },
   "GET /runs/{id}/export": {
     roles: ["admin", "operator", "viewer"],

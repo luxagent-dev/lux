@@ -165,6 +165,8 @@ export class AgentsAPI {
     closed: (id: string) => Promise<void>;
   };
   async cleanupAttempt() {}
+  // False when the provider's side of a vault can only change one at a time.
+  savesTokensTogether = true;
   get supportsBudgetResume() {
     return false;
   }
@@ -616,16 +618,20 @@ export class AgentsAPI {
     };
   }
   protected async toolImages(result: ToolResult) {
-    const images: z.infer<typeof screenshotSchema>[] = [];
-    if (!result.success || !result.imageEvidenceIds?.length) return images;
-    ensure(this.readImage, "Private image evidence is unavailable.", 502);
-    for (const id of toolImageIdsSchema.parse(result.imageEvidenceIds)) {
-      const image = await this.readImage(id);
-      // null explicitly means the workspace omitted this saved screenshot.
-      // Undefined and malformed image references still fail validation.
-      if (image !== null) images.push(screenshotSchema.parse(image));
-    }
-    return images;
+    if (!result.success || !result.imageEvidenceIds?.length) return [];
+    const { readImage } = this;
+    ensure(readImage, "Private image evidence is unavailable.", 502);
+    // At most five. The model waits for all of them.
+    const images = await Promise.all(
+      toolImageIdsSchema
+        .parse(result.imageEvidenceIds)
+        .map((id) => readImage(id)),
+    );
+    // null explicitly means the workspace omitted this saved screenshot.
+    // Undefined and malformed image references still fail validation.
+    return images
+      .filter((image) => image !== null)
+      .map((image) => screenshotSchema.parse(image));
   }
   async result(id: string, action: PendingAction, result: ToolResult) {
     const images = await this.toolImages(result);

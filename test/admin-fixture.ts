@@ -7,6 +7,7 @@ import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
+import { auditAccountPage } from "./account-page-audit.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 
@@ -272,7 +273,13 @@ export async function adminFixture(
     }
     await page.setViewportSize({ width: 1440, height: 900 });
   };
+  // An approval looks like sign-in, not like the dashboard.
+  const auditApproval = async (page: Page, name: string) => {
+    await auditAccountPage(page, policy, `${output}/${name}`);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
   return {
+    auditApproval,
     output,
     checks,
     check,

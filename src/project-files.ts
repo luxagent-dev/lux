@@ -64,13 +64,10 @@ export async function listProjectFiles(
   store: PostgresStore,
   projectId: string,
 ): Promise<FileMetadata[]> {
-  await store.get("project", projectId);
-  return (
-    await store.query(
-      `SELECT ${columns} FROM lux_files WHERE owner=$1 AND project_id=$2 ORDER BY created_at,id`,
-      [store.owner, projectId],
-    )
-  ).rows;
+  return store.projectRows(
+    projectId,
+    `SELECT ${columns} FROM lux_files WHERE owner=$1 AND project_id=$2::uuid ORDER BY created_at,id`,
+  );
 }
 export async function readProjectFile(store: PostgresStore, id: string) {
   z.string().uuid().parse(id);

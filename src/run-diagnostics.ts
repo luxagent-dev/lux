@@ -286,7 +286,10 @@ async function reportedEvidence(
 export async function readRunDiagnostics(
   store: PostgresStore,
   run: Run,
-  records?: Pick<Inputs, "evidence" | "resources" | "findings" | "cost">,
+  // A caller that also shows these passes its own read, so both share one.
+  records?: Promise<
+    Pick<Inputs, "evidence" | "resources" | "findings" | "cost">
+  >,
 ) {
   const [worker, sessions, saved] = await Promise.all([
     store.query(
@@ -297,19 +300,18 @@ export async function readRunDiagnostics(
       "SELECT session_id,closed,phase FROM lux_sessions WHERE owner=$1 AND run_id=$2 ORDER BY session_id",
       [store.owner, run.id],
     ),
-    records
-      ? Promise.resolve(records)
-      : Promise.all([
-          reportedEvidence(store, run.id),
-          store.forRun("resource", run.id),
-          store.forRun("finding", run.id),
-          runCost(store, run),
-        ]).then(([evidence, resources, findings, cost]) => ({
-          evidence,
-          resources,
-          findings,
-          cost,
-        })),
+    records ??
+      Promise.all([
+        reportedEvidence(store, run.id),
+        store.forRun("resource", run.id),
+        store.forRun("finding", run.id),
+        runCost(store, run),
+      ]).then(([evidence, resources, findings, cost]) => ({
+        evidence,
+        resources,
+        findings,
+        cost,
+      })),
   ]);
   return buildRunDiagnostics({
     run,
