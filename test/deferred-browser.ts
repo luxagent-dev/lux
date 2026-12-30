@@ -265,10 +265,7 @@ try {
       location.hash = "usage";
       const watch = window as typeof window & { shownAt?: number };
       new MutationObserver(() => {
-        const shown = [...document.querySelectorAll("h1")].some(
-          (heading) => heading.textContent === "Usage and billing",
-        );
-        if (shown) watch.shownAt ??= Date.now();
+        if (document.querySelector(".usage-page")) watch.shownAt ??= Date.now();
       }).observe(document.body, { childList: true, subtree: true });
     });
     await page.getByRole("status", { name: "Loading" }).first().waitFor();
@@ -276,9 +273,7 @@ try {
     arrived();
     await (await response).finished();
     const arrivedAt = Date.now();
-    await page
-      .getByRole("heading", { name: "Usage and billing", exact: true })
-      .waitFor();
+    await page.locator(".usage-page").waitFor();
     const shownAt = await page.evaluate(
       () => (window as typeof window & { shownAt: number }).shownAt,
     );
