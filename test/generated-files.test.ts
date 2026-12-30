@@ -65,6 +65,11 @@ test(
         size_bytes: 4,
       },
       {
+        id: "stray",
+        path: "/workspace/outputs/other/stray.csv",
+        size_bytes: 4,
+      },
+      {
         id: "big",
         path: "/workspace/outputs/files/too-big.bin",
         size_bytes: 1048577,
@@ -174,7 +179,9 @@ test(
       assert(!JSON.stringify(rows).includes(binary.toString("base64")));
       assert(!JSON.stringify(rows).includes("do-not-copy-this-secret"));
       assert(
-        !requested.some((id) => ["escape", "big", "old", "other"].includes(id)),
+        !requested.some((id) =>
+          ["escape", "stray", "big", "old", "other"].includes(id),
+        ),
       );
       for (const file of files) {
         const { id, ...metadata } = file;
