@@ -315,7 +315,6 @@ import {
   hostedServiceCheck,
   validateTestAgent,
   usageLedger,
-  activeRunCount,
   hostedRunCount,
 } from "./hosted-runs.ts";
 import {
@@ -3102,27 +3101,38 @@ async function handleHostedAPI(
       });
     }
     result.checks.unshift(hostedServiceCheck());
-    const limits = await accountLimits(store);
-    const ledger = await usageLedger(store);
-    const committedCents = await monthlyCommittedCents(store, owner);
-    const activeRuns = await activeRunCount(store);
+    const [
+      ledger,
+      committedCents,
+      shared,
+      platformCents,
+      hosted,
+      advice,
+      keys,
+    ] = await Promise.all([
+      usageLedger(store),
+      monthlyCommittedCents(store, owner),
+      platformLimits(store),
+      monthlyCommittedCents(store, PLATFORM_OWNER),
+      result.agent.execution === "local_worker" ? 0 : hostedRunCount(store),
+      adviceFor(result.agent),
+      providerKeyCatalog(store),
+    ]);
+    const { activeRuns } = ledger;
     const reservation = result.agent.maxCostCents || 0;
-    const shared = await platformLimits(store);
-    const spendingLeft =
-      (await monthlyCommittedCents(store, PLATFORM_OWNER)) + reservation <=
-      shared.monthlyCents;
+    const spendingLeft = platformCents + reservation <= shared.monthlyCents;
     const placeFree =
       result.agent.execution === "local_worker" ||
-      (await hostedRunCount(store)) < shared.concurrentRuns;
+      hosted < shared.concurrentRuns;
     result.checks.push({
       label: "Account allowance",
       status:
-        committedCents + reservation > limits.monthly_cents
+        committedCents + reservation > ledger.monthlyCents
           ? "fail"
-          : activeRuns >= limits.concurrent_runs
+          : activeRuns >= ledger.concurrentRuns
             ? "warning"
             : "pass",
-      detail: `${centsText(ledger.usedCents)} spent and ${centsText(ledger.reservedCents)} held of your ${centsText(limits.monthly_cents)} monthly limit. This run holds up to ${centsText(reservation)}. ${activeRuns} of ${limits.concurrent_runs} concurrent run slots are in use.`,
+      detail: `${centsText(ledger.usedCents)} spent and ${centsText(ledger.reservedCents)} held of your ${centsText(ledger.monthlyCents)} monthly limit. This run holds up to ${centsText(reservation)}. ${activeRuns} of ${ledger.concurrentRuns} concurrent run slots are in use.`,
     });
     result.checks.push({
       label: "Platform capacity",
@@ -3133,7 +3143,6 @@ async function handleHostedAPI(
           ? "Lux has room for this run."
           : "Lux is running as many hosted runs as it can. This run may have to wait.",
     });
-    const advice = await adviceFor(result.agent);
     if (advice.settingsAdvice) {
       const { lines, recommended } = describeAdvice(
         result.agent,
@@ -3155,9 +3164,7 @@ async function handleHostedAPI(
         revision: openaiKey.revision,
         name: openaiKey.name,
         provider: selectedProvider,
-        keys: (await providerKeyCatalog(store)).keys.filter(
-          (k) => k.provider === selectedProvider,
-        ),
+        keys: keys.keys.filter((k) => k.provider === selectedProvider),
       },
       checks: result.checks,
       reservation: {
@@ -3165,7 +3172,7 @@ async function handleHostedAPI(
         maxCostCents: result.agent.maxCostCents || 0,
         remainingAfterRun: Math.max(
           0,
-          limits.monthly_cents - committedCents - reservation,
+          ledger.monthlyCents - committedCents - reservation,
         ),
       },
     });
