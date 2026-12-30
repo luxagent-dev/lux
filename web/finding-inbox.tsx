@@ -35,7 +35,13 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Menu } from "./arc/menu.tsx";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
-import { BugIcon, FilterIcon, SearchIcon, WarningIcon } from "./icons.tsx";
+import {
+  CloseIcon,
+  BugIcon,
+  FilterIcon,
+  SearchIcon,
+  WarningIcon,
+} from "./icons.tsx";
 import {
   FilterChips,
   severityLabels,
@@ -59,7 +65,7 @@ import {
 } from "./finding-view-memory.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
-import { ControlTooltip, DialogFrame } from "./ui.tsx";
+import { useMediaQuery, ControlTooltip, DialogFrame } from "./ui.tsx";
 import { DeferredContent, lazy } from "./deferred.tsx";
 const FindingQueueSettingsDialog = lazy(() =>
   import("./finding-queue-settings.tsx").then((m) => ({
@@ -969,6 +975,7 @@ export function FindingInbox({
       ? `${filters.createdFrom || "Any time"} to ${filters.createdTo || "now"}`
       : datePeriodLabels[filters.createdPeriod];
   // Everything that makes this list differ from the open findings.
+  const wideProjects = useMediaQuery("(min-width: 900px)");
   const chips: FilterChip[] = [
     ...(status !== "needs_review"
       ? [
@@ -1200,6 +1207,26 @@ export function FindingInbox({
             </span>
           ) : null}
         </h1>
+        {wideProjects && projectId ? (
+          <ControlTooltip
+            label={`Remove project filter: ${projectName}`}
+            portal
+          >
+            <ArcButton
+              size="sm"
+              variant="ghost"
+              iconOnly
+              className="clear-project"
+              aria-label={`Remove project filter: ${projectName}`}
+              onClick={() => {
+                setProjectId("");
+                setPage(1);
+              }}
+            >
+              <CloseIcon />
+            </ArcButton>
+          </ControlTooltip>
+        ) : null}
         {selecting ? (
           <>
             <ArcButton
@@ -1410,7 +1437,12 @@ export function FindingInbox({
           setMutation({ state: "settled", message, failed: Number(!!failed) })
         }
       />
-      <FilterChips chips={chips} clear={clear} />
+      <FilterChips
+        chips={
+          wideProjects ? chips.filter((chip) => chip.key !== "project") : chips
+        }
+        clear={clear}
+      />
       <div
         className="finding-inbox-list"
         aria-busy={loading || undefined}

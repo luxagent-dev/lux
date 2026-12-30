@@ -74,9 +74,12 @@ function FindingBasis({ finding }: { finding: Finding }) {
 export function FindingOutcome({ finding }: { finding: Finding }) {
   return (
     <div className="finding-content">
-      <p className="finding-impact">
-        <FindingText text={finding.impact || "Impact not recorded."} />
-      </p>
+      <section>
+        <h3>Impact</h3>
+        <p className="finding-impact">
+          <FindingText text={finding.impact || "Impact not recorded."} />
+        </p>
+      </section>
       <div className="finding-comparison">
         <section className="finding-expected">
           <h3>Expected</h3>
@@ -91,11 +94,15 @@ export function FindingOutcome({ finding }: { finding: Finding }) {
           </p>
         </section>
       </div>
+      <section>
+        <h3>Steps to reproduce</h3>
+        <ReproductionSteps text={finding.steps} />
+      </section>
     </div>
   );
 }
 
-/** How to see it again, and what may fix it. The fix panel follows. */
+/** What may fix it. The fix panel follows. */
 export function FindingSolution({
   finding,
   fix,
@@ -105,10 +112,6 @@ export function FindingSolution({
 }) {
   return (
     <div className="finding-content">
-      <section>
-        <h3>Steps to reproduce</h3>
-        <ReproductionSteps text={finding.steps} />
-      </section>
       <section className="finding-suggestion">
         <h3>Suggested fix</h3>
         <p>

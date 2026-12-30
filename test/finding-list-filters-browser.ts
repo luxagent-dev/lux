@@ -225,7 +225,13 @@ try {
       const want = JSON.stringify([[...chips].sort(), allowed(queue, chips)]);
       const read = async () =>
         JSON.stringify([
-          (await page.locator(".finding-chips button").allInnerTexts())
+          (
+            await page
+              .locator(
+                '.finding-chips button, .lux-sidebar .sidebar-projects [aria-current="page"] .project-name:visible',
+              )
+              .allInnerTexts()
+          )
             .map((text) => text.trim())
             .filter((text) => text && !/^(Clear|Reset)/.test(text))
             .sort(),
@@ -268,7 +274,7 @@ try {
     const search = async () => {
       if (width === 390) return go(address("search=cart&snooze=all"));
       await first.keyboard.press("ControlOrMeta+k");
-      await first.getByPlaceholder("Search", { exact: true }).fill("cart");
+      await first.getByPlaceholder("Search Lux", { exact: true }).fill("cart");
       await first.getByText("Show all 8 matches").click();
     };
     const fresh = async (hash = "") => {
