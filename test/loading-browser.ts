@@ -258,7 +258,7 @@ const cases: Case[] = [
     },
     anchor: (page) => heading(page, "Checkout agent"),
     loaded: async (page) => {
-      await page.getByRole("button", { name: "Run details" }).waitFor();
+      await page.getByRole("tab", { name: "Details" }).waitFor();
     },
   },
   {

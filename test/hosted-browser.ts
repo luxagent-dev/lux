@@ -929,12 +929,10 @@ async function verify() {
   );
   if (
     (await page
-      .getByRole("button", { name: "Run details", exact: true })
-      .getAttribute("aria-pressed")) !== "true"
+      .getByRole("tab", { name: "Details", exact: true })
+      .getAttribute("aria-selected")) !== "true"
   )
-    await page
-      .getByRole("button", { name: "Run details", exact: true })
-      .click();
+    await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByText("Model sessions started", { exact: true }).waitFor();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
   // The queued run already shows those facts. Wait for the stop result
@@ -1046,12 +1044,10 @@ async function verify() {
   await page.locator("a.agent-run-result").first().click();
   if (
     (await page
-      .getByRole("button", { name: "Run details", exact: true })
-      .getAttribute("aria-pressed")) !== "true"
+      .getByRole("tab", { name: "Details", exact: true })
+      .getAttribute("aria-selected")) !== "true"
   )
-    await page
-      .getByRole("button", { name: "Run details", exact: true })
-      .click();
+    await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
   await page.getByRole("tab", { name: "Findings", exact: true }).click();
   const records = await pool.query(

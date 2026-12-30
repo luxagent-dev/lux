@@ -132,12 +132,8 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await withCost(page, run.id, 167_500);
     await page.goto(`${app.origin}/#run/${run.id}`);
-    await page
-      .getByRole("heading", {
-        name: "3 bugs found",
-        exact: true,
-      })
-      .waitFor();
+    await page.getByRole("tab", { name: "Findings", exact: true }).waitFor();
+    assert.equal(await page.locator(".run-count").textContent(), "3");
     // Every bug is in one list, whatever status it was saved with.
     const coupon = page.getByRole("heading", { name: "Coupon may be ignored" });
     if (width >= 1100)
@@ -150,6 +146,7 @@ try {
       name: "Estimated cost",
       exact: true,
     });
+    await page.getByRole("button", { name: /Estimated cost/ }).click();
     await spend.waitFor();
     assert.equal(
       await spend.getByText("$0.17 of $2.00 limit", { exact: true }).count(),
@@ -159,6 +156,8 @@ try {
       await page.locator(".run-cost-meter").getAttribute("data-spend"),
       "low",
     );
+    await page.keyboard.press("Escape");
+    await spend.waitFor({ state: "hidden" });
     assert.equal(await page.getByText("Awaiting verification").count(), 0);
     assert.equal(await page.getByText("Review finding").count(), 0);
     assert.equal(
@@ -264,7 +263,7 @@ try {
         .getByRole("heading", { name: finding.title, exact: true })
         .waitFor();
     }
-    assert.equal(await page.getByRole("tab").count(), 2);
+    assert.equal(await page.getByRole("tab").count(), 3);
     await page.getByRole("tab", { name: "Activity", exact: true }).click();
     const activityModes = page.locator(".run-activity-modes");
     await activityModes.waitFor();
@@ -298,9 +297,7 @@ try {
     await page.getByRole("tab", { name: "Trace", exact: true }).click();
     await page.locator(".trace-workspace").waitFor();
     reports.push({ width, state: "trace", ...(await checkPage(page, policy)) });
-    await page
-      .getByRole("button", { name: "Run details", exact: true })
-      .click();
+    await page.getByRole("tab", { name: "Details", exact: true }).click();
     await page.getByRole("heading", { name: "Task", exact: true }).waitFor();
     await page.getByRole("tab", { name: "Findings", exact: true }).click();
     const report = await checkPage(page, policy);
@@ -950,7 +947,7 @@ try {
         .isVisible(),
     );
     await failed
-      .locator(".detail-head")
+      .locator(".run-actions")
       .getByRole("button", { name: "More", exact: true })
       .click();
     await failed
@@ -992,9 +989,8 @@ try {
   await withCost(page, run.id, 1_900_000);
   await page.goto(`${app.origin}/#run/${run.id}`);
   // A completed run whose bugs were never confirmed must not claim it found nothing.
-  await page
-    .getByRole("heading", { name: "1 bug found", exact: true })
-    .waitFor();
+  await page.getByRole("tab", { name: "Findings", exact: true }).waitFor();
+  assert.equal(await page.locator(".run-count").textContent(), "1");
   assert.equal(
     await page.getByRole("heading", { name: "No bugs found" }).count(),
     0,
@@ -1026,6 +1022,7 @@ try {
   );
   assert.equal(await alone.getByText("Suggested fix").count(), 0);
   // At 95% of the limit the spend bar turns red.
+  await page.getByRole("button", { name: /Estimated cost/ }).click();
   await page.getByRole("meter", { name: "Estimated cost" }).waitFor();
   assert.equal(
     await page.locator(".run-cost-meter").getAttribute("data-spend"),
@@ -1042,7 +1039,7 @@ try {
     // Reload so the check reads settled colors, not a theme transition.
     await page.reload();
     await alone.waitFor();
-    await page.getByRole("meter", { name: "Estimated cost" }).waitFor();
+    await page.getByRole("button", { name: /Estimated cost/ }).waitFor();
     const report = await checkPage(page, policy);
     reports.push({ width, colorScheme, state: "reported-only", ...report });
     assert.equal(

@@ -829,6 +829,7 @@ export function RunButton({
   agentId,
   progress,
   onClick,
+  quiet = false,
   compact = false,
   disabled = false,
   children = "Run now",
@@ -836,6 +837,7 @@ export function RunButton({
   agentId: string;
   progress?: RunStartProgress;
   onClick: () => void;
+  quiet?: boolean;
   compact?: boolean;
   disabled?: boolean;
   children?: string;
@@ -866,7 +868,7 @@ export function RunButton({
     );
   return (
     <Button
-      className={compact ? undefined : "primary-action"}
+      className={compact || quiet ? undefined : "primary-action"}
       aria-label={label}
       variant="secondary"
       icon={pending ? <Loader /> : <PlayIcon />}

@@ -1,6 +1,8 @@
 "use client";
 import { FindingActivity } from "./finding-activity";
-import { RunSteps } from "./run-steps";
+import { createPortal } from "react-dom";
+import { Popover } from "./arc/popover.tsx";
+import { InfoIcon } from "./icons.tsx";
 import { InlineId, VisibleSidebarProject } from "./ui";
 import { ProjectDetail, openDetail, backToList } from "./settings-detail";
 
@@ -746,6 +748,7 @@ export function Dashboard({
   const [readFinding, setReadFinding] = useState<{ id: string }>();
   const findingRead = useCallback((id: string) => setReadFinding({ id }), []);
   const [runPage, setRunPage] = useState(1);
+  const [runActions, setRunActions] = useState<HTMLDivElement | null>(null);
   const [runTab, setRunTab] = useState("overview");
   const { rememberRoute, origin, returnFindingId, returnDisclosures } =
     useWorkspaceNavigation(
@@ -2095,6 +2098,7 @@ export function Dashboard({
       workspaces?.profile ||
       (accountEmail ? { name: accountEmail } : undefined),
     workspaceOwner: selectedOwner ?? workspaces?.current,
+    runActions,
     returnFindingId,
     returnDisclosures,
     state,
@@ -2630,7 +2634,12 @@ export function Dashboard({
             />
           ) : null}
           {backLink && !split ? (
-            <header className="app-header">{backLink}</header>
+            <header className="app-header">
+              {backLink}
+              {route.name === "run" ? (
+                <div className="run-actions" ref={setRunActions} />
+              ) : null}
+            </header>
           ) : null}
           {route.name === "finding" ? (
             <FindingCrumbs
@@ -2662,6 +2671,9 @@ export function Dashboard({
                     <Placeholder width={280} size="title" />
                   )}
                 </div>
+                {route.name === "run" && detail?.run.id === route.id ? (
+                  <StatusBadge value={detail.run.state} />
+                ) : null}
                 {route.name === "agents" &&
                 can("write") &&
                 state.agents.length > 0 ? (
@@ -3338,7 +3350,7 @@ function OnboardingPlaceholder() {
 }
 
 function mainClassFor(route: Route) {
-  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${["findings", "search"].includes(route.name) ? " findings-inbox-page" : ""}`;
+  return `app-main${route.name === "run" ? " run-page" : ""}${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${["findings", "search"].includes(route.name) ? " findings-inbox-page" : ""}`;
 }
 
 // Only the browser reads the cookie. This also renders on the server, when the
@@ -4005,6 +4017,7 @@ function WorkspaceView(props: {
   detailError?: DetailLoadError;
   accountEmail?: string;
   signOut?: () => void;
+  runActions: HTMLDivElement | null;
   returnFindingId?: string;
   returnDisclosures?: Record<string, boolean>;
   state: State;
@@ -4380,6 +4393,7 @@ function RunPlaceholder() {
       <div className="placeholder-tabs">
         <span>Findings</span>
         <span>Activity</span>
+        <span>Details</span>
       </div>
       <div className="placeholder-split">
         <div className="placeholder-card">
@@ -7658,148 +7672,160 @@ function RunView(
   };
   return (
     <>
-      <div className="detail-head">
-        <div>
-          {!showBudgetRecovery ? (
-            <div className="run-outcome-heading">
-              <h2>{outcome}</h2>
-              <StatusBadge value={run.state} />
-            </div>
-          ) : null}
-          <p className="run-target">
-            {projectRepository(run.snapshot.project) ??
-              run.snapshot.project.origin}
-          </p>
-          {run.snapshot.agent.mode === "vanilla" && !detail.cost ? (
-            <p>
-              ${(run.snapshot.agent.maxCostCents / 100).toFixed(2)} projected
-              cost limit
-            </p>
-          ) : null}
-        </div>
-        <div className="actions">
-          <Button
-            variant="secondary"
-            aria-pressed={runTab === "details"}
-            onClick={() =>
-              setRunTab(runTab === "details" ? "overview" : "details")
-            }
-          >
-            Run details
-          </Button>
-          {canRun &&
-          (["completed", "failed"].includes(run.state) ||
-            (run.state === "blocked" && terminal)) &&
-          !run.fixCheck &&
-          !run.nativeCheck &&
-          // Run again would test production, not this preview.
-          !run.pullRequest &&
-          state.agents.some((agent) => agent.id === run.agentId) ? (
-            <>
-              <RunButton
-                agentId={run.agentId}
-                progress={startProgress}
-                onClick={() => start(run.agentId)}
-              >
-                Run again
-              </RunButton>
-            </>
-          ) : null}
-          {canRun &&
-          ["stopped", "blocked"].includes(run.state) &&
-          !run.fixCheck &&
-          !run.nativeCheck &&
-          !hasFixedRunBudget(run) &&
-          detail.worker &&
-          !detail.evidenceExpired ? (
-            <Button
-              variant="secondary"
-              disabled={
-                detail.worker.state !== "retired" ||
-                !hasCompleteRunCost(detail.cost) ||
-                run.uncertainWrite ||
-                run.sessionCreating ||
-                detail.resources.some(
-                  (resource) => resource.state !== "complete",
-                )
-              }
-              onClick={() => setShowContinue(true)}
-            >
-              Continue with more allowance
-            </Button>
-          ) : null}
-          {["stopped", "blocked"].includes(run.state) &&
-          detail.evidenceExpired ? (
-            <p className="hint">
-              {canRun
-                ? "Evidence expired. Start a new run."
-                : "Evidence expired."}
-            </p>
-          ) : null}
-          {canRun && canPause && !showBudgetRecovery ? (
-            <PauseButton onClick={() => void control("pause")} />
-          ) : null}
-          {canRun && canResume && !run.budgetPause ? (
-            <Button
-              variant="secondary"
-              disabled={Boolean(resumeBlocker)}
-              onClick={() => void control("resume")}
-            >
-              Resume
-            </Button>
-          ) : null}
-          {canRun &&
-          !terminal &&
-          !["stopping", "cleaning"].includes(run.state) ? (
-            <Button
-              variant="secondary"
-              icon={<StopIcon />}
-              onClick={() => void control("stop")}
-            >
-              Stop and clean up
-            </Button>
-          ) : null}
-          <DropdownMenu>
-            <DropdownMenu.Trigger
-              render={<Button variant="secondary">More</Button>}
-            />
-            <DropdownMenu.Content align="end">
-              {canEdit &&
-              canRun &&
-              ["completed", "failed"].includes(run.state) &&
-              !run.fixCheck &&
-              !run.nativeCheck &&
-              state.agents.some((agent) => agent.id === run.agentId) ? (
-                <DropdownMenu.Item
-                  icon={<EditIcon />}
-                  onClick={() =>
-                    openEditor({
-                      type: "agent",
-                      id: run.agentId,
-                      rerun: run.snapshot.agent,
-                    })
-                  }
-                >
-                  Edit and rerun
-                </DropdownMenu.Item>
-              ) : null}
-              <DropdownMenu.Item
-                href={workspaceApi(`/api/runs/${run.id}/export`)}
-              >
-                Export
-              </DropdownMenu.Item>
-
-              {canRun &&
-              detail.worker?.state === "retired" &&
-              run.state === "blocked" ? (
-                <DropdownMenu.Item onClick={() => void control("close")}>
-                  Close after manual review
-                </DropdownMenu.Item>
-              ) : null}
-            </DropdownMenu.Content>
-          </DropdownMenu>
-        </div>
+      <div className="run-metadata">
+        <span>
+          {projectRepository(run.snapshot.project) ??
+            run.snapshot.project.origin}
+        </span>
+        <time dateTime={run.createdAt}>{date(run.createdAt)}</time>
+        {run.completedAt ? (
+          <span>{runElapsed(run.createdAt, run.completedAt)}</span>
+        ) : null}
+        {!showBudgetRecovery ? (
+          detail.cost ? (
+            <RunCostSummary cost={detail.cost} final={terminalRun(run.state)} />
+          ) : (
+            <span>
+              {run.snapshot.agent.mode === "vanilla"
+                ? `$${(run.snapshot.agent.maxCostCents / 100).toFixed(2)} projected cost limit`
+                : "Cost unavailable"}
+            </span>
+          )
+        ) : null}
       </div>
+      {!showBudgetRecovery &&
+      (run.state !== "completed" ||
+        !foundCount ||
+        run.fixCheck ||
+        run.nativeCheck ||
+        uncheckedCount) ? (
+        <h2 className="run-outcome">{outcome}</h2>
+      ) : null}
+      {props.runActions &&
+        createPortal(
+          <div className="actions">
+            {canRun &&
+            (["completed", "failed"].includes(run.state) ||
+              (run.state === "blocked" && terminal)) &&
+            !run.fixCheck &&
+            !run.nativeCheck &&
+            // Run again would test production, not this preview.
+            !run.pullRequest &&
+            state.agents.some((agent) => agent.id === run.agentId) ? (
+              <>
+                <RunButton
+                  quiet
+                  agentId={run.agentId}
+                  progress={startProgress}
+                  onClick={() => start(run.agentId)}
+                >
+                  Run again
+                </RunButton>
+              </>
+            ) : null}
+            {canRun &&
+            ["stopped", "blocked"].includes(run.state) &&
+            !run.fixCheck &&
+            !run.nativeCheck &&
+            !hasFixedRunBudget(run) &&
+            detail.worker &&
+            !detail.evidenceExpired ? (
+              <Button
+                variant="secondary"
+                disabled={
+                  detail.worker.state !== "retired" ||
+                  !hasCompleteRunCost(detail.cost) ||
+                  run.uncertainWrite ||
+                  run.sessionCreating ||
+                  detail.resources.some(
+                    (resource) => resource.state !== "complete",
+                  )
+                }
+                onClick={() => setShowContinue(true)}
+              >
+                Continue with more allowance
+              </Button>
+            ) : null}
+            {["stopped", "blocked"].includes(run.state) &&
+            detail.evidenceExpired ? (
+              <p className="hint">
+                {canRun
+                  ? "Evidence expired. Start a new run."
+                  : "Evidence expired."}
+              </p>
+            ) : null}
+            {canRun && canPause && !showBudgetRecovery ? (
+              <PauseButton onClick={() => void control("pause")} />
+            ) : null}
+            {canRun && canResume && !run.budgetPause ? (
+              <Button
+                variant="secondary"
+                disabled={Boolean(resumeBlocker)}
+                onClick={() => void control("resume")}
+              >
+                Resume
+              </Button>
+            ) : null}
+            {canRun &&
+            !terminal &&
+            !["stopping", "cleaning"].includes(run.state) ? (
+              <Button
+                variant="secondary"
+                icon={<StopIcon />}
+                onClick={() => void control("stop")}
+              >
+                Stop and clean up
+              </Button>
+            ) : null}
+            <DropdownMenu>
+              <DropdownMenu.Trigger
+                render={
+                  <Button
+                    variant="ghost"
+                    shape="square"
+                    icon={<MoreIcon />}
+                    aria-label="More"
+                  />
+                }
+              />
+              <DropdownMenu.Content align="end">
+                {canEdit &&
+                canRun &&
+                ["completed", "failed"].includes(run.state) &&
+                !run.fixCheck &&
+                !run.nativeCheck &&
+                state.agents.some((agent) => agent.id === run.agentId) ? (
+                  <DropdownMenu.Item
+                    icon={<EditIcon />}
+                    onClick={() =>
+                      openEditor({
+                        type: "agent",
+                        id: run.agentId,
+                        rerun: run.snapshot.agent,
+                      })
+                    }
+                  >
+                    Edit and rerun
+                  </DropdownMenu.Item>
+                ) : null}
+                <DropdownMenu.Item
+                  href={workspaceApi(`/api/runs/${run.id}/export`)}
+                >
+                  Export
+                </DropdownMenu.Item>
+
+                {canRun &&
+                detail.worker?.state === "retired" &&
+                run.state === "blocked" ? (
+                  <DropdownMenu.Item onClick={() => void control("close")}>
+                    Close after manual review
+                  </DropdownMenu.Item>
+                ) : null}
+              </DropdownMenu.Content>
+            </DropdownMenu>
+          </div>,
+          props.runActions,
+        )}
       {showContinue ? (
         <DeferredContent
           title="Continue with more allowance"
@@ -7893,25 +7919,29 @@ function RunView(
           control={control}
           startNew={() => start(run.agentId)}
         />
-      ) : detail.cost ? (
-        <RunCostSummary
-          cost={detail.cost}
-          final={terminalRun(run.state)}
-          open={disclosures.cost || false}
-          onOpenChange={(open) => setDisclosure("cost", open)}
-        />
       ) : null}
       <div className="run-layout">
         <div>
           <Tabs
             variant="underline"
             tabs={[
-              { value: "overview", label: "Findings" },
+              {
+                value: "overview",
+                label: (
+                  <>
+                    Findings{" "}
+                    <span aria-hidden="true" className="run-count">
+                      {foundCount + uncheckedCount}
+                    </span>
+                  </>
+                ),
+              },
               { value: "activity", label: "Activity" },
+              { value: "details", label: "Details" },
             ]}
             value={
               runTab === "details"
-                ? ""
+                ? "details"
                 : runTab === "overview"
                   ? "overview"
                   : "activity"
@@ -7978,76 +8008,51 @@ function RunView(
   );
 }
 
-function RunCostSummary({
-  cost,
-  final,
-  open,
-  onOpenChange,
-}: {
-  cost: CostReport;
-  // Billing always lags a live run, so its pending note waits for the end.
-  final: boolean;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
+function runElapsed(start: string, end: string) {
+  const seconds = Math.max(
+    0,
+    Math.floor((Date.parse(end) - Date.parse(start)) / 1000),
+  );
+  return seconds < 60
+    ? `${seconds}s`
+    : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+function RunCostSummary({ cost, final }: { cost: CostReport; final: boolean }) {
   const settled = Boolean(cost.prepaid?.settledAt);
   const unknown =
     !settled && (cost.meteringUnknown || cost.status === "incomplete");
   const amount = settled
     ? dollars(cost.prepaid!.chargedMicros || 0)
     : dollars(cost.totalEstimatedMicros);
+  const pending = final && !unknown && !settled && cost.status === "pending";
+  const label = unknown
+    ? "Cost unknown"
+    : `${settled ? "Charged" : "Estimated cost"} ${amount}`;
   return (
-    <Collapsible.Root
-      className="run-cost-summary"
-      data-run-disclosure="cost"
-      open={open}
-      onOpenChange={onOpenChange}
-    >
-      <section aria-label="Run cost summary">
-        <div className="run-cost-line">
-          {!unknown && cost.budgetMicros ? (
-            <SpendMeter
-              className="run-cost-meter"
-              label={settled ? "Charged" : "Estimated cost"}
-              value={`${amount} of ${dollars(cost.budgetMicros)} limit`}
-              spent={
-                settled
-                  ? cost.prepaid!.chargedMicros || 0
-                  : cost.totalEstimatedMicros
-              }
-              limit={cost.budgetMicros}
-            />
-          ) : (
-            <p>
-              {unknown
-                ? "Cost unknown"
-                : `${settled ? "Charged" : "Estimated cost"} ${amount}${cost.budgetMicros !== null ? ` of ${dollars(cost.budgetMicros)} limit` : ""}`}
-            </p>
-          )}
-          {unknown && cost.budgetMicros !== null ? (
-            <p className="hint">
-              Projected cost limit: {dollars(cost.budgetMicros)}
-            </p>
-          ) : null}
-          <Collapsible.DefaultTrigger>
-            Cost breakdown
-          </Collapsible.DefaultTrigger>
-        </div>
-        {!open && unknown ? (
-          <p className="hint" role="status">
-            Some usage is missing. The final cost is unknown.
-          </p>
+    <Popover>
+      <Popover.Trigger className="run-cost-trigger">
+        {label}
+        {pending ? " · Billing pending" : ""} <InfoIcon size={16} />
+      </Popover.Trigger>
+      <Popover.Content label="Cost breakdown" wide>
+        {!unknown && cost.budgetMicros ? (
+          <SpendMeter
+            className="run-cost-meter"
+            label={settled ? "Charged" : "Estimated cost"}
+            value={`${amount} of ${dollars(cost.budgetMicros)} limit`}
+            spent={
+              settled
+                ? cost.prepaid!.chargedMicros || 0
+                : cost.totalEstimatedMicros
+            }
+            limit={cost.budgetMicros}
+          />
         ) : null}
-        {final && !open && !unknown && !settled && cost.status === "pending" ? (
-          <p className="hint" role="status">
-            Billing data is pending.
-          </p>
-        ) : null}
-      </section>
-      <Collapsible.DefaultPanel>
         <RunCostCard cost={cost} />
-      </Collapsible.DefaultPanel>
-    </Collapsible.Root>
+        <Popover.Close render={<Button variant="secondary">Close</Button>} />
+      </Popover.Content>
+    </Popover>
   );
 }
 
@@ -8440,7 +8445,6 @@ function RunOverview({
   ));
   return (
     <div className="run-overview">
-      {run.state === "completed" && <RunSteps detail={detail} />}
       {run.stopReason &&
       !repeats.length &&
       (["failed", "blocked"].includes(run.state) ||
