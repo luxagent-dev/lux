@@ -1,6 +1,10 @@
 // Failures: a mutable tag, wrong registry/platform/source, changed build inputs,
 // a receipt from another integration attempt is reused for a release, or the
 // self-hosted image is built with a Bun that its own build step refuses.
+// When one machine builds and tests the worker: the build uses a tag that can
+// move; a sign-in or network error passes for missing packages; the tests get an
+// image of another commit; the test machine publishes something; new packages are
+// not reported, so every later release builds them again.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -158,8 +162,19 @@ import * as fs from "node:fs";
 const args = process.argv.slice(2);
 const digest = "sha256:" + "a".repeat(64);
 if (args[0] === "image") console.log(JSON.stringify([{
+  Id: digest, Os: "linux", Architecture: "amd64",
   RepoDigests: ["ghcr.io/luxagent-dev/lux-ci-worker@" + digest],
+  Config: {
+    Labels: { "org.opencontainers.image.revision": process.env.IMAGE_SHA },
+    User: "node", WorkingDir: "/app", Cmd: ["node", "src/worker.ts"],
+  },
 }]));
+if (args[0] === "pull" && process.env.PULL_ERROR) {
+  console.error(process.env.PULL_ERROR);
+  process.exit(125);
+}
+if (args[0] === "build")
+  fs.appendFileSync(process.env.IMAGE_CALLS + ".builds", args.join(" ") + "\\n");
 if (args[0] === "images") console.log("[]");
 if (args[0] === "push") {
   fs.appendFileSync(process.env.IMAGE_CALLS, (args.at(-1).includes(":deps-") ? "deps" : "worker") + "\\n");
@@ -168,6 +183,37 @@ if (args[0] === "push") {
 `,
     { mode: 0o755 },
   );
+
+  const environment = (extra: Record<string, string>) => ({
+    ...process.env,
+    PATH: root + ":" + process.env.PATH,
+    IMAGE_CALLS: calls,
+    IMAGE_SHA: sha,
+    GH_TOKEN: "synthetic-registry-token",
+    GITHUB_ACTIONS: "true",
+    GITHUB_REPOSITORY: "luxagent-dev/lux",
+    GITHUB_REF: "refs/heads/main",
+    LUX_CI_DIAGNOSTIC: "false",
+    CANDIDATE: sha,
+    ...extra,
+  });
+  const images = (args: string[], extra: Record<string, string>) =>
+    execFileSync(
+      process.execPath,
+      [
+        "--import",
+        join(root, "linux.mjs"),
+        resolve("scripts/ci-images.mjs"),
+        ...args,
+      ],
+      {
+        cwd: root,
+        env: environment(extra),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 10000,
+      },
+    );
 
   for (const [states, cold, expected, error] of [
     ["public", true, ["metadata"], /CI images must remain private/],
@@ -188,37 +234,59 @@ if (args[0] === "push") {
   ] as const) {
     writeFileSync(calls, "");
     const run = () =>
-      execFileSync(
-        process.execPath,
-        [
-          "--import",
-          join(root, "linux.mjs"),
-          resolve("scripts/ci-images.mjs"),
-          "build",
-          "worker",
-        ],
-        {
-          cwd: root,
-          env: {
-            ...process.env,
-            PATH: root + ":" + process.env.PATH,
-            IMAGE_CALLS: calls,
-            PACKAGE_STATES: states,
-            GH_TOKEN: "synthetic-registry-token",
-            GITHUB_ACTIONS: "true",
-            GITHUB_REPOSITORY: "luxagent-dev/lux",
-            GITHUB_REF: "refs/heads/main",
-            LUX_CI_DIAGNOSTIC: "false",
-            CANDIDATE: sha,
-            LUX_CI_COLD_CACHE: String(cold),
-          },
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "pipe"],
-          timeout: 10000,
-        },
-      );
+      images(["build", "worker"], {
+        PACKAGE_STATES: states,
+        LUX_CI_COLD_CACHE: String(cold),
+      });
     if (error) assert.throws(run, error);
     else assert.match(run(), /Prepared worker image/);
+    assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), expected);
+  }
+
+  // The machine that tests the worker builds it, and never publishes.
+  const base = `ghcr.io/luxagent-dev/lux-ci-worker@sha256:${"a".repeat(64)}`;
+  const tested = (extra: Record<string, string> = {}) => {
+    writeFileSync(calls, "");
+    writeFileSync(calls + ".builds", "");
+    images(["load-worker"], { LUX_CI_COLD_CACHE: "false", ...extra });
+    assert.equal(readFileSync(calls, "utf8"), "");
+    const saved = JSON.parse(
+      readFileSync(join(root, "test-results/ci-worker-image.json"), "utf8"),
+    );
+    assert.equal(saved.sha, sha);
+    return {
+      reused: saved.reused,
+      build: readFileSync(calls + ".builds", "utf8"),
+    };
+  };
+  const reused = tested();
+  assert.equal(reused.reused, true);
+  assert.match(reused.build, new RegExp(`--build-arg WORKER_BASE=${base}`));
+  for (const missing of [
+    { PULL_ERROR: "manifest unknown: not found" },
+    { LUX_CI_COLD_CACHE: "true" },
+  ] as Record<string, string>[]) {
+    const built = tested(missing);
+    assert.equal(built.reused, false);
+    assert.doesNotMatch(built.build, /WORKER_BASE/);
+  }
+  assert.throws(() => tested({ PULL_ERROR: "unauthorized" }), /lookup failed/);
+  assert.throws(
+    () => tested({ IMAGE_SHA: "b".repeat(40) }),
+    /from another commit/,
+  );
+
+  // Saving new packages checks the package first, and uploads nothing else.
+  for (const [states, expected] of [
+    ["public", ["metadata"]],
+    ["private,private", ["metadata", "deps", "metadata"]],
+  ] as const) {
+    writeFileSync(calls, "");
+    const run = () =>
+      images(["publish-dependencies"], { PACKAGE_STATES: states });
+    if (states === "public")
+      assert.throws(run, /CI images must remain private/);
+    else run();
     assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), expected);
   }
 });

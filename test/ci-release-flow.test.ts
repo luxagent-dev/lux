@@ -93,20 +93,17 @@ test("validation waits for its artifacts without starving builds or omitting rec
   // others. The build reads release credentials, so it cannot share a runner with
   // pull request code or with the queue controller. They wait only for the
   // shared machine, which L9 CI also uses, and then start together.
-  for (const name of ["prepare", "images", "unit", "checks"])
+  for (const name of ["prepare", "unit", "checks"])
     assert.equal(jobs[name].needs, "admit");
   assert.equal(jobs.services.needs, "admit");
   assert.deepEqual(jobs.services.strategy.matrix.shard, [2, 3, 4]);
   assert.equal(jobs.worker_services.needs, "admit");
   assert.deepEqual(jobs.worker_services.strategy.matrix.shard, [1]);
   assert.deepEqual(jobs.worker_services.concurrency, jobs.services.concurrency);
-  for (const name of ["images", "services", "worker_services"])
+  for (const name of ["services", "worker_services"])
     assert(jobs.gate.needs.includes(name));
-  // The worker tests start before their image is built. They must run it, and
-  // the job must report their failure.
-  const saved = jobs.images.steps.find(
-    (step: any) => step.with?.path === "worker-image.json",
-  );
+  // The machine that tests the worker builds it, and the job must report a
+  // failure of either.
   const services = jobs.worker_services.steps;
   const position = (match: (step: any) => boolean, only?: string) => {
     const at = services.findIndex(match);
@@ -117,17 +114,30 @@ test("validation waits for its artifacts without starving builds or omitting rec
   const first = "matrix.shard == 1";
   const sequence = [
     position((step) => /test-integration/.test(step.run)),
-    position((step) => step.env?.JOB === "images (worker)", first),
-    position((step) => step.with?.key === saved.with.key, first),
-    position(
-      (step) =>
-        step.with?.name === "queue-image-worker-${{ inputs.candidate }}",
-      first,
-    ),
     position((step) => /services-result"\)" = success/.test(step.run)),
+    position((step) => step.id === "worker", first),
   ];
-  assert.equal(services[sequence[1]!].env.KEY, saved.with.key);
   assert(sequence.every((at, i) => !i || at > sequence[i - 1]!));
+  // New worker packages are saved only after their tests passed. Nothing in this
+  // release needs them, so saving them can neither delay nor fail the gate.
+  const packages = jobs.worker_packages;
+  assert.equal(packages.needs, "worker_services");
+  assert.equal(
+    packages.if,
+    "needs.worker_services.outputs.worker-reused == 'false' && !inputs.cold_cache",
+  );
+  assert.equal(
+    jobs.worker_services.outputs["worker-reused"],
+    "${{ steps.worker.outputs.reused }}",
+  );
+  assert.equal(packages["continue-on-error"], true);
+  assert(!jobs.gate.needs.includes("worker_packages"));
+  assert.equal(packages.steps[0].name, "Validate the candidate identity");
+  // Only this job may publish, and it runs no test.
+  assert.equal(packages.permissions.packages, "write");
+  for (const [name, job] of Object.entries<any>(jobs))
+    if (name !== "worker_packages")
+      assert.notEqual(job.permissions?.packages, "write");
   assert.equal(jobs.admit.needs, undefined);
   assert(
     jobs.admit.steps.some(
@@ -148,14 +158,14 @@ test("validation waits for its artifacts without starving builds or omitting rec
     "checks",
     "services",
     "worker_services",
-    "images",
+    "worker_packages",
   ])
     assert.match(
       jobs[name]["runs-on"],
       /^\$\{\{ vars\.\w+ \|\| 'ubuntu-24\.04/,
     );
   assert.equal(jobs.services.env.LUX_CI_WAIT_FOR_BUILD, "true");
-  assert.equal(jobs.services.env.LUX_CI_WAIT_FOR_WORKER, "true");
+  assert.equal(jobs.services.env.LUX_CI_WAIT_FOR_WORKER, undefined);
   assert.equal(jobs.services.env.LUX_CI_PRODUCTION_BUILD, "true");
   assert.equal(
     parse(await readFile(".github/workflows/queue-integration.yml", "utf8")).env
@@ -176,7 +186,6 @@ test("validation waits for its artifacts without starving builds or omitting rec
     "prepare",
     "unit",
     "checks",
-    "images",
     "services",
     "worker_services",
   ]) {
@@ -320,14 +329,13 @@ test("the app is uploaded again when GitHub did not keep the first copy", async 
   }
 });
 
-test("the gate refuses a failed service or a missing worker image before publishing", async () => {
+test("the gate refuses a failed service before publishing", async () => {
   const { jobs } = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
   const steps = jobs.gate.steps;
   const required = steps.findIndex(
-    (step: any) =>
-      step.name === "Require all service jobs and the worker image",
+    (step: any) => step.name === "Require all service jobs",
   );
   const publish = steps.findIndex(
     (step: any) => step.with?.name === "queue-receipt-${{ inputs.candidate }}",
@@ -335,8 +343,6 @@ test("the gate refuses a failed service or a missing worker image before publish
   assert(required >= 0 && required < publish);
   const step = steps[required];
   assert.deepEqual(step.if.split(" || ").sort(), [
-    "!needs.images.outputs.worker",
-    "needs.images.result != 'success'",
     "needs.services.result != 'success'",
     "needs.worker_services.result != 'success'",
   ]);
