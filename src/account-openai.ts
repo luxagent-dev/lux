@@ -430,6 +430,9 @@ export async function requestAccountDeletion(store: PostgresStore) {
       "INSERT INTO lux_openai_keys(owner,deleted_at) VALUES($1,now()) ON CONFLICT(owner) DO UPDATE SET deleted_at=COALESCE(lux_openai_keys.deleted_at,now())",
       [store.owner],
     );
+    await store.query("DELETE FROM lux_outcome_pulls WHERE owner=$1", [
+      store.owner,
+    ]);
     await store.query(
       "UPDATE lux_records SET data=(data-'nextRunAt'-'cronExpression') || '{\"intervalMinutes\":0}'::jsonb WHERE owner=$1 AND kind='agent'",
       [store.owner],

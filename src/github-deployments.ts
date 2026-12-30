@@ -1,3 +1,4 @@
+import { notifyPull } from "./outcome-github.ts";
 import {
   ConnectionRestart,
   connectionState,
@@ -83,6 +84,7 @@ export function githubJwt() {
 const login = z.object({ login: z.string() });
 const sha = z.object({ sha: z.string() });
 const pull = z.object({
+  id: id.optional(),
   number: z.number(),
   title: z.string(),
   state: z.string(),
@@ -144,6 +146,7 @@ export const gh = {
   pull,
   pulls: z.array(pull),
   publishedPull: z.object({
+    id: id.optional(),
     number: z.number(),
     html_url: z.string(),
     draft: z.boolean().optional(),
@@ -788,6 +791,8 @@ export async function receiveGithubWebhook(
   type: string | null,
   payload: unknown,
 ) {
+  if (type === "pull_request" || type === "pull_request_review")
+    return notifyPull(store, payload);
   if (type === "github_app_authorization") {
     const event = z
       .object({ action: z.string(), sender: z.object({ id }) })
