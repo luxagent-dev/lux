@@ -9,8 +9,8 @@ import { Mark } from "./marks.tsx";
 import { LogoMark } from "./ui.tsx";
 
 /**
- * One bar across the top of every public page. The phone homepage stays opaque. Other bars
- * gain a background as the page scrolls. Phones and tablets get the links in a list.
+ * One bar across the top of every public page. On wide screens the background
+ * fades in as the page scrolls. On phones the bar stays opaque.
  */
 export function Nav({
   brand,
@@ -44,7 +44,7 @@ export function Nav({
     const wide = window.matchMedia("(min-width: 1024px)");
     const sync = () => {
       window.removeEventListener("scroll", read);
-      if (atHome && !wide.matches) return;
+      if (!wide.matches) return;
       read();
       window.addEventListener("scroll", read, { passive: true });
     };
@@ -54,7 +54,7 @@ export function Nav({
       wide.removeEventListener("change", sync);
       window.removeEventListener("scroll", read);
     };
-  }, [atHome]);
+  }, []);
 
   useLayoutEffect(() => {
     setListed(false);
@@ -92,8 +92,7 @@ export function Nav({
   return (
     <header
       className="bar"
-      data-home={atHome || undefined}
-      data-solid={scrolled || listed || undefined}
+      data-solid={scrolled || undefined}
       data-listed={listed || undefined}
     >
       <a href="#content" className="bar-skip">

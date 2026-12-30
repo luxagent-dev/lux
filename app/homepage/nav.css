@@ -24,12 +24,6 @@
   .bar[data-solid]::before {
     opacity: 1;
   }
-  /* The list needs a solid page. */
-  .bar[data-listed]::before {
-    background: #040404;
-    backdrop-filter: none;
-  }
-
   /* It is `wide` too, for the same edges on every page. Over an account form it ends with the panel. */
   .bar-box {
     position: relative;
@@ -144,12 +138,12 @@
 
   .bar-list {
     position: absolute;
-    inset: 4rem 0 auto;
-    height: calc(100dvh - 4rem);
+    inset: 100% 0 auto;
+    height: calc(100dvh - var(--bar-height) - env(safe-area-inset-top));
     overflow-y: auto;
     overscroll-behavior: contain;
     background: #040404;
-    padding: 0.5rem 1.25rem 2rem;
+    padding-block: 0.5rem max(2rem, env(safe-area-inset-bottom));
     visibility: hidden;
     opacity: 0;
     transition:
@@ -196,87 +190,56 @@
     top: 0.5rem;
   }
 
-  /* A rem is the text size chosen in the browser here. When that is large, a phone has no room for
-     the word beside the mark, and the button stops growing. The menu has the button in full size. */
   @media (width < 19rem) {
     .bar-box {
       gap: 0.5rem;
+    }
+    .bar[data-still] .bar-box {
       padding-inline: 5vw;
     }
-    .bar-account {
-      gap: 0.25rem;
-    }
-    .bar-burger {
-      margin-right: -5vw;
-    }
-    .bar-logo .wordmark {
+    .bar[data-still] .wordmark {
       display: none;
-    }
-    .bar-start {
-      padding: 0 3vw;
-      font-size: min(1rem, 5vw);
-    }
-  }
-  @media (width >= 19rem) {
-    .bar:not([data-home]) .bar-list .bar-more {
-      display: none;
-    }
-  }
-  @media (max-width: 359px) {
-    .bar-start {
-      padding: 0 0.75rem;
-    }
-  }
-  @media (min-width: 640px) {
-    .bar-list {
-      padding-inline: 1.5rem;
     }
   }
   @media (width < 1024px) {
-    .bar[data-home] {
+    .bar:not([data-still]) {
       --bar-height: calc(max(2.75rem, 44px) + 0.5rem);
       --bar-edge: 1.25rem;
       position: sticky;
       background: #040404;
       padding-top: env(safe-area-inset-top);
-      /* Keep the hero at its original position under the bar. */
+      /* Each page already leaves room for the bar. */
       margin-bottom: calc(-1 * var(--bar-height));
       @media (min-width: 640px) {
         --bar-edge: 1.5rem;
       }
     }
-    .bar[data-home]::before {
+    .bar::before {
       display: none;
     }
-    .bar[data-home] .bar-box,
-    .bar[data-home] .bar-list {
+    .bar:not([data-still]) .bar-box,
+    .bar-list {
       padding-left: max(var(--bar-edge), env(safe-area-inset-left));
       padding-right: max(var(--bar-edge), env(safe-area-inset-right));
     }
-    .bar[data-home] .bar-box {
+    .bar:not([data-still]) .bar-box {
       height: var(--bar-height);
     }
-    .bar[data-home] .bar-logo .wordmark {
-      display: block;
-    }
-    .bar[data-home] .bar-burger {
+    .bar-burger {
       min-width: 44px;
       min-height: 44px;
-      margin-right: -0.75rem;
     }
-    .bar[data-home] .bar-account .bar-start {
+    .bar .bar-account .bar-start {
       display: none;
     }
-    .bar[data-home] .bar-list {
-      top: 100%;
-      height: calc(100dvh - var(--bar-height) - env(safe-area-inset-top));
-      padding-bottom: max(2rem, env(safe-area-inset-bottom));
+    .reading #content {
+      scroll-margin-top: calc(6.5rem + env(safe-area-inset-top));
     }
-    .bar[data-home] .bar-list .bar-more {
+    .bar-list .bar-more {
       border-bottom: none;
       padding-top: 1rem;
     }
-    .bar[data-home] .bar-more a {
+    .bar-list .bar-more a {
       width: 100%;
       justify-content: center;
       border-radius: 0.5rem;

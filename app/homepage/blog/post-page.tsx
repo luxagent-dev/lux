@@ -75,7 +75,7 @@ export function PostPage({ post }: { post: Post }) {
     <main className="reading">
       <Container
         wide
-        className="relative pb-20 pt-[104px] lg:pb-[7.5rem] lg:pt-[112px]"
+        className="relative pb-20 pt-[max(104px,4rem)] lg:pb-[7.5rem] lg:pt-[112px]"
       >
         {/* It stays in view as far as the post goes, so it never meets the footer. */}
         <div className="pointer-events-none absolute bottom-[7.5rem] top-[112px] max-lg:hidden">
