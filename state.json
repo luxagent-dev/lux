@@ -42911,7 +42911,7 @@
       "number": 1949,
       "head": "ef954353e969f4f8812bdc839f9a9f5bcfa8a0cc",
       "devSha": "ef954353e969f4f8812bdc839f9a9f5bcfa8a0cc",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-30T01:59:46.420Z",
       "requestedAt": "2026-12-30T01:59:31.000Z",
       "separateRelease": true,
@@ -42923,7 +42923,81 @@
         "base": "557cc9ebf1b2d2d40d7605d255edb1a90a5af6c7",
         "head": "ef954353e969f4f8812bdc839f9a9f5bcfa8a0cc",
         "branch": "lux-queue/candidate/1949-ef954353e969-557cc9ebf1b2"
-      }
+      },
+      "integrationRunId": 52659095249,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "d0720c1b5f0b47b5aa144736e304a8a12dd317a0",
+        "runId": "52659095249",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 1119487697,
+              "files": [
+                "test/action-approvals-browser.ts",
+                "test/admin-limits-browser.ts",
+                "test/admin-roles-browser.ts",
+                "test/dashboard-load-failure-browser.ts",
+                "test/enterprise-data-controls.ts",
+                "test/enterprise-security-policies.ts",
+                "test/enterprise-service-accounts-browser.ts",
+                "test/enterprise-sso-browser.ts",
+                "test/enterprise-sso.ts",
+                "test/feedback-http.ts",
+                "test/finding-beside-list-browser.ts",
+                "test/finding-inbox-browser.ts",
+                "test/finding-tags-browser.ts",
+                "test/mcp-query-values-http.ts",
+                "test/next-address-browser.ts",
+                "test/queue-invitation-browser.ts",
+                "test/repository-agents.ts",
+                "test/sign-in-page-browser.ts",
+                "test/signed-out-browser-errors-http.ts",
+                "test/triage-alerts-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/enterprise-sso-browser.ts",
+                  "name": "test/enterprise-sso-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52659095249 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
