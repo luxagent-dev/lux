@@ -36,7 +36,7 @@ import { matchingFixEvidence } from "./fix-check.ts";
 import { runsUntrustedCode } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { PostgresStore, database } from "./postgres.ts";
-import type { StagedEvidence } from "./postgres.ts";
+import type { StagedEvidence } from "./storage.ts";
 import { digest, seal, unseal } from "./secrets.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { Runner } from "./runner.ts";

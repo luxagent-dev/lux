@@ -9,8 +9,7 @@ import { ensure, fingerprint, inScope, UserError } from "./domain.ts";
 import type { CodeExcerpt, Evidence, Run, Finding } from "./domain.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export type { BugSuggestion } from "./bug-suggestions.ts";
-import type { Storage } from "./storage.ts";
-import type { StagedEvidence } from "./postgres.ts";
+import type { StagedEvidence, Storage } from "./storage.ts";
 
 const text = z.string().trim().min(1).max(4000);
 export const autonomousReportSchema = z

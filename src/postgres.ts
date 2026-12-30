@@ -54,6 +54,7 @@ import type {
   TraceCursor,
   RunSelection,
   RunRecordSelection,
+  StagedEvidence,
 } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
@@ -126,16 +127,6 @@ export async function requireRuntimeDatabase() {
   // installations keep working until their operator provisions and switches it.
   if (process.env.LUX_RUNTIME_DATABASE_URL)
     await requireRestrictedDatabase(database());
-}
-// Evidence uploaded before the account lock, with the input and retention
-// settings it was made from. An insert uses it only when both still match.
-export interface StagedEvidence {
-  input: string;
-  privacy: string;
-  row: Records["evidence"];
-  saved: { blob: { key: string; hash: string } };
-  // Set when an insert saves the staged object's record.
-  used?: boolean;
 }
 // How many trace steps upload at once.
 const TRACE_UPLOADS = 10;

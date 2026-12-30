@@ -1,4 +1,3 @@
-import type { StagedEvidence } from "./postgres.ts";
 import type {
   KnownFindingsQuery,
   KnownFindings,
@@ -27,6 +26,16 @@ export type RunRecordSelection = {
   source?: string;
   trace?: false;
 };
+// Evidence uploaded before the account lock, with the input and retention
+// settings it was made from. An insert uses it only when both still match.
+export interface StagedEvidence {
+  input: string;
+  privacy: string;
+  row: Records["evidence"];
+  saved: { blob: { key: string; hash: string } };
+  // Set when an insert saves the staged object's record.
+  used?: boolean;
+}
 export interface Storage {
   recordPublication?(run: Run, githubId?: number): Promise<void>;
   shouldRedactTraceEmails(): Result<boolean>;
