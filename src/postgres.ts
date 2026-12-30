@@ -63,7 +63,7 @@ import {
   putEvidence,
   readEvidence,
 } from "./evidence-bucket.ts";
-import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
+import { expiredRun } from "./evidence-retention.ts";
 import { queueDiscordRunThread } from "./discord-run-threads.ts";
 import { queueSlackRunThread } from "./slack-run-threads.ts";
 import { seal, digest } from "./secrets.ts";
@@ -236,6 +236,21 @@ export class PostgresStore implements Storage {
       }
     });
   }
+  // Lets one caller at a time do the work with this name, and leaves the rest of
+  // the account free. The work must not use the database: each caller already
+  // holds a connection, so together they could wait for another one forever.
+  async withLock<T>(name: string, work: () => Promise<T>): Promise<T> {
+    if (process.env.LUX_RUNTIME_DATABASE_URL)
+      await requireRestrictedDatabase(this.pool);
+    return withDatabaseClient(this.pool, async (client) => {
+      // A failure discards the connection, which also ends the lock.
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [name]);
+      const result = await work();
+      await client.query("COMMIT");
+      return result;
+    });
+  }
   // Whether this transaction already checked this request's access. The account
   // lock keeps the answer true until the transaction changes something itself.
   get accessChecked() {
@@ -370,10 +385,30 @@ export class PostgresStore implements Storage {
     ).rows.map((row) => row.data as HistoryRun);
     return { findings, runs };
   }
+  // Rows that belong to a project ($2), in the order the statement gives. Asks
+  // for them and for the project at once: a missing project is refused, and an
+  // existing one isn't read.
+  async projectRows<Row>(
+    projectId: string,
+    sql: string,
+    values: unknown[] = [],
+  ): Promise<Row[]> {
+    ensure(validId(projectId), "project not found.", 404);
+    const { rows } = await this.query(
+      `SELECT (SELECT COALESCE(json_agg(item),'[]') FROM (${sql}) item) AS items
+       FROM lux_records WHERE owner=$1 AND kind='project' AND id=$2::uuid`,
+      [this.owner, projectId, ...values],
+    );
+    ensure(rows[0], "project not found.", 404);
+    return rows[0].items as Row[];
+  }
   // An agent also holds its task, so read only the project's agents where the
   // others don't matter.
   projectAgents(projectId: string) {
     return this.agentsWhere("data->>'projectId'=$2", projectId);
+  }
+  agentsOfProjects(projectIds: string[]) {
+    return this.agentsWhere("data->>'projectId'=ANY($2::text[])", projectIds);
   }
   regressionAgents(findingId?: string) {
     return this.agentsWhere(
@@ -382,7 +417,7 @@ export class PostgresStore implements Storage {
       findingId,
     );
   }
-  private async agentsWhere(condition: string, value?: string) {
+  private async agentsWhere(condition: string, value?: string | string[]) {
     const { rows } = await this.query(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='agent'
        AND ${condition} ORDER BY sequence DESC`,
@@ -791,15 +826,8 @@ export class PostgresStore implements Storage {
     if (!this.context.getStore())
       return this.transaction(() => this.updateRecord(kind, id, changes));
     if (kind === "run") await requireRunDataWritable(this, id);
-    else if (!["project", "agent"].includes(kind)) {
-      const source = (
-        await this.query(
-          "SELECT data->>'runId' AS run_id FROM lux_records WHERE owner=$1 AND kind=$2 AND id=$3",
-          [this.owner, kind, id],
-        )
-      ).rows[0];
-      if (source?.run_id) await requireRunDataWritable(this, source.run_id);
-    }
+    else if (!["project", "agent"].includes(kind))
+      await requireRunDataWritable(this, { kind, id });
     ensure(
       !["evidence", "event"].includes(kind),
       "Evidence and activity are immutable.",
@@ -935,8 +963,16 @@ export class PostgresStore implements Storage {
       .filter(Boolean)
       .join("");
     ensure(validId(runId), "run not found.", 404);
+    // The run is one row, so Postgres works out its expiry once, not once for
+    // each piece of evidence.
+    const expired =
+      kind === "evidence"
+        ? `,(SELECT (${expiredRun}) FROM lux_records r
+             LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+             WHERE r.owner=$1 AND r.kind='run' AND r.id=$3::uuid) AS expired`
+        : "";
     const result = await this.query(
-      `SELECT related.data FROM lux_records AS run
+      `SELECT related.data${expired} FROM lux_records AS run
        LEFT JOIN lux_records AS related ON related.owner=run.owner
          AND related.kind=$2 AND related.data->>'runId'=$3${matching}
        WHERE run.owner=$1 AND run.kind='run' AND run.id=$3::uuid
@@ -944,7 +980,7 @@ export class PostgresStore implements Storage {
       values,
     );
     ensure(result.rows.length, "run not found.", 404);
-    if (kind === "evidence" && (await evidenceExpired(this, runId))) return [];
+    if (result.rows[0].expired) return [];
     const rows = result.rows.filter((r) => r.data !== null);
     if (!hydrate) return rows.map((r) => r.data as Records[K]);
     const records: Records[K][] = [];

@@ -200,6 +200,10 @@ export async function caseWrappers(tasks, root = process.cwd()) {
   const source = (await readdir(root)).filter(
     (name) => !excluded.has(name) && !/^\.env(?:\.|$)/.test(name),
   );
+  // These arrive after the tests start. A link may point to a file to come.
+  if (process.env.LUX_CI_APP_READY)
+    for (const name of [".next", "dist", "next-build.json"])
+      if (!source.includes(name)) source.push(name);
   const files = [];
   for (const task of tasks) {
     if (!Object.keys(task.values).length) {

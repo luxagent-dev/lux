@@ -30,7 +30,9 @@ import type { WorkspaceRole } from "./workspace-roles.ts";
 import { DIRECTORY_POLICY_SQL } from "./administrator-conditions.ts";
 const send = (data: unknown) =>
   Response.json(data, { headers: { "Cache-Control": "no-store" } });
-async function policy(store: Pick<PostgresStore, "owner" | "query">) {
+export async function directoryPolicy(
+  store: Pick<PostgresStore, "owner" | "query">,
+) {
   return (
     await store.query(
       `SELECT * FROM (${DIRECTORY_POLICY_SQL}) d WHERE owner=$1`,
@@ -66,10 +68,10 @@ export async function directoryRole(
   context: WorkspaceRequest,
   local: WorkspaceRole,
   // The saved policy, when the caller read it with the role.
-  saved?: Awaited<ReturnType<typeof policy>>,
+  saved?: Awaited<ReturnType<typeof directoryPolicy>>,
 ): Promise<WorkspaceRole> {
   if (context.serviceAccountId) return local;
-  const current = saved === undefined ? await policy(store) : saved;
+  const current = saved === undefined ? await directoryPolicy(store) : saved;
   if (!current?.enabled) return local;
   ensure(
     current.required_since,
@@ -110,7 +112,7 @@ export async function directoryRole(
 }
 export async function requireManualMembership(store: PostgresStore) {
   ensure(
-    !(await policy(store))?.enabled,
+    !(await directoryPolicy(store))?.enabled,
     "Manage workspace membership in your company directory.",
     409,
   );
@@ -123,7 +125,7 @@ async function syncMember(
   // A directory event for this person makes earlier checks stale.
   await forgetIdentityChecks(store.owner, actor);
   return store.transaction(async () => {
-    const current = await policy(store);
+    const current = await directoryPolicy(store);
     if (!current?.enabled) return;
     if (eventId) {
       const saved = await store.query(
@@ -258,17 +260,20 @@ export async function workspaceDirectoryAPI(
   if (!path.startsWith("/api/workspace/directory")) return;
   const context = currentWorkspaceRequest();
   ensure(context?.company, "Select a company workspace.", 409);
-  const current = await policy(store);
-  if (path === "/api/workspace/directory" && request.method === "GET")
+  if (path === "/api/workspace/directory" && request.method === "GET") {
+    const [saved, sso] = await Promise.all([
+      directoryPolicy(store),
+      store.query("SELECT 1 FROM lux_workspace_sso WHERE owner=$1", [
+        store.owner,
+      ]),
+    ]);
     return send({
-      enabled: !!current?.enabled,
-      configured: !!(
-        await store.query("SELECT 1 FROM lux_workspace_sso WHERE owner=$1", [
-          store.owner,
-        ])
-      ).rowCount,
-      roles: current?.roles || defaultDirectoryRoles,
+      enabled: !!saved?.enabled,
+      configured: !!sso.rowCount,
+      roles: saved?.roles || defaultDirectoryRoles,
     });
+  }
+  const current = await directoryPolicy(store);
   if (path === "/api/workspace/directory" && request.method === "PUT") {
     const input = directoryInput.parse(await jsonBody(request));
     const binding = (
@@ -340,17 +345,13 @@ export async function workspaceDirectoryAPI(
   ensure(false, "Directory operation not found.", 404);
 }
 
-export async function directoryEnabled(
-  store: Pick<PostgresStore, "query" | "owner">,
-) {
-  return !!(await policy(store))?.enabled;
-}
 export async function workspaceOwnerActive(
   store: PostgresStore,
   actor: string,
   parallelReads = false,
+  saved = directoryPolicy(store),
 ) {
-  const current = await policy(store);
+  const current = await saved;
   if (current?.enabled) {
     const readUser = async () =>
       clerkClient()

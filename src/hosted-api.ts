@@ -181,7 +181,6 @@ import {
   patchLaunchDefaults,
 } from "./launch-defaults.ts";
 import {
-  accountDefaultModel,
   payableModel,
   requirePayableModel,
   schedulePaymentPlan,
@@ -316,7 +315,6 @@ import {
   hostedServiceCheck,
   validateTestAgent,
   usageLedger,
-  activeRunCount,
   hostedRunCount,
 } from "./hosted-runs.ts";
 import {
@@ -461,6 +459,7 @@ async function runRevision(store: PostgresStore, owner: string, id: string) {
   return {
     state: state as string,
     revision: JSON.stringify({ state, ...version }),
+    evidenceExpired: version.evidence_expired === true,
   };
 }
 
@@ -651,6 +650,23 @@ export async function hostedAPI(
       return response;
     },
   );
+}
+
+// The first projects with the names of what is saved for them.
+async function projectsWithCredentials(store: PostgresStore) {
+  const page = await workspaceHistory(
+    store,
+    { kind: "project", pageSize: 100 },
+    { includeRelated: false },
+  );
+  const projects = page.items.map(
+    ({ credentialNames: _credentialNames, ...project }) => project,
+  );
+  const credentials = await store.query(
+    "SELECT project_id,name FROM lux_secrets WHERE owner=$1 AND project_id=ANY($2::uuid[]) ORDER BY CASE WHEN name='login' THEN 0 ELSE 1 END,project_id,name LIMIT 1000",
+    [store.owner, projects.map((project) => project.id)],
+  );
+  return { projects, nextProject: page.nextCursor, credentials };
 }
 
 async function scopedHostedAPI(
@@ -1235,16 +1251,15 @@ async function handleHostedAPI(
   }
   if (path === "/api/reviews/decision" && method === "POST") {
     const input = reviewDecisionSchema.parse(await jsonBody(request, 4096));
-    return store.transaction(async () => {
-      await store.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-        `review:${input.repository}:${input.number}`,
-      ]);
-      const { api } = await reviewGithub(store, {
-        installationId: input.installationId,
-        repository: input.repository,
-      });
-      return send(await decideReview(api, input));
+    const { api } = await reviewGithub(store, {
+      installationId: input.installationId,
+      repository: input.repository,
     });
+    // GitHub answers slowly, so only this pull request waits for it.
+    return store.withLock(
+      `review:${input.repository}:${input.number}`,
+      async () => send(await decideReview(api, input)),
+    );
   }
   if (path === "/api/repositories/branches" && method === "GET") {
     const { repository, link } = repositoryBranchesSchema.parse(
@@ -1442,7 +1457,9 @@ async function handleHostedAPI(
   );
   if (reproductionMatch && method === "GET") {
     const id = reproductionMatch[1]!;
-    const workspace = await storeForFindingMember(store, owner, userId, id);
+    const workspace = await storeForFindingMember(store, owner, userId, id, {
+      readsFinding: true,
+    });
     if (reproductionMatch[2] === "recording") {
       const reproduction = await findingRecording(workspace, id);
       ensure(!reproduction.expired, "Evidence expired.", 410);
@@ -1640,7 +1657,9 @@ async function handleHostedAPI(
   );
   if (queueItem) {
     const id = queueItem[1]!;
-    const workspace = await storeForFindingMember(store, owner, userId, id);
+    const workspace = await storeForFindingMember(store, owner, userId, id, {
+      readsFinding: queueItem[2] === "queue" && method === "GET",
+    });
     if (queueItem[2] === "queue" && method === "PUT")
       return send(
         await updateFindingQueue(
@@ -1801,6 +1820,7 @@ async function handleHostedAPI(
       owner,
       userId,
       sharedReport,
+      { readsFinding: true },
     );
     return Response.json(await findingReport(workspace, sharedReport), {
       headers: {
@@ -1897,8 +1917,8 @@ async function handleHostedAPI(
       );
       return send(
         "issueId" in input
-          ? await asQueueMember(workspace, userId, () =>
-              linkLinearIssue(workspace, id, input, allowedTeamId),
+          ? await linkLinearIssue(workspace, id, input, allowedTeamId, (work) =>
+              asQueueMember(workspace, userId, work),
             )
           : await createLinearIssue(workspace, id, input, allowedTeamId, () =>
               asQueueMember(workspace, userId, async () => {}),
@@ -2151,7 +2171,7 @@ async function handleHostedAPI(
     if (new URL(request.url).searchParams.get("revision") === revision)
       return send({ revision, unchanged: true });
     const [
-      projectPage,
+      { projects, nextProject, credentials },
       agentPage,
       runPage,
       findingPage,
@@ -2160,12 +2180,10 @@ async function handleHostedAPI(
       catalog,
       launch,
       operator,
+      policy,
+      connectors,
     ] = await Promise.all([
-      workspaceHistory(
-        store,
-        { kind: "project", pageSize: 100 },
-        { includeRelated: false },
-      ),
+      projectsWithCredentials(store),
       workspaceHistory(
         store,
         { kind: "agent", pageSize: 100 },
@@ -2178,35 +2196,29 @@ async function handleHostedAPI(
       providerKeyCatalog(store),
       launchDefaults(store),
       isOperator(store),
+      workspacePolicy(store),
+      listConnectors(store),
     ]);
     const openaiKey = {
       ...defaultKeyStatus(catalog.keys, "openai"),
       model: MODEL,
     };
-    const projects = projectPage.items.map(
-        ({ credentialNames: _credentialNames, ...project }) => project,
-      ),
-      agents = agentPage.items.map(
-        ({
-          latestRun: _latestRun,
-          projectName: _projectName,
-          projectOrigin: _projectOrigin,
-          ...agent
-        }) => agent,
-      );
+    const agents = agentPage.items.map(
+      ({
+        latestRun: _latestRun,
+        projectName: _projectName,
+        projectOrigin: _projectOrigin,
+        ...agent
+      }) => agent,
+    );
     const runs = [
       ...new Map(
         [...runPage.items, ...activePage.items].map((run) => [run.id, run]),
       ).values(),
     ];
-    const credentials = await store.query(
-      "SELECT project_id,name FROM lux_secrets WHERE owner=$1 AND project_id=ANY($2::uuid[]) ORDER BY CASE WHEN name='login' THEN 0 ELSE 1 END,project_id,name LIMIT 1000",
-      [owner, projects.map((project) => project.id)],
-    );
     const savedCredentials: Record<string, string[]> = {};
     for (const row of credentials.rows)
       (savedCredentials[row.project_id] ||= []).push(row.name);
-    const policy = await workspacePolicy(store);
     const payload = {
       revision,
       allowedModels: allowedWorkspaceModels(policy),
@@ -2232,11 +2244,11 @@ async function handleHostedAPI(
       operator,
       identity: identityKind(),
       localTargets: localRuntime(),
-      connectors: await listConnectors(store),
+      connectors,
       availableExecutions: [
         ...new Set([
           ...availableExecutions(),
-          ...((await listConnectors(store)).some((item) => !item.revokedAt)
+          ...(connectors.some((item) => !item.revokedAt)
             ? ["local_worker" as const]
             : []),
         ]),
@@ -2251,7 +2263,7 @@ async function handleHostedAPI(
       findings: findingPage.items,
       bounded: true,
       history: {
-        project: projectPage.nextCursor,
+        project: nextProject,
         agent: agentPage.nextCursor,
         run: runPage.nextCursor,
         finding: findingPage.nextCursor,
@@ -2273,9 +2285,14 @@ async function handleHostedAPI(
     );
   }
   if (path === "/api/models" && method === "GET") {
-    const allowed = allowedWorkspaceModels(await workspacePolicy(store));
+    const [policy, launch, { keys }] = await Promise.all([
+      workspacePolicy(store),
+      launchDefaults(store),
+      providerKeyCatalog(store),
+    ]);
+    const allowed = allowedWorkspaceModels(policy);
     return send({
-      defaultModel: await accountDefaultModel(store),
+      defaultModel: launch.model || payableModel(keys, allowed),
       models: MODEL_IDS.map((id) => ({
         id,
         name: MODELS[id].name,
@@ -2628,14 +2645,15 @@ async function handleHostedAPI(
   );
   if (loginMatch) {
     const projectId = loginMatch[1]!;
-    await store.get("project", projectId);
     if (method === "GET") {
-      const rows = await store.query(
-        "SELECT 1 FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name=$3",
-        [owner, projectId, LOGIN_CREDENTIAL],
+      const rows = await store.projectRows(
+        projectId,
+        "SELECT 1 FROM lux_secrets WHERE owner=$1 AND project_id=$2::uuid AND name=$3",
+        [LOGIN_CREDENTIAL],
       );
-      return send({ configured: Boolean(rows.rowCount) });
+      return send({ configured: rows.length > 0 });
     }
+    await store.get("project", projectId);
     if (method === "PUT")
       return send(await saveLogin(store, projectId, await jsonBody(request)));
     if (method === "DELETE") return send(await saveLogin(store, projectId));
@@ -2976,7 +2994,10 @@ async function handleHostedAPI(
         );
         return saved.rowCount === new Set(names).size;
       },
-      { hostedServer: true },
+      {
+        hostedServer: true,
+        saved: { agent: policyAgent, project: policyProject },
+      },
     );
     ensure(
       result.agent.execution !== "local_worker" ||
@@ -3089,27 +3110,38 @@ async function handleHostedAPI(
       });
     }
     result.checks.unshift(hostedServiceCheck());
-    const limits = await accountLimits(store);
-    const ledger = await usageLedger(store);
-    const committedCents = await monthlyCommittedCents(store, owner);
-    const activeRuns = await activeRunCount(store);
+    const [
+      ledger,
+      committedCents,
+      shared,
+      platformCents,
+      hosted,
+      advice,
+      keys,
+    ] = await Promise.all([
+      usageLedger(store),
+      monthlyCommittedCents(store, owner),
+      platformLimits(store),
+      monthlyCommittedCents(store, PLATFORM_OWNER),
+      result.agent.execution === "local_worker" ? 0 : hostedRunCount(store),
+      adviceFor(result.agent),
+      providerKeyCatalog(store),
+    ]);
+    const { activeRuns } = ledger;
     const reservation = result.agent.maxCostCents || 0;
-    const shared = await platformLimits(store);
-    const spendingLeft =
-      (await monthlyCommittedCents(store, PLATFORM_OWNER)) + reservation <=
-      shared.monthlyCents;
+    const spendingLeft = platformCents + reservation <= shared.monthlyCents;
     const placeFree =
       result.agent.execution === "local_worker" ||
-      (await hostedRunCount(store)) < shared.concurrentRuns;
+      hosted < shared.concurrentRuns;
     result.checks.push({
       label: "Account allowance",
       status:
-        committedCents + reservation > limits.monthly_cents
+        committedCents + reservation > ledger.monthlyCents
           ? "fail"
-          : activeRuns >= limits.concurrent_runs
+          : activeRuns >= ledger.concurrentRuns
             ? "warning"
             : "pass",
-      detail: `${centsText(ledger.usedCents)} spent and ${centsText(ledger.reservedCents)} held of your ${centsText(limits.monthly_cents)} monthly limit. This run holds up to ${centsText(reservation)}. ${activeRuns} of ${limits.concurrent_runs} concurrent run slots are in use.`,
+      detail: `${centsText(ledger.usedCents)} spent and ${centsText(ledger.reservedCents)} held of your ${centsText(ledger.monthlyCents)} monthly limit. This run holds up to ${centsText(reservation)}. ${activeRuns} of ${ledger.concurrentRuns} concurrent run slots are in use.`,
     });
     result.checks.push({
       label: "Platform capacity",
@@ -3120,7 +3152,6 @@ async function handleHostedAPI(
           ? "Lux has room for this run."
           : "Lux is running as many hosted runs as it can. This run may have to wait.",
     });
-    const advice = await adviceFor(result.agent);
     if (advice.settingsAdvice) {
       const { lines, recommended } = describeAdvice(
         result.agent,
@@ -3142,9 +3173,7 @@ async function handleHostedAPI(
         revision: openaiKey.revision,
         name: openaiKey.name,
         provider: selectedProvider,
-        keys: (await providerKeyCatalog(store)).keys.filter(
-          (k) => k.provider === selectedProvider,
-        ),
+        keys: keys.keys.filter((k) => k.provider === selectedProvider),
       },
       checks: result.checks,
       reservation: {
@@ -3152,7 +3181,7 @@ async function handleHostedAPI(
         maxCostCents: result.agent.maxCostCents || 0,
         remainingAfterRun: Math.max(
           0,
-          limits.monthly_cents - committedCents - reservation,
+          ledger.monthlyCents - committedCents - reservation,
         ),
       },
     });
@@ -3216,8 +3245,10 @@ async function handleHostedAPI(
   );
   if (runMatch) {
     const id = runMatch[1]!;
-    if (runMatch[2] === "revision" && method === "GET")
-      return send(await runRevision(store, owner, id));
+    if (runMatch[2] === "revision" && method === "GET") {
+      const { state, revision } = await runRevision(store, owner, id);
+      return send({ state, revision });
+    }
     // Parse before reading, so a bad cursor costs no record reads.
     const { after, view } =
       !runMatch[2] && method === "GET"
@@ -3227,11 +3258,9 @@ async function handleHostedAPI(
     // lands during the read shows up as a newer revision on the next poll.
     const detailRevision =
       !runMatch[2] && method === "GET" && !view
-        ? (await runRevision(store, owner, id)).revision
+        ? await runRevision(store, owner, id)
         : undefined;
-    const run = await store.get("run", id);
-    if (runMatch[2] === "diagnostics" && method === "GET")
-      return send(await readRunDiagnostics(store, run));
+    // The log shows only what the run saved. Those reads refuse a missing run.
     if (runMatch[2] === "logs" && method === "GET") {
       const { runLogPage } = await import("./run-logs.ts");
       const [evidence, findings] = await Promise.all([
@@ -3240,6 +3269,9 @@ async function handleHostedAPI(
       ]);
       return send(runLogPage(evidence, findings, operationQuery(request)));
     }
+    const run = await store.get("run", id);
+    if (runMatch[2] === "diagnostics" && method === "GET")
+      return send(await readRunDiagnostics(store, run));
     if (runMatch[2] === "trace" && method === "GET") {
       const { traceExport } = await import("./traces.ts");
       const summaries = (await store.forRun("evidence", id, false)).filter(
@@ -3297,14 +3329,9 @@ async function handleHostedAPI(
       });
     }
     if (method === "GET") {
-      const [
-        cost,
-        { events: savedEvents, evidence },
-        findings,
-        coverage,
-        resources,
-        threadUrl,
-      ] = await Promise.all([
+      const exporting = runMatch[2] === "export";
+      const savedFindings = store.forRun("finding", id);
+      const saved = Promise.all([
         runCost(store, run),
         after
           ? runRecordsSince(store, id, after)
@@ -3312,16 +3339,30 @@ async function handleHostedAPI(
               store.forRun("event", id),
               store.forRun("evidence", id, false),
             ]).then(([events, evidence]) => ({ events, evidence })),
-        store.forRun("finding", id),
-        store.forRun("coverage", id),
+        savedFindings,
         store.forRun("resource", id),
-        discordRunThreadUrl(store, id),
+      ]).then(([cost, records, findings, resources]) => ({
+        cost,
+        ...records,
+        findings,
+        resources,
+      }));
+      // Everything starts at once. Only the results of fix checks need another
+      // read first: the run's own findings.
+      const [
+        { cost, events: savedEvents, evidence, resources },
+        diagnostics,
+        resolvedFindings,
+        coverage,
+        threadUrl,
+      ] = await Promise.all([
+        saved,
+        readRunDiagnostics(store, run, saved),
+        savedFindings.then(withResolutions),
+        store.forRun("coverage", id),
+        exporting ? null : discordRunThreadUrl(store, id),
       ]);
       const events = displayActivity(savedEvents, evidence);
-      const [diagnostics, resolvedFindings] = await Promise.all([
-        readRunDiagnostics(store, run, { evidence, resources, findings, cost }),
-        withResolutions(findings),
-      ]);
       const worker = diagnostics.worker
         ? {
             state: diagnostics.worker.state,
@@ -3331,7 +3372,7 @@ async function handleHostedAPI(
           }
         : null;
       const sessionsStarted = diagnostics.sessions.total;
-      if (runMatch[2] === "export") {
+      if (exporting) {
         async function* parts() {
           yield (
             JSON.stringify({
@@ -3385,13 +3426,13 @@ async function handleHostedAPI(
       return send(
         await runDetailSince(
           {
-            revision: detailRevision,
+            revision: detailRevision?.revision,
             worker,
             sessionsStarted,
             cost,
             threadUrl,
             diagnostics,
-            evidenceExpired: await evidenceExpired(store, id),
+            evidenceExpired: detailRevision?.evidenceExpired ?? false,
             run,
             events,
             evidence: evidence.map(evidenceSummary),

@@ -327,14 +327,24 @@ export async function publishRepair(
   const earlier = await publishedOrReady();
   if (earlier) return earlier;
   const prefix = `/repos/${plan.repository}`;
-  const base = gh.ref.parse(await api(prefix + `/git/ref/heads/${baseBranch}`));
+  // Ask together, then check the answers in this order.
+  const reads = {
+    base: api(prefix + `/git/ref/heads/${baseBranch}`),
+    pull: plan.pullNumber
+      ? api(prefix + `/pulls/${plan.pullNumber}`)
+      : undefined,
+    parent: api(prefix + `/git/commits/${plan.startSha}`),
+    credit: commitCredit(run, api, prefix, baseBranch),
+  };
+  for (const read of Object.values(reads)) read?.catch(() => {});
+  const base = gh.ref.parse(await reads.base);
   ensure(
     base.object.sha === plan.baseSha,
     `${baseBranch} changed. Review and restart this fix on the latest base.`,
     409,
   );
-  if (plan.pullNumber) {
-    const pr = gh.pull.parse(await api(prefix + `/pulls/${plan.pullNumber}`));
+  if (reads.pull) {
+    const pr = gh.pull.parse(await reads.pull);
     ensure(
       pr.state === "open" &&
         pr.head.ref === plan.branch &&
@@ -344,10 +354,8 @@ export async function publishRepair(
       409,
     );
   }
-  const parent = gh.commit.parse(
-    await api(prefix + `/git/commits/${plan.startSha}`),
-  );
-  const credit = await commitCredit(run, api, prefix, baseBranch);
+  const parent = gh.commit.parse(await reads.parent);
+  const credit = await reads.credit;
   // Claim after every read and just before the first write. A failed read leaves
   // the fix retryable; a failed write may have reached GitHub, so it does not.
   const claimed = await store.transaction(async () => {

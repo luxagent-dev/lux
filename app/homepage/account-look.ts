@@ -24,9 +24,15 @@ const links =
 export const spinner =
   "spin size-4 rounded-full border-2 border-solid border-current border-r-transparent";
 
+const input = `account-field ${control} h-12 lg:h-11 max-h-none border border-white/[0.1] bg-white/[0.04] px-3 text-ink shadow-none outline-none transition-colors duration-200 focus:shadow-none! hover:border-white/[0.22] aria-invalid:border-danger`;
+
 export const look = {
   scripted: "[@media(scripting:none)]:hidden",
   title: "serif text-[2.25rem] leading-[1.1] text-ink lg:text-[2.5rem]",
+  /** For a title that can hold a name or an address. */
+  anyLength: "text-balance [overflow-wrap:anywhere]",
+  /** The logo of the service a question is about, above it. */
+  mark: "mb-5 size-8 text-ink",
   subtitle: `mt-3 [overflow-wrap:anywhere] ${small} text-[#a4a4a2]`,
   /** Space under the heading that is always there, so an error moves nothing. */
   message: "flex min-h-16 items-center py-3",
@@ -37,7 +43,13 @@ export const look = {
   /** One field with room for a line about it underneath. */
   field: "min-h-[7rem] lg:min-h-[6.75rem]",
   label: `pb-2 ${label}`,
-  input: `account-field ${control} h-12 lg:h-11 max-h-none border border-white/[0.1] bg-white/[0.04] px-3 text-ink shadow-none outline-none transition-colors duration-200 focus:shadow-none! hover:border-white/[0.22] aria-invalid:border-danger`,
+  input,
+  /** A list to pick from. The browser draws its options, on a dark menu. */
+  choice: `${input} cursor-pointer appearance-none truncate pr-10 scheme-dark`,
+  /** Who or what a question is about, and the facts under it. */
+  subject:
+    "mt-5 font-ui text-[1rem] font-medium leading-6 text-[#ededeb] [overflow-wrap:anywhere]",
+  fact: `${small} text-[#a4a4a2]`,
   /** A password field, and the button inside it that shows what was typed. */
   passwordShell: "relative [&>input]:pr-11",
   reveal:

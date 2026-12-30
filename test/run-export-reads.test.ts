@@ -110,6 +110,10 @@ test(
         downloads++;
         most = Math.max(most, ++open);
         try {
+          // Hold each download until four are open, or a slow machine could
+          // finish the first before the last starts.
+          for (let wait = 0; most < 4 && wait < 100; wait++)
+            await new Promise((resolve) => setTimeout(resolve, 10));
           await new Promise((resolve) => setTimeout(resolve, 20));
           return await (send.apply(this, args) as unknown as Promise<unknown>);
         } finally {

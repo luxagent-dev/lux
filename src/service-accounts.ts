@@ -43,17 +43,18 @@ export async function serviceAccountAPI(
   ensure(context?.company, "Select a company workspace.", 409);
   const method = request.method;
   if (path === "/api/workspace/service-accounts" && method === "GET") {
-    const accounts = await store.query(
-      'SELECT id,name,role,purpose,created_at AS "createdAt",revoked_at AS "revokedAt" FROM lux_workspace_service_accounts WHERE owner=$1 ORDER BY created_at,id LIMIT 100',
-      [store.owner],
-    );
-    const tokens =
+    const [accounts, tokens] = await Promise.all([
+      store.query(
+        'SELECT id,name,role,purpose,created_at AS "createdAt",revoked_at AS "revokedAt" FROM lux_workspace_service_accounts WHERE owner=$1 ORDER BY created_at,id LIMIT 100',
+        [store.owner],
+      ),
       context.role === "admin"
-        ? await store.query(
+        ? store.query(
             'SELECT id,name,service_account_id AS "serviceAccountId",scopes,expires_at AS "expiresAt",revoked_at AS "revokedAt",last_used_at AS "lastUsedAt" FROM lux_customer_tokens WHERE owner=$1 AND service_account_id IS NOT NULL ORDER BY created_at DESC LIMIT 500',
             [store.owner],
           )
-        : { rows: [] };
+        : { rows: [] },
+    ]);
     return send({ accounts: accounts.rows, tokens: tokens.rows });
   }
   if (path === "/api/workspace/service-accounts" && method === "POST") {

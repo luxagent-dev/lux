@@ -58,6 +58,7 @@ const {
   expect,
   signedIn,
   audit,
+  auditApproval,
   errors,
 } = fixture;
 const clients: Client[] = [];
@@ -488,11 +489,16 @@ try {
   assert.equal((await roles(gavin)).Cy, undefined);
   await openReady(gavinPage, request.approval.url);
   await gavinPage
-    .getByRole("heading", { name: "Change who can use Lux admin" })
+    .getByRole("heading", { name: "Change this person’s Lux role to Admin?" })
     .waitFor();
-  for (const fact of [cy.email, "Cy Example", cy.id, "Admin", "New hire"])
+  for (const fact of [
+    cy.email,
+    "Cy Example",
+    cy.id,
+    "Release helper’s reason: “New hire”",
+  ])
     await gavinPage.getByText(fact, { exact: true }).waitFor();
-  await audit(gavinPage, "approval");
+  await auditApproval(gavinPage, "approval");
   await button(gavinPage, "Approve").click();
   await gavinPage.getByRole("status").waitFor();
   const promoted = await addCy({ role: "owner" });

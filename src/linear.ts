@@ -250,7 +250,7 @@ export async function linearStatus(store: PostgresStore) {
   };
 }
 export async function disconnectLinear(store: PostgresStore) {
-  return store.transaction(async () => {
+  const connection = async () => {
     await requireAccountNotDeleted(store);
     const row = (
       await store.query(
@@ -259,23 +259,35 @@ export async function disconnectLinear(store: PostgresStore) {
       )
     ).rows[0];
     ensure(row, "Linear is not connected.", 404);
-    const results = await Promise.all(
-      (["access", "refresh"] as const).map((kind) =>
-        fetch("https://api.linear.app/oauth/revoke", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            token: unseal(row[`${kind}_box`], `${store.owner}:linear:${kind}`),
-            token_type_hint: `${kind}_token`,
-          }),
-          signal: AbortSignal.timeout(6000),
+    return row;
+  };
+  // Linear can be slow, so ask before holding the account.
+  const asked = await connection();
+  const results = await Promise.all(
+    (["access", "refresh"] as const).map((kind) =>
+      fetch("https://api.linear.app/oauth/revoke", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          token: unseal(asked[`${kind}_box`], `${store.owner}:linear:${kind}`),
+          token_type_hint: `${kind}_token`,
         }),
-      ),
-    );
+        signal: AbortSignal.timeout(6000),
+      }),
+    ),
+  );
+  ensure(
+    results.every((result) => result.ok || result.status === 400),
+    "Linear could not revoke access. Try again.",
+    502,
+  );
+  return store.transaction(async () => {
+    const current = await connection();
     ensure(
-      results.every((result) => result.ok || result.status === 400),
-      "Linear could not revoke access. Try again.",
-      502,
+      current.access_box === asked.access_box &&
+        current.refresh_box === asked.refresh_box,
+      "The Linear connection changed. Try again.",
+      409,
     );
     await store.query("DELETE FROM lux_linear_connections WHERE owner=$1", [
       store.owner,
@@ -368,11 +380,14 @@ async function saveLink(
     return linearLink(store, findingId);
   });
 }
+type Hold = <T>(work: () => Promise<T>) => Promise<T>;
 export async function linkLinearIssue(
   store: PostgresStore,
   findingId: string,
   input: unknown,
   allowedTeamId?: string,
+  // Checks who is asking, and keeps the link as it is while the work runs.
+  hold: Hold = (work) => store.transaction(work),
 ) {
   const { issueId } = linearLinkSchema.parse(input);
   const finding = await originalFinding(store, findingId);
@@ -381,7 +396,7 @@ export async function linkLinearIssue(
     ["confirmed", "suspected"].includes(finding.status),
     "Only reported findings can be linked.",
   );
-  return store.transaction(async () => {
+  const linked = async () => {
     await requireAccountNotDeleted(store);
     const existing = await linearLink(store, findingId);
     if (existing) {
@@ -401,37 +416,42 @@ export async function linkLinearIssue(
       "Issue creation is still in progress. Check again before linking another issue.",
       409,
     );
-    const data = await graphQL<{ issue: unknown }>(
-      await accessToken(store),
-      "query($id: String!) { issue(id: $id) { id identifier title url state { name type } team { id } } }",
-      { id: issueId },
+  };
+  const existing = await hold(linked);
+  if (existing) return existing;
+  // Linear can be slow, so ask before holding the account again.
+  const data = await graphQL<{ issue: unknown }>(
+    await accessToken(store),
+    "query($id: String!) { issue(id: $id) { id identifier title url state { name type } team { id } } }",
+    { id: issueId },
+  );
+  ensure(data.issue, "Linear issue not found.", 404);
+  if (allowedTeamId) {
+    const selected = issue
+      .extend({ team: z.object({ id: z.string().uuid() }) })
+      .parse(data.issue);
+    ensure(
+      selected.team.id === allowedTeamId,
+      "Choose an issue in this project's configured Linear team.",
+      403,
     );
-    ensure(data.issue, "Linear issue not found.", 404);
-    if (allowedTeamId) {
-      const selected = issue
-        .extend({ team: z.object({ id: z.string().uuid() }) })
-        .parse(data.issue);
-      ensure(
-        selected.team.id === allowedTeamId,
-        "Choose an issue in this project's configured Linear team.",
-        403,
-      );
-    }
-    return saveLink(store, findingId, issue.parse(data.issue));
-  });
+  }
+  const found = issue.parse(data.issue);
+  return hold(
+    async () => (await linked()) ?? (await saveLink(store, findingId, found)),
+  );
 }
 export async function projectLinearSettings(
   store: PostgresStore,
   projectId: string,
 ) {
-  await store.get("project", projectId);
-  const result = await store.query(
+  const [team] = await store.projectRows<{ id: string; name: string }>(
+    projectId,
     `SELECT d.team_id AS "id",d.team_name AS "name" FROM lux_linear_project_defaults d
      JOIN lux_linear_connections c ON c.owner=d.owner AND c.workspace_id=d.workspace_id
-     WHERE d.owner=$1 AND d.project_id=$2`,
-    [store.owner, projectId],
+     WHERE d.owner=$1 AND d.project_id=$2::uuid`,
   );
-  return result.rows[0] || null;
+  return team || null;
 }
 export async function saveProjectLinear(
   store: PostgresStore,

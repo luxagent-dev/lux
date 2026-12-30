@@ -1,6 +1,6 @@
 import { testInventory } from "./ci-plan.mjs";
 import { checkedSourceSha } from "./checked-source.mjs";
-import { balancedTestShards } from "./test-shards.mjs";
+import { balancedTestShards, testsWithoutApp } from "./test-shards.mjs";
 import {
   caseTasks,
   caseWrappers,
@@ -142,6 +142,14 @@ for (let index = orderedFiles.length - 1; index > 0; index--) {
 // Test order inside each file remains seeded, and unit file order stays shuffled.
 if (kind !== "unit")
   orderedFiles = balancedTestShards(orderedFiles, executionDurations, 1)[0];
+// The tests that can run before the app is built use the time until then.
+if (process.env.LUX_CI_APP_READY) {
+  const early = orderedFiles.filter((file) => testsWithoutApp.includes(file));
+  orderedFiles = [
+    ...early,
+    ...orderedFiles.filter((file) => !early.includes(file)),
+  ];
+}
 const started = performance.now();
 // Prepare the checked production application once before browser processes
 // start. Concurrent gallery/theme fixtures must not launch competing dev servers.
@@ -426,6 +434,10 @@ try {
       // Randomize tests inside each isolated child, without serializing the
       // parent scheduler. The explicit inventory retains its shuffled order.
       execArgv: [
+        // A test that waits for the app must not hold a slot.
+        ...(environment.LUX_CI_APP_READY
+          ? ["--import", join(import.meta.dirname, "ci-app-preload.mjs")]
+          : []),
         // Unit files are light, and their time limit would include the wait.
         ...(environment.LUX_CI_SLOTS
           ? ["--import", join(import.meta.dirname, "ci-slot-preload.mjs")]
