@@ -646,6 +646,23 @@ export async function hostedAPI(
   );
 }
 
+// The first projects with the names of what is saved for them.
+async function projectsWithCredentials(store: PostgresStore) {
+  const page = await workspaceHistory(
+    store,
+    { kind: "project", pageSize: 100 },
+    { includeRelated: false },
+  );
+  const projects = page.items.map(
+    ({ credentialNames: _credentialNames, ...project }) => project,
+  );
+  const credentials = await store.query(
+    "SELECT project_id,name FROM lux_secrets WHERE owner=$1 AND project_id=ANY($2::uuid[]) ORDER BY CASE WHEN name='login' THEN 0 ELSE 1 END,project_id,name LIMIT 1000",
+    [store.owner, projects.map((project) => project.id)],
+  );
+  return { projects, nextProject: page.nextCursor, credentials };
+}
+
 async function scopedHostedAPI(
   request: Request,
   owner: string,
@@ -2130,7 +2147,7 @@ async function handleHostedAPI(
     if (new URL(request.url).searchParams.get("revision") === revision)
       return send({ revision, unchanged: true });
     const [
-      projectPage,
+      { projects, nextProject, credentials },
       agentPage,
       runPage,
       findingPage,
@@ -2139,12 +2156,10 @@ async function handleHostedAPI(
       catalog,
       launch,
       operator,
+      policy,
+      connectors,
     ] = await Promise.all([
-      workspaceHistory(
-        store,
-        { kind: "project", pageSize: 100 },
-        { includeRelated: false },
-      ),
+      projectsWithCredentials(store),
       workspaceHistory(
         store,
         { kind: "agent", pageSize: 100 },
@@ -2157,35 +2172,29 @@ async function handleHostedAPI(
       providerKeyCatalog(store),
       launchDefaults(store),
       isOperator(store),
+      workspacePolicy(store),
+      listConnectors(store),
     ]);
     const openaiKey = {
       ...defaultKeyStatus(catalog.keys, "openai"),
       model: MODEL,
     };
-    const projects = projectPage.items.map(
-        ({ credentialNames: _credentialNames, ...project }) => project,
-      ),
-      agents = agentPage.items.map(
-        ({
-          latestRun: _latestRun,
-          projectName: _projectName,
-          projectOrigin: _projectOrigin,
-          ...agent
-        }) => agent,
-      );
+    const agents = agentPage.items.map(
+      ({
+        latestRun: _latestRun,
+        projectName: _projectName,
+        projectOrigin: _projectOrigin,
+        ...agent
+      }) => agent,
+    );
     const runs = [
       ...new Map(
         [...runPage.items, ...activePage.items].map((run) => [run.id, run]),
       ).values(),
     ];
-    const credentials = await store.query(
-      "SELECT project_id,name FROM lux_secrets WHERE owner=$1 AND project_id=ANY($2::uuid[]) ORDER BY CASE WHEN name='login' THEN 0 ELSE 1 END,project_id,name LIMIT 1000",
-      [owner, projects.map((project) => project.id)],
-    );
     const savedCredentials: Record<string, string[]> = {};
     for (const row of credentials.rows)
       (savedCredentials[row.project_id] ||= []).push(row.name);
-    const policy = await workspacePolicy(store);
     const payload = {
       revision,
       allowedModels: allowedWorkspaceModels(policy),
@@ -2211,11 +2220,11 @@ async function handleHostedAPI(
       operator,
       identity: identityKind(),
       localTargets: localRuntime(),
-      connectors: await listConnectors(store),
+      connectors,
       availableExecutions: [
         ...new Set([
           ...availableExecutions(),
-          ...((await listConnectors(store)).some((item) => !item.revokedAt)
+          ...(connectors.some((item) => !item.revokedAt)
             ? ["local_worker" as const]
             : []),
         ]),
@@ -2230,7 +2239,7 @@ async function handleHostedAPI(
       findings: findingPage.items,
       bounded: true,
       history: {
-        project: projectPage.nextCursor,
+        project: nextProject,
         agent: agentPage.nextCursor,
         run: runPage.nextCursor,
         finding: findingPage.nextCursor,
