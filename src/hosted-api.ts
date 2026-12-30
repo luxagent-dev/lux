@@ -30,7 +30,7 @@ import { workspaceBillingAPI } from "./workspace-billing.ts";
 import { jsonBody } from "./request-body.ts";
 export { jsonBody };
 import { workspaceConnectorAPI } from "./connector-api.ts";
-import type { Agent, Finding, Project } from "./domain.ts";
+import type { Agent, AgentInput, Finding, Project } from "./domain.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
 import { runDataExport } from "./run-data-export.ts";
 import { workspaceDataAPI } from "./workspace-data-api.ts";
@@ -128,7 +128,12 @@ import {
   providerKeyStatus,
   changeProviderKey,
 } from "./account-provider-keys.ts";
-import { modelProvider, PROVIDERS, supportsCredits } from "./models.ts";
+import {
+  currentModel,
+  modelProvider,
+  PROVIDERS,
+  supportsCredits,
+} from "./models.ts";
 import { listGeneratedFiles, readGeneratedFile } from "./generated-files.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import {
@@ -685,6 +690,42 @@ async function scopedHostedAPI(
         }
       }),
   );
+}
+// Checks who pays for an edit and who may make it. An edit of only the model,
+// its key or its payment method needs nothing more, so it is saved here. Call it
+// in the transaction that read the agent.
+async function saveModelSettings(
+  store: PostgresStore,
+  current: Agent,
+  input: AgentInput,
+  project?: Project,
+) {
+  if (current.schedulePaymentMethod)
+    input.schedulePaymentMethod ??= current.schedulePaymentMethod;
+  if (
+    current.schedulePaymentMethod !== "prepaid" ||
+    !supportsCredits(input.model, input.execution)
+  )
+    requireSchedulePayment(input);
+  await requirePayableModel(store, input, current);
+  // PUT keeps an omitted identity. Check it before saving only the model too,
+  // and authorize both sides of a replacement.
+  await authorizeAutomationEdit(store, current, input);
+  const future = futureModelSettings(current, input);
+  if (!future) return;
+  requireHostedPolicy({ ...input, regression: current.regression });
+  await validateTestAgent(store, input);
+  validateAgentProject(
+    input,
+    project ?? (await store.get("project", input.projectId)),
+  );
+  if (future.providerKeyId)
+    await selectedProviderKey(
+      store,
+      modelProvider(future.model),
+      future.providerKeyId,
+    );
+  return store.update("agent", current.id, future);
 }
 // Routes that bring other people into an account. A password server has one
 // owner, so these routes, and creating a company workspace, refuse there.
@@ -2244,6 +2285,8 @@ async function handleHostedAPI(
           WHERE a.owner=$1 AND a.kind='agent' ORDER BY a.sequence`,
           [owner],
         );
+        for (const { data } of rows.rows)
+          if (data.model) data.model = currentModel(data.model);
         const agents: Agent[] = rows.rows
           .filter((row) => !row.archived)
           .map((row) => row.data);
@@ -2269,41 +2312,36 @@ async function handleHostedAPI(
           );
         const switching = new Set(plan.schedules.map(({ id }) => id));
         const defaults = await patchLaunchDefaults(store, patch);
+        const projects = new Map<string, Project>();
         for (const { data: agent, archived } of rows.rows) {
           const item = { id: agent.id, name: agent.name };
           if (archived) {
             skipped.push({ ...item, reason: "archived" });
             continue;
           }
-          const url = new URL(request.url);
-          url.pathname = `/api/agents/${agent.id}`;
-          // Use the same validation and model-save operation as single edits.
-          const response = await hostedAPI(
-            new Request(url, {
-              method: "PATCH",
-              headers: request.headers,
-              body: JSON.stringify({
-                model,
-                ...(modelProvider(agent.model) !== modelProvider(model)
-                  ? { providerKeyId: null }
-                  : {}),
-                ...(switching.has(agent.id)
-                  ? { schedulePaymentMethod: "customer_key" }
-                  : {}),
-              }),
-            }),
-            owner,
-            access,
-            store,
-            identity,
-          );
-          if (!response.ok) {
-            const { error } = await response.json();
-            throw new UserError(
-              `Could not change ${agent.name}. ${error}`,
-              response.status,
-            );
+          const input = agentSchema.parse({
+            ...agent,
+            model,
+            ...(modelProvider(agent.model) !== modelProvider(model)
+              ? { providerKeyId: null }
+              : {}),
+            ...(switching.has(agent.id)
+              ? { schedulePaymentMethod: "customer_key" }
+              : {}),
+          });
+          if (!input.connectorId) requireAvailableExecution(input.execution);
+          await requireAgentExecution(store, input);
+          let project = projects.get(input.projectId);
+          if (!project) {
+            project = await store.get("project", input.projectId);
+            projects.set(input.projectId, project);
           }
+          // Use the same checks and save as an edit of one agent.
+          ensure(
+            await saveModelSettings(store, agent, input, project),
+            `Could not change ${agent.name}. Edit it on its own.`,
+            409,
+          );
           updated.push(item);
         }
         return send({ ...defaults, agentModels: { updated, skipped } });
@@ -2752,34 +2790,8 @@ async function handleHostedAPI(
             "These settings changed. Review the target and limits again.",
             412,
           );
-          // Resolve the payer under the same lock as the save.
-          if (current.schedulePaymentMethod)
-            input.schedulePaymentMethod ??= current.schedulePaymentMethod;
-          if (
-            current.schedulePaymentMethod !== "prepaid" ||
-            !supportsCredits(input.model, input.execution)
-          )
-            requireSchedulePayment(input);
-          await requirePayableModel(store, input, current);
-          // PUT keeps an omitted identity. Check it before the model-only
-          // shortcut too, and authorize both sides of a replacement.
-          await authorizeAutomationEdit(store, current, input);
-          const future = futureModelSettings(current, input);
-          if (future) {
-            requireHostedPolicy({ ...input, regression: current.regression });
-            await validateTestAgent(store, input);
-            validateAgentProject(
-              input,
-              await store.get("project", input.projectId),
-            );
-            if (future.providerKeyId)
-              await selectedProviderKey(
-                store,
-                modelProvider(future.model),
-                future.providerKeyId,
-              );
-            return sendAgent(await store.update("agent", id, future));
-          }
+          const saved = await saveModelSettings(store, current, input);
+          if (saved) return sendAgent(saved);
         }
         validateSchedule(input);
         ensure(
