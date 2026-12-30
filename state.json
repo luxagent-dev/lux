@@ -45384,11 +45384,19 @@
       "number": 2038,
       "head": "5f957337a5d41b7eb86a5017aab7f354b7c67e33",
       "devSha": "5f957337a5d41b7eb86a5017aab7f354b7c67e33",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-30T20:17:33.290Z",
       "requestedAt": "2026-12-30T20:17:18.000Z",
       "separateRelease": false,
-      "checkId": 163543520050
+      "checkId": 163543520050,
+      "base": "78917c24cfcc05ae6fff46e7bf76f3513e83f9c2",
+      "candidate": {
+        "sha": "27a463ae6fb270dff86492e4e10b1829b9bb9356",
+        "tree": "774fa0d3eeecefa4fe8776218d2cfb4bdc94b015",
+        "base": "78917c24cfcc05ae6fff46e7bf76f3513e83f9c2",
+        "head": "5f957337a5d41b7eb86a5017aab7f354b7c67e33",
+        "branch": "lux-queue/candidate/2038-5f957337a5d4-78917c24cfcc"
+      }
     }
   ],
   "release": null,
