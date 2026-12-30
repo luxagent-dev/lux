@@ -33,7 +33,7 @@ env:
   LUX_RELEASE_TESTS: "true"
   LUX_CI_SHARED_BROWSER_BUILD: "true"
   LUX_CI_UI_SCOPE: candidate
-  LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":2,"hosted":4,"images":0}'
+  LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":2,"hosted":4}'
 jobs:
   prepare:
     needs: admit
