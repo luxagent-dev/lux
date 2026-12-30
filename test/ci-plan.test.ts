@@ -551,7 +551,7 @@ test("the gate needs every unit and service receipt from this run", async () => 
     pkg.scripts["test:hosted-browser"] += " test/hosted-browser.ts";
     await writeFile(manifest, JSON.stringify(pkg));
     await writeFile(join(f.root, "test/hosted-browser.ts"), "export {};");
-    const counts = { unit: 2, browser: 1, hosted: 3, images: 0 };
+    const counts = { unit: 2, browser: 1, hosted: 3 };
     const receipts: any[] = partitionPlan(
       await fullInventory({ root: f.root, env: {} }),
       counts,

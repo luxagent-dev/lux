@@ -1,10 +1,8 @@
-// Failures: a mutable tag, wrong registry/platform/source, changed build inputs,
-// a receipt from another integration attempt is reused for a release, or the
-// self-hosted image is built with a Bun that its own build step refuses.
-// When one machine builds and tests the worker: the build uses a tag that can
-// move; a sign-in or network error passes for missing packages; the tests get an
-// image of another commit; the test machine publishes something; new packages are
-// not reported, so every later release builds them again.
+// Failures: the self-hosted image is built with a Bun that its own build step
+// refuses; the worker is built on a tag that can move; a sign-in or network error
+// passes for missing packages; the tests get an image of another commit; the test
+// machine publishes something; packages go to a public or foreign registry; new
+// packages are not reported, so every later release builds them again.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -12,10 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import {
-  validateImageReceipt,
-  dependencyCacheHit,
-} from "../scripts/ci-images.mjs";
+import { dependencyCacheHit } from "../scripts/ci-images.mjs";
 
 test("dependency lookup accepts a pulled image and rebuilds only a missing manifest", () => {
   assert.equal(dependencyCacheHit(null), false);
@@ -44,44 +39,6 @@ test("dependency lookup accepts a pulled image and rebuilds only a missing manif
     assert.throws(
       () => dependencyCacheHit({ status: 125, stderr }),
       /lookup failed/,
-    );
-});
-
-test("image handoff accepts only an immutable digest bound to this exact build", () => {
-  const identity = {
-    sha: "a".repeat(40),
-    tree: "b".repeat(40),
-    runId: "42",
-    runAttempt: "1",
-  };
-  const receipt = {
-    ...identity,
-    kind: "worker",
-    inputs: "c".repeat(64),
-    platform: "linux/amd64",
-    image: `ghcr.io/luxagent-dev/lux-ci-worker@sha256:${"d".repeat(64)}`,
-  };
-  const expected = {
-    ...identity,
-    kind: "worker",
-    inputs: receipt.inputs,
-    repository: "ghcr.io/luxagent-dev/lux-ci-worker",
-    platform: "linux/amd64",
-  };
-  validateImageReceipt(receipt, expected);
-  for (const change of [
-    { sha: "e".repeat(40) },
-    { tree: "e".repeat(40) },
-    { runId: "43" },
-    { runAttempt: "2" },
-    { inputs: "e".repeat(64) },
-    { platform: "linux/arm64" },
-    { kind: "discord" },
-    { image: "ghcr.io/luxagent-dev/lux-ci-worker:latest" },
-    { image: `ghcr.io/other/worker@sha256:${"d".repeat(64)}` },
-  ])
-    assert.throws(() =>
-      validateImageReceipt({ ...receipt, ...change }, expected),
     );
 });
 
@@ -215,34 +172,6 @@ if (args[0] === "push") {
       },
     );
 
-  for (const [states, cold, expected, error] of [
-    ["public", true, ["metadata"], /CI images must remain private/],
-    ["wrong-owner", false, ["metadata"], /373232872/],
-    ["missing", true, ["metadata"], /Command failed/],
-    [
-      "private,public",
-      true,
-      ["metadata", "deps", "metadata"],
-      /CI images must remain private/,
-    ],
-    [
-      "private,private,private",
-      true,
-      ["metadata", "deps", "metadata", "worker", "metadata"],
-      null,
-    ],
-  ] as const) {
-    writeFileSync(calls, "");
-    const run = () =>
-      images(["build", "worker"], {
-        PACKAGE_STATES: states,
-        LUX_CI_COLD_CACHE: String(cold),
-      });
-    if (error) assert.throws(run, error);
-    else assert.match(run(), /Prepared worker image/);
-    assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), expected);
-  }
-
   // The machine that tests the worker builds it, and never publishes.
   const base = `ghcr.io/luxagent-dev/lux-ci-worker@sha256:${"a".repeat(64)}`;
   const tested = (extra: Record<string, string> = {}) => {
@@ -277,15 +206,21 @@ if (args[0] === "push") {
   );
 
   // Saving new packages checks the package first, and uploads nothing else.
-  for (const [states, expected] of [
-    ["public", ["metadata"]],
-    ["private,private", ["metadata", "deps", "metadata"]],
+  for (const [states, expected, error] of [
+    ["public", ["metadata"], /CI images must remain private/],
+    ["wrong-owner", ["metadata"], /373232872/],
+    ["missing", ["metadata"], /Command failed/],
+    [
+      "private,public",
+      ["metadata", "deps", "metadata"],
+      /CI images must remain private/,
+    ],
+    ["private,private", ["metadata", "deps", "metadata"], null],
   ] as const) {
     writeFileSync(calls, "");
     const run = () =>
       images(["publish-dependencies"], { PACKAGE_STATES: states });
-    if (states === "public")
-      assert.throws(run, /CI images must remain private/);
+    if (error) assert.throws(run, error);
     else run();
     assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), expected);
   }
