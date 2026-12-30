@@ -2,7 +2,8 @@
 // each waiting bug; a bug that already has a fix run starts another; the daily
 // limit of three counts another project's or an older fix, or misses a recent
 // one; another account's fix counts; the project is read again for each waiting
-// bug; a bug whose project was deleted stops every later automatic fix.
+// bug; a bug whose project was deleted stops every later automatic fix; a bug is
+// fixed though its project has automatic fixes off, or had when it was found.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -30,7 +31,7 @@ test(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
         [recordOwner, kind, data.id, data],
       );
-    const project = async () => {
+    const project = async (changes: Record<string, unknown> = {}) => {
       const id = randomUUID();
       await save("project", {
         id,
@@ -38,6 +39,7 @@ test(
         origin: "https://shop.test",
         repairSettings: { enabled: true },
         repairEnabledAt: hours(90),
+        ...changes,
       });
       return id;
     };
@@ -108,6 +110,10 @@ test(
       await fix(quiet, hours(1), waiting, other);
       await fix(quiet, hours(1), randomUUID(), other);
       assert.deepEqual(await tried(), [waiting], "two fixes in a day is not");
+
+      await bug(await project({ repairSettings: { enabled: false } }));
+      await bug(await project({ repairEnabledAt: hours(70) }));
+      assert.deepEqual(await tried(), [], "automatic fixes were off");
 
       const calm = await project();
       const next = await bug(calm);
