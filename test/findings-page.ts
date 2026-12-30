@@ -95,3 +95,59 @@ export async function checkRowEdges(page: Page, expected?: number) {
   }
   return { edge, unread: rows.map((row) => row.unread) };
 }
+
+export async function checkSettingsReturn(
+  page: Page,
+  runs: string,
+  phone: boolean,
+) {
+  await page.goto(runs);
+  await page
+    .locator(
+      phone
+        ? '#mobile-runs-nav[aria-current="page"]'
+        : '#runs-nav[aria-current="page"]',
+    )
+    .waitFor();
+  const loaded = await page.evaluate(() => performance.timeOrigin);
+  await page.locator(phone ? "#mobile-findings-nav" : "#findings-nav").click();
+  await page.waitForURL(/\/findings(\?|$)/);
+  await page.locator('[data-inbox-ready="true"]').waitFor();
+  assert.equal(await page.evaluate(() => performance.timeOrigin), loaded);
+  for (const project of phone ? [false] : [false, true]) {
+    if (project) {
+      await page.locator(".sidebar-projects a").first().click();
+      await page.waitForURL(
+        (url) => url.pathname.includes("/project/") && !url.hash,
+      );
+    }
+    await openFindingsMenu(page);
+    await openFindingsSubmenu(page, /^Severity/);
+    await page
+      .getByRole("menuitemradio", { name: "High", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.waitForURL(
+      (url) => !url.hash && url.searchParams.get("severity") === "high",
+    );
+    const filtered = page.url();
+    await page
+      .locator(
+        (phone ? ".mobile-topbar" : ".lux-sidebar") + " .workspace-switcher",
+      )
+      .click();
+    await page.getByText("Workspace settings", { exact: true }).click();
+    await page.getByRole("link", { name: "Back to Findings" }).click();
+    await page.waitForURL(filtered);
+    assert.equal(
+      await page.evaluate(() => performance.timeOrigin),
+      loaded,
+      "Back reloaded the workspace",
+    );
+    await page
+      .locator(".finding-chips")
+      .getByText("High", { exact: true })
+      .waitFor();
+  }
+}

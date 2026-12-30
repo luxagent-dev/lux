@@ -1331,16 +1331,7 @@ export function Dashboard({
     let syncedPath = window.location.pathname;
     const currentPage = () => dashboardAddress().split("?")[0];
     let syncedPage = currentPage();
-    const syncRoute = (event?: HashChangeEvent) => {
-      // Findings replaces the current history entry as filters change.
-      // Remember the address we actually left, including those edits.
-      if (
-        event?.oldURL &&
-        syncedPage === "#findings" &&
-        currentPage()?.startsWith("#workspace/") &&
-        lastPage.current
-      )
-        lastPage.current.href = event.oldURL;
+    const syncRoute = () => {
       if (
         window.location.hash &&
         (window.location.pathname.startsWith("/reviews") ||
@@ -1731,6 +1722,21 @@ export function Dashboard({
         "Findings",
       index: window.navigation?.currentEntry?.index,
       owner,
+    };
+    if (route.name !== "findings") return;
+    // Filters replace this entry. A project can get its readable path
+    // after navigation, even when the selected page stays the same.
+    const remember = () => {
+      if (!lastPage.current || dashboardHash().split("?")[0] !== "#findings")
+        return;
+      lastPage.current.href = location.href;
+      lastPage.current.index = window.navigation?.currentEntry?.index;
+    };
+    window.addEventListener("lux:address", remember);
+    window.addEventListener("lux:path", remember);
+    return () => {
+      window.removeEventListener("lux:address", remember);
+      window.removeEventListener("lux:path", remember);
     };
   }, [section, starting, route, tab, owner]);
   const personalMenu = workspaces?.actor ? (
