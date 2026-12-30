@@ -105,7 +105,11 @@ test(
       return id;
     };
     const id = await insert("project", { name: "Checkout" }),
-      other = await insert("project", { name: "Mobile" });
+      other = await insert("project", {
+        name: "Mobile",
+        origin: "https://github.com/Fieldwork/Mobile",
+        privateRepository: {},
+      });
     const finding = (data: Record<string, unknown> = {}) =>
       insert("finding", {
         projectId: id,
@@ -410,16 +414,41 @@ test(
       );
       reads++;
       return Response.json({
-        total_count: 2,
+        total_count: 3,
         repositories: [
           { full_name: "fieldwork/public", id: 1, private: false },
           { full_name: "fieldwork/checkout", id: 2, private: isPrivate },
+          { full_name: "fieldwork/mobile", id: 3, private: true },
         ],
       });
     };
     try {
       const repo = await options("github");
       assert.equal(repo.destination, "2");
+      await t.test(
+        "a private project can only save its own GitHub repository",
+        async () => {
+          const path = "/projects/" + other + "/issue-tracking";
+          const mobile = await call(
+            path,
+            "PUT",
+            route({ ...repo, destination: "3" }, null),
+          );
+          assert.equal(mobile.status, 200);
+          assert.equal(mobile.data.label, "fieldwork/mobile");
+          const rejected = await call(
+            path,
+            "PUT",
+            route(repo, mobile.data.revision),
+          );
+          assert.equal(rejected.status, 409);
+          assert.equal(
+            rejected.data.error,
+            "Choose this project's private repository for GitHub drafts.",
+          );
+          assert.deepEqual((await call(path)).data.route, mobile.data);
+        },
+      );
       assert.equal(
         (await save(route(repo, next.data.revision, "all"))).status,
         400,
