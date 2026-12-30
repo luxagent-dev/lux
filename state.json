@@ -43003,11 +43003,19 @@
       "number": 1951,
       "head": "823d56f0386a19d3c65e6a30947d9786cb2c5b62",
       "devSha": "823d56f0386a19d3c65e6a30947d9786cb2c5b62",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-30T02:19:49.851Z",
       "requestedAt": "2026-12-30T02:19:34.000Z",
       "separateRelease": true,
-      "checkId": 162972013777
+      "checkId": 162972013777,
+      "base": "557cc9ebf1b2d2d40d7605d255edb1a90a5af6c7",
+      "candidate": {
+        "sha": "f95512122d62a78bb8ad193771507d6d4023aa95",
+        "tree": "07504ac4b8e4f829a681178217cb3f40a9bfb95d",
+        "base": "557cc9ebf1b2d2d40d7605d255edb1a90a5af6c7",
+        "head": "823d56f0386a19d3c65e6a30947d9786cb2c5b62",
+        "branch": "lux-queue/candidate/1951-823d56f0386a-557cc9ebf1b2"
+      }
     }
   ],
   "release": null,
