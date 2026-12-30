@@ -1,7 +1,8 @@
 // Failures: choosing an automatic fix reads the account's run history once for
 // each waiting bug; a bug that already has a fix run starts another; the daily
 // limit of three counts another project's or an older fix, or misses a recent
-// one; another account's fix counts.
+// one; another account's fix counts; the project is read again for each waiting
+// bug; a bug whose project was deleted stops every later automatic fix.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -108,6 +109,11 @@ test(
       await fix(quiet, hours(1), randomUUID(), other);
       assert.deepEqual(await tried(), [waiting], "two fixes in a day is not");
 
+      const calm = await project();
+      const next = await bug(calm);
+      await bug(randomUUID());
+      assert.deepEqual(await tried(), [next], "a deleted project is skipped");
+
       // Runs as large as real ones, which Postgres stores out of line.
       await pool.query(
         `INSERT INTO lux_records(owner,kind,id,data)
@@ -131,6 +137,10 @@ test(
           store.query = query;
         }
         assert(statements.length >= 3);
+        assert(
+          statements.length <= 6,
+          `${count} waiting bugs took ${statements.length} statements`,
+        );
         let total = 0;
         for (const [sql, values] of statements) {
           const { rows } = await pool.query(
