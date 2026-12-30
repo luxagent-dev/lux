@@ -409,6 +409,7 @@ async function verify() {
     .getByRole("heading", { name: "Usage and billing", exact: true })
     .waitFor();
   assert.match(await page.locator("#usage-ledger").innerText(), /Active runs/);
+  await page.getByRole("link", { name: "Back to Agents", exact: true }).click();
   await openSettingsMenu(page);
   await page.getByRole("menuitem", { name: "Log out", exact: true }).waitFor();
   await page.waitForFunction(() =>
