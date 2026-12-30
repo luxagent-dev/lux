@@ -1336,14 +1336,19 @@ export function Dashboard({
   }, []);
 
   useEffect(() => {
+    // The page in the address is not known yet.
+    if (starting) return;
     if (initialRead.current) {
       initialRead.current = false;
-      // Any other page reads its own details too.
-      if (routeRef.current.name === "findings") return;
+      const { name } = routeRef.current;
+      if (name === "findings") return;
+      // The workspace came with the page. Only these pages read more with it.
+      if (stateRef.current && !["run", "agent", "finding"].includes(name))
+        return;
     }
     // Navigation only needs the workspace when it changed.
     void refresh(false, false, true);
-  }, [refresh]);
+  }, [refresh, starting]);
 
   useEffect(() => {
     const poll = () => {
@@ -1856,8 +1861,11 @@ export function Dashboard({
     },
   );
   const split = wide && route.name === "agent";
-  // Until a workspace has a finding, its setup has the page to itself.
+  // Until a workspace has a finding, its setup has the page to itself. The list
+  // waits for the address, which may name another page: loading it for nothing
+  // holds that page back.
   const findingSplit =
+    !starting &&
     roomForFinding &&
     (route.name === "finding" ||
       (route.name === "findings" && state.findings.length > 0));
@@ -1982,7 +1990,7 @@ export function Dashboard({
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     restartNotice,
     route,
-    workspaceOwner: workspaces?.current,
+    workspaceOwner: selectedOwner ?? workspaces?.current,
     returnFindingId,
     returnDisclosures,
     state,
@@ -2416,7 +2424,9 @@ export function Dashboard({
                   )
                 }
               >
-                {findingSplit && route.name === "findings" ? (
+                {starting ? (
+                  <RoutePlaceholder route={route} />
+                ) : findingSplit && route.name === "findings" ? (
                   <NoFindingSelected unread={marksRead ? unreadFindings : 0} />
                 ) : route.name === "usage" ? (
                   <UsagePage
@@ -5854,6 +5864,7 @@ function FindingsView({
       beside={beside}
       changes={changes}
       request={props.request}
+      openWorkspace={props.workspaceOwner}
       search={props.search}
       setSearch={props.setSearch}
       projectId={props.projectFilter}

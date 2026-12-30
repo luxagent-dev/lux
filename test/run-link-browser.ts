@@ -10,6 +10,7 @@ import { performanceNext } from "./performance-next.ts";
 // query; public anchors redirect; hash-only navigation is missed; an existing
 // session loops through sign-in; signed-out visitors can read protected runs.
 // Check findings queue invitation returns on phone and desktop.
+// Opening a run looks up its readable address more than once.
 const output = "test-results/run-link";
 await mkdir(output, { recursive: true });
 const app = await performanceNext(".");
@@ -151,6 +152,16 @@ try {
         url: app.origin,
       },
     ]);
+    let lookups = 0;
+    const lookup = (url: URL) => url.origin === app.origin;
+    await page.route(lookup, async (route) => {
+      if (route.request().headers()["next-action"]) {
+        lookups++;
+        // Long enough for everything that asks to do so before the answer.
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      await route.continue();
+    });
     await page.goto(app.origin + destination);
     await page
       .getByRole("heading", { name: "Discord run link", exact: true })
@@ -169,6 +180,9 @@ try {
     ).rows[0];
     const readable = `${app.origin}/${slug}/run/${number}`;
     await page.waitForURL(readable);
+    await page.waitForLoadState("networkidle");
+    assert.equal(lookups, 1, "One lookup names the run's address.");
+    await page.unroute(lookup);
     await page.reload();
     await page
       .getByRole("heading", { name: "Discord run link", exact: true })
@@ -182,6 +196,19 @@ try {
       path: `${output}/${width}-${colorScheme}.png`,
       fullPage: true,
     });
+    // The server sent the workspace with the page, so nothing reads it again.
+    let reads = 0;
+    const countReads = (request: { url(): string }) => {
+      if (new URL(request.url()).pathname === "/api/state") reads++;
+    };
+    page.on("request", countReads);
+    for (const name of ["Agents", "Runs"]) {
+      await page.goto(`${app.origin}/${slug}/${name.toLowerCase()}`);
+      await page.getByRole("heading", { name, exact: true }).waitFor();
+      await page.waitForLoadState("networkidle");
+      assert.equal(reads, 0, `${name} came with the workspace.`);
+    }
+    page.off("request", countReads);
     const accept = "**/api/findings/team/invites/accept";
     await page.route(accept, (route) =>
       route.fulfill({
@@ -198,6 +225,21 @@ try {
       await page.waitForURL(`${app.origin}/${slug}/findings`);
       assert.equal(page.url(), `${app.origin}/${slug}/findings`);
     }
+    // Another page does not load the findings list, unseen, and wait for it.
+    const listReads: string[] = [];
+    const countListReads = (request: { url(): string }) => {
+      const { pathname } = new URL(request.url());
+      if (/^\/api\/findings\/(workspaces|notifications)$/.test(pathname))
+        listReads.push(pathname);
+    };
+    // The findings page above may still be reading its list.
+    await page.goto("about:blank");
+    page.on("request", countListReads);
+    await page.goto(`${app.origin}/${slug}/agents`);
+    await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+    await page.waitForLoadState("networkidle");
+    assert.deepEqual(listReads, [], "Agents does not load the findings list.");
+    page.off("request", countListReads);
     results.push({
       width,
       colorScheme,
