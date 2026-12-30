@@ -5,7 +5,7 @@ import type {
   FinalizedFinding,
   FindingHistory,
 } from "./finding-history.ts";
-import type { Records, RecordBase, Run } from "./domain.ts";
+import type { Evidence, Records, RecordBase, Run } from "./domain.ts";
 
 export type Result<T> = T | Promise<T>;
 export type TraceCursor = {
@@ -25,6 +25,7 @@ export type RunRecordSelection = {
   ids?: string[];
   source?: string;
   trace?: false;
+  evidence?: Evidence["kind"];
 };
 export interface Storage {
   recordPublication?(run: Run, githubId?: number): Promise<void>;
