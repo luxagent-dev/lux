@@ -14213,6 +14213,9 @@ body {
     padding: 0 var(--space-2);
     gap: var(--space-half);
   }
+  .workspace-settings-page .arc-sections a:not(:hover, [aria-current]) {
+    background-color: var(--general-nav);
+  }
   .workspace-settings-page .arc-sections a {
     white-space: nowrap;
     flex: none;

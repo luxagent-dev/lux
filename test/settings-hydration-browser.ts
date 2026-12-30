@@ -43,6 +43,7 @@ try {
   const props = JSON.stringify({ initialState });
   const common = {
     bundle: true,
+    outfile: "app.js",
     write: false as const,
     define: { "process.env.NODE_ENV": '"production"' },
   };
@@ -59,7 +60,10 @@ try {
     format: "cjs",
   });
   const serverPath = join(directory, "server.cjs");
-  await writeFile(serverPath, server.outputFiles[0]!.text);
+  await writeFile(
+    serverPath,
+    server.outputFiles.find((f) => f.path.endsWith(".js"))!.text,
+  );
   const markup = await (await import(serverPath)).default.default();
   assert.equal(typeof markup, "string");
   const client = await build({
@@ -73,8 +77,8 @@ try {
     format: "esm",
   });
   const html = (await readFile("web/index.html", "utf8")).replace(
-    '<div id="root"></div>',
-    `<div id="root">${markup}</div>`,
+    /<div id="root">[\s\S]*<\/div>/,
+    () => `<div id="root">${markup}</div>`,
   );
   for (const [width, colorScheme] of releaseCases([390, 1440], [
     "dark",
@@ -99,11 +103,16 @@ try {
         await hydrate;
         await route.fulfill({
           contentType: "text/javascript",
-          body: client.outputFiles[0]!.text,
+          body: client.outputFiles.find((f) => f.path.endsWith(".js"))!.text,
         });
       });
       await context.route(/\.css(?:\?|$)/, async (route) => {
         await hydrate;
+        if (new URL(route.request().url()).pathname === "/app.css")
+          return route.fulfill({
+            contentType: "text/css",
+            body: client.outputFiles.find((f) => f.path.endsWith(".css"))!.text,
+          });
         await route.continue();
       });
       const page = await context.newPage();
