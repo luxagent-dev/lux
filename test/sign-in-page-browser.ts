@@ -20,7 +20,7 @@ import {
   testMatrix,
 } from "../scripts/test-cases.mjs";
 import { checkAccountForms } from "./account-form-layout.ts";
-import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { clerkBuildFixture, refuseClerk } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
 
@@ -267,7 +267,7 @@ async function forms({ origin, pool, token }: App) {
       viewport: { width, height: 844 },
       reducedMotion: "reduce",
     });
-    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route(`${clerk.issuer}/**`, refuseClerk);
     const page = await context.newPage();
     page.setDefaultTimeout(30_000);
     // Notes when Next's router writes the bare address over the page.
@@ -727,7 +727,7 @@ async function dashboard(app: App, journey: string) {
         // Placeholders fade in, and must not do so again.
         reducedMotion: "no-preference",
       });
-      await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+      await context.route(`${clerk.issuer}/**`, refuseClerk);
       await context.addInitScript(watch);
       const page = await context.newPage();
       page.setDefaultTimeout(30_000);
@@ -1073,7 +1073,7 @@ async function checkMenu(
       colorScheme,
       reducedMotion: "reduce",
     });
-    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route(`${clerk.issuer}/**`, refuseClerk);
     await context.route("**/_next/static/**/*.js*", (route) => route.abort());
     await context.addCookies(
       [
