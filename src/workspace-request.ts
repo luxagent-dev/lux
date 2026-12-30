@@ -14,7 +14,10 @@ import type { PostgresStore } from "./postgres.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import { scopes } from "./customer-permissions.ts";
 import { ensure } from "./domain.ts";
-import { TOKEN_CREATOR_ACTIVE } from "./administrator-conditions.ts";
+import {
+  DIRECTORY_POLICY_SQL,
+  TOKEN_CREATOR_ACTIVE,
+} from "./administrator-conditions.ts";
 
 export type WorkspaceRequest = {
   chatConnectionId?: string;
@@ -162,7 +165,12 @@ export async function requireWorkspaceGrant(
         ],
       )
     : await store.query(
-        `SELECT m.role FROM lux_workspace_members m JOIN lux_workspaces w ON w.owner=m.owner
+        // Company sign-in and directory settings also decide access, so read
+        // them here instead of asking twice more.
+        `SELECT m.role,
+       (SELECT to_jsonb(s) FROM lux_workspace_sso s WHERE s.owner=m.owner) AS sso,
+       (SELECT to_jsonb(d) FROM (${DIRECTORY_POLICY_SQL}) d WHERE d.owner=m.owner) AS directory
+     FROM lux_workspace_members m JOIN lux_workspaces w ON w.owner=m.owner
      WHERE m.owner=$1 AND m.actor=$2 AND m.revoked_at IS NULL AND w.deleted_at IS NULL`,
         [context.owner, context.actor],
       );
@@ -170,12 +178,14 @@ export async function requireWorkspaceGrant(
   // Check SSO before the directory so a request without a company session
   // never causes a directory lookup.
   const { requireWorkspaceSso } = await import("./workspace-sso.ts");
-  await requireWorkspaceSso(store, context);
+  const { role: saved, sso, directory } = member.rows[0];
+  await requireWorkspaceSso(store, context, sso);
   const { directoryRole } = await import("./workspace-directory.ts");
   const role = await directoryRole(
     store,
     context,
-    member.rows[0].role as WorkspaceRole,
+    saved as WorkspaceRole,
+    directory,
   );
   const allowed = rolePermissions[role];
   ensure(allowed, "Workspace role is invalid.", 403);
