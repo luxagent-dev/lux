@@ -175,7 +175,6 @@ import {
   patchLaunchDefaults,
 } from "./launch-defaults.ts";
 import {
-  accountDefaultModel,
   payableModel,
   requirePayableModel,
   schedulePaymentPlan,
@@ -2252,9 +2251,14 @@ async function handleHostedAPI(
     );
   }
   if (path === "/api/models" && method === "GET") {
-    const allowed = allowedWorkspaceModels(await workspacePolicy(store));
+    const [policy, launch, { keys }] = await Promise.all([
+      workspacePolicy(store),
+      launchDefaults(store),
+      providerKeyCatalog(store),
+    ]);
+    const allowed = allowedWorkspaceModels(policy);
     return send({
-      defaultModel: await accountDefaultModel(store),
+      defaultModel: launch.model || payableModel(keys, allowed),
       models: MODEL_IDS.map((id) => ({
         id,
         name: MODELS[id].name,
