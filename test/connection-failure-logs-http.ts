@@ -218,9 +218,13 @@ async function connectionReturns(
       .getSetCookie()
       .map((item) => item.split(";")[0])
       .join("; ");
-  for (const [provider, step, kind] of [
+  for (const [provider, step, kind, fixes] of [
     ["github", "setup", "agent"],
     ["github", "callback", "agent"],
+    ["github", "setup", "agent", true],
+    ["github", "callback", "agent", true],
+    ["github", "setup", "finding", true],
+    ["github", "callback", "finding", true],
     ["linear", "callback", "finding"],
   ] as const) {
     await pool.query(
@@ -233,9 +237,9 @@ async function connectionReturns(
         provider +
           "/start?workspace=" +
           encodeURIComponent(owner) +
-          "&" +
-          kind +
-          "Id=" +
+          (fixes
+            ? "&restartFrom=" + kind + "&restartId="
+            : "&" + kind + "Id=") +
           record,
         admin,
       );
@@ -274,13 +278,13 @@ async function connectionReturns(
       user: string,
       cookie: string,
       workspace: string,
-      hash = "",
+      suffix = "",
     ) => {
       const response = await send(path, user, cookie);
       assert.equal(response.status, 307);
       assert.equal(
         response.headers.get("location"),
-        origin + "/" + workspace + "/agents?" + provider + "=restart" + hash,
+        origin + "/" + workspace + "/agents?" + provider + "=restart" + suffix,
       );
       assert.equal(
         response.headers.has("set-cookie") &&
@@ -288,9 +292,37 @@ async function connectionReturns(
         false,
       );
     };
-    await expectReturn(admin, second.cookie, company, "#" + kind + "/" + id);
-    await expectReturn(admin, "", company, "#" + kind + "/" + id);
+    const page = (fixes ? "&restartFrom=" + kind : "") + "#" + kind + "/" + id;
+    await expectReturn(admin, second.cookie, company, page);
+    await expectReturn(admin, "", company, page);
     await expectReturn(other, first.cookie, personal);
+    if (fixes && step === "callback") {
+      const invalid = await send(
+        "github/start?workspace=" +
+          encodeURIComponent(owner) +
+          "&restartFrom=" +
+          kind +
+          "&restartId=invalid",
+        admin,
+      );
+      assert.equal(invalid.status, 400);
+      // A cancellation and a missing code both end this attempt.
+      for (const [query, outcome] of [
+        ["error=access_denied&", "cancelled"],
+        ["", "failed"],
+      ]) {
+        const result = await send(
+          "github/callback?" + query + "state=" + first.state,
+          admin,
+          first.cookie,
+        );
+        assert.equal(result.status, 307);
+        assert.equal(
+          result.headers.get("location"),
+          origin + "/" + company + "/agents?github=" + outcome,
+        );
+      }
+    }
     if (provider === "linear") {
       for (const [error, outcome] of [
         ["access_denied", "cancelled"],

@@ -49,9 +49,10 @@ export function workspaceAccess(
 
 // GitHub, Linear, Slack and Discord connection starts, setup and callbacks
 // use the actor and workspace from the start of the connection:
-// administrators only, subject to the credentials policy. Connected chat
-// operations use the corresponding workspace role and policy below, bounded
-// by chat and automation scopes.
+// administrators only, subject to the credentials policy. GitHub return IDs
+// do not grant access to an agent or finding. Connected chat operations use
+// the corresponding workspace role and policy below, bounded by chat and
+// automation scopes.
 
 // Within the open workspace, setup, quickstart, agent creation and copies,
 // agent and regression edits, archiving, restoration, verification defaults, project
@@ -136,6 +137,13 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
     roles: ["admin", "operator", "viewer"],
   },
   "GET /repositories/branches": { roles: ["admin", "operator"] },
+  "POST /repositories/private": { roles: ["admin"], policy: "credentials" },
+  "GET /repositories/private/branches": {
+    roles: ["admin"],
+    policy: "credentials",
+  },
+  // Everyone who reads a finding may read the code that Lux quotes in it.
+  "GET /findings/{id}/code": { roles: ["admin", "operator", "viewer"] },
   "PUT /deployments/github/rules/{id}": { roles: ["admin", "operator"] },
   "POST /deployments/github/rules": { roles: ["admin", "operator"] },
   "DELETE /deployments/github/installations/{installationId}": {
@@ -153,6 +161,12 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "POST /account/webhook/test": { roles: ["admin"], policy: "credentials" },
   "GET /operator/runs": { roles: [] },
   "GET /operator/accounts": { roles: [] },
+  "GET /operator/limits": { roles: [] },
+  "PUT /operator/limits": { roles: [] },
+  "GET /operator/admins": { roles: [] },
+  "POST /operator/admins/match": { roles: [] },
+  "PUT /operator/admins/{userId}": { roles: [] },
+  "DELETE /operator/admins/{userId}": { roles: [] },
   "GET /operator/shared-runs": { roles: [] },
   "GET /operator/shared-runs/{id}": { roles: [] },
   "GET /operator/accounts/{userId}/allowance": { roles: [] },

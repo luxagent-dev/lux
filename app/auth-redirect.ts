@@ -52,6 +52,14 @@ export function safeAuthRedirect(value: string | string[] | undefined) {
   }
 }
 
+// The browser carries an old dashboard fragment to sign-in. An explicit
+// destination, such as an invitation, takes precedence.
+export function localAuthRedirect(path: string, hash: string) {
+  return safeAuthRedirect(
+    path === "/" && hash.startsWith("#") ? "/" + hash : path,
+  );
+}
+
 export function authUrl(path: string, redirectUrl: string) {
   return `${path}?redirect_url=${encodeURIComponent(returnAddress(redirectUrl))}`;
 }

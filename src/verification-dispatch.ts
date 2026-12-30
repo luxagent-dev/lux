@@ -19,9 +19,9 @@ export async function enqueueAutomaticVerification(store: PostgresStore) {
   const candidates = (
     await store.query(
       `SELECT f.data FROM lux_records f
-     JOIN lux_records p ON p.owner=f.owner AND p.kind='project' AND p.id::text=f.data->>'projectId'
-     JOIN lux_records source ON source.owner=f.owner AND source.kind='run' AND source.id::text=f.data->>'runId'
-     JOIN lux_records agent ON agent.owner=f.owner AND agent.kind='agent' AND agent.id::text=source.data->>'agentId'
+     JOIN lux_records p ON p.owner=f.owner AND p.kind='project' AND p.id=(f.data->>'projectId')::uuid
+     JOIN lux_records source ON source.owner=f.owner AND source.kind='run' AND source.id=(f.data->>'runId')::uuid
+     JOIN lux_records agent ON agent.owner=f.owner AND agent.kind='agent' AND agent.id=(source.data->>'agentId')::uuid
      WHERE NOT agent.data ? 'archivedAt' AND f.owner=$1 AND f.kind='finding'
      AND f.data->>'status' IN ('suspected','confirmed') AND (${ACTIONABLE_FINDING_SQL.replaceAll("data->", "f.data->")})
      AND coalesce(f.data->>'duplicateOf','')=''
@@ -34,7 +34,7 @@ export async function enqueueAutomaticVerification(store: PostgresStore) {
      AND coalesce((p.data#>>'{verificationSettings,totalBudgetCents}')::int,100)-coalesce((p.data->>'verificationReservedCents')::int,0)
        >= least(coalesce((source.data#>>'{snapshot,agent,maxCostCents}')::int,25),coalesce((p.data#>>'{verificationSettings,maxCostCents}')::int,25))
      AND NOT EXISTS (SELECT 1 FROM lux_records check_run WHERE check_run.owner=$1 AND check_run.kind='run'
-       AND (check_run.data#>>'{nativeCheck,findingId}'=f.id::text OR check_run.data#>>'{fixCheck,findingId}'=f.id::text))
+       AND COALESCE(check_run.data->'nativeCheck'->>'findingId',check_run.data->'fixCheck'->>'findingId')=f.id::text)
      ORDER BY f.sequence LIMIT 20`,
       [store.owner, closedKeys],
     )

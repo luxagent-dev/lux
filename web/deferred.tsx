@@ -1,10 +1,72 @@
-import { Component, Suspense, type ReactNode } from "react";
+import {
+  Component,
+  Suspense,
+  use,
+  useLayoutEffect,
+  type ComponentType,
+  type ReactNode,
+  type ReactPromise,
+} from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DialogFrame } from "./ui.tsx";
 import { reportBrowserError } from "./browser-diagnostics.ts";
 import { Pending, Placeholder, PlaceholderButton } from "./loading.tsx";
+
+// The placeholders on screen that wait for code.
+const waiting = new Set<() => void>();
+function Waiting({ ready }: { ready: () => void }) {
+  useLayoutEffect(() => {
+    waiting.add(ready);
+    return () => void waiting.delete(ready);
+  }, [ready]);
+  return null;
+}
+
+/**
+ * Loads code once, for use(). Loaded code carries its status, so a later
+ * caller gets it without suspending. Callers always call use(): skipping it
+ * after the first load changes the hooks React replays and it warns.
+ *
+ * React keeps a placeholder up for 300 ms, even when the code arrives sooner.
+ * DeferredContent is told when it arrives, so it can show the view at once.
+ */
+export function loadOnce<T>(load: () => Promise<T>) {
+  let code: ReactPromise<T> | undefined;
+  return () => {
+    if (!code) {
+      const loading = load();
+      code = loading;
+      void loading.then(
+        (value) => {
+          code = Object.assign(loading, {
+            status: "fulfilled" as const,
+            value,
+          });
+          for (const ready of waiting) ready();
+        },
+        () => {
+          /* use() reports it where the view is shown. */
+        },
+      );
+    }
+    return code;
+  };
+}
+
+/** React's lazy, for a view inside DeferredContent. See loadOnce. */
+export function lazy<T extends ComponentType<never>>(
+  load: () => Promise<{ default: T }>,
+) {
+  const code = loadOnce(load);
+  const Deferred = (props: object) => {
+    const View = use(code()).default as unknown as ComponentType<object>;
+    return <View {...props} />;
+  };
+  // It takes the props of the view it loads.
+  return Deferred as unknown as T;
+}
 
 export function ViewFailure() {
   return (
@@ -29,6 +91,9 @@ export class DeferredContent extends Component<
   { failed: boolean }
 > {
   state = { failed: false };
+
+  // An ordinary update. React holds back only its own retry.
+  ready = () => this.forceUpdate();
 
   static getDerivedStateFromError() {
     return { failed: true };
@@ -87,7 +152,16 @@ export class DeferredContent extends Component<
     return this.state.failed ? (
       pending
     ) : (
-      <Suspense fallback={pending}>{this.props.children}</Suspense>
+      <Suspense
+        fallback={
+          <>
+            <Waiting ready={this.ready} />
+            {pending}
+          </>
+        }
+      >
+        {this.props.children}
+      </Suspense>
     );
   }
 }

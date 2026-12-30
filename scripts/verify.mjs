@@ -202,8 +202,6 @@ async function workerLane(prerequisite) {
     await Promise.all([
       suite === "services" ? checkedApplication() : Promise.resolve(),
       (async () => {
-        if (process.env.LUX_CI_WAIT_FOR_WORKER === "true")
-          await run(["node", ["scripts/ci-artifact.mjs", "worker"]]);
         await run(
           ["node", ["scripts/ci-images.mjs", "load-worker"]],
           "test-results/worker-build.log",

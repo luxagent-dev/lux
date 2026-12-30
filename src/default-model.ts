@@ -4,9 +4,10 @@ import {
   DEFAULT_MODEL,
   MODELS,
   modelProvider,
+  PREFERRED_MODELS,
+  preferredModel,
   providerKeyName,
   type ModelId,
-  type ProviderId,
 } from "./models.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { hostedCreditKey, hostedCreditsEnabled } from "./prepaid.ts";
@@ -17,30 +18,24 @@ import {
 import { allowedWorkspaceModels } from "./workspace-policy-inputs.ts";
 import { workspacePolicy } from "./workspace-policy.ts";
 
-// The model Lux picks for each provider, in the order Lux prefers them.
-const PREFERRED: [ProviderId, ModelId][] = [
-  ["openai", DEFAULT_MODEL],
-  ["anthropic", "claude-sonnet-5-5"],
-  ["google", "gemini-4-carbon"],
-];
-
 /** The model for a new agent when nobody chose a default: one that a saved key
  * can pay for, or else one that Lux credits can. */
 export function payableModel(
   keys: SavedProviderKey[],
   allowed: ModelId[],
 ): ModelId {
-  const saved = PREFERRED.filter(([provider]) =>
-    keys.some((key) => key.provider === provider),
+  const providers = PREFERRED_MODELS.map(([provider]) => provider);
+  return (
+    preferredModel(
+      [
+        ...providers.filter((provider) =>
+          keys.some((key) => key.provider === provider),
+        ),
+        ...providers.filter((provider) => hostedCreditKey(provider)),
+      ],
+      allowed,
+    ) ?? DEFAULT_MODEL
   );
-  const credits = PREFERRED.filter(([provider]) => hostedCreditKey(provider));
-  for (const [provider, model] of [...saved, ...credits]) {
-    const choice = allowed.includes(model)
-      ? model
-      : allowed.find((id) => modelProvider(id) === provider);
-    if (choice) return choice;
-  }
-  return DEFAULT_MODEL;
 }
 
 /** The account's default model, chosen by someone or picked by Lux. */

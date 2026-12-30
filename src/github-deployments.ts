@@ -1,4 +1,9 @@
-import { ConnectionRestart, connectionState } from "./integration-workspace.ts";
+import { notifyPull } from "./outcome-github.ts";
+import {
+  ConnectionRestart,
+  connectionState,
+  githubRestartPage,
+} from "./integration-workspace.ts";
 import { githubLimit } from "./github-limit.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import {
@@ -18,6 +23,11 @@ import { logFailure } from "./observability.ts";
 import { enqueue } from "./hosted-runs.ts";
 import { checkFixesAfterDeploy } from "./fix-request.ts";
 import { database, PostgresStore } from "./postgres.ts";
+import {
+  loseInstallationAccess,
+  privateRepositoriesEnabled,
+  restoreRepositoryAccess,
+} from "./private-repositories.ts";
 import { seal, unseal } from "./secrets.ts";
 import { deploymentRuleSchema } from "./deployment-inputs.ts";
 import {
@@ -62,7 +72,7 @@ function configured() {
   ].every((name) => Boolean(process.env[name]));
 }
 
-function githubJwt() {
+export function githubJwt() {
   const now = Math.floor(Date.now() / 1000);
   const body = `${Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")}.${Buffer.from(JSON.stringify({ iat: now - 60, exp: now + 540, iss: setting("GITHUB_APP_ID") })).toString("base64url")}`;
   const signature = createSign("RSA-SHA256")
@@ -74,6 +84,7 @@ function githubJwt() {
 const login = z.object({ login: z.string() });
 const sha = z.object({ sha: z.string() });
 const pull = z.object({
+  id: id.optional(),
   number: z.number(),
   title: z.string(),
   state: z.string(),
@@ -92,6 +103,12 @@ const pull = z.object({
 });
 /** GitHub REST responses Lux reads. Parse every response before use. */
 export const gh = {
+  branchRules: z.array(z.object({ type: z.string() })),
+  contributor: z.object({
+    id: z.number().int().positive().safe(),
+    login: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/),
+    type: z.literal("User"),
+  }),
   account: z.object({ id: z.number() }),
   user: login,
   installations: z.object({
@@ -129,6 +146,7 @@ export const gh = {
   pull,
   pulls: z.array(pull),
   publishedPull: z.object({
+    id: id.optional(),
     number: z.number(),
     html_url: z.string(),
     draft: z.boolean().optional(),
@@ -399,10 +417,16 @@ export function installationStart(
   agentId: string | undefined,
   actor: string,
   returnTo?: string,
+  restart?: z.infer<typeof githubRestartPage>,
 ) {
   ensure(configured(), "GitHub deployment connection is unavailable.", 503);
   if (agentId) agentId = z.string().uuid().parse(agentId);
-  const state = connectionState("github", owner, actor, returnTo, agentId);
+  if (restart) restart = githubRestartPage.parse(restart);
+  const state = connectionState("github", owner, actor, {
+    returnTo,
+    agentId,
+    restart,
+  });
   const cookie = seal(
     JSON.stringify({
       owner,
@@ -484,6 +508,7 @@ export async function finishInstallation(
   cookie: string | undefined,
   state: string | null,
   code: string | null,
+  // The signed-in person, who can be a member of a company workspace.
   actor: string,
 ) {
   await requireAccountNotDeleted(store);
@@ -527,11 +552,11 @@ export async function finishInstallation(
   await store.transaction(async () => {
     await requireAccountNotDeleted(store);
     await store.query(
-      `INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box,refresh_box,expires_at)
-     VALUES($1,$2,$3,$4,$5,$6,$7)
+      `INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box,refresh_box,expires_at,connected_by)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8)
      ON CONFLICT(owner,installation_id) DO UPDATE SET account_login=EXCLUDED.account_login,
        github_user_id=EXCLUDED.github_user_id,access_box=EXCLUDED.access_box,
-       refresh_box=EXCLUDED.refresh_box,expires_at=EXCLUDED.expires_at`,
+       refresh_box=EXCLUDED.refresh_box,expires_at=EXCLUDED.expires_at,connected_by=EXCLUDED.connected_by`,
       [
         store.owner,
         selected.installationId,
@@ -550,9 +575,15 @@ export async function finishInstallation(
         token.expires_in
           ? new Date(Date.now() + token.expires_in * 1000)
           : null,
+        actor,
       ],
     );
   });
+  await restoreRepositoryAccess(store, selected.installationId).catch((error) =>
+    logFailure("Private repositories were not checked again", error, {
+      owner: store.owner,
+    }),
+  );
   return selected.agentId;
 }
 
@@ -569,6 +600,7 @@ export async function deploymentSettings(store: PostgresStore) {
   ]);
   return {
     configured: configured(),
+    privateRepositories: configured() && privateRepositoriesEnabled(),
     installations: installations.rows.map((item) => ({
       ...item,
       installation_id: id.parse(item.installation_id),
@@ -732,6 +764,10 @@ export async function disconnectInstallation(
 ) {
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
+    await loseInstallationAccess(store, {
+      installationId,
+      owner: store.owner,
+    });
     const removed = await store.query(
       "DELETE FROM lux_github_installations WHERE owner=$1 AND installation_id=$2 RETURNING installation_id",
       [store.owner, installationId],
@@ -755,26 +791,38 @@ export async function receiveGithubWebhook(
   type: string | null,
   payload: unknown,
 ) {
+  if (type === "pull_request" || type === "pull_request_review")
+    return notifyPull(store, payload);
   if (type === "github_app_authorization") {
     const event = z
       .object({ action: z.string(), sender: z.object({ id }) })
       .parse(payload);
-    if (event.action === "revoked")
-      await store.query(
-        "DELETE FROM lux_github_installations WHERE github_user_id=$1",
+    if (event.action === "revoked") {
+      const revoked = await store.query(
+        "DELETE FROM lux_github_installations WHERE github_user_id=$1 RETURNING owner,installation_id",
         [event.sender.id],
       );
+      for (const row of revoked.rows)
+        await loseInstallationAccess(store, {
+          installationId: Number(row.installation_id),
+          owner: row.owner,
+        });
+    }
     return;
   }
   if (type === "installation") {
     const event = z
       .object({ action: z.string(), installation: z.object({ id }) })
       .parse(payload);
-    if (event.action === "deleted" || event.action === "suspend")
+    if (event.action === "deleted" || event.action === "suspend") {
       await store.query(
         "DELETE FROM lux_github_installations WHERE installation_id=$1",
         [event.installation.id],
       );
+      await loseInstallationAccess(store, {
+        installationId: event.installation.id,
+      });
+    }
     return;
   }
   if (type === "installation_repositories") {
@@ -785,14 +833,17 @@ export async function receiveGithubWebhook(
         repositories_removed: z.array(z.object({ id })).optional(),
       })
       .parse(payload);
-    if (event.action === "removed" && event.repositories_removed?.length)
+    if (event.action === "removed" && event.repositories_removed?.length) {
+      const repositoryIds = event.repositories_removed.map((item) => item.id);
       await store.query(
         "UPDATE lux_deployment_rules SET enabled=false,last_result='Repository access removed.',updated_at=now() WHERE installation_id=$1 AND repository_id=ANY($2::bigint[])",
-        [
-          event.installation.id,
-          event.repositories_removed.map((item) => item.id),
-        ],
+        [event.installation.id, repositoryIds],
       );
+      await loseInstallationAccess(store, {
+        installationId: event.installation.id,
+        repositoryIds,
+      });
+    }
     return;
   }
   if (type !== "deployment_status") return;

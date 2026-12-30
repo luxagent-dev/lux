@@ -13,16 +13,12 @@ COPY patches ./patches
 
 FROM dependencies AS build
 RUN bun install --frozen-lockfile --ignore-scripts
-# The build captures design previews with Chromium.
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
-RUN node node_modules/playwright/cli.js install --with-deps --only-shell chromium \
-    && rm -rf /var/lib/apt/lists/*
 COPY . .
 ARG LUX_BUILD_SOURCE_SHA=""
 # The public pages are made during the build. They leave out links to the
 # homepage, which a self-hosted server does not have.
-ENV NEXT_TELEMETRY_DISABLED=1 LUX_BUILD_SOURCE_SHA=${LUX_BUILD_SOURCE_SHA} LUX_IDENTITY=local
-RUN bun run build && rm -rf .next/cache
+ENV NEXT_TELEMETRY_DISABLED=1 LUX_BUILD_SOURCE_SHA=${LUX_BUILD_SOURCE_SHA} LUX_IDENTITY=local LUX_BUILD_CACHE=off
+RUN bun run build:server && rm -rf .next/cache
 
 FROM dependencies AS server
 RUN bun install --frozen-lockfile --production --ignore-scripts \

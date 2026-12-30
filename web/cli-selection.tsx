@@ -13,21 +13,29 @@ export function CliSelection({
   change: (value: SoftwarePlan | undefined) => void;
 }) {
   if (value && !isCatalogPlan(value)) return null;
+  const chosen = value?.clis ?? [];
   return (
-    <fieldset className="setup-section">
-      <legend>CLIs</legend>
+    <fieldset className="setup-section" aria-label="Tools">
+      <Checkbox
+        label="Select all"
+        checked={chosen.length === CLI_IDS.length}
+        indeterminate={chosen.length > 0 && chosen.length < CLI_IDS.length}
+        onCheckedChange={(checked) =>
+          change(selectClis(value, checked ? [...CLI_IDS] : []))
+        }
+      />
       {CLI_IDS.map((id) => (
         <Checkbox
           key={id}
           label={cliLabel(id)}
-          checked={value?.clis?.includes(id) || false}
+          checked={chosen.includes(id)}
           onCheckedChange={(checked) =>
             change(
               selectClis(
                 value,
                 checked
-                  ? [...(value?.clis || []), id]
-                  : (value?.clis || []).filter((item) => item !== id),
+                  ? [...chosen, id]
+                  : chosen.filter((item) => item !== id),
               ),
             )
           }

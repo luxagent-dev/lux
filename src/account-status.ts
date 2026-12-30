@@ -30,6 +30,7 @@ export async function isPersonRemoved(
 // Call inside the account transaction when persisting customer access. Cleanup
 // deliberately bypasses this guard so deletion can finish after access revocation.
 export async function requireAccountNotDeleted(store: PostgresStore) {
+  if (store.accessChecked) return;
   if (isCustomerOperation()) await requireWorkspaceGrant(store);
   ensure(!(await isAccountDeleted(store)), "Account is deleted.", 403);
 }
