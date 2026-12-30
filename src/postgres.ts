@@ -54,6 +54,7 @@ import type {
   TraceCursor,
   RunSelection,
   RunRecordSelection,
+  StagedEvidence,
 } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
@@ -126,16 +127,6 @@ export async function requireRuntimeDatabase() {
   // installations keep working until their operator provisions and switches it.
   if (process.env.LUX_RUNTIME_DATABASE_URL)
     await requireRestrictedDatabase(database());
-}
-// Evidence uploaded before the account lock, with the input and retention
-// settings it was made from. An insert uses it only when both still match.
-export interface StagedEvidence {
-  input: string;
-  privacy: string;
-  row: Records["evidence"];
-  saved: { blob: { key: string; hash: string } };
-  // Set when an insert saves the staged object's record.
-  used?: boolean;
 }
 // How many trace steps upload at once.
 const TRACE_UPLOADS = 10;
@@ -535,6 +526,32 @@ export class PostgresStore implements Storage {
       if (!staged.used) await this.discardStaged(staged);
     }
   }
+  // The same for several records, uploaded together.
+  async withUploads<T>(
+    evidence: Omit<Records["evidence"], keyof RecordBase>[],
+    work: (uploads: (StagedEvidence | undefined)[]) => Promise<T>,
+  ): Promise<T> {
+    const uploads: (StagedEvidence | undefined)[] = [];
+    try {
+      for (let at = 0; at < evidence.length; at += TRACE_UPLOADS) {
+        const results = await Promise.allSettled(
+          evidence
+            .slice(at, at + TRACE_UPLOADS)
+            .map((data) => this.stageEvidence(data)),
+        );
+        for (const result of results)
+          uploads.push(
+            result.status === "fulfilled" ? result.value : undefined,
+          );
+        for (const result of results)
+          if (result.status === "rejected") throw result.reason;
+      }
+      return await work(uploads);
+    } finally {
+      for (const upload of uploads)
+        if (upload && !upload.used) await this.discardStaged(upload);
+    }
+  }
   private discardStaged({ row, saved }: StagedEvidence) {
     return this.discardUploads([
       { runId: row.runId, id: row.id, key: saved.blob.key },
@@ -651,7 +668,8 @@ export class PostgresStore implements Storage {
   async insertTraces(
     runId: string,
     steps: Omit<Records["evidence"], keyof RecordBase>[],
-  ): Promise<void> {
+  ): Promise<string[]> {
+    const ids = new Map<string, string>();
     const sources = steps.map((step) => {
       const trace = traceStepSchema.parse(step.trace);
       ensure(
@@ -667,10 +685,13 @@ export class PostgresStore implements Storage {
       const saved = new Set(
         (
           await this.query(
-            "SELECT data->'trace'->>'source' AS source FROM lux_records WHERE owner=$1 AND kind='evidence' AND data ? 'trace' AND data->>'runId'=$2 AND data->'trace'->>'source'=ANY($3::text[])",
+            "SELECT id::text,data->'trace'->>'source' AS source FROM lux_records WHERE owner=$1 AND kind='evidence' AND data ? 'trace' AND data->>'runId'=$2 AND data->'trace'->>'source'=ANY($3::text[])",
             [this.owner, runId, sources],
           )
-        ).rows.map((row) => row.source as string),
+        ).rows.map((row) => {
+          ids.set(row.source, row.id);
+          return row.source as string;
+        }),
       );
       return rows.filter((row) => {
         if (saved.has(source(row))) return false;
@@ -679,7 +700,8 @@ export class PostgresStore implements Storage {
       });
     };
     const pending = await unsaved(steps, (step) => step.trace!.source);
-    if (!pending.length) return;
+    const saved = () => sources.map((source) => ids.get(source)!);
+    if (!pending.length) return saved();
     const privacy = await dataPrivacy(this);
     const uploads: {
       row: Records["evidence"];
@@ -720,12 +742,15 @@ export class PostgresStore implements Storage {
            ORDER BY position`,
           [this.owner, JSON.stringify(rows.map(({ saved }) => saved))],
         );
-        for (const { row } of rows)
+        for (const { row } of rows) {
+          ids.set(row.trace!.source, row.id);
           this.noteAuditResource("evidence", row.id, "create");
+        }
         return true;
       });
       // Data settings changed during the upload. Prepare the steps again.
       if (!current) return await this.insertTraces(runId, steps);
+      return saved();
     } finally {
       await this.discardUploads(
         uploads
@@ -904,6 +929,8 @@ export class PostgresStore implements Storage {
         ` AND related.data ? 'trace' AND related.data->'trace'->>'source'=$${values.push(only.source)}`,
       only.trace === false &&
         " AND related.data->>'kind' IS DISTINCT FROM 'trace'",
+      only.evidence &&
+        ` AND related.data->>'kind'=$${values.push(only.evidence)}`,
     ]
       .filter(Boolean)
       .join("");

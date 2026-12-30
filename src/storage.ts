@@ -5,7 +5,7 @@ import type {
   FinalizedFinding,
   FindingHistory,
 } from "./finding-history.ts";
-import type { Records, RecordBase, Run } from "./domain.ts";
+import type { Evidence, Records, RecordBase, Run } from "./domain.ts";
 
 export type Result<T> = T | Promise<T>;
 export type TraceCursor = {
@@ -25,7 +25,18 @@ export type RunRecordSelection = {
   ids?: string[];
   source?: string;
   trace?: false;
+  evidence?: Evidence["kind"];
 };
+// Evidence uploaded before the account lock, with the input and retention
+// settings it was made from. An insert uses it only when both still match.
+export interface StagedEvidence {
+  input: string;
+  privacy: string;
+  row: Records["evidence"];
+  saved: { blob: { key: string; hash: string } };
+  // Set when an insert saves the staged object's record.
+  used?: boolean;
+}
 export interface Storage {
   recordPublication?(run: Run, githubId?: number): Promise<void>;
   shouldRedactTraceEmails(): Result<boolean>;
@@ -56,13 +67,20 @@ export interface Storage {
   insert<K extends keyof Records>(
     kind: K,
     data: Omit<Records[K], keyof RecordBase>,
+    upload?: StagedEvidence,
   ): Result<Records[K]>;
+  // Uploads evidence before a transaction, so slow storage doesn't hold the
+  // account lock. Insert it inside work with the same data.
+  withUploads?<T>(
+    evidence: Omit<Records["evidence"], keyof RecordBase>[],
+    work: (uploads: (StagedEvidence | undefined)[]) => Promise<T>,
+  ): Promise<T>;
   // Saves trace steps of one run in the given order. Steps saved before are
-  // skipped, and a failure saves none of them.
+  // skipped, and a failure saves none of them. Returns the ID of every step.
   insertTraces(
     runId: string,
     steps: Omit<Records["evidence"], keyof RecordBase>[],
-  ): Result<void>;
+  ): Result<string[]>;
   update<K extends keyof Records>(
     kind: K,
     id: string,

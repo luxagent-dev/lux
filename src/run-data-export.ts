@@ -2,6 +2,8 @@ import * as z from "zod";
 import type { PostgresStore } from "./postgres.ts";
 import { ensure } from "./domain.ts";
 import { dataPageInput } from "./workspace-data-inputs.ts";
+const PAGE_BYTES = 4_300_000;
+
 export async function runDataExport(
   request: Request,
   store: PostgresStore,
@@ -34,12 +36,23 @@ export async function runDataExport(
     "SELECT sequence::text AS cursor,kind,data FROM lux_records WHERE owner=$1 AND (kind='run' AND id=$2 OR data->>'runId'=$2::text) AND sequence>$3 ORDER BY sequence LIMIT $4",
     [store.owner, runId, query.cursor || "0", query.limit + 1],
   );
+  // Download the page's records together, up to the pictures that fit in it.
+  let pictures = 0;
+  const page = rows.rows.slice(0, query.limit).map((row) => {
+    if (row.kind !== "evidence") return { row, read: async () => row.data };
+    const download = () => store.get("evidence", row.data.id);
+    pictures += ((row.data.observation?.screenshotBytes ?? 0) * 4) / 3;
+    if (pictures > PAGE_BYTES) return { row, read: download };
+    const started = download();
+    // The page can end before this record. Its error is reported when it's read.
+    started.catch(() => {});
+    return { row, read: () => started };
+  });
   const lines: string[] = [];
   let bytes = 0,
     cursor = query.cursor || "0";
-  for (const row of rows.rows.slice(0, query.limit)) {
-    let data = row.data;
-    if (row.kind === "evidence") data = await store.get("evidence", data.id);
+  for (const { row, read } of page) {
+    const data = await read();
     const line =
       JSON.stringify({
         cursor: row.cursor,
@@ -48,11 +61,11 @@ export async function runDataExport(
       }) + "\n";
     const size = Buffer.byteLength(line);
     ensure(
-      size <= 4_300_000,
+      size <= PAGE_BYTES,
       "One record exceeds the export limit. Download its evidence separately.",
       413,
     );
-    if (bytes + size > 4_300_000) break;
+    if (bytes + size > PAGE_BYTES) break;
     lines.push(line);
     bytes += size;
     cursor = row.cursor;

@@ -33,11 +33,13 @@ export const quotedCodeSchema = z
   .strict();
 export type QuotedCode = z.infer<typeof quotedCodeSchema>;
 
+// The report was redacted before this, so compare it with redacted lines. This
+// takes longer than finding a quote, so do it once for each file.
+export const quotableLines = (file: string) => redact(file.split(/\r?\n/));
+
 // Finds the quoted lines, nearest to where the agent saw them. Agents often
 // miscount lines and drop indentation, so neither has to match.
-export function findQuote(file: string, quote: QuotedCode) {
-  // The report was redacted before this, so compare it with redacted lines.
-  const lines = redact(file.split(/\r?\n/));
+export function findQuote(lines: string[], quote: QuotedCode) {
   const wanted = redact(quote.text.split(/\r?\n/)).map((line) => line.trim());
   while (wanted.length && !wanted[0]) wanted.shift();
   while (wanted.length && !wanted.at(-1)) wanted.pop();
@@ -78,7 +80,11 @@ export function codeReader(
   ) => string | undefined | Promise<string | undefined> = (path) =>
     readSourceFile(repository, commit, path),
 ) {
-  const files = new Map<string, Promise<string | undefined>>();
+  const files = new Map<string, Promise<string[] | undefined>>();
+  const readLines = async (path: string) => {
+    const file = await readFile(path);
+    return file === undefined ? undefined : quotableLines(file);
+  };
   return async (quotes: QuotedCode[]) => {
     const excerpts: (CodeExcerpt & { text: string })[] = [];
     for (const quote of quotes) {
@@ -87,9 +93,9 @@ export function codeReader(
         !path.split("/").some((part) => !part || part === "." || part === ".."),
         "The path of the quoted code is not a file in the repository.",
       );
-      if (!files.has(path)) files.set(path, Promise.resolve(readFile(path)));
-      const file = await files.get(path);
-      const place = file === undefined ? undefined : findQuote(file, quote);
+      if (!files.has(path)) files.set(path, readLines(path));
+      const lines = await files.get(path);
+      const place = lines && findQuote(lines, quote);
       ensure(
         place,
         `The quoted code is not in ${path} at commit ${commit.slice(0, 7)}.`,

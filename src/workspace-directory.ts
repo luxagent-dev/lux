@@ -27,12 +27,13 @@ import {
   defaultDirectoryRoles,
 } from "./workspace-directory-inputs.ts";
 import type { WorkspaceRole } from "./workspace-roles.ts";
+import { DIRECTORY_POLICY_SQL } from "./administrator-conditions.ts";
 const send = (data: unknown) =>
   Response.json(data, { headers: { "Cache-Control": "no-store" } });
 async function policy(store: Pick<PostgresStore, "owner" | "query">) {
   return (
     await store.query(
-      "SELECT d.*,s.organization_id,s.connection_id,s.required_since FROM lux_workspace_directory d JOIN lux_workspace_sso s USING(owner) WHERE d.owner=$1",
+      `SELECT * FROM (${DIRECTORY_POLICY_SQL}) d WHERE owner=$1`,
       [store.owner],
     )
   ).rows[0];
@@ -64,9 +65,11 @@ export async function directoryRole(
   store: Pick<PostgresStore, "owner" | "query">,
   context: WorkspaceRequest,
   local: WorkspaceRole,
+  // The saved policy, when the caller read it with the role.
+  saved?: Awaited<ReturnType<typeof policy>>,
 ): Promise<WorkspaceRole> {
   if (context.serviceAccountId) return local;
-  const current = await policy(store);
+  const current = saved === undefined ? await policy(store) : saved;
   if (!current?.enabled) return local;
   ensure(
     current.required_since,
@@ -129,13 +132,17 @@ async function syncMember(
       );
       if (!saved.rowCount) return;
     }
-    const user = await clerkClient()
-      .users.getUser(requirePersonId(actor))
-      .catch((error) => {
-        if (error.status === 404) return null;
-        throw error;
-      });
-    const member = await nativeMember(current.organization_id, actor);
+    // The workspace is held until both answers are here, so a later event can't
+    // save its newer answer first.
+    const [user, member] = await Promise.all([
+      clerkClient()
+        .users.getUser(requirePersonId(actor))
+        .catch((error) => {
+          if (error.status === 404) return null;
+          throw error;
+        }),
+      nativeMember(current.organization_id, actor),
+    ]);
     const roles = directoryInput.shape.roles.parse(current.roles);
     let role = member && roles[member.role];
     try {

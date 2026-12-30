@@ -618,17 +618,53 @@ export async function installationRepositories(
   return installationRepositoryPage(token, installationId, page);
 }
 
-// Reuse an already-authorized token only within the current operation.
-export async function installationRepositoryPage(
+const readRepositoryPage = (
   token: string,
   installationId: number,
   page: number,
-) {
-  const result = await github(
+) =>
+  github(
     gh.installationRepositories,
     `/user/installations/${installationId}/repositories?per_page=100&page=${page}`,
     token,
   );
+
+/** Looks for one repository in an installation, on at most 100 pages. The first
+ * page says how many there are, so the others are asked for a few at a time. */
+export async function installationHasRepository(
+  token: string,
+  installationId: number,
+  repository: string,
+) {
+  const name = repository.toLowerCase();
+  for (let page = 1, last = 1; page <= last;) {
+    const size = page === 1 ? 1 : Math.min(8, last - page + 1);
+    const pages = Array.from({ length: size }, (_, index) =>
+      readRepositoryPage(token, installationId, page + index),
+    );
+    // A page that fails doesn't matter when an earlier one has the repository.
+    for (const pending of pages) pending.catch(() => {});
+    for (const pending of pages) {
+      const result = await pending;
+      if (
+        result.repositories.some(
+          (item) => item.full_name.toLowerCase() === name,
+        )
+      )
+        return true;
+      last = Math.min(100, Math.ceil(result.total_count / 100));
+    }
+    page += size;
+  }
+  return false;
+}
+
+async function installationRepositoryPage(
+  token: string,
+  installationId: number,
+  page: number,
+) {
+  const result = await readRepositoryPage(token, installationId, page);
   return {
     repositories: result.repositories.map((repository) => ({
       id: repository.id,

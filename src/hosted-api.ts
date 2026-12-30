@@ -30,7 +30,7 @@ import { workspaceBillingAPI } from "./workspace-billing.ts";
 import { jsonBody } from "./request-body.ts";
 export { jsonBody };
 import { workspaceConnectorAPI } from "./connector-api.ts";
-import type { Agent, Finding, Project } from "./domain.ts";
+import type { Agent, AgentInput, Finding, Project } from "./domain.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
 import { runDataExport } from "./run-data-export.ts";
 import { workspaceDataAPI } from "./workspace-data-api.ts";
@@ -128,7 +128,12 @@ import {
   providerKeyStatus,
   changeProviderKey,
 } from "./account-provider-keys.ts";
-import { modelProvider, PROVIDERS, supportsCredits } from "./models.ts";
+import {
+  currentModel,
+  modelProvider,
+  PROVIDERS,
+  supportsCredits,
+} from "./models.ts";
 import { listGeneratedFiles, readGeneratedFile } from "./generated-files.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import {
@@ -685,6 +690,42 @@ async function scopedHostedAPI(
         }
       }),
   );
+}
+// Checks who pays for an edit and who may make it. An edit of only the model,
+// its key or its payment method needs nothing more, so it is saved here. Call it
+// in the transaction that read the agent.
+async function saveModelSettings(
+  store: PostgresStore,
+  current: Agent,
+  input: AgentInput,
+  project?: Project,
+) {
+  if (current.schedulePaymentMethod)
+    input.schedulePaymentMethod ??= current.schedulePaymentMethod;
+  if (
+    current.schedulePaymentMethod !== "prepaid" ||
+    !supportsCredits(input.model, input.execution)
+  )
+    requireSchedulePayment(input);
+  await requirePayableModel(store, input, current);
+  // PUT keeps an omitted identity. Check it before saving only the model too,
+  // and authorize both sides of a replacement.
+  await authorizeAutomationEdit(store, current, input);
+  const future = futureModelSettings(current, input);
+  if (!future) return;
+  requireHostedPolicy({ ...input, regression: current.regression });
+  await validateTestAgent(store, input);
+  validateAgentProject(
+    input,
+    project ?? (await store.get("project", input.projectId)),
+  );
+  if (future.providerKeyId)
+    await selectedProviderKey(
+      store,
+      modelProvider(future.model),
+      future.providerKeyId,
+    );
+  return store.update("agent", current.id, future);
 }
 // Routes that bring other people into an account. A password server has one
 // owner, so these routes, and creating a company workspace, refuse there.
@@ -1592,8 +1633,54 @@ async function handleHostedAPI(
       const finding = await workspace.get("finding", id);
       const root = finding.duplicateOf || finding.id;
       const seen = ["confirmed", "duplicate"];
-      // Deleting a project keeps its findings, so the project may be gone.
-      const [project, newest, related, activity, workflow] = await Promise.all([
+      const withFinding = <T extends GroupingFinding>(
+        rows: { data: T }[],
+        opened: T,
+      ) => {
+        const items = rows
+          .map((row) => row.data)
+          .filter((item) => item.projectId === finding.projectId);
+        return items.some((item) => item.id === finding.id)
+          ? items
+          : [...items, opened];
+      };
+      const readResolved = async () => {
+        // Only this finding, its original and their duplicates decide its result.
+        // They are all in one project. Asking for that here would make Postgres
+        // read the whole project.
+        const related = await workspace.query(
+          `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+           AND data->>'status'=ANY($2::text[])
+           AND (id=$3::uuid OR data->>'duplicateOf'=$3::text)
+           ORDER BY sequence DESC`,
+          [workspace.owner, seen, root],
+        );
+        const family = withFinding<Finding>(related.rows, finding);
+        const runs = await workspace.query(
+          `SELECT ${resolutionRunSql} AS data FROM lux_records WHERE owner=$1 AND kind='run'
+               AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
+          [
+            workspace.owner,
+            family
+              .filter((item) => ["suspected", ...seen].includes(item.status))
+              .map((item) => item.id),
+          ],
+        );
+        return findingResolutions(
+          family,
+          runs.rows.map((row) => row.data),
+        );
+      };
+      const [
+        project,
+        newest,
+        resolved,
+        activity,
+        workflow,
+        fixStatus,
+        fixDeploys,
+      ] = await Promise.all([
+        // Deleting a project keeps its findings, so the project may be gone.
         workspace
           .query(
             "SELECT data->>'name' AS name FROM lux_records WHERE owner=$1 AND kind='project' AND id=$2",
@@ -1607,45 +1694,12 @@ async function handleHostedAPI(
            ORDER BY sequence DESC LIMIT ${GROUPING_FINDINGS}`,
           [workspace.owner, finding.projectId, seen],
         ),
-        // Only this finding, its original and their duplicates decide its result.
-        // They are all in one project. Asking for that here would make Postgres
-        // read the whole project.
-        workspace.query(
-          `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
-           AND data->>'status'=ANY($2::text[])
-           AND (id=$3::uuid OR data->>'duplicateOf'=$3::text)
-           ORDER BY sequence DESC`,
-          [workspace.owner, seen, root],
-        ),
+        readResolved(),
         findingQueueActivity(workspace, id),
         getFindingWorkflow(workspace),
+        findingFixStatus(workspace, finding),
+        projectWatchesDeploys(workspace, finding.projectId),
       ]);
-      const withFinding = <T extends GroupingFinding>(
-        rows: { data: T }[],
-        opened: T,
-      ) => {
-        const items = rows
-          .map((row) => row.data)
-          .filter((item) => item.projectId === finding.projectId);
-        return items.some((item) => item.id === finding.id)
-          ? items
-          : [...items, opened];
-      };
-      const family = withFinding<Finding>(related.rows, finding);
-      const runs = await workspace.query(
-        `SELECT ${resolutionRunSql} AS data FROM lux_records WHERE owner=$1 AND kind='run'
-             AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
-        [
-          workspace.owner,
-          family
-            .filter((item) => ["suspected", ...seen].includes(item.status))
-            .map((item) => item.id),
-        ],
-      );
-      const resolved = findingResolutions(
-        family,
-        runs.rows.map((row) => row.data),
-      );
       return send({
         workspaceOwner: workspace.owner,
         canVerify: workspace.owner === owner,
@@ -1666,8 +1720,8 @@ async function handleHostedAPI(
           .slice(0, GROUPING_FINDINGS),
         activity,
         workflow: workflow.states,
-        fixStatus: await findingFixStatus(workspace, finding),
-        fixDeploys: await projectWatchesDeploys(workspace, finding.projectId),
+        fixStatus,
+        fixDeploys,
       });
     }
     if (queueItem[2] === "activity" && method === "GET")
@@ -2244,6 +2298,8 @@ async function handleHostedAPI(
           WHERE a.owner=$1 AND a.kind='agent' ORDER BY a.sequence`,
           [owner],
         );
+        for (const { data } of rows.rows)
+          if (data.model) data.model = currentModel(data.model);
         const agents: Agent[] = rows.rows
           .filter((row) => !row.archived)
           .map((row) => row.data);
@@ -2269,41 +2325,36 @@ async function handleHostedAPI(
           );
         const switching = new Set(plan.schedules.map(({ id }) => id));
         const defaults = await patchLaunchDefaults(store, patch);
+        const projects = new Map<string, Project>();
         for (const { data: agent, archived } of rows.rows) {
           const item = { id: agent.id, name: agent.name };
           if (archived) {
             skipped.push({ ...item, reason: "archived" });
             continue;
           }
-          const url = new URL(request.url);
-          url.pathname = `/api/agents/${agent.id}`;
-          // Use the same validation and model-save operation as single edits.
-          const response = await hostedAPI(
-            new Request(url, {
-              method: "PATCH",
-              headers: request.headers,
-              body: JSON.stringify({
-                model,
-                ...(modelProvider(agent.model) !== modelProvider(model)
-                  ? { providerKeyId: null }
-                  : {}),
-                ...(switching.has(agent.id)
-                  ? { schedulePaymentMethod: "customer_key" }
-                  : {}),
-              }),
-            }),
-            owner,
-            access,
-            store,
-            identity,
-          );
-          if (!response.ok) {
-            const { error } = await response.json();
-            throw new UserError(
-              `Could not change ${agent.name}. ${error}`,
-              response.status,
-            );
+          const input = agentSchema.parse({
+            ...agent,
+            model,
+            ...(modelProvider(agent.model) !== modelProvider(model)
+              ? { providerKeyId: null }
+              : {}),
+            ...(switching.has(agent.id)
+              ? { schedulePaymentMethod: "customer_key" }
+              : {}),
+          });
+          if (!input.connectorId) requireAvailableExecution(input.execution);
+          await requireAgentExecution(store, input);
+          let project = projects.get(input.projectId);
+          if (!project) {
+            project = await store.get("project", input.projectId);
+            projects.set(input.projectId, project);
           }
+          // Use the same checks and save as an edit of one agent.
+          ensure(
+            await saveModelSettings(store, agent, input, project),
+            `Could not change ${agent.name}. Edit it on its own.`,
+            409,
+          );
           updated.push(item);
         }
         return send({ ...defaults, agentModels: { updated, skipped } });
@@ -2752,34 +2803,8 @@ async function handleHostedAPI(
             "These settings changed. Review the target and limits again.",
             412,
           );
-          // Resolve the payer under the same lock as the save.
-          if (current.schedulePaymentMethod)
-            input.schedulePaymentMethod ??= current.schedulePaymentMethod;
-          if (
-            current.schedulePaymentMethod !== "prepaid" ||
-            !supportsCredits(input.model, input.execution)
-          )
-            requireSchedulePayment(input);
-          await requirePayableModel(store, input, current);
-          // PUT keeps an omitted identity. Check it before the model-only
-          // shortcut too, and authorize both sides of a replacement.
-          await authorizeAutomationEdit(store, current, input);
-          const future = futureModelSettings(current, input);
-          if (future) {
-            requireHostedPolicy({ ...input, regression: current.regression });
-            await validateTestAgent(store, input);
-            validateAgentProject(
-              input,
-              await store.get("project", input.projectId),
-            );
-            if (future.providerKeyId)
-              await selectedProviderKey(
-                store,
-                modelProvider(future.model),
-                future.providerKeyId,
-              );
-            return sendAgent(await store.update("agent", id, future));
-          }
+          const saved = await saveModelSettings(store, current, input);
+          if (saved) return sendAgent(saved);
         }
         validateSchedule(input);
         ensure(
