@@ -20,6 +20,8 @@ test("a long step saves its parts together", { timeout: 120000 }, async (t) => {
   const storage = await enterpriseStorage();
   process.env.DATABASE_URL = db.url;
   process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+  // With this set, every database write also saves a time to storage.
+  delete process.env.CRON_SECRET;
   const pool = database();
   const store = new PostgresStore(`clerk:user_${randomUUID()}`, pool);
   const long = `private-test-secret ${Array.from({ length: 35000 }, (_, i) => `line ${i}`).join(" ")}`;

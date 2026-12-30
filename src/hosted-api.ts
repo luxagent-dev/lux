@@ -108,6 +108,12 @@ import {
 } from "./agent-organization.ts";
 import { RateLimitError } from "./request-rates.ts";
 import {
+  approvalWait,
+  queuedStartWait,
+  runWait,
+  waitForChange,
+} from "./waits.ts";
+import {
   DatabaseUnavailableError,
   OperatorLogsError,
   httpFailure,
@@ -229,6 +235,7 @@ import {
   deploymentRuleChangeSchema,
   findingReadSchema,
   customerInputSchemas,
+  queuedStartWaitQuery,
   runDetailQuery,
 } from "./customer-inputs.ts";
 import {
@@ -816,6 +823,11 @@ async function handleHostedAPI(
       403,
     );
   }
+  const waiter = {
+    store,
+    actor: currentWorkspaceRequest()?.actor || owner,
+    signal: request.signal,
+  };
   if (path === "/api/diagnostics/browser" && method === "POST")
     return send(
       await receiveBrowserDiagnostic(await jsonBody(request, 8192), store),
@@ -1060,6 +1072,15 @@ async function handleHostedAPI(
   )?.[1];
   if (approvalRequest && method === "GET")
     return send(await readActionApproval(store, approvalRequest));
+  const approvalWaitId = path.match(
+    /^\/api\/approvals\/requests\/([a-f0-9-]{36})\/wait$/,
+  )?.[1];
+  if (approvalWaitId && method === "GET")
+    return send(
+      await waitForChange({ ...waiter, everyMs: 2000 }, () =>
+        approvalWait(store, approvalWaitId),
+      ),
+    );
   const approvalGrant = path.match(
     /^\/api\/approvals\/grants\/([a-f0-9-]{36})$/,
   )?.[1];
@@ -2743,6 +2764,17 @@ async function handleHostedAPI(
     const agent = await cancelQueuedStart(store, queuedStartMatch);
     return send({ agentId: agent.id, queued: false });
   }
+  const queuedStartWaitId = path.match(
+    /^\/api\/agents\/([a-f0-9-]{36})\/queued-start\/wait$/,
+  )?.[1];
+  if (queuedStartWaitId && method === "GET") {
+    const { requestedAt } = queuedStartWaitQuery.parse(operationQuery(request));
+    return send(
+      await waitForChange({ ...waiter, everyMs: 5000 }, () =>
+        queuedStartWait(store, queuedStartWaitId, requestedAt),
+      ),
+    );
+  }
   const agentMatch = path.match(/^\/api\/agents(?:\/([a-f0-9-]+)(\/runs)?)?$/);
   if (agentMatch) {
     const id = agentMatch[1];
@@ -3172,6 +3204,13 @@ async function handleHostedAPI(
   const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
   if (evidenceMatch && method === "GET")
     return send(evidenceDetail(await store.get("evidence", evidenceMatch[1]!)));
+  const runWaitId = path.match(/^\/api\/runs\/([a-f0-9-]{36})\/wait$/)?.[1];
+  if (runWaitId && method === "GET")
+    return send(
+      await waitForChange({ ...waiter, everyMs: 5000 }, () =>
+        runWait(store, runWaitId),
+      ),
+    );
   const runMatch = path.match(
     /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|budget|cost|revision|trace|logs|diagnostics))?$/,
   );
