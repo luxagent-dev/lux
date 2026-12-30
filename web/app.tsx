@@ -109,7 +109,6 @@ import { Menu } from "./arc/menu.tsx";
 import { Select as ArcSelect } from "./arc/select.tsx";
 import {
   Suspense,
-  lazy,
   use,
   useCallback,
   useEffect,
@@ -123,7 +122,6 @@ import {
   type ReactNode,
   type ReactElement,
   type RefObject,
-  type ReactPromise,
   useSyncExternalStore,
   type MouseEvent,
 } from "react";
@@ -266,7 +264,7 @@ import { FirstInvestigation } from "./first-investigation.tsx";
 import { connectGithub } from "./connect-github.ts";
 import type { RepositoryChoice } from "./repository-picker.tsx";
 
-import { DeferredContent } from "./deferred.tsx";
+import { DeferredContent, lazy, loadOnce } from "./deferred.tsx";
 import { editorTitle } from "./editor-title.ts";
 import {
   forgetFindingView,
@@ -304,23 +302,7 @@ import { CheckTests } from "./check-tests.tsx";
 import { onPageReturn, pageAttended } from "./attention.ts";
 
 type DetailParts = typeof import("./detail-parts.ts");
-// React's use() reads status and value, so once the chunk has loaded every
-// caller gets it without suspending. Callers always call use(): skipping it
-// after the first load changes the hooks React replays and it warns.
-let detailPartsLoad: ReactPromise<DetailParts> | undefined;
-function detailParts() {
-  if (!detailPartsLoad) {
-    const load = import("./detail-parts.ts");
-    detailPartsLoad = load;
-    void load.then((parts) => {
-      detailPartsLoad = Object.assign(load, {
-        status: "fulfilled" as const,
-        value: parts,
-      });
-    });
-  }
-  return detailPartsLoad;
-}
+const detailParts = loadOnce<DetailParts>(() => import("./detail-parts.ts"));
 // DetailPage waits for the chunk once; after that each part renders at once,
 // so opening a menu or panel never swaps the page back to its skeleton.
 function detailPart<P extends object>(
@@ -3848,10 +3830,8 @@ function DetailPage({
   children: ReactNode;
 }) {
   return (
-    <DeferredContent>
-      <Suspense fallback={placeholder}>
-        <DetailPartsReady>{children}</DetailPartsReady>
-      </Suspense>
+    <DeferredContent placeholder={placeholder}>
+      <DetailPartsReady>{children}</DetailPartsReady>
     </DeferredContent>
   );
 }
