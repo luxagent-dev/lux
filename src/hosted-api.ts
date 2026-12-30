@@ -3238,15 +3238,6 @@ async function handleHostedAPI(
     const id = runMatch[1]!;
     if (runMatch[2] === "revision" && method === "GET")
       return send(await runRevision(store, owner, id));
-    // The log shows only what the run saved. Those reads refuse a missing run.
-    if (runMatch[2] === "logs" && method === "GET") {
-      const { runLogPage } = await import("./run-logs.ts");
-      const [evidence, findings] = await Promise.all([
-        store.forRun("evidence", id, false),
-        store.forRun("finding", id),
-      ]);
-      return send(runLogPage(evidence, findings, operationQuery(request)));
-    }
     // Parse before reading, so a bad cursor costs no record reads.
     const { after, view } =
       !runMatch[2] && method === "GET"
@@ -3258,6 +3249,15 @@ async function handleHostedAPI(
       !runMatch[2] && method === "GET" && !view
         ? (await runRevision(store, owner, id)).revision
         : undefined;
+    // The log shows only what the run saved. Those reads refuse a missing run.
+    if (runMatch[2] === "logs" && method === "GET") {
+      const { runLogPage } = await import("./run-logs.ts");
+      const [evidence, findings] = await Promise.all([
+        store.forRun("evidence", id, false),
+        store.forRun("finding", id),
+      ]);
+      return send(runLogPage(evidence, findings, operationQuery(request)));
+    }
     const run = await store.get("run", id);
     if (runMatch[2] === "diagnostics" && method === "GET")
       return send(await readRunDiagnostics(store, run));
