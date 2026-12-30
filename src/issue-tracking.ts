@@ -4,7 +4,12 @@ import { ensure, type Finding } from "./domain.ts";
 import { findingIsFixedSql } from "./fix-check.ts";
 import { findingCodePattern } from "./finding-code.ts";
 import { installationRepositories } from "./github-deployments.ts";
-import { githubIssueDraft } from "./github-issue-draft.ts";
+import { githubIssueRestriction } from "./github-issue.ts";
+import {
+  githubIssueDraft,
+  issueAllowedIn,
+  privateIssueMessage,
+} from "./github-issue-draft.ts";
 import {
   createJiraIssue,
   jiraRecoveryInput,
@@ -400,7 +405,14 @@ export async function runIssueAction(
       "Review this finding again.",
       409,
     );
-    return { draft: githubIssueDraft(issue, route.label).url };
+    const restriction = githubIssueRestriction(
+      await store.get("project", id),
+      await store.get("finding", action.findingId),
+    );
+    ensure(issueAllowedIn(restriction, route.label), privateIssueMessage, 409);
+    return {
+      draft: githubIssueDraft({ ...issue, ...restriction }, route.label).url,
+    };
   }
   ensure(
     route.tracker === "linear" || route.tracker === "jira",

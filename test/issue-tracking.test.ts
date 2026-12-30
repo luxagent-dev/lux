@@ -440,6 +440,48 @@ test(
       const url = new URL((await draft()).data.draft);
       assert.equal(url.pathname, "/fieldwork/checkout/issues/new");
       assert.equal(url.searchParams.get("body"), gitPreview.data.issue.body);
+      await t.test(
+        "a private finding can only be drafted in its source repository",
+        async () => {
+          const source = async (repo: string, restricted: boolean) => {
+            await f.pool.query(
+              "UPDATE lux_records SET data=data||$3::jsonb WHERE owner=$1 AND kind='project' AND id=$2",
+              [
+                owner,
+                id,
+                {
+                  origin: "https://github.com/" + repo,
+                  privateRepository: restricted ? {} : null,
+                },
+              ],
+            );
+          };
+          await source("fieldwork/mobile", true);
+          const denied = await draft();
+          assert.equal(denied.status, 409);
+          assert.match(denied.data.error, /only go to that repository/);
+          await source("Fieldwork/Checkout", true);
+          assert.equal((await draft()).status, 200);
+          await source("fieldwork/mobile", false);
+          const restricted = await finding({
+            sourceCode: [{ path: "checkout.ts" }],
+          });
+          const snapshot = await preview(restricted);
+          assert.equal(snapshot.status, 200);
+          assert.equal(
+            (
+              await call(
+                base,
+                "POST",
+                { findingId: restricted, preview: snapshot.data.preview },
+                member,
+              )
+            ).status,
+            409,
+          );
+          assert.equal((await draft()).status, 200);
+        },
+      );
       isPrivate = false;
       assert.equal((await draft()).status, 409);
       const lux = await save(
