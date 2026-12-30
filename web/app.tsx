@@ -451,8 +451,9 @@ const FixSettingsDialog = lazy(() =>
     default: module.FixSettingsDialog,
   })),
 );
+const loadRepairs = () => import("./repairs.tsx");
 const Repairs = lazy(() =>
-  import("./repairs.tsx").then((module) => ({ default: module.Repairs })),
+  loadRepairs().then((module) => ({ default: module.Repairs })),
 );
 const RegressionSettingsDialog = lazy(() =>
   import("./regression-tests.tsx").then((module) => ({
@@ -514,8 +515,9 @@ const RunningAppDialog = lazy(() =>
     default: module.RunningAppDialog,
   })),
 );
+const loadEditor = () => import("./editor.tsx");
 const EditorDialog = lazy(() =>
-  import("./editor.tsx").then((module) => ({ default: module.EditorDialog })),
+  loadEditor().then((module) => ({ default: module.EditorDialog })),
 );
 const loadAgentAccess = () => import("./agent-connection.tsx");
 const AgentConnectionDialog = lazy(() =>
@@ -528,8 +530,9 @@ const JiraFindingDialog = lazy(() =>
     default: module.JiraFindingDialog,
   })),
 );
+const loadLinear = () => import("./linear.tsx");
 const LinearFindingAction = lazy(() =>
-  import("./linear.tsx").then((module) => ({
+  loadLinear().then((module) => ({
     default: module.LinearFindingAction,
   })),
 );
@@ -684,6 +687,12 @@ export function Dashboard({
   // Start the detail chunk with the page's data request, not after it.
   useEffect(() => {
     if (["run", "agent", "finding"].includes(route.name)) void detailParts();
+    // The fix panel and the Linear action make their own requests, so their
+    // code comes with the page too. A failed early load is ignored here;
+    // showing the part reports it.
+    if (["agent", "finding"].includes(route.name))
+      void loadRepairs().catch(() => undefined);
+    if (route.name === "finding") void loadLinear().catch(() => undefined);
   }, [route.name]);
   const [restartProvider, setRestartProvider] =
     useState<ReturnType<typeof takeConnectionRestart>>();
@@ -1520,6 +1529,9 @@ export function Dashboard({
   );
   // The workspace list holds project summaries; load the full project first.
   const editProject = async (id: string) => {
+    // The form's code loads with the project, not after it. A failed early
+    // load is ignored here; opening the form reports it.
+    void loadEditor().catch(() => undefined);
     try {
       const project = await request<State["projects"][number]>(
         `/api/projects/${id}`,
@@ -1559,6 +1571,10 @@ export function Dashboard({
     setDialog("openai");
   };
   const openEditor = (next: EditorState) => {
+    const saved = state?.agents.find((agent) => agent.id === next.id);
+    // A regression test has its own form.
+    if (!saved?.regression && !saved?.nativeRegression)
+      void loadEditor().catch(() => undefined);
     void openEditorWithSettings(next);
   };
   const newInvestigation = (initial?: RepositoryChoice) =>
