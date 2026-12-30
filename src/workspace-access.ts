@@ -205,6 +205,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "PUT /findings/views/{id}": { roles: ["admin", "operator"] },
   "DELETE /findings/views/{id}": { roles: ["admin", "operator"] },
   "GET /models": { roles: ["admin", "operator", "viewer"] },
+  // Only workspace admins may review or confirm schedule payment changes.
   "PATCH /account/launch-defaults": { roles: ["admin"] },
   "GET /runs/{id}/files": { roles: ["admin", "operator", "viewer"] },
   "GET /evidence/{id}/file": {
