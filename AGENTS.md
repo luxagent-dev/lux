@@ -34,3 +34,9 @@ When GitHub fails or a billing error stops CI, use the Mac mini (`gavinmini-1`) 
 - Leave existing PRs in their original format. Never require the new template for edits, pushes or reviews on those PRs.
 - Write titles in sentence case, in 12 words or fewer. Name the behavior, not code: no identifiers, HTTP methods, status codes, or routes.
 - Give measured results with units and conditions. Leave routine check logs in CI.
+
+## Where data is stored
+
+- Runs are rows in the Postgres table `lux_records` with `kind = 'run'`. Their details are in the `data` JSONB column. Projects, agents, findings, and evidence metadata share that table.
+- The hosted app uses Postgres on Neon. Local development uses the `lux_local` database in Podman.
+- Evidence bodies are in private S3 storage. Postgres keeps their metadata and SHA-256 hashes.
