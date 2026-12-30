@@ -90,15 +90,16 @@ export const resolutionRunSql = `jsonb_strip_nulls(jsonb_build_object(
 export const findingSeenAtSql = `CASE WHEN data->>'status' IN ('confirmed','suspected','duplicate')
   THEN COALESCE(data->>'observedAt',data->>'verifiedAt',data->>'createdAt') END COLLATE "C"`;
 // The finding a run checks, and when with its result. The largest `checked` is
-// the latest. NULL unless the check is valid.
+// the latest. As in findingResolutions, the newer run wins when two checks
+// observed the same instant. NULL unless the check is valid.
 export const fixCheckColumnsSql = `${checkedFindingSql} AS finding_id,
   CASE WHEN ${checkedFindingSql} IS NOT NULL AND data->>'state'='completed'
     AND data->>'uncertainWrite' IS DISTINCT FROM 'true' AND jsonb_typeof(data->'fixResult')='object'
   THEN ARRAY[COALESCE(data#>>'{fixResult,observedAt}',data->>'updatedAt',data->>'createdAt'),
-    data#>>'{fixResult,status}'] COLLATE "C" END AS checked`;
+    data->>'createdAt',data#>>'{fixResult,status}'] COLLATE "C" END AS checked`;
 // When the check that fixed a finding ran, as ISO text. NULL while it is open.
 export const fixedAtSql = (checked: string, seenAt: string) =>
-  `CASE WHEN (${checked})[2]='fixed' AND NOT COALESCE(${seenAt}>(${checked})[1],false)
+  `CASE WHEN (${checked})[3]='fixed' AND NOT COALESCE(${seenAt}>(${checked})[1],false)
     THEN (${checked})[1] END`;
 // Whether a finding row's resolution is 'fixed', in the account $1. Works out
 // every fixed finding once, not again for each row, and only if it is needed. A

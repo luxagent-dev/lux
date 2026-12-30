@@ -27,6 +27,7 @@ export type RunRecordSelection = {
   trace?: false;
 };
 export interface Storage {
+  recordPublication?(run: Run, githubId?: number): Promise<void>;
   shouldRedactTraceEmails(): Result<boolean>;
   traceCursor(runId: string, sessionId: string): Result<TraceCursor>;
   knownFindings(
