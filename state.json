@@ -43516,11 +43516,19 @@
       "number": 1963,
       "head": "60250aec68d2062ed45a6669d2f03e80da90914c",
       "devSha": "60250aec68d2062ed45a6669d2f03e80da90914c",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-30T13:08:17.574Z",
       "requestedAt": "2026-12-30T13:08:04.000Z",
       "separateRelease": false,
-      "checkId": 163286151387
+      "checkId": 163286151387,
+      "base": "4e2d96a1b82050ae0cfc214cf643223cbef9ed88",
+      "candidate": {
+        "sha": "661adbc1e59be48db22c7eac2d7ebe20b5605ef7",
+        "tree": "ef9f758781b595644218eec3015a99ce664d59f5",
+        "base": "4e2d96a1b82050ae0cfc214cf643223cbef9ed88",
+        "head": "60250aec68d2062ed45a6669d2f03e80da90914c",
+        "branch": "lux-queue/candidate/1963-60250aec68d2-4e2d96a1b820"
+      }
     }
   ],
   "release": null,
