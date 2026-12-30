@@ -26,8 +26,9 @@ test(
     globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       assert.equal(request.url, "https://api.linear.app/oauth/revoke");
+      // Both sign-ins are revoked at once, so these checks must not block each other.
       const { rows } = await f.db.pool.query(
-        "SELECT NOT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS locked",
+        "SELECT NOT pg_try_advisory_xact_lock_shared(hashtextextended($1,0)) AS locked",
         [owner],
       );
       locked.push(rows[0].locked);
