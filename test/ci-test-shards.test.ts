@@ -67,3 +67,26 @@ test("a test that checks speed gets a machine without other work", () => {
   // Without a quiet machine it still runs.
   assert.deepEqual(balancedTestShards([timed], {}, 1, "hosted"), [[timed]]);
 });
+
+// Video tools take over 10 seconds to install, and only the last unit machine
+// always has them. A new balance once moved this test and cost another machine
+// that time. Failures: the test follows the balance, a machine is left empty,
+// or a single machine loses the test.
+test("the test that needs video tools runs where they are always installed", () => {
+  const video = "test/repair.test.ts";
+  for (let others = 1; others < 40; others++) {
+    const files = [video, ...Array.from({ length: others }, (_, i) => `${i}`)];
+    for (const time of [1, 60_000, 900_000]) {
+      const groups: string[][] = balancedTestShards(
+        files,
+        { [video]: time },
+        2,
+        "unit",
+      );
+      assert(groups[1]!.includes(video));
+      assert(groups[0]!.length);
+      assert.deepEqual(groups.flat().sort(), [...files].sort());
+    }
+  }
+  assert.deepEqual(balancedTestShards([video], {}, 1, "unit"), [[video]]);
+});
