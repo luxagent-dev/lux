@@ -66,7 +66,7 @@ export async function directoryRole(
   context: WorkspaceRequest,
   local: WorkspaceRole,
   // The saved policy, when the caller read it with the role.
-  saved?: Awaited<ReturnType<typeof policy>> | null,
+  saved?: Awaited<ReturnType<typeof policy>>,
 ): Promise<WorkspaceRole> {
   if (context.serviceAccountId) return local;
   const current = saved === undefined ? await policy(store) : saved;
