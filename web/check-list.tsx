@@ -1,6 +1,12 @@
 import { ReadError, useRead } from "./read-error.tsx";
 import { workspaceApi } from "./workspace-api.ts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { Agent } from "../src/domain.ts";
@@ -73,10 +79,12 @@ export function ReviewHeading({ current }: { current: "tests" | "fixes" }) {
 }
 
 export function CheckList({
+  restartNotice,
   agents,
   request,
   canEdit,
 }: {
+  restartNotice?: ReactNode;
   agents: Agent[];
   request: RequestFn;
   canEdit: boolean;
@@ -99,6 +107,7 @@ export function CheckList({
       <header className="checks-heading">
         <ReviewHeading current="tests" />
       </header>
+      {restartNotice}
       <CheckSetup agents={agents} request={request} canEdit={canEdit} />
       {pulls ? (
         pulls.length ? (
