@@ -57,6 +57,17 @@ PY
 }
 count() { find "$cache" -maxdepth 1 -name '*.deb' | wc -l; }
 restored=$(count)
+
+# This package is only font files. Unpacking it takes no time, while dpkg first
+# reads its database of 220,000 files, for up to 15 seconds on a new machine.
+if [[ "$*" == fonts-liberation && "$restored" -eq 1 ]]; then
+  font=$(echo "$cache"/*.deb)
+  if echo "065c2ab1abc9108b17d401016dc594b79750904390f095845c93bb06e1153acc  $font" | sha256sum --check --status; then
+    sudo dpkg-deb --extract "$font" /
+    sudo fc-cache /usr/share/fonts/truetype/liberation
+    exit 0
+  fi
+fi
 verify_cache
 
 # An exact cache holds all the packages that this job installed on this runner
