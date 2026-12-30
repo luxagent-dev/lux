@@ -459,6 +459,7 @@ async function runRevision(store: PostgresStore, owner: string, id: string) {
   return {
     state: state as string,
     revision: JSON.stringify({ state, ...version }),
+    evidenceExpired: version.evidence_expired === true,
   };
 }
 
@@ -3236,8 +3237,10 @@ async function handleHostedAPI(
   );
   if (runMatch) {
     const id = runMatch[1]!;
-    if (runMatch[2] === "revision" && method === "GET")
-      return send(await runRevision(store, owner, id));
+    if (runMatch[2] === "revision" && method === "GET") {
+      const { state, revision } = await runRevision(store, owner, id);
+      return send({ state, revision });
+    }
     // Parse before reading, so a bad cursor costs no record reads.
     const { after, view } =
       !runMatch[2] && method === "GET"
@@ -3247,7 +3250,7 @@ async function handleHostedAPI(
     // lands during the read shows up as a newer revision on the next poll.
     const detailRevision =
       !runMatch[2] && method === "GET" && !view
-        ? (await runRevision(store, owner, id)).revision
+        ? await runRevision(store, owner, id)
         : undefined;
     const run = await store.get("run", id);
     if (runMatch[2] === "diagnostics" && method === "GET")
@@ -3317,14 +3320,9 @@ async function handleHostedAPI(
       });
     }
     if (method === "GET") {
-      const [
-        cost,
-        { events: savedEvents, evidence },
-        findings,
-        coverage,
-        resources,
-        threadUrl,
-      ] = await Promise.all([
+      const exporting = runMatch[2] === "export";
+      const savedFindings = store.forRun("finding", id);
+      const saved = Promise.all([
         runCost(store, run),
         after
           ? runRecordsSince(store, id, after)
@@ -3332,16 +3330,30 @@ async function handleHostedAPI(
               store.forRun("event", id),
               store.forRun("evidence", id, false),
             ]).then(([events, evidence]) => ({ events, evidence })),
-        store.forRun("finding", id),
-        store.forRun("coverage", id),
+        savedFindings,
         store.forRun("resource", id),
-        discordRunThreadUrl(store, id),
+      ]).then(([cost, records, findings, resources]) => ({
+        cost,
+        ...records,
+        findings,
+        resources,
+      }));
+      // Everything starts at once. Only the results of fix checks need another
+      // read first: the run's own findings.
+      const [
+        { cost, events: savedEvents, evidence, resources },
+        diagnostics,
+        resolvedFindings,
+        coverage,
+        threadUrl,
+      ] = await Promise.all([
+        saved,
+        readRunDiagnostics(store, run, saved),
+        savedFindings.then(withResolutions),
+        store.forRun("coverage", id),
+        exporting ? null : discordRunThreadUrl(store, id),
       ]);
       const events = displayActivity(savedEvents, evidence);
-      const [diagnostics, resolvedFindings] = await Promise.all([
-        readRunDiagnostics(store, run, { evidence, resources, findings, cost }),
-        withResolutions(findings),
-      ]);
       const worker = diagnostics.worker
         ? {
             state: diagnostics.worker.state,
@@ -3351,7 +3363,7 @@ async function handleHostedAPI(
           }
         : null;
       const sessionsStarted = diagnostics.sessions.total;
-      if (runMatch[2] === "export") {
+      if (exporting) {
         async function* parts() {
           yield (
             JSON.stringify({
@@ -3405,13 +3417,13 @@ async function handleHostedAPI(
       return send(
         await runDetailSince(
           {
-            revision: detailRevision,
+            revision: detailRevision?.revision,
             worker,
             sessionsStarted,
             cost,
             threadUrl,
             diagnostics,
-            evidenceExpired: await evidenceExpired(store, id),
+            evidenceExpired: detailRevision?.evidenceExpired ?? false,
             run,
             events,
             evidence: evidence.map(evidenceSummary),

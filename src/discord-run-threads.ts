@@ -79,14 +79,16 @@ export async function discordRunThreadUrl(
   runId: string,
   findingId?: string,
 ) {
-  const result = await store.query(
-    "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_run_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND (t.run_id=$2 OR t.run_id=(SELECT (COALESCE(data->'nativeCheck'->>'sourceRunId',data->'fixCheck'->>'sourceRunId'))::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2::uuid)) ORDER BY (t.run_id=$2) DESC LIMIT 1",
-    [store.owner, runId],
-  );
-  const findingThread = await store.query(
-    "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_finding_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND t.thread_id IS NOT NULL AND (t.finding_id=COALESCE($3::uuid,(SELECT COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2)) OR ($3::uuid IS NULL AND t.run_id=$2)) ORDER BY t.created_at DESC LIMIT 1",
-    [store.owner, runId, findingId || null],
-  );
+  const [result, findingThread] = await Promise.all([
+    store.query(
+      "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_run_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND (t.run_id=$2 OR t.run_id=(SELECT (COALESCE(data->'nativeCheck'->>'sourceRunId',data->'fixCheck'->>'sourceRunId'))::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2::uuid)) ORDER BY (t.run_id=$2) DESC LIMIT 1",
+      [store.owner, runId],
+    ),
+    store.query(
+      "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_finding_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND t.thread_id IS NOT NULL AND (t.finding_id=COALESCE($3::uuid,(SELECT COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2)) OR ($3::uuid IS NULL AND t.run_id=$2)) ORDER BY t.created_at DESC LIMIT 1",
+      [store.owner, runId, findingId || null],
+    ),
+  ]);
   const row = findingId
     ? findingThread.rows[0] || result.rows[0]
     : result.rows[0] || findingThread.rows[0];
