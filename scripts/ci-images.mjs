@@ -11,24 +11,6 @@ import { setTimeout } from "node:timers/promises";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
 import { owner, ownerId, repository } from "../src/repository.ts";
 
-export function validateImageReceipt(receipt, expected) {
-  for (const key of [
-    "sha",
-    "tree",
-    "runId",
-    "runAttempt",
-    "kind",
-    "inputs",
-    "platform",
-  ])
-    assert.equal(receipt[key], expected[key], `Image ${key} changed.`);
-  assert.match(receipt.image, /@sha256:[a-f0-9]{64}$/);
-  assert.equal(
-    receipt.image.split("@")[0],
-    expected.repository,
-    "Image registry changed.",
-  );
-}
 export async function imageInputs(kind) {
   assert.equal(kind, "worker");
   const inputs = workerDependencyInputs(productionBuildIdentity().sha);
@@ -285,138 +267,6 @@ async function retainWorkerImages(protectedDigests) {
   for (const version of obsoleteWorkerImages(versions, protectedDigests))
     packageApi(`${workerPackagePath}/versions/${version.id}`, "DELETE");
 }
-export async function buildImage(kind) {
-  const identity = productionBuildIdentity();
-  assert.equal(process.env.GITHUB_ACTIONS, "true");
-  assertBuildRef();
-  assert.equal(process.env.GITHUB_REPOSITORY, repository);
-  assert.equal(identity.sha, process.env.CANDIDATE);
-  execFileSync("git", ["diff", "--exit-code", "HEAD"]);
-  const imageName = imageRepository(kind),
-    inputs = await imageInputs(kind);
-  const token = process.env.GH_TOKEN;
-  assert(token, "The image registry credential is required.");
-  const directory = await mkdtemp(join(tmpdir(), "lux-ci-image-"));
-  const authfile = join(directory, "auth.json");
-  // Native Linux storage is job-local on hosted runners. Never change a user's
-  // configured engine, connection, credential store, or production machine.
-  assert.equal(process.platform, "linux");
-  try {
-    command(
-      [
-        "login",
-        "--authfile",
-        authfile,
-        "--username",
-        owner,
-        "--password-stdin",
-        imageName.split("/")[0],
-      ],
-      token,
-    );
-    const tag = `${imageName}:sha-${identity.sha}`;
-    const args = [
-      "build",
-      "--layers",
-      "--skip-unused-stages=true",
-      "--authfile",
-      authfile,
-      "--platform",
-      "linux/amd64",
-      "--label",
-      `org.opencontainers.image.revision=${identity.sha}`,
-      "--label",
-      `org.opencontainers.image.source=https://github.com/${repository}`,
-      "-f",
-      `Dockerfile.${kind}`,
-      "-t",
-      tag,
-    ];
-    let cacheHit = false;
-    let dependencyImage;
-    if (kind === "worker") {
-      const dependencyTag = `${imageName}:deps-${inputs}`;
-      const result =
-        process.env.LUX_CI_COLD_CACHE === "true"
-          ? null
-          : await pullImage(dependencyTag, authfile);
-      cacheHit = dependencyCacheHit(result);
-      if (!cacheHit) {
-        command([
-          "build",
-          "--authfile",
-          authfile,
-          "--platform",
-          "linux/amd64",
-          "--target",
-          "dependencies",
-          "--label",
-          `org.opencontainers.image.source=https://github.com/${repository}`,
-          "-f",
-          "Dockerfile.worker",
-          "-t",
-          dependencyTag,
-          ".",
-        ]);
-        pushWorkerImage(
-          dependencyTag,
-          authfile,
-          join(directory, "dependency-digest"),
-        );
-        const pulled = await pullImage(dependencyTag, authfile);
-        assert(
-          pulled.status === 0 && !pulled.error,
-          `The published dependency image could not be read. ${pulled.error?.message || pulled.stderr?.slice(-1500)}`,
-        );
-      }
-      // Pin the dependency manifest itself. A mutable cache tag is never the
-      // worker artifact, and each candidate copies its complete fresh source.
-      // RepoDigests supplies the registry's canonical manifest digest.
-      const [dependency] = JSON.parse(
-        command(["image", "inspect", dependencyTag]),
-      );
-      const base = dependency.RepoDigests.find((value) =>
-        value.startsWith(imageName + "@sha256:"),
-      );
-      assert(base, "Worker dependency digest is missing.");
-      dependencyImage = base;
-      args.push("--build-arg", `WORKER_BASE=${base}`);
-    }
-    command([...args, "."]);
-    pushWorkerImage(tag, authfile, join(directory, "digest"));
-    const digest = (await readFile(join(directory, "digest"), "utf8")).trim();
-    assert.match(digest, /^sha256:[a-f0-9]{64}$/);
-    const receipt = {
-      ...identity,
-      kind,
-      inputs,
-      platform: "linux/amd64",
-      image: `${imageName}@${digest}`,
-      cacheHit,
-    };
-    validateImageReceipt(receipt, {
-      ...identity,
-      kind,
-      inputs,
-      platform: "linux/amd64",
-      repository: imageName,
-    });
-    await mkdir("test-results", { recursive: true });
-    await writeFile(
-      `${kind}-image.json`,
-      JSON.stringify(receipt, null, 2) + "\n",
-    );
-    if (kind === "worker") {
-      await retainWorkerImages([receipt.image, dependencyImage]);
-      pruneLocalWorkerImages([receipt.image, dependencyImage]);
-    }
-    console.log(
-      `Prepared ${kind} image ${receipt.image}; dependencies ${cacheHit ? "reused" : "built"}.`,
-    );
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-}
 async function withRegistry(use) {
   assert(process.env.GH_TOKEN, "The image registry credential is required.");
   const directory = await mkdtemp(join(tmpdir(), "lux-ci-image-"));
@@ -457,26 +307,6 @@ function useWorkerImage(name, sha) {
     process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
   ]);
   return image.Id;
-}
-export async function loadWorkerImage() {
-  const receipt = JSON.parse(await readFile("worker-image.json", "utf8"));
-  validateImageReceipt(receipt, {
-    ...productionBuildIdentity(),
-    kind: "worker",
-    inputs: await imageInputs("worker"),
-    platform: "linux/amd64",
-    repository: imageRepository("worker"),
-  });
-  return withRegistry(async (authfile) => {
-    const pulled = await pullImage(receipt.image, authfile);
-    assert(
-      pulled.status === 0 && !pulled.error,
-      `The checked worker image could not be read. ${pulled.error?.message || pulled.stderr?.slice(-1500)}`,
-    );
-    const id = useWorkerImage(receipt.image, receipt.sha);
-    pruneLocalWorkerImages([receipt.image]);
-    return id;
-  });
 }
 async function workerBuild() {
   const { sha } = productionBuildIdentity();
@@ -562,20 +392,14 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  if (process.argv[2] === "build") await buildImage(process.argv[3]);
-  else if (process.argv[2] === "prefetch-worker")
+  if (process.argv[2] === "prefetch-worker")
     console.log(JSON.stringify(await prefetchWorkerDependencies()));
   else if (process.argv[2] === "load-worker")
-    // A release that builds the worker in its own job hands over a receipt.
-    console.log(
-      process.env.LUX_CI_WAIT_FOR_WORKER === "true"
-        ? await loadWorkerImage()
-        : await buildTestedWorker(),
-    );
+    console.log(await buildTestedWorker());
   else if (process.argv[2] === "publish-dependencies")
     await publishWorkerDependencies();
   else
     throw Error(
-      "Choose build, prefetch-worker, load-worker, or publish-dependencies.",
+      "Choose prefetch-worker, load-worker, or publish-dependencies.",
     );
 }
