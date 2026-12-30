@@ -607,7 +607,8 @@ export async function saveAutonomousFindings(
     }
     return saved;
   };
-  if (!store.withUploads || !findings.length) return store.transaction(save);
+  if (!store.withUploads || !findings.length)
+    return store.transaction(() => save());
   // A repeated report has nothing to upload.
   const occurrences = await store.forRun("finding", run.id);
   const unsaved = findings.filter(
