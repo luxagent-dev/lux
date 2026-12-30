@@ -1418,24 +1418,29 @@ try {
 
   if (parts.has("links")) {
     {
-      // A page that links to the blog leaves the blog's pictures alone.
+      // A page that links to the blog leaves the covers of its posts alone.
       const context = await browser.newContext(desktop);
       const page = await context.newPage();
-      const pictures: string[] = [];
+      const covers: string[] = [];
       page.on("request", (request) => {
         const { pathname } = new URL(request.url());
-        if (pathname.startsWith("/blog/") && request.resourceType() === "image")
-          pictures.push(pathname);
+        if (pathname.endsWith("/cover.webp")) covers.push(pathname);
       });
-      await page.goto(`${app.origin}/privacy`, { waitUntil: "networkidle" });
+      const prepared = page.waitForRequest(
+        (request) =>
+          new URL(request.url()).pathname === "/blog" &&
+          request.resourceType() === "fetch",
+      );
+      await page.goto(`${app.origin}/guides`, { waitUntil: "networkidle" });
+      await prepared;
       await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
       // Links near the edge of the screen are prepared a moment later.
       await page.waitForTimeout(1000);
       await page.waitForLoadState("networkidle");
-      assert.deepEqual(pictures, [], "The blog's pictures wait for the blog");
+      assert.deepEqual(covers, [], "The covers wait for the blog");
       await page.goto(`${app.origin}/blog`, { waitUntil: "networkidle" });
-      assert(pictures.length > 0, "The blog shows its pictures");
-      checks.push("blog pictures load only on the blog");
+      assert(covers.length > 0, "The blog shows its covers");
+      checks.push("blog covers load only on the blog");
       await context.close();
     }
     {
