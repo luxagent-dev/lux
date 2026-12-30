@@ -128,7 +128,7 @@ import {
   providerKeyStatus,
   changeProviderKey,
 } from "./account-provider-keys.ts";
-import { modelProvider, PROVIDERS } from "./models.ts";
+import { modelProvider, PROVIDERS, supportsCredits } from "./models.ts";
 import { listGeneratedFiles, readGeneratedFile } from "./generated-files.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import {
@@ -264,6 +264,7 @@ import {
   saveDeploymentRule,
 } from "./github-deployments.ts";
 import {
+  availableCreditMicros,
   creditUnavailableReason,
   hostedCreditsEnabled,
   requireSchedulePayment,
@@ -2260,7 +2261,7 @@ async function handleHostedAPI(
                 // Credits can't pay for every model, and one schedule must not
                 // stop the change.
                 ...(agent.schedulePaymentMethod === "prepaid" &&
-                creditUnavailableReason(patch.model!)
+                !supportsCredits(patch.model!, agent.execution)
                   ? { schedulePaymentMethod: "customer_key" }
                   : {}),
               }),
@@ -2693,14 +2694,10 @@ async function handleHostedAPI(
       if (!input.connectorId) requireAvailableExecution(input.execution);
       await requireAgentExecution(store, input);
       const existing = id ? await store.get("agent", id) : undefined;
-      // An agent already on credits stays editable if this server turns them off.
-      if (
-        existing?.schedulePaymentMethod !== "prepaid" ||
-        existing.model !== input.model ||
-        existing.execution !== input.execution
-      )
+      if (!id) {
         requireSchedulePayment(input);
-      await requirePayableModel(store, input, existing);
+        await requirePayableModel(store, input);
+      }
       if (access && input.software) {
         ensure(
           isCatalogPlan(input.software) ||
@@ -2729,6 +2726,15 @@ async function handleHostedAPI(
             "These settings changed. Review the target and limits again.",
             412,
           );
+          // Resolve the payer under the same lock as the save.
+          if (current.schedulePaymentMethod)
+            input.schedulePaymentMethod ??= current.schedulePaymentMethod;
+          if (
+            current.schedulePaymentMethod !== "prepaid" ||
+            !supportsCredits(input.model, input.execution)
+          )
+            requireSchedulePayment(input);
+          await requirePayableModel(store, input, current);
           // PUT keeps an omitted identity. Check it before the model-only
           // shortcut too, and authorize both sides of a replacement.
           await authorizeAutomationEdit(store, current, input);
@@ -2797,7 +2803,6 @@ async function handleHostedAPI(
           // The verification time limit has its own endpoint, and the settings
           // editor does not send it, so a PUT that omits it keeps it.
           providerKeyId: input.providerKeyId ?? undefined,
-          schedulePaymentMethod: input.schedulePaymentMethod,
           inputFiles: input.inputFiles,
           apiCredentials: input.apiCredentials,
           execution: input.execution,
@@ -2989,14 +2994,7 @@ async function handleHostedAPI(
             : `${PROVIDERS[selectedProvider]} billing key "${openaiKey.id}" is unavailable. Choose a saved, validated key in account settings.`),
     });
     if (paymentMethod === "prepaid" && !creditReason) {
-      const balance = Number(
-        (
-          await store.query(
-            "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
-            [owner],
-          )
-        ).rows[0]?.available_usd_micros || 0,
-      );
+      const balance = await availableCreditMicros(store);
       const needed = (result.agent.maxCostCents || 0) * 10000;
       result.checks.push({
         label: "Credits",
