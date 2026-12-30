@@ -21,8 +21,11 @@ export function Handoff({
   useEffect(() => {
     if (!waiting) return;
     const resume = () => {
-      set(false);
-      void Promise.resolve(refresh()).catch(() => show(true));
+      // An early return to the tab can precede approval. Success unmounts this handoff.
+      void Promise.resolve(refresh()).then(
+        () => show(false),
+        () => show(true),
+      );
     };
     window.addEventListener("focus", resume);
     return () => window.removeEventListener("focus", resume);

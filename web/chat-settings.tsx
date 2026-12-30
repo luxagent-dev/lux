@@ -1024,7 +1024,7 @@ export function ConnectionsDialog({
                             label={
                               status.state === "off" ? "Connect" : "Reconnect"
                             }
-                            path={`/api/integrations/notifications/${id}/start?choice=channel`}
+                            path={`/api/integrations/notifications/${id}/start?choice=${statuses.find((item) => item.kind === id)?.mentionsMe ? "me" : "channel"}`}
                             refresh={refresh}
                           />
                         )}

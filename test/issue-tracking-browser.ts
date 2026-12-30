@@ -165,6 +165,10 @@ try {
         hasTouch: width < 640,
       });
       page.setDefaultTimeout(6500);
+      if (personal && width === 768)
+        await page.addInitScript(() =>
+          Object.defineProperty(window, "navigation", { value: undefined }),
+        );
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
       await page.route("**/api/**", async (route) => {
@@ -335,6 +339,70 @@ try {
             "keep settings navigation mounted while switching sections",
           );
           await shot("connections");
+          if (width === 1440) {
+            const paths = await page.evaluateHandle(() => {
+              const paths: string[] = [];
+              window.open = (url) => {
+                paths.push(String(url));
+                return null;
+              };
+              return paths;
+            });
+            await page.route("**/api/account/webhooks", (route) =>
+              route.fulfill({
+                json: ["slack", "discord"].map((kind) => ({
+                  kind,
+                  configured: true,
+                  needsReconnect: true,
+                  mentionsMe: true,
+                })),
+              }),
+            );
+            let connected = false;
+            await page.route("**/api/integrations/linear", (route) =>
+              route.fulfill({
+                json: {
+                  connected,
+                  syncsStatus: connected,
+                  workspace: "Checkout",
+                },
+              }),
+            );
+            await section("Agent access");
+            await section("Connections");
+            for (const service of ["Slack", "Discord"])
+              await main
+                .getByRole("button", { name: "Reconnect " + service })
+                .click();
+            const connect = linearRow.getByRole("button", {
+              name: "Connect Linear",
+              exact: true,
+            });
+            await connect.click();
+            assert.deepEqual(
+              (await paths.jsonValue()).map((path) =>
+                new URL(path, app.origin).searchParams.get("choice"),
+              ),
+              ["me", "me", null],
+            );
+            const resume = async () => {
+              const read = page.waitForResponse("**/api/integrations/linear");
+              await page.evaluate(() =>
+                window.dispatchEvent(new Event("focus")),
+              );
+              await read;
+            };
+            await resume();
+            await connect.waitFor();
+            connected = true;
+            await resume();
+            await linearRow
+              .getByRole("button", { name: "Linear options" })
+              .waitFor();
+            await paths.dispose();
+            await page.unroute("**/api/account/webhooks");
+            await page.unroute("**/api/integrations/linear");
+          }
           await section("Issue tracking");
           await row.waitFor();
         }
@@ -466,12 +534,17 @@ try {
           }
           await radio("All confirmed findings").click();
           await shot("unsaved");
-          if (width === 390) {
+          if (width === 390 || width === 768) {
             const section = page.getByRole("navigation", {
               name: "Workspace settings",
             });
-            page.once("dialog", (dialog) => void dialog.dismiss());
+            let warned = false;
+            page.once("dialog", (dialog) => {
+              warned = true;
+              void dialog.dismiss();
+            });
             await section.getByRole("link", { name: "MCP access" }).click();
+            assert(warned, "Protect unsaved edits when switching sections");
             assert.equal(
               await section
                 .getByRole("link", { name: "Issue tracking" })
