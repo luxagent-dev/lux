@@ -55,3 +55,24 @@ export function balancedTestShards(files, durations, count, suite = "") {
   }
   return groups.map((group) => group.files);
 }
+
+// These service tests call the API code directly, so they can run before the app
+// is built. A test that starts the app must not be listed.
+export const testsWithoutApp = [
+  "test/enterprise-audit.ts",
+  "test/enterprise-billing-controls.ts",
+  "test/enterprise-data-controls.ts",
+  "test/enterprise-directory.ts",
+  "test/enterprise-operations.ts",
+  "test/enterprise-private-connectors.ts",
+  "test/enterprise-roles.ts",
+  "test/enterprise-run-admission.ts",
+  "test/enterprise-security-policies.ts",
+  "test/enterprise-service-accounts.ts",
+  "test/enterprise-sso.ts",
+  "test/enterprise-workspaces-http.ts",
+  "test/feedback-http.ts",
+  "test/fix-feed-api.ts",
+  "test/synthetics-report-http.ts",
+  "test/workspace-invitation-email-http.ts",
+];
