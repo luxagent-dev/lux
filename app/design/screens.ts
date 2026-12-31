@@ -156,7 +156,7 @@ export const screens: readonly Screen[] = [
   {
     id: "dialog",
     title: "Dialog",
-    group: "Components",
+    group: "Forms",
     route: "agents",
     states: ["populated"],
     component: "dialog",
