@@ -634,7 +634,7 @@ try {
           assert.equal(decision.sha, sha);
           assert.equal(decision.action, "ready");
           assert.equal(decision.number, 7);
-          await page.getByText("Open #7", { exact: true }).waitFor();
+          await page.getByText("Ready to merge #7", { exact: true }).waitFor();
           assert.equal(readyCalls, calls + 1);
           assert(!(await button("Merge to main").isDisabled()));
           await code.click();
@@ -694,10 +694,15 @@ try {
             .click();
           await page.getByText("Approved pull request #7.").waitFor();
           assert.equal(approvals, before + 1);
-          await button("Merge to main").click();
+          const merge = button("Merge to main");
+          await merge.click();
           await dialog.getByText(/paid check/).waitFor();
+          await dialog.getByText(/commit aaaaaaaaaa/).waitFor();
           await shot("merge-confirm");
-          await dialog.getByRole("button", { name: "Cancel" }).click();
+          await page.keyboard.press("Escape");
+          await dialog.waitFor({ state: "hidden" });
+          await merge.and(page.locator(":focus")).waitFor();
+          assert.equal(readyCalls, calls + 1);
         } else {
           assert.equal(await ready.count(), 0);
           assert.equal(await button("Merge to main").count(), 0);
@@ -710,8 +715,11 @@ try {
         pr.draft = !pr.draft;
         await refresh(200);
         await page
-          .getByText(pr.draft ? "Draft #7" : "Open #7", { exact: true })
+          .getByText(pr.draft ? "Draft #7" : "Ready for review #7", {
+            exact: true,
+          })
           .waitFor();
+        assert.equal(await page.getByText(/Ready to merge/).count(), 0);
         pr.body = "";
         await refresh(200);
         await page.getByText("No comparison for this commit.").waitFor();

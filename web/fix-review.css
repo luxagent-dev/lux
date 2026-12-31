@@ -100,8 +100,7 @@
   margin-left: 0;
 }
 .fix-files .text-success,
-.fix-checks > span > svg,
-.fix-checks .fix-eligible {
+.fix-checks > span > svg {
   color: var(--console-success);
 }
 .fix-files .text-danger {

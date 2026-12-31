@@ -1,3 +1,4 @@
+import type { Review } from "../src/reviews.ts";
 import {
   CheckIcon,
   ClosePullRequestIcon,
@@ -18,6 +19,25 @@ const states = {
   blocked: ["Blocked", WarningIcon],
   closed: ["Closed", ClosePullRequestIcon],
 } as const;
+
+// Detail responses may include explicit approval and write eligibility.
+// A list result or a legacy response must never upgrade an open PR.
+export function reviewStatus(review: Review, canDecide: boolean) {
+  if (review.draft) return "draft";
+  if (review.mergeBlocker || review.publication?.current === false)
+    return "blocked";
+  if (!review.checked) return "pending";
+  if (
+    canDecide &&
+    review.canWrite &&
+    review.mergeReady &&
+    review.checksPassed &&
+    review.evidence &&
+    review.publication?.current
+  )
+    return "ready";
+  return "review";
+}
 
 // Only use "ready" after a current merge eligibility check. An open PR
 // alone tells us nothing about GitHub's required reviews or checks.

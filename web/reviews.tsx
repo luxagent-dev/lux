@@ -1,8 +1,11 @@
 import { FixReview } from "./fix-review.tsx";
-import { PullStatus } from "./pull-status.tsx";
+import { PullStatus, reviewStatus } from "./pull-status.tsx";
 import { ConfirmPopover } from "./confirmation.tsx";
 import { allFixes, FixQueue, FixToolbar, matchesFix } from "./fix-queue.tsx";
-import { LinkButton as ExternalLink } from "./arc/button.tsx";
+import {
+  Button as DecisionButton,
+  LinkButton as ExternalLink,
+} from "./arc/button.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
 import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { PullReference } from "./pull-reference.tsx";
@@ -743,8 +746,10 @@ function ReviewSession({
     if (
       lock.current ||
       !bug ||
-      !canDecide ||
+      !writable ||
       unavailable ||
+      (dialog === "approve" && !bug.canApprove) ||
+      (dialog === "merge" && !canMerge) ||
       ((dialog === "ready" || dialog === "merge") && blocked)
     )
       return;
@@ -880,6 +885,10 @@ function ReviewSession({
   const blocked =
     !!bug?.publication &&
     (!bug.checked || !bug.publication.current || !!bug.mergeBlocker);
+  const canMerge =
+    !!bug?.evidence &&
+    !bug.draft &&
+    (!published || reviewStatus(bug, canDecide) === "ready");
   const leading = null;
   const trailing = (
     <>
@@ -970,13 +979,7 @@ function ReviewSession({
                 className="primary-action"
                 aria-label={`Merge to ${feed?.targetBranch || "branch"}`}
                 variant={bug.canApprove ? "secondary" : "primary"}
-                disabled={
-                  unavailable ||
-                  !bug?.evidence ||
-                  bug.draft ||
-                  blocked ||
-                  (published && !bug.mergeReady)
-                }
+                disabled={unavailable || !canMerge}
                 onClick={() => open("merge")}
               >
                 <MergedPullIcon />
@@ -1315,15 +1318,9 @@ function ReviewSession({
                   <SeverityMark level={bug.publication.severity} />
                 )}
                 <PullStatus
-                  state={bug.draft ? "draft" : "open"}
+                  state={reviewStatus(bug, canDecide)}
                   number={bug.id}
                 />
-                {(bug.mergeBlocker || !bug.draft) && (
-                  <span role="status">
-                    {bug.mergeBlocker ||
-                      (bug.checked ? "Checks passed" : "Checking…")}
-                  </span>
-                )}
               </div>
               {bug.evidence?.summary && (
                 <ReviewMarkdown>{bug.evidence.summary}</ReviewMarkdown>
@@ -1428,9 +1425,6 @@ function ReviewSession({
                   ) : (
                     bug.conflicts === false && <span>No conflicts</span>
                   )}
-                  {bug.mergeReady && (
-                    <span className="fix-eligible">Ready to merge</span>
-                  )}
                 </div>
                 {trailing}
               </footer>
@@ -1528,14 +1522,14 @@ function ReviewSession({
               dialog === "approve"
                 ? "Approve this pull request?"
                 : dialog === "merge"
-                ? `Merge PR #${bug?.id} into ${feed?.targetBranch}?`
-                : dialog === "deny"
-                  ? "Close this PR?"
-                  : dialog === "changes"
-                    ? "Request changes"
-                    : dialog === "details"
-                      ? "Pull request details"
-                      : "Review history"
+                  ? `Merge PR #${bug?.id} into ${feed?.targetBranch}?`
+                  : dialog === "deny"
+                    ? "Close this PR?"
+                    : dialog === "changes"
+                      ? "Request changes"
+                      : dialog === "details"
+                        ? "Pull request details"
+                        : "Review history"
             }
             onClose={() => {
               if (!busy) setDialog("");
@@ -1561,22 +1555,14 @@ function ReviewSession({
                   {dialog === "approve"
                     ? `Approve PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, on GitHub.`
                     : dialog === "merge"
-                    ? "Lux may run one paid check after merge or deployment."
-                    : dialog === "deny"
-                      ? `Close PR #${bug?.id}. Its branch and evidence will remain.`
-                      : `PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}`}
+                      ? "Lux may run one paid check after merge or deployment."
+                      : dialog === "deny"
+                        ? `Close PR #${bug?.id}. Its branch and evidence will remain.`
+                        : `PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}`}
                 </p>
                 {dialog === "merge" && bug && (
                   <div className="decision-context">
-                    <PullStatus
-                      state={
-                        bug.mergeBlocker
-                          ? "blocked"
-                          : bug.checked
-                            ? "review"
-                            : "open"
-                      }
-                    />
+                    <PullStatus state={reviewStatus(bug, canDecide)} />
                     <span>
                       {repository} · commit {bug.sha.slice(0, 10)}
                     </span>
@@ -1627,30 +1613,32 @@ function ReviewSession({
                   </p>
                 )}
                 <div className="actions">
-                  <Button
+                  <DecisionButton
                     type="button"
                     variant="secondary"
                     disabled={busy}
                     onClick={() => setDialog("")}
                   >
                     Cancel
-                  </Button>
-                  <Button
+                  </DecisionButton>
+                  <DecisionButton
                     type="submit"
-                    disabled={busy}
-                    aria-busy={busy}
+                    variant={dialog === "deny" ? "danger" : "primary"}
+                    loading={busy}
                     aria-live="polite"
                   >
                     {busy
                       ? dialog === "merge"
                         ? "Merging…"
                         : "Sending…"
-                      : dialog === "approve" ? "Approve" : dialog === "merge"
-                        ? `Merge to ${feed?.targetBranch}`
-                        : dialog === "deny"
-                          ? "Close pull request"
-                          : "Send request"}
-                  </Button>
+                      : dialog === "approve"
+                        ? "Approve"
+                        : dialog === "merge"
+                          ? `Merge to ${feed?.targetBranch}`
+                          : dialog === "deny"
+                            ? "Close pull request"
+                            : "Send request"}
+                  </DecisionButton>
                 </div>
               </form>
             )}
