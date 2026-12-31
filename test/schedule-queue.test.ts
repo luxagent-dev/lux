@@ -40,6 +40,10 @@ test("the schedule queue starts each recorded time at most once", async (t) => {
     // Agents on local workers need no provider, so more than the hosted limit
     // can start in one test.
     LUX_RUNTIME: "local",
+    LUX_LOCAL_INSTANCE: "lux-local-0123456789abcdef",
+    LUX_WORKER_IMAGE: "a".repeat(64),
+    LUX_WORKER_ORIGIN: "http://host.containers.internal:1",
+    LUX_WORKER_SECCOMP: "/offline",
     LUX_HOSTED_ANTHROPIC_API_KEY: "sk-ant-offline-test",
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_offline",
     CLERK_SECRET_KEY: "sk_test_offline",
@@ -316,6 +320,8 @@ async function checkCrashes(t: TestContext, f: Fixture) {
 async function checkBlocked(t: TestContext, f: Fixture) {
   const at = clock(t);
   const cases: [string, (w: Workspace, id: string) => Promise<unknown>][] = [
+    // Without a change the same steps start a run.
+    ["no change", async () => {}],
     [
       "a new time",
       (w, id) => w.store.update("agent", id, { nextRunAt: at.due + 120000 }),
@@ -368,8 +374,9 @@ async function checkBlocked(t: TestContext, f: Fixture) {
     await enqueueScheduled(w.store, id, false, undefined, captured).catch(
       (error: { status?: number }) => assert.equal(error.status, 404, name),
     );
-    assert.equal(await w.runs(), 0, name);
-    assert.deepEqual(await w.reserved(), { keys: 0, credits: 0 }, name);
+    const starts = name === "no change" ? 1 : 0;
+    assert.equal(await w.runs(), starts, name);
+    assert.deepEqual(await w.reserved(), { keys: starts, credits: 0 }, name);
     await w.clear();
   }
 
@@ -388,6 +395,7 @@ async function checkBlocked(t: TestContext, f: Fixture) {
   const month = new Date(at.now).toISOString().slice(0, 7);
   const window = { ...agentSchema.shape.scheduleWindow.parse(undefined) };
   const limits: [string, object][] = [
+    ["none", {}],
     [
       "end date",
       { scheduleEndAt: new Date(at.due + 5 * MINUTE).toISOString() },
@@ -417,7 +425,7 @@ async function checkBlocked(t: TestContext, f: Fixture) {
   }
   for (const { name, w, id } of ended) {
     await enqueueScheduled(w.store, id, false, undefined, at.now);
-    assert.equal(await w.runs(), 0, name);
+    assert.equal(await w.runs(), name === "none" ? 1 : 0, name);
     assert.notEqual((await w.read(id)).nextRunAt, at.due, name);
   }
 }
@@ -573,7 +581,10 @@ async function checkRelease(t: TestContext, f: Fixture) {
       },
     ],
   );
-  assert.equal(rows[0].revision, "GOLDEN");
+  assert.equal(
+    rows[0].revision,
+    "fb481a0106d45089ffc1c89700c15d14a76a8051d884fb00b2c6b7c8521002e2",
+  );
 }
 
 async function checkTurns(t: TestContext, f: Fixture) {
