@@ -1,3 +1,4 @@
+import { admissionTransaction } from "./repository-admission.ts";
 import { workspacePermission } from "./workspace-permissions.ts";
 import {
   withWorkspaceRequest,
@@ -169,8 +170,11 @@ async function scopedCustomerRequest(
   );
   const store = sharedStore || new PostgresStore(owner);
   // The handler must use this store so admission and the receipt commit together.
+  const agentId = !sharedStore
+    ? /^\/api\/v1\/agents\/([a-f0-9-]{36})\/runs$/.exec(path)?.[1]
+    : undefined;
   return withCustomerOperation(() =>
-    store.transaction(async () => {
+    admissionTransaction(store, { agentId }, async () => {
       await requireAccountNotDeleted(store);
       if (request.method === "PATCH" && replayAgentEdit) {
         const current = await store.get("agent", path.split("/").at(-1)!);
