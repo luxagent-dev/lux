@@ -84,12 +84,13 @@ export function UnsentComments({
         (draft.sha !== current?.sha || draft.target !== current.target),
     )
     .map(([key, draft]) => (
-      <details key={key}>
+      // With no open review, the text is what someone came back for.
+      <details key={key} className="unsent-comment" open={!current}>
         <summary>
-          Unsent comment on {draft.sha.slice(0, 10)}
-          {draft.location
-            ? ` · ${draft.location.path} · L${draft.location.line}`
-            : ""}
+          Unsent comment
+          {draft.location &&
+            ` on ${draft.location.path}, line ${draft.location.line}`}
+          {current && ` · commit ${draft.sha.slice(0, 10)}`}
         </summary>
         <p>{draft.text}</p>
         <Button onClick={() => drafts.update(key)}>Discard comment</Button>

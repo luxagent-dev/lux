@@ -313,12 +313,8 @@ await check(
       .getByText(/^Closed/)
       .first()
       .waitFor();
-    await page.getByText(/^Unsent comment on aaaaaaaaaa/).click();
+    await page.getByText("Unsent comment", { exact: true }).waitFor();
     assert(await page.getByText("Keep this text").isVisible());
-    if (process.env.SHOTS)
-      await page.screenshot({
-        path: `${process.env.SHOTS}/unsent${width}.png`,
-      });
     await page.getByRole("button", { name: "Discard comment" }).click();
     assert.equal(await page.getByText("Keep this text").count(), 0);
   },

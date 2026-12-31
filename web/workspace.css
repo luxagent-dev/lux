@@ -15157,6 +15157,14 @@ body input[type="number"]::-webkit-outer-spin-button {
 .review-landing {
   width: 100%;
 }
+.unsent-comment {
+  margin-block: var(--space-4);
+}
+.unsent-comment > p {
+  margin-block: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .review-row {
   display: grid;
   align-items: center;
