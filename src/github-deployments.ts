@@ -1031,8 +1031,10 @@ async function startProductionDeployment(
       repositoryName = retry.retry_repository;
     }
     const daily = await account.query(
-      "SELECT count(*)::int AS count FROM lux_deployment_events WHERE rule_id=$1 AND result='queued' AND created_at>now()-interval '24 hours'",
-      [ruleId],
+      `SELECT count(*) FILTER (WHERE result='queued' AND created_at>now()-interval '24 hours')::int AS count,
+         bool_or(deployment_id>$2) AS newer
+       FROM lux_deployment_events WHERE rule_id=$1 AND result IN ('pending','queued')`,
+      [ruleId, deploymentId],
     );
     if (daily.rows[0].count >= current.max_runs_per_day) {
       const reason = "Daily deployment run limit reached.";
@@ -1061,6 +1063,16 @@ async function startProductionDeployment(
           limit,
         ],
       );
+    // Repository investigations read the latest code. Compare deployment IDs
+    // under the workspace lock, independent of webhook delivery order.
+    let investigationRule = false;
+    const replaceOlder = () =>
+      account.query(
+        `UPDATE lux_deployment_events SET result='skipped',reason='A newer deployment replaced this one.',
+           next_attempt_at=NULL,retry_agent_id=NULL,retry_installation_id=NULL,retry_repository=NULL
+         WHERE rule_id=$1 AND ((deployment_id<$2 AND result='pending') OR (deployment_id=$2 AND $3))`,
+        [ruleId, deploymentId, daily.rows[0].newer],
+      );
     await account.query("SAVEPOINT deployment_admission");
     try {
       const repository = await (asked ??
@@ -1084,9 +1096,25 @@ async function startProductionDeployment(
       // A busy branch can also occupy the last run slot. Keep the event
       // before attempting a reservation, even in that case.
       const project = await account.get("project", agent.projectId);
-      if (!project.privateRepository && projectRepository(project)) {
+      investigationRule =
+        !project.privateRepository &&
+        !!projectRepository(project) &&
+        !agent.nativeRegression &&
+        !agent.regression;
+      if (investigationRule) {
+        const active = await account.active();
+        ensure(
+          !active.some((run) => run.agentId === agent.id),
+          "This agent already has an unfinished run.",
+          409,
+        );
+        await replaceOlder();
+        if (daily.rows[0].newer) {
+          await account.query("RELEASE SAVEPOINT deployment_admission");
+          return;
+        }
         const investigation = defaultInvestigation(agent, project);
-        const busy = (await account.active()).find((run) =>
+        const busy = active.find((run) =>
           scopeOverlap({ agent, project, investigation }, runScope(run)),
         );
         if (busy) {
@@ -1128,6 +1156,7 @@ async function startProductionDeployment(
         owner: account.owner,
       });
       if (error instanceof AutomationLookupError) {
+        if (investigationRule) await replaceOlder();
         await wait();
         return;
       }

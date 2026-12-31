@@ -266,16 +266,65 @@ test(
       assert.equal(await runs(), 6);
       assert.deepEqual(reads, [false, false, false, false]);
 
-      // The event cannot keep renewing a wait forever.
-      assert.equal((await deploy(9)).result, "pending");
+      // Deployments during this agent's own run never start repeats.
+      const own = await Promise.all([9, 10, 11].map(deploy));
+      for (const result of own)
+        assert.deepEqual(result, {
+          result: "skipped",
+          reason: "This agent already has an unfinished run.",
+          run_id: null,
+        });
+      for (const active of await store.active())
+        await store.update("run", active.id, { state: "completed" });
+      assert.deepEqual(await retry(9), own[0]);
+      assert.equal(await runs(), 6);
+
+      // Concurrent, repeated and out-of-order deliveries for a busy branch
+      // keep just the newest deployment. Only a start counts toward the cap.
+      const blocker = await runner.startRun((await create("main")).id);
       await f.pool.query(
-        "UPDATE lux_deployment_events SET created_at=now()-interval '25 hours' WHERE rule_id=$1 AND deployment_id=9",
+        "UPDATE lux_deployment_rules SET max_runs_per_day=5 WHERE id=$1",
         [rule],
       );
-      const expired = await retry(9);
+      await Promise.all([12, 14, 14].map(deploy));
+      const replaced = {
+        result: "skipped",
+        reason: "A newer deployment replaced this one.",
+        run_id: null,
+      };
+      assert.deepEqual(await deploy(13), replaced);
+      assert.deepEqual(await deploy(12), replaced);
+      assert.deepEqual(await retry(14), pending);
+      assert.equal(await runs(), 7);
+      await store.update("run", blocker.id, { state: "completed" });
+      const latest = await retry(14);
+      assert.equal(latest.result, "queued", latest.reason);
+      assert.equal(
+        (await store.get("run", latest.run_id)).deployment?.deploymentId,
+        14,
+      );
+      assert.deepEqual(await retry(12), replaced);
+      assert.deepEqual(await retry(13), replaced);
+      assert.deepEqual(await retry(14), latest);
+      assert.equal(await runs(), 8);
+      await store.update("run", latest.run_id, { state: "completed" });
+      assert.match((await deploy(15)).reason, /Daily/);
+
+      // The event cannot keep renewing a wait forever.
+      await f.pool.query(
+        "UPDATE lux_deployment_rules SET max_runs_per_day=20 WHERE id=$1",
+        [rule],
+      );
+      await runner.startRun((await create("main")).id);
+      assert.equal((await deploy(16)).result, "pending");
+      await f.pool.query(
+        "UPDATE lux_deployment_events SET created_at=now()-interval '25 hours' WHERE rule_id=$1 AND deployment_id=16",
+        [rule],
+      );
+      const expired = await retry(16);
       assert.equal(expired.result, "skipped");
       assert.match(expired.reason, /overlaps/);
-      assert.equal(await runs(), 6);
+      assert.equal(await runs(), 9);
     } finally {
       globalThis.fetch = transport;
       for (const name of Object.keys(process.env))
