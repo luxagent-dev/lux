@@ -462,3 +462,35 @@ test("file pages flag GitHub limits, missing patches and partial discussion", as
   assert(last.limited && !last.hasMore);
   assert.equal(last.files.length, 20);
 });
+
+test("a line comment has one card and an approval needs no text", async () => {
+  const { readChanges } = await import("../src/review-changes.ts");
+  const pr = { ...fixture().pr, id: 70, changed_files: 1 };
+  const api = async (path: string) => {
+    if (path.endsWith("/pulls/7")) return pr;
+    if (path.includes("/pulls/7/comments?"))
+      return [{ user: null, body: "Check this", line: 1 }];
+    if (path.includes("/reviews?"))
+      return [
+        { user: null, state: "COMMENTED", body: null },
+        { user: null, state: "COMMENTED", body: "  " },
+        {
+          user: null,
+          state: "COMMENTED",
+          body: "<!-- lux-review:" + "a".repeat(64) + " -->",
+        },
+        { user: null, state: "COMMENTED", body: "Looks good" },
+        { user: null, state: "APPROVED", body: null },
+      ];
+    return [];
+  };
+  const result = await readChanges(api, "/repos/owner/repo", pr, 1);
+  assert.deepEqual(
+    result.thread?.comments.map((note) => [note.state, note.body]),
+    [
+      [undefined, "Check this"],
+      ["COMMENTED", "Looks good"],
+      ["APPROVED", ""],
+    ],
+  );
+});

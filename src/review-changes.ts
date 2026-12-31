@@ -42,11 +42,12 @@ async function discussion(api: GithubRequest, root: string, number: number) {
   );
   const comments = notes
     .filter((note) => note.state !== "PENDING" && (note.body || note.state))
-    .map((note) => {
+    .flatMap((note) => {
       const text = (note.body ?? "").replace(
         /\n*<!-- lux-review:[a-f0-9]{64} -->$/,
         "",
       );
+      if (note.state === "COMMENTED" && !text.trim()) return [];
       const body = text.slice(0, remaining);
       remaining -= body.length;
       if (body.length < text.length) incomplete = true;

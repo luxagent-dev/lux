@@ -1273,7 +1273,7 @@ async function handleHostedAPI(
     );
   }
   if (path === "/api/reviews/decision" && method === "POST") {
-    const input = reviewDecisionSchema.parse(await jsonBody(request, 4096));
+    const input = reviewDecisionSchema.parse(await jsonBody(request, 32768));
     const { api } = await reviewGithub(store, {
       installationId: input.installationId,
       repository: input.repository,

@@ -423,6 +423,13 @@ test(
           .status,
         200,
       );
+      const full = "я".repeat(2000);
+      assert.equal((await decide("comment", { feedback: full })).status, 200);
+      assert(calls.some((call) => call.body?.body?.startsWith(full)));
+      assert.equal(
+        (await decide("comment", { feedback: full + "я" })).status,
+        400,
+      );
       assert.equal((await decide("approve")).status, 200);
       assert.equal(
         (await decide("changes", { feedback: "Fix it" })).status,
