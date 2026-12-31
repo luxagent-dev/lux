@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type {
   ButtonHTMLAttributes,
   KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
   ReactNode,
 } from "react";
@@ -214,7 +215,8 @@ export function HoldToConfirm({
       `inset(0 ${((1 - Math.min(1, Math.max(0, value))) * 100).toFixed(3)}% 0 0)`,
   );
   const [width, measure] = useLabelWidth(reduced);
-  const source = useRef<"pointer" | "key" | null>(null);
+  const source = useRef<"pointer" | "key" | "click" | null>(null);
+  const pressEnded = useRef(-Infinity);
   const pointerType = useRef("mouse");
   const fill = useRef<AnimationPlaybackControls | null>(null);
   const press = useRef<AnimationPlaybackControls | null>(null);
@@ -265,7 +267,7 @@ export function HoldToConfirm({
   }
 
   /** Starts or resumes the fill from wherever it is, so a quick re-press after letting go carries on instead of starting over. */
-  function begin(from: "pointer" | "key") {
+  function begin(from: "pointer" | "key" | "click") {
     if (done || disabled || source.current) return;
     source.current = from;
     setHolding(true);
@@ -325,6 +327,15 @@ export function HoldToConfirm({
     )
       release();
   }
+  // Voice control and some screen readers send a click without a press. It
+  // runs the same timed hold, and a second click or moving focus stops it.
+  function onClick(event: ReactMouseEvent<HTMLButtonElement>) {
+    // The browser's own click after a press is not another request.
+    if (source.current === "pointer" || source.current === "key") return;
+    if (event.timeStamp - pressEnded.current < 300) return;
+    if (source.current) release();
+    else begin("click");
+  }
   function onKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
     if (event.key !== " " && event.key !== "Enter") return;
     event.preventDefault();
@@ -352,9 +363,13 @@ export function HoldToConfirm({
           aria-describedby={done ? undefined : hintId}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
-          onPointerUp={release}
+          onPointerUp={(event) => {
+            pressEnded.current = event.timeStamp;
+            release();
+          }}
           onPointerCancel={release}
           onLostPointerCapture={release}
+          onClick={onClick}
           onKeyDown={onKeyDown}
           onKeyUp={onKeyUp}
           onBlur={release}
