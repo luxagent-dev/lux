@@ -66,6 +66,36 @@ export function useReviewDrafts() {
   return { items, dirty: count > 0, update };
 }
 type Drafts = ReturnType<typeof useReviewDrafts>;
+
+export function UnsentComments({
+  drafts,
+  number,
+  current,
+}: {
+  drafts: Drafts;
+  number: string;
+  /** The open revision, whose comments are still in their own fields. */
+  current?: Pick<Draft, "sha" | "target">;
+}) {
+  return [...drafts.items.entries()]
+    .filter(
+      ([, draft]) =>
+        draft.number === number &&
+        (draft.sha !== current?.sha || draft.target !== current.target),
+    )
+    .map(([key, draft]) => (
+      <details key={key}>
+        <summary>
+          Unsent comment on {draft.sha.slice(0, 10)}
+          {draft.location
+            ? ` · ${draft.location.path} · L${draft.location.line}`
+            : ""}
+        </summary>
+        <p>{draft.text}</p>
+        <Button onClick={() => drafts.update(key)}>Discard comment</Button>
+      </details>
+    ));
+}
 const DraftContext = createContext<
   (Drafts & Pick<Draft, "number" | "sha" | "target">) | null
 >(null);
@@ -273,13 +303,9 @@ export function FixReview({
   const [folds, setFolds] = useState(new Map<string, boolean>());
   const list = useRef<HTMLDivElement>(null);
   const invalidated = useRef(false);
+  const loadedPage = useRef(0);
   const invalid = useRef(onInvalid);
   invalid.current = onInvalid;
-  const earlier = [...drafts.items.entries()].filter(
-    ([, draft]) =>
-      draft.number === review.id &&
-      (draft.sha !== review.sha || draft.target !== target),
-  );
   useEffect(() => {
     if (!review.checked) {
       setLoading(false);
@@ -294,11 +320,14 @@ export function FixReview({
     }
     setLoading(true);
     setError("");
+    // Only the first page carries the conversation. Once the later files are
+    // here, a refresh reads the first page again and keeps them.
+    const wanted = loadedPage.current >= page ? 1 : page;
     void request<ReviewFeed>("/api/reviews/search", "POST", {
       installationId,
       repository,
       number: Number(review.id),
-      changes: { sha: review.sha, page },
+      changes: { sha: review.sha, page: wanted },
     })
       .then((feed) => {
         if (!current) return;
@@ -306,6 +335,7 @@ export function FixReview({
           (item) => item.id === review.id && item.sha === review.sha,
         );
         if (!item?.changes || feed.targetBranch !== target) {
+          loadedPage.current = 0;
           setData(undefined);
           if (
             feed.stale ||
@@ -318,16 +348,17 @@ export function FixReview({
         }
         invalidated.current = false;
         const next = item.changes;
+        loadedPage.current = Math.max(loadedPage.current, wanted);
         setData((old) =>
-          old && page === 1 && old.page > 1
+          old && wanted === 1 && old.page > 1
             ? { ...old, thread: next.thread, commits: next.commits }
-            : old && page > 1
+            : old && wanted > 1
               ? {
                   ...next,
                   thread: old.thread,
                   commits: old.commits,
                   files: [
-                    ...old.files.slice(0, (page - 1) * 20),
+                    ...old.files.slice(0, (wanted - 1) * 20),
                     ...next.files,
                   ],
                 }
@@ -339,6 +370,7 @@ export function FixReview({
         const failure = readFailure(e);
         setError(failure.message);
         if (!transientRead(failure.status)) {
+          loadedPage.current = 0;
           setData(undefined);
           refresh();
         }
@@ -414,19 +446,13 @@ export function FixReview({
     <DraftContext.Provider
       value={{ ...drafts, number: review.id, sha: review.sha, target }}
     >
-      {canWrite &&
-        earlier.map(([key, draft]) => (
-          <details key={key}>
-            <summary>
-              Unsent comment on {draft.sha.slice(0, 10)}
-              {draft.location
-                ? ` · ${draft.location.path} · L${draft.location.line}`
-                : ""}
-            </summary>
-            <p>{draft.text}</p>
-            <Button onClick={() => drafts.update(key)}>Discard comment</Button>
-          </details>
-        ))}
+      {canWrite && (
+        <UnsentComments
+          drafts={drafts}
+          number={review.id}
+          current={{ sha: review.sha, target }}
+        />
+      )}
       <div className="fix-tabs" role="tablist" aria-label="Review sections">
         {sections.map(([key, label, Icon], i) => (
           <Button
