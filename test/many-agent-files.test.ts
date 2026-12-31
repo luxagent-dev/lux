@@ -82,6 +82,8 @@ test("a Claude run with several pages of files lists every file", async (t) => {
   const store = {
     owner: "clerk:user_files",
     forRun: async () => [],
+    withUploads: (_evidence: object[], work: (uploads: []) => unknown) =>
+      work([]),
     insert: async (_kind: string, row: object) => rows.push(row),
     update: async () => {},
   } as unknown as PostgresStore;

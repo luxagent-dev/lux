@@ -100,6 +100,7 @@ import type { Run } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
 import { withSessionCheck } from "./ended-session.ts";
 import { settleReservation } from "./account-allowances.ts";
+import { claimTogether } from "./settled.ts";
 
 const BROWSER_STARTUP_EXPIRED = "Browser startup exceeded three minutes";
 
@@ -1746,8 +1747,9 @@ export async function watchRunningRuns(deadline: number) {
   );
 }
 
-// Check runs in batches until every active run was checked once, the batch
-// cap is reached, or no time remains to start another batch.
+// Check a few runs at a time until every active run was checked once, the cap
+// is reached, or no time remains to start another. A slow run holds up only its
+// own place.
 export async function dispatchVanilla(
   limit = 5,
   startWork = true,
@@ -1756,7 +1758,11 @@ export async function dispatchVanilla(
   maxBatches = 10,
 ) {
   const checked: string[] = [];
-  for (let batch = 0; batch < maxBatches && Date.now() < deadline; batch++) {
+  let waiting: { owner: string; id: string }[] = [];
+  let last = false;
+  const next = async () => {
+    if (Date.now() >= deadline) return;
+    if (waiting.length || last) return waiting.shift();
     const runs = await database().query(
       `SELECT owner,id FROM lux_records WHERE kind='run'
        AND ${NATIVE_RUN_SQL}
@@ -1766,23 +1772,31 @@ export async function dispatchVanilla(
        ORDER BY coalesce((data->>'vanillaCheckedAt')::bigint,0),sequence LIMIT $1`,
       [limit, startWork, checked],
     );
-    await Promise.all(
-      runs.rows.map(async (row) => {
-        checked.push(row.id);
-        const store = new PostgresStore(row.owner);
-        try {
-          await reconcileVanillaRun(store, row.id, injectedAPI);
-        } catch (error) {
-          // Keep the run for the next dispatch. A failed provider call cannot
-          // authorize a second session or skip cleanup.
-          log.error(
-            "Hosted agent reconciliation needs another attempt.",
-            row.id,
-            error,
-          );
-        }
-      }),
-    );
-    if (runs.rows.length < limit) break;
-  }
+    waiting = runs.rows;
+    last = waiting.length < limit;
+    checked.push(...waiting.map((row) => row.id));
+    return waiting.shift();
+  };
+  await claimTogether(
+    limit * maxBatches,
+    next,
+    async (row) => {
+      try {
+        await reconcileVanillaRun(
+          new PostgresStore(row.owner),
+          row.id,
+          injectedAPI,
+        );
+      } catch (error) {
+        // Keep the run for the next dispatch. A failed provider call cannot
+        // authorize a second session or skip cleanup.
+        log.error(
+          "Hosted agent reconciliation needs another attempt.",
+          row.id,
+          error,
+        );
+      }
+    },
+    { atOnce: limit },
+  );
 }
