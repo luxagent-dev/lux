@@ -65,6 +65,8 @@ test(
       [undefined, undefined],
       ["main", "main"],
       ["main", "next"],
+      [undefined, "next"],
+      ["next", undefined],
     ] as const) {
       for (const together of [false, true]) {
         await t.test(
@@ -83,9 +85,10 @@ test(
               ? await Promise.all([start(a), start(b)])
               : [await start(a), await start(b)];
             const runs = await store.list("run");
-            assert.equal(runs.length, second === "next" ? 2 : 1);
+            const separate = first === "next" || second === "next";
+            assert.equal(runs.length, separate ? 2 : 1);
             assert.equal((await store.list("agent")).length, 2);
-            if (second === "next") return;
+            if (separate) return;
             const wait = results.find((r) => r.status === 202);
             assert.equal(results.filter((r) => r.status === 201).length, 1);
             assert.equal(wait?.data.reason, "scope");
@@ -125,6 +128,114 @@ test(
       },
     );
     await t.test(
+      "a new default changes the next run, never the one already admitted",
+      async (t) => {
+        const { store, create, start, release } = await workspace();
+        t.after(release);
+        const a = await create(),
+          b = await create(),
+          c = await create();
+        assert.equal((await start(a)).status, 201);
+        assert.equal((await start(b)).status, 202);
+        branches.reverse();
+        t.after(() => {
+          branches.reverse();
+        });
+        await startQueuedRun(store, b);
+        const active = await store.active();
+        assert.deepEqual(
+          active.map((run) => run.investigation?.branch).sort(),
+          ["main", "next"],
+        );
+        assert.equal((await store.get("agent", b)).branch, undefined);
+        await release();
+        assert.equal((await start(c)).data.investigation.branch, "next");
+        assert.equal((await start(await create("next"))).status, 202);
+      },
+    );
+    await t.test(
+      "a missing default holds only a possible conflict and the wait expires",
+      async (t) => {
+        const { store, create, start, release } = await workspace();
+        t.after(release);
+        const a = await create("main"),
+          b = await create(),
+          other = await create("next");
+        github.down = true;
+        t.after(() => {
+          github.down = false;
+        });
+        assert.equal((await start(a)).status, 201);
+        assert.equal((await start(b)).status, 202);
+        assert.equal((await start(other)).status, 201);
+        await store.query(
+          "UPDATE lux_run_admissions SET requested_at=now()-interval '26 hours' WHERE owner=$1",
+          [store.owner],
+        );
+        await startQueuedRun(store, b);
+        const saved = await store.get("agent", b);
+        assert.equal(saved.queuedStart, undefined);
+        assert.match(saved.queuedStartError!, /did not finish in time/);
+        assert.equal((await store.list("run")).length, 2);
+      },
+    );
+    await t.test(
+      "a worker can resolve an unknown branch after admission",
+      async (t) => {
+        const { store, create, start, release } = await workspace();
+        t.after(release);
+        const a = await create(),
+          b = await create("next");
+        github.down = true;
+        const first = await start(a);
+        github.down = false;
+        assert.equal(first.status, 201);
+        assert.equal(first.data.investigation, undefined);
+        assert.equal((await start(b)).status, 202);
+        await store.update("run", first.data.id, {
+          investigation: {
+            repository: "acme/shop",
+            branch: "main",
+            commit: "a".repeat(40),
+          },
+        });
+        await startQueuedRun(store, b);
+        assert.equal((await store.active()).length, 2);
+      },
+    );
+    await t.test("a slow default lookup holds no admission lock", async (t) => {
+      const { create, start, release } = await workspace();
+      t.after(release);
+      const a = await create(),
+        b = await create("next");
+      const entered = Promise.withResolvers<void>(),
+        resume = Promise.withResolvers<void>();
+      const fetch = globalThis.fetch;
+      t.mock.method(
+        globalThis,
+        "fetch",
+        async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          if (new URL(new Request(input, init).url).hostname === "github.com") {
+            entered.resolve();
+            await resume.promise;
+          }
+          return fetch(input, init);
+        },
+      );
+      const lookup = start(a);
+      try {
+        await Promise.race([
+          entered.promise,
+          lookup.then(() => assert.fail("Expected a Git request")),
+        ]);
+        assert.equal((await start(b)).status, 201);
+      } finally {
+        resume.resolve();
+        await lookup;
+      }
+      assert.equal((await lookup).status, 201);
+    });
+    await t.test(
       "a schedule keeps its due time and starts once the branch is free",
       async (t) => {
         const { store, create, start, release } = await workspace();
@@ -140,6 +251,16 @@ test(
         await enqueueScheduled(store, b);
         assert.equal((await store.get("agent", b)).scheduleWaitingSince, due);
         assert.equal((await store.list("run")).length, 1);
+        const original = due - 2 * 60 * 60000;
+        await store.update("agent", b, {
+          scheduleWaitingSince: original,
+          nextRunAt: Date.now() - 1,
+        });
+        await enqueueScheduled(store, b);
+        assert.equal(
+          (await store.get("agent", b)).scheduleWaitingSince,
+          original,
+        );
         await release();
         await store.update("agent", b, { nextRunAt: Date.now() - 1 });
         await enqueueScheduled(store, b);
