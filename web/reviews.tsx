@@ -1,5 +1,6 @@
 import { useUnsavedChanges } from "./use-unsaved-changes.ts";
 import { FixReview, UnsentComments, useReviewDrafts } from "./fix-review.tsx";
+import { ExpiredReview } from "./expired-review.tsx";
 import { PullStatus, reviewStatus } from "./pull-status.tsx";
 import { ConfirmPopover } from "./confirmation.tsx";
 import { allFixes, FixQueue, FixToolbar, matchesFix } from "./fix-queue.tsx";
@@ -665,7 +666,13 @@ function ReviewSession({
       if (version !== revision.current) return;
       // A direct lookup checks the current commit. Keep already loaded pages
       // for Back and for navigation past the first page.
-      if (requestedNumber && page > 1 && !value.stale && !value.closed) {
+      if (
+        requestedNumber &&
+        page > 1 &&
+        !value.stale &&
+        !value.closed &&
+        !value.expired
+      ) {
         const updated = new Map(value.bugs.map((item) => [item.id, item]));
         setBugs((old) => old.map((item) => updated.get(item.id) ?? item));
         setFeed((old) => ({
@@ -1131,7 +1138,8 @@ function ReviewSession({
   );
   const closed = feed?.closed;
   const stale = feed?.stale;
-  const inactive = closed || stale;
+  const expired = feed?.expired;
+  const inactive = closed || stale || expired;
   if (!number || inactive?.id === number)
     return (
       <section
@@ -1140,7 +1148,15 @@ function ReviewSession({
         aria-label="Review queue"
         data-review-ready={!loading || undefined}
       >
-        {inactive && number ? (
+        {expired && number ? (
+          <>
+            {back}
+            <div className="review-empty">
+              <ExpiredReview url={expired.url} />
+            </div>
+            <UnsentComments drafts={drafts} number={expired.id} />
+          </>
+        ) : inactive && number ? (
           <>
             {back}
             <PullReference
@@ -1158,8 +1174,10 @@ function ReviewSession({
             />
             <p role="status">{stale?.message || notice}</p>
             <UnsentComments drafts={drafts} number={inactive.id} />
-            {inactive.findingId && (
-              <a href={`#finding/${inactive.findingId}`}>View finding</a>
+            {(closed || stale)?.findingId && (
+              <a href={`#finding/${(closed || stale)!.findingId}`}>
+                View finding
+              </a>
             )}
           </>
         ) : (

@@ -1,4 +1,5 @@
 import { reviewPublications } from "./review-publications.ts";
+import { expiredReviewRuns } from "./expired-reviews.ts";
 import { runFinished } from "./run-transitions.ts";
 import { ensure } from "./domain.ts";
 import type { Snapshot, Run } from "./domain.ts";
@@ -232,6 +233,15 @@ export async function repairStatus(store: Storage, projectId: string) {
       ).values())
         links.add(publication.run_id);
     }
+  const expired =
+    store instanceof PostgresStore
+      ? await expiredReviewRuns(
+          store,
+          runs
+            .filter((run) => run.repairResult && !links.has(run.id))
+            .map((run) => run.id),
+        )
+      : new Set<string>();
   return {
     revision: repairRevision(project),
     settings: repairSettingsSchema.parse(
@@ -252,6 +262,7 @@ export async function repairStatus(store: Storage, projectId: string) {
           published: true,
           mergeVerification: r.mergeVerification,
         }),
+        ...(expired.has(r.id) && { reviewExpired: true }),
       })),
     reviewUrl: "#reviews",
   };

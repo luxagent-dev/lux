@@ -200,7 +200,7 @@ import { readRunDiagnostics } from "./run-diagnostics.ts";
 import { MODELS, MODEL_IDS, modelPrice, runModel } from "./models.ts";
 import {
   reviewGithub,
-  listReviews,
+  searchReviews,
   decideReview,
   hostedReviewMedia,
   reviewMedia,
@@ -1261,13 +1261,9 @@ async function handleHostedAPI(
   }
   if (path === "/api/reviews/search" && method === "POST") {
     const input = reviewSearchSchema.parse(await jsonBody(request, 1024));
-    const { api } = await reviewGithub(store, {
-      installationId: input.installationId,
-      repository: input.repository,
-    });
     return send(
       hostedReviewMedia(
-        await listReviews(api, input, store),
+        await searchReviews(store, input),
         input.installationId,
         access ? "/api/v1" : "/api",
         access ? undefined : store.owner,
