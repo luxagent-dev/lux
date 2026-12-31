@@ -433,14 +433,15 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     params: PageOptions,
     _options: { timeout: number },
   ) {
-    const turns = this.turnsFrom(
-      await this.lastSeen(id, async () =>
+    const [session, events] = await Promise.all([
+      this.lastSeen(id, async () =>
         this.normalize(
           await this.call(() => this.anthropic.beta.sessions.retrieve(id)),
         ),
       ),
-      await this.conversation(id),
-    );
+      this.conversation(id),
+    ]);
+    const turns = this.turnsFrom(session, events);
     if (params.order === "desc") turns.reverse();
     const start = params.after
       ? turns.findIndex((t) => t.id === params.after) + 1
@@ -594,21 +595,33 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     return { deleted: true };
   }
   override async listArtifacts(id: string) {
-    let page = await this.call(() =>
-      this.anthropic.beta.files.list({ scope_id: id, limit: 100 }),
-    );
-    const files = [...page.data];
-    for (
-      let read = 1;
-      page.hasNextPage() && read < MAX_ARTIFACT_PAGES;
-      read++
-    ) {
-      const current = page;
-      page = await this.call(() => current.getNextPage());
-      files.push(...page.data);
-    }
-    const session = await this.lastSeen(id, () => this.retrieve(id, false));
-    const turns = this.turnsFrom(session, await this.conversation(id));
+    const listFiles = async () => {
+      let page = await this.call(() =>
+        this.anthropic.beta.files.list({ scope_id: id, limit: 100 }),
+      );
+      const files = [...page.data];
+      for (
+        let read = 1;
+        page.hasNextPage() && read < MAX_ARTIFACT_PAGES;
+        read++
+      ) {
+        const current = page;
+        page = await this.call(() => current.getNextPage());
+        files.push(...page.data);
+      }
+      return { files, more: page.hasNextPage() };
+    };
+    const readTurns = async () => {
+      const session = await this.lastSeen(id, () => this.retrieve(id, false));
+      return {
+        session,
+        turns: this.turnsFrom(session, await this.conversation(id)),
+      };
+    };
+    const [{ files, more }, { session, turns }] = await Promise.all([
+      listFiles(),
+      readTurns(),
+    ]);
     const turn = turns.at(-1);
     ensure(
       turn &&
@@ -638,7 +651,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
           turn_id: turn.id,
           size_bytes: f.size_bytes,
         })),
-      has_more: page.hasNextPage(),
+      has_more: more,
     };
   }
   override async artifactFile(
