@@ -208,7 +208,10 @@ export async function connectorCommand(args: string[]) {
       throw error;
     }
     await file.close();
-    console.log("Connector settings saved. Start it with: lux connector run");
+    console.log(
+      "Connector settings saved. From the Lux checkout, use the same config file to start the connector.",
+    );
+    console.log("bun run lux connector run --config <file>");
     return 0;
   }
 

@@ -338,7 +338,7 @@ try {
       PATH: `${directory}:${process.env.PATH}`,
       LUX_CONNECTOR_TOKEN: identity.token,
     };
-    await exec(
+    const initialized = await exec(
       process.execPath,
       [
         "scripts/connector.ts",
@@ -355,6 +355,10 @@ try {
         target,
       ],
       { env: environment, timeout: 15000 },
+    );
+    assert.match(
+      initialized.stdout,
+      /bun run lux connector run --config <file>/,
     );
     assert.equal((await stat(config)).mode & 0o077, 0);
     const before = JSON.parse(await readFile(config, "utf8"));
