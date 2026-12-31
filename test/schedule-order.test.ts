@@ -321,6 +321,26 @@ test(
           agents.map((a) => a.scheduleWaitingSince),
           Array(4).fill(due),
         );
+        // Once the slot opens, a retry on its last timely check must get
+        // a turn before expired times and times that can wait another tick.
+        await store.query("DELETE FROM lux_jobs WHERE owner=$1", [store.owner]);
+        now += 120000;
+        await store.query(
+          `INSERT INTO lux_records(owner,kind,id,data)
+           SELECT 'clerk:'||gen_random_uuid(),'agent',gen_random_uuid(),
+             $1::jsonb||jsonb_build_object('nextRunAt', $2::bigint -
+               CASE WHEN i<=20 THEN 180000 ELSE 0 END)
+           FROM generate_series(1,40) i`,
+          [schedule, now],
+        );
+        const batch = await dueSchedules(0);
+        const retry = batch.find((row) => row.id === waiting[0]);
+        assert.ok(retry && !retry.defer);
+        await run([retry]);
+        assert.deepEqual(
+          (await store.active()).map((r) => r.agentId),
+          [waiting[0]],
+        );
       },
     );
   },
