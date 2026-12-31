@@ -148,6 +148,17 @@ test(
       await bug(await project({ repairEnabledAt: hours(70) }));
       assert.deepEqual(await tried(), [], "automatic fixes were off");
 
+      const criticalOnly = await project({
+        repairSettings: { enabled: true, minimumSeverity: "critical" },
+      });
+      const critical = await bug(criticalOnly);
+      await store.update("finding", critical, { severity: "critical" });
+      for (let i = 0; i < 20; i++) {
+        const newer = await bug(criticalOnly);
+        await store.update("finding", newer, { severity: "low" });
+      }
+      assert.deepEqual(await tried(), [critical], "skip newer ineligible bugs");
+
       const calm = await project();
       const next = await bug(calm);
       await bug(randomUUID());
