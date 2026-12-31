@@ -1,10 +1,11 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import {
   sharedLogPath,
   sharedFindingPath,
   sharedViewPath,
   pageAddress,
+  takeConnectionRestart,
   pagePath,
   withoutPageTitle,
 } from "../src/page-address.ts";
@@ -209,6 +210,15 @@ test(
         );
         assert.equal(target.href, "https://lux.example/northwind/" + name);
       }
+      for (const provider of ["github", "linear"]) {
+        const query = "?" + provider + "=restart";
+        const page = await openPage(
+          identity(actor),
+          pageAddress("/northwind/agents", query)!,
+        );
+        assert.equal(page?.path, "/northwind/agents" + query);
+        assert.equal(page?.address, "#agents");
+      }
       const id = crypto.randomUUID();
       await f.pool.query(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'project',$2,$3)",
@@ -314,6 +324,14 @@ test(
         logs.path,
         "/northwind/run/1/logs?finding=NOR-1&record=event",
       );
+      const { messageLinks } = await import("../src/message-links.ts");
+      const { PostgresStore } = await import("../src/postgres.ts");
+      const store = new PostgresStore(owner);
+      const sent = await messageLinks("", "slack", store, [
+        agent,
+        run,
+        finding,
+      ]);
       await f.pool.query(
         "UPDATE lux_workspaces SET name='Meadow' WHERE owner=$1",
         [owner],
@@ -321,6 +339,41 @@ test(
       assert.equal(
         (await openPage(identity(member), path))?.path,
         "/meadow/project/1/my-shop",
+      );
+      const current = await messageLinks("", "slack", store, [
+        agent,
+        run,
+        finding,
+      ]);
+      for (const [kind, record, key] of [
+        ["agent", agent, "1"],
+        ["run", run, "1"],
+        ["finding", finding, "NOR-1"],
+      ] as const) {
+        const link = sent.url(kind, record);
+        assert.equal(link, `/northwind/${kind}/${key}`);
+        assert.equal(current.url(kind, record), `/meadow/${kind}/${key}`);
+        assert.ok(current.paths(kind, record).includes(link));
+        assert.equal(
+          (await openPage(identity(member), pageAddress(link)!))?.address,
+          "#" + kind + "/" + record,
+        );
+      }
+      await f.pool.query(
+        "DELETE FROM lux_page_numbers WHERE owner=$1 AND kind='run' AND id=$2",
+        [owner, run],
+      );
+      const fallback = await messageLinks("", "slack", store, [run, finding]);
+      assert.equal(fallback.url("run", run), "/#run/" + run);
+      assert.equal(fallback.url("finding", finding), "/meadow/finding/NOR-1");
+      assert.equal(
+        await oldPageWorkspace(
+          identity(member),
+          "run",
+          run,
+          identity(member).owner,
+        ),
+        "meadow",
       );
       assert.match(
         (await openPage(identity(member), pageAddress("/personal/findings")!))!
@@ -350,6 +403,135 @@ test(
   },
 );
 
+test("a GitHub retry remembers its source once without changing the saved address", () => {
+  for (const [from, source] of [
+    ["agent", "fixes"],
+    ["finding", "fixes"],
+    ["agents", "investigation"],
+    [undefined, "github"],
+  ] as const) {
+    const query = new URLSearchParams("mode=dark&github=restart");
+    if (from) query.set("restartFrom", from);
+    assert.equal(takeConnectionRestart(query), source);
+    assert.equal(query.toString(), "mode=dark");
+    assert.equal(takeConnectionRestart(query), undefined);
+  }
+});
+
+test("removing a connection result keeps the Agents page and its filters", async (t) => {
+  const { installPage, dashboardAddress, knownPath } =
+    await import("../web/address.ts");
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "location");
+  });
+  for (const [provider, result] of [
+    ["github", "restart"],
+    ["linear", "restart"],
+    ["github", "restart-repositories"],
+    ["github", "connected"],
+    ["linear", "connected"],
+    ["linear", "cancelled"],
+    ["linear", "failed"],
+    ["github", "repositories"],
+    ["github", "cancelled"],
+    ["github", "failed"],
+  ] as const) {
+    const url = new URL(
+      "https://lux.example/northwind/agents?mode=dark&sort=name",
+    );
+    url.searchParams.set(provider, result);
+    const record = provider === "github" ? "agentId" : "findingId";
+    if (result === "connected")
+      url.searchParams.set(record, crypto.randomUUID());
+    Object.assign(globalThis, { location: url });
+    const remove = installPage({
+      path: url.pathname + url.search,
+      requested: url.pathname,
+      slug: "northwind",
+      owner: "workspace",
+      address: "#agents?sort=name",
+    });
+    url.searchParams.delete(provider);
+    url.searchParams.delete(record);
+    assert.equal(dashboardAddress(), "#agents?sort=name");
+    url.searchParams.delete("sort");
+    assert.equal(knownPath(), false);
+    remove();
+  }
+});
+
+test("messages leave titles out and recognize an earlier workspace name and run link", async () => {
+  const { messageLinks, mentionsRun } = await import("../src/message-links.ts");
+  const { safeAuthRedirect } = await import("../app/auth-redirect.ts");
+  const run = crypto.randomUUID(),
+    finding = crypto.randomUUID();
+  const rows = [
+    { kind: "run", id: run, key: "12" },
+    { kind: "finding", id: finding, key: "NOR-4" },
+    { kind: "agent", id: crypto.randomUUID(), key: "7" },
+    { kind: "project", id: crypto.randomUUID(), key: "3" },
+    { kind: "check", id: crypto.randomUUID(), key: "5" },
+  ] as const;
+  const store = {
+    owner: "one",
+    query: async (sql: string) => ({
+      rows: sql.includes("lux_page_numbers")
+        ? rows
+        : [{ slug: "meadow", former: ["northwind"] }],
+    }),
+  };
+  const origin = "https://lux.example/";
+  const records =
+    store as unknown as import("../src/postgres.ts").PostgresStore;
+  const github = await messageLinks(origin, "github");
+  assert.equal(github.url("finding", finding), origin + "#finding/" + finding);
+  assert.equal(github.url("check", run), origin + "#check/" + run);
+  for (const destination of [
+    "email",
+    "slack",
+    "discord",
+    "linear",
+    "jira",
+    "webhook",
+    "cli",
+    "export",
+  ] as const) {
+    const links = await messageLinks(origin, destination, records, [
+      run,
+      finding,
+    ]);
+    assert.equal(
+      links.url("finding", finding),
+      origin + "meadow/finding/NOR-4",
+    );
+    assert.equal(links.url("run", run), origin + "meadow/run/12");
+  }
+  const links = await messageLinks(
+    origin,
+    "slack",
+    records,
+    rows.map((row) => row.id),
+  );
+  for (const { kind, id, key } of rows) {
+    for (const path of links.paths(kind, id)) {
+      assert.equal(safeAuthRedirect(path), path);
+      if (path.startsWith("/#")) assert.equal(path, `/#${kind}/${id}`);
+      else {
+        const page = pageAddress(path)!;
+        assert.deepEqual(page.record, { kind, key });
+        assert.equal(
+          pagePath(page.workspace, page.route, page.query, page.record),
+          path,
+        );
+      }
+    }
+  }
+  const paths = links.paths("run", run);
+  for (const link of ["/meadow/run/12", "/northwind/run/12", "/#run/" + run])
+    assert.ok(mentionsRun("<https://lux.example" + link + "|Running>", paths));
+  assert.equal(mentionsRun("/meadow/run/123", paths), false);
+  assert.equal(mentionsRun("/meadow/run/123 and /meadow/run/12", paths), true);
+});
 test("changing the theme keeps the open review and restoring the path finds it again", async (t) => {
   const { installPage, dashboardAddress, knownPath } =
     await import("../web/address.ts");
@@ -439,10 +621,10 @@ test("every sign-in handoff leaves the private title behind", async () => {
   }
 });
 
-test("theme links open the readable page while callback addresses stay intact", async (t) => {
+async function followLinks(t: TestContext, path: string) {
   const { clearPagePaths } = await import("../web/address.ts");
   const { followPagePaths } = await import("../web/page-paths.ts");
-  const here = new URL("https://lux.example/?mode=dark#runs");
+  const here = new URL(path, "https://lux.example");
   const events = new EventTarget();
   class BrowserHistory {
     replaceState(_state: unknown, _title: string, url: string) {
@@ -485,6 +667,33 @@ test("theme links open the readable page while callback addresses stay intact", 
     },
   );
 
+  return { here, events };
+}
+
+test("Back from a words-only link keeps all findings selected", async (t) => {
+  const { dashboardAddress } = await import("../web/address.ts");
+  const all = "/northwind/findings?snooze=all";
+  const { here, events } = await followLinks(t, all);
+  events.dispatchEvent(new Event("popstate"));
+  here.hash = "#findings?search=coffee";
+  events.dispatchEvent(new Event("hashchange"));
+  assert.equal(here.href, here.origin + all + "#?search=coffee");
+  here.hash = "";
+  events.dispatchEvent(new Event("popstate"));
+  assert.equal(dashboardAddress(), "#findings?snooze=all");
+
+  here.hash = "#findings";
+  events.dispatchEvent(new Event("hashchange"));
+  assert.equal(dashboardAddress(), "#findings");
+  here.hash = "#findings?severity=high&search=coffee";
+  events.dispatchEvent(new Event("hashchange"));
+  here.hash = "";
+  events.dispatchEvent(new Event("popstate"));
+  assert.equal(dashboardAddress(), "#findings?severity=high");
+});
+
+test("theme links open the readable page while callback addresses stay intact", async (t) => {
+  const { here, events } = await followLinks(t, "/?mode=dark#runs");
   assert.equal(here.href, "https://lux.example/northwind/runs?mode=dark");
   here.href = "https://lux.example/";
   events.dispatchEvent(new Event("popstate"));
@@ -780,4 +989,75 @@ test("Search is a page only at the root or under a workspace", async (t) => {
       remove();
     }
   }
+});
+
+test("signing in returns to the page without the words typed into search", async () => {
+  const { safeAuthRedirect, authUrl, sessionEndedUrl } =
+    await import("../app/auth-redirect.ts");
+  for (const [path, expected] of [
+    [
+      "/team/search#search?q=two+words&type=finding",
+      "/team/search#search?type=finding",
+    ],
+    ["/team/search?q=words", "/team/search"],
+    ["/search#search?q=words", "/search#search"],
+    ["/#search?q=words", "/#search"],
+    [
+      "/team/findings?severity=low#?search=words",
+      "/team/findings?severity=low",
+    ],
+    ["/team/findings?search=words&severity=low", "/team/findings?severity=low"],
+    ["/#findings?search=words&severity=low", "/#findings?severity=low"],
+    ["/team/project/3/title?search=words", "/team/project/3"],
+    ["/team?search=words#findings?search=more&search=words", "/team#findings"],
+  ] as const) {
+    for (const link of [
+      sessionEndedUrl(path),
+      authUrl("/sign-in", path),
+      authUrl("/sso/start", path),
+    ]) {
+      assert.equal(
+        new URL(link, "https://lux.example").searchParams.get("redirect_url"),
+        expected,
+      );
+    }
+    assert.equal(safeAuthRedirect(path), expected);
+  }
+});
+
+test("finding links keep only the words behind the hash", async (t) => {
+  const { dashboardHash, installPage } = await import("../web/address.ts");
+  const filters = new URLSearchParams({
+    search: "tea & cake",
+    severity: "high",
+  });
+  const suffix = "?severity=high#?search=tea+%26+cake";
+  assert.equal(
+    pagePath("team", "findings", filters),
+    "/team/findings" + suffix,
+  );
+  const path = "/team/project/3";
+  const here = new URL(path + suffix, "https://example.test");
+  const address = "#findings?workspaceOwner=one&projectId=id&severity=high";
+  assert.equal(
+    sharedViewPath(here, address, address + "&search=tea+%26+cake"),
+    path + suffix,
+  );
+  Object.assign(globalThis, { location: here });
+  const clear = installPage({
+    path: path + "?severity=high",
+    requested: path,
+    slug: "team",
+    owner: "one",
+    address,
+  });
+  t.after(() => {
+    clear();
+    Reflect.deleteProperty(globalThis, "location");
+  });
+  assert.equal(dashboardHash(), address + "&search=tea+%26+cake");
+  here.hash = "#?search=coffee";
+  assert.equal(dashboardHash(), address + "&search=coffee");
+  here.hash = "";
+  assert.equal(dashboardHash(), address);
 });

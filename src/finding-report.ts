@@ -7,11 +7,12 @@ import { compactBrowserEvidence } from "./browser-observation.ts";
 import {
   ensure,
   redact,
+  redactor,
   activityDetailsSchema,
   traceStepSchema,
   evidenceText,
 } from "./domain.ts";
-import type { Evidence, Finding, Observation } from "./domain.ts";
+import type { Evidence, Finding, Observation, Redact } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 
 export const screenshotSchema = z
@@ -87,12 +88,12 @@ export type AttachmentSelection = z.infer<
   typeof attachmentSelectionSchema
 >["attachments"];
 
-function reportUrl(value: unknown): string {
+function reportUrl(value: unknown, clean: Redact = redact): string {
   if (typeof value !== "string") return "";
   try {
     const url = new URL(value);
     if (!["http:", "https:"].includes(url.protocol)) return "";
-    return redact(url.origin + url.pathname);
+    return clean(url.origin + url.pathname);
   } catch {
     return "";
   }
@@ -103,8 +104,17 @@ export async function reportAttachments(
   selected: AttachmentSelection,
 ) {
   const attachments = [];
-  for (const item of selected) {
-    const evidence = await store.get("evidence", item.evidenceId);
+  const records: Promise<Evidence>[] = [];
+  for (const [index, item] of selected.entries()) {
+    // Each record can hold a picture, so download a few at a time.
+    if (index % 8 === 0)
+      for (const { evidenceId } of selected.slice(index, index + 8)) {
+        const record = (async () => store.get("evidence", evidenceId))();
+        // The first problem in the list is the one reported, below.
+        record.catch(() => {});
+        records.push(record);
+      }
+    const evidence = await records[index]!;
     ensure(
       evidence.runId === finding.runId,
       "Attachment is outside this finding's run.",
@@ -148,13 +158,15 @@ export async function saveAttachments(
   input: unknown,
 ) {
   const { attachments } = attachmentSelectionSchema.parse(input);
-  return store.transaction(async () => {
-    const finding = await store.get("finding", findingId);
-    await reportAttachments(store, finding, attachments);
-    return store.update("finding", findingId, {
-      reportAttachments: attachments,
-    });
-  });
+  // A saved record never changes, so the workspace is not held for the downloads.
+  await reportAttachments(
+    store,
+    await store.get("finding", findingId),
+    attachments,
+  );
+  return store.transaction(async () =>
+    store.update("finding", findingId, { reportAttachments: attachments }),
+  );
 }
 export async function findingReport(store: Storage, findingId: string) {
   const raw = await store.get("finding", findingId);
@@ -168,7 +180,11 @@ export async function findingReport(store: Storage, findingId: string) {
   const selected = finding.reportAttachments ?? [];
   const available = new Set(
     selected.length
-      ? (await store.forRun("evidence", finding.runId, false)).map((e) => e.id)
+      ? (
+          await store.forRun("evidence", finding.runId, false, {
+            ids: selected.map((item) => item.evidenceId),
+          })
+        ).map((e) => e.id)
       : [],
   );
   return {
@@ -181,8 +197,8 @@ export async function findingReport(store: Storage, findingId: string) {
     ),
   };
 }
-export function findingReportFields(finding: Finding) {
-  return redact({
+export function findingReportFields(finding: Finding, clean = redactor()) {
+  return clean({
     id: finding.id,
     originalFindingId: finding.duplicateOf || finding.id,
     duplicateReason: finding.duplicateReason,
@@ -194,12 +210,14 @@ export function findingReportFields(finding: Finding) {
     verificationStatus: findingVerificationLabel(finding),
     verificationRunId: finding.verificationRunId,
     verifiedAt: finding.verifiedAt,
-    surface: reportUrl(finding.surface) || redact(finding.surface),
+    surface: reportUrl(finding.surface, clean) || clean(finding.surface),
     expected: finding.expected,
     basis: finding.basis,
     actual: finding.actual,
     steps: finding.steps,
     ...(finding.impact ? { impact: finding.impact } : {}),
+    ...(finding.rootCause ? { rootCause: finding.rootCause } : {}),
+    ...(finding.sourceCode ? { sourceCode: finding.sourceCode } : {}),
     ...(finding.suggestedFix ? { suggestedFix: finding.suggestedFix } : {}),
     ...(finding.note ? { note: finding.note } : {}),
     evidenceIds: finding.evidenceIds,

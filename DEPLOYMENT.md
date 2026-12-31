@@ -36,16 +36,81 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 - Provider cancellation is confirmed before cleanup is reported. Uncertain cleanup remains pending.
 - Browser identities, cookies, and generated passwords stay in worker memory. A lost worker does not trigger automatic replay. Cleanup that needs lost authentication remains unresolved. After the run ends, a user can close a blocked run after manual review; this does not certify cleanup.
 - S3 stores immutable JSON evidence bodies. PostgreSQL stores metadata and SHA-256 hashes. Reads check ownership and content integrity. Downloads require a user session. Findings remain after evidence expires.
+- To investigate repositories, the server must reach `github.com` and `raw.githubusercontent.com` over HTTPS. It needs no GitHub token for public repositories. The dashboard offers **Connect GitHub** only when the server has a GitHub App. Without one, people enter a repository's address.
 - Hosted targets cannot use private or metadata network addresses. Enter only targets that you are authorized to test.
+
+## Agent outcomes
+
+Apply migration 107 before upgrading the server. Private repositories remain excluded from pull tracking even when `LUX_PRIVATE_REPOSITORIES` is on. The existing cron refreshes public fixes through `api.github.com` over HTTPS. Subscribe the existing GitHub App to `pull_request` and `pull_request_review` for earlier checks. A signed delivery queues a known public pull by GitHub ID and costs no API requests. The subsequent refresh uses the same budget as a scheduled check. Public pulls without an installation rely on scheduled checks.
+
+Use the internal database views only within an authorized workspace. Always filter by `owner`. There is no customer endpoint or external analytics feed.
+
+- `lux_outcome_runs` includes failed runs and runs without a pull request. It reads the available model and worker estimates in millionths of a US dollar. Missing values stay null. The control build identifies the server that created the run. Earlier runs have no recorded build.
+- `lux_outcome_findings` links findings to discovery runs. Its `verified_at` records the latest completed check that reproduced the bug across the finding and its duplicates, or the original verification time if no check reproduced it. `lux_outcome_publications` links each published revision to its repair run and original finding. Tracking starts when Lux saves a publication or recovers one after a timeout. Earlier results remain on their runs. There is no automatic backfill. Recover an older link only if the retained repair record identifies the exact public pull and revision, finding and discovery run in the same workspace.
+- `lux_outcome_current` separates discovery credit, fix credit and context. Native fixes start with unknown context. `lux_outcome_decisions` stores event and review IDs, times, revisions and evidence references. A rejection applies only to its exact closure. A revert requires explicit evidence dated at or after a merge. Unexplained closures keep an unknown reason.
+- Run and finding views follow their source records. The evidence sweep removes publication links when either run expires. Deleting a run or finding removes its links. The last link removes the pull and its history. Account deletion clears the workspace's tracked pulls.
+
+### Import a public catalog
+
+Keep the file outside the checkout. Use current public GitHub links. If a repository moves, Lux follows GitHub’s redirect after verifying the public base repository. Once saved, the pull ID must match on every refresh. If two addresses identify the same pull in one workspace, Lux keeps the existing link. When both addresses are new in a batch, the first entry wins. Only the duplicate retries.
+
+Dry runs validate the file and count entries offline. For a write, set `LUX_OUTCOME_DATABASE_URL` in the importing process to the intended migrated database. The importer prints counts only.
+
+```sh
+node scripts/import-outcomes.ts "$CATALOG" --dry-run
+node scripts/import-outcomes.ts "$CATALOG" --apply
+```
+
+An identical import adds nothing. A conflicting entry rolls back the batch. Catalog records live under `__public_catalog__` until an operator removes them. External IDs never create workspace links.
+
+### Record a maintainer’s reason
+
+GitHub supplies review states and closure times. Lux does not analyze comments. If a maintainer gives an explicit reason, an operator can add an annotation to the public catalog and import it again. Use the exact GitHub closure time for `closedAt` and the time of the cited evidence for `at`. For example, this fictional entry records a duplicate without claiming discovery or fix credit.
+
+```json
+[
+  {
+    "url": "https://github.com/example/project/pull/42",
+    "context": "organic",
+    "submitter": "contributor",
+    "credit": { "basis": "unverified", "generator": "unknown" },
+    "annotations": [
+      {
+        "kind": "rejection",
+        "reason": "duplicate",
+        "closedAt": "2026-01-09T12:00:00Z",
+        "at": "2026-01-09T11:58:00Z",
+        "evidence": "https://github.com/example/project/pull/42#issuecomment-123"
+      }
+    ]
+  }
+]
+```
+
+Reopening the pull ends that rejection. Without explicit evidence, leave the reason unknown. Catalog annotations stay separate from workspace publications. There is no workspace annotation tool.
+
+### Choose a refresh budget
+
+- **Anonymous REST** is the default. Lux reserves up to four requests per dispatch and 48 per hour across all workspaces. Each page, redirect and conditional request counts. An unchanged pull with a recent timeline check skips the timeline for up to a week unless a webhook requests a check. At 10,000 due pulls, one request each takes at least 8.7 days at that rate. A pull and one timeline page each take about 17.4 days.
+- **Batched GraphQL** uses an existing operator’s GitHub App user connection. With their consent, set `LUX_OUTCOME_GITHUB_CONNECTION` on the dispatcher to the operator’s workspace owner key and installation ID, for example `clerk:user_example/123`. Lux checks the current operator role before each batch. This shares their GitHub quota. Lux accepts only public results and pauses until reset when 500 points or fewer remain. Unset the selector to restore anonymous reads.
+
+With one successful batch of 25 pulls each minute and up to 50 selected timeline events per pull, 10,000 pulls take 400 batches or 6 hours 40 minutes. Extra pages, retries, rate limits and busy dispatchers extend that time. Up to 12 slots favor notifications. The rest take the oldest due work. Anonymous reads alternate priority with oldest due work.
+
+Open pulls come due after 12 hours, daily after a week without updates and every three days after a month. Closed pulls come due weekly and merged pulls every 30 days. Failed checks retry after five minutes with exponential backoff up to one day.
+
+Routine future checks leave an idle database asleep until the next scheduled wake, up to six hours later. A due backlog, webhook, retry or expired lease can wake it sooner. Sustained work can keep the database running. At a constant 0.25 compute units, a 400-minute sweep on an otherwise idle server adds about 1.67 compute unit hours before the idle timeout. See [Neon pricing](https://neon.com/pricing) and [scale to zero](https://neon.com/docs/introduction/scale-to-zero).
+
+Operators can run `SELECT * FROM lux_outcome_backlog` to inspect queue depth, oldest wait, retries and quota across workspaces. If `last_error` is `connection`, check the selected operator’s authorization. If it is `rate_limit`, check `resume_at`.
+
+A local PostgreSQL 17 sample with 10,000 synthetic pulls and 100,000 commit events used about 34 MiB including indexes. This excludes publication links, existing run data, database churn, backups and compute. Tracking requires no model calls or extra services.
 
 ## Repository checks
 
+Start with the [contributor checks](CONTRIBUTING.md#setup). Use these commands to check the hosted build and worker image.
+
 ```sh
-bun run check
-LUX_TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/lux_test_hosted bun run test
 bun run build
 bun run build:local
-bun run test:browser
 LUX_TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/lux_test_hosted bun run test:hosted-browser
 podman build -f Dockerfile.worker -t lux-worker:test .
 ```

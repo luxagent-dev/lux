@@ -19,9 +19,26 @@ async function execute(request: NextRequest) {
       undefined,
       async (context) => context.owner,
     );
+    const returnTo = [
+      "reviews",
+      "checks",
+      "repositories",
+      "repositories-agents",
+    ].find((page) => page === request.nextUrl.searchParams.get("returnTo"));
+    const restartFrom = request.nextUrl.searchParams.get("restartFrom");
     const { url, cookie } = installationStart(
       workspace,
       request.nextUrl.searchParams.get("agentId") || undefined,
+      identity.owner,
+      returnTo,
+      restartFrom === "agent" || restartFrom === "finding"
+        ? {
+            kind: restartFrom,
+            id: request.nextUrl.searchParams.get("restartId") ?? "",
+          }
+        : restartFrom === "agents" && returnTo === "repositories"
+          ? { kind: "agents" }
+          : undefined,
     );
     const response = NextResponse.redirect(url);
     response.cookies.set("lux_github_install", cookie, {
@@ -31,19 +48,14 @@ async function execute(request: NextRequest) {
       path: "/api/integrations/github",
       maxAge: 600,
     });
-    response.cookies.set(
-      "lux_github_return",
-      ["reviews", "checks"].find(
-        (page) => page === request.nextUrl.searchParams.get("returnTo"),
-      ) ?? "",
-      {
-        httpOnly: true,
-        secure: new URL(appOrigin()).protocol === "https:",
-        sameSite: "lax",
-        path: "/api/integrations/github",
-        maxAge: 600,
-      },
-    );
+    // A cancellation may come back without state.
+    response.cookies.set("lux_github_return", returnTo ?? "", {
+      httpOnly: true,
+      secure: new URL(appOrigin()).protocol === "https:",
+      sameSite: "lax",
+      path: "/api/integrations/github",
+      maxAge: 600,
+    });
     return response;
   } catch (error) {
     return failure(error);

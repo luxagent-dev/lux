@@ -1,6 +1,6 @@
 import { TOKEN_CREATOR_ACTIVE } from "./administrator-conditions.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
-import { isOperator } from "./account-allowances.ts";
+import { isOperator } from "./operator-access.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { database, PostgresStore } from "./postgres.ts";
@@ -80,7 +80,13 @@ export async function authenticateCustomer(
     "This API token is invalid, expired, or revoked. Create a new token and reconnect with it.",
     401,
   );
-  return { ...result.rows[0], kind: "token" };
+  // A person's own token has neither, and the database says so with null.
+  const { serviceAccountId, role, ...access } = result.rows[0];
+  return {
+    ...access,
+    ...(serviceAccountId ? { serviceAccountId, role } : {}),
+    kind: "token",
+  };
 }
 
 export function requiredScope(
@@ -94,11 +100,6 @@ export function requiredScope(
   )
     return "billing";
   if (
-    path === "/operator/workspace-billing" ||
-    path === "/operator/workspace-allowance"
-  )
-    return "observe";
-  if (
     path.startsWith("/workspace/audit") ||
     path.startsWith("/workspace/data/deletions")
   )
@@ -106,17 +107,17 @@ export function requiredScope(
   if (/^\/workspace\/service-accounts\/[^/]+\/tokens$/.test(path))
     return "admin";
   if (path === "/workspace/invitations/accept") return "write";
+  // Only someone who may save an investigation needs to look up its branches.
+  if (path === "/repositories/branches") return "write";
+  // A private repository shows its code to the workspace, so adding one takes the
+  // same permission as connecting GitHub.
+  if (/^\/repositories\/private(?:\/|$)/.test(path)) return "credentials";
   if (path === "/workspace/invitations/preview") return "read";
   if (path === "/workspace" || path.startsWith("/workspace/"))
     return method === "GET" ? "read" : "admin";
   if (path === "/operator/cleanup/acknowledge" && method === "POST")
     return "cleanup";
-  if (
-    /\/operator\/(?:logs(?:\/|$)|health$|overview$|runs$|shared-runs(?:\/|$)|accounts(?:\/|$)|workspace-sso(?:\/|$))/.test(
-      path,
-    )
-  )
-    return "observe";
+  if (path.startsWith("/operator/")) return "observe";
   if (
     method === "POST" &&
     [
@@ -178,13 +179,13 @@ export async function createToken(store: PostgresStore, input: unknown) {
     "Create workspace tokens under a service account.",
     409,
   );
-  ensure(
-    !data.scopes.includes("observe") || isOperator(store.owner),
-    "Operator access is required for platform logs.",
-    403,
-  );
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
+    ensure(
+      !data.scopes.includes("observe") || (await isOperator(store)),
+      "Operator access is required for platform logs.",
+      403,
+    );
     const count = await store.query(
       "SELECT count(*)::int AS n FROM lux_customer_tokens WHERE owner=$1 AND revoked_at IS NULL AND expires_at>now()",
       [store.owner],

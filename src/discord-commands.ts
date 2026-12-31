@@ -1,12 +1,21 @@
+import type { MessageLinks } from "./message-links.ts";
+import { isPrivateFinding } from "./shared-finding.ts";
+import {
+  commandTarget,
+  sameProjectOrigin,
+  typedAddress,
+  typedAddressMessage,
+  wholeRepositoryMessage,
+} from "./repository-address.ts";
+import { modelInput } from "./model-input.ts";
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { centsText } from "./pricing.ts";
 import { publicReasons } from "./public-reason.ts";
 import { modelCommandResult } from "./model-command.ts";
-import { DEFAULT_MODEL } from "./models.ts";
 import { discordModelSelectionSchema } from "./discord-model-selection.ts";
 import { resolveAdvancedCommand } from "./advanced-command.ts";
-import { MODEL_IDS, PROVIDERS, modelProvider } from "./models.ts";
-import type { ProviderId } from "./models.ts";
+import { PROVIDERS, modelProvider, runModel } from "./models.ts";
+import type { ModelId, ProviderId } from "./models.ts";
 import { providerKeyIdSchema } from "./provider-key-inputs.ts";
 import { scheduleEnabled, previewSchedule } from "./schedule.ts";
 import {
@@ -199,7 +208,8 @@ export function createAgentInput(
   rawTask?: string,
   rule?: z.infer<typeof ruleSchema>,
 ) {
-  const url = new URL(rawUrl.trim().replace(/^<|>$/g, ""));
+  const url = typedAddress(rawUrl);
+  ensure(url, typedAddressMessage);
   ensure(
     ["https:", "http:"].includes(url.protocol) &&
       !url.username &&
@@ -208,13 +218,16 @@ export function createAgentInput(
       !url.hash,
     "Use an HTTP(S) URL without credentials, query, or fragment.",
   );
+  const target = commandTarget(url);
+  ensure(target, wholeRepositoryMessage);
+  const task = rawTask === undefined ? target.task : rawTask.trim();
   const agent = agentDraftSchema.parse({
-    name: rawName === undefined ? url.hostname.slice(0, 200) : rawName.trim(),
-    ...(rawTask === undefined ? {} : { task: rawTask.trim() }),
+    name: rawName === undefined ? target.name.slice(0, 200) : rawName.trim(),
+    ...(task === undefined ? {} : { task }),
     rules: rule ? [rule] : [],
     intervalMinutes: 0,
   });
-  return { origin: url.origin, agent };
+  return { origin: target.origin, agent };
 }
 export type RunReport = {
   events?: Activity[];
@@ -249,7 +262,7 @@ export function reportText(report: RunReport, origin: string) {
             )
             .join("\n")}`
         : run.state === "blocked"
-          ? "Testing was blocked."
+          ? "The run was blocked."
           : "No bugs found in this run.",
     ...(bugs.length > 5
       ? [
@@ -262,7 +275,7 @@ export function reportText(report: RunReport, origin: string) {
     `Coverage: ${coverage.filter((c) => c.status === "passed").length} passed, ${coverage.filter((c) => c.status === "bug").length} bug, ${coverage.filter((c) => c.status === "blocked").length} blocked, ${coverage.filter((c) => c.status === "planned").length} untested.`,
     `${run.actions} actions. Cleanup: ${resources.filter((r) => r.state !== "complete").length} resource(s) outstanding. Worker: ${worker?.state || "unknown"}.`,
     ...(["stopped", "failed", "blocked"].includes(run.state)
-      ? ["This run did not complete all planned tests."]
+      ? ["This run did not finish everything it planned."]
       : []),
     ...(stopReason
       ? [`Stop reason: ${safeText(stopReason).slice(0, 250)}`]
@@ -343,12 +356,56 @@ export type BillingKey = {
   isDefault: boolean;
 };
 export type CommandResult = {
+  links?: MessageLinks;
   channelId?: string;
   text: string;
   runId?: string;
   card?: DiscordCard;
 };
 export async function executeDiscordCommand(
+  api: Pick<LuxDiscordAPI, "request" | "origin"> & {
+    links?: (ids: string[]) => Promise<MessageLinks>;
+  },
+  input: DiscordCommand,
+  requestId: string,
+): Promise<CommandResult> {
+  const result = await commandResult(api, input, requestId);
+  if (!api.links) return result;
+  const ids: string[] = [];
+  const view = result.card;
+  if (view && "run" in view) {
+    const run = view.run;
+    ids.push(run.id, run.agentId);
+    const check = run.nativeCheck || run.fixCheck;
+    if (check) ids.push(check.findingId);
+  }
+  if (view?.kind === "findings" && view.finding)
+    ids.push(view.finding.duplicateOf || view.finding.id);
+  if (view?.kind === "agent" || view?.kind === "settings")
+    ids.push(view.agent.id);
+  const addresses = /\/#(run|agent|finding)\/([a-f0-9-]{36})/gi;
+  for (const match of result.text.matchAll(addresses)) ids.push(match[2]!);
+  if (!ids.length) return result;
+  const links = await api.links(ids);
+  return {
+    ...result,
+    links,
+    text: result.text.replace(
+      addresses,
+      (
+        match: string,
+        kind: "run" | "agent" | "finding",
+        id: string,
+        offset: number,
+      ) =>
+        result.text.slice(0, offset).endsWith(api.origin)
+          ? links.url(kind, id).slice(api.origin.length)
+          : match,
+    ),
+  };
+}
+
+async function commandResult(
   api: Pick<LuxDiscordAPI, "request" | "origin">,
   input: DiscordCommand,
   requestId: string,
@@ -424,14 +481,18 @@ export async function executeDiscordCommand(
     }
     if (["models", "model", "default-model", "config"].includes(name)) {
       const text = modelCommandResult(advanced.path, result);
-      if (text && name === "default-model")
+      if (text && name === "default-model") {
+        const { model } = result as { model?: ModelId };
         return {
           text: safeText(text),
-          card: {
-            kind: "default-model",
-            model: (result as { model?: string }).model || DEFAULT_MODEL,
-          },
+          card: model
+            ? { kind: "default-model", model: runModel(model) }
+            : {
+                kind: "default-model-draft",
+                selection: { state: "needs-model", provider: "openai" },
+              },
         };
+      }
       if (text) return { text: safeText(text) };
     }
     const json = JSON.stringify(result, null, 2);
@@ -455,9 +516,10 @@ export async function executeDiscordCommand(
     return {
       text: feed.items.length
         ? feed.items
-            .map(
-              (finding) =>
-                `${safeText(finding.title).slice(0, 200)}\n${excerpt(finding.impact)}\nSuggested fix: ${excerpt(finding.suggestedFix)}\n${api.origin}/#finding/${finding.id}`,
+            .map((finding) =>
+              isPrivateFinding(finding)
+                ? `${safeText(finding.title).slice(0, 200)}\n${api.origin}/#finding/${finding.id}`
+                : `${safeText(finding.title).slice(0, 200)}\n${excerpt(finding.impact)}\nSuggested fix: ${excerpt(finding.suggestedFix)}\n${api.origin}/#finding/${finding.id}`,
             )
             .join("\n\n") +
           (feed.total > (page + 1) * 2 ? `\n\nMore: @Lux feed ${page + 1}` : "")
@@ -621,7 +683,7 @@ export async function executeDiscordCommand(
       .object({
         url: z.string(),
         instructions: z.string().max(4000).default(""),
-        model: z.union([z.literal("default"), z.enum(MODEL_IDS)]),
+        model: z.union([z.literal("default"), modelInput]),
         key: z.union([
           z.literal("default"),
           z
@@ -721,7 +783,7 @@ export async function executeDiscordCommand(
       : createInput(argument);
     const projects = await api.request<Project[]>("/projects");
     const project =
-      projects.find((p) => p.origin === origin) ||
+      projects.find((p) => sameProjectOrigin(p.origin, origin)) ||
       (await api.request<Project>(
         "/projects",
         "POST",

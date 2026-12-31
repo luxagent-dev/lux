@@ -1,10 +1,10 @@
 import { Button } from "./arc/button.tsx";
 import { Menu } from "./arc/menu.tsx";
 import { AgentIcon, NewIcon, PlusIcon } from "./icons.tsx";
-import { ControlTooltip } from "./ui.tsx";
+import { ControlTooltip, useClientReady } from "./ui.tsx";
 import type { State } from "./model.ts";
 
-/** Starts a run of an agent the workspace already has, or makes a new agent. */
+/** Starts a run of an agent the workspace already has, or adds a new one. */
 export function NewRunMenu({
   agents,
   start,
@@ -18,6 +18,7 @@ export function NewRunMenu({
   create?: () => void;
   align?: "start" | "end";
 }) {
+  const ready = useClientReady();
   if (!agents.length && !create) return null;
   return (
     <Menu>
@@ -29,6 +30,8 @@ export function NewRunMenu({
               shape="square"
               className="frame-action"
               aria-label="Run an agent"
+              // Nothing can open it until the page handles clicks.
+              disabled={!ready}
               icon={<NewIcon size={17} />}
             />
           }
@@ -52,7 +55,7 @@ export function NewRunMenu({
         {agents.length && create ? <Menu.Separator /> : null}
         {create ? (
           <Menu.Item icon={<PlusIcon />} onClick={create}>
-            Create agent
+            New investigation
           </Menu.Item>
         ) : null}
       </Menu.Content>

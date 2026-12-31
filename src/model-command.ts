@@ -1,7 +1,7 @@
 import {
-  DEFAULT_MODEL,
+  runModel,
+  currentModel,
   MODELS,
-  MODEL_IDS,
   PROVIDERS,
   modelProvider,
   type ModelId,
@@ -9,11 +9,11 @@ import {
 
 export function acceptedModel(value: string): ModelId {
   const normalized = value.trim().toLowerCase();
-  const id = MODEL_IDS.find(
+  const id = (Object.keys(MODELS) as ModelId[]).find(
     (id) => id === normalized || MODELS[id].name.toLowerCase() === normalized,
   );
   if (!id) throw Error("Unknown model. Run models to see accepted model IDs.");
-  return id;
+  return currentModel(id);
 }
 
 // Double quotes preserve agent and model names in chat and the web command box.
@@ -51,13 +51,15 @@ export function modelCommandResult(
       .join("\n\n");
   }
   if (path === "/account/launch-defaults") {
-    const model = (data as { model?: ModelId }).model || DEFAULT_MODEL;
+    const { model } = data as { model?: ModelId };
+    if (!model)
+      return "No default model chosen. New agents use a model that your keys or Lux credits can pay for.";
     return `Default model for new agents: ${MODELS[model]?.name || model} (${PROVIDERS[modelProvider(model)]}).`;
   }
   if (/^\/agents\/[^/]+$/.test(path)) {
     const agent = data as { name?: string; model?: ModelId };
     if (!agent.name) return;
-    const model = agent.model || DEFAULT_MODEL;
+    const model = runModel(agent.model);
     return `${agent.name}: ${MODELS[model]?.name || model} for future runs.`;
   }
 }

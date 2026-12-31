@@ -1,5 +1,6 @@
+import { messageLinks } from "./message-links.ts";
 import { appOrigin } from "./agent-oauth.ts";
-import { ensure, redact } from "./domain.ts";
+import { ensure, redactor } from "./domain.ts";
 import { validFindingDates } from "./finding-dates.ts";
 import { findingQueueQueryBaseSchema } from "./finding-query.ts";
 import { listFindingQueue } from "./finding-queue.ts";
@@ -44,7 +45,7 @@ export function csvCell(value: unknown) {
 }
 
 // Uses the inbox query, so an export matches what the reader can filter and
-// see. Reads pages of the existing listing in sequence; no extra query path.
+// see. The first page counts the findings; one more read gets the rest.
 export async function exportFindingQueue(
   store: PostgresStore,
   raw: unknown,
@@ -62,21 +63,28 @@ export async function exportFindingQueue(
     413,
   );
   const items = [...first.items];
-  for (let page = 2; items.length < first.total; page++) {
-    const next = await listFindingQueue(
+  if (first.total > PAGE) {
+    const rest = await listFindingQueue(
       store,
-      { ...query, page, pageSize: PAGE },
+      { ...query, page: 2, pageSize: PAGE },
       reader,
+      MAX_ROWS - PAGE,
     );
-    if (!next.items.length) break;
-    items.push(...next.items);
+    items.push(...rest.items);
   }
   const states = new Map(
     first.workflow.map((state) => [state.key, state.name]),
   );
   const origin = appOrigin();
+  const links = await messageLinks(
+    origin,
+    "export",
+    store,
+    items.map((item) => item.duplicateOf || item.id),
+  );
+  const clean = redactor();
   const rows = items.map((item) => {
-    const safe = findingReportFields(item);
+    const safe = findingReportFields(item, clean);
     return [
       item.id,
       safe.title,
@@ -94,10 +102,10 @@ export async function exportFindingQueue(
       safe.impact,
       safe.suggestedFix,
       safe.note,
-      redact(item.notABugReason),
+      clean(item.notABugReason),
       item.observationCount,
       item.createdAt,
-      `${origin}/#finding/${item.duplicateOf || item.id}`,
+      links.url("finding", item.duplicateOf || item.id),
     ];
   });
   const body = [

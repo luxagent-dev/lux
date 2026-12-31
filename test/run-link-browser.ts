@@ -3,12 +3,15 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
+import { refuseClerk } from "./clerk-build-fixture.ts";
+import { homepageSignIn } from "./homepage-sign-in.ts";
 import { performanceNext } from "./performance-next.ts";
 
 // Failure cases: fragments never reach the server; sign-in loses the run or
 // query; public anchors redirect; hash-only navigation is missed; an existing
 // session loops through sign-in; signed-out visitors can read protected runs.
 // Check findings queue invitation returns on phone and desktop.
+// Opening a run looks up its readable address more than once.
 const output = "test-results/run-link";
 await mkdir(output, { recursive: true });
 const app = await performanceNext(".");
@@ -53,12 +56,8 @@ try {
   try {
     // Clerk's external login is not mocked as a successful login. Verify
     // the redirect contract, then use the real server session verifier.
-    await context.route(`${app.clerkIssuer}/**`, (route) => route.abort());
+    await context.route(`${app.clerkIssuer}/**`, refuseClerk);
     const page = await context.newPage();
-    // The landing page also links to sign-in from its footer.
-    const headerSignIn = page
-      .getByRole("navigation", { name: "Primary" })
-      .getByRole("link", { name: "Sign in", exact: true });
     // A signed-out person who opens an emailed invitation must keep it.
     const invitation = `/?workspaceInvite=${"a".repeat(43)}`;
     for (const suffix of ["", "&tracking=" + "a".repeat(2048)]) {
@@ -78,7 +77,7 @@ try {
         queue + "&findingInvite=" + queueToken,
       ]) {
         await page.goto(app.origin + path);
-        await headerSignIn.waitFor();
+        await homepageSignIn(page);
         assert.equal(new URL(page.url()).pathname, "/");
       }
       for (const suffix of ["", "&tracking=" + "a".repeat(2048)]) {
@@ -106,7 +105,7 @@ try {
     }
     for (const hash of ["", "#home", "#unknown"]) {
       await page.goto(app.origin + "/" + hash);
-      await headerSignIn.waitFor();
+      await homepageSignIn(page);
       assert.equal(new URL(page.url()).pathname, "/");
     }
     for (const hash of [
@@ -129,7 +128,10 @@ try {
       );
     }
     await page.goto(app.origin);
-    await headerSignIn.waitFor();
+    await homepageSignIn(page);
+    // Next writes the opened address again as it starts, which can drop a
+    // fragment that came before. test/site-details-browser.ts covers that.
+    await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
     await page.evaluate((id) => {
       window.location.hash = `run/${id}`;
     }, run.id);
@@ -154,6 +156,16 @@ try {
         url: app.origin,
       },
     ]);
+    let lookups = 0;
+    const lookup = (url: URL) => url.origin === app.origin;
+    await page.route(lookup, async (route) => {
+      if (route.request().headers()["next-action"]) {
+        lookups++;
+        // Long enough for everything that asks to do so before the answer.
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      await route.continue();
+    });
     await page.goto(app.origin + destination);
     await page
       .getByRole("heading", { name: "Discord run link", exact: true })
@@ -172,6 +184,9 @@ try {
     ).rows[0];
     const readable = `${app.origin}/${slug}/run/${number}`;
     await page.waitForURL(readable);
+    await page.waitForLoadState("networkidle");
+    assert.equal(lookups, 1, "One lookup names the run's address.");
+    await page.unroute(lookup);
     await page.reload();
     await page
       .getByRole("heading", { name: "Discord run link", exact: true })
@@ -185,6 +200,28 @@ try {
       path: `${output}/${width}-${colorScheme}.png`,
       fullPage: true,
     });
+    // The server sent the workspace with the page, so nothing reads it again.
+    let reads = 0;
+    const countReads = (request: { url(): string }) => {
+      if (new URL(request.url()).pathname === "/api/state") reads++;
+    };
+    page.on("request", countReads);
+    for (const record of [`run/${run.id}`, `agent/${agent.id}`]) {
+      await page.goto("about:blank");
+      await page.goto(`${app.origin}/${slug}#${record}`);
+      await page
+        .getByRole("heading", { name: "Discord run link", exact: true })
+        .waitFor();
+      await page.waitForLoadState("networkidle");
+      assert.equal(reads, 0, `${record} came with the workspace.`);
+    }
+    for (const name of ["Agents", "Runs"]) {
+      await page.goto(`${app.origin}/${slug}/${name.toLowerCase()}`);
+      await page.getByRole("heading", { name, exact: true }).waitFor();
+      await page.waitForLoadState("networkidle");
+      assert.equal(reads, 0, `${name} came with the workspace.`);
+    }
+    page.off("request", countReads);
     const accept = "**/api/findings/team/invites/accept";
     await page.route(accept, (route) =>
       route.fulfill({
@@ -201,6 +238,21 @@ try {
       await page.waitForURL(`${app.origin}/${slug}/findings`);
       assert.equal(page.url(), `${app.origin}/${slug}/findings`);
     }
+    // Another page does not load the findings list, unseen, and wait for it.
+    const listReads: string[] = [];
+    const countListReads = (request: { url(): string }) => {
+      const { pathname } = new URL(request.url());
+      if (/^\/api\/findings\/(workspaces|notifications)$/.test(pathname))
+        listReads.push(pathname);
+    };
+    // The findings page above may still be reading its list.
+    await page.goto("about:blank");
+    page.on("request", countListReads);
+    await page.goto(`${app.origin}/${slug}/agents`);
+    await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+    await page.waitForLoadState("networkidle");
+    assert.deepEqual(listReads, [], "Agents does not load the findings list.");
+    page.off("request", countListReads);
     results.push({
       width,
       colorScheme,

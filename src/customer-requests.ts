@@ -106,7 +106,10 @@ async function scopedCustomerRequest(
     403,
   );
   if (path === "/api/v1/operator/cleanup/acknowledge")
-    requireCleanupAcknowledgementAccess(owner, access);
+    await requireCleanupAcknowledgementAccess(
+      new PostgresStore(owner, sharedStore?.pool),
+      access,
+    );
   const replayControl =
     /^\/api\/v1\/runs\/[a-f0-9-]{36}\/control$/.test(path) &&
     request.headers.has("idempotency-key");

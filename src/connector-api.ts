@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { database, PostgresStore } from "./postgres.ts";
-import { jsonBody } from "./hosted-api.ts";
+import { jsonBody } from "./request-body.ts";
 import { ensure } from "./domain.ts";
 import { digest, unseal } from "./secrets.ts";
 import { connectorInput, connectorHeartbeatInput } from "./connector-inputs.ts";

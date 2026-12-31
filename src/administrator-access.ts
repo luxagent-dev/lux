@@ -128,6 +128,10 @@ export async function endAdministratorAccess(
   owner?: string,
 ) {
   await stopAdministratorTokens(store, actor, owner);
+  await store.query(
+    "DELETE FROM lux_automation_grants WHERE actor=$1 AND ($2::text IS NULL OR owner=$2)",
+    [actor, owner ?? null],
+  );
   await cancelInvitationsFrom(store, actor, owner);
 }
 

@@ -2,7 +2,9 @@ import { findingVerificationLabel } from "../src/finding-reading.ts";
 import type { ReactNode } from "react";
 import { Collapsible } from "./ui.tsx";
 import type { Evidence, Finding } from "../src/domain.ts";
+import { FindingSource } from "./finding-code.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
+import type { RequestFn } from "./model.ts";
 import { SeverityMark } from "./severity-mark.tsx";
 import { StatusBadge } from "./ui.tsx";
 import { FindingText, ReproductionSteps } from "./finding-links.tsx";
@@ -10,13 +12,18 @@ import { FindingText, ReproductionSteps } from "./finding-links.tsx";
 // What Lux knows beyond the report itself. A bug nobody has checked again needs
 // no label.
 export function FindingCheck({ finding }: { finding: Finding }) {
+  // Nothing was run to find a bug in a repository, so nothing was reproduced.
+  const read = !!finding.sourceCode;
   if (finding.secondCheck)
     return finding.secondCheck.result === "reproduced" ? (
-      <StatusBadge value="verified" label="Reproduced by a second agent" />
+      <StatusBadge
+        value="verified"
+        label={`${read ? "Confirmed" : "Reproduced"} by a second agent`}
+      />
     ) : (
       <StatusBadge
         value="warning"
-        label="A second agent couldn't reproduce this"
+        label={`A second agent couldn't ${read ? "confirm" : "reproduce"} this`}
       />
     );
   const label = findingVerificationLabel(finding);
@@ -117,6 +124,7 @@ export function FindingSolution({
 }
 
 export function FindingContent({
+  request,
   finding,
   evidence,
   evidenceExpired,
@@ -124,6 +132,7 @@ export function FindingContent({
   facts = true,
   children,
 }: {
+  request: RequestFn;
   finding: Finding;
   evidence?: Evidence[];
   evidenceExpired?: boolean;
@@ -142,7 +151,9 @@ export function FindingContent({
       </p>
     </section>
   ) : null;
-  const saved = evidence ? (
+  const saved = finding.sourceCode ? (
+    <FindingSource finding={finding} request={request} />
+  ) : evidence ? (
     <FindingEvidence
       finding={finding}
       evidence={evidence}

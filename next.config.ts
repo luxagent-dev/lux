@@ -2,7 +2,12 @@ import type { NextConfig } from "next";
 import { markdownPages } from "./app/content-pages.ts";
 const config: NextConfig = {
   agentRules: false,
-  experimental: { agentUpgrade: false, inlineCss: true },
+  experimental: {
+    agentUpgrade: false,
+    inlineCss: true,
+    // A server image is built once, so its compiler cache would only be thrown away.
+    turbopackFileSystemCacheForBuild: process.env.LUX_BUILD_CACHE !== "off",
+  },
   // Only the homepage uses Tailwind. Every other stylesheet skips it.
   turbopack: {
     rules: {
@@ -32,17 +37,25 @@ const config: NextConfig = {
       process.env.LUX_BUILD_SOURCE_SHA ||
       process.env.VERCEL_GIT_COMMIT_SHA ||
       "",
+    LUX_BUILD_SOURCE_LINES: process.env.LUX_BUILD_SOURCE_LINES || "",
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
   async redirects() {
-    // The results page replaced these two. A link to one bug keeps its #id.
-    return ["/bugs", "/accuracy"].flatMap((source) =>
+    // The first blog post replaced these. A link to one bug keeps its #id.
+    const posts = ["/results", "/bugs", "/accuracy"].flatMap((source) =>
       ["", ".md"].map((type) => ({
         source: source + type,
-        destination: `/results${type}`,
+        destination: `/blog/bugs-lux-found${type}`,
         permanent: true,
       })),
     );
+    // Prices are on the homepage.
+    const prices = ["/pricing", "/pricing.md"].map((source) => ({
+      source,
+      destination: "/#pricing",
+      permanent: true,
+    }));
+    return [...posts, ...prices];
   },
   async rewrites() {
     return [
@@ -53,6 +66,10 @@ const config: NextConfig = {
         source: `/${path}.md`,
         destination: `/markdown/${path}`,
       })),
+      {
+        source: "/blog/:post([a-z0-9-]+).md",
+        destination: "/markdown/blog/:post",
+      },
     ];
   },
   async headers() {
@@ -69,6 +86,14 @@ const config: NextConfig = {
           },
         ],
       },
+      // The browser asks for the site icon again each time the address changes,
+      // twice for every finding someone opens. It may reuse its copy for a day.
+      ...["/brand/lux-icon.png", "/logo.png", "/landing/logo.png"].map(
+        (source) => ({
+          source,
+          headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
+        }),
+      ),
       {
         source: "/design/preview",
         headers: [

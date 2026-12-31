@@ -17,7 +17,7 @@ export const runDataTables = [
   ],
   [
     "lux_webhook_deliveries",
-    "owner=$1 AND (finding_id=ANY($3::uuid[]) OR jsonb_path_exists(event_payload,'$.** ? (@ == $run)',jsonb_build_object('run',$2::text)))",
+    "owner=$1 AND (finding_id=ANY($3::uuid[]) OR (event_type='finding.not_reproduced' AND event_payload->>'findingId'=ANY($3::uuid[]::text[])) OR jsonb_path_exists(event_payload,'$.** ? (@ == $run)',jsonb_build_object('run',$2::text)))",
   ],
   ...[
     "lux_finding_notifications",
@@ -35,6 +35,7 @@ export const runDataTables = [
     "lux_commands",
     "lux_provider_resources",
     "lux_evidence_sweeps",
+    "lux_private_code",
     "lux_preview_checks",
     "lux_support_access",
     "lux_support_reads",

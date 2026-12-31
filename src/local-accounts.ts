@@ -267,7 +267,8 @@ function startSession(
   return { value: `${body}.${mac(body)}`, maxAge: SESSION_DAYS * 86400 };
 }
 
-const sessionId = (person: LocalPerson) => `${person.id}.${person.revision}`;
+const sessionId = (person: LocalPerson, expires: string) =>
+  `${person.id}.${person.revision}.${expires}`;
 
 // The person behind a valid, unexpired cookie whose revision is current.
 export async function readSession(value: string | undefined, now = Date.now()) {
@@ -286,7 +287,7 @@ export async function readSession(value: string | undefined, now = Date.now()) {
   if (!(Number(expires) * 1000 > now)) return;
   const person = await findPerson(id);
   if (!person || person.revision !== revision) return;
-  return { personId: person.id, sessionId: sessionId(person) };
+  return { personId: person.id, sessionId: sessionId(person, expires) };
 }
 
 // Counts one password for this address, whether or not it has an account.
@@ -1089,8 +1090,13 @@ export const localDirectory: IdentityDirectory = {
   },
   async requireActiveSession(owner, session) {
     const person = await findPerson(requirePersonId(owner));
+    const expires = session.split(".")[2];
     ensure(
-      person && session === sessionId(person),
+      person &&
+        expires &&
+        /^[0-9]+$/.test(expires) &&
+        Number(expires) * 1000 > Date.now() &&
+        session === sessionId(person, expires),
       "The session that requested this start has expired or been revoked.",
       403,
     );

@@ -2,7 +2,7 @@
 // Answers Lux's fixed Axiom queries with deterministic data shaped like the
 // production Vercel drain and lux-synthetics dataset. Every value depends only
 // on the bucket time, so refreshes extend the same history as time passes.
-// LUX_TEST_AXIOM_STATE names a JSON file: {"mode":"healthy"|"failing"}.
+// LUX_TEST_AXIOM_STATE names a JSON file: {"mode":"healthy"|"failing"|"silent"}.
 import { readFileSync } from "node:fs";
 
 const originalFetch = globalThis.fetch;
@@ -13,7 +13,7 @@ const noise = (seed: number) => {
 function mode() {
   try {
     return JSON.parse(readFileSync(process.env.LUX_TEST_AXIOM_STATE!, "utf8"))
-      .mode as "healthy" | "failing";
+      .mode as "healthy" | "failing" | "silent";
   } catch {
     return "healthy";
   }
@@ -154,7 +154,10 @@ globalThis.fetch = async (input, init) => {
     return table(rows);
   }
 
-  // One check a minute and one every 30 minutes, each in its own lane.
+  // One check a minute and one report every 30 minutes, each in its own lane.
+  // The full check runs every 6 hours here, and waits in between. "silent"
+  // stops it an hour ago.
+  const fullMs = 6 * 3600000;
   const checks = (from: number) => {
     const results: Record<string, unknown>[] = [];
     for (
@@ -171,13 +174,19 @@ globalThis.fetch = async (input, init) => {
         reason: failed ? "health: GET /api/health returned 500" : "",
         durationMs: 900 + Math.round(400 * noise(time)),
       });
-      if (time % 1800000 === 0)
+      const waiting = time % fullMs !== 0;
+      if (
+        time % 1800000 === 0 &&
+        !(mode() === "silent" && now - time < 3600000)
+      )
         results.push({
           _time: new Date(time + 41000).toISOString(),
           tier: "full",
           passed: true,
           failed: "",
-          reason: "",
+          reason: waiting
+            ? `Waiting: no new deployment since the last full check at ${new Date(Math.floor(time / fullMs) * fullMs).toISOString()}.`
+            : "",
           durationMs: 38000 + Math.round(9000 * noise(time + 1)),
         });
     }
@@ -187,6 +196,7 @@ globalThis.fetch = async (input, init) => {
   if (body.apl.includes("passed = countif(passed == true)")) {
     const rows: Record<string, unknown>[] = [];
     for (const check of checks(start)) {
+      if (String(check.reason).startsWith("Waiting:")) continue;
       const time =
         Math.floor(Date.parse(String(check._time)) / bucket) * bucket;
       let row = rows.find(

@@ -3,18 +3,123 @@
 // oversized payloads, and deletion before the final page is saved.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "./sqlite-store.ts";
+import { retainedEvidence } from "../src/workspace-data.ts";
+import { dataPrivacyInput } from "../src/workspace-data-inputs.ts";
+import { describeTrace } from "../web/trace-model.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 import {
   captureSessionTrace,
   captureProviderDiagnostics,
+  saveTrace,
   traceExport,
+  traceStep,
 } from "../src/traces.ts";
+
+test("small and split messages round-trip under the workspace email policy", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-trace-email-"));
+  const store = new Store(directory);
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin: "https://example.test" }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({ projectId: project.id, mode: "vanilla" }),
+    );
+    const run = await new Runner(store).startRun(agent.id);
+    const text =
+      'Contacts:\nsplit@example.test\tnext@example.test\r\n"quoted@example.test"';
+    const redacted = 'Contacts:\n[redacted]\t[redacted]\r\n"[redacted]"';
+    const message = (text: string, masked = false) => ({
+      content: [{ text }],
+      id: "message-1",
+      data: { count: 2, active: true, note: null, path: "a\\b" },
+      // Two address keys must not overwrite each other or an existing label.
+      labels: {
+        [masked ? "[redacted] 2" : "a@example.test"]: "first",
+        [masked ? "[redacted] 3" : "b@example.test"]: "second",
+        "[redacted]": "other",
+      },
+    });
+    const boundary = 30000;
+    const retention = {
+      owner: "workspace:test",
+      query: async () =>
+        assert.fail("The fixture supplies the privacy settings"),
+    };
+    // Place the first @ at the start of the second part before redaction.
+    const padding = " ".repeat(
+      boundary - JSON.stringify(message(text)).indexOf("@"),
+    );
+    for (const enabled of [false, true]) {
+      if (enabled) store.shouldRedactTraceEmails = () => true;
+      const privacy = dataPrivacyInput.parse({ redactEmails: enabled });
+      for (const prefix of ["", padding]) {
+        const code = " @scope/pkg\n@pytest.fixture\t@app.route\u0001@demo.test";
+        const payload = message(prefix + text + code);
+        const original = JSON.stringify(payload);
+        if (prefix) assert.equal(original[boundary], "@");
+        const trace = traceStep(run, `email:${prefix.length}:${enabled}`, {
+          name: "Message",
+          type: "message",
+          itemId: payload.id,
+          status: "completed",
+          timing: "observed",
+        });
+        const expectedText = prefix + (enabled ? redacted : text) + code;
+        const expected = message(expectedText, enabled);
+        const saved = await saveTrace(store, run, trace, payload);
+        const loaded = store.get("evidence", saved.id);
+        const body = JSON.stringify(expected);
+        // PostgreSQL applies retention to each upload before reassembly.
+        const retained = await retainedEvidence(retention, saved, privacy);
+        assert.equal(retained.observation.body, saved.observation.body);
+        assert.equal(JSON.stringify(payload), original);
+        assert.deepEqual(JSON.parse(loaded.observation.body!), expected);
+        const encoded = enabled
+          ? body
+              .replace("@pytest", "\\u0040pytest")
+              .replace("@app", "\\u0040app")
+              .replace("@demo", "\\u0040demo")
+          : original;
+        assert.equal(loaded.observation.body, encoded);
+        assert.equal(describeTrace(loaded).output, expectedText);
+        assert.equal(loaded.id, saved.id);
+        assert.equal(loaded.runId, run.id);
+        assert.equal(loaded.trace?.traceId, trace.traceId);
+        assert.equal(loaded.trace?.spanId, trace.spanId);
+        assert.equal(loaded.trace?.itemId, payload.id);
+        assert.equal(saved.observation.body, encoded.slice(0, boundary));
+        if (!prefix) {
+          assert.equal(loaded.trace?.parts, undefined);
+          assert.equal(loaded.trace?.payloadHash, undefined);
+          continue;
+        }
+        assert(loaded.trace?.parts);
+        assert.equal(loaded.trace.parts.length, 1);
+        const part = store.get("evidence", loaded.trace.parts[0]!);
+        assert.equal(part.trace?.fragmentOf, trace.spanId);
+        const retainedPart = await retainedEvidence(retention, part, privacy);
+        assert.equal(retainedPart.observation.body, encoded.slice(boundary));
+        assert.equal(
+          loaded.trace.payloadHash,
+          createHash("sha256").update(encoded).digest("hex"),
+        );
+      }
+    }
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("session pages and tool execution produce a complete, private trace", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "lux-trace-"));

@@ -540,6 +540,7 @@ try {
   );
   await copyFile("web/style.css", `${artifacts}/style.css`);
   await copyFile("web/workspace.css", `${artifacts}/workspace.css`);
+  await copyFile("web/finding-marks.css", `${artifacts}/finding-marks.css`);
   await copyFile("dist/web/kumo.css", `${artifacts}/kumo.css`);
   await copyFile("public/logo.png", `${artifacts}/logo.png`);
   await writeFile(

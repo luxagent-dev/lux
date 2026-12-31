@@ -1,3 +1,4 @@
+import { repositoryAgent } from "../src/repository-address.ts";
 import { prepareVerification } from "../src/verification.ts";
 import {
   agentVerificationDefault,
@@ -734,7 +735,10 @@ export async function createLux(
                   "project",
                   prepareProject(input.project, store.list("project")),
                 );
-              const agentInput = { ...input.agent, projectId: project.id };
+              const agentInput = {
+                ...repositoryAgent(input.agent, project, store.list("agent")),
+                projectId: project.id,
+              };
               validateAgentProject(agentInput, project);
               return { project, agent: store.insert("agent", agentInput) };
             }),
@@ -756,7 +760,10 @@ export async function createLux(
                   "project",
                   prepareProject(input.project, store.list("project")),
                 );
-              const agentInput = { ...input.agent, projectId: project.id };
+              const agentInput = {
+                ...repositoryAgent(input.agent, project, store.list("agent")),
+                projectId: project.id,
+              };
               validateSchedule(agentInput);
               ensure(
                 !scheduleEnabled(agentInput) || initialScheduleTime(agentInput),
@@ -1105,6 +1112,7 @@ export async function createLux(
         "/kumo.css": ["dist/web/kumo.css", "text/css"],
         "/style.css": ["web/style.css", "text/css"],
         "/workspace.css": ["web/workspace.css", "text/css"],
+        "/finding-marks.css": ["web/finding-marks.css", "text/css"],
         ...Object.fromEntries(
           ["Inter", "InstrumentSans"].map((name) => [
             `/app/homepage/fonts/${name}.woff2`,

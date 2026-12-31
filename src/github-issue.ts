@@ -1,6 +1,9 @@
+import { messageLinks } from "./message-links.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { ensure, UserError, type Project } from "./domain.ts";
 import { findingReportFields } from "./finding-report.ts";
+import { projectRepository } from "./repository-address.ts";
+import { isPrivateFinding } from "./shared-finding.ts";
 import type { Storage } from "./storage.ts";
 import {
   githubIssueRepository,
@@ -24,10 +27,12 @@ export async function githubIssueReport(
     if (!(error instanceof UserError && error.status === 404)) throw error;
   }
   const safe = findingReportFields(finding);
-  const sourceUrl = `${appOrigin()}/#finding/${finding.id}`;
+  const links = await messageLinks(appOrigin(), "github");
+  const sourceUrl = links.url("finding", finding.id);
   const repository = [
     project?.repairSettings?.repository,
     project?.sourceRepository,
+    project && projectRepository(project),
     ...(project?.references || []),
   ].flatMap((value) => {
     const parsed = value && githubIssueRepository(value);
@@ -41,6 +46,11 @@ export async function githubIssueReport(
     `### Expected\n\n${safe.expected}`,
     `### Actual\n\n${safe.actual}`,
     `### Reproduction steps\n\n${safe.steps}`,
+    safe.rootCause ? `### Root cause\n\n${safe.rootCause}` : "",
+    // GitHub shows the lines behind a link to a commit.
+    safe.sourceCode
+      ? `### Code\n\n${safe.sourceCode.map(({ url }) => url).join("\n\n")}`
+      : "",
     safe.suggestedFix ? `### Suggested fix\n\n${safe.suggestedFix}` : "",
     safe.note ? `### Team note\n\n${safe.note}` : "",
     `Verification: ${safe.verification || "Independently reproduced by Lux."}`,
@@ -48,5 +58,13 @@ export async function githubIssueReport(
   ]
     .filter(Boolean)
     .join("\n\n");
-  return { repository, title: safe.title, body, sourceUrl };
+  return {
+    repository,
+    title: safe.title,
+    body,
+    sourceUrl,
+    ...(project?.privateRepository || isPrivateFinding(finding)
+      ? { privateRepository: (project && projectRepository(project)) ?? "" }
+      : {}),
+  };
 }

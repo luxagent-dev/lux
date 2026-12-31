@@ -1,6 +1,7 @@
-export const scheduleKeyRequired = "Scheduled tests need your own AI key.";
+export const scheduleKeyRequired = "Scheduled runs need your own AI key.";
 export const scheduleKeyRefused = "Your AI key was refused.";
-export const scheduleStartFailed = "Lux couldn’t start this test.";
+export const scheduleCreditsShort = "Not enough Lux credits.";
+export const scheduleStartFailed = "Lux couldn’t start this run.";
 
 export function cronParts(agent: { cronExpression?: string }) {
   const value = agent.cronExpression?.trim();

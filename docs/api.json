@@ -1,0 +1,2042 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Lux API",
+    "version": "1"
+  },
+  "servers": [
+    {
+      "url": "https://luxagent.dev/api/v1"
+    }
+  ],
+  "paths": {
+    "/setup": {
+      "post": {
+        "x-permission": "write",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "project": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "default": "",
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "origin": {
+                        "description": "What the project's agents work on: the address of a running app, or a public GitHub repository such as https://github.com/owner/repository. For a repository, agents read its code and need no running app.",
+                        "type": "string",
+                        "format": "uri"
+                      },
+                      "notes": {
+                        "default": "",
+                        "type": "string",
+                        "maxLength": 20000
+                      },
+                      "references": {
+                        "default": [],
+                        "maxItems": 5,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uri"
+                        }
+                      },
+                      "allowLocal": {
+                        "default": false,
+                        "type": "boolean"
+                      },
+                      "testAccount": {
+                        "type": "string",
+                        "enum": ["shared", "dedicated"],
+                        "description": "shared (default): agents clean up what they create. dedicated: the account is only for testing, so agents create what they need and keep it for later runs."
+                      },
+                      "sourceRepository": {
+                        "description": "The product's public GitHub repository, as owner/repository or its URL. Bug hunts read this code first to choose what to test, then prove each bug on the live product. Private repositories are not supported. Use null to remove it.",
+                        "type": ["string", "null"]
+                      },
+                      "mcps": {
+                        "default": [],
+                        "maxItems": 10,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                            },
+                            "url": {
+                              "type": "string",
+                              "format": "uri"
+                            },
+                            "apiToken": {
+                              "description": "Name of a saved API token that lists this connection's host. Lux sends it as a Bearer token.",
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9][A-Za-z0-9 _-]{0,79}$"
+                            },
+                            "tools": {
+                              "maxItems": 50,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              }
+                            },
+                            "readOnlyTools": {
+                              "default": [],
+                              "maxItems": 50,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              }
+                            }
+                          },
+                          "required": ["name", "url", "tools"]
+                        }
+                      }
+                    },
+                    "required": ["origin"]
+                  },
+                  "agent": {
+                    "default": {},
+                    "type": "object",
+                    "properties": {
+                      "automationId": {
+                        "description": "Optional workspace service identity for schedules and deployment starts. Defaults to the workspace scheduled automation identity.",
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "verificationMaxMinutes": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1440
+                      },
+                      "providerKeyId": {
+                        "description": "Saved billing key alias for this model provider. Omit or use null to follow the provider default.",
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "schedulePaymentMethod": {
+                        "description": "What pays for scheduled runs: customer_key (your provider key, the default) or prepaid (Lux credits, Claude models in the hosted sandbox only). With prepaid, Lux holds maxCostCents before each run and skips a run that the balance can't cover. Runs you start choose their own paymentMethod.",
+                        "type": "string",
+                        "enum": ["prepaid", "customer_key"]
+                      },
+                      "inputFiles": {
+                        "maxItems": 4,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "apiCredentials": {
+                        "maxItems": 10,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9 _-]{0,79}$"
+                        }
+                      },
+                      "execution": {
+                        "description": "Execution for new runs: openai_hosted (default) or local_worker. Local workers require a local Lux instance with Podman; unavailable execution never falls back to hosted compute.",
+                        "type": "string",
+                        "enum": ["openai_hosted", "local_worker"]
+                      },
+                      "connectorId": {
+                        "description": "Private connector ID for local_worker execution. Omit for a local Lux worker.",
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "model": {
+                        "description": "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or a model that your saved key or Lux credits can pay for. Existing runs keep their saved model and prices.",
+                        "type": "string",
+                        "enum": [
+                          "gpt-6.2-sol",
+                          "gpt-6.2-astra",
+                          "gpt-6-astra",
+                          "gpt-6.1-sol",
+                          "gpt-6.1-terra",
+                          "gpt-6-luna",
+                          "gpt-6-sol",
+                          "gpt-5.6-sol",
+                          "gpt-5.6-terra",
+                          "gpt-5.6-luna",
+                          "gpt-5.5",
+                          "gpt-5.5-pro",
+                          "gpt-5.4",
+                          "gpt-5.4-mini",
+                          "gpt-5.2",
+                          "claude-sonnet-5-5",
+                          "claude-opus-5-5",
+                          "claude-haiku-5-5",
+                          "claude-fable-5-2",
+                          "claude-fable-5-1",
+                          "claude-fable-5",
+                          "claude-mythos-5-2",
+                          "claude-mythos-5-1",
+                          "claude-mythos-5",
+                          "claude-opus-5",
+                          "claude-opus-4-8",
+                          "claude-opus-4-7",
+                          "claude-opus-4-6",
+                          "claude-sonnet-5",
+                          "claude-sonnet-4-6",
+                          "claude-haiku-4-5-20251001",
+                          "gemini-4-hydrogen",
+                          "gemini-4-carbon",
+                          "gemini-4-neon",
+                          "gemini-3.8-flash",
+                          "gemini-3.6-flash",
+                          "gemini-3.5-flash-lite",
+                          "gemini-3.1-flash-lite",
+                          "gemini-3.1-pro-preview",
+                          "gemini-3-flash-preview",
+                          "gemini-2.5-flash-lite"
+                        ]
+                      },
+                      "name": {
+                        "default": "Find any bug",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "task": {
+                        "default": "Find a bug that matters to customers. Start with the most-used flows.",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 24002
+                      },
+                      "systemPrompt": {
+                        "type": "string",
+                        "maxLength": 12000
+                      },
+                      "role": {
+                        "default": "Customer",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "branch": {
+                        "description": "For a repository project: the branch to read. Omit or use null for the repository's default branch. Each run reads the newest commit when it starts.",
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 255,
+                            "pattern": "^(?![/.-]|@$)(?![^]*(?:\\.\\.|\\/[/.]|@\\{|\\.lock(?:\\/|$)))[^\\0-\\x20\\x7f~^:?*[\\\\]+(?<![/.])$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "expectations": {
+                        "default": [],
+                        "maxItems": 100,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "method": {
+                              "type": "string",
+                              "enum": [
+                                "GET",
+                                "HEAD",
+                                "POST",
+                                "PUT",
+                                "PATCH",
+                                "DELETE",
+                                "OPTIONS"
+                              ]
+                            },
+                            "path": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 1000
+                            },
+                            "goal": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "expected": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "response": {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "pattern": "^[1-5]\\d\\d$|^[1-5]XX$|^default$"
+                                },
+                                "location": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 1000
+                                },
+                                "documentedStatuses": {
+                                  "minItems": 1,
+                                  "maxItems": 1000,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "pattern": "^[1-5]\\d\\d$|^[1-5]XX$|^default$"
+                                  }
+                                },
+                                "schemaVersion": {
+                                  "type": "string",
+                                  "enum": ["3.0", "3.1"]
+                                },
+                                "schemaDialect": {
+                                  "type": "string",
+                                  "maxLength": 200
+                                },
+                                "content": {
+                                  "maxItems": 20,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "mediaType": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "location": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 1000
+                                      },
+                                      "schema": {}
+                                    },
+                                    "required": ["mediaType", "location"]
+                                  }
+                                }
+                              },
+                              "required": [
+                                "status",
+                                "location",
+                                "documentedStatuses",
+                                "schemaVersion",
+                                "content"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": ["openapi", "workflow"]
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "location": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 1000
+                                },
+                                "excerpt": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4000
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "name",
+                                "location",
+                                "excerpt"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "path",
+                            "goal",
+                            "expected",
+                            "source"
+                          ]
+                        }
+                      },
+                      "additionalOrigins": {
+                        "description": "Additional app, API, or login origins approved for this agent. These origins can receive target credentials. Path and method rules apply to each origin.",
+                        "maxItems": 10,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uri"
+                        }
+                      },
+                      "rules": {
+                        "description": "Optional. Omit or send an empty array to allow all paths and HTTP methods on the project origin and additionalOrigins. Custom rules replace this default. Cleanup registration and strict browser request scope are optional.",
+                        "default": [],
+                        "maxItems": 100,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "path": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 1000
+                            },
+                            "methods": {
+                              "minItems": 1,
+                              "maxItems": 7,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "GET",
+                                  "HEAD",
+                                  "POST",
+                                  "PUT",
+                                  "PATCH",
+                                  "DELETE",
+                                  "OPTIONS"
+                                ]
+                              }
+                            },
+                            "purpose": {
+                              "default": "test",
+                              "type": "string",
+                              "enum": ["test", "support"]
+                            },
+                            "effect": {
+                              "default": "resource",
+                              "type": "string",
+                              "enum": ["session", "resource"]
+                            }
+                          },
+                          "required": ["path", "methods"]
+                        }
+                      },
+                      "strictBrowserScope": {
+                        "default": false,
+                        "description": "Apply test path rules to page dependencies too. By default, public page dependencies can load.",
+                        "type": "boolean"
+                      },
+                      "requireCleanup": {
+                        "default": false,
+                        "description": "Require cleanup registration before resource writes. Optional; the agent must still avoid unrelated or destructive changes.",
+                        "type": "boolean"
+                      },
+                      "mcpTools": {
+                        "default": [],
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]+\\/[A-Za-z0-9_.-]+$"
+                        }
+                      },
+                      "software": {
+                        "type": "object",
+                        "properties": {
+                          "clis": {
+                            "maxItems": 3,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "gh@2.106.0",
+                                "stripe@1.55.15",
+                                "jq@1.8.2"
+                              ]
+                            }
+                          },
+                          "packages": {
+                            "default": [],
+                            "maxItems": 3,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string",
+                                  "pattern": "^(?:@[a-z0-9][a-z0-9._-]*\\/)?[a-z0-9][a-z0-9._-]*$"
+                                },
+                                "version": {
+                                  "type": "string",
+                                  "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"
+                                }
+                              },
+                              "required": ["name", "version"],
+                              "additionalProperties": false
+                            }
+                          },
+                          "setup": {
+                            "default": [],
+                            "maxItems": 4,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "program": {
+                                  "type": "string",
+                                  "pattern": "^[a-zA-Z][a-zA-Z0-9._-]{0,63}$"
+                                },
+                                "args": {
+                                  "maxItems": 16,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  }
+                                }
+                              },
+                              "required": ["program", "args"],
+                              "additionalProperties": false
+                            }
+                          },
+                          "commands": {
+                            "default": [],
+                            "maxItems": 8,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "program": {
+                                  "type": "string",
+                                  "pattern": "^[a-zA-Z][a-zA-Z0-9._-]{0,63}$"
+                                },
+                                "prefix": {
+                                  "minItems": 1,
+                                  "maxItems": 8,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  }
+                                },
+                                "purpose": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
+                              "required": ["program", "prefix", "purpose"],
+                              "additionalProperties": false
+                            }
+                          },
+                          "credentials": {
+                            "default": [],
+                            "maxItems": 3,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "label": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 100
+                                },
+                                "variable": {
+                                  "type": "string",
+                                  "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                                }
+                              },
+                              "required": ["label", "variable"],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "mode": {
+                        "default": "coverage",
+                        "description": "Legacy execution compatibility. Use maxFindings to set the finding limit and execution to choose where the agent runs.",
+                        "type": "string",
+                        "enum": ["first", "coverage", "vanilla"]
+                      },
+                      "maxFindings": {
+                        "default": 10,
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50
+                      },
+                      "maxActions": {
+                        "description": "No longer used. Runs stop at their cost and time limits.",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "maxMinutes": {
+                        "default": 120,
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1440
+                      },
+                      "maxCostCents": {
+                        "default": 250,
+                        "description": "Projected usage limit in cents. A configured stop threshold, not a cost forecast or guaranteed cap; delayed usage may exceed it.",
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100000
+                      },
+                      "scheduleWindow": {
+                        "default": {},
+                        "type": "object",
+                        "properties": {
+                          "days": {
+                            "default": [0, 1, 2, 3, 4, 5, 6],
+                            "minItems": 1,
+                            "maxItems": 7,
+                            "type": "array",
+                            "items": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 6
+                            }
+                          },
+                          "start": {
+                            "default": "00:00",
+                            "type": "string",
+                            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+                          },
+                          "end": {
+                            "default": "24:00",
+                            "type": "string",
+                            "pattern": "^(?:(?:[01]\\d|2[0-3]):[0-5]\\d|24:00)$"
+                          },
+                          "maxRunsPerMonth": {
+                            "default": 30,
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000
+                          }
+                        }
+                      },
+                      "intervalMinutes": {
+                        "default": 0,
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10080
+                      },
+                      "cronExpression": {
+                        "type": "string",
+                        "maxLength": 100
+                      },
+                      "scheduleTimeZone": {
+                        "default": "UTC",
+                        "type": "string",
+                        "maxLength": 100
+                      },
+                      "scheduleStartAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                      },
+                      "scheduleEndAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                      },
+                      "maxScheduledRuns": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000
+                      },
+                      "maxScheduledMinutes": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 250000
+                      },
+                      "maxScheduledCostCents": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000000
+                      },
+                      "stopOnFinding": {
+                        "default": false,
+                        "type": "boolean"
+                      },
+                      "notificationEvents": {
+                        "default": ["finding.confirmed", "finding.suspected"],
+                        "maxItems": 5,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "finding.confirmed",
+                            "finding.suspected",
+                            "run.failed",
+                            "schedule.completed",
+                            "run.thread"
+                          ]
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "start": {
+                    "type": "boolean"
+                  },
+                  "reuseProject": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["project"],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/{id}": {
+      "patch": {
+        "x-permission": "write",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "automationId": {
+                    "description": "Optional workspace service identity for schedules and deployment starts. Defaults to the workspace scheduled automation identity.",
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "verificationMaxMinutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1440
+                  },
+                  "providerKeyId": {
+                    "description": "Saved billing key alias for this model provider. Omit or use null to follow the provider default.",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "schedulePaymentMethod": {
+                    "description": "What pays for scheduled runs: customer_key (your provider key, the default) or prepaid (Lux credits, Claude models in the hosted sandbox only). With prepaid, Lux holds maxCostCents before each run and skips a run that the balance can't cover. Runs you start choose their own paymentMethod.",
+                    "type": "string",
+                    "enum": ["prepaid", "customer_key"]
+                  },
+                  "inputFiles": {
+                    "maxItems": 4,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "apiCredentials": {
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9 _-]{0,79}$"
+                    }
+                  },
+                  "execution": {
+                    "description": "Execution for new runs: openai_hosted (default) or local_worker. Local workers require a local Lux instance with Podman; unavailable execution never falls back to hosted compute.",
+                    "type": "string",
+                    "enum": ["openai_hosted", "local_worker"]
+                  },
+                  "connectorId": {
+                    "description": "Private connector ID for local_worker execution. Omit for a local Lux worker.",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "model": {
+                    "description": "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or a model that your saved key or Lux credits can pay for. Existing runs keep their saved model and prices.",
+                    "type": "string",
+                    "enum": [
+                      "gpt-6.2-sol",
+                      "gpt-6.2-astra",
+                      "gpt-6-astra",
+                      "gpt-6.1-sol",
+                      "gpt-6.1-terra",
+                      "gpt-6-luna",
+                      "gpt-6-sol",
+                      "gpt-5.6-sol",
+                      "gpt-5.6-terra",
+                      "gpt-5.6-luna",
+                      "gpt-5.5",
+                      "gpt-5.5-pro",
+                      "gpt-5.4",
+                      "gpt-5.4-mini",
+                      "gpt-5.2",
+                      "claude-sonnet-5-5",
+                      "claude-opus-5-5",
+                      "claude-haiku-5-5",
+                      "claude-fable-5-2",
+                      "claude-fable-5-1",
+                      "claude-fable-5",
+                      "claude-mythos-5-2",
+                      "claude-mythos-5-1",
+                      "claude-mythos-5",
+                      "claude-opus-5",
+                      "claude-opus-4-8",
+                      "claude-opus-4-7",
+                      "claude-opus-4-6",
+                      "claude-sonnet-5",
+                      "claude-sonnet-4-6",
+                      "claude-haiku-4-5-20251001",
+                      "gemini-4-hydrogen",
+                      "gemini-4-carbon",
+                      "gemini-4-neon",
+                      "gemini-3.8-flash",
+                      "gemini-3.6-flash",
+                      "gemini-3.5-flash-lite",
+                      "gemini-3.1-flash-lite",
+                      "gemini-3.1-pro-preview",
+                      "gemini-3-flash-preview",
+                      "gemini-2.5-flash-lite"
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "task": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 24002
+                  },
+                  "systemPrompt": {
+                    "type": "string",
+                    "maxLength": 12000
+                  },
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "branch": {
+                    "description": "For a repository project: the branch to read. Omit or use null for the repository's default branch. Each run reads the newest commit when it starts.",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 255,
+                        "pattern": "^(?![/.-]|@$)(?![^]*(?:\\.\\.|\\/[/.]|@\\{|\\.lock(?:\\/|$)))[^\\0-\\x20\\x7f~^:?*[\\\\]+(?<![/.])$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "expectations": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "method": {
+                          "type": "string",
+                          "enum": [
+                            "GET",
+                            "HEAD",
+                            "POST",
+                            "PUT",
+                            "PATCH",
+                            "DELETE",
+                            "OPTIONS"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        },
+                        "goal": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        },
+                        "expected": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2000
+                        },
+                        "response": {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "pattern": "^[1-5]\\d\\d$|^[1-5]XX$|^default$"
+                            },
+                            "location": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 1000
+                            },
+                            "documentedStatuses": {
+                              "minItems": 1,
+                              "maxItems": 1000,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[1-5]\\d\\d$|^[1-5]XX$|^default$"
+                              }
+                            },
+                            "schemaVersion": {
+                              "type": "string",
+                              "enum": ["3.0", "3.1"]
+                            },
+                            "schemaDialect": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "content": {
+                              "maxItems": 20,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "mediaType": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "location": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 1000
+                                  },
+                                  "schema": {}
+                                },
+                                "required": ["mediaType", "location"]
+                              }
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "location",
+                            "documentedStatuses",
+                            "schemaVersion",
+                            "content"
+                          ]
+                        },
+                        "source": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": ["openapi", "workflow"]
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "location": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 1000
+                            },
+                            "excerpt": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 4000
+                            }
+                          },
+                          "required": ["kind", "name", "location", "excerpt"]
+                        }
+                      },
+                      "required": [
+                        "method",
+                        "path",
+                        "goal",
+                        "expected",
+                        "source"
+                      ]
+                    }
+                  },
+                  "additionalOrigins": {
+                    "description": "Additional app, API, or login origins approved for this agent. These origins can receive target credentials. Path and method rules apply to each origin.",
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "rules": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        },
+                        "methods": {
+                          "minItems": 1,
+                          "maxItems": 7,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "GET",
+                              "HEAD",
+                              "POST",
+                              "PUT",
+                              "PATCH",
+                              "DELETE",
+                              "OPTIONS"
+                            ]
+                          }
+                        },
+                        "purpose": {
+                          "default": "test",
+                          "type": "string",
+                          "enum": ["test", "support"]
+                        },
+                        "effect": {
+                          "default": "resource",
+                          "type": "string",
+                          "enum": ["session", "resource"]
+                        }
+                      },
+                      "required": ["path", "methods"]
+                    }
+                  },
+                  "strictBrowserScope": {
+                    "type": "boolean"
+                  },
+                  "requireCleanup": {
+                    "type": "boolean"
+                  },
+                  "mcpTools": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]+\\/[A-Za-z0-9_.-]+$"
+                    }
+                  },
+                  "software": {
+                    "type": "object",
+                    "properties": {
+                      "clis": {
+                        "maxItems": 3,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": ["gh@2.106.0", "stripe@1.55.15", "jq@1.8.2"]
+                        }
+                      },
+                      "packages": {
+                        "default": [],
+                        "maxItems": 3,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "pattern": "^(?:@[a-z0-9][a-z0-9._-]*\\/)?[a-z0-9][a-z0-9._-]*$"
+                            },
+                            "version": {
+                              "type": "string",
+                              "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"
+                            }
+                          },
+                          "required": ["name", "version"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "setup": {
+                        "default": [],
+                        "maxItems": 4,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "program": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9._-]{0,63}$"
+                            },
+                            "args": {
+                              "maxItems": 16,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 500
+                              }
+                            }
+                          },
+                          "required": ["program", "args"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "commands": {
+                        "default": [],
+                        "maxItems": 8,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "program": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9._-]{0,63}$"
+                            },
+                            "prefix": {
+                              "minItems": 1,
+                              "maxItems": 8,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 500
+                              }
+                            },
+                            "purpose": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          },
+                          "required": ["program", "prefix", "purpose"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "credentials": {
+                        "default": [],
+                        "maxItems": 3,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 100
+                            },
+                            "variable": {
+                              "type": "string",
+                              "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                            }
+                          },
+                          "required": ["label", "variable"],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": ["first", "coverage", "vanilla"]
+                  },
+                  "maxFindings": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50
+                  },
+                  "maxActions": {
+                    "description": "No longer used. Runs stop at their cost and time limits.",
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "maxMinutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1440
+                  },
+                  "maxCostCents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "scheduleWindow": {
+                    "type": "object",
+                    "properties": {
+                      "days": {
+                        "default": [0, 1, 2, 3, 4, 5, 6],
+                        "minItems": 1,
+                        "maxItems": 7,
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 6
+                        }
+                      },
+                      "start": {
+                        "default": "00:00",
+                        "type": "string",
+                        "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+                      },
+                      "end": {
+                        "default": "24:00",
+                        "type": "string",
+                        "pattern": "^(?:(?:[01]\\d|2[0-3]):[0-5]\\d|24:00)$"
+                      },
+                      "maxRunsPerMonth": {
+                        "default": 30,
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000
+                      }
+                    }
+                  },
+                  "intervalMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10080
+                  },
+                  "cronExpression": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "scheduleTimeZone": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "scheduleStartAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "scheduleEndAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "maxScheduledRuns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "maxScheduledMinutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 250000
+                  },
+                  "maxScheduledCostCents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000000
+                  },
+                  "stopOnFinding": {
+                    "type": "boolean"
+                  },
+                  "notificationEvents": {
+                    "maxItems": 5,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "finding.confirmed",
+                        "finding.suspected",
+                        "run.failed",
+                        "schedule.completed",
+                        "run.thread"
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "x-permission": "cleanup",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/account/launch-defaults": {
+      "patch": {
+        "x-permission": "write",
+        "x-company-permission": "admin",
+        "x-company-token": "Full access",
+        "x-roles": ["Administrator"],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "verificationMaxMinutes": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1440
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "gpt-6.2-sol",
+                          "gpt-6.2-astra",
+                          "gpt-6-astra",
+                          "gpt-6.1-sol",
+                          "gpt-6.1-terra",
+                          "gpt-6-luna",
+                          "gpt-6-sol",
+                          "gpt-5.6-sol",
+                          "gpt-5.6-terra",
+                          "gpt-5.6-luna",
+                          "gpt-5.5",
+                          "gpt-5.5-pro",
+                          "gpt-5.4",
+                          "gpt-5.4-mini",
+                          "gpt-5.2",
+                          "claude-sonnet-5-5",
+                          "claude-opus-5-5",
+                          "claude-haiku-5-5",
+                          "claude-fable-5-2",
+                          "claude-fable-5-1",
+                          "claude-fable-5",
+                          "claude-mythos-5-2",
+                          "claude-mythos-5-1",
+                          "claude-mythos-5",
+                          "claude-opus-5",
+                          "claude-opus-4-8",
+                          "claude-opus-4-7",
+                          "claude-opus-4-6",
+                          "claude-sonnet-5",
+                          "claude-sonnet-4-6",
+                          "claude-haiku-4-5-20251001",
+                          "gemini-4-hydrogen",
+                          "gemini-4-carbon",
+                          "gemini-4-neon",
+                          "gemini-3.8-flash",
+                          "gemini-3.6-flash",
+                          "gemini-3.5-flash-lite",
+                          "gemini-3.1-flash-lite",
+                          "gemini-3.1-pro-preview",
+                          "gemini-3-flash-preview",
+                          "gemini-2.5-flash-lite"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "execution": {
+                    "type": "string",
+                    "enum": ["openai_hosted", "local_worker"]
+                  },
+                  "maxMinutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1440
+                  },
+                  "maxCostCents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "applyToExistingAgents": {
+                    "type": "boolean"
+                  },
+                  "confirmScheduleChanges": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents": {
+      "get": {
+        "x-permission": "read",
+        "x-roles": ["Administrator", "Operator", "Viewer"],
+        "parameters": []
+      }
+    },
+    "/projects/{id}": {
+      "patch": {
+        "x-permission": "write",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "origin": {
+                    "description": "What the project's agents work on: the address of a running app, or a public GitHub repository such as https://github.com/owner/repository. For a repository, agents read its code and need no running app.",
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "notes": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "references": {
+                    "maxItems": 5,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "allowLocal": {
+                    "type": "boolean"
+                  },
+                  "testAccount": {
+                    "type": "string",
+                    "enum": ["shared", "dedicated"],
+                    "description": "shared (default): agents clean up what they create. dedicated: the account is only for testing, so agents create what they need and keep it for later runs."
+                  },
+                  "sourceRepository": {
+                    "description": "The product's public GitHub repository, as owner/repository or its URL. Bug hunts read this code first to choose what to test, then prove each bug on the live product. Private repositories are not supported. Use null to remove it.",
+                    "type": ["string", "null"]
+                  },
+                  "mcps": {
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+                        },
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "apiToken": {
+                          "description": "Name of a saved API token that lists this connection's host. Lux sends it as a Bearer token.",
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9 _-]{0,79}$"
+                        },
+                        "tools": {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
+                        "readOnlyTools": {
+                          "default": [],
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        }
+                      },
+                      "required": ["name", "url", "tools"]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/findings/search": {
+      "post": {
+        "x-permission": "read",
+        "x-roles": ["Administrator", "Operator", "Viewer"],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "createdPeriod": {
+                    "default": "all",
+                    "type": "string",
+                    "enum": ["all", "today", "last7", "last30", "custom"]
+                  },
+                  "createdFrom": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "createdTo": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "timeZone": {
+                    "default": "UTC",
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "sort": {
+                    "default": "default",
+                    "type": "string",
+                    "enum": [
+                      "default",
+                      "newest",
+                      "oldest",
+                      "severity",
+                      "priority"
+                    ]
+                  },
+                  "search": {
+                    "default": "",
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "state": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "priority": {
+                    "type": "string",
+                    "enum": ["urgent", "high", "normal", "low"]
+                  },
+                  "severity": {
+                    "type": "string",
+                    "enum": ["low", "medium", "high", "critical"]
+                  },
+                  "projectId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "site": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "assigneeId": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "tag": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "assignedToMe": {
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "page": {
+                    "default": 1,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "pageSize": {
+                    "default": 50,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  },
+                  "includeClosed": {
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "actionableOnly": {
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "unreadOnly": {
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "snooze": {
+                    "default": "active",
+                    "type": "string",
+                    "enum": ["active", "snoozed", "all"]
+                  },
+                  "feedStatus": {
+                    "type": "string",
+                    "enum": ["needs_review", "reviewed"]
+                  },
+                  "workspaceOwner": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "selectedIds": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/findings/{id}/report": {
+      "get": {
+        "x-permission": "read",
+        "x-roles": ["Administrator", "Operator", "Viewer"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/findings/{id}/queue": {
+      "put": {
+        "x-permission": "write",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "snoozedUntil": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                  },
+                  "priority": {
+                    "type": "string",
+                    "enum": ["urgent", "high", "normal", "low"]
+                  },
+                  "assigneeId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "note": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 4000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tags": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/findings/{id}/fix-request/check": {
+      "post": {
+        "x-permission": "run",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/findings/{id}/repair": {
+      "post": {
+        "x-permission": "run",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "feedback": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "retry": {
+                    "type": "boolean"
+                  },
+                  "sha": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{40}$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/{id}/runs": {
+      "post": {
+        "x-permission": "run",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "paymentMethod": {
+                    "type": "string",
+                    "enum": ["prepaid", "customer_key"]
+                  },
+                  "providerKeyId": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+                  },
+                  "providerKeyRevision": {
+                    "description": "Expected billing key revision from preflight. A changed key rejects admission.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/{id}/preflight": {
+      "post": {
+        "x-permission": "run",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "paymentMethod": {
+                    "type": "string",
+                    "enum": ["prepaid", "customer_key"]
+                  },
+                  "providerKeyId": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+                  },
+                  "providerKeyRevision": {
+                    "description": "Expected billing key revision from preflight. A changed key rejects admission.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{id}": {
+      "get": {
+        "x-permission": "read",
+        "x-roles": ["Administrator", "Operator", "Viewer"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "results"
+            }
+          }
+        ]
+      }
+    },
+    "/runs/{id}/cost": {
+      "get": {
+        "x-permission": "read",
+        "x-roles": ["Administrator", "Operator", "Viewer"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/runs/{id}/control": {
+      "post": {
+        "x-permission": "run",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string",
+                    "enum": ["pause", "resume", "stop", "message", "close"]
+                  },
+                  "message": {
+                    "type": "string",
+                    "maxLength": 10000
+                  }
+                },
+                "required": ["command"],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/{id}/queued-start": {
+      "delete": {
+        "x-permission": "run",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

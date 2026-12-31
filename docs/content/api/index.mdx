@@ -1,0 +1,114 @@
+---
+title: Tokens and errors
+description: Create a token, call the API, retry safely, and read what went wrong.
+---
+
+Everything you can do in Lux, you can do with the API at `https://luxagent.dev/api/v1`. Requests and answers are JSON.
+
+## Get a token
+
+In a personal workspace, open **Workspace settings**, select **Lux API tokens**, and create one. In a company workspace, an administrator opens **Service accounts** in **Workspace settings**, creates an account with [a role](/members#roles), and adds a token to it.
+
+Give each script its own token, with only the access it needs:
+
+| Access | Permissions |
+| --- | --- |
+| **Read only** | `read` |
+| **Run tests** | `read`, `write`, `run` |
+| **Full access** | All of them |
+
+A token works for up to 90 days. Lux shows it once.
+
+Save it as `LUX_TOKEN` and check that it works:
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/account \
+  -H "Authorization: Bearer $LUX_TOKEN"
+```
+
+```ts
+const response = await fetch("https://luxagent.dev/api/v1/account", {
+  headers: { Authorization: `Bearer ${process.env.LUX_TOKEN}` },
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    "https://luxagent.dev/api/v1/account",
+    headers={"Authorization": f"Bearer {os.environ['LUX_TOKEN']}"},
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+A service account's token belongs to its workspace, so you don't have to name one.
+
+## Retry without doing it twice
+
+Requests that start or create something take an `Idempotency-Key` header. Make a new one for each action. If the answer gets lost, send the same key and body again: Lux repeats its first answer and doesn't act twice. It remembers a key for 30 days.
+
+## Errors
+
+Every error has a sentence you can show to a person:
+
+```json title="Response"
+{ "error": "Run has already ended." }
+```
+
+| Status | Meaning |
+| --- | --- |
+| `400` | A field is missing or wrong |
+| `401` | The token is missing, expired or revoked |
+| `403` | The token or its role doesn't allow this, or a person has to approve it first |
+| `404` | It doesn't exist in this workspace |
+| `409` | It can't be done now, or the idempotency key was used with another body |
+| `429` | Too many requests. Wait the number of seconds in the `Retry-After` header |
+| `500`, `503` | Lux can't answer right now. Try again with the same idempotency key |
+
+If a `403` has an `approval.url`, open it in your browser and approve the action. Then send the same request again within an hour.
+
+You can send 1,200 requests a minute that read and 300 that write.
+
+## Every operation
+
+`GET /` returns the full list, with a JSON schema for each request:
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1 \
+  -H "Authorization: Bearer $LUX_TOKEN"
+```
+
+```ts
+const response = await fetch("https://luxagent.dev/api/v1", {
+  headers: { Authorization: `Bearer ${process.env.LUX_TOKEN}` },
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    "https://luxagent.dev/api/v1",
+    headers={"Authorization": f"Bearer {os.environ['LUX_TOKEN']}"},
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+These pages explain the ones you need first: [agents and projects](/api/agents), [runs](/api/runs) and [findings](/api/findings).

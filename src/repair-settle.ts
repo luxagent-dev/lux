@@ -32,14 +32,14 @@ const MIN_CHECK_MS = 3000;
 export const stuckRepairDueAt = `GREATEST(
   COALESCE(data->>'completedAt',data->>'updatedAt')::timestamptz+interval '${SETTLE_AFTER_MS} milliseconds',
   to_timestamp((data->>'repairSettleAfter')::bigint/1000.0))`;
-export const stuckRepair = `kind='run' AND data->>'repairPublishing'='true'
+export const stuckRepair = `kind='run' AND data ? 'repair' AND data->>'repairPublishing'='true'
   AND jsonb_typeof(data->'repairResult') IS DISTINCT FROM 'object'
   AND (data->>'state' IN ('completed','stopped','failed')
     OR (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))`;
 
 type Found =
   | { outcome: "cleared" }
-  | { outcome: "published"; result: RepairResult }
+  | { outcome: "published"; githubId?: number; result: RepairResult }
   | { outcome: "needs_review" | "unavailable"; message: string };
 export type Settled = {
   outcome: Found["outcome"] | "too_early";
@@ -98,6 +98,7 @@ async function readPublication(api: GithubRequest, run: Run): Promise<Found> {
   if (run.repairCommit === head && pr.body?.includes(head))
     return {
       outcome: "published",
+      githubId: pr.id,
       result: {
         number: pr.number,
         url: pr.html_url,
@@ -153,7 +154,7 @@ export async function settleRepair(
       /^(Lux did not publish this fix|Lux could not confirm whether)/.test(
         current.error,
       );
-    await store.update("run", run.id, {
+    const updated = await store.update("run", run.id, {
       repairSettleAfter:
         Date.now() +
         (found.outcome === "unavailable" ? HOUR_MS : REVIEW_RECHECK_MS),
@@ -165,6 +166,8 @@ export async function settleRepair(
         : {}),
       ...(found.outcome === "published" ? { repairResult: found.result } : {}),
     });
+    if (found.outcome === "published")
+      await store.recordPublication?.(updated, found.githubId);
     return true;
   });
   if (!settled) return;
@@ -186,7 +189,7 @@ export async function settleRepairForRetry(
   const run = (
     await store.query(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-       AND data#>>'{repair,findingId}'=$2 ORDER BY data->>'createdAt' DESC,sequence DESC LIMIT 1`,
+       AND data ? 'repair' AND data#>>'{repair,findingId}'=$2 ORDER BY data->>'createdAt' DESC,sequence DESC LIMIT 1`,
       [store.owner, findingId],
     )
   ).rows[0]?.data as Run | undefined;

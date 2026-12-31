@@ -10,12 +10,7 @@ import {
   modalCommand,
   renderDiscord,
 } from "../src/discord-components.ts";
-import {
-  DEFAULT_MODEL,
-  MODEL_IDS,
-  MODELS,
-  modelProvider,
-} from "../src/models.ts";
+import { MODEL_IDS, modelProvider } from "../src/models.ts";
 
 type Call = { path: string; method?: string; body?: unknown };
 // A fake Lux API that records every request, so each control can be traced to
@@ -79,7 +74,7 @@ test("home shows status and every main and account action in Discord limits", as
     buttons.map((button) => [button.label, button.custom_id || button.url]),
     [
       ["Run an agent", "lux:agents-latest"],
-      ["Create agent", "lux:create"],
+      ["New investigation", "lux:create"],
       ["Review fixes", "lux:feed"],
       ["Runs", "lux:runs:0"],
       ["Default model", "lux:account-model"],
@@ -135,12 +130,7 @@ test("default model drafts provider and model choices and saves only on confirma
   assert.match(text, /For new agents\./);
   assert.match(text, /Provider/);
   assert.match(text, /Model/);
-  assert(
-    initial.some(
-      (part) =>
-        part.label === `Use ${MODELS[DEFAULT_MODEL].name} (Lux default)`,
-    ),
-  );
+  assert(initial.some((part) => part.label === "Use the Lux default"));
   const providerCommand = componentCommand(menus[0]!.custom_id!, ["openai"]);
   const providerDraft = render(await run(api, providerCommand));
   assert.equal(
@@ -258,11 +248,8 @@ test("default model reset and existing provider menus retain the public command 
     },
   ]);
   const parts = render(reset);
-  assert(
-    parts.some(
-      (part) => part.custom_id === `lux:model-provider:${DEFAULT_MODEL}`,
-    ),
-  );
+  // Lux picks the model after a reset, so no model shows as chosen.
+  assert(parts.some((part) => part.custom_id === "lux:model-provider:none"));
 });
 
 test("billing keys show each provider's default and save a new default", async () => {

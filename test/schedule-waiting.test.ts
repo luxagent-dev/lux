@@ -115,7 +115,7 @@ test(
       assert.equal(skipped.skippedScheduledRuns, 1);
       assert.equal(
         skipped.lastScheduleSkipReason,
-        "Scheduled tests need your own AI key.",
+        "Scheduled runs need your own AI key.",
       );
       assert.ok(skipped.nextRunAt && skipped.nextRunAt > Date.now());
       await saveOpenAIKey(store, { apiKey: "sk-offline-test-key" });

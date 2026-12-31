@@ -23,6 +23,7 @@ import { PostgresStore, database } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import type { Finding, Run } from "../src/domain.ts";
 import {
+  deleteWebhook,
   deliverPendingWebhooks,
   saveWebhook,
 } from "../src/outgoing-webhook.ts";
@@ -203,7 +204,16 @@ test(
       };
       assert.equal(followUp.type, "finding.not_reproduced");
       assert.equal(followUp.finding.id, missing.finding.id);
-      assert.match(followUp.finding.url, new RegExp(missing.finding.id));
+      const { slug } = (
+        await store.query("SELECT lux_workspace_slug($1) AS slug", [
+          store.owner,
+        ])
+      ).rows[0];
+      assert(slug && missing.finding.code);
+      assert.equal(
+        followUp.finding.url,
+        `https://lux.test/${slug}/finding/${missing.finding.code}`,
+      );
       // Someone asks for another check later: that is about a fix.
       await new Promise((resolve) => setTimeout(resolve, 5));
       await missing.check("fixed", true);
@@ -234,6 +244,28 @@ test(
       ]);
       await erased.check("fixed", true);
       assert.deepEqual(await types(erased.finding), []);
+
+      await deleteWebhook(store, "automation");
+      await saveWebhook(store, {
+        kind: "github",
+        repository: "example/lux-events",
+        token: randomBytes(24).toString("base64url"),
+      });
+      const github = await report();
+      assert.equal((await sent(github.finding)).length, 1);
+      await github.check("fixed");
+      const dispatches = await sent(github.finding);
+      assert.equal(dispatches.length, 1);
+      const dispatch = JSON.parse(dispatches[0]!);
+      assert.equal(dispatch.event_type, "lux_finding_not_reproduced");
+      assert.equal(dispatch.client_payload.finding.id, github.finding.id);
+      assert.equal(
+        dispatch.client_payload.finding.url,
+        `https://lux.test/#finding/${github.finding.id}`,
+      );
+      assert(github.finding.code);
+      assert(!dispatches[0]!.includes(slug));
+      assert(!dispatches[0]!.includes(github.finding.code));
     } finally {
       await database().end();
       await pool.end();

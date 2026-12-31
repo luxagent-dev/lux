@@ -1,4 +1,9 @@
-import { dashboardAddress, knownPath, showPath } from "./address.ts";
+import {
+  dashboardAddress,
+  hasPageHash,
+  knownPath,
+  showPath,
+} from "./address.ts";
 import {
   findingFilters,
   pagePath,
@@ -8,6 +13,22 @@ import { reviewLocation } from "../src/review-route.ts";
 import type { recordAddress } from "../app/record-address.ts";
 import type { FindingWorkspace } from "./model.ts";
 import type { WorkspaceList } from "./workspace-switcher.tsx";
+
+// One click fires popstate and hashchange, and the workspace list can arrive
+// while the first page is looked up. Each asks for the same address.
+const lookups = new Map<string, ReturnType<typeof recordAddress>>();
+function lookUp(
+  resolve: typeof recordAddress,
+  ...item: Parameters<typeof recordAddress>
+) {
+  const key = JSON.stringify(item);
+  let lookup = lookups.get(key);
+  if (!lookup) {
+    lookup = resolve(...item).finally(() => lookups.delete(key));
+    lookups.set(key, lookup);
+  }
+  return lookup;
+}
 
 export function followPagePaths(
   list: WorkspaceList | { current: string; slug: string },
@@ -24,7 +45,7 @@ export function followPagePaths(
   const update = async () => {
     const requestVersion = ++version;
     const opened = location.href;
-    if (!location.hash && knownPath()) return;
+    if (!hasPageHash() && knownPath()) return;
     // Sign-in, billing and invitation callbacks consume their own query.
     if (
       location.pathname === "/" &&
@@ -60,7 +81,8 @@ export function followPagePaths(
       key &&
       ["project", "finding", "agent", "run", "check"].includes(record)
     ) {
-      const result = await resolve(
+      const result = await lookUp(
+        resolve,
         record as PageKind,
         key,
         preferred,
@@ -129,7 +151,7 @@ export function followPagePaths(
     // Reloading Runs clears the in-memory routes. Back to this workspace's
     // list needs no record lookup and must keep the current document alive.
     if (
-      !location.hash &&
+      !hasPageHash() &&
       !knownPath() &&
       location.pathname === "/" + slug + "/findings"
     ) {
@@ -140,19 +162,22 @@ export function followPagePaths(
         query.set("snooze", "active");
         query.set("feedStatus", "needs_review");
       }
-      showPath(location.pathname + location.search, "#findings?" + query);
+      showPath(
+        location.pathname + location.search + location.hash,
+        "#findings?" + query,
+      );
     }
-    if (!location.hash && location.pathname === "/" && !location.search) {
+    if (!hasPageHash() && location.pathname === "/" && !location.search) {
       // A click on the loading frame can leave the first entry at the root.
       showPath(pagePath(slug, "findings"), "#findings");
     }
-    if (!location.hash && knownPath()) {
+    if (!hasPageHash() && knownPath()) {
       window.dispatchEvent(
         new HashChangeEvent("hashchange", { newURL: location.href }),
       );
     } else if (
       event.isTrusted &&
-      !location.hash &&
+      !hasPageHash() &&
       location.pathname !== "/" &&
       location.pathname !== "/search" &&
       location.pathname !== "/" + slug + "/search" &&

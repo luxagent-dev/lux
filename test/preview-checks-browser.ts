@@ -20,6 +20,7 @@
 // Wrong access: a read token or another account changing or reading checks; a
 //   comment picture that opens with a changed, forged, or other run's address,
 //   or after its evidence is deleted.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -382,6 +383,19 @@ try {
   assert.equal(await forged(3, stranger), 404);
   const [finding] = await app.store.list("finding");
   assert.equal(finding!.pullRequest?.number, 42);
+  const checkId = (await check(one)).id;
+  assert(firstComment.includes(`https://lux.example/#check/${checkId}`));
+  assert(firstComment.includes(`https://lux.example/#finding/${finding!.id}`));
+  const { slug, number } = (
+    await app.pool.query(
+      "SELECT lux_workspace_slug(owner) AS slug,number FROM lux_page_numbers WHERE owner=$1 AND kind='check' AND id=$2",
+      [app.owner, checkId],
+    )
+  ).rows[0];
+  assert(slug && number && finding!.code);
+  assert(!firstComment.includes(`/${slug}/`));
+  assert(!firstComment.includes(`/check/${number})`));
+  assert(!firstComment.includes(finding!.code));
   // The saved position is the real position of the total on the page.
   const reported = await (await detail((await check(one)).id)).json();
   assert.deepEqual(
@@ -754,212 +768,214 @@ try {
 
   // Dashboard states.
   const findings: object[] = [];
-  for (const width of [1440, 390])
-    for (const theme of ["dark", "light"] as const) {
-      const view = await browser.newPage({
-        viewport: { width, height: 960 },
-        colorScheme: theme,
-        reducedMotion: "reduce",
-        hasTouch: width === 390,
+  for (const [width, theme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
+    const view = await browser.newPage({
+      viewport: { width, height: 960 },
+      colorScheme: theme,
+      reducedMotion: "reduce",
+      hasTouch: width === 390,
+    });
+    await view.addInitScript(
+      (mode) =>
+        window.addEventListener("DOMContentLoaded", () => {
+          document.documentElement.dataset.mode = mode;
+          document.documentElement.style.colorScheme = mode;
+        }),
+      theme,
+    );
+    const errors: string[] = [];
+    view.on("pageerror", (error) => errors.push(error.message));
+    const audit = async (state: string) => {
+      const result = await checkPage(view, policy);
+      const controls = await reviewBoxlessControlContrast(
+        view,
+        result.findings,
+      );
+      const measured = new Set(controls.map((item) => item.selector));
+      for (const item of await reviewUnmeasuredContrast(
+        view,
+        result.findings.filter((item) => !measured.has(item.selector)),
+      ))
+        measured.add(item.selector);
+      await view.screenshot({
+        path: `${output}/${width}-${theme}-${state}.png`,
+        fullPage: true,
       });
-      await view.addInitScript(
-        (mode) =>
-          window.addEventListener("DOMContentLoaded", () => {
-            document.documentElement.dataset.mode = mode;
-            document.documentElement.style.colorScheme = mode;
-          }),
-        theme,
+      findings.push(
+        ...result.findings
+          .filter((item) => !measured.has(item.selector))
+          .map((item) => ({ ...item, page: `${width}-${theme}-${state}` })),
       );
-      const errors: string[] = [];
-      view.on("pageerror", (error) => errors.push(error.message));
-      const audit = async (state: string) => {
-        const result = await checkPage(view, policy);
-        const controls = await reviewBoxlessControlContrast(
-          view,
-          result.findings,
-        );
-        const measured = new Set(controls.map((item) => item.selector));
-        for (const item of await reviewUnmeasuredContrast(
-          view,
-          result.findings.filter((item) => !measured.has(item.selector)),
-        ))
-          measured.add(item.selector);
-        await view.screenshot({
-          path: `${output}/${width}-${theme}-${state}.png`,
-          fullPage: true,
-        });
-        findings.push(
-          ...result.findings
-            .filter((item) => !measured.has(item.selector))
-            .map((item) => ({ ...item, page: `${width}-${theme}-${state}` })),
-        );
-      };
-      const open = async (path: string, heading: string) => {
-        await view.goto(`${app.origin}/${path}`);
-        await view.getByRole("heading", { name: heading }).waitFor();
-        await view.waitForFunction(() =>
-          [...document.images].every((image) => image.complete),
-        );
-      };
-      await open("#checks", "Reviews");
-      await view.getByRole("link", { name: /#42/ }).waitFor();
-      const rows = await view.locator(".checks-pulls li").allInnerTexts();
-      const row = (text: string) => rows.find((item) => item.includes(text))!;
-      assert.equal(
-        rows.filter((item) => item.includes("#42")).length,
-        1,
-        "one row per pull request",
+    };
+    const open = async (path: string, heading: string) => {
+      await view.goto(`${app.origin}/${path}`);
+      await view.getByRole("heading", { name: heading }).waitFor();
+      await view.waitForFunction(() =>
+        [...document.images].every((image) => image.complete),
       );
-      assert.match(row("#48"), /2 bugs/);
-      assert.match(row("#50"), /from forks/);
-      assert.match(row("#46"), /Daily deployment run limit/);
-      await audit("list");
-      const heading = () =>
-        view.evaluate(async () => {
-          await document.fonts.ready;
-          const title = document.querySelector("main h1")!;
-          const box = title.getBoundingClientRect();
-          const tests = [...document.querySelectorAll("main button")]
-            .find((button) => button.textContent?.trim() === "Tests")!
-            .getBoundingClientRect();
-          return [
-            box.x,
-            box.y + scrollY,
-            getComputedStyle(title).fontSize,
-            tests.x,
-            tests.y + scrollY,
-          ];
-        });
-      const before = await heading();
-      const titleBox = await view
-        .getByRole("link", { name: /#46/ })
-        .locator("strong")
-        .evaluate((element) => {
-          const style = getComputedStyle(element);
-          return {
-            lines:
-              element.getBoundingClientRect().height /
-              Number.parseFloat(style.lineHeight),
-            clamp: style.webkitLineClamp,
-            overflow: element.scrollWidth - element.clientWidth,
-          };
-        });
-      assert(Math.abs(titleBox.lines - 2) < 0.1);
-      assert.equal(titleBox.clamp, "2");
-      assert(titleBox.overflow <= 1);
+    };
+    await open("#checks", "Reviews");
+    await view.getByRole("link", { name: /#42/ }).waitFor();
+    const rows = await view.locator(".checks-pulls li").allInnerTexts();
+    const row = (text: string) => rows.find((item) => item.includes(text))!;
+    assert.equal(
+      rows.filter((item) => item.includes("#42")).length,
+      1,
+      "one row per pull request",
+    );
+    assert.match(row("#48"), /2 bugs/);
+    assert.match(row("#50"), /from forks/);
+    assert.match(row("#46"), /Daily deployment run limit/);
+    await audit("list");
+    const heading = () =>
+      view.evaluate(async () => {
+        await document.fonts.ready;
+        const title = document.querySelector("main h1")!;
+        const box = title.getBoundingClientRect();
+        const tests = [...document.querySelectorAll("main button")]
+          .find((button) => button.textContent?.trim() === "Tests")!
+          .getBoundingClientRect();
+        return [
+          box.x,
+          box.y + scrollY,
+          getComputedStyle(title).fontSize,
+          tests.x,
+          tests.y + scrollY,
+        ];
+      });
+    const before = await heading();
+    const titleBox = await view
+      .getByRole("link", { name: /#46/ })
+      .locator("strong")
+      .evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          lines:
+            element.getBoundingClientRect().height /
+            Number.parseFloat(style.lineHeight),
+          clamp: style.webkitLineClamp,
+          overflow: element.scrollWidth - element.clientWidth,
+        };
+      });
+    assert(Math.abs(titleBox.lines - 2) < 0.1);
+    assert.equal(titleBox.clamp, "2");
+    assert(titleBox.overflow <= 1);
 
-      await view.getByRole("button", { name: "Fixes" }).click();
-      await view.waitForURL(/\/reviews/);
-      await view.getByRole("button", { name: "Tests" }).waitFor();
-      assert.deepEqual(await heading(), before);
-      await view.screenshot({ path: `${output}/${width}-${theme}-fixes.png` });
-      for (const name of ["Tests", "Fixes"]) {
-        await view.getByRole("button", { name, exact: true }).press("Enter");
-        await view
-          .getByRole("button", { name, exact: true, pressed: true })
-          .waitFor();
-        await view.waitForFunction(
-          (label) => document.activeElement?.textContent?.trim() === label,
-          name,
-        );
-      }
-      // Fixed later: both pictures, compared with the keyboard and by dragging.
-      await open(`#check/${first.id}`, "Gift wrap is missing");
-      await view.getByText(/Fixed in/).waitFor();
-      const back = view.getByRole("link", {
-        name: "Back to pull request tests",
-      });
-      await back.press("Tab");
-      await view.keyboard.press("Shift+Tab");
-      await view.getByRole("tooltip", { name: "Back", exact: true }).waitFor();
-      await view.keyboard.press("Escape");
-      const slider = view.getByRole("slider", {
-        name: "Compare before and now",
-      });
-      const at = () => slider.getAttribute("aria-valuenow");
-      assert.equal(await at(), "50");
-      await slider.press("ArrowRight");
-      assert.equal(await at(), "55");
-      const area = (await slider.boundingBox())!;
-      await view.mouse.move(area.x + area.width * 0.55, area.y + 40);
-      await view.mouse.down();
-      await view.mouse.move(area.x + area.width * 0.3, area.y + 40);
-      await view.mouse.up();
-      assert.equal(await at(), "30");
-      await audit("fixed");
-      await view.getByRole("button", { name: "Choose gift wrap" }).click();
-      await view.getByRole("img", { name: "Choose gift wrap" }).waitFor();
-      assert.equal(await slider.count(), 0);
-      await audit("step");
-      // Open bugs. The mark on screen is on the total's row.
-      await open(`#check/${sixth.id}`, "Checkout charges $40");
-      await view.locator(".check-mark").waitFor();
-      const frame = (await view.locator(".check-frame").boundingBox())!;
-      const outline = (await view.locator(".check-mark").boundingBox())!;
-      assert(
-        outline.x > frame.x &&
-          outline.y > frame.y &&
-          outline.x + outline.width < frame.x + frame.width &&
-          outline.y + outline.height < frame.y + frame.height,
-        "the marked part is inside the picture",
-      );
-      const thumb = view.getByRole("button", { name: "Read the total" });
-      const edge = (await thumb.boundingBox())!;
-      assert(edge.x + edge.width <= width, "the chosen step is in view");
-      await audit("bug");
-      await view.getByRole("button", { name: /The order API returns/ }).click();
+    await view.getByRole("button", { name: "Fixes" }).click();
+    await view.waitForURL(/\/reviews/);
+    await view.getByRole("button", { name: "Tests" }).waitFor();
+    assert.deepEqual(await heading(), before);
+    await view.screenshot({ path: `${output}/${width}-${theme}-fixes.png` });
+    for (const name of ["Tests", "Fixes"]) {
+      await view.getByRole("button", { name, exact: true }).press("Enter");
       await view
-        .getByRole("heading", { level: 1, name: "The order API returns" })
+        .getByRole("button", { name, exact: true, pressed: true })
         .waitFor();
-      assert.equal(await view.locator(".check-stage").count(), 0);
-      const title = (await view
-        .getByRole("heading", { level: 1 })
-        .boundingBox())!;
-      assert(title.y > 0, "the chosen bug's title is in view");
-      await audit("bug-without-picture");
-      await open(`#check/${blocked.id}`, "Lux did not finish testing");
-      await view
-        .locator(".check-commits a[aria-current]")
-        .getByText("Did not finish")
-        .waitFor();
-      await audit("unfinished");
-      await open(`#check/${fifth.id}`, "No bugs found");
-      await view.getByRole("img", { name: "Read the delivery date" }).waitFor();
-      await audit("passed-on-phone");
-      await open(`#check/${(await check(daily)).id}`, "Not tested");
-      const fullTitle = view.locator(".check-header strong");
-      assert.equal(await fullTitle.innerText(), longTitle);
-      assert(
-        await fullTitle.evaluate(
-          (element) =>
-            element.scrollWidth <= element.clientWidth + 1 &&
-            element.scrollHeight <= element.clientHeight + 1 &&
-            element.getBoundingClientRect().right <= innerWidth,
-        ),
+      await view.waitForFunction(
+        (label) => document.activeElement?.textContent?.trim() === label,
+        name,
       );
-      await audit("not-tested");
-      await open(`#run/${first.id}`, gift.title);
-      await view.getByRole("link", { name: "pull request #42" }).waitFor();
-      await view.getByText("Gift wrap for signed-in customers").waitFor();
-      assert.equal(
-        await view.getByRole("button", { name: "Run again" }).count(),
-        0,
-      );
-      await audit("run");
-      await view.goto(`${app.origin}/#finding/${finding!.id}`);
-      await view.getByText(/Fixed in/).waitFor();
-      await slider.waitFor();
-      assert.equal(
-        await view.getByRole("button", { name: "Mark fixed" }).count(),
-        0,
-      );
-      assert.equal(await view.getByText("Still failing").count(), 0);
-      assert.equal(await view.getByText(/draft fixes/).count(), 0);
-      await audit("finding");
-      assert.deepEqual(errors, []);
-      checks.push(`${width}px ${theme}: list, test, run, and finding pages.`);
-      await view.close();
     }
+    // Fixed later: both pictures, compared with the keyboard and by dragging.
+    await open(`#check/${first.id}`, "Gift wrap is missing");
+    await view.getByText(/Fixed in/).waitFor();
+    const back = view.getByRole("link", {
+      name: "Back to pull request tests",
+    });
+    await back.press("Tab");
+    await view.keyboard.press("Shift+Tab");
+    await view.getByRole("tooltip", { name: "Back", exact: true }).waitFor();
+    await view.keyboard.press("Escape");
+    const slider = view.getByRole("slider", {
+      name: "Compare before and now",
+    });
+    const at = () => slider.getAttribute("aria-valuenow");
+    assert.equal(await at(), "50");
+    await slider.press("ArrowRight");
+    assert.equal(await at(), "55");
+    const area = (await slider.boundingBox())!;
+    await view.mouse.move(area.x + area.width * 0.55, area.y + 40);
+    await view.mouse.down();
+    await view.mouse.move(area.x + area.width * 0.3, area.y + 40);
+    await view.mouse.up();
+    assert.equal(await at(), "30");
+    await audit("fixed");
+    await view.getByRole("button", { name: "Choose gift wrap" }).click();
+    await view.getByRole("img", { name: "Choose gift wrap" }).waitFor();
+    assert.equal(await slider.count(), 0);
+    await audit("step");
+    // Open bugs. The mark on screen is on the total's row.
+    await open(`#check/${sixth.id}`, "Checkout charges $40");
+    await view.locator(".check-mark").waitFor();
+    const frame = (await view.locator(".check-frame").boundingBox())!;
+    const outline = (await view.locator(".check-mark").boundingBox())!;
+    assert(
+      outline.x > frame.x &&
+        outline.y > frame.y &&
+        outline.x + outline.width < frame.x + frame.width &&
+        outline.y + outline.height < frame.y + frame.height,
+      "the marked part is inside the picture",
+    );
+    const thumb = view.getByRole("button", { name: "Read the total" });
+    const edge = (await thumb.boundingBox())!;
+    assert(edge.x + edge.width <= width, "the chosen step is in view");
+    await audit("bug");
+    await view.getByRole("button", { name: /The order API returns/ }).click();
+    await view
+      .getByRole("heading", { level: 1, name: "The order API returns" })
+      .waitFor();
+    assert.equal(await view.locator(".check-stage").count(), 0);
+    const title = (await view
+      .getByRole("heading", { level: 1 })
+      .boundingBox())!;
+    assert(title.y > 0, "the chosen bug's title is in view");
+    await audit("bug-without-picture");
+    await open(`#check/${blocked.id}`, "Lux did not finish testing");
+    await view
+      .locator(".check-commits a[aria-current]")
+      .getByText("Did not finish")
+      .waitFor();
+    await audit("unfinished");
+    await open(`#check/${fifth.id}`, "No bugs found");
+    await view.getByRole("img", { name: "Read the delivery date" }).waitFor();
+    await audit("passed-on-phone");
+    await open(`#check/${(await check(daily)).id}`, "Not tested");
+    const fullTitle = view.locator(".check-header strong");
+    assert.equal(await fullTitle.innerText(), longTitle);
+    assert(
+      await fullTitle.evaluate(
+        (element) =>
+          element.scrollWidth <= element.clientWidth + 1 &&
+          element.scrollHeight <= element.clientHeight + 1 &&
+          element.getBoundingClientRect().right <= innerWidth,
+      ),
+    );
+    await audit("not-tested");
+    await open(`#run/${first.id}`, gift.title);
+    await view.getByRole("link", { name: "pull request #42" }).waitFor();
+    await view.getByText("Gift wrap for signed-in customers").waitFor();
+    assert.equal(
+      await view.getByRole("button", { name: "Run again" }).count(),
+      0,
+    );
+    await audit("run");
+    await view.goto(`${app.origin}/#finding/${finding!.id}`);
+    await view.getByText(/Fixed in/).waitFor();
+    await slider.waitFor();
+    assert.equal(
+      await view.getByRole("button", { name: "Mark fixed" }).count(),
+      0,
+    );
+    assert.equal(await view.getByText("Still failing").count(), 0);
+    assert.equal(await view.getByText(/draft fixes/).count(), 0);
+    await audit("finding");
+    assert.deepEqual(errors, []);
+    checks.push(`${width}px ${theme}: list, test, run, and finding pages.`);
+    await view.close();
+  }
   assert.deepEqual(findings, []);
   // A deleted screenshot is gone from the comment picture and the page.
   await app.pool.query("DELETE FROM lux_records WHERE id=$1", [steps.at(-1)]);

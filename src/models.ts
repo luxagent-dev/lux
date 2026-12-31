@@ -153,8 +153,15 @@ export const MODELS = {
   ),
 } as const;
 export type ModelId = keyof typeof MODELS;
-export const MODEL_IDS = Object.keys(MODELS) as [ModelId, ...ModelId[]];
+// Keep the original rates available for historical run snapshots.
+export const currentModel = <T>(value: T) =>
+  value === "gemini-4-argon" ? ("gemini-4-carbon" as const) : value;
+export const MODEL_IDS = Object.keys(MODELS).filter(
+  (id) => currentModel(id) === id,
+) as [ModelId, ...ModelId[]];
 export const DEFAULT_MODEL: ModelId = "gpt-6.2-sol";
+export const runModel = (model: ModelId = DEFAULT_MODEL): ModelId =>
+  currentModel(model);
 
 export function modelRates(model: ModelId, now = Date.now()) {
   const price = MODELS[model];
@@ -195,10 +202,57 @@ export const PROVIDERS = {
   google: "Google",
 } as const;
 export type ProviderId = keyof typeof PROVIDERS;
+/** "an OpenAI key" or "a Google key", to read in a sentence. */
+export const providerKeyName = (provider: ProviderId) =>
+  `${/^[AEIOU]/.test(PROVIDERS[provider]) ? "an" : "a"} ${PROVIDERS[provider]} key`;
 export function modelProvider(model: string = DEFAULT_MODEL): ProviderId {
   return model.startsWith("gemini-")
     ? "google"
     : model.startsWith("claude-")
       ? "anthropic"
       : "openai";
+}
+
+// Compatibility is independent of whether this server offers credits today.
+export function supportsCredits(model?: string, execution?: string) {
+  return modelProvider(model) === "anthropic" && execution !== "local_worker";
+}
+
+/** The model Lux picks for each provider, in the order Lux prefers them. */
+export const PREFERRED_MODELS: [ProviderId, ModelId][] = [
+  ["openai", DEFAULT_MODEL],
+  ["anthropic", "claude-sonnet-5-5"],
+  ["google", "gemini-4-carbon"],
+];
+
+/** The first of these providers with an allowed model, and which model. */
+export function preferredModel(
+  providers: ProviderId[],
+  allowed: readonly ModelId[],
+): ModelId | undefined {
+  for (const provider of providers) {
+    const preferred = PREFERRED_MODELS.find(([id]) => id === provider)?.[1];
+    const choice =
+      preferred && allowed.includes(preferred)
+        ? preferred
+        : allowed.find((id) => modelProvider(id) === provider);
+    if (choice) return choice;
+  }
+  return undefined;
+}
+
+/** The model for a private repository when the default can't read one. */
+export function privateRepositoryModel(
+  model: ModelId,
+  keys: { provider: ProviderId }[] = [],
+  allowed: readonly ModelId[] = MODEL_IDS,
+): ModelId {
+  if (modelProvider(model) !== "google") return model;
+  const readers = PREFERRED_MODELS.map(([provider]) => provider).filter(
+    (provider) => provider !== "google",
+  );
+  const paid = readers.filter((provider) =>
+    keys.some((key) => key.provider === provider),
+  );
+  return preferredModel([...paid, ...readers], allowed) ?? model;
 }

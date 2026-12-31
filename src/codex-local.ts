@@ -61,10 +61,8 @@ export async function runCodexLocal(input: {
   const reportSchema = localReportSchema.extend({
     findings: localReportSchema.shape.findings.max(input.agent.maxFindings),
   });
-  await mkdir(directory, { recursive: true, mode: 0o700 });
   const workspace = resolve(directory, "work");
   const outputs = resolve(workspace, "outputs");
-  await mkdir(outputs, { recursive: true, mode: 0o700 });
   const store = new Store(directory);
   const runner = new Runner(store);
   let run: Run | undefined;
@@ -117,6 +115,7 @@ export async function runCodexLocal(input: {
       "Use a new output directory. Existing evidence is retained.",
       409,
     );
+    await mkdir(outputs, { recursive: true, mode: 0o700 });
     const project = store.insert("project", input.project);
     const agent = store.insert("agent", {
       ...input.agent,

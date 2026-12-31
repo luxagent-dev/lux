@@ -1,6 +1,7 @@
 import { nextReady } from "./next-ready.ts";
 // Real Next production server, Clerk verifier, PostgreSQL and Chromium.
-// Axiom is the only stand-in (test/axiom-fixture.ts): no paid or external calls.
+// Axiom (test/axiom-fixture.ts) and GitHub (test/github-runs-fixture.ts) are the
+// only stand-ins: no paid or external calls.
 // Leaves screenshots and a receipt in test-results/admin-overview/.
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import assert from "node:assert/strict";
@@ -12,11 +13,13 @@ import {
   generateKeyPairSync,
   sign,
 } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Pool } from "pg";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
+import { readCiRuns, saveSourceLines } from "../src/ci-runs.ts";
+import { PostgresStore } from "../src/postgres.ts";
 import { testPort } from "./test-port.ts";
 
 const clerk = clerkBuildFixture();
@@ -28,9 +31,51 @@ assert(
 const artifacts = resolve("test-results/admin-overview");
 await mkdir(artifacts, { recursive: true });
 const state = resolve(artifacts, "axiom-state.json");
-const scenario = (mode: "healthy" | "failing") =>
+// What a green status may claim: only what the checks cover.
+const HEALTHY = "Site, API, MCP and sign-in checks pass.";
+const scenario = (mode: "healthy" | "failing" | "silent") =>
   writeFile(state, JSON.stringify({ mode }));
 await scenario("healthy");
+// GitHub has two release checks Lux has not saved, one that it has, and a
+// diagnostic run that is not a release check.
+const githubState = resolve(artifacts, "github-state.json");
+await writeFile(`${githubState}.log`, "");
+const checkedAt = Date.parse("2027-01-04T10:00:00Z");
+const [shipped, unshipped] = ["a".repeat(40), "b".repeat(40)];
+const at = (seconds: number) =>
+  new Date(checkedAt + seconds * 1000).toISOString();
+const releaseCheck = (id: number, title: string, start: number) => ({
+  id,
+  display_title: title,
+  conclusion: "success",
+  run_started_at: at(start),
+});
+const job = (start: number, end: number, conclusion = "success") => ({
+  conclusion,
+  started_at: at(start),
+  completed_at: at(end),
+});
+const github = {
+  mode: "ok",
+  runs: [
+    releaseCheck(90000000003, `Diagnose release ${shipped}`, 9000),
+    releaseCheck(90000000002, `Integrate ${unshipped} attempt 1`, 3600),
+    releaseCheck(90000000001, `Integrate ${shipped} attempt 2`, 0),
+    releaseCheck(
+      40532092092,
+      `Integrate ${"5c83012dd0cc1945e978e4b4766e5cc0ede60a4e"}`,
+      -9e6,
+    ),
+  ],
+  jobs: {
+    // 5 minutes from the first start to the last end, 9 minutes of jobs.
+    90000000001: [job(5, 245), job(5, 305), job(5, 5, "skipped")],
+    90000000002: [job(3605, 3965)],
+  },
+};
+const githubAnswers = (mode: "ok" | "refused") =>
+  writeFile(githubState, JSON.stringify({ ...github, mode }));
+await githubAnswers("ok");
 
 const pool = new Pool({ connectionString: url });
 await migrate(pool);
@@ -49,6 +94,10 @@ for (let index = 0; index < 14; index++)
           ? { state: "failed", stopReason: "Check inconclusive" }
           : { state: "completed" }),
         createdAt: new Date(Date.now() - (index * 4 + 2) * 60000).toISOString(),
+        // The newest successful run ended 10 minutes ago.
+        completedAt: new Date(
+          Date.now() - (index * 4 + 10) * 60000,
+        ).toISOString(),
       },
     ],
   );
@@ -98,7 +147,9 @@ function sessionToken(sub: string) {
       sid: `sess_${sub}`,
       iss: clerk.issuer,
       azp: origin,
-      iat: now,
+      // Clerk refuses a token that is older than the sign-in time in the cookie.
+      // Tests read that time just after this, perhaps in the next second.
+      iat: now + 1,
       nbf: now - 5,
       exp: now + 600,
       sts: "active",
@@ -114,6 +165,8 @@ const child = spawn(
   [
     "--import",
     "./test/axiom-fixture.ts",
+    "--import",
+    "./test/github-runs-fixture.ts",
     "node_modules/next/dist/bin/next",
     "start",
     "-p",
@@ -144,6 +197,7 @@ const child = spawn(
       AXIOM_QUERY_TOKEN: "local-query-only",
       LUX_LOG_PROJECT_ID: "prj_localAdmin",
       LUX_TEST_AXIOM_STATE: state,
+      LUX_TEST_GITHUB_STATE: githubState,
       LUX_ENCRYPTION_KEY: encryptionKey,
       CRON_SECRET: randomBytes(32).toString("hex"),
     },
@@ -248,7 +302,21 @@ try {
   assert.equal(overview.bucketSeconds, 60);
   assert.equal(overview.traffic.data.length, 60);
   assert.equal(overview.status.level, "ok", JSON.stringify(overview.status));
-  assert.equal(overview.status.headline, "Everything is working.");
+  assert.equal(overview.status.headline, HEALTHY);
+  // Most reports of the full check only say it is waiting for a deployment.
+  // The time shown is when it last checked anything.
+  const { full } = overview.synthetics.data.latest;
+  // A real check starts every 6 hours. Until the next report it is the latest
+  // result itself, and its time is when it reported, 41 seconds after its start.
+  assert(
+    Date.parse(full.checkedAt) % (6 * 3600000) < 60000,
+    `Not the last real check: ${JSON.stringify(full)}`,
+  );
+  const succeeded = Date.parse(overview.work.data.runs.lastSucceededAt);
+  assert(
+    Math.abs(Date.now() - succeeded - 10 * 60000) < 5 * 60000,
+    `Wrong last success: ${overview.work.data.runs.lastSucceededAt}`,
+  );
   assert.equal(overview.synthetics.data.latest.quick.passed, true);
   assert.equal(overview.databaseUsage.data.passed, true);
   assert.equal(overview.databaseUsage.data.hoursPerDay, 0.8);
@@ -287,11 +355,13 @@ try {
   const page = await desktop.newPage();
   watch(page);
   await page.goto(`${origin}/admin`);
-  await page.waitForFunction(
-    () =>
-      document.querySelector(".overview-status h1")?.textContent ===
-      "Everything is working.",
+  await headline(page).filter({ hasText: HEALTHY }).waitFor();
+  const facts = (await page.locator(".overview-status").textContent())!;
+  assert.match(
+    facts,
+    /API, MCP and sign-in checked (just now|\d+[smhd] ago)\./,
   );
+  assert.match(facts, /Last successful run ended 1\dm ago\./);
   assert.equal(
     await page
       .getByRole("navigation", { name: "Admin tools" })
@@ -300,6 +370,8 @@ try {
     "page",
   );
   const bars = page.locator(".overview-requests .overview-bar");
+  // The chart draws once it has measured its width, after the headline shows.
+  await bars.first().waitFor();
   assert((await bars.count()) > 40, "Request bars did not render.");
   await page.waitForTimeout(800);
   await shot(page, "desktop-dark", true);
@@ -435,7 +507,7 @@ try {
 
   // A failure shows up live, without reloading.
   await page.goto(`${origin}/admin?window=15m`);
-  await headline(page).filter({ hasText: "Everything is working." }).waitFor();
+  await headline(page).filter({ hasText: HEALTHY }).waitFor();
   await scenario("failing");
   await page
     .waitForFunction(
@@ -465,6 +537,22 @@ try {
   await desktop.unrouteAll({ behavior: "ignoreErrors" });
   await desktop.close();
 
+  // The check that signs in stopped, and only the every-minute one reports.
+  // Nothing failed, but the page must not say that sign-in works.
+  await scenario("silent");
+  await reconciled();
+  const silent = await (
+    await fetch(`${origin}/api/operator/overview?window=7d`, {
+      headers: cookies(adminId),
+    })
+  ).json();
+  assert.equal(silent.status.level, "warning", JSON.stringify(silent.status));
+  assert.equal(
+    silent.status.headline,
+    "The API, MCP and sign-in check stopped reporting.",
+  );
+  passed("silent check is not healthy", silent.status.headline);
+
   // Light scheme and a phone, both healthy.
   await scenario("healthy");
   await reconciled();
@@ -473,7 +561,7 @@ try {
   watch(lightPage);
   await lightPage.goto(`${origin}/admin?window=6h`);
   await headline(lightPage)
-    .filter({ hasText: "Everything is working." })
+    .filter({ hasText: HEALTHY })
     .waitFor({ timeout: 70000 })
     .catch(async (error) => {
       console.error(
@@ -502,7 +590,7 @@ try {
   watch(phonePage);
   await phonePage.goto(`${origin}/admin`);
   await headline(phonePage)
-    .filter({ hasText: "Everything is working." })
+    .filter({ hasText: HEALTHY })
     .waitFor({ timeout: 30000 });
   const overflow = await phonePage.evaluate(
     () =>
@@ -543,6 +631,140 @@ try {
   await phonePage.waitForTimeout(800);
   await shot(phonePage, "phone-dark-failed-runs");
   passed("failed runs headline", (await headline(phonePage).textContent())!);
+  // CI times. The release step saves the line count; GitHub has the run times.
+  const saved = Number(
+    (await pool.query("SELECT count(*) FROM lux_ci_runs")).rows[0].count,
+  );
+  assert(saved >= 186, `Only ${saved} earlier release checks are saved.`);
+  await saveSourceLines(pool, shipped, 250000);
+  await saveSourceLines(pool, shipped, 250000);
+  const refusedCi = await fetch(`${origin}/api/operator/ci`, {
+    headers: cookies(userId),
+  });
+  assert.equal(refusedCi.status, 403);
+  assert.equal(await readFile(`${githubState}.log`, "utf8"), "");
+  const ciPage = await phone.newPage();
+  watch(ciPage);
+  await ciPage.goto(`${origin}/admin/ci`);
+  await ciPage.locator("main[data-checked-at]").waitFor({ timeout: 30000 });
+  const readCi = async (query = "") => {
+    const result = await fetch(`${origin}/api/operator/ci${query}`, {
+      headers: cookies(adminId),
+    });
+    assert.equal(result.status, 200);
+    return result.json();
+  };
+  const ci = await readCi("?limit=500");
+  assert.equal(ci.runs.length, saved + 2);
+  assert.equal(ci.error, null);
+  const {
+    id: runId,
+    seconds,
+    jobSeconds,
+    lines,
+    minutesPerMillionLines,
+  } = ci.runs.at(-2);
+  assert.deepEqual(
+    { runId, seconds, jobSeconds, lines, minutesPerMillionLines },
+    {
+      runId: 90000000001,
+      seconds: 300,
+      jobSeconds: 540,
+      lines: 250000,
+      minutesPerMillionLines: 20,
+    },
+  );
+  // Nobody counted the lines of a version that was never released.
+  assert.equal(ci.runs.at(-1).lines, null);
+  assert.equal(ci.runs.at(-1).minutesPerMillionLines, null);
+  assert.equal((await readCi("?limit=30")).runs.length, 30);
+  const requests = (await readFile(`${githubState}.log`, "utf8"))
+    .trim()
+    .split("\n");
+  assert.equal(requests.length, 3, requests.join(", "));
+  passed(
+    "CI times",
+    `${saved} earlier runs and 2 new ones; 3 GitHub requests for 4 reads`,
+  );
+
+  // The page shows the same numbers, for each period.
+  for (const [name, size] of [
+    ["30 runs", 30],
+    ["All runs", saved + 2],
+    ["90 runs", 90],
+  ] as const) {
+    await ciPage.getByRole("button", { name, exact: true }).click();
+    const expected = (await readCi(`?limit=${Math.min(size, 500)}`)).summary
+      .minutesPerMillionLines;
+    await ciPage
+      .locator(".overview-vitals")
+      .getByText(`${expected.last.toFixed(1)} min`, { exact: true })
+      .waitFor();
+    passed(
+      `CI metrics for ${name}`,
+      `${expected.last.toFixed(1)} min per million lines`,
+    );
+  }
+  const ciChart = ciPage.locator(".overview-chart").first();
+  await ciChart.focus();
+  await ciPage.keyboard.press("End");
+  const latestRun = (await ciPage.locator(".overview-tooltip").textContent())!;
+  assert(latestRun.includes("Not counted"), latestRun);
+  await ciPage.keyboard.press("ArrowLeft");
+  await ciPage
+    .locator(".overview-tooltip")
+    .filter({ hasText: "20.0 min" })
+    .waitFor();
+  await ciPage.keyboard.press("Escape");
+  await ciChart.blur();
+  passed("CI keyboard readout", "each run is reachable with the arrow keys");
+  assert.equal(
+    await ciPage.getByRole("link", { name: "aaaaaaaa" }).getAttribute("href"),
+    "https://github.com/luxagent-dev/lux/actions/runs/90000000001",
+  );
+  for (const [name, width, height, colorScheme] of [
+    ["ci-phone-dark", 390, 844, "dark"],
+    ["ci-phone-light", 390, 844, "light"],
+    ["ci-narrow", 320, 700, "dark"],
+    ["ci-desktop-light", 1440, 1000, "light"],
+    ["ci-desktop-dark", 1440, 1000, "dark"],
+  ] as const) {
+    await ciPage.setViewportSize({ width, height });
+    await ciPage.emulateMedia({ colorScheme });
+    await ciPage.waitForTimeout(800);
+    const over = await ciPage.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    );
+    assert(over <= 0, `${name} overflows by ${over}px.`);
+    await shot(ciPage, name, true);
+  }
+  passed("CI layouts", "no horizontal overflow from 320 to 1440px");
+  const ciBox = (await ciChart.boundingBox())!;
+  await ciPage.mouse.move(ciBox.x + ciBox.width * 0.4, ciBox.y + 60);
+  await ciPage.locator(".overview-tooltip").waitFor();
+  const hovered = resolve(artifacts, "ci-desktop-dark-hover.png");
+  await ciPage.screenshot({ path: hovered });
+  receipt.screenshots.push(hovered);
+
+  // Another server asks while GitHub refuses. Saved runs still arrive.
+  await githubAnswers("refused");
+  Object.assign(process.env, {
+    LUX_OPERATOR_USER_IDS: adminId,
+    LUX_TEST_GITHUB_STATE: githubState,
+  });
+  await import("./github-runs-fixture.ts");
+  const refused = await readCiRuns(
+    new PostgresStore(`clerk:${adminId}`, pool),
+    {},
+  );
+  assert.equal(
+    refused.error,
+    "GitHub did not answer, so newer runs may be missing.",
+  );
+  assert.equal(refused.runs.length, saved + 2);
+  passed("GitHub refuses", `${refused.runs.length} saved runs and a message`);
   await phone.unrouteAll({ behavior: "ignoreErrors" });
   await phone.close();
 

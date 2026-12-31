@@ -314,19 +314,17 @@ test("monthly source costs rate model sessions once and include worker use", asy
               run_id: slack,
               session_cost: 100,
               turn_cost: 120,
-              markup_percent: 30,
             },
             {
               run_id: legacy,
               session_cost: 50,
               turn_cost: 40,
-              markup_percent: 0,
             },
           ],
         };
       if (sql.includes("FROM lux_reservations"))
         return { rows: [{ run_id: slack, worker_estimated_usd_micros: 300 }] };
-      if (sql.startsWith("SELECT id,data FROM"))
+      if (sql.includes("FROM lux_run_attribution"))
         return {
           rows: [
             {
@@ -360,5 +358,5 @@ test("monthly source costs rate model sessions once and include worker use", asy
       sandboxEstimatedMicros: 0,
     },
   ]);
-  assert.equal(queries.length, 4);
+  assert.equal(queries.length, 3);
 });

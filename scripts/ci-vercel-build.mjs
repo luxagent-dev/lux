@@ -26,6 +26,7 @@ import {
   validateProductionBuild,
 } from "./ci-production-build.mjs";
 import { get as getArtifact } from "./ci-store.mjs";
+import { countSourceLines } from "./source-lines.mjs";
 import { repository } from "../src/repository.ts";
 
 const run = (command, args, options = {}) =>
@@ -394,6 +395,7 @@ async function createApplication() {
       ),
       LUX_CI_PREBUILD: "true",
       LUX_BUILD_SOURCE_SHA: identity.sha,
+      LUX_BUILD_SOURCE_LINES: String(countSourceLines()),
       LUX_DEPLOYMENT_ID: identity.sha.slice(0, 32),
     },
   });

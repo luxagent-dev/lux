@@ -121,6 +121,11 @@ test(
         bytes: Buffer.from(JSON.stringify(value)),
         cookies: [],
       });
+      const slug = (
+        await store.query("SELECT lux_workspace_slug($1) AS slug", [
+          store.owner,
+        ])
+      ).rows[0].slug;
       const send: typeof safeRequest = async (target, options) => {
         const path = new URL(target).pathname;
         if (path.startsWith("/api/webhooks/"))
@@ -167,14 +172,17 @@ test(
           if (body.flags === 1 << 15) {
             assert.match(
               JSON.stringify(body.components),
-              /activity|bugs? found|Couldn’t test|Blocked|Worker could not recover/,
+              /activity|bugs? found|The run couldn’t start|Blocked|Worker could not recover/,
             );
           } else {
             assert.equal(body.components[0].components[0].label, "View run");
+            const link = new URL(body.components[0].components[0].url);
+            assert.equal(link.origin, "https://luxagent.dev");
             assert.match(
-              body.components[0].components[0].url,
-              /^https:\/\/luxagent\.dev\/#run\/[0-9a-f-]{36}$/,
+              link.pathname,
+              new RegExp(`^/${slug}/run/[1-9][0-9]*$`),
             );
+            assert.equal(link.search + link.hash, "");
             assert(body.content.includes(body.components[0].components[0].url));
           }
           if (key === channel) assert.equal(body.flags, 1 << 2);
@@ -212,7 +220,7 @@ test(
       assert.equal(messages.get(channel)?.length, 1);
       assert.equal(
         messages.get(channel)![0]!.content,
-        `[Queued: 1sc \\[signed-in\\] bug check](https://luxagent.dev/#run/${run.id})`,
+        `[Queued: 1sc \\[signed-in\\] bug check](https://luxagent.dev/${slug}/run/1)`,
       );
       await pool.query(
         "UPDATE lux_discord_run_threads SET next_attempt_at=now() WHERE run_id=$1",
@@ -224,7 +232,7 @@ test(
       assert.equal(await deliverDiscordRunThreads(1, send), 1);
       assert.equal(
         messages.get(channel)![0]!.content,
-        `[Running: 1sc \\[signed-in\\] bug check](https://luxagent.dev/#run/${run.id})`,
+        `[Running: 1sc \\[signed-in\\] bug check](https://luxagent.dev/${slug}/run/1)`,
       );
       assert.equal(messages.get(messages.get(channel)![0]!.id)?.length || 0, 0);
       // Activity needs summaries even when the private blob is unavailable.
@@ -401,7 +409,7 @@ test(
       const blockedThread = messages.get(messages.get(channel)![0]!.id)!;
       assert.match(
         JSON.stringify(blockedThread[0]!.components),
-        /Couldn’t test/,
+        /The run couldn’t start/,
       );
       assert.match(
         JSON.stringify(blockedThread[0]!.components),
@@ -479,7 +487,7 @@ test(
         );
       assert.match(
         JSON.stringify(blockedThread[0]!.components),
-        /Couldn’t test/,
+        /The run couldn’t start/,
       );
       assert.match(
         JSON.stringify(blockedThread[0]!.components),
@@ -534,8 +542,8 @@ test(
       assert.equal(await deliverDiscordRunThreads(1, send), 1);
       const root = messages.get(channel)![0]!;
       const bugsCard = JSON.stringify(messages.get(root.id)![0]!.components);
-      assert.match(root.content, /2 bugs found before testing stopped/);
-      assert.match(bugsCard, /2 bugs found before testing stopped/);
+      assert.match(root.content, /2 bugs found before the run stopped/);
+      assert.match(bugsCard, /2 bugs found before the run stopped/);
       assert.match(bugsCard, /The browser crashed once/);
     } finally {
       await pool.query("DELETE FROM lux_discord_run_threads WHERE owner=$1", [
