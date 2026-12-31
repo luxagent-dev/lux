@@ -10,8 +10,8 @@ import { repository } from "../src/repository.ts";
 // waiting + unique output + healthy producer -> available -> caller verifies receipt
 // any + failed/cancelled producer, duplicate/foreign output, or missing completed
 // output -> failed; the caller's bounded deadline also stops an abandoned wait.
-// A GitHub machine has its own store, which another step fills after the
-// producer finishes. There, missing completed output -> waiting.
+// When either job runs on GitHub, another step copies the build to the
+// consumer's store. Missing completed output then means the copy is pending.
 // waiting + unreadable producer -> waiting; output is never used until GitHub
 // confirms its producer, and the same deadline bounds the repeated reads.
 export function artifactState(artifacts, producer, expected) {
@@ -26,7 +26,10 @@ export function artifactState(artifacts, producer, expected) {
       "The artifact producer failed.",
     );
   const matches = artifacts.filter(
-    (item) => item.name === expected.name && !item.expired,
+    (item) =>
+      item.name === expected.name &&
+      item.attempt === expected.attempt &&
+      !item.expired,
   );
   assert(matches.length <= 1, "Duplicate build artifacts.");
   if (matches.length) {
@@ -68,14 +71,16 @@ export async function waitForArtifact() {
   // The build may run for five minutes. A failed build ends the wait early.
   const started = Date.now(),
     deadline = started + 300000,
-    copied = process.env.RUNNER_ENVIRONMENT === "github-hosted";
+    copied =
+      process.env.RUNNER_ENVIRONMENT === "github-hosted" ||
+      process.env.LUX_CI_COPY_APP === "true";
   let producer,
     readError,
     lastJobsAt = 0;
   while (Date.now() < deadline) {
     const artifacts = await list(runId);
     const present = artifacts.some(
-      (item) => item.name === name && !item.expired,
+      (item) => item.name === name && item.attempt === attempt && !item.expired,
     );
     if (!producer || present || Date.now() - lastJobsAt >= 15000) {
       let jobs;
@@ -95,7 +100,7 @@ export async function waitForArtifact() {
       lastJobsAt = Date.now();
     }
     if (
-      artifactState(artifacts, producer, { name, runId, copied }) ===
+      artifactState(artifacts, producer, { name, runId, attempt, copied }) ===
       "available"
     ) {
       await get(runId, name);

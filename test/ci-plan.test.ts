@@ -595,9 +595,13 @@ test("the gate needs every unit and service receipt from this run", async () => 
       receipts.filter(({ suite }) => suite === name);
     const [firstService, secondService, thirdService] = group("hosted");
     const checks = receipts.filter(
-      ({ suite }) => !["unit", "local", "hosted", "worker"].includes(suite),
+      ({ suite }) =>
+        !["prepare", "unit", "local", "hosted", "worker"].includes(suite),
     );
     const jobsByName = {
+      PREPARE: JSON.stringify({
+        "receipt-1": await output(group("prepare"), 1),
+      }),
       CHECKS: JSON.stringify({ "receipt-1": await output(checks, 1) }),
       WORKER_SERVICES: JSON.stringify({
         "receipt-1": await output(
@@ -657,7 +661,7 @@ test("the gate needs every unit and service receipt from this run", async () => 
       return receipt;
     };
     assert.equal((await verify(unit)).partitions.length, receipts.length);
-    for (const key of ["WORKER_SERVICES", "SERVICES"])
+    for (const key of ["PREPARE", "WORKER_SERVICES", "SERVICES"])
       assert.equal(await verify(unit, { [key]: "{}" }), null);
     for (const shard of [2, 3]) {
       const services = JSON.parse(jobsByName.SERVICES);
