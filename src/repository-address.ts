@@ -60,26 +60,29 @@ export const targetName = (origin: string) =>
  * GitHub, because no owner has a dot in its name. */
 export function typedAddress(text: string) {
   const value = text.trim().replace(/^<|>$/g, "");
-  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(value)?.[0];
-  const rest = value.slice(scheme?.length ?? 0);
-  if (rest.includes("://") || /[,;\s]/.test(rest) || rest.endsWith("."))
-    return undefined;
+  const scheme = /^[a-z][a-z0-9+.-]*:/i.test(value);
   const address = /^[\w-]+\/[\w.-]+$/.test(value)
     ? repositoryUrl(value)
     : scheme
       ? value
       : `https://${value}`;
   const url = URL.canParse(address) ? new URL(address) : undefined;
-  if (!url?.hostname || url.hostname.endsWith(".")) return undefined;
+  if (!url?.hostname || /\s/.test(value)) return undefined;
   const host = url.hostname;
-  // An owner page would otherwise start a run against all of github.com.
-  if (/^(?:www\.)?github\.com$/.test(host) && !repositoryAt(url.href))
+  if (!host.includes(".") && host !== "localhost") return undefined;
+  // Reject joined addresses without discarding punctuation inside one URL.
+  if (/[,;]|\.$/.test(host) || /(?:^\/|[,;])https?:\/\//i.test(url.pathname))
     return undefined;
-  // URL expands even a version like 1.5 to an IP address. Only accept an
-  // IPv4 address written in full, with a scheme.
+  // An owner page would otherwise start a run against all of github.com.
+  if (
+    /^(?:www\.)?github\.com$/.test(host) &&
+    (!repositoryAt(url.href) || url.pathname.endsWith("."))
+  )
+    return undefined;
+  // URL expands even a version like 1.5 to an IP address.
   if (/^[\d.]+$/.test(host))
-    return scheme && rest.split(/[/:]/, 1)[0] === host ? url : undefined;
-  // A full URL can also name an internal host or a site such as readme.md.
+    return address.split("/")[2]?.split(":")[0] === host ? url : undefined;
+  // A full URL can name a site such as readme.md.
   if (scheme || host === "localhost") return url;
   if (/\.(?:[jt]sx?|md|json|html|css|py|txt)$/.test(host)) return undefined;
   return /^(?:[a-z0-9-]+\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(host)

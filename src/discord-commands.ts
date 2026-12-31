@@ -14,6 +14,9 @@ import { publicReasons } from "./public-reason.ts";
 import { modelCommandResult } from "./model-command.ts";
 import { discordModelSelectionSchema } from "./discord-model-selection.ts";
 import { resolveAdvancedCommand } from "./advanced-command.ts";
+import { isPublicAddress } from "./network.ts";
+import { localRuntime } from "./runtime.ts";
+import { isIP } from "node:net";
 import { PROVIDERS, modelProvider, runModel } from "./models.ts";
 import type { ModelId, ProviderId } from "./models.ts";
 import { providerKeyIdSchema } from "./provider-key-inputs.ts";
@@ -434,6 +437,13 @@ async function commandResult(
           pageSize: 2,
         })
       ).items,
+    {
+      // Hosted chat can rule out loopback and private literals before
+      // reserving a run. The worker still checks DNS at connection time.
+      acceptsLaunchHost: (host) =>
+        localRuntime() ||
+        (host !== "localhost" && (!isIP(host) || isPublicAddress(host))),
+    },
   ).catch((error) => {
     if (error instanceof LuxRequestError) throw error;
     throw new UserError(

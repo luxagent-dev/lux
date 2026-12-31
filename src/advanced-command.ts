@@ -15,7 +15,10 @@ const object = (text: string) => {
     throw Error("Supply a JSON object.");
   return value as Record<string, unknown>;
 };
-export function parseAdvancedCommand(text: string): AdvancedRequest | null {
+export function parseAdvancedCommand(
+  text: string,
+  acceptsLaunchHost?: (host: string) => boolean,
+): AdvancedRequest | null {
   if (text.length > 100000) throw Error("Command is too long.");
   const value = text.trim();
   if (/^(?:keys|key|default-key)(?:\s|$)/i.test(value)) {
@@ -93,7 +96,8 @@ export function parseAdvancedCommand(text: string): AdvancedRequest | null {
     const match = value.match(/^launch\s+(\S+)(?:\s+([\s\S]+))?$/i);
     if (!match) throw Error("Use launch <URL> [agent settings as JSON].");
     const url = typedAddress(match[1]!);
-    if (!url) throw Error(typedAddressMessage);
+    if (!url || (acceptsLaunchHost && !acceptsLaunchHost(url.hostname)))
+      throw Error(typedAddressMessage);
     if (
       !["http:", "https:"].includes(url.protocol) ||
       url.username ||
@@ -169,9 +173,12 @@ export function parseAdvancedCommand(text: string): AdvancedRequest | null {
 export async function resolveAdvancedCommand(
   text: string,
   agents: (name: string) => Promise<{ id: string; name: string }[]>,
-  options: { showsScheduleChanges?: boolean } = {},
+  options: {
+    showsScheduleChanges?: boolean;
+    acceptsLaunchHost?: (host: string) => boolean;
+  } = {},
 ): Promise<AdvancedRequest | null> {
-  const parsed = parseAdvancedCommand(text);
+  const parsed = parseAdvancedCommand(text, options.acceptsLaunchHost);
   // Web and chat commands show only the error message, not the list to review.
   if (
     !options.showsScheduleChanges &&
@@ -224,11 +231,23 @@ export async function resolveAdvancedCommand(
 }
 
 export function normalizeSlackCommand(text: string) {
-  return text
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
-    .replace(/<(https?:\/\/[^>|]+)(?:\|[^>]+)?>/g, "$1");
+  return (
+    text
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&")
+      // Slack can supply the scheme for a bare address. Only restore a
+      // label that names the same destination in an address argument.
+      .replace(
+        /^(\s*(?:launch|create)\s+)<(https?:\/\/[^>|]+)\|([^>\s]+)>/i,
+        (_, command: string, link: string, label: string) => {
+          const url = URL.parse(link);
+          const bare = url && URL.parse(`${url.protocol}//${label}`);
+          return command + (bare && bare.href === url.href ? label : link);
+        },
+      )
+      .replace(/<(https?:\/\/[^>|]+)(?:\|[^>]+)?>/g, "$1")
+  );
 }
 
 function modelSelection(words: string[]) {
