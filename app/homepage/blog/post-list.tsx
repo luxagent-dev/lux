@@ -12,7 +12,10 @@ const COVER = "aspect-[1.91] w-full";
 export function PostList({ topic, posts }: { topic?: string; posts: Post[] }) {
   return (
     <main className="reading">
-      <Container wide className="pb-20 pt-[104px] lg:pb-[7.5rem] lg:pt-[112px]">
+      <Container
+        wide
+        className="pb-20 pt-[max(104px,4rem)] lg:pb-[7.5rem] lg:pt-[112px]"
+      >
         {topic && (
           <p className="mb-[6px] text-[16px] font-medium leading-[24px] text-[#858585]">
             <PublicLink
@@ -41,11 +44,15 @@ export function PostList({ topic, posts }: { topic?: string; posts: Post[] }) {
               className="relative min-w-0 rounded-[4px] bg-[#111] transition-colors duration-200 hover:bg-[#171717]"
             >
               {post.cover ? (
-                <img
-                  src={post.cover}
-                  alt={post.coverAlt}
-                  className={`${COVER} rounded-t-[4px] object-cover`}
-                />
+                // React fetches a plain image as soon as any page prefetches
+                // this one. It leaves an image inside a picture to the browser.
+                <picture>
+                  <img
+                    src={post.cover}
+                    alt={post.coverAlt}
+                    className={`${COVER} rounded-t-[4px] object-cover`}
+                  />
+                </picture>
               ) : (
                 <div
                   className={`${COVER} flex items-center justify-center opacity-60`}

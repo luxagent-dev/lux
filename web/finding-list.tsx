@@ -3,7 +3,14 @@ import type { MouseEvent, ReactNode } from "react";
 import { Button } from "./arc/button.tsx";
 import { Menu } from "./arc/menu.tsx";
 import { CHECKING_FIX, FindingStateMark } from "./finding-state-mark.tsx";
-import { CheckIcon, EditIcon, MoreIcon, UserPlusIcon } from "./icons.tsx";
+import {
+  DraftPullIcon,
+  MergedPullIcon,
+  CheckIcon,
+  EditIcon,
+  MoreIcon,
+  UserPlusIcon,
+} from "./icons.tsx";
 import { ControlTooltip } from "./ui.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
 import { findingHref } from "./finding-address.ts";
@@ -51,6 +58,43 @@ export const findingState = (
     : workflow.find((state) => state.key === (item.queueState || "triage"));
 
 type RowEvent = { currentTarget: HTMLElement };
+
+const progressLabels = {
+  queued: "Fix queued",
+  drafting: "Drafting fix",
+  publishing: "Publishing fix",
+  paused: "Fix paused",
+  stopped: "Fix stopped",
+  failed: "Draft failed",
+  empty: "No fix drafted",
+  review: "Ready for review",
+  changed: "Commit changed",
+  closed: "PR closed",
+  merged: "Merged",
+  deployment: "Waiting for deployment",
+  verifying: "Verifying fix",
+  still_broken: "Bug still present",
+  unverified: "Check unavailable",
+};
+function RepairProgress({
+  progress,
+}: {
+  progress: NonNullable<FindingQueueItem["repairProgress"]>;
+}) {
+  const active = progress === "drafting" || progress === "publishing";
+  return (
+    <span className="finding-repair" role="status" data-progress={progress}>
+      {active ? (
+        <FindingStateMark state={CHECKING_FIX} />
+      ) : progress === "review" ? (
+        <DraftPullIcon />
+      ) : progress === "merged" ? (
+        <MergedPullIcon />
+      ) : null}
+      {progressLabels[progress]}
+    </span>
+  );
+}
 
 export function FindingList({
   items,
@@ -181,9 +225,13 @@ export function FindingList({
             </span>
             <span className="finding-list-facts">
               <SeverityMark level={item.severity} />
-              <span className="finding-list-area" title={item.surface}>
-                {match ? match.mark(area) : area}
-              </span>
+              {item.repairProgress && !match ? (
+                <RepairProgress progress={item.repairProgress} />
+              ) : (
+                <span className="finding-list-area" title={item.surface}>
+                  {match ? match.mark(area) : area}
+                </span>
+              )}
             </span>
             <time
               className="finding-list-age"

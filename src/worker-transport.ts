@@ -1,7 +1,7 @@
 import { localRuntime, localControlOrigin } from "./runtime.ts";
 import { randomUUID } from "node:crypto";
 import { ensure, UserError } from "./domain.ts";
-import type { Run } from "./domain.ts";
+import type { Records, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 
 export function remoteConnection(origin: string, runId: string, token: string) {
@@ -67,6 +67,11 @@ export function remoteStore(rpc: RPC, checkRun?: (run: Run) => void): Storage {
         };
       if (property === "close" || property === "release") return async () => {};
       if (property === "claim") return async () => true;
+      if (property === "hydrate")
+        return async (record: Records[keyof Records]) =>
+          "observation" in record
+            ? rpc("store", "get", ["evidence", record.id])
+            : record;
       return async (...args: unknown[]) => {
         if (checkRun && property === "get" && args[0] === "run") {
           const run = await rpc<Run>("store", "get", args);

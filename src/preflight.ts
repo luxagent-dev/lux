@@ -5,10 +5,12 @@ import {
   nativePolicyError,
 } from "./native-execution.ts";
 import type { Storage } from "./storage.ts";
-import { scopeOverlap, UserError } from "./domain.ts";
+import { runScope, scopeOverlap, UserError } from "./domain.ts";
 import { newestCommit } from "./github-source.ts";
+import { projectCommit } from "./private-repositories.ts";
+import { PostgresStore } from "./postgres.ts";
 import { projectRepository } from "./repository-address.ts";
-import type { Project } from "./domain.ts";
+import type { Agent, Project } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import { activeLuxTest } from "./self-test.ts";
@@ -28,9 +30,16 @@ export async function preflight(
   credentialPresent: (project: Project, names: string[]) => Promise<boolean>,
   // Hosted Lux runs every agent that is not on a local worker in the hosted
   // sandbox; the local runner decides by the agent's mode.
-  { hostedServer = false }: { hostedServer?: boolean } = {},
+  // A caller that already read the agent and its project passes them.
+  {
+    hostedServer = false,
+    saved,
+  }: {
+    hostedServer?: boolean;
+    saved?: { agent: Agent; project: Project };
+  } = {},
 ) {
-  const savedAgent = await store.get("agent", agentId);
+  const savedAgent = saved?.agent ?? (await store.get("agent", agentId));
   const agent = {
     ...savedAgent,
     mode:
@@ -38,7 +47,8 @@ export async function preflight(
         ? ("coverage" as const)
         : savedAgent.mode,
   };
-  const project = await store.get("project", agent.projectId);
+  const project =
+    saved?.project ?? (await store.get("project", agent.projectId));
   const repository = projectRepository(project);
   if (agent.archivedAt) {
     const checks: PreflightCheck[] = [
@@ -54,8 +64,20 @@ export async function preflight(
   const active = await store.active();
   const selfTestActive = activeLuxTest(active);
   const ownRun = active.find((run) => run.agentId === agentId);
+  const source =
+    repository && !agent.connectorId
+      ? await (
+          store instanceof PostgresStore
+            ? projectCommit(store, project, agent.branch)
+            : newestCommit(repository, agent.branch)
+        ).then(
+          (result) => ({ repository, ...result }),
+          (error: unknown) => ({ error }),
+        )
+      : undefined;
+  const investigation = source && !("error" in source) ? source : undefined;
   const overlapping = active.find((run) =>
-    scopeOverlap({ agent, project }, run.snapshot),
+    scopeOverlap({ agent, project, investigation }, runScope(run)),
   );
   // Hosted Lux checks API tokens separately; they have their own rules.
   const credentialNames =
@@ -189,23 +211,21 @@ export async function preflight(
       detail:
         "Target access will be checked from the private connector when the run starts.",
     });
-  } else if (repository)
+  } else if (source)
     checks.push({
       label: "Repository access",
-      ...(await newestCommit(repository, agent.branch).then(
-        ({ branch, commit }) => ({
-          status: "pass" as const,
-          detail: `Lux can read ${repository}, branch ${branch}, at commit ${commit.slice(0, 7)}.`,
-        }),
-        (error: unknown) =>
-          error instanceof UserError
-            ? { status: "fail" as const, detail: error.message }
-            : {
-                status: "warning" as const,
-                detail:
-                  "GitHub did not answer. The run will try again when it starts.",
-              },
-      )),
+      ...(!("error" in source)
+        ? {
+            status: "pass" as const,
+            detail: `Lux can read ${repository}, branch ${source.branch}, at commit ${source.commit.slice(0, 7)}.`,
+          }
+        : source.error instanceof UserError
+          ? { status: "fail" as const, detail: source.error.message }
+          : {
+              status: "warning" as const,
+              detail:
+                "GitHub did not answer. The run will try again when it starts.",
+            }),
     });
   else
     try {

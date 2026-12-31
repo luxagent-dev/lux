@@ -1,11 +1,13 @@
-import { memberId } from "./identity.ts";
+import { prepareIssueApproval } from "./issue-access.ts";
+import { memberId, personOwner } from "./identity.ts";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
+import { PROVIDERS } from "./models.ts";
+import { moneyText } from "./pricing.ts";
 import * as z from "zod";
 import {
   allowanceChangeSchema,
   costReconciliationSchema,
-  isOperator,
 } from "./account-allowances.ts";
 import {
   approvalActions,
@@ -18,6 +20,20 @@ import {
   type ApprovalAction,
   type ApprovalFact,
 } from "./action-approval-policy.ts";
+import {
+  requestedAllowance,
+  reviewApproval,
+  type ReviewedAccount,
+} from "./approval-review.ts";
+import { requireOperator } from "./operator-access.ts";
+import { readNamedAccount } from "./operator-accounts.ts";
+import { operatorChangeFacts } from "./operator-admins.ts";
+import { platformLimitFacts } from "./operator-limits.ts";
+import {
+  billingBindingInput,
+  workspaceAllowanceInput,
+} from "./workspace-billing-inputs.ts";
+import { ssoBindingInput, ssoRecoveryInput } from "./workspace-sso-inputs.ts";
 import { alertRecipientSchema, recipientProjects } from "./alert-recipients.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import type { CustomerAccess } from "./customer-access.ts";
@@ -32,9 +48,14 @@ import {
 import { supportAccessSchema } from "./support-access-inputs.ts";
 import { deploymentRuleSchema } from "./deployment-inputs.ts";
 import type { DeploymentEnvironment } from "./deployment-inputs.ts";
+import { log } from "./operational-logs.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
-import { normalizeApiPath } from "./workspace-permissions.ts";
+import {
+  normalizeApiPath,
+  workspacePermission,
+} from "./workspace-permissions.ts";
+import { currentWorkspaceRequest } from "./workspace-request.ts";
 
 // Agents ask for sensitive actions here. A route listed below runs for an
 // agent only after the account owner approves that exact request in the
@@ -44,6 +65,8 @@ const runsAfter = (environment: DeploymentEnvironment) =>
   environment === "preview"
     ? "Each pull request preview. Lux comments on the pull request."
     : "Each production deployment";
+// The facts are for the owner and the agent. The scope is what a standing
+// approval must match, and what the approval page needs to look up itself.
 type Prepared = { facts: ApprovalFact[]; scope: Record<string, string> };
 type Request = {
   store: PostgresStore;
@@ -68,7 +91,37 @@ const kindLabels: Record<string, string> = {
   email: "Email",
 };
 
+const allowanceFacts = (
+  input: z.infer<typeof allowanceChangeSchema>,
+): ApprovalFact[] => [
+  { label: "Runs at once", value: String(input.concurrentRuns) },
+  { label: "Spending each month", value: moneyText(input.monthlyCents) },
+  {
+    label: "Customer's own limits",
+    value: input.applyToUserLimits ? "Set to the same" : "Not raised",
+  },
+  { label: "Reason", value: input.reason },
+];
+async function companyFact(
+  store: PostgresStore,
+  workspace: string,
+): Promise<ApprovalFact> {
+  const { rows } = await store.query(
+    "SELECT name FROM lux_workspaces WHERE owner=$1 AND deleted_at IS NULL",
+    [workspace],
+  );
+  ensure(rows[0], "Workspace not found.", 404);
+  return { label: "Company", value: rows[0].name };
+}
+
 const routes: Route[] = [
+  {
+    method: "POST",
+    pattern: /^\/projects\/([a-f0-9-]{36})\/issue$/,
+    action: "issue.write",
+    prepare: ({ store, match, access, body }) =>
+      prepareIssueApproval(store, match[1]!, access, body),
+  },
   {
     method: "POST",
     pattern: /^\/findings\/team\/invites$/,
@@ -323,17 +376,90 @@ const routes: Route[] = [
     method: "PUT",
     pattern: /^\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
     action: "operator.allowance",
-    async prepare({ access, match, body }) {
-      ensure(isOperator(access.owner), "Operator access is required.", 403);
+    async prepare({ store, match, body }) {
+      await requireOperator(store, "edit");
       const input = allowanceChangeSchema.parse(body);
       return {
         facts: [
           { label: "Account", value: match[1]! },
-          { label: "Runs at once", value: String(input.concurrentRuns) },
-          {
-            label: "Minutes a month",
-            value: input.monthlyCents.toLocaleString("en-US"),
-          },
+          ...allowanceFacts(input),
+        ],
+        scope: {
+          account: personOwner(match[1]!, "clerk"),
+          ...requestedAllowance.save(input),
+        },
+      };
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/operator\/limits$/,
+    action: "operator.limits",
+    async prepare({ store, body }) {
+      return { facts: await platformLimitFacts(store, body), scope: {} };
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/operator\/workspace-allowance$/,
+    action: "operator.workspace_allowance",
+    async prepare({ store, body }) {
+      await requireOperator(store, "edit");
+      const input = workspaceAllowanceInput.parse(body);
+      return {
+        facts: [
+          await companyFact(store, input.workspace),
+          ...allowanceFacts(input),
+        ],
+        scope: { account: input.workspace, ...requestedAllowance.save(input) },
+      };
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/operator\/workspace-sso$/,
+    action: "operator.workspace_sso",
+    async prepare({ store, body }) {
+      await requireOperator(store, "edit");
+      const input = ssoBindingInput.parse(body);
+      return {
+        facts: [
+          await companyFact(store, input.workspace),
+          { label: "Clerk organization", value: input.organizationId },
+          { label: "Clerk connection", value: input.connectionId },
+          { label: "Reason", value: input.reason },
+        ],
+        scope: {},
+      };
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/operator\/workspace-sso\/recover$/,
+    action: "operator.workspace_sso_recover",
+    async prepare({ store, body }) {
+      await requireOperator(store, "edit");
+      const input = ssoRecoveryInput.parse(body);
+      return {
+        facts: [
+          await companyFact(store, input.workspace),
+          { label: "Reason", value: input.reason },
+        ],
+        scope: {},
+      };
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/operator\/workspace-billing$/,
+    action: "operator.workspace_billing",
+    async prepare({ store, body }) {
+      await requireOperator(store, "edit");
+      const input = billingBindingInput.parse(body);
+      return {
+        facts: [
+          await companyFact(store, input.workspace),
+          { label: "Stripe customer", value: input.customerId || "None" },
           { label: "Reason", value: input.reason },
         ],
         scope: {},
@@ -345,15 +471,16 @@ const routes: Route[] = [
     pattern:
       /^\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/cost-reconciliation$/,
     action: "operator.cost",
-    async prepare({ access, match, body }) {
-      ensure(isOperator(access.owner), "Operator access is required.", 403);
+    async prepare({ store, match, body }) {
+      await requireOperator(store, "edit");
       const input = costReconciliationSchema.parse(body);
       return {
         facts: [
           { label: "Account", value: match[1]! },
           {
             label: "Provider",
-            value: input.provider === "fly" ? "Fly.io" : "OpenAI",
+            value:
+              input.provider === "fly" ? "Fly.io" : PROVIDERS[input.provider],
           },
           {
             label: "Period",
@@ -365,6 +492,28 @@ const routes: Route[] = [
           },
           { label: "Source", value: input.source },
         ],
+        scope: { account: personOwner(match[1]!, "clerk") },
+      };
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/operator\/admins\/(user_[A-Za-z0-9_-]+)$/,
+    action: "operator.role",
+    async prepare({ store, match, body }) {
+      return {
+        facts: await operatorChangeFacts(store, match[1]!, body, false),
+        scope: {},
+      };
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/operator\/admins\/(user_[A-Za-z0-9_-]+)$/,
+    action: "operator.remove",
+    async prepare({ store, match, body }) {
+      return {
+        facts: await operatorChangeFacts(store, match[1]!, body, true),
         scope: {},
       };
     },
@@ -391,7 +540,10 @@ async function accessName(store: PostgresStore, access: CustomerAccess) {
        UNION ALL
        SELECT name FROM lux_customer_tokens WHERE owner=$1 AND id::text=$2
        LIMIT 1`,
-      [access.owner, access.id],
+      [
+        access.serviceAccountId ? access.owner : (access.actor ?? access.owner),
+        access.id,
+      ],
     )
   ).rows[0];
   return row?.name || "An agent";
@@ -407,9 +559,18 @@ function approvalRequired(row: {
   expires_at: Date;
 }) {
   const url = approvalUrl(row.id);
+  const wait = `/approvals/requests/${row.id}/wait`;
+  // Most agents in a company workspace can't read the approval, so they can't
+  // wait for it either.
+  const context = currentWorkspaceRequest();
+  const canWait =
+    !context?.company ||
+    context.scopes.includes(workspacePermission("GET", wait, context.role));
   return Response.json(
     {
-      error: `Ask the account owner to approve this at ${url}, then repeat the same request.`,
+      error: canWait
+        ? `Ask the account owner to approve this at ${url}. Then call GET ${wait} until waiting is false. If it was approved, repeat the same request.`
+        : `Ask a workspace administrator to approve this at ${url}. Then repeat the same request.`,
       approval: {
         id: row.id,
         action: row.action,
@@ -431,6 +592,7 @@ export type AgentActionGate =
   | { kind: "approval"; response: Response }
   | {
       kind: "approved";
+      issueGrant?: string;
       approverEmail?: string;
       // Gives the approval back when the action fails, so a retry can use it.
       release: () => Promise<void>;
@@ -458,7 +620,7 @@ export async function gateAgentAction(
     403,
   );
   let body: unknown;
-  if (method !== "GET" && method !== "DELETE") {
+  if (method !== "GET") {
     const text = await request.clone().text();
     ensure(text.length <= 65536, "Request body is too large.", 413);
     try {
@@ -481,7 +643,16 @@ export async function gateAgentAction(
   });
   const query = [...url.searchParams].sort(([a], [b]) => a.localeCompare(b));
   const requestHash = digest(
-    JSON.stringify(stable([route.action, method, path, query, body ?? null])),
+    JSON.stringify(
+      stable([
+        route.action,
+        method,
+        path,
+        query,
+        body ?? null,
+        ...(route.action === "issue.write" ? [prepared.scope.grant] : []),
+      ]),
+    ),
   );
   const policy = approvalActions[route.action];
   const name = await accessName(store, access);
@@ -544,7 +715,12 @@ export async function gateAgentAction(
       await recordUse();
       return {
         kind: "approved" as const,
-        approverEmail: approved.approver_email || undefined,
+        issueGrant:
+          route.action === "issue.write" ? prepared.scope.grant : undefined,
+        approverEmail:
+          route.action === "issue.write"
+            ? undefined
+            : approved.approver_email || undefined,
         release: async () => {
           await store.query(
             "UPDATE lux_action_approvals SET used_at=NULL WHERE id=$1",
@@ -635,7 +811,7 @@ function presentApproval(row: ApprovalRow) {
 }
 export type ActionApprovalView = ReturnType<typeof presentApproval>;
 
-export async function readActionApproval(store: PostgresStore, id: string) {
+async function approvalRow(store: PostgresStore, id: string) {
   const row = (
     await store.query(
       "SELECT * FROM lux_action_approvals WHERE owner=$1 AND id=$2",
@@ -643,8 +819,51 @@ export async function readActionApproval(store: PostgresStore, id: string) {
     )
   ).rows[0] as ApprovalRow | undefined;
   ensure(row, "Approval request not found.", 404);
-  return presentApproval(row);
+  return row;
 }
+
+export async function readActionApproval(store: PostgresStore, id: string) {
+  return presentApproval(await approvalRow(store, id));
+}
+
+// What the owner reads before deciding. It can name another account's person
+// and show their spending, which agents don't get, so it is only for the
+// approval page and not part of the API.
+export async function readApprovalPage(store: PostgresStore, id: string) {
+  const row = await approvalRow(store, id);
+  const approval = presentApproval(row);
+  let account: ReviewedAccount | undefined;
+  if (row.scope.account)
+    try {
+      account = await readNamedAccount(store, row.scope.account);
+    } catch (error) {
+      // The saved facts are enough to decide.
+      log.error("The account of an approval could not be read", error);
+    }
+  const grant = row.grant_id
+    ? (
+        await store.query(
+          `SELECT expires_at,revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now()) AS live
+           FROM lux_action_grants WHERE owner=$1 AND id=$2`,
+          [store.owner, row.grant_id],
+        )
+      ).rows[0]
+    : undefined;
+  return {
+    ...approval,
+    review: reviewApproval(approval, row.scope, account),
+    // How long the agent can repeat this, when the owner chose more than once.
+    grant: approval.standing
+      ? {
+          live: !!grant?.live,
+          expiresAt: grant?.expires_at
+            ? new Date(grant.expires_at).toISOString()
+            : null,
+        }
+      : null,
+  };
+}
+export type ApprovalPageView = Awaited<ReturnType<typeof readApprovalPage>>;
 
 export const approvalDecisionSchema = z
   .object({

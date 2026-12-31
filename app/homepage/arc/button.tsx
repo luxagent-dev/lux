@@ -11,7 +11,7 @@ export function Button({
   ...props
 }: Pick<
   ComponentProps<typeof ArcButton>,
-  "loading" | "disabled" | "type" | "onClick" | "children"
+  "loading" | "disabled" | "type" | "name" | "value" | "onClick" | "children"
 > & { className: string }) {
   return (
     <ArcButton

@@ -16,9 +16,10 @@ When GitHub fails or a billing error stops CI, use the Mac mini (`gavinmini-1`) 
 ## Interface and page design
 
 - Before you change a page, a component, a style, or text people see, read [DESIGN.md](DESIGN.md) in full and follow it. This applies to every agent and every person, for public pages and the dashboard.
+- For dashboard lists and details, use the [Runs and Reviews examples and checks](DESIGN.md#runs-and-reviews). Keep the existing navigation unless the task changes it.
 - Use only the values and components it lists. You must not invent a color, size, corner, shadow, or component.
 - If nothing fits, use the closest component and say so in the pull request.
-- Answer the checklist at the end of DESIGN.md in the pull request, with screenshots at 390 and 1440px wide next to the homepage or console.
+- Go through the checklist at the end of DESIGN.md. In the pull request, show screenshots at 390 and 1440px wide next to the homepage or console.
 
 ## Personal and company workspaces
 
@@ -29,9 +30,8 @@ When GitHub fails or a billing error stops CI, use the Mac mini (`gavinmini-1`) 
 
 ## Pull requests
 
-- Read the `pr-description` skill before running `gh pr create` or `gh pr edit` if available. For every new PR, including drafts, use [the Lux template](.github/pull_request_template.md). Keep every heading even if the skill suggests another format. Follow [the CLI instructions](CONTRIBUTING.md#pull-requests) and check only what you verified.
-- Follow [Keeping docs current](CONTRIBUTING.md#keeping-docs-current) before opening a PR and when its scope changes. Use [ROADMAP.md](ROADMAP.md) for approved goals. Include affected docs, examples and regenerated files in the same PR. Give evidence or a reason for leaving docs unchanged. After merge, update linked issues or hand that step to the maintainer.
+- Read the `pr-description` skill before running `gh pr create` or `gh pr edit` if available. For every new PR, including drafts, use [the Lux template](.github/pull_request_template.md). Write only its two sections, ELI5 and Evidence, even if the skill suggests another format. Reviewers can read the code, so don't describe it. Follow [the CLI instructions](CONTRIBUTING.md#pull-requests) and claim only what you verified.
+- Follow [Keeping docs current](CONTRIBUTING.md#keeping-docs-current) before opening a PR and when its scope changes. Use [ROADMAP.md](ROADMAP.md) for approved goals. Include affected docs, examples and regenerated files in the same PR. After merge, update linked issues or hand that step to the maintainer.
 - Leave existing PRs in their original format. Never require the new template for edits, pushes or reviews on those PRs.
 - Write titles in sentence case, in 12 words or fewer. Name the behavior, not code: no identifiers, HTTP methods, status codes, or routes.
-- Open with what a user or operator sees. Keep reproduction steps and measured results with units and conditions. Leave routine check logs in CI.
-- Put each change to an API response, a default, or stored data on its own line that starts with **Behavior change:**.
+- Give measured results with units and conditions. Leave routine check logs in CI.

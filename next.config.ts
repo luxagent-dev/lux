@@ -2,7 +2,12 @@ import type { NextConfig } from "next";
 import { markdownPages } from "./app/content-pages.ts";
 const config: NextConfig = {
   agentRules: false,
-  experimental: { agentUpgrade: false, inlineCss: true },
+  experimental: {
+    agentUpgrade: false,
+    inlineCss: true,
+    // A server image is built once, so its compiler cache would only be thrown away.
+    turbopackFileSystemCacheForBuild: process.env.LUX_BUILD_CACHE !== "off",
+  },
   // Only the homepage uses Tailwind. Every other stylesheet skips it.
   turbopack: {
     rules: {
@@ -32,6 +37,7 @@ const config: NextConfig = {
       process.env.LUX_BUILD_SOURCE_SHA ||
       process.env.VERCEL_GIT_COMMIT_SHA ||
       "",
+    LUX_BUILD_SOURCE_LINES: process.env.LUX_BUILD_SOURCE_LINES || "",
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
   async redirects() {
@@ -80,6 +86,14 @@ const config: NextConfig = {
           },
         ],
       },
+      // The browser asks for the site icon again each time the address changes,
+      // twice for every finding someone opens. It may reuse its copy for a day.
+      ...["/brand/lux-icon.png", "/logo.png", "/landing/logo.png"].map(
+        (source) => ({
+          source,
+          headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
+        }),
+      ),
       {
         source: "/design/preview",
         headers: [

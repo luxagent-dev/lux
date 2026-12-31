@@ -14,6 +14,22 @@ import type { recordAddress } from "../app/record-address.ts";
 import type { FindingWorkspace } from "./model.ts";
 import type { WorkspaceList } from "./workspace-switcher.tsx";
 
+// One click fires popstate and hashchange, and the workspace list can arrive
+// while the first page is looked up. Each asks for the same address.
+const lookups = new Map<string, ReturnType<typeof recordAddress>>();
+function lookUp(
+  resolve: typeof recordAddress,
+  ...item: Parameters<typeof recordAddress>
+) {
+  const key = JSON.stringify(item);
+  let lookup = lookups.get(key);
+  if (!lookup) {
+    lookup = resolve(...item).finally(() => lookups.delete(key));
+    lookups.set(key, lookup);
+  }
+  return lookup;
+}
+
 export function followPagePaths(
   list: WorkspaceList | { current: string; slug: string },
   resolve: typeof recordAddress,
@@ -65,7 +81,8 @@ export function followPagePaths(
       key &&
       ["project", "finding", "agent", "run", "check"].includes(record)
     ) {
-      const result = await resolve(
+      const result = await lookUp(
+        resolve,
         record as PageKind,
         key,
         preferred,
@@ -94,7 +111,7 @@ export function followPagePaths(
       return;
     }
     if (
-      !/^(?:findings|feed|home|agents|runs|checks|usage|reviews|workspace\/(?:general|members|security|policies|audit|connectors|data|service-accounts)|new-workspace(?:\/invite)?)$/.test(
+      !/^(?:findings|feed|home|agents|runs|checks|usage|reviews|workspace\/(?:general|automatic-fixes|code-checks|review-merge|verification|triggers|fix-preferences|notifications|profile|issue-tracking|issue-access|connections|agent-access|api-tokens|provider-keys|credentials|activity|usage|members|security|policies|audit|connectors|data|service-accounts)|new-workspace(?:\/invite)?)$/.test(
         resource!,
       )
     )

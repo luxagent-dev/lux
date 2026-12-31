@@ -18,6 +18,7 @@ import {
   type Locator,
   type Page,
 } from "playwright";
+import { releaseCases, testMatrix, testParts } from "../scripts/test-cases.mjs";
 import { longDay, readingMinutes, readPost } from "../app/blog.ts";
 import { desktop, engine, namedHost, outputFor, TAB } from "./site-browser.ts";
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
@@ -33,13 +34,18 @@ import {
   textPages,
   walk,
 } from "./site-pages.ts";
+import { checkPhoneHeader } from "./homepage-layout.ts";
 import { checkPage } from "./typeface-audit.ts";
 
 const output = outputFor("search-pages");
 await mkdir(output, { recursive: true });
 // Firefox scrolls and keeps its history in its own way, so a run in Chrome tries it too. scripts/test-suite.mjs
 // downloads it for a file that imports it itself.
-const otherBrowser = engine === "chrome" ? await firefox.launch() : undefined;
+const parts = testParts("test/search-pages-browser.ts");
+const otherBrowser =
+  engine === "chrome" && parts.has("firefox")
+    ? await firefox.launch({ firefoxUserPrefs: { "webgl.disabled": true } })
+    : undefined;
 const shared = JSON.parse(await readFile("ui-policy.json", "utf8"));
 // These pages use the homepage's fonts and sizes, from DESIGN.md. The sizes
 // follow the window, so they have no fixed list here.
@@ -101,7 +107,12 @@ async function agentsAndSearch() {
   ]);
   assert.match(
     llms,
-    /^- \[Guides\]\(https?:\/\/[^/]+\/guides\.md\): how to test apps and MCP servers with Lux$/m,
+    /^- \[Guides\]\(https?:\/\/[^/]+\/guides\.md\): how to find bugs with Lux and keep them fixed$/m,
+  );
+  assert.ok(llms.includes("Lux decides where to look"));
+  assert.ok(llms.includes("https://docs.luxagent.dev/llms.txt"));
+  assert.ok(
+    llms.includes("Pay for scheduled runs with Lux credits or your own key."),
   );
   assert.equal(sitemap.match(/\/guides<\/loc>/g)?.length, 1);
 
@@ -844,6 +855,9 @@ async function pushes() {
 async function copying() {
   const path = "guides/claude-code-and-codex";
   const { context, page } = await open(path);
+  const signup = page.getByRole("link", { name: "Create one", exact: true });
+  assert.ok(await signup.isVisible());
+  assert.equal(await signup.getAttribute("href"), "/sign-up");
   // Only Chrome lets a test read the clipboard. Elsewhere, what the browser agreed to write counts.
   if (engine === "chrome")
     await context.grantPermissions(["clipboard-read", "clipboard-write"], {
@@ -938,15 +952,18 @@ async function backAndForward(
   const { context, page, errors } = await open("", options, engine);
   const scrollTop = (top: number) =>
     page.evaluate((top) => scrollTo({ top, behavior: "instant" }), top);
-  // Playwright's own click would scroll to the link first.
+  // Playwright's own click would scroll to the link first. A page that is still
+  // loading may not have the link yet.
   const follow = (link: string) =>
-    page.evaluate((link) => {
+    page.waitForFunction((link) => {
       const links = [...document.querySelectorAll("a")];
-      links.findLast((a) => a.textContent.trim() === link)!.click();
+      const found = links.findLast((a) => a.textContent.trim() === link);
+      found?.click();
+      return !!found;
     }, link);
   const toSection = async () => {
-    // Next installs its history handlers after its first render. An earlier
-    // click can lose the fragment, covered in site-details-browser.ts.
+    // Exercise Next's history handlers here. site-details-browser.ts also
+    // presses a section link before the first render.
     await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
     await page.evaluate(() =>
       document.querySelector<HTMLElement>('main a[href="#console"]')!.click(),
@@ -965,17 +982,19 @@ async function backAndForward(
     await page.getByRole("heading", { level: 1 }).waitFor();
   };
 
-  for (const link of ["Support", "Privacy", "Terms", "Blog"])
-    for (const start of ["end", "still scrolling"]) {
-      await page.goto(`${app.origin}/`);
-      await home.waitFor();
-      if (start === "end") await scrollTop(1e6);
-      else await toSection();
-      await page.waitForTimeout(start === "end" ? 400 : 250);
-      await follow(link);
-      await arrives(link.toLowerCase());
-      await back(start === "end" ? "/" : "/#console");
-    }
+  for (const [link, start] of releaseCases(
+    ["Support", "Privacy", "Terms", "Blog"],
+    ["end", "still scrolling"],
+  )) {
+    await page.goto(`${app.origin}/`);
+    await home.waitFor();
+    if (start === "end") await scrollTop(1e6);
+    else await toSection();
+    await page.waitForTimeout(start === "end" ? 400 : 250);
+    await follow(link);
+    await arrives(link.toLowerCase());
+    await back(start === "end" ? "/" : "/#console");
+  }
 
   // Someone scrolls on while the next page is still on its way.
   let arrive!: () => void;
@@ -1294,10 +1313,23 @@ async function signedIn(name: string, options: BrowserContextOptions) {
     assert.match(
       bar,
       name === "phone"
-        ? /^Lux \d+ \d+; Dashboard \d+ \d+$/
+        ? /^Lux \d+ \d+$/
         : /^Lux \d+ \d+; Docs \d+ \d+; Blog \d+ \d+;  \d+ \d+; Dashboard \d+ \d+$/,
       "Another link flashed.",
     );
+  if (name === "phone") {
+    const bar = page.getByRole("banner");
+    await bar.getByRole("button", { name: "Menu" }).tap();
+    const dashboard = bar.getByRole("link", { name: "Dashboard" });
+    await dashboard.waitFor();
+    assert.equal(await dashboard.count(), 1);
+    assert.equal(
+      await bar.getByRole("link", { name: /Sign in|Get started/ }).count(),
+      0,
+    );
+    await page.keyboard.press("Escape");
+    await dashboard.waitFor({ state: "hidden" });
+  }
   // The first text is in a stand-in for the font, up to a pixel wider.
   const places = seen.map((bar) => bar.match(/\d+/g)!.map(Number));
   for (const place of places)
@@ -1320,24 +1352,21 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   await page.getByRole("heading", { name: "Dashboard" }).waitFor();
   // The old public address still opens the homepage for a member.
   await page.goto(`${app.origin}/home`);
-  const product = page.getByRole("region", { name: "Product" });
-  await product.waitFor();
-  await page
-    .getByRole("link", { name: "Dashboard", exact: true })
-    .first()
-    .waitFor();
-  await page
-    .getByRole("link", { name: "Refuse API keys of removed users" })
-    .click();
-  await page.waitForURL((url) => url.hash === "#console");
-  assert.equal(new URL(page.url()).pathname, "/home");
-  await product
-    .getByRole("heading", {
-      level: 3,
-      name: "Refuse API keys of removed users",
-    })
-    .filter({ visible: true })
-    .waitFor();
+  await openReview(page, name);
+  // The link works as soon as the server sends it, before React takes over.
+  let send = () => {};
+  const scripts = new Promise<void>((resolve) => (send = resolve));
+  let held = 0;
+  await page.route("**/_next/static/**/*.js*", async (route) => {
+    held++;
+    await scripts;
+    await route.continue();
+  });
+  await page.goto(`${app.origin}/home`, { waitUntil: "commit" });
+  await openReview(page, name, () => {
+    send();
+    assert.ok(held > 0, "No page scripts were held back.");
+  });
   if (name === "phone") {
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto(`${app.origin}/privacy`);
@@ -1352,6 +1381,70 @@ async function signedIn(name: string, options: BrowserContextOptions) {
   }
   await context.close();
   checks.push(`${name}: someone who is signed in gets one Dashboard button`);
+}
+
+// On a slow device the click arrives while React is still starting.
+async function slowReview() {
+  const { page, context, errors } = await open("home", desktop);
+  const slow = await context.newCDPSession(page);
+  await slow.send("Emulation.setCPUThrottlingRate", { rate: 20 });
+  await page.reload();
+  await page
+    .getByRole("link", { name: "Refuse API keys of removed users" })
+    .click();
+  await slow.detach();
+  await shownReview(page).waitFor();
+  assert.deepEqual(errors, []);
+  await context.close();
+  checks.push("A link opens its finding when the page is slow to start");
+}
+
+const shownReview = (page: Page) =>
+  page
+    .getByRole("region", { name: "Product" })
+    .getByRole("heading", {
+      level: 3,
+      name: "Refuse API keys of removed users",
+    })
+    .filter({ visible: true });
+
+async function openReview(page: Page, name: string, sendScripts?: () => void) {
+  const product = page.getByRole("region", { name: "Product" });
+  await product.waitFor();
+  await page.locator("html[data-signed-in]").waitFor();
+  const bar = page.getByRole("banner");
+  const dashboard = bar.getByRole("link", { name: "Dashboard", exact: true });
+  if (name === "phone") {
+    assert.equal(await dashboard.count(), 0);
+    const menu = bar.getByRole("button", { name: "Menu" });
+    await menu.waitFor();
+    // Before React starts the menu is inert, but its member link is already there.
+    await bar
+      .locator(".bar-list")
+      .getByRole("link", {
+        name: "Dashboard",
+        exact: true,
+        includeHidden: true,
+      })
+      .waitFor({ state: "attached" });
+    if (!sendScripts) await menu.tap();
+  }
+  if (name !== "phone" || !sendScripts) await dashboard.waitFor();
+  assert.equal(
+    await bar.getByRole("link", { name: /Sign in|Get started/ }).count(),
+    0,
+  );
+  if (name === "phone" && !sendScripts) {
+    await page.keyboard.press("Escape");
+    await dashboard.waitFor({ state: "hidden" });
+  }
+  await page
+    .getByRole("link", { name: "Refuse API keys of removed users" })
+    .click();
+  sendScripts?.();
+  await page.waitForURL((url) => url.hash === "#console");
+  assert.equal(new URL(page.url()).pathname, "/home");
+  await shownReview(page).waitFor();
 }
 
 async function legalTheme() {
@@ -1692,6 +1785,39 @@ async function oneAddress() {
   checks.push("Both addresses serve the homepage and only / is advertised");
 }
 
+async function phoneHeaders() {
+  const { context, page } = await open("blog", phone);
+  const title = page.locator("main h1").first();
+  // The bar must not add a second gap above the existing page content.
+  for (const [path, top] of [
+    ["blog", 104],
+    ["blog/topic/product", 134],
+    ["blog/bugs-lux-found", 134],
+    ["support", 128],
+    ["guides", 128],
+    ["guides/test-mcp-server", 128],
+    ["no/such/page", 128],
+    ["sign-in", 112],
+    ["sign-up", 112],
+    ["alert-emails", 112],
+  ] as const) {
+    if (path !== "blog") await page.goto(`${app.origin}/${path}`);
+    await title.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const before = (await title.boundingBox())!;
+    assert.equal(before.y, top, `/${path} title`);
+    await checkPhoneHeader(
+      page,
+      path === "sign-in" || path === "sign-up"
+        ? "/sign-up?redirect_url=%2F"
+        : "/sign-up",
+    );
+    assert.deepEqual(await title.boundingBox(), before, `/${path} moved`);
+  }
+  await context.close();
+  checks.push("The phone menu opens and closes without moving the title");
+}
+
 // Someone who enlarges the text of their browser still reaches the menu, which has "Sign in".
 async function largeText() {
   const { context, page, errors } = await open("", phone);
@@ -1720,14 +1846,16 @@ async function largeText() {
             : [];
         }),
       );
-      assert.equal(shown.length, 3, what);
+      assert.equal(shown.length, 2, what);
       for (const { name, inside } of shown)
         assert.ok(inside, `${name} runs off ${what}.`);
-      assert.equal(
-        await bar.locator(".wordmark").isVisible(),
-        standard === 16,
-        what,
-      );
+      assert.equal(await bar.locator(".wordmark").isVisible(), true, what);
+      if (path === "blog")
+        assert.ok(
+          (await page.locator("h1").boundingBox())!.y >
+            (await bar.boundingBox())!.height,
+          what,
+        );
       if (path && path !== "sign-in")
         assert.equal(await sideways(page), 0, what);
       await menu.click();
@@ -1744,62 +1872,78 @@ async function largeText() {
       await menu.click();
     }
   }
-  assert.deepEqual(errors, []);
+  // The loop can leave sign-in while its script, which only signs people in, loads.
+  assert.deepEqual(
+    errors.filter((message) => !message.includes("failed_to_load_clerk_js")),
+    [],
+  );
   await context.close();
   checks.push("With large text the bar and its menu stay on the screen");
 }
 
 try {
-  const results = await Promise.allSettled([
-    agentsAndSearch(),
-    previews(),
-    limits(),
-    layout(),
-    legalTheme(),
-    legalLinks(),
-    skipLink(),
-    blog(),
-    ...(engine === "chrome" ? [largeText()] : []),
-    logLine(),
-    pushes(),
-    copying(),
-    oneSite("phone", phone),
-    oneSite("desktop", desktop),
-    signedIn("phone", phone),
-    signedIn("desktop", desktop),
-    oneAddress(),
-    plainHttp(),
-    lateFonts(),
-    quickClicks(engine),
-    ...(otherBrowser ? [quickClicks("Firefox", otherBrowser)] : []),
-    backAndForward("phone", phone),
-    backAndForward("desktop", desktop),
-  ]);
+  const results: PromiseSettledResult<void>[] = [];
+  const run = async (...work: (() => Promise<void>)[]) => {
+    results.push(...(await Promise.allSettled(work.map((check) => check()))));
+  };
+  if (parts.has("pages"))
+    await run(
+      agentsAndSearch,
+      previews,
+      limits,
+      layout,
+      legalTheme,
+      legalLinks,
+      skipLink,
+      phoneHeaders,
+      blog,
+      ...(engine === "chrome" ? [largeText, slowReview] : []),
+      logLine,
+      pushes,
+      copying,
+      () => oneSite("phone", phone),
+      () => oneSite("desktop", desktop),
+      () => signedIn("phone", phone),
+      () => signedIn("desktop", desktop),
+      oneAddress,
+      plainHttp,
+      lateFonts,
+      () => quickClicks(engine),
+      () => backAndForward("phone", phone),
+      // In a release Firefox covers the desktop.
+      ...(testMatrix() === "full"
+        ? [() => backAndForward("desktop", desktop)]
+        : []),
+    );
   // On their own, so other work doesn't hold up what plays and fades.
-  results.push(
-    ...(await Promise.allSettled([
-      replays(),
-      playing("phone", phone),
-      playing("desktop", desktop),
-      postPage("phone", phone),
-      postPage("desktop", desktop),
-    ])),
-  );
+  if (parts.has("replays"))
+    await run(
+      replays,
+      () => playing("phone", phone),
+      () => playing("desktop", desktop),
+      () => postPage("phone", phone),
+      () => postPage("desktop", desktop),
+    );
   // On their own, as they start another browser.
   if (otherBrowser)
-    results.push(
-      ...(await Promise.allSettled([
-        backAndForward("phone in Firefox", phone, otherBrowser),
-        backAndForward("desktop in Firefox", desktop, otherBrowser),
-      ])),
+    await run(
+      () => quickClicks("Firefox", otherBrowser),
+      ...(testMatrix() === "full"
+        ? [() => backAndForward("phone in Firefox", phone, otherBrowser)]
+        : []),
+      () => backAndForward("desktop in Firefox", desktop, otherBrowser),
     );
   // Legal pages follow the system choice. The other pages stay dark.
-  for (const colorScheme of ["light", "dark"] as const)
-    results.push(
-      ...(await Promise.allSettled([
-        looks(`phone ${colorScheme}`, { ...phone, colorScheme }),
-        looks(`desktop ${colorScheme}`, { ...desktop, colorScheme }),
-      ])),
+  if (parts.has("looks"))
+    await run(
+      ...releaseCases(["phone", "desktop"], ["light", "dark"]).map(
+        ([size, colorScheme]) =>
+          () =>
+            looks(`${size} ${colorScheme}`, {
+              ...(size === "phone" ? phone : desktop),
+              colorScheme,
+            }),
+      ),
     );
   const failed = results.flatMap((result) =>
     result.status === "rejected" ? [result.reason] : [],

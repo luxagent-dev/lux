@@ -10,9 +10,11 @@ import { executionSignal } from "./execution-scope.ts";
 import { providerFetch } from "./provider-request.ts";
 import OpenAI from "openai";
 import {
+  CODE_FOLDER,
   investigationInstructions,
   testingInstructions,
 } from "./agent-instructions.ts";
+import { ARCHIVE_PART } from "./code-archive.ts";
 import * as z from "zod";
 import { evidenceReportSchema } from "./autonomous-findings.ts";
 import { nativeBrowserRuntime } from "./native-browser-runtime.ts";
@@ -82,6 +84,76 @@ export const providerRejectedKey = (
 ): error is APIError & { status: 401 | 403; headers: Headers } =>
   error instanceof APIError && (error.status === 401 || error.status === 403);
 
+const REPORT_INSTRUCTIONS =
+  "Return the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Use blockers only for access or setup failures that kept you from doing the task, and never report them as findings. If one check was refused or unavailable but you could test the rest, list that check as not tested and keep testing. Use an empty findings array when no bug meets the standard.";
+
+type SessionRequest = Parameters<
+  OpenAI["beta"]["agents"]["sessions"]["create"]
+>[0];
+
+// A private repository's sandbox has the code and nothing else: no network, no
+// browser, no connections, no saved access, and no credential for GitHub.
+function codeOnlyRequest({
+  task,
+  metadata,
+  model,
+  instructions,
+  schema,
+  code,
+}: {
+  task: string;
+  metadata: { lux_run: string; lux_attempt: string };
+  model: string;
+  instructions: string;
+  schema: z.ZodType;
+  code: Buffer;
+}) {
+  const tools: AgentToolParam[] = [];
+  const env: Record<string, string> = {};
+  const vault_ids: string[] = [];
+  const parts = Array.from(
+    { length: Math.ceil(code.length / ARCHIVE_PART) },
+    (_, index) => ({
+      type: "inline" as const,
+      path: `/workspace/lux-code/part-${index}`,
+      data: code
+        .subarray(index * ARCHIVE_PART, (index + 1) * ARCHIVE_PART)
+        .toString("base64"),
+    }),
+  );
+  return {
+    agent: {
+      model,
+      instructions: `${instructions}\n${REPORT_INSTRUCTIONS}`,
+      tools,
+      text: {
+        format: {
+          type: "json_schema" as const,
+          schema: z.toJSONSchema(schema),
+        },
+      },
+      multi_agent: { enabled: false },
+    },
+    environment: {
+      type: "openai_hosted" as const,
+      container_size: "small" as const,
+      desktop: { enabled: false },
+      network: { access: "disabled" as const },
+      files: parts,
+      setup_commands: [
+        {
+          command: `mkdir -p ${CODE_FOLDER} && cat /workspace/lux-code/part-* | tar -xzf - -C ${CODE_FOLDER} --strip-components=1 --no-same-owner && rm -rf /workspace/lux-code`,
+          cwd: "/workspace",
+        },
+      ],
+      env,
+    },
+    vault_ids,
+    input: task,
+    metadata,
+  } satisfies SessionRequest;
+}
+
 // 100 files a page. A run's saved evidence has its own, smaller size limit.
 export const MAX_ARTIFACT_PAGES = 10;
 
@@ -93,6 +165,8 @@ export class AgentsAPI {
     closed: (id: string) => Promise<void>;
   };
   async cleanupAttempt() {}
+  // False when the provider's side of a vault can only change one at a time.
+  savesTokensTogether = true;
   get supportsBudgetResume() {
     return false;
   }
@@ -210,10 +284,21 @@ export class AgentsAPI {
       reportSchema?: z.ZodType;
       // The agent reads code instead of testing an app.
       investigation?: boolean;
+      // A private repository's code, for a sandbox without network access.
+      code?: Buffer;
       repairSchema?: Record<string, unknown>;
       browser: NativeBrowserAccess;
     },
   ) {
+    if (access?.code)
+      return codeOnlyRequest({
+        task,
+        metadata: { lux_run: runId, lux_attempt: attempt },
+        model,
+        instructions: investigationInstructions(userInstructions),
+        schema: access.reportSchema || evidenceReportSchema,
+        code: access.code,
+      });
     ensure(access?.browser, "Browser runtime authorization is required.", 503);
     const policyError = access.policy && nativePolicyError(access.policy);
     if (policyError) throw new UnsupportedExecutionPolicy(policyError, 409);
@@ -229,7 +314,7 @@ export class AgentsAPI {
     return {
       agent: {
         model,
-        instructions: `${(access.investigation ? investigationInstructions : testingInstructions)(userInstructions)}\nReturn the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Use blockers only for access or setup failures that kept you from doing the task, and never report them as findings. If one check was refused or unavailable but you could test the rest, list that check as not tested and keep testing. Use an empty findings array when no bug meets the standard.`,
+        instructions: `${(access.investigation ? investigationInstructions : testingInstructions)(userInstructions)}\n${REPORT_INSTRUCTIONS}`,
         tools: [
           browser.tool,
           ...(access?.mcps ?? []).flatMap((connection): AgentToolParam[] => {
@@ -533,16 +618,20 @@ export class AgentsAPI {
     };
   }
   protected async toolImages(result: ToolResult) {
-    const images: z.infer<typeof screenshotSchema>[] = [];
-    if (!result.success || !result.imageEvidenceIds?.length) return images;
-    ensure(this.readImage, "Private image evidence is unavailable.", 502);
-    for (const id of toolImageIdsSchema.parse(result.imageEvidenceIds)) {
-      const image = await this.readImage(id);
-      // null explicitly means the workspace omitted this saved screenshot.
-      // Undefined and malformed image references still fail validation.
-      if (image !== null) images.push(screenshotSchema.parse(image));
-    }
-    return images;
+    if (!result.success || !result.imageEvidenceIds?.length) return [];
+    const { readImage } = this;
+    ensure(readImage, "Private image evidence is unavailable.", 502);
+    // At most five. The model waits for all of them.
+    const images = await Promise.all(
+      toolImageIdsSchema
+        .parse(result.imageEvidenceIds)
+        .map((id) => readImage(id)),
+    );
+    // null explicitly means the workspace omitted this saved screenshot.
+    // Undefined and malformed image references still fail validation.
+    return images
+      .filter((image) => image !== null)
+      .map((image) => screenshotSchema.parse(image));
   }
   async result(id: string, action: PendingAction, result: ToolResult) {
     const images = await this.toolImages(result);

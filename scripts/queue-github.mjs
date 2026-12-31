@@ -15,9 +15,12 @@ const root = `/repos/${repository}`;
 // GitHub messages, which cannot echo credentials or request contents.
 const safeErrorMessages = new Set([
   "Bad credentials",
+  "Base branch was modified. Review and try the merge again",
   "Base branch not found",
+  "Head branch was modified. Review and try the merge again",
   "Merge conflict",
   "Not Found",
+  "Pull Request is not mergeable",
   "Reference already exists",
   "Reference does not exist",
   "Resource not accessible by integration",
@@ -120,9 +123,8 @@ export class GithubQueue {
         reply?.message === "Reference does not exist"
       )
         return null;
-      const detail = safeErrorMessages.has(reply?.message)
-        ? ` ${reply.message}.`
-        : "";
+      const message = String(reply?.message ?? "").replace(/\.$/, "");
+      const detail = safeErrorMessages.has(message) ? ` ${message}.` : "";
       throw Object.assign(
         Error(`GitHub ${method} ${path} failed (${response.status}).${detail}`),
         {
@@ -462,7 +464,7 @@ export class GithubQueue {
       : await this.api(
           "/actions/workflows/queue-integration.yml/runs?event=workflow_dispatch&per_page=50",
         );
-    const run = entry.integrationRunId
+    let run = entry.integrationRunId
       ? await this.api(`/actions/runs/${entry.integrationRunId}`)
       : response.workflow_runs.find(
           (r) =>
@@ -470,6 +472,11 @@ export class GithubQueue {
             r.head_branch === "main" &&
             r.head_repository.full_name === repository,
         );
+    // The end of a run starts this job, but GitHub's list can still show the run
+    // as unfinished. Nothing else would start this job again.
+    const ended = this.options.finishedRun;
+    if (run && ended?.id === run.id && ended.run_attempt === run.run_attempt)
+      run = ended;
     if (run) {
       assert(names.includes(run.display_title));
       assert.equal(run.head_branch, "main");
@@ -524,11 +531,30 @@ export class GithubQueue {
   }
   async merge(entry) {
     assert.equal(await this.main(), entry.base, "The merge base changed.");
-    const merged = await this.api(`/pulls/${entry.number}/merge`, "PUT", {
-      sha: entry.head,
-      merge_method: "merge",
-      commit_title: `Merge queued pull request #${entry.number}`,
-    });
+    let merged;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        merged = await this.api(`/pulls/${entry.number}/merge`, "PUT", {
+          sha: entry.head,
+          merge_method: "merge",
+          commit_title: `Merge queued pull request #${entry.number}`,
+        });
+        break;
+      } catch (error) {
+        // After a server error, GitHub can refuse a merge it accepts moments
+        // later. A pull request merges only once, so asking again is safe.
+        const unsettled =
+          error.uncertain || (attempt > 1 && error.status === 405);
+        if (!unsettled || attempt === 4) throw error;
+        await setTimeout(this.options.mergeRetryMs ?? 10000);
+        const pr = await this.api(`/pulls/${entry.number}`);
+        if (pr.merged) {
+          merged = { merged: true, sha: pr.merge_commit_sha };
+          break;
+        }
+        assert.equal(await this.main(), entry.base, "The merge base changed.");
+      }
+    }
     assert(merged.merged, "GitHub refused the guarded merge.");
     return { sha: merged.sha, tree: await this.tree(merged.sha) };
   }

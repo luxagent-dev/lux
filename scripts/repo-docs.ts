@@ -14,7 +14,6 @@ const requiredLinks = new Map([
   ["README.md", "ROADMAP.md"],
   ["CONTRIBUTING.md", "ROADMAP.md"],
   ["AGENTS.md", guide],
-  [template, guide],
 ]);
 
 function destination(file: string, link: string) {

@@ -1,3 +1,4 @@
+import { historyTypes, historyStates, historyResults } from "./run-history.ts";
 import { currentModel } from "./models.ts";
 import { newBugFindingSql, repeatBugFindingSql } from "./bug-suggestions.ts";
 import { agentSorts, agentStatuses } from "./agent-order.ts";
@@ -43,6 +44,11 @@ export const historyQuerySchema = z
       .optional(),
     activeOnly: z.boolean().default(false),
     // Keep only runs with one of these results: see runOutcome.
+    runType: z.enum(historyTypes).optional(),
+    runState: z.enum(historyStates).optional(),
+    runResult: z.enum(historyResults).optional(),
+    startedFrom: z.iso.datetime().optional(),
+    startedBefore: z.iso.datetime().optional(),
     runOutcomes: z.array(z.enum(runOutcomes)).min(1).max(5).optional(),
   })
   .strict();
@@ -117,6 +123,11 @@ export function historySelection(owner: string, raw: unknown) {
       agentStatus: input.agentStatus,
       agentGroup: input.agentGroup,
     });
+  const { runType, runState, runResult, startedFrom, startedBefore } = input;
+  if (runType || runState || runResult || startedFrom || startedBefore) {
+    ensure(input.kind === "run", "Run filters apply to runs.");
+    parts.push({ runType, runState, runResult, startedFrom, startedBefore });
+  }
   if (input.runOutcomes)
     parts.push({ runOutcomes: [...new Set(input.runOutcomes)].sort() });
   const query = createHash("sha256")
@@ -190,6 +201,7 @@ export function historyRunSummary(run: Run, newBugs = 0, repeatBugs = 0) {
     updatedAt: run.updatedAt,
     actions: run.actions,
     projectId: run.snapshot.project.id,
+    projectName: run.snapshot.project.name,
     agentName: run.snapshot.agent.name,
     completedAt: run.completedAt,
     uncertainWrite: run.uncertainWrite,
@@ -209,11 +221,18 @@ export function historyRunSummary(run: Run, newBugs = 0, repeatBugs = 0) {
       : {}),
   };
 }
+// A saved run is large. Adding '{}' unpacks it once, not once for each field.
+const unpackedRun = "r.data||'{}'::jsonb AS data";
+// Ordinary scans have no linked finding. Skip the index lookup for those rows.
+const findingTitle = `CASE WHEN h.data ?| ARRAY['repair','nativeCheck','fixCheck'] THEN (SELECT f.data->>'title' FROM lux_records f
+  WHERE f.owner=h.owner AND f.kind='finding' AND f.id=COALESCE(
+    h.data#>>'{repair,findingId}',h.data#>>'{nativeCheck,findingId}',h.data#>>'{fixCheck,findingId}')::uuid) END`;
 const runSummary = `jsonb_strip_nulls(jsonb_build_object(
   'id',h.data->'id','agentId',h.data->'agentId','state',h.data->'state',
   'stopReason',h.data->'stopReason','createdAt',h.data->'createdAt','updatedAt',h.data->'updatedAt',
   'actions',h.data->'actions','projectId',h.data#>'{snapshot,project,id}',
-  'agentName',h.data#>'{snapshot,agent,name}',
+  'projectName',h.data#>'{snapshot,project,name}',
+  'agentName',h.data#>'{snapshot,agent,name}','findingTitle',${findingTitle},
   'completedAt',h.data->'completedAt','uncertainWrite',h.data->'uncertainWrite',
   'fixCheck',COALESCE(h.data->'nativeCheck',h.data->'fixCheck'),'fixResult',h.data->'fixResult',
   'repairFindingId',h.data#>'{repair,findingId}','repairResult',h.data->'repairResult',
@@ -260,75 +279,120 @@ export async function workspaceHistory(
   const grouped = input.kind === "agent" && input.agentGroup === "status";
   const sorted =
     input.kind === "agent" && (input.agentSort || (grouped && "custom"));
-  const source = sorted ? "ordered_agents" : "lux_records";
   const prefix = !sorted
     ? ""
     : grouped
       ? `WITH ordered_agents AS (SELECT h.owner,h.kind,h.id,h.data||jsonb_build_object('listGroup',g.grp) AS data,
         row_number() OVER (ORDER BY array_position(ARRAY['${agentListGroups.join("','")}']::text[],g.grp) DESC,${agentOrders[sorted]}) AS sequence
         FROM lux_records h
-        LEFT JOIN LATERAL (SELECT r.id,r.owner,r.data FROM lux_records r WHERE r.owner=h.owner AND r.kind='run' AND r.data->>'agentId'=h.id::text AND ${statusRunSql("r")} ORDER BY r.sequence DESC LIMIT 1) lr ON true
+        LEFT JOIN LATERAL (SELECT r.id,r.owner,${unpackedRun} FROM lux_records r WHERE r.owner=h.owner AND r.kind='run' AND r.data->>'agentId'=h.id::text AND ${statusRunSql("r")} ORDER BY r.sequence DESC LIMIT 1) lr ON true
         CROSS JOIN LATERAL (SELECT ${runOutcomeSql("lr", bugSeenSql("lr"))} AS outcome) o
         CROSS JOIN LATERAL (SELECT ${agentListGroupSql("h", "o.outcome")} AS grp) g
         WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=${ceilingSql}) `
       : `WITH ordered_agents AS (SELECT h.owner,h.kind,h.id,h.data,row_number() OVER (ORDER BY ${agentOrders[sorted]}) AS sequence FROM lux_records h WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=${ceilingSql}) `;
+  // Runs are found and ordered by their saved row, so that the indexes on it
+  // still apply, then unpacked one at a time. OFFSET 0 keeps the two apart.
+  const row = input.kind === "run" ? "r" : "h";
+  const source = sorted
+    ? "ordered_agents h"
+    : input.kind === "run"
+      ? `lux_records r CROSS JOIN LATERAL (SELECT r.owner,r.kind,r.id,${unpackedRun} OFFSET 0) h`
+      : "lux_records h";
+  // Mirror historyType and historyResult before applying the page limit.
+  const typeSql = `CASE WHEN h.data#>>'{repair,findingId}' IS NOT NULL THEN 'Fix'
+    WHEN COALESCE(h.data->'nativeCheck',h.data->'fixCheck',h.data#>'{snapshot,agent,nativeRegression}',h.data#>'{snapshot,agent,regression}') IS NOT NULL THEN 'Verify'
+    ELSE 'Scan' END`;
+  const resultSql = `CASE (${typeSql})
+    WHEN 'Scan' THEN CASE WHEN ${bugSeenSql("h")} THEN 'Bugs found' WHEN h.data->>'state'='completed' THEN 'No bugs found' END
+    WHEN 'Fix' THEN CASE WHEN h.data#>>'{repairResult,number}' IS NOT NULL THEN 'PR opened' WHEN h.data->>'state'='completed' THEN 'Inconclusive' END
+    ELSE CASE WHEN h.data->>'state'='completed' THEN CASE
+      WHEN h.data->>'uncertainWrite'='true' THEN 'Inconclusive'
+      WHEN h.data#>>'{fixResult,status}'='fixed' THEN 'Fix verified'
+      WHEN h.data#>>'{fixResult,status}'='still_failing' THEN 'Bug still present'
+      ELSE 'Inconclusive' END END END`;
   // An ID matches from eight characters on, or "add" would find random records.
-  const where = `h.owner=$1 AND h.kind=$2 AND h.sequence<=${ceilingSql}
-    AND ($4::bigint IS NULL OR CASE WHEN $15::boolean THEN h.sequence>$4::bigint ELSE h.sequence<$4::bigint END)
-    AND ($5::text IS NULL OR CASE WHEN h.kind='run' THEN h.data#>>'{snapshot,project,id}' WHEN h.kind='project' THEN h.id::text ELSE h.data->>'projectId' END=$5)
-    AND ($6::text IS NULL OR h.data->>'agentId'=$6)
-    AND ($8='' OR strpos(lower(concat_ws(' ',CASE WHEN length($8)>=8 THEN h.id::text END,h.data->>'name',h.data->>'task',h.data->>'title',h.data->>'surface',h.data->>'state',h.data->>'stopReason',h.data#>>'{snapshot,agent,name}',h.data->>'origin')),lower($8))>0)
+  const matching = `${row}.owner=$1 AND ${row}.kind=$2 AND ${row}.sequence<=${ceilingSql}
+    AND ($5::text IS NULL OR CASE WHEN ${row}.kind='run' THEN ${row}.data#>>'{snapshot,project,id}' WHEN ${row}.kind='project' THEN ${row}.id::text ELSE ${row}.data->>'projectId' END=$5)
+    AND ($6::text IS NULL OR ${row}.data->>'agentId'=$6)
+    AND ($8='' OR strpos(lower(concat_ws(' ',CASE WHEN length($8)>=8 THEN h.id::text END,h.data->>'name',h.data->>'task',h.data->>'title',h.data->>'surface',h.data->>'state',h.data->>'stopReason',h.data#>>'{snapshot,agent,name}',h.data->>'origin'${input.kind === "run" ? `,${findingTitle}` : ""})),lower($8))>0)
     AND ($9::text IS NULL OR h.id::text=$9 OR h.data->>'duplicateOf'=$9)
     AND (NOT $10::boolean OR h.data->>'duplicateOf' IS NULL)
     AND ($11::text IS NULL OR h.data->>'status'=$11)
-    AND (NOT $12::boolean OR (h.data->>'state'=ANY($13::text[]) AND NOT(h.data->>'state'='blocked' AND h.data->>'completedAt' IS NOT NULL)))
+    AND (NOT $12::boolean OR (${row}.data->>'state'=ANY($13::text[]) AND NOT(h.data->>'state'='blocked' AND h.data->>'completedAt' IS NOT NULL)))
     AND ($14::text IS NULL OR lower(h.data->>'name')=lower($14))
     AND ($16::text IS NULL OR $16='all' OR (h.data->>'archivedAt' IS NOT NULL)=($16='archived'))
-    AND ($17::text[] IS NULL OR (${runOutcomeSql("h", bugSeenSql("h"))})=ANY($17::text[]))`;
-  const parameters = (before: string | null) => [
-    store.owner,
-    input.kind,
-    position?.ceiling || null,
-    before,
-    input.projectId || null,
-    input.agentId || null,
-    input.pageSize + 1,
-    input.search,
-    input.rootId || null,
-    input.rootsOnly,
-    input.status || null,
-    input.activeOnly,
-    ACTIVE,
-    input.name || null,
-    position?.direction === "newer",
-    input.agentStatus || null,
-    input.runOutcomes || null,
-  ];
-  const [page, groups] = await Promise.all([
-    store.query(
-      `${prefix}SELECT h.sequence::text AS position,${ceilingSql}::text AS ceiling,${input.kind === "run" ? runSummary : input.kind === "finding" ? findingSummary : "h.data"} AS data
-    FROM ${source} h WHERE ${where}
-    ORDER BY h.sequence ${position?.direction === "newer" ? "ASC" : "DESC"} LIMIT $7`,
-      parameters(position?.before || null),
-    ),
-    // Group sizes cover every matching agent, not only this page.
+    AND ($17::text[] IS NULL OR (${runOutcomeSql("h", bugSeenSql("h"))})=ANY($17::text[]))
+    AND ($18::text IS NULL OR (${typeSql})=$18)
+    AND ($19::text IS NULL OR h.data->>'state'=$19)
+    AND ($20::text IS NULL OR (${resultSql})=$20)
+    AND ($21::timestamptz IS NULL OR (h.data->>'createdAt')::timestamptz >= $21)
+    AND ($22::timestamptz IS NULL OR (h.data->>'createdAt')::timestamptz < $22)`;
+  const newer = position?.direction === "newer";
+  const order = newer ? "ASC" : "DESC";
+  const pageSql = `SELECT ${row}.sequence::text AS position,${ceilingSql}::text AS ceiling,${input.kind === "run" ? runSummary : input.kind === "finding" ? findingSummary : "h.data"} AS data
+    FROM ${source} WHERE ${matching}
+    AND ($4::bigint IS NULL OR CASE WHEN $15::boolean THEN ${row}.sequence>$4::bigint ELSE ${row}.sequence<$4::bigint END)
+    ORDER BY ${row}.sequence ${order} LIMIT $7`;
+  const page = await store.query(
+    // Group sizes cover every matching agent, not only this page. They come
+    // back even when the page is empty.
     grouped
-      ? store.query(
-          `${prefix}SELECT h.data->>'listGroup' AS grp,count(*)::int AS size
-        FROM ${source} h WHERE ${where} AND $7::int>0 GROUP BY 1`,
-          parameters(null),
-        )
-      : undefined,
-  ]);
-  const rows = page.rows as (HistoryRow & { ceiling?: string })[];
+      ? `${prefix}SELECT page.*,sizes.groups FROM (
+          SELECT COALESCE(jsonb_object_agg(grp,size),'{}') AS groups FROM (
+            SELECT h.data->>'listGroup' AS grp,count(*)::int AS size
+            FROM ${source} WHERE ${matching} GROUP BY 1) counted) sizes
+        LEFT JOIN (${pageSql}) page ON true ORDER BY page.position::bigint ${order}`
+      : prefix + pageSql,
+    [
+      store.owner,
+      input.kind,
+      position?.ceiling || null,
+      position?.before || null,
+      input.projectId || null,
+      input.agentId || null,
+      input.pageSize + 1,
+      input.search,
+      input.rootId || null,
+      input.rootsOnly,
+      input.status || null,
+      input.activeOnly,
+      ACTIVE,
+      input.name || null,
+      newer,
+      input.agentStatus || null,
+      input.runOutcomes || null,
+      input.runType ?? null,
+      input.runState ?? null,
+      input.runResult ?? null,
+      input.startedFrom ?? null,
+      input.startedBefore ?? null,
+    ],
+  );
+  const groupCounts = page.rows[0]?.groups as
+    | Record<string, number>
+    | undefined;
+  const rows = page.rows.filter((row) => row.position) as (HistoryRow & {
+    ceiling?: string;
+  })[];
   // Cursors exist only for returned rows, so an empty page needs no watermark.
   const ceiling = position?.ceiling || rows[0]?.ceiling || "0";
   for (const row of rows) delete row.ceiling;
-  const groupCounts = groups
-    ? Object.fromEntries(groups.rows.map((row) => [row.grp, row.size]))
-    : undefined;
   if (input.kind === "run")
     for (const row of rows) row.data = decorateRun(row.data);
+  // Movement availability is part of both full and lightweight agent responses.
+  // Fetch only the saved order's two edges, before filtering or pagination.
+  const readEdges = async () =>
+    (
+      await store.query(
+        `SELECT
+          (SELECT id::text FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'archivedAt' IS NULL
+           ORDER BY COALESCE((data->>'listOrder')::numeric,0),data->>'createdAt' DESC,id DESC LIMIT 1) AS first,
+          (SELECT id::text FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'archivedAt' IS NULL
+           ORDER BY COALESCE((data->>'listOrder')::numeric,0) DESC,data->>'createdAt',id LIMIT 1) AS last`,
+        [store.owner],
+      )
+    ).rows[0];
+  let edges: { first: string | null; last: string | null } | undefined;
   // Only the paged Agents list shows run results, projects and reordering.
   if (
     input.kind === "agent" &&
@@ -336,7 +400,7 @@ export async function workspaceHistory(
     options.includeRelated !== false
   ) {
     const agentIds = rows.map((row) => row.data.id);
-    const [latest, recent, projects] = await Promise.all([
+    const [latest, recent, projects, ends] = await Promise.all([
       store.query(
         `SELECT ${runSummary} summary FROM unnest($2::text[]) a(agent_id)
       CROSS JOIN LATERAL (SELECT r.* FROM lux_records r WHERE r.owner=$1 AND r.kind='run' AND r.data->>'agentId'=a.agent_id AND ${statusRunSql("r")} ORDER BY r.sequence DESC LIMIT 1) h`,
@@ -354,7 +418,9 @@ export async function workspaceHistory(
         "SELECT id::text,data->>'name' name,data->>'origin' origin FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
         [store.owner, [...new Set(rows.map((row) => row.data.projectId))]],
       ),
+      readEdges(),
     ]);
+    edges = ends;
     const byAgent = new Map(
       latest.rows.map((row) => [row.summary.agentId, decorateRun(row.summary)]),
     );
@@ -378,24 +444,14 @@ export async function workspaceHistory(
           : {}),
       };
   }
-  // Movement availability is part of both full and lightweight agent responses.
-  // Fetch only the saved order's two edges, before filtering or pagination.
   if (input.kind === "agent" && rows.length) {
-    const bounds = await store.query(
-      `SELECT
-        (SELECT id::text FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'archivedAt' IS NULL
-         ORDER BY COALESCE((data->>'listOrder')::numeric,0),data->>'createdAt' DESC,id DESC LIMIT 1) AS first,
-        (SELECT id::text FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'archivedAt' IS NULL
-         ORDER BY COALESCE((data->>'listOrder')::numeric,0) DESC,data->>'createdAt',id LIMIT 1) AS last`,
-      [store.owner],
-    );
-    const edges = bounds.rows[0];
+    const { first, last } = edges ?? (await readEdges());
     for (const row of rows)
       row.data = {
         ...row.data,
         ...(row.data.model ? { model: currentModel(row.data.model) } : {}),
-        canMoveUp: !row.data.archivedAt && row.data.id !== edges.first,
-        canMoveDown: !row.data.archivedAt && row.data.id !== edges.last,
+        canMoveUp: !row.data.archivedAt && row.data.id !== first,
+        canMoveDown: !row.data.archivedAt && row.data.id !== last,
       };
   }
   if (

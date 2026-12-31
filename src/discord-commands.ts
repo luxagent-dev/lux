@@ -1,4 +1,5 @@
 import type { MessageLinks } from "./message-links.ts";
+import { isPrivateFinding } from "./shared-finding.ts";
 import {
   commandTarget,
   sameProjectOrigin,
@@ -13,6 +14,9 @@ import { publicReasons } from "./public-reason.ts";
 import { modelCommandResult } from "./model-command.ts";
 import { discordModelSelectionSchema } from "./discord-model-selection.ts";
 import { resolveAdvancedCommand } from "./advanced-command.ts";
+import { isPublicAddress } from "./network.ts";
+import { localRuntime } from "./runtime.ts";
+import { isIP } from "node:net";
 import { PROVIDERS, modelProvider, runModel } from "./models.ts";
 import type { ModelId, ProviderId } from "./models.ts";
 import { providerKeyIdSchema } from "./provider-key-inputs.ts";
@@ -433,6 +437,13 @@ async function commandResult(
           pageSize: 2,
         })
       ).items,
+    {
+      // Hosted chat can rule out loopback and private literals before
+      // reserving a run. The worker still checks DNS at connection time.
+      acceptsLaunchHost: (host) =>
+        localRuntime() ||
+        (host !== "localhost" && (!isIP(host) || isPublicAddress(host))),
+    },
   ).catch((error) => {
     if (error instanceof LuxRequestError) throw error;
     throw new UserError(
@@ -480,14 +491,18 @@ async function commandResult(
     }
     if (["models", "model", "default-model", "config"].includes(name)) {
       const text = modelCommandResult(advanced.path, result);
-      if (text && name === "default-model")
+      if (text && name === "default-model") {
+        const { model } = result as { model?: ModelId };
         return {
           text: safeText(text),
-          card: {
-            kind: "default-model",
-            model: runModel((result as { model?: ModelId }).model),
-          },
+          card: model
+            ? { kind: "default-model", model: runModel(model) }
+            : {
+                kind: "default-model-draft",
+                selection: { state: "needs-model", provider: "openai" },
+              },
         };
+      }
       if (text) return { text: safeText(text) };
     }
     const json = JSON.stringify(result, null, 2);
@@ -511,9 +526,10 @@ async function commandResult(
     return {
       text: feed.items.length
         ? feed.items
-            .map(
-              (finding) =>
-                `${safeText(finding.title).slice(0, 200)}\n${excerpt(finding.impact)}\nSuggested fix: ${excerpt(finding.suggestedFix)}\n${api.origin}/#finding/${finding.id}`,
+            .map((finding) =>
+              isPrivateFinding(finding)
+                ? `${safeText(finding.title).slice(0, 200)}\n${api.origin}/#finding/${finding.id}`
+                : `${safeText(finding.title).slice(0, 200)}\n${excerpt(finding.impact)}\nSuggested fix: ${excerpt(finding.suggestedFix)}\n${api.origin}/#finding/${finding.id}`,
             )
             .join("\n\n") +
           (feed.total > (page + 1) * 2 ? `\n\nMore: @Lux feed ${page + 1}` : "")

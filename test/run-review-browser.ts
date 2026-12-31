@@ -1,3 +1,8 @@
+import {
+  releaseCases,
+  releaseShare,
+  releaseWidths,
+} from "../scripts/test-cases.mjs";
 import { pickInFindingMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -127,24 +132,36 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await withCost(page, run.id, 167_500);
     await page.goto(`${app.origin}/#run/${run.id}`);
-    await page
-      .getByRole("heading", {
-        name: "3 bugs found",
-        exact: true,
-      })
-      .waitFor();
+    await page.getByRole("tab", { name: "Findings", exact: true }).waitFor();
+    assert.equal(await page.locator(".run-count").textContent(), "3");
     // Every bug is in one list, whatever status it was saved with.
-    const coupon = page.getByRole("heading", { name: "Coupon may be ignored" });
-    if (width >= 1100)
-      assert.equal(await page.locator(".run-finding-option").count(), 3);
-    else await coupon.waitFor();
+    assert.equal(await page.locator(".run-finding-option").count(), 3);
+    assert.equal(
+      await page.getByRole("searchbox", { name: "Search findings" }).count(),
+      0,
+    );
     for (const old of [/Reported/, /Confirmed/, /Suspected/])
       assert.equal(await page.getByText(old).count(), 0);
+    const marks = page.locator(".run-finding-option [data-run-severity] svg");
+    assert.equal(await marks.count(), 3);
+    assert.equal(
+      new Set(
+        await marks.evaluateAll((nodes) => nodes.map((node) => node.innerHTML)),
+      ).size,
+      3,
+    );
+    assert.equal(
+      await page
+        .locator(".finding-report-meta [data-run-severity]")
+        .getAttribute("data-run-severity"),
+      "high",
+    );
     // The spend bar shows the share of the limit in color.
     const spend = page.getByRole("meter", {
       name: "Estimated cost",
       exact: true,
     });
+    await page.getByRole("button", { name: /Estimated cost/ }).click();
     await spend.waitFor();
     assert.equal(
       await spend.getByText("$0.17 of $2.00 limit", { exact: true }).count(),
@@ -154,6 +171,8 @@ try {
       await page.locator(".run-cost-meter").getAttribute("data-spend"),
       "low",
     );
+    await page.keyboard.press("Escape");
+    await spend.waitFor({ state: "hidden" });
     assert.equal(await page.getByText("Awaiting verification").count(), 0);
     assert.equal(await page.getByText("Review finding").count(), 0);
     assert.equal(
@@ -162,15 +181,7 @@ try {
       ),
       false,
     );
-    const summary =
-      width >= 1100
-        ? page.locator(".run-finding-detail")
-        : page.locator(".finding-summary").filter({
-            has: page.getByRole("heading", {
-              name: finding.title,
-              exact: true,
-            }),
-          });
+    const summary = page.locator(".run-finding-detail");
     assert(
       await summary.getByText(finding.impact!, { exact: true }).isVisible(),
     );
@@ -182,7 +193,7 @@ try {
     assert.equal(
       await summary
         .getByRole("link", {
-          name: width >= 1100 ? "Open full report" : "Review report",
+          name: "Open full report",
           exact: true,
         })
         .getAttribute("href"),
@@ -259,7 +270,9 @@ try {
         .getByRole("heading", { name: finding.title, exact: true })
         .waitFor();
     }
-    assert.equal(await page.getByRole("tab").count(), 2);
+    assert.equal(await page.getByRole("tab").count(), 4);
+    for (const name of ["Findings", "Activity", "Logs", "Details"])
+      assert(await page.getByRole("tab", { name, exact: true }).isVisible());
     await page.getByRole("tab", { name: "Activity", exact: true }).click();
     const activityModes = page.locator(".run-activity-modes");
     await activityModes.waitFor();
@@ -293,9 +306,7 @@ try {
     await page.getByRole("tab", { name: "Trace", exact: true }).click();
     await page.locator(".trace-workspace").waitFor();
     reports.push({ width, state: "trace", ...(await checkPage(page, policy)) });
-    await page
-      .getByRole("button", { name: "Run details", exact: true })
-      .click();
+    await page.getByRole("tab", { name: "Details", exact: true }).click();
     await page.getByRole("heading", { name: "Task", exact: true }).waitFor();
     await page.getByRole("tab", { name: "Findings", exact: true }).click();
     const report = await checkPage(page, policy);
@@ -307,6 +318,32 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
+  // Two identical responses in the same second must lead to different records.
+  const retry = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "http",
+    contextId: run.id,
+    action: evidence.action,
+    observation: evidence.observation,
+  });
+  app.store.update("finding", finding.id, {
+    evidenceIds: [evidence.id, retry.id],
+  });
+  const requestsPage = await newPage();
+  await requestsPage.goto(`${app.origin}/#run/${run.id}`);
+  const links = requestsPage.locator(".run-requests a");
+  await links.nth(1).waitFor();
+  assert.equal(new Set(await links.allTextContents()).size, 2);
+  for (const record of [evidence, retry]) {
+    assert.equal(
+      await links
+        .filter({ hasText: record.id.slice(0, 8) })
+        .getAttribute("href"),
+      `#logs/${run.id}?finding=${finding.id}&record=${record.id}`,
+    );
+  }
+  await requestsPage.close();
   const screenshotPage = await newPage({
     viewport: { width: 480, height: 280 },
   });
@@ -333,6 +370,20 @@ try {
   });
   await screenshotPage.setViewportSize({ width: 480, height: 960 });
   await screenshotPage.goto(`${app.origin}/#run/${run.id}`);
+  const firstRow = screenshotPage.locator(".run-finding-option").first();
+  await firstRow.focus();
+  await screenshotPage.keyboard.press("Enter");
+  const back = screenshotPage.getByRole("button", { name: "Back to findings" });
+  await back.click();
+  await firstRow.waitFor();
+  assert(await firstRow.evaluate((row) => row === document.activeElement));
+  // Leaving from the list comes back to the list, not to its first finding.
+  await screenshotPage.goto(`${app.origin}/#runs`);
+  await firstRow.waitFor({ state: "detached" });
+  await screenshotPage.goBack();
+  await firstRow.waitFor();
+  assert.equal(await back.isVisible(), false);
+  await firstRow.click();
   const preview = screenshotPage.getByRole("img", {
     name: `Saved evidence for ${finding.title}`,
     exact: true,
@@ -386,7 +437,7 @@ try {
     .getByRole("button", { name: "Technical details", exact: true })
     .waitFor();
   await screenshotPage.goBack();
-  for (const width of [320, 390, 1440]) {
+  for (const width of releaseWidths([320, 390, 1440])) {
     const actionsPage = await newPage({
       viewport: { width, height: width < 900 ? 844 : 900 },
       deviceScaleFactor: 2,
@@ -620,7 +671,7 @@ try {
   }
   // A long assignee email stays inside its dialog on a phone.
   app.store.update("finding", finding.id, { assigneeId: "user_long_email" });
-  for (const width of [320, 390]) {
+  for (const width of releaseShare([320, 390], 0)) {
     const page = await newPage({
       viewport: { width, height: 844 },
       hasTouch: true,
@@ -681,7 +732,7 @@ try {
   await plainPage.keyboard.press("Escape");
   await plainPage.close();
   app.store.remove("finding", plainFinding.id);
-  await screenshotPage.route(`**/api/runs/${run.id}`, (route) =>
+  await screenshotPage.route(`**/api/runs/${run.id}?view=results`, (route) =>
     route.fulfill({
       status: 503,
       json: { error: "Evidence temporarily unavailable." },
@@ -719,7 +770,7 @@ try {
   await screenshotPage
     .getByRole("button", { name: "Retry evidence", exact: true })
     .waitFor();
-  await screenshotPage.unroute(`**/api/runs/${run.id}`);
+  await screenshotPage.unroute(`**/api/runs/${run.id}?view=results`);
   await screenshotPage
     .getByRole("button", { name: "Retry evidence", exact: true })
     .click();
@@ -741,13 +792,17 @@ try {
       .getByRole("combobox", { name: "State", exact: true })
       .isVisible(),
   );
-  await screenshotPage
-    .getByRole("button", { name: "Activity", exact: true })
-    .click();
-  const activityRows = screenshotPage.locator(".queue-activity-row");
+  const activity = screenshotPage.getByRole("region", {
+    name: "Activity",
+    exact: true,
+  });
+  await activity
+    .getByRole("heading", { name: "Activity", exact: true })
+    .waitFor();
+  const activityRows = activity.getByRole("listitem");
   await activityRows.first().waitFor();
   assert.deepEqual(
-    await activityRows.locator(".queue-activity-change").allInnerTexts(),
+    await activityRows.locator("div > p:first-of-type").allInnerTexts(),
     ["Moved to Invalid", "Priority set to High"],
   );
   const activityText = (await activityRows.allInnerTexts()).join("\n");
@@ -941,7 +996,7 @@ try {
         .isVisible(),
     );
     await failed
-      .locator(".detail-head")
+      .locator(".run-actions")
       .getByRole("button", { name: "More", exact: true })
       .click();
     await failed
@@ -983,9 +1038,8 @@ try {
   await withCost(page, run.id, 1_900_000);
   await page.goto(`${app.origin}/#run/${run.id}`);
   // A completed run whose bugs were never confirmed must not claim it found nothing.
-  await page
-    .getByRole("heading", { name: "1 bug found", exact: true })
-    .waitFor();
+  await page.getByRole("tab", { name: "Findings", exact: true }).waitFor();
+  assert.equal(await page.locator(".run-count").textContent(), "1");
   assert.equal(
     await page.getByRole("heading", { name: "No bugs found" }).count(),
     0,
@@ -1017,17 +1071,16 @@ try {
   );
   assert.equal(await alone.getByText("Suggested fix").count(), 0);
   // At 95% of the limit the spend bar turns red.
+  await page.getByRole("button", { name: /Estimated cost/ }).click();
   await page.getByRole("meter", { name: "Estimated cost" }).waitFor();
   assert.equal(
     await page.locator(".run-cost-meter").getAttribute("data-spend"),
     "high",
   );
-  for (const [width, colorScheme] of [
-    [1440, "dark"],
-    [1440, "light"],
-    [390, "dark"],
-    [390, "light"],
-  ] as const) {
+  for (const [width, colorScheme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
     // A tall phone shows the whole report clear of the fixed phone bars,
     // as in agent-status-groups-browser.ts.
     await page.setViewportSize({ width, height: width > 600 ? 1000 : 2000 });
@@ -1035,7 +1088,7 @@ try {
     // Reload so the check reads settled colors, not a theme transition.
     await page.reload();
     await alone.waitFor();
-    await page.getByRole("meter", { name: "Estimated cost" }).waitFor();
+    await page.getByRole("button", { name: /Estimated cost/ }).waitFor();
     const report = await checkPage(page, policy);
     reports.push({ width, colorScheme, state: "reported-only", ...report });
     assert.equal(
@@ -1049,6 +1102,40 @@ try {
       fullPage: true,
     });
   }
+  // Search starts with the tenth finding. Filtering must not change the run total.
+  const extra = Array.from({ length: 8 }, (_, index) =>
+    app.store.insert("finding", {
+      ...unconfirmed,
+      title: `Shipping total ${index + 1}`,
+      severity: "low",
+      fingerprint: `shipping-${index}`,
+    }),
+  );
+  await page.reload();
+  const rows = page.locator(".run-finding-option");
+  await rows.nth(8).waitFor();
+  const search = page.getByRole("searchbox", { name: "Search findings" });
+  assert.equal(await search.count(), 0);
+  extra.push(
+    app.store.insert("finding", {
+      ...unconfirmed,
+      title: "Duplicate charge on retry",
+      severity: "critical",
+      fingerprint: "charge-retry",
+    }),
+  );
+  await page.reload();
+  await search.fill("SHIPPING");
+  assert.equal(await rows.count(), 8);
+  await page.getByRole("button", { name: "Filter by severity" }).click();
+  await page.getByRole("menuitemradio", { name: /Critical/ }).click();
+  await page.getByText("No matching findings").waitFor();
+  await search.fill("");
+  assert.equal(await rows.count(), 1);
+  assert.equal(await page.locator(".run-count").textContent(), "10");
+  await page.getByRole("button", { name: "Clear severity filter" }).click();
+  assert.equal(await rows.count(), 10);
+  for (const item of extra) app.store.remove("finding", item.id);
   app.store.remove("finding", unconfirmed.id);
   await page.goto("about:blank");
   await page.goto(`${app.origin}/#run/${run.id}`);
@@ -1057,10 +1144,8 @@ try {
     .waitFor();
   await page.close();
   await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
-  assert(
-    reports.every((report: any) => report.findings.length === 0),
-    "See run-review/report.json",
-  );
+  const failures = reports.filter((report: any) => report.findings.length);
+  assert.deepEqual(failures, [], JSON.stringify(failures, null, 2));
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(

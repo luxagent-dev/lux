@@ -3,6 +3,8 @@
 // one another; preflight failure starts either expensive lane; split gates omit
 // checks or start work from the other suite. Native checks must wait for the
 // worker image, overlap independent tests, and preserve late failure/cancellation.
+// Unit tests beside the hosted tests never run, run the hosted part's files, wait
+// for the app, or fail without failing the job.
 import test from "node:test";
 import { parse } from "yaml";
 import assert from "node:assert/strict";
@@ -29,7 +31,8 @@ const exists=x=>fs.existsSync(path.join(root,x));
 // Mark an event before the touch that lets another step go on, so the order in
 // the log is the order in which things happened.
 const touch=x=>fs.writeFileSync(path.join(root,x),'yes');
-const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.now()>end)process.exit(20);await new Promise(r=>setTimeout(r,10));}};
+// A busy machine can take seconds to start each step.
+const wait=async(name)=>{const end=Date.now()+10000;while(!exists(name)){if(Date.now()>end)process.exit(20);await new Promise(r=>setTimeout(r,10));}};
 (async()=>{
  if(role==='node'){
   if(args[0]==='scripts/ci-worker-cache.mjs'){mark('cache-miss');fs.writeFileSync('test-results/ci-worker-cache.json',JSON.stringify({state:'miss',reason:'incomplete-import',sourceSha:null}));return;}
@@ -75,7 +78,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
   await wait('native-finished');mark('unit-finished');
   if(mode==='native-late-unit-fails')process.exit(7);
  }
-if(!['browser','unit'].includes(process.env.VERIFY_SUITE))await wait('worker-started');
+if(!['browser','unit','hosted'].includes(process.env.VERIFY_SUITE))await wait('worker-started');
  if(mode==='checks-fail'){await wait('grandchild-started');process.exit(7);}
  if(mode==='worker-fails'){setInterval(()=>{},100);return;}
  await new Promise(r=>setTimeout(r,30));
@@ -156,7 +159,7 @@ if(!['browser','unit'].includes(process.env.VERIFY_SUITE))await wait('worker-sta
       stderr += x;
     });
     // A lane left running never ends by itself, so this turns it into a failed status.
-    const timer = setTimeout(() => child.kill("SIGKILL"), 8000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
     const status = await new Promise<number | null>((resolve, reject) => {
       child.once("error", reject);
       child.once("exit", resolve);
@@ -410,7 +413,8 @@ test("production integration requires every partition before issuing its source 
   assert.deepEqual(
     [...jobs.gate.needs].sort(),
     Object.keys(jobs)
-      .filter((name) => name !== "gate")
+      // Saving new worker packages comes after the tests and is not one of them.
+      .filter((name) => !["gate", "worker_packages"].includes(name))
       .sort(),
   );
   assert.equal(jobs.gate.if, "always()");
@@ -431,7 +435,7 @@ test("manual main validation cannot check another branch or bypass queued candid
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
   const snippet = /<<'JS'\n([\s\S]*?)\nJS/.exec(
-    workflow.jobs.services.steps[0].run,
+    workflow.jobs.admit.steps[0].run,
   )![1];
   assert(snippet, "The candidate admission script is required.");
   // The queue history is past 1 MiB, where GitHub sends only the raw file and

@@ -2,7 +2,8 @@ import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { ensure } from "./domain.ts";
 import { stripe } from "./billing.ts";
-import { isOperator, changeAllowance } from "./account-allowances.ts";
+import { changeAllowance } from "./account-allowances.ts";
+import { requireOperator } from "./operator-access.ts";
 import { digest } from "./secrets.ts";
 import { jsonBody } from "./request-body.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
@@ -87,11 +88,8 @@ export async function workspaceBillingAPI(
     path === "/api/operator/workspace-allowance"
   ) {
     const context = currentWorkspaceRequest();
-    ensure(
-      context && !context.company && isOperator(context.actor),
-      "Operator access is required.",
-      403,
-    );
+    ensure(context && !context.company, "Operator access is required.", 403);
+    await requireOperator(store, "edit", context.actor);
     ensure(request.method === "PUT", "Method not allowed.", 405);
     const input = path.endsWith("allowance")
       ? workspaceAllowanceInput.parse(await jsonBody(request))
@@ -251,7 +249,6 @@ export async function workspaceBillingAPI(
       row = await billingRow(store);
     if (!row?.stripe_customer_id)
       return send({ connected: false, invoices: [], nextCursor: null });
-    await customer(store.owner, row.stripe_customer_id);
     const params = new URLSearchParams({
       customer: row.stripe_customer_id,
       limit: "20",
@@ -269,9 +266,17 @@ export async function workspaceBillingAPI(
       hosted_invoice_url: z.string().nullable(),
       invoice_pdf: z.string().nullable(),
     });
+    // Ask for both together. Nothing is shown unless the customer belongs to
+    // this workspace.
+    const [bound, listed] = await Promise.allSettled([
+      customer(store.owner, row.stripe_customer_id),
+      stripe<unknown>(`invoices?${params}`),
+    ]);
+    if (bound.status === "rejected") throw bound.reason;
+    if (listed.status === "rejected") throw listed.reason;
     const result = z
       .object({ data: z.array(invoice).max(20), has_more: z.boolean() })
-      .parse(await stripe<unknown>(`invoices?${params}`));
+      .parse(listed.value);
     ensure(
       result.data.every((item) => item.customer === row.stripe_customer_id),
       "Invoice customer mismatch.",

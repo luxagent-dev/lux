@@ -2,7 +2,8 @@
 // PostgreSQL, run lifecycle and report saving; only GitHub and the model
 // provider are stand-ins.
 //
-// Failures: a repository address loses its name and becomes all of github.com;
+// Failures: a run reports a bug that an unmerged branch already fixes, or the
+// check of a saved bug is told to leave it out for that reason; a repository address loses its name and becomes all of github.com;
 // a run gets a saved sign-in, a tool or an address that code in a repository
 // could misuse; the agent reads a later commit than the one its report is
 // checked against; it is told to test an app; a repository Lux can't read
@@ -10,7 +11,9 @@
 // saved with code that is not in the repository, or with the wrong lines; one
 // wrong quote loses the other findings; quoted code with quotes and token=
 // breaks the report; a later run is not told which bugs are known, and reports
-// one again as new; the second check of a finding tests an app; an app's runs
+// one again as new; the second check of a finding tests an app; a browser that
+// never starts ends a run that only reads code, or that run then outlives its
+// time limit; a run whose session never started keeps its slot; an app's runs
 // change.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -27,7 +30,7 @@ import {
   validateAgentProject,
 } from "../src/domain.ts";
 import type { Agent, Project, Run } from "../src/domain.ts";
-import { findQuote } from "../src/code-evidence.ts";
+import { codeReader, findQuote, quotableLines } from "../src/code-evidence.ts";
 import { githubIssueReport } from "../src/github-issue.ts";
 import { publicGithub } from "./public-github.ts";
 import { newestCommit, repositoryBranches } from "../src/github-source.ts";
@@ -179,6 +182,10 @@ class ReportingAPI extends AgentsAPI {
   }
   override async listDiagnostics() {
     return { data: [], has_more: false };
+  }
+  override async cancel() {}
+  override async findAttempt() {
+    return undefined;
   }
   override async delete() {}
 }
@@ -567,7 +574,7 @@ test("the branches of a public repository", async (t) => {
   await assert.rejects(repositoryBranches("acme/empty"), /has no commits/);
   await assert.rejects(repositoryBranches("acme/secret"), {
     message:
-      "Lux can't read acme/secret. Check its name and that it is public.",
+      "Lux can't read acme/secret. Check its name. If it is private, it must be added from your connected GitHub account.",
     status: 409,
   });
   github.down = true;
@@ -584,7 +591,7 @@ test("the branches of a public repository", async (t) => {
 
 test("Lux finds the quoted lines itself", () => {
   const find = (text: string, line = 1) =>
-    findQuote(SOURCE, { path: "src/total.js", line, text });
+    findQuote(quotableLines(SOURCE), { path: "src/total.js", line, text });
   assert.deepEqual(
     find("for (let i = 1; i < items.length; i++) {\nsum += items[i].price;\n"),
     {
@@ -597,6 +604,48 @@ test("Lux finds the quoted lines itself", () => {
   assert.equal(find("  return sum;", 11)!.startLine, 10, "the nearest one");
   assert.equal(find("for (let i = 0; i < items.length; i++) {"), undefined);
   assert.throws(() => find("}"), /Quote between/);
+});
+
+// Failures: a file is split and redacted again for every quote from it; a quote
+// from one file is looked up in another; a credential in a file is shown.
+test("Lux prepares a file once, however many quotes come from it", async () => {
+  let splits = 0;
+  const file = (text: string) => {
+    const value = Object(text) as string;
+    value.split = ((...args: [string]) => {
+      splits++;
+      return text.split(...args);
+    }) as typeof value.split;
+    return value;
+  };
+  const lines = Array.from({ length: 60 }, (_, i) => `const value${i} = ${i};`);
+  const files: Record<string, string> = {
+    "src/one.js": file(lines.join("\n")),
+    "src/two.js": file(`const other = "Bearer abcdefghijklmnop1234";\n`),
+  };
+  const read = codeReader(
+    { repository: "acme/shop", branch: "main", commit: "a".repeat(40) },
+    (path) => files[path],
+  );
+  const quotes = lines.map((text, i) => ({
+    path: "src/one.js",
+    line: i + 1,
+    text,
+  }));
+  const found = [...(await read(quotes)), ...(await read(quotes))];
+  assert.deepEqual(
+    found.map(({ startLine, text }) => [startLine, text]),
+    [...lines, ...lines].map((text, i) => [(i % 60) + 1, text]),
+  );
+  assert.equal(splits, 1);
+  await assert.rejects(
+    read([{ path: "src/two.js", line: 1, text: lines[0]! }]),
+    /not in src\/two\.js/,
+  );
+  const [secret] = await read([
+    { path: "src/two.js", line: 1, text: files["src/two.js"]!.toString() },
+  ]);
+  assert(!secret!.text.includes("abcdefghijklmnop1234"), secret!.text);
 });
 
 test(
@@ -722,6 +771,7 @@ test(
       assert(first.api.input.includes(`origin ${FIRST} `));
       assert.match(first.api.input, /Check the order totals\./);
       assert.doesNotMatch(first.api.input, /primaryEvidenceId|viewport/);
+      assert.match(first.api.input, /branch that is not merged/);
       assert.equal(savedLogin(first.api), undefined);
       assert.match(
         first.api.request!.agent.instructions,
@@ -811,6 +861,7 @@ test(
         saved[0]!.id,
       );
       assert.match(check.api.input, /try to disprove the report/);
+      assert.doesNotMatch(check.api.input, /branch that is not merged/);
       assert(check.api.input.includes(FIRST));
       assert.equal(check.run.fixResult?.status, "still_failing");
 
@@ -935,6 +986,40 @@ test(
       github.down = false;
       await reconcileVanillaRun(store, waiting.id, later);
       assert.equal(later.sessions, 1);
+
+      // Reading code needs no browser, so one that never starts ends nothing.
+      await assert.rejects(makeRun(await makeAgent(shop)), /scope overlaps/);
+      const reading = await makeRun(await makeAgent(shop, "next"));
+      const reader = new ReportingAPI(report());
+      reader.retrieve = async () => reader.view("in_progress");
+      await reconcileVanillaRun(store, reading.id, reader);
+      const slow = await store.get("run", reading.id);
+      assert.equal(slow.nativeBrowserReadyAt, undefined);
+      if (slow.nativeBrowserStartedAt)
+        await store.update("run", reading.id, {
+          nativeBrowserStartedAt: new Date(Date.now() - 240000).toISOString(),
+        });
+      await reconcileVanillaRun(store, reading.id, reader);
+      const still = await store.get("run", reading.id);
+      assert.equal(still.state, "running", still.stopReason);
+      // Its own time limit still ends it.
+      await store.update("run", reading.id, { deadline: Date.now() - 1000 });
+      await reconcileVanillaRun(store, reading.id, reader);
+      const late = await store.get("run", reading.id);
+      assert.notEqual(late.state, "running");
+      assert.doesNotMatch(late.stopReason!, /Browser/);
+      reader.retrieve = async () => reader.view("idle");
+      await finish(reading.id, reader);
+      await finish(waiting.id, later);
+      // A session that never started still gives its slot back.
+      const lost = await makeRun(await makeAgent(shop));
+      await store.update("run", lost.id, {
+        investigation: still.investigation,
+        sessionCreating: true,
+        nativeBrowserStartedAt: new Date(Date.now() - 240000).toISOString(),
+      });
+      await reconcileVanillaRun(store, lost.id, new ReportingAPI());
+      assert.notEqual((await store.get("run", lost.id)).state, "queued");
 
       // An app's run is what it was.
       const app = await makeProject("https://shop.example");

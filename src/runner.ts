@@ -1,3 +1,4 @@
+import { defaultInvestigation } from "./repository-admission.ts";
 import { prepareVerification } from "./verification.ts";
 import { toolCallPhase } from "./tools.ts";
 import type {
@@ -33,6 +34,7 @@ import {
   recentTestEvidence,
   ensure,
   scopeOverlap,
+  runScope,
   ScopeConflictError,
   sameEndpoint,
   inScope,
@@ -44,6 +46,8 @@ import {
   agentSchema,
 } from "./domain.ts";
 import type {
+  Agent,
+  Project,
   Run,
   Evidence,
   Finding,
@@ -125,10 +129,16 @@ export class Runner {
       | PreviewPreparation,
     source: Run["source"] = scheduled ? "schedule" : "api",
     paymentMethod?: PaymentMethod,
+    // What the caller read earlier in the same transaction.
+    read?: { agent: Agent; project: Project },
   ): Promise<Run> {
     return await this.store.transaction(async () => {
       const savedAgent =
-        fix?.snapshot.agent || (await this.store.get("agent", agentId));
+        fix?.snapshot.agent ||
+        read?.agent ||
+        (await this.store.get("agent", agentId));
+      const readProject = async () =>
+        read?.project || this.store.get("project", savedAgent.projectId);
       const prepaid =
         selectedPaymentMethod(paymentMethod, savedAgent.model) === "prepaid";
       ensure(
@@ -138,7 +148,7 @@ export class Runner {
       );
       agentSchema.parse(savedAgent);
       if (!fix && savedAgent.regression) {
-        const project = await this.store.get("project", savedAgent.projectId);
+        const project = await readProject();
         ensure(
           project.origin === savedAgent.regression.origin,
           "The regression target origin changed. Save a new test for this target.",
@@ -150,7 +160,7 @@ export class Runner {
         };
       }
       if (!fix && savedAgent.nativeRegression) {
-        const project = await this.store.get("project", savedAgent.projectId);
+        const project = await readProject();
         ensure(
           project.origin === savedAgent.nativeRegression.origin,
           "The regression target origin changed. Save a new test for this target.",
@@ -162,9 +172,7 @@ export class Runner {
         };
       }
       const agent = { ...(fix?.snapshot.agent || savedAgent) },
-        savedProject =
-          fix?.snapshot.project ||
-          (await this.store.get("project", agent.projectId));
+        savedProject = fix?.snapshot.project || (await readProject());
       const project = agent.connectorId
         ? { ...savedProject, allowLocal: true }
         : savedProject;
@@ -188,8 +196,14 @@ export class Runner {
         "This agent already has an unfinished run.",
         409,
       );
+      const investigation = !fix
+        ? defaultInvestigation(agent, project)
+        : undefined;
+      const oneBug = Boolean(
+        fix && ("nativeCheck" in fix || "check" in fix || "repair" in fix),
+      );
       const conflict = active.find((r) =>
-        scopeOverlap({ agent, project }, r.snapshot),
+        scopeOverlap({ agent, project, investigation, oneBug }, runScope(r)),
       );
       if (conflict)
         throw new ScopeConflictError(conflict.id, conflict.snapshot.agent.name);
@@ -199,6 +213,7 @@ export class Runner {
       const model = runModel(agent.model);
       const run = await this.store.insert("run", {
         agentId,
+        ...(investigation ? { investigation } : {}),
         ...(agent.execution === "local_worker"
           ? { execution: "local_worker" as const }
           : {}),
@@ -287,6 +302,7 @@ export class Runner {
               lastScheduledRunAt: now,
               lastScheduleSkipReason: undefined,
               scheduleWaitingSince: undefined,
+              scheduleBranchRetryAt: undefined,
               scheduledRunsTotal,
               scheduledReservedMinutes,
               scheduledCostCapacityCents,
@@ -587,7 +603,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         const conflict = (await this.store.active()).some(
           (run) =>
             run.agentId === agent.id ||
-            scopeOverlap({ agent, project }, run.snapshot),
+            scopeOverlap({ agent, project }, runScope(run)),
         );
         if (
           conflict ||
@@ -974,27 +990,44 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     }
   }
 
+  private async savedEvidence(run: Run, id: string) {
+    try {
+      const evidence = await this.store.get("evidence", id);
+      return evidence.runId === run.id ? evidence : undefined;
+    } catch (error) {
+      if (error instanceof UserError && [403, 404].includes(error.status))
+        return undefined;
+      throw error;
+    }
+  }
   async evidenceFor(run: Run, ids: string[]): Promise<Evidence[]> {
-    const saved = await this.store.forRun("evidence", run.id, false);
+    // A long run saves hundreds of records, mostly model steps. List them only
+    // for an ID that isn't a saved record's own.
+    let listed: Promise<Evidence[]> | undefined;
     return Promise.all(
       ids.map(async (id) => {
-        const record = saved.find(
-          (e) =>
-            e.id === id ||
-            (e.kind !== "trace" && e.trace?.source === `evidence:${id}`),
-        );
-        ensure(
-          record,
-          `Evidence reference ${id} is not saved in this run. Use inspect_run to get saved evidence IDs, then retry the report or continue testing. Recent saved test evidence: ${JSON.stringify(
-            recentTestEvidence(saved, 6, 2).map((e) => ({
-              id: e.id,
-              url: e.observation.url?.slice(0, 200),
-              kind: e.kind,
-              createdAt: e.createdAt,
-            })),
-          )}`,
-        );
-        const e = await this.store.get("evidence", record.id);
+        let e = await this.savedEvidence(run, id);
+        if (!e) {
+          const saved = await (listed ??= Promise.resolve(
+            this.store.forRun("evidence", run.id, false),
+          ));
+          const record = saved.find(
+            (item) =>
+              item.kind !== "trace" && item.trace?.source === `evidence:${id}`,
+          );
+          ensure(
+            record,
+            `Evidence reference ${id} is not saved in this run. Use inspect_run to get saved evidence IDs, then retry the report or continue testing. Recent saved test evidence: ${JSON.stringify(
+              recentTestEvidence(saved, 6, 2).map((e) => ({
+                id: e.id,
+                url: e.observation.url?.slice(0, 200),
+                kind: e.kind,
+                createdAt: e.createdAt,
+              })),
+            )}`,
+          );
+          e = await this.store.hydrate(record);
+        }
         ensure(e.kind !== "trace", "Model trace text is not test evidence.");
         return e;
       }),
@@ -1120,7 +1153,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         const records = await this.store.forRun("evidence", run.id, false);
         const end = records.findIndex((e) => e.id === observed.id);
         for (const summary of records.slice(before, end + 1).reverse()) {
-          const evidence = await this.store.get("evidence", summary.id);
+          const evidence = await this.store.hydrate(summary);
           if (matchingFixEvidence(run, evidence)) {
             result = evidence;
             break;
@@ -1222,9 +1255,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       const selected = evidenceIds
         ? await this.evidenceFor(run, evidenceIds)
         : await Promise.all(
-            recentTestEvidence(saved).map(async (e) =>
-              this.store.get("evidence", e.id),
-            ),
+            recentTestEvidence(saved).map(async (e) => this.store.hydrate(e)),
           );
       return {
         candidate: run.candidateId

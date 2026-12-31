@@ -10,6 +10,7 @@ import { validateSchedule, type Schedule } from "./schedule-validation.ts";
 export { validateSchedule };
 
 export {
+  scheduleCreditsShort,
   scheduleKeyRequired,
   scheduleKeyRefused,
   scheduleStartFailed,

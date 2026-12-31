@@ -31,13 +31,13 @@ test(
     const f = await enterpriseFixture("service-token-access");
     t.after(() => f.close());
     const alice = person();
-    const company = async () => {
+    const company = async (owner = alice) => {
       const workspace = (
-        await f.call(alice, "/workspaces", "POST", { name: "Acme" })
+        await f.call(owner, "/workspaces", "POST", { name: "Acme" })
       ).data.owner as string;
       const bob = person();
       const invited = await f.call(
-        alice,
+        owner,
         "/workspace/invitations",
         "POST",
         { email: email(bob), role: "admin" },
@@ -51,7 +51,7 @@ test(
       );
       assert.equal(joined.status, 200);
       const { members } = (
-        await f.call(alice, "/workspace", "GET", undefined, workspace)
+        await f.call(owner, "/workspace", "GET", undefined, workspace)
       ).data;
       const member = members.find(
         (m: { actor: string }) => m.actor === `clerk:${bob}`,
@@ -60,7 +60,7 @@ test(
         assert.equal(
           (
             await f.call(
-              alice,
+              owner,
               `/workspace/members/${member}`,
               method,
               role ? { role } : undefined,
@@ -624,6 +624,102 @@ test(
         (await findingTeam(queue)).invitations.map((item) => item.id),
         [kept.id],
       );
+    });
+
+    await t.test("the token list agrees with what works", async () => {
+      const c = await company();
+      const a = { user: alice, workspace: c.workspace };
+      const b = { user: c.bob, workspace: c.workspace };
+      const id = await account(a);
+      const alices = await token(a, id);
+      const bobs = await token(b, id);
+      const reader = await token(b, id, ["read"]);
+      const chained = await token(bobs.caller, await account(a));
+      const unknown = await token(a, await account(a));
+      await forgetOrigins(c.workspace);
+      const list = async () => {
+        const { data } = await as(a, "/workspace/service-accounts");
+        return new Map<string, { stopped: boolean; creators: unknown[] }>(
+          data.tokens.map((item: { id: string }) => [item.id, item]),
+        );
+      };
+      const all = [alices, bobs, reader, chained, unknown];
+      const agrees = async (working: boolean[]) => {
+        assert.deepEqual(
+          await Promise.all(all.map((item) => item.works())),
+          working,
+        );
+        const listed = await list();
+        assert.deepEqual(
+          all.map((item) => !listed.get(item.id)!.stopped),
+          working,
+        );
+      };
+      await agrees([true, true, true, true, true]);
+      await c.change("DELETE");
+      await restore(c.workspace);
+      await f.pool.query(
+        "UPDATE lux_customer_tokens SET issuance_key='unknown:'||id WHERE id=$1",
+        [unknown.id],
+      );
+      await agrees([true, false, true, false, false]);
+      assert.deepEqual((await list()).get(unknown.id)!.creators, []);
+    });
+
+    await t.test("who last received a connector's token", async () => {
+      const owner = person();
+      const c = await company(owner);
+      const a = { user: owner, workspace: c.workspace };
+      const b = { user: c.bob, workspace: c.workspace };
+      const connector = async (by: Caller, name: string) => {
+        const made = await as(by, "/workspace/connectors", "POST", {
+          name,
+          origins: ["https://intranet.example.test"],
+          image: `sha256:${"a".repeat(64)}`,
+          capacity: 1,
+        });
+        assert.equal(made.status, 200);
+        return made.data.id as string;
+      };
+      const rotate = async (by: Caller, id: string) =>
+        assert.equal(
+          (await as(by, `/workspace/connectors/${id}/rotate`, "POST", {}))
+            .status,
+          200,
+        );
+      await rotate(b, await connector(a, "one"));
+      await rotate(a, await connector(b, "two"));
+      await connector(b, "three");
+      const { members } = (await as(a, "/workspace")).data;
+      const id = (user: string) =>
+        members.find((m: { actor: string }) => m.actor === `clerk:${user}`).id;
+      const holders = async (by: Caller) =>
+        (await as(by, "/workspace/connectors")).data.map(
+          (item: {
+            name: string;
+            tokenCreatedBy?: { memberId: string; email: string | null } | null;
+          }) => [item.name, item.tokenCreatedBy],
+        );
+      assert.deepEqual(await holders(a), [
+        ["one", { memberId: id(c.bob), email: email(c.bob) }],
+        ["two", { memberId: id(owner), email: email(owner) }],
+        ["three", { memberId: id(c.bob), email: email(c.bob) }],
+      ]);
+      await f.pool.query("DELETE FROM lux_workspace_audit WHERE owner=$1", [
+        c.workspace,
+      ]);
+      assert.deepEqual(await holders(a), [
+        ["one", null],
+        ["two", null],
+        ["three", null],
+      ]);
+      // Only administrators see it.
+      await c.change("PATCH", "operator");
+      assert.deepEqual(await holders(b), [
+        ["one", undefined],
+        ["two", undefined],
+        ["three", undefined],
+      ]);
     });
 
     await t.test("a self-hosted server", async () => {

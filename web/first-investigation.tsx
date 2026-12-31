@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
+import { connectGithub } from "./connect-github.ts";
 import { ServiceLogo } from "./icons.tsx";
 import type { RequestFn } from "./model.ts";
 import {
-  connectGithub,
   REPOSITORY_EXAMPLE,
   repositoryAddressError,
   typedRepository,

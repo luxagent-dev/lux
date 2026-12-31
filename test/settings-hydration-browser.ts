@@ -1,6 +1,7 @@
 // Delay the real Dashboard's hydration: Settings, Search and "Run an agent" must
 // not accept a click before their handlers exist, then must open with the first
 // click at either breakpoint.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
@@ -42,6 +43,7 @@ try {
   const props = JSON.stringify({ initialState });
   const common = {
     bundle: true,
+    outfile: "app.js",
     write: false as const,
     define: { "process.env.NODE_ENV": '"production"' },
   };
@@ -58,7 +60,10 @@ try {
     format: "cjs",
   });
   const serverPath = join(directory, "server.cjs");
-  await writeFile(serverPath, server.outputFiles[0]!.text);
+  await writeFile(
+    serverPath,
+    server.outputFiles.find((f) => f.path.endsWith(".js"))!.text,
+  );
   const markup = await (await import(serverPath)).default.default();
   assert.equal(typeof markup, "string");
   const client = await build({
@@ -72,110 +77,111 @@ try {
     format: "esm",
   });
   const html = (await readFile("web/index.html", "utf8")).replace(
-    '<div id="root"></div>',
-    `<div id="root">${markup}</div>`,
+    /<div id="root">[\s\S]*<\/div>/,
+    () => `<div id="root">${markup}</div>`,
   );
-  for (const width of [390, 1440]) {
-    for (const colorScheme of ["dark"] as const) {
-      const context = await browser.newContext({
-        viewport: { width, height: 900 },
-        colorScheme,
-        reducedMotion: "reduce",
+  for (const [width, colorScheme] of releaseCases([390, 1440], [
+    "dark",
+  ] as const)) {
+    const context = await browser.newContext({
+      viewport: { width, height: 900 },
+      colorScheme,
+      reducedMotion: "reduce",
+    });
+    let release!: () => void;
+    const hydrate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await context.route(app.origin + "/", (route) =>
+        route.fulfill({ contentType: "text/html", body: html }),
+      );
+      await context.route("**/api/account/provider-keys", (route) =>
+        route.fulfill({ json: { keys: [] } }),
+      );
+      await context.route("**/app.js", async (route) => {
+        await hydrate;
+        await route.fulfill({
+          contentType: "text/javascript",
+          body: client.outputFiles.find((f) => f.path.endsWith(".js"))!.text,
+        });
       });
-      let release!: () => void;
-      const hydrate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      try {
-        await context.route(app.origin + "/", (route) =>
-          route.fulfill({ contentType: "text/html", body: html }),
-        );
-        await context.route("**/api/account/provider-keys", (route) =>
-          route.fulfill({ json: { keys: [] } }),
-        );
-        await context.route("**/app.js", async (route) => {
-          await hydrate;
-          await route.fulfill({
-            contentType: "text/javascript",
-            body: client.outputFiles[0]!.text,
+      await context.route(/\.css(?:\?|$)/, async (route) => {
+        await hydrate;
+        if (new URL(route.request().url()).pathname === "/app.css")
+          return route.fulfill({
+            contentType: "text/css",
+            body: client.outputFiles.find((f) => f.path.endsWith(".css"))!.text,
           });
-        });
-        await context.route(/\.css(?:\?|$)/, async (route) => {
-          await hydrate;
-          await route.continue();
-        });
-        const page = await context.newPage();
-        page.setDefaultTimeout(15000);
-        await page.goto(app.origin + "/", { waitUntil: "commit" });
-        const settings =
-          width === 390
-            ? page
-                .getByRole("navigation", { name: "Mobile navigation" })
-                .getByRole("button", { name: "Settings", exact: true })
-            : page.locator(".lux-sidebar .workspace-switcher");
-        await settings.waitFor();
+        await route.continue();
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(app.origin + "/", { waitUntil: "commit" });
+      const settings =
+        width === 390
+          ? page
+              .getByRole("navigation", { name: "Mobile navigation" })
+              .getByRole("button", { name: "Settings", exact: true })
+          : page.locator(".lux-sidebar .workspace-switcher");
+      await settings.waitFor();
+      assert(
+        await settings.isDisabled(),
+        "Server Settings must wait for its event handlers.",
+      );
+      // The styles that hide the other header are held back too.
+      const header = page.locator(
+        width === 390 ? ".mobile-topbar" : ".lux-sidebar",
+      );
+      const button = (name: string) =>
+        header.getByRole("button", { name, exact: true });
+      for (const name of ["Search", "Run an agent"])
         assert(
-          await settings.isDisabled(),
-          "Server Settings must wait for its event handlers.",
+          await button(name).isDisabled(),
+          `Server ${name} must wait for its event handlers.`,
         );
-        // The styles that hide the other header are held back too.
-        const header = page.locator(
-          width === 390 ? ".mobile-topbar" : ".lux-sidebar",
-        );
-        const button = (name: string) =>
-          header.getByRole("button", { name, exact: true });
-        for (const name of ["Search", "Run an agent"])
-          assert(
-            await button(name).isDisabled(),
-            `Server ${name} must wait for its event handlers.`,
-          );
-        release();
-        await button("Run an agent").click();
-        await page
-          .getByRole("menuitem", { name: "New investigation" })
-          .waitFor();
-        await page.keyboard.press("Escape");
-        await openSetting(page, "AI provider keys");
-        await page.getByLabel("Provider", { exact: true }).waitFor();
-        await page.getByLabel("Saved key", { exact: true }).waitFor();
-        await page.evaluate((mode) => {
-          document.documentElement.dataset.mode = mode;
-        }, colorScheme);
-        const report = await checkPage(page, uiPolicy);
-        await writeFile(
-          `${output}/${width}-${colorScheme}.json`,
-          JSON.stringify(report, null, 2),
-        );
-        await expectUI(
-          page,
-          {
-            attach: async (_name: string, data: { body: string }) =>
-              writeFile(
-                `${output}/${width}-${colorScheme}-attachment.json`,
-                data.body,
-              ),
-          },
-          uiPolicy,
-        );
-        await page.screenshot({
-          path: `${output}/${width}-${colorScheme}.png`,
-          fullPage: true,
-        });
-        const errors = await page.evaluate(
-          () => (window as any).hydrationErrors,
-        );
-        assert.deepEqual(errors, []);
-        results.push({
-          width,
-          colorScheme,
-          serverDisabled: true,
-          firstClickOpenedProviderKeys: true,
-          hydrationErrors: errors,
-        });
-      } finally {
-        release();
-        await context.close();
-      }
+      release();
+      await button("Run an agent").click();
+      await page.getByRole("menuitem", { name: "New investigation" }).waitFor();
+      await page.keyboard.press("Escape");
+      await openSetting(page, "AI provider keys");
+      await page.getByLabel("Provider", { exact: true }).waitFor();
+      await page.getByLabel("Saved key", { exact: true }).waitFor();
+      await page.evaluate((mode) => {
+        document.documentElement.dataset.mode = mode;
+      }, colorScheme);
+      const report = await checkPage(page, uiPolicy);
+      await writeFile(
+        `${output}/${width}-${colorScheme}.json`,
+        JSON.stringify(report, null, 2),
+      );
+      await expectUI(
+        page,
+        {
+          attach: async (_name: string, data: { body: string }) =>
+            writeFile(
+              `${output}/${width}-${colorScheme}-attachment.json`,
+              data.body,
+            ),
+        },
+        uiPolicy,
+      );
+      await page.screenshot({
+        path: `${output}/${width}-${colorScheme}.png`,
+        fullPage: true,
+      });
+      const errors = await page.evaluate(() => (window as any).hydrationErrors);
+      assert.deepEqual(errors, []);
+      results.push({
+        width,
+        colorScheme,
+        serverDisabled: true,
+        firstClickOpenedProviderKeys: true,
+        hydrationErrors: errors,
+      });
+    } finally {
+      release();
+      await context.close();
     }
   }
 } finally {

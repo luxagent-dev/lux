@@ -38,7 +38,7 @@ Go back to **Findings**.
   height={319}
 />
 
-Select **Connect GitHub**, [approve access on GitHub](/github#connect), and choose a repository from the list. In a company workspace, only an administrator can connect GitHub.
+Select **Connect GitHub**, [approve access on GitHub](/github#connect), and choose a public repository from the list. In a company workspace, only an administrator can connect GitHub.
 
 For a public repository, you can also enter its address and select **Continue**.
 
@@ -48,18 +48,18 @@ For a public repository, you can also enter its address and select **Continue**.
   name="new-investigation"
   alt="The New investigation window for acme/storefront. The branch is main, the cost limit is 2.50 dollars, the time limit is 120 minutes, and When is set to Now."
   width={766}
-  height={498}
+  height={484}
 />
 
 You can keep every value as it is:
 
 - **Branch** is the one Lux reads. It takes the newest commit when the run starts.
 - **Cost limit (USD)** and **Time limit (minutes)** stop the run. Usage that the AI company reports late can add a little to the cost.
-- **When** is **Now** for your first run. **On a schedule** needs [your own AI key](/payment#your-own-ai-key).
+- **When** is **Now** for your first run. **On a schedule** repeats it, paid with credits or your own key.
 
 Select **Start investigation**. If you pay with credits, check that **Pay with** says Lux credits and select **Start run**.
 
-The run's page opens. It lists what Lux reads, and shows the cost so far next to your limit. You can close it, and the run goes on.
+The run's page opens. **Activity** lists what Lux reads. Select the cost to see it next to your limit. You can close the page, and the run goes on.
 
 ## 5. Read a finding
 
@@ -67,14 +67,14 @@ Open **Findings**. Each row is one bug, with how serious it is and the file it's
 
 <Picture
   name="finding"
-  alt="A finding titled Editing an order applies its discount twice. It shows what was expected, what happened, the root cause, and five lines of code from src/orders/update.ts."
+  alt="A finding titled Editing an order applies its discount twice. It shows the impact, what was expected, what happened, the steps to reproduce, the root cause, and five lines of code from src/orders/update.ts."
   width={693}
-  height={469}
+  height={726}
 />
 
+- **Steps to reproduce** give the input, or the order of events, that shows the bug.
 - **Root cause** says why the code does the wrong thing.
 - **Code** has the lines Lux means. The file name above them opens the same commit on GitHub.
-- **Steps to reproduce** give the input, or the order of events, that shows the bug.
 - **Suggested fix** describes a change that fixes the cause.
 
 If the code is meant to work that way, select **Triage** at the bottom of the finding, choose **Invalid** and say why. Later runs read your reason and leave it out. [Findings](/findings) has the rest of what you can do.

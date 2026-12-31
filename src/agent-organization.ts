@@ -33,6 +33,8 @@ export async function organizeAgent(store: Storage, id: string, raw: unknown) {
       return store.update("agent", id, {
         archivedAt: new Date().toISOString(),
         nextRunAt: undefined,
+        scheduleWaitingSince: undefined,
+        scheduleBranchRetryAt: undefined,
         queuedStart: undefined,
         queuedStartError: undefined,
       });
@@ -43,6 +45,8 @@ export async function organizeAgent(store: Storage, id: string, raw: unknown) {
       return store.update("agent", id, {
         archivedAt: undefined,
         nextRunAt: initialScheduleTime(restored),
+        scheduleWaitingSince: undefined,
+        scheduleBranchRetryAt: undefined,
       });
     }
     ensure(!agent.archivedAt, "Restore this agent before reordering it.", 409);
@@ -53,9 +57,7 @@ export async function organizeAgent(store: Storage, id: string, raw: unknown) {
     [agents[index], agents[target]] = [agents[target]!, agents[index]!];
     // Only changed ranks are written. The first reorder gives the existing
     // finite list stable ranks; new agents appear first until moved.
-    for (const [position, item] of agents.entries())
-      if (item.listOrder !== position + 1)
-        await store.update("agent", item.id, { listOrder: position + 1 });
+    await store.orderAgents(agents.map((item) => item.id));
     return store.get("agent", id);
   });
 }

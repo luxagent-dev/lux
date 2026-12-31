@@ -1,5 +1,6 @@
 import { reportReserveCents, reportsFindings } from "./run-limits.ts";
 import { memberId } from "./identity.ts";
+import { endDeletedOperator } from "./operator-access.ts";
 import {
   cancelInvitationsTo,
   personAddresses,
@@ -30,7 +31,7 @@ import {
   providerBudgetCents,
   runBillingMode,
 } from "./prepaid.ts";
-import { removeFindingTeamMember } from "./finding-queue.ts";
+import { memberAddresses, removeFindingTeamMember } from "./finding-queue.ts";
 import { projectRepository } from "./repository-address.ts";
 import {
   captureSessionTrace,
@@ -372,10 +373,13 @@ const erasable = `k.deleted_at IS NOT NULL AND NOT (
 // customer write, which wakes the dispatcher, or dispatcher work, which keeps
 // it awake.
 export const ERASABLE_DELETED_ACCOUNT = `${erasable} AND (k.value IS NOT NULL
+  OR EXISTS(SELECT 1 FROM lux_personal_profiles p WHERE p.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_files f WHERE f.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_google_journal j WHERE j.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner)
+  OR EXISTS(SELECT 1 FROM lux_private_repositories r WHERE r.owner=k.owner)
+  OR EXISTS(SELECT 1 FROM lux_private_code c WHERE c.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_provider_keys p WHERE p.owner=k.owner))`;
@@ -392,9 +396,12 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
       [store.owner],
     );
     for (const table of [
+      "lux_personal_profiles",
       "lux_secrets",
       "lux_files",
       "lux_github_installations",
+      "lux_private_repositories",
+      "lux_private_code",
       "lux_trace_secrets",
       "lux_provider_keys",
       "lux_saved_provider_keys",
@@ -405,6 +412,9 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
       "lux_alert_recipients",
       "lux_support_access",
       "lux_support_reads",
+      "lux_issue_activity",
+      "lux_issue_deliveries",
+      "lux_issue_routes",
       "lux_linear_connections",
       "lux_jira_connections",
     ])
@@ -412,6 +422,7 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
   });
 }
 export async function requestAccountDeletion(store: PostgresStore) {
+  await endDeletedOperator(store);
   const userId = memberId(store.owner);
   const memberOf = (
     await store.query(
@@ -424,6 +435,9 @@ export async function requestAccountDeletion(store: PostgresStore) {
       "INSERT INTO lux_openai_keys(owner,deleted_at) VALUES($1,now()) ON CONFLICT(owner) DO UPDATE SET deleted_at=COALESCE(lux_openai_keys.deleted_at,now())",
       [store.owner],
     );
+    await store.query("DELETE FROM lux_outcome_pulls WHERE owner=$1", [
+      store.owner,
+    ]);
     await store.query(
       "UPDATE lux_records SET data=(data-'nextRunAt'-'cronExpression') || '{\"intervalMinutes\":0}'::jsonb WHERE owner=$1 AND kind='agent'",
       [store.owner],
@@ -552,12 +566,14 @@ export async function requestAccountDeletion(store: PostgresStore) {
       });
     }
   });
+  const addresses = await memberAddresses(userId);
   for (const owner of memberOf)
     await attempt(() =>
       removeFindingTeamMember(
         new PostgresStore(owner, store.pool),
         userId,
         userId,
+        addresses,
       ),
     );
   if (failure) throw failure;

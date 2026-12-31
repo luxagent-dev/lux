@@ -99,6 +99,37 @@ test(
           [owner, runId, digest(owner), count],
         );
       };
+      // Even a run without blobs must lose its publication, pending work and
+      // decisions when its evidence expires. Long retention keeps all three.
+      for (const owner of ["test:expired", "test:long-retention"]) {
+        await seed(owner, 0);
+        const source = (
+          await pool.query(
+            "SELECT id FROM lux_records WHERE owner=$1 AND kind='run'",
+            [owner],
+          )
+        ).rows[0].id;
+        const finding = randomUUID(),
+          fix = randomUUID();
+        await pool.query(
+          "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3),($1,'run',$4,$5)",
+          [owner, finding, { runId: source }, fix, { state: "running" }],
+        );
+        const pull = (
+          await pool.query(
+            "INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix) VALUES($1,'example/project',1,'unknown','lux','lux') RETURNING id",
+            [owner],
+          )
+        ).rows[0].id;
+        await pool.query(
+          "INSERT INTO lux_outcome_publications(owner,pull_id,run_id,finding_id,discovery_run_id,revision,commit_sha) VALUES($1,$2,$3,$4,$5,1,$6)",
+          [owner, pull, fix, finding, source, "a".repeat(40)],
+        );
+        await pool.query(
+          "INSERT INTO lux_outcome_decisions(pull_id,evidence,kind) VALUES($1,'event:1','closed')",
+          [pull],
+        );
+      }
       await seed("test:failed", 300);
       await seed("test:healthy", 10050);
       await seed("test:long-retention", 1);
@@ -110,7 +141,10 @@ test(
         "UPDATE lux_records SET data=data || '{\"state\":\"running\"}'::jsonb WHERE owner='test:active' AND kind='run'",
       );
       const before = requests;
-      const first = await deleteExpiredEvidence(20, Date.now() + 5000);
+      const { deleted: first } = await deleteExpiredEvidence(
+        20,
+        Date.now() + 5000,
+      );
       assert(
         first > 0,
         "An unavailable account must not starve another account",
@@ -138,7 +172,8 @@ test(
         deleted = first;
       const started = performance.now();
       while (deleted < 10050 && invocations < 150) {
-        deleted += await deleteExpiredEvidence(100, Date.now() + 5000);
+        deleted += (await deleteExpiredEvidence(100, Date.now() + 5000))
+          .deleted;
         invocations++;
       }
       assert.equal(deleted, 10050);
@@ -169,9 +204,21 @@ test(
           ).rows[0].n,
           1,
         );
+      for (const table of ["lux_outcome_pulls", "lux_outcome_publications"])
+        assert.deepEqual(
+          (await pool.query(`SELECT owner FROM ${table}`)).rows,
+          [{ owner: "test:long-retention" }],
+        );
+      assert.equal(
+        (await pool.query("SELECT FROM lux_outcome_decisions")).rowCount,
+        1,
+      );
       await seed("test:partial", 2);
       partial = true;
-      assert.equal(await deleteExpiredEvidence(20, Date.now() + 5000), 1);
+      assert.equal(
+        (await deleteExpiredEvidence(20, Date.now() + 5000)).deleted,
+        1,
+      );
       const partialFailure = failures.find(
         (event) => event.owner === "test:partial",
       );
@@ -189,7 +236,10 @@ test(
       await pool.query(
         "UPDATE lux_records SET evidence_cleanup_attempted_at=NULL WHERE owner='test:partial' AND kind='evidence'",
       );
-      assert.equal(await deleteExpiredEvidence(20, Date.now() + 5000), 1);
+      assert.equal(
+        (await deleteExpiredEvidence(20, Date.now() + 5000)).deleted,
+        1,
+      );
       await pool.query(
         "UPDATE lux_records SET evidence_cleanup_attempted_at=NULL WHERE kind='evidence'",
       );

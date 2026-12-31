@@ -6,14 +6,19 @@ import { randomUUID, createHmac } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 const user = `user_directory_${randomUUID().replaceAll("-", "")}`;
 process.env.CLERK_SECRET_KEY = "sk_test_offline_fixture";
+process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_offline";
 process.env.LUX_OPERATOR_USER_IDS = user;
 process.env.CLERK_WEBHOOK_SIGNING_SECRET = `whsec_${Buffer.alloc(32, 3).toString("base64")}`;
 const { nativeIdentityFixture } = await import("./enterprise-identity.ts");
 const native = nativeIdentityFixture(user);
 const { enterpriseFixture } = await import("./enterprise-fixture.ts");
+const { enterpriseStorage } = await import("./enterprise-storage.ts");
+const { PostgresStore } = await import("../src/postgres.ts");
+const { enqueueScheduled } = await import("../src/hosted-runs.ts");
 const { clerkWebhook } = await import("../src/clerk-webhook.ts");
-const { digest } = await import("../src/secrets.ts");
+const { digest, seal } = await import("../src/secrets.ts");
 const f = await enterpriseFixture("directory");
+const storage = await enterpriseStorage();
 const publish = async (type: string, id = randomUUID(), signature = true) => {
   const body = JSON.stringify({
     type,
@@ -41,6 +46,8 @@ const publish = async (type: string, id = randomUUID(), signature = true) => {
   );
 };
 try {
+  const { directorySchedules } = await import("./directory-schedules.ts");
+  await directorySchedules(user, native.state);
   const owner = (
     await f.call(user, "/workspaces", "POST", { name: "Directory" })
   ).data.owner;
@@ -64,6 +71,135 @@ try {
     ).status,
     200,
   );
+
+  const store = new PostgresStore(owner, f.pool);
+  const project = await call("/projects", "POST", {
+    origin: "https://directory.example.test",
+  });
+  const account = await call("/workspace/service-accounts", "POST", {
+    name: "Checks",
+    role: "operator",
+  });
+  const scheduled = await call("/agents", "POST", {
+    projectId: project.data.id,
+    automationId: account.data.id,
+    cronExpression: "0 * * * *",
+    maxCostCents: 100,
+  });
+  assert.equal(scheduled.status, 201);
+  const due = await store.update("agent", scheduled.data.id, {
+    nextRunAt: Date.now() - 1000,
+  });
+  await store.query(
+    "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+    [owner, seal("offline", `${owner}:openai`)],
+  );
+  // Hold a valid membership response past the lookup deadline. Without the
+  // deadline the guard releases it and the schedule starts, failing the test.
+  const { withAutomationDispatch } =
+    await import("../src/automation-grants.ts");
+  await withAutomationDispatch(async () => {
+    const before = native.state.clerkRequests;
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    native.state.waitForMembership = () =>
+      new Promise<void>((resolve) => {
+        guard = setTimeout(resolve, 3000);
+      });
+    try {
+      await assert.rejects(enqueueScheduled(store, due.id), { status: 503 });
+    } finally {
+      clearTimeout(guard);
+      native.state.waitForMembership = undefined;
+    }
+    // A second start in this tick must not wait on the same directory.
+    await assert.rejects(enqueueScheduled(store, due.id), { status: 503 });
+    assert.equal(native.state.clerkRequests - before, 1);
+    assert.deepEqual(await store.get("agent", due.id), due);
+    assert.deepEqual(await store.list("run"), []);
+  });
+  // Fail first at dispatch, then during admission. Neither consumes the run.
+  for (const after of [0, 1]) {
+    native.state.membershipFailureAfter = after;
+    await assert.rejects(enqueueScheduled(store, due.id), { status: 503 });
+    assert.deepEqual(await store.get("agent", due.id), due);
+    assert.equal((await store.list("run")).length, 0);
+  }
+  native.state.membershipFailureAfter = undefined;
+  native.state.deprovisioned = "unknown";
+  await assert.rejects(enqueueScheduled(store, due.id), { status: 503 });
+  assert.deepEqual(await store.get("agent", due.id), due);
+  assert.equal((await store.list("run")).length, 0);
+  native.state.deprovisioned = false;
+  // Losing permission between the two fresh checks must prevent admission.
+  let checks = 0;
+  native.state.waitForMembership = async () => {
+    if (++checks === 2) native.state.membershipRole = "org:member";
+  };
+  await enqueueScheduled(store, due.id);
+  assert.equal(checks, 2);
+  assert.equal((await store.get("agent", due.id)).nextRunAt, undefined);
+  assert.equal((await store.list("run")).length, 0);
+  native.state.waitForMembership = undefined;
+  native.state.membershipRole = "org:admin";
+  await store.update("agent", due.id, {
+    cronExpression: due.cronExpression,
+    nextRunAt: due.nextRunAt,
+    scheduleDisabledReason: undefined,
+  });
+  await enqueueScheduled(store, due.id);
+  assert.deepEqual(
+    (await store.list("run")).map((run) => run.startedBy),
+    [`service:${account.data.id}`],
+  );
+  await store.update("agent", due.id, { nextRunAt: Date.now() - 1000 });
+  native.state.membershipRole = "org:member";
+  await enqueueScheduled(store, due.id);
+  const disabled = await store.get("agent", due.id);
+  assert.equal(disabled.cronExpression, undefined);
+  assert.equal(disabled.nextRunAt, undefined);
+  assert.equal((await store.list("run")).length, 1);
+  assert.match(
+    disabled.scheduleDisabledReason!,
+    /administrator.*save.*schedule/i,
+  );
+  native.state.membershipRole = "org:admin";
+
+  // A full batch stays due throughout the outage. The next tick must
+  // reach a later cron in another workspace before its time is missed.
+  const { dueSchedules } = await import("../src/dispatch.ts");
+  const blocked = `workspace:${randomUUID()}`;
+  const other = `workspace:${randomUUID()}`;
+  const later = randomUUID();
+  await store.query(
+    `INSERT INTO lux_records(owner,kind,id,data)
+     SELECT $1,'agent',gen_random_uuid(),$2::jsonb FROM generate_series(1,20)
+     UNION ALL SELECT $3,'agent',$4::uuid,$5::jsonb`,
+    [
+      blocked,
+      { cronExpression: due.cronExpression, nextRunAt: due.nextRunAt },
+      other,
+      later,
+      { cronExpression: "0 * * * *", nextRunAt: Date.now() - 1 },
+    ],
+  );
+  const first = await dueSchedules(0);
+  const second = await dueSchedules(1);
+  for (const rows of [first, second]) {
+    assert.equal(rows.length, 20);
+    assert.equal(rows.filter((row) => row.owner === blocked).length, 19);
+    assert.ok(rows.some((row) => row.id === later && !row.defer));
+  }
+  assert.deepEqual(
+    new Set([first[0]!.owner, second[0]!.owner]),
+    new Set([blocked, other]),
+  );
+  await store.query(
+    "DELETE FROM lux_records WHERE kind='agent' AND owner IN ($1,$2)",
+    [blocked, other],
+  );
+
+  const { directoryAutomation } = await import("./directory-automation.ts");
+  await directoryAutomation(store, native.state);
 
   // A removal that was authorized while membership was manual has to respect
   // directory activation that commits while it waits for the workspace lock.
@@ -262,6 +398,7 @@ try {
     "Signed directory events, role mapping, replay safety, stale-event protection, and deprovision denial passed.",
   );
 } finally {
+  await storage.close();
   native.close();
   await f.close();
 }

@@ -3,6 +3,7 @@ import {
   mentionsRun,
   type MessageLinks,
 } from "./message-links.ts";
+import { findingsToShare } from "./shared-finding.ts";
 import type { CommandResult, RunReport } from "./discord-commands.ts";
 import { REPORTABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import type { Activity, Finding } from "./domain.ts";
@@ -22,6 +23,7 @@ import {
   findDiscordMessage,
 } from "./discord-messages.ts";
 import { terminalRun } from "./run-transitions.ts";
+import { claimTogether } from "./settled.ts";
 
 type ThreadRow = {
   run_id: string;
@@ -78,14 +80,16 @@ export async function discordRunThreadUrl(
   runId: string,
   findingId?: string,
 ) {
-  const result = await store.query(
-    "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_run_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND (t.run_id=$2 OR t.run_id=(SELECT (COALESCE(data->'nativeCheck'->>'sourceRunId',data->'fixCheck'->>'sourceRunId'))::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2::uuid)) ORDER BY (t.run_id=$2) DESC LIMIT 1",
-    [store.owner, runId],
-  );
-  const findingThread = await store.query(
-    "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_finding_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND t.thread_id IS NOT NULL AND (t.finding_id=COALESCE($3::uuid,(SELECT COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2)) OR ($3::uuid IS NULL AND t.run_id=$2)) ORDER BY t.created_at DESC LIMIT 1",
-    [store.owner, runId, findingId || null],
-  );
+  const [result, findingThread] = await Promise.all([
+    store.query(
+      "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_run_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND (t.run_id=$2 OR t.run_id=(SELECT (COALESCE(data->'nativeCheck'->>'sourceRunId',data->'fixCheck'->>'sourceRunId'))::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2::uuid)) ORDER BY (t.run_id=$2) DESC LIMIT 1",
+      [store.owner, runId],
+    ),
+    store.query(
+      "SELECT w.discord_guild_id,t.thread_id FROM lux_discord_finding_threads t JOIN lux_webhooks w ON w.id=t.webhook_id AND w.owner=t.owner WHERE t.owner=$1 AND t.thread_id IS NOT NULL AND (t.finding_id=COALESCE($3::uuid,(SELECT COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')::uuid FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2)) OR ($3::uuid IS NULL AND t.run_id=$2)) ORDER BY t.created_at DESC LIMIT 1",
+      [store.owner, runId, findingId || null],
+    ),
+  ]);
   const row = findingId
     ? findingThread.rows[0] || result.rows[0]
     : result.rows[0] || findingThread.rows[0];
@@ -254,7 +258,7 @@ async function threadReport(
   events: Activity[],
 ): Promise<RunReport> {
   const [findings, coverage, resources, worker] = await Promise.all([
-    store.forRun("finding", run.id),
+    findingsToShare(store, run),
     store.forRun("coverage", run.id),
     store.forRun("resource", run.id),
     store.query("SELECT state FROM lux_jobs WHERE owner=$1 AND run_id=$2", [
@@ -318,7 +322,8 @@ async function updateActivity(
   };
   const [events, evidence] = await Promise.all([
     store.forRun("event", run.id),
-    store.forRun("evidence", run.id, false),
+    // The activity never shows model steps.
+    store.forRun("evidence", run.id, false, { trace: false }),
   ]);
   const activity = recordedRunActivity(displayActivity(events, evidence));
   // Empty -> recorded: create history; recorded -> recorded: update unless the
@@ -623,19 +628,24 @@ async function processThread(
 export async function deliverDiscordRunThreads(
   limit = 3,
   send: typeof safeRequest = safeRequest,
+  deadline = Infinity,
 ) {
   let delivered = 0;
-  for (let i = 0; i < limit; i++) {
-    const result = await database().query(
+  const claim = async (busy: string[]) => {
+    if (Date.now() >= deadline) return;
+    const result = await database().query<ThreadRow>(
       `WITH due AS (SELECT run_id FROM lux_discord_run_threads
-       WHERE (status='pending' AND next_attempt_at<=now()) OR
-         (status='sending' AND locked_at<now()-interval '2 minutes')
+       WHERE ((status='pending' AND next_attempt_at<=now()) OR
+         (status='sending' AND locked_at<now()-interval '2 minutes'))
+         AND NOT webhook_id::text=ANY($1::text[])
        ORDER BY next_attempt_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1)
        UPDATE lux_discord_run_threads t SET status='sending',attempts=attempts+1,
          locked_at=now(),updated_at=now() FROM due WHERE t.run_id=due.run_id RETURNING t.*`,
+      [busy],
     );
-    const row = result.rows[0] as ThreadRow | undefined;
-    if (!row) break;
+    return result.rows[0];
+  };
+  const deliver = async (row: ThreadRow) => {
     let error: string | undefined;
     let failure: unknown;
     try {
@@ -672,7 +682,13 @@ export async function deliverDiscordRunThreads(
       ],
     );
     if (!error) delivered++;
-  }
+  };
+  // One channel gets its messages in order. Three at once leave database
+  // connections for other work.
+  await claimTogether(limit, claim, deliver, {
+    group: (row) => row.webhook_id,
+    atOnce: 3,
+  });
   await database().query(
     `DELETE FROM lux_discord_run_threads WHERE run_id IN (
        SELECT run_id FROM lux_discord_run_threads

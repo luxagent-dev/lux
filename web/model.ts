@@ -1,3 +1,4 @@
+import type { TokenCreator } from "../src/service-account-inputs.ts";
 import { isSearchPath } from "../src/page-address.ts";
 import { dashboardAddress, replaceAddress, pushAddress } from "./address.ts";
 import type { Execution } from "../src/execution.ts";
@@ -38,6 +39,8 @@ export type RunSummary = Pick<
   | "actions"
 > & {
   projectId: string;
+  projectName?: string;
+  uncertainWrite?: boolean;
   // New bugs the run found: see newBugFinding.
   newBugs?: number;
   // Known bugs the run hit again: see repeatBugFinding.
@@ -48,6 +51,7 @@ export type RunSummary = Pick<
   fixCheck?: { findingId: string };
   fixResult?: Run["fixResult"];
   repairFindingId?: string;
+  findingTitle?: string;
   repairResult?: Run["repairResult"];
   // The total budget the run paused at, while it waits for a higher one.
   budgetPauseCents?: number;
@@ -87,6 +91,7 @@ export type FindingSummary = Pick<
   };
 
 export interface State {
+  investigationDraftKey?: string;
   permissions?: string[];
   role?: string;
   bounded?: boolean;
@@ -141,6 +146,12 @@ export interface Detail {
   coverage: Coverage[];
   resources: Resource[];
 }
+
+// GET /api/runs/:id?view=results: what the run found.
+export type RunResults = Pick<
+  Detail,
+  "run" | "findings" | "evidence" | "evidenceExpired"
+>;
 
 export interface CostReport {
   externalWorker?: boolean;
@@ -221,7 +232,7 @@ export interface AccountCost {
   unknownAttempts: number;
   pendingAttempts: number;
   reconciliations: {
-    provider: "fly" | "openai";
+    provider: "fly" | import("../src/models.ts").ProviderId;
     period_start: string;
     period_end: string;
     scope: string;
@@ -233,6 +244,9 @@ export interface AccountCost {
   }[];
 }
 export type FindingQueueItem = Finding & {
+  repairProgress?: ReturnType<
+    typeof import("../src/finding-repair-progress.ts").repairProgress
+  >;
   projectName: string;
   readAt?: string;
   hasRecording?: boolean;
@@ -303,9 +317,13 @@ export type FindingQueueDetail = {
       };
   // Whether a production deploy of the project starts fix checks.
   fixDeploys: boolean;
+  fixWait?: "deployment" | "busy";
 };
 
 export interface Preflight {
+  fixRule?: ReturnType<
+    typeof import("../src/repair-rules.ts").effectiveFixRule
+  >;
   billingAccount?: {
     id: string;
     revision?: number;
@@ -349,6 +367,9 @@ export interface TokenRecord {
   scopes: string[];
   expires_at: string;
   revoked_at: string | null;
+  // Only for the tokens of a service account.
+  creators?: TokenCreator[];
+  stopped?: boolean;
 }
 
 export interface AlertRecipient {
@@ -406,9 +427,19 @@ export type RequestFn = <T>(
   method?: string,
   data?: unknown,
   headers?: Record<string, string>,
+  signal?: AbortSignal,
 ) => Promise<T>;
 
 export const workspaceSections = [
+  "connections",
+  "agent-access",
+  "api-tokens",
+  "provider-keys",
+  "credentials",
+  "activity",
+  "usage",
+  "issue-tracking",
+  "issue-access",
   "general",
   "members",
   "security",
@@ -417,13 +448,22 @@ export const workspaceSections = [
   "data",
   "audit",
   "connectors",
+  "automatic-fixes",
+  "code-checks",
+  "review-merge",
+  "verification",
+  "triggers",
+  "fix-preferences",
+  "notifications",
+  "profile",
 ] as const;
 export type WorkspaceSection = (typeof workspaceSections)[number];
 
 export type Route =
-  | { name: "agents" | "runs" | "findings" | "usage" | "checks" | "search" }
+  | { name: "agents"; create?: boolean }
+  | { name: "runs" | "findings" | "usage" | "checks" | "search" }
   | { name: "new-workspace"; step: "name" | "invite" }
-  | { name: "workspace"; section: WorkspaceSection }
+  | { name: "workspace"; section: WorkspaceSection; detail?: string }
   | ({ name: "reviews" } & ReviewLocation)
   // A pull request test, by its own ID or its run's.
   | { name: "agent" | "run" | "finding" | "check"; id: string }
@@ -466,6 +506,7 @@ export const routeFromHash = (hash: string): Route => {
     id
   )
     return { name, id };
+  if (name === "agents" && id === "create") return { name, create: true };
   if (name === "logs" && id) {
     const query = new URLSearchParams(hash.split("?")[1] || "");
     const part = (key: string) =>
@@ -479,6 +520,8 @@ export const routeFromHash = (hash: string): Route => {
   if (name === "workspace")
     return {
       name,
+      detail:
+        new URLSearchParams(hash.split("?")[1]).get("detail") || undefined,
       section: workspaceSections.includes(id as WorkspaceSection)
         ? (id as WorkspaceSection)
         : "general",

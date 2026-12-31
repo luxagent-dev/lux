@@ -23,6 +23,7 @@ const inventory = {
   browser: ["test/a-browser.ts"],
   ui: ["test/b-browser.ts"],
   outside: ["test/c-browser.ts"],
+  hosted: ["test/d-browser.ts"],
 };
 
 test("every browser test is in one list", () => {
@@ -49,15 +50,17 @@ test("every browser test is in one list", () => {
   );
 });
 
-test("a run covers both groups in every round, or only the chosen tests", () => {
+test("a run covers browser tests in every round and hosted tests once, or only the chosen tests", () => {
   const groups = groupFiles(inventory);
   assert.deepEqual(groups, {
     outside: ["test/c-browser.ts"],
     release: ["test/a-browser.ts", "test/b-browser.ts"],
+    hosted: ["test/d-browser.ts"],
   });
   const plan = outsidePlan(groups, "2");
-  assert.equal(plan.length, 8);
-  assert.equal(new Set(plan.map(machineName)).size, 8);
+  assert.equal(plan.length, 11);
+  assert.equal(new Set(plan.map(machineName)).size, 11);
+  assert.equal(plan.filter(({ group }) => group === "hosted").length, 3);
   assert.deepEqual(
     outsidePlan(groupFiles(inventory, " test/c-browser.ts\n"), "20").map(
       ({ group, shards }) => `${group}/${shards}`,
@@ -153,11 +156,12 @@ test("a failure opens one issue and then adds to it", () => {
 });
 
 test("the workflow cannot run on a pull request, and only its report may open issues", () => {
-  const { on, permissions, jobs } = parse(
+  const { on, env, permissions, jobs } = parse(
     readFileSync(".github/workflows/outside-tests.yml", "utf8"),
   );
   assert.deepEqual(Object.keys(on).sort(), ["schedule", "workflow_dispatch"]);
   assert.deepEqual(permissions, { contents: "read" });
+  assert.equal(env.LUX_TEST_MATRIX, "full");
   assert.deepEqual(
     Object.keys(jobs).filter((name) => jobs[name].permissions),
     ["report"],

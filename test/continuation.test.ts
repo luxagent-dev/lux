@@ -927,8 +927,9 @@ test(
       assert.equal(verificationInput.candidate.id, candidate.id);
       assert.match(verificationInput.instruction, /fresh identity/);
       await historicalWorker(store, verifying, true);
-      // An authenticated heartbeat waiting for the account lock must not cross attempts.
-      let delayedHeartbeat!: Promise<void>;
+      // A heartbeat never waits for the account lock. It answers the attempt that
+      // is still saved, and no attempt that continuing the run replaced.
+      let replaced = "";
       await store.update("run", run.id, { state: "stopped" });
       await store.query("UPDATE lux_jobs SET state='active' WHERE run_id=$1", [
         run.id,
@@ -937,25 +938,9 @@ test(
         const currentJob = (
           await store.query("SELECT * FROM lux_jobs WHERE run_id=$1", [run.id])
         ).rows[0];
-        delayedHeartbeat = assert.rejects(
-          rpc(unseal(currentJob.token_box, run.id), "heartbeat", []),
-          /authorization/,
-        );
-        const deadline = Date.now() + 3000;
-        while (
-          (
-            await store.query(
-              "SELECT rpc_count FROM lux_jobs WHERE run_id=$1",
-              [run.id],
-            )
-          ).rows[0].rpc_count === currentJob.rpc_count
-        ) {
-          assert(
-            Date.now() < deadline,
-            "Heartbeat did not reach authorization",
-          );
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
+        replaced = unseal(currentJob.token_box, run.id);
+        const answer = await rpc(replaced, "heartbeat", []);
+        assert.equal((await answer.json()).value, null);
         await retireCurrentAttempt();
         await continueRun(store, run.id, {
           ...body,
@@ -963,7 +948,7 @@ test(
           expectedContinuation: 2,
         });
       });
-      await delayedHeartbeat;
+      await assert.rejects(rpc(replaced, "heartbeat", []), /authorization/);
       assert.equal((await store.get("run", run.id)).continuation?.number, 3);
       await mkdir("test-results/continuation-cost", { recursive: true });
       await writeFile(

@@ -1,7 +1,8 @@
 // Failures: a finding fixed by a saved-procedure check has no stored
 // resolution, so "reviewed" misses it and "actionable" keeps it; a stored
 // "fixed" goes stale when the bug is seen again after the check, so the
-// filters disagree with the resolution the same response shows.
+// filters disagree with the resolution the same response shows; the list reads
+// the whole of each related run, or drops a result when it reads less.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -92,7 +93,7 @@ test(
 
     // Fixed by a saved-procedure check: nothing is stored on the finding.
     const replayed = await bug("Fixed by a saved procedure");
-    await check(replayed.id, "2026-02-01T00:00:00.000Z");
+    const replay = await check(replayed.id, "2026-02-01T00:00:00.000Z");
     // Stored as fixed, then seen again after the check.
     const reopened = await bug("Seen again after its fix", {
       resolution: "fixed",
@@ -103,6 +104,26 @@ test(
       duplicateOf: reopened.id,
       observedAt: "2026-03-01T00:00:00.000Z",
     });
+
+    const query = store.query.bind(store);
+    const runRows: Record<string, unknown>[] = [];
+    store.query = async (sql, values) => {
+      const result = await query(sql, values);
+      if (/^\s*SELECT[\s\S]*kind='run'\s+AND \(id=ANY/.test(sql))
+        runRows.push(...result.rows.map((row) => row.data));
+      return result;
+    };
+    const listed = new Map(
+      (await listFindingQueue(store)).items.map((item) => [item.id, item]),
+    );
+    store.query = query;
+    // The run that found the bugs has no check, so it decides nothing.
+    assert.equal(runRows.length, 2);
+    assert(runRows.every((item) => !item.snapshot));
+    const fixedAt = "2026-02-01T00:00:00.000Z";
+    assert.equal(listed.get(replayed.id)?.fixedAt, fixedAt);
+    assert.equal(listed.get(replayed.id)?.fixRunId, replay.id);
+    assert.equal(listed.get(reopened.id)?.fixedAt, fixedAt);
 
     const shown = new Map(
       (await listFindingQueue(store)).items.map((item) => [

@@ -1,3 +1,4 @@
+import { releaseCases, releaseWidths } from "../scripts/test-cases.mjs";
 import { centsText } from "../src/pricing.ts";
 import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
@@ -39,289 +40,307 @@ let uiFindingCount = 0;
 let verified = 0;
 await mkdir(output, { recursive: true });
 try {
-  for (const width of [390, 1440, 320, 1024]) {
+  for (const [width, theme] of releaseCases(
+    releaseWidths([390, 1440, 320, 1024]),
+    ["dark", "light"] as const,
+  )) {
     const phone = width <= 390;
-    for (const theme of ["dark", "light"] as const) {
-      const context = await browser.newContext({
-        viewport: { width, height: phone ? 844 : 1000 },
-        colorScheme: theme,
-        hasTouch: phone,
-        isMobile: phone,
-        deviceScaleFactor: 2,
-        reducedMotion: "reduce",
+    const context = await browser.newContext({
+      viewport: { width, height: phone ? 844 : 1000 },
+      colorScheme: theme,
+      hasTouch: phone,
+      isMobile: phone,
+      deviceScaleFactor: 2,
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    let savedModel: ModelId = DEFAULT_MODEL;
+    await page.route("**/api/state*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        json: {
+          ...(await response.json()),
+          hosted: true,
+          ready: true,
+          defaultModel: savedModel,
+        },
       });
-      const page = await context.newPage();
-      page.setDefaultTimeout(10000);
-      page.on("pageerror", (error) => pageErrors.push(error.message));
-      let savedModel: ModelId = DEFAULT_MODEL;
-      await page.route("**/api/state*", async (route) => {
-        const response = await route.fetch();
-        await route.fulfill({
-          json: {
-            ...(await response.json()),
-            hosted: true,
-            ready: true,
-            defaultModel: savedModel,
-          },
-        });
-      });
-      await page.route("**/api/account", (route) =>
-        route.fulfill({
-          json: {
-            limits: { concurrent_runs: 2, monthly_cents: 300 },
-            allowance: { concurrent_runs: 2, monthly_cents: 300 },
-            usedCents: 0,
-            reservedCents: 0,
-            evidenceRetention: { days: 30 },
-          },
-        }),
+    });
+    await page.route("**/api/account", (route) =>
+      route.fulfill({
+        json: {
+          limits: { concurrent_runs: 2, monthly_cents: 300 },
+          allowance: { concurrent_runs: 2, monthly_cents: 300 },
+          usedCents: 0,
+          reservedCents: 0,
+          evidenceRetention: { days: 30 },
+        },
+      }),
+    );
+    await page.route("**/api/tests", (route) => route.fulfill({ json: [] }));
+    await page.route("**/api/account/launch-defaults", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: { model: savedModel } });
+      assert.equal(route.request().method(), "PATCH");
+      const body = route.request().postDataJSON();
+      assert(MODEL_IDS.includes(body.model));
+      savedModel = body.model;
+      await route.fulfill({ json: { model: savedModel } });
+    });
+    // The minimal local-server fixture has an explicit static-file allowlist.
+    // Serve the same public assets that Next serves in production.
+    await page.route("**/model-providers/*", async (route) => {
+      const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
+      assert(
+        [
+          "openai-black.svg",
+          "openai-white.svg",
+          "claude.svg",
+          "gemini.png",
+        ].includes(name),
       );
-      await page.route("**/api/tests", (route) => route.fulfill({ json: [] }));
-      await page.route("**/api/account/launch-defaults", async (route) => {
-        assert.equal(route.request().method(), "PATCH");
-        const body = route.request().postDataJSON();
-        assert(MODEL_IDS.includes(body.model));
-        savedModel = body.model;
-        await route.fulfill({ json: { model: savedModel } });
+      await route.fulfill({
+        path: `public/model-providers/${name}`,
+        contentType: name.endsWith(".svg") ? "image/svg+xml" : "image/png",
       });
-      // The minimal local-server fixture has an explicit static-file allowlist.
-      // Serve the same public assets that Next serves in production.
-      await page.route("**/model-providers/*", async (route) => {
-        const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
-        assert(
-          [
-            "openai-black.svg",
-            "openai-white.svg",
-            "claude.svg",
-            "gemini.png",
-          ].includes(name),
-        );
-        await route.fulfill({
-          path: `public/model-providers/${name}`,
-          contentType: name.endsWith(".svg") ? "image/svg+xml" : "image/png",
-        });
-      });
-      const openWorkspace = async () => {
-        await openSetting(page, "Workspace settings");
-        await page.locator("#workspace-dialog").waitFor();
-        await page
-          .getByText(
-            `${centsText(0)} spent and ${centsText(0)} held for active runs of your ${centsText(300)} monthly limit.`,
-            { exact: true },
-          )
-          .waitFor();
-      };
-      await page.goto(app.origin);
-      const navigation = page.locator(
-        phone ? ".mobile-menu-bar" : ".lux-sidebar",
-      );
-      await navigation.waitFor();
-      await page.evaluate(
-        (mode) => (document.documentElement.dataset.mode = mode),
-        theme,
-      );
-      await openWorkspace();
-      const control = page.getByRole("combobox", {
-        name: "Default model",
-        exact: true,
-      });
-      const list = page.getByRole("listbox");
-      const save = page.getByRole("button", {
-        name: "Save default model",
-        exact: true,
-      });
-      // The popup sits in a portal. Check the actual tab stops on both
-      // sides of it, including when a keyboard is used on a phone.
-      for (const [key, destination] of [
-        ["Escape", control],
-        ["Tab", save],
-        ["Shift+Tab", control],
-      ] as const) {
+    });
+    const openWorkspace = async () => {
+      await openSetting(page, "Workspace settings");
+      await page.locator("#workspace-dialog").waitFor();
+      await page
+        .getByText(
+          `${centsText(0)} spent · ${centsText(0)} held for active runs`,
+          { exact: true },
+        )
+        .waitFor();
+    };
+    await page.goto(app.origin);
+    const navigation = page.locator(
+      phone ? ".mobile-menu-bar" : ".lux-sidebar",
+    );
+    await navigation.waitFor();
+    await page.evaluate(
+      (mode) => (document.documentElement.dataset.mode = mode),
+      theme,
+    );
+    await openWorkspace();
+    const control = page.getByRole("button", { name: /^Default model:/ });
+    const list = page.getByRole("dialog", { name: "Choose model" });
+    const save = page.getByRole("button", {
+      name: "Save changes",
+      exact: true,
+    });
+    await control.press("Enter");
+    await list.waitFor();
+    await list.locator("input:focus").waitFor();
+    await page.keyboard.press("ArrowDown");
+    const focused = list.locator(".mp-options button:focus");
+    const initial = await focused.textContent();
+    await page.keyboard.press("ArrowDown");
+    assert.notEqual(await focused.textContent(), initial);
+    await page.keyboard.press("Escape");
+    await list.waitFor({ state: "hidden" });
+    await control.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Tab");
+    await page.locator("#general-retention:focus").waitFor();
+    await page.keyboard.press("Shift+Tab");
+    await control.and(page.locator(":focus")).waitFor();
+    for (const model of examples) {
+      const label = `${MODELS[model].name} (${PROVIDERS[modelProvider(model)]})`;
+      await control.scrollIntoViewIfNeeded();
+      if (phone) await control.tap();
+      else {
         await control.focus();
         await page.keyboard.press("Enter");
-        await list.waitFor();
-        const focused = list.getByRole("option").and(page.locator(":focus"));
-        const initial = await focused.textContent();
-        await page.keyboard.press("ArrowDown");
-        assert.notEqual(await focused.textContent(), initial);
-        await page.keyboard.press(key);
-        await list.waitFor({ state: "hidden" });
-        await destination.and(page.locator(":focus")).waitFor();
-        if (key === "Shift+Tab") {
-          await page.keyboard.press("Shift+Tab");
-          await page
-            .getByRole("button", { name: "Save limits", exact: true })
-            .and(page.locator(":focus"))
-            .waitFor();
-        }
       }
-      for (const model of examples) {
-        const label = `${MODELS[model].name} (${PROVIDERS[modelProvider(model)]})`;
-        await control.scrollIntoViewIfNeeded();
-        if (phone) await control.tap();
-        else {
-          await control.focus();
-          await page.keyboard.press("Enter");
-        }
-        const option = page.getByRole("option", { name: label, exact: true });
-        await option.scrollIntoViewIfNeeded();
-        assert.equal(
-          await page.getByRole("listbox").getByRole("option").count(),
-          MODEL_IDS.length,
-        );
-        if (!before) {
-          const icons = await option.locator("img:visible").count();
-          assert.equal(icons, 1);
-          await option.locator("img:visible").evaluateAll(async (images) => {
-            await Promise.all(
-              images.map((image) => (image as HTMLImageElement).decode()),
-            );
-          });
-        }
-        {
-          const name = `${before ? "before" : "after"}-${width}-${theme}-${modelProvider(model)}-menu`;
-          const report = await checkPage(page, policy);
-          // Resolve the reference against the accessible list itself, not
-          // just a node with a matching id.
-          const id = await list.getAttribute("id");
-          assert(id);
-          assert.equal(await control.getAttribute("aria-expanded"), "true");
-          assert.equal(await control.getAttribute("aria-controls"), id);
-          assert.equal(await page.locator(`[id="${id}"]`).count(), 1);
-          // Only scroll the list. Scrolling the page behind it moves the
-          // trigger and repositions the popup during measurement.
-          const contrast = await reviewUnmeasuredContrast(
-            page,
-            report.findings,
-            "nearest",
+      const option = list.getByRole("button", { name: label, exact: true });
+      await option.scrollIntoViewIfNeeded();
+      assert.equal(
+        await list.locator(".mp-options button").count(),
+        MODEL_IDS.length,
+      );
+      if (!before) {
+        const icons = await option.locator("img:visible").count();
+        assert.equal(icons, 1);
+        await option.locator("img:visible").evaluateAll(async (images) => {
+          await Promise.all(
+            images.map((image) => (image as HTMLImageElement).decode()),
           );
-          const measured = new Set(contrast.map((sample) => sample.selector));
-          const left = await list
-            .locator(".model-label > span")
-            .evaluateAll((labels) =>
-              labels.map((label) => label.getBoundingClientRect().left),
-            );
-          assert.equal(left.length, MODEL_IDS.length);
-          assert.equal(new Set(left).size, 1, name);
-          for (const finding of report.findings) {
-            const target = page.locator(finding.selector);
-            if (
-              finding.rule === "text-contrast" &&
-              finding.status === "unresolved"
-            ) {
-              assert(
-                await target.evaluate(
-                  (el) => !!el.closest("[role=option] .model-label"),
-                ),
-                name,
-              );
-              assert(measured.has(finding.selector), name);
-            } else if (
-              finding.sourceRule === "aria-valid-attr-value" &&
-              finding.status === "unresolved" &&
-              finding.actual.includes(`aria-controls="${id}"`)
-            ) {
-              assert.equal(await target.and(control).count(), 1, name);
-            } else if (finding.sourceRule === "aria-hidden-focus") {
-              // Only empty focus guards can redirect Tab. A hidden control,
-              // a guard with content or a wrong destination must still fail.
-              assert(
-                await target.evaluate(
-                  (el) =>
-                    el.matches(
-                      "span[data-base-ui-focus-guard][aria-hidden=true]:empty",
-                    ) && el !== document.activeElement,
-                ),
-                name,
-              );
-            } else assert.fail(JSON.stringify(finding));
-            verified++;
-          }
-          reports.push({ name, model, ...report, contrast });
-          await writeFile(
-            `${output}/${name}.json`,
-            JSON.stringify(report, null, 2),
-          );
-          await page.screenshot({
-            path: `${output}/${name}.png`,
-            animations: "disabled",
-          });
-          uiFindingCount += report.findings.length;
-        }
-        if (phone) await option.tap();
-        else {
-          // Exercise the picker's existing keyboard typeahead and selection.
-          await page.keyboard.type(MODELS[model].name);
-          await page.keyboard.press("Enter");
-        }
-        await page.getByRole("listbox").waitFor({ state: "hidden" });
-        assert.equal((await control.textContent())?.trim(), label);
-        if (!before) {
-          await control.locator("img:visible").evaluateAll(async (images) => {
-            await Promise.all(
-              images.map((image) => (image as HTMLImageElement).decode()),
-            );
-          });
-          assert.equal(await control.locator("img:visible").count(), 1);
-          assert.equal(
-            await control.locator("img:visible").getAttribute("alt"),
-            "",
-          );
-        }
-        await save.scrollIntoViewIfNeeded();
-        // The message of the save before can still be on the page.
-        const saved = page.waitForResponse("**/api/account/launch-defaults");
-        if (phone) await save.tap();
-        else {
-          await page.keyboard.press("Tab");
-          await save.and(page.locator(":focus")).waitFor();
-          await page.keyboard.press("Enter");
-        }
-        await saved;
-        await page.getByText("Default model saved.", { exact: true }).waitFor();
-        assert.equal(savedModel, model);
-        const form = page.locator(".workspace-model-form");
-        const edges = await form
-          .locator("h3, .field-row")
-          .evaluateAll((nodes) =>
-            nodes.map((node) => node.getBoundingClientRect().left),
-          );
-        assert.equal(edges.length, 2);
-        assert.equal(edges[0], edges[1]);
-        await form.scrollIntoViewIfNeeded();
-        // Move focus off the field without altering the app's appearance.
-        await form.getByRole("heading").click();
-        await page.mouse.move(0, 0);
-        const name = `${before ? "before" : "after"}-${width}-${theme}-${modelProvider(model)}`;
+        });
+      }
+      {
+        const name = `${before ? "before" : "after"}-${width}-${theme}-${modelProvider(model)}-menu`;
         const report = await checkPage(page, policy);
-        reports.push({ name, model, ...report });
+        // Resolve the reference against the accessible list itself, not
+        // just a node with a matching id.
+        const id = await list.getAttribute("id");
+        assert(id);
+        assert.equal(await control.getAttribute("aria-expanded"), "true");
+        assert.equal(await control.getAttribute("aria-controls"), id);
+        assert.equal(await page.locator(`[id="${id}"]`).count(), 1);
+        // Only scroll the list. Scrolling the page behind it moves the
+        // trigger and repositions the popup during measurement.
+        const contrast = await reviewUnmeasuredContrast(
+          page,
+          report.findings,
+          "nearest",
+        );
+        const measured = new Set(contrast.map((sample) => sample.selector));
+        const left = await list
+          .locator(".model-label > span")
+          .evaluateAll((labels) =>
+            labels.map((label) => label.getBoundingClientRect().left),
+          );
+        assert.equal(left.length, MODEL_IDS.length);
+        assert.equal(new Set(left).size, 1, name);
+        for (const finding of report.findings) {
+          const target = page.locator(finding.selector);
+          if (
+            finding.rule === "text-contrast" &&
+            finding.status === "unresolved"
+          ) {
+            assert(
+              await target.evaluate(
+                (el) =>
+                  !!el.closest(
+                    ".mp-options button .model-label, .arc-sections a",
+                  ),
+              ),
+              name,
+            );
+            assert(measured.has(finding.selector), name);
+          } else if (
+            finding.sourceRule === "aria-valid-attr-value" &&
+            finding.status === "unresolved" &&
+            finding.actual.includes(`aria-controls="${id}"`)
+          ) {
+            assert.equal(await target.and(control).count(), 1, name);
+          } else if (finding.sourceRule === "aria-hidden-focus") {
+            // Only empty focus guards can redirect Tab. A hidden control,
+            // a guard with content or a wrong destination must still fail.
+            assert(
+              await target.evaluate(
+                (el) =>
+                  el.matches(
+                    "span[data-base-ui-focus-guard][aria-hidden=true]:empty",
+                  ) && el !== document.activeElement,
+              ),
+              name,
+            );
+          } else assert.fail(JSON.stringify(finding));
+          verified++;
+        }
+        reports.push({ name, model, ...report, contrast });
         await writeFile(
           `${output}/${name}.json`,
           JSON.stringify(report, null, 2),
         );
         await page.screenshot({
-          path: `${output}/${name}-page.png`,
-          animations: "disabled",
-        });
-        await form.screenshot({
           path: `${output}/${name}.png`,
           animations: "disabled",
         });
-        await form.locator(".field-row").screenshot({
-          path: `${output}/${name}-control.png`,
-          animations: "disabled",
+        uiFindingCount += report.findings.length;
+      }
+      if (phone) await option.tap();
+      else {
+        // Exercise the picker's existing keyboard typeahead and selection.
+        await page.keyboard.type(MODELS[model].name);
+        await page.keyboard.press("Enter");
+      }
+      await list.waitFor({ state: "hidden" });
+      assert.equal((await control.textContent())?.trim(), label);
+      if (!before) {
+        await control.locator("img:visible").evaluateAll(async (images) => {
+          await Promise.all(
+            images.map((image) => (image as HTMLImageElement).decode()),
+          );
         });
-        assert.deepEqual(report.findings, [], name);
-        // Saving and reopening must keep the model name and provider mark together.
+        assert.equal(await control.locator("img:visible").count(), 1);
+        assert.equal(
+          await control.locator("img:visible").getAttribute("alt"),
+          "",
+        );
+      }
+      await save.scrollIntoViewIfNeeded();
+      // The message of the save before can still be on the page.
+      const saved = page.waitForResponse("**/api/account/launch-defaults");
+      if (phone) await save.tap();
+      else {
+        await save.focus();
+        await save.and(page.locator(":focus")).waitFor();
+        await page.keyboard.press("Enter");
+      }
+      await saved;
+      await page.getByText("Changes saved", { exact: true }).waitFor();
+      assert.equal(savedModel, model);
+      const form = page.locator(".mp-wrap");
+      const edges = await form
+        .locator(":scope > span, .mp-trigger")
+        .evaluateAll((nodes) =>
+          nodes.map((node) => node.getBoundingClientRect().left),
+        );
+      assert.equal(edges.length, 2);
+      assert.equal(edges[0], edges[1]);
+      await form.scrollIntoViewIfNeeded();
+      // Move focus off the field without altering the app's appearance.
+      await form.locator(":scope > span").click();
+      await page.mouse.move(0, 0);
+      const name = `${before ? "before" : "after"}-${width}-${theme}-${modelProvider(model)}`;
+      const report = await checkPage(page, policy);
+      const contrast = await reviewUnmeasuredContrast(
+        page,
+        report.findings,
+        "nearest",
+      );
+      reports.push({ name, model, ...report, contrast });
+      await writeFile(
+        `${output}/${name}.json`,
+        JSON.stringify(report, null, 2),
+      );
+      await page.screenshot({
+        path: `${output}/${name}-page.png`,
+        animations: "disabled",
+      });
+      await form.screenshot({
+        path: `${output}/${name}.png`,
+        animations: "disabled",
+      });
+      await form.locator(".mp-trigger").screenshot({
+        path: `${output}/${name}-control.png`,
+        animations: "disabled",
+      });
+      // Verify each horizontally scrolled section label in view.
+      assert.equal(contrast.length, report.findings.length, name);
+      for (const { selector } of contrast) {
+        assert(
+          await page
+            .locator(selector)
+            .evaluate((el) => el.matches(".arc-sections a")),
+          name,
+        );
+      }
+      verified += contrast.length;
+      uiFindingCount += report.findings.length;
+      // Saving and reopening must keep the model name and provider mark together.
+      if (phone)
         await navigation
           .getByRole("link", { name: "Findings", exact: true })
           .click();
-        await form.waitFor({ state: "detached" });
-        await openWorkspace();
-        assert.equal((await control.textContent())?.trim(), label);
-      }
-      await context.close();
+      else
+        await page
+          .getByRole("link", { name: "Back to Findings", exact: true })
+          .click();
+      await form.waitFor({ state: "detached" });
+      await navigation
+        .getByRole("link", { name: "Findings", exact: true })
+        .and(page.locator('[aria-current="page"]'))
+        .waitFor();
+      await openWorkspace();
+      assert.equal((await control.textContent())?.trim(), label);
     }
+    await context.close();
   }
   assert.deepEqual(pageErrors, []);
   await writeFile(

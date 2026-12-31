@@ -27,16 +27,16 @@ Lux reports each bug as [a finding](/findings#read-one):
 
 <Picture
   name="finding"
-  alt="A finding titled Editing an order applies its discount twice. It shows what was expected, what happened, the root cause, and five lines of code from src/orders/update.ts."
+  alt="A finding titled Editing an order applies its discount twice. It shows the impact, what was expected, what happened, the steps to reproduce, the root cause, and five lines of code from src/orders/update.ts."
   width={693}
-  height={469}
+  height={726}
 />
 
-Below the code are the steps to reproduce the bug and a suggested fix.
+Below the code are the evidence and a suggested fix.
 
 ## How a run works
 
 1. You choose a repository, a branch, and [the most a run may cost](/limits#one-run).
-2. Lux saves the newest commit and reads the code. It starts where a bug would do the most harm. It only runs your code if you [let it run your tests](/draft-fixes#let-lux-run-your-tests).
+2. Lux saves the newest commit and reads the code. It starts where a bug would do the most harm.
 3. Each finding quotes the lines that are wrong. Lux looks them up in the same commit, and drops the finding if they aren't there.
 4. The next run on that branch starts with the parts the last one didn't reach.

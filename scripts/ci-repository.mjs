@@ -1,4 +1,4 @@
-// Runs the tests for investigating a repository, with a PostgreSQL of its own.
+// Runs repository and automation tests with a PostgreSQL of their own.
 // It uses the installed PostgreSQL, which GitHub's machines have, and otherwise
 // a container. Nothing stays after the tests.
 import { execFileSync, spawn } from "node:child_process";
@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { Pool } from "pg";
+import { automationTests } from "./ci-pages.mjs";
 
 const image = "docker.io/library/postgres:17.6-bookworm";
 // The data is thrown away, so there is no reason to wait for the disk.
@@ -138,9 +139,17 @@ try {
   await createDatabase(port);
   const url = `postgres://lux@127.0.0.1:${port}/lux_test_ci_repository`;
   const passed = await Promise.all([
+    run(["--test", "--test-concurrency=1", ...automationTests], url),
     run(["--test", "test/repository-investigation.test.ts"], url),
-    run(["test/repository-finding-browser.ts"], url),
-    run(["test/connect-repository-browser.ts"], url),
+    run(["test/repository-finding-browser.ts"], url).then(
+      async (found) => (await run(["test/docs-pictures.ts"], url)) && found,
+    ),
+    // One after the other. A fourth test at once slows the schedule timing
+    // checks in enterprise-directory.ts below their limit.
+    run(["test/connect-repository-browser.ts"], url).then(
+      async (connected) =>
+        (await run(["test/credits-first-browser.ts"], url)) && connected,
+    ),
   ]);
   if (passed.includes(false)) process.exitCode = 1;
 } finally {

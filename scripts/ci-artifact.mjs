@@ -10,6 +10,8 @@ import { repository } from "../src/repository.ts";
 // waiting + unique output + healthy producer -> available -> caller verifies receipt
 // any + failed/cancelled producer, duplicate/foreign output, or missing completed
 // output -> failed; the caller's bounded deadline also stops an abandoned wait.
+// A GitHub machine has its own store, which another step fills after the
+// producer finishes. There, missing completed output -> waiting.
 // waiting + unreadable producer -> waiting; output is never used until GitHub
 // confirms its producer, and the same deadline bounds the repeated reads.
 export function artifactState(artifacts, producer, expected) {
@@ -36,12 +38,12 @@ export function artifactState(artifacts, producer, expected) {
     return "available";
   }
   assert(
-    producer.status !== "completed",
+    producer.status !== "completed" || expected.copied,
     "The completed producer has no artifact.",
   );
   return "waiting";
 }
-export async function waitForArtifact(kind) {
+export async function waitForArtifact() {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assert.equal(process.env.GITHUB_REPOSITORY, repository);
   assert.match(process.env.CANDIDATE || "", /^[a-f0-9]{40}$/);
@@ -53,9 +55,8 @@ export async function waitForArtifact(kind) {
       Number.isSafeInteger(attempt) &&
       attempt > 0,
   );
-  assert(["app", "worker"].includes(kind));
-  const name = `queue-${kind === "app" ? "app" : "image-worker"}-${process.env.CANDIDATE}`;
-  const producerName = kind === "app" ? "prepare" : "images (worker)";
+  const name = `queue-app-${process.env.CANDIDATE}`;
+  const producerName = "prepare";
   const api = (path) =>
     JSON.parse(
       execFileSync(
@@ -64,9 +65,10 @@ export async function waitForArtifact(kind) {
         { encoding: "utf8", timeout: 15000 },
       ),
     );
-  // Both producers may run for five minutes. A failed producer ends the wait early.
+  // The build may run for five minutes. A failed build ends the wait early.
   const started = Date.now(),
-    deadline = started + 300000;
+    deadline = started + 300000,
+    copied = process.env.RUNNER_ENVIRONMENT === "github-hosted";
   let producer,
     readError,
     lastJobsAt = 0;
@@ -92,16 +94,16 @@ export async function waitForArtifact(kind) {
       producer = jobs.jobs.find((job) => job.name === producerName);
       lastJobsAt = Date.now();
     }
-    if (artifactState(artifacts, producer, { name, runId }) === "available") {
+    if (
+      artifactState(artifacts, producer, { name, runId, copied }) ===
+      "available"
+    ) {
       await get(runId, name, ".", {
-        expected:
-          kind === "app"
-            ? ["next-build.tgz", "next-build.json"]
-            : ["worker-image.json"],
+        expected: ["next-build.tgz", "next-build.json"],
       });
       await mkdir("test-results", { recursive: true });
       await writeFile(
-        `test-results/ci-artifact-${kind}.json`,
+        "test-results/ci-artifact-app.json",
         JSON.stringify({
           name,
           runId,
@@ -116,9 +118,9 @@ export async function waitForArtifact(kind) {
     await setTimeout(2000);
   }
   throw Error(
-    `The checked ${kind} artifact was not produced before its deadline.`,
+    "The checked app artifact was not produced before its deadline.",
     { cause: readError },
   );
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  await waitForArtifact(process.argv[2]);
+  await waitForArtifact();

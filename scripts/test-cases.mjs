@@ -6,11 +6,98 @@ import { pathToFileURL } from "node:url";
 
 export const signInJourneys = ["forms", "desktop", "phone", "recovery"];
 
+// The longest files run in parts that share nothing, so that they can run at the
+// same time. A file asks for its parts with testParts. A direct run does them all.
+const parts = {
+  "test/homepage-browser.ts": [
+    "hero",
+    "page",
+    "account",
+    "footer",
+    "sections",
+    "links",
+  ],
+  "test/search-pages-browser.ts": ["pages", "replays", "firefox", "looks"],
+  "test/next-address-browser.ts": ["links", "member", "personal", "company"],
+  "test/finding-beside-list-browser.ts": [
+    "personal",
+    "company",
+    "drafts",
+    "pages",
+  ],
+  "test/finding-list-filters-browser.ts": ["personal", "viewer"],
+};
+
 const dimensions = {
   "test/design-explorer-browser.ts": [390, 1440],
   "test/review-description-browser.ts": [390, 1440],
   "test/portrait-browser.ts": [390, 1440],
 };
+
+// A release checks every value of each list, such as each width and each color
+// scheme, but not every pair of them. The run outside releases and a run on your
+// own computer check every pair. LUX_TEST_MATRIX makes the choice.
+/**
+ * @template const A
+ * @template const B
+ * @param {readonly A[]} first
+ * @param {readonly B[]} second
+ * @returns {(readonly [A, B])[]}
+ */
+export function releaseCases(first, second, matrix = testMatrix()) {
+  if (matrix === "full")
+    return first.flatMap((a) =>
+      second.map((b) => /** @type {const} */ ([a, b])),
+    );
+  return Array.from(
+    { length: Math.max(first.length, second.length) },
+    (_, i) =>
+      /** @type {const} */ ([
+        first[i % first.length],
+        second[i % second.length],
+      ]),
+  );
+}
+
+/**
+ * Splits values between journeys that otherwise do the same, such as one for each workspace. A
+ * release takes each value in one of them; the full matrix takes each value in all of them.
+ * @template T
+ * @param {readonly T[]} values
+ * @param {number} journey Which one this is, from 0.
+ */
+export function releaseShare(
+  values,
+  journey,
+  journeys = 2,
+  matrix = testMatrix(),
+) {
+  return matrix === "full"
+    ? values
+    : values.filter((_, i) => i % journeys === journey);
+}
+
+/**
+ * Screen widths. A release takes the narrowest, where most things break first, and the widest. The
+ * full matrix takes them all.
+ * @param {readonly number[]} widths
+ */
+export function releaseWidths(widths, matrix = testMatrix()) {
+  return matrix === "full"
+    ? widths
+    : [...new Set([Math.min(...widths), Math.max(...widths)])];
+}
+
+export function testMatrix(env = process.env) {
+  const matrix =
+    env.LUX_TEST_MATRIX ||
+    (env.LUX_RELEASE_TESTS === "true" ? "release" : "full");
+  assert(
+    ["release", "full"].includes(matrix),
+    "LUX_TEST_MATRIX must be release or full.",
+  );
+  return matrix;
+}
 
 export function caseValues(
   key,
@@ -27,14 +114,18 @@ export function caseValues(
   return values.filter((value) => value === selected[key]);
 }
 
+/** @returns {Set<string>} */
+export const testParts = (file) => new Set(caseValues("part", parts[file]));
+
 /** @returns {Array<{file: string, values: Record<string, string | number>, id: string, weight: number}>} */
 export function caseTasks(kind, files) {
   return files.flatMap((file) => {
     let cases = [{}];
     if (kind === "browser" && dimensions[file])
-      cases = dimensions[file].flatMap((width) =>
-        ["light", "dark"].map((theme) => ({ width, theme })),
+      cases = releaseCases(dimensions[file], ["light", "dark"]).map(
+        ([width, theme]) => ({ width, theme }),
       );
+    if (parts[file]) cases = parts[file].map((part) => ({ part }));
     if (kind === "hosted" && file === "test/hosted-browser.ts")
       cases = ["customer", "token", "named"].map((journey) => ({ journey }));
     if (kind === "hosted" && file === "test/sign-in-page-browser.ts")
@@ -109,6 +200,10 @@ export async function caseWrappers(tasks, root = process.cwd()) {
   const source = (await readdir(root)).filter(
     (name) => !excluded.has(name) && !/^\.env(?:\.|$)/.test(name),
   );
+  // These arrive after the tests start. A link may point to a file to come.
+  if (process.env.LUX_CI_APP_READY)
+    for (const name of [".next", "dist", "next-build.json"])
+      if (!source.includes(name)) source.push(name);
   const files = [];
   for (const task of tasks) {
     if (!Object.keys(task.values).length) {

@@ -1,6 +1,7 @@
 // Failures: consumers wait behind completed builds, accept a failed producer,
 // confuse a previous attempt's artifact, or wait forever after cancellation.
 // One failed GitHub read ends the wait, or hides that the producer failed.
+// A GitHub machine gives up on a finished build before its copy has arrived.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -34,6 +35,15 @@ test("artifact readiness requires this run's unique output and a healthy produce
     );
   assert.throws(() =>
     artifactState([], { status: "completed", conclusion: "success" }, expected),
+  );
+  // A GitHub machine copies the output after its producer finishes.
+  const copied = { ...expected, copied: true };
+  assert.equal(
+    artifactState([], { status: "completed", conclusion: "success" }, copied),
+    "waiting",
+  );
+  assert.throws(() =>
+    artifactState([], { status: "completed", conclusion: "failure" }, copied),
   );
   assert.throws(() => artifactState([artifact, artifact], producer, expected));
   assert.throws(() =>

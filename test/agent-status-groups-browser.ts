@@ -8,10 +8,12 @@ import { performanceDatabase } from "./performance-database.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createLux } from "./local-server.ts";
+import { releaseCases } from "../scripts/test-cases.mjs";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
+import { historyResult, historyType } from "../src/run-history.ts";
 import { digest } from "../src/secrets.ts";
 import {
   agentListGroup,
@@ -332,6 +334,12 @@ async function seed(insert: Insert, update: Update) {
           : {}),
         ...(kind === "repair"
           ? {
+              repairResult: {
+                number: 247,
+                url: "https://github.com/acme/app/pull/247",
+                commit: "a".repeat(40),
+                state: "draft",
+              },
               repair: {
                 findingId: randomUUID(),
                 repository: "acme/app",
@@ -392,6 +400,12 @@ type Row = {
   marks: number;
   marksLabel: string;
 };
+async function sortList(page: Page, name = "By status") {
+  await page.getByRole("button", { name: /^Filter( |$)/ }).click();
+  await page.getByRole("combobox", { name: "Sort agents" }).click();
+  await page.getByRole("option", { name }).click();
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+}
 async function renderedList(page: Page) {
   await page.locator(".agent-groups").waitFor();
   const headings = await page
@@ -450,20 +464,28 @@ function marksLabel(marks?: string) {
   return `Last ${outcomes.length === 1 ? "run" : `${outcomes.length} runs`}, oldest first: ${outcomes.map((outcome) => spokenOutcomes[outcome]).join(", ")}`;
 }
 
-const runFilters: [string, RunOutcome[] | undefined][] = [
+const legacyFilters: [string, RunOutcome[] | undefined][] = [
   ["Found bugs", ["findings"]],
   ["Didn't finish", ["failed", "stopped"]],
   // Last, so the screenshots show the whole list.
   ["All", undefined],
 ];
+const runFilters = [
+  ["Bugs found", "Outcome"],
+  ["Failed", "Status"],
+  ["Bug still present", "Outcome"],
+  ["Fix", "Type"],
+  ["All", ""],
+] as const;
 async function renderedRuns(page: Page) {
   await page.locator(".run-days .run-row").first().waitFor();
   return page.locator(".run-days .run-row").evaluateAll((items) =>
     items.map((item) => ({
       agent: item.querySelector(".run-agent")!.textContent,
       result: item.querySelector(".run-result")!.textContent,
-      outcome: item.getAttribute("data-outcome")!,
-      mark: item.querySelector(".run-mark")!.getAttribute("data-outcome")!,
+      outcome: item.getAttribute("data-outcome") ?? "—",
+      state: item.getAttribute("data-state")!,
+      mark: item.querySelector(".run-status")!.textContent.toLowerCase(),
       day: item.closest("section")!.querySelector("h3")!.textContent,
     })),
   );
@@ -476,31 +498,64 @@ async function assertRunFilters(
   tap = false,
 ) {
   const shown: Record<string, Awaited<ReturnType<typeof renderedRuns>>> = {};
-  for (const [name, outcomes] of runFilters) {
-    const tab = page
-      .getByRole("group", { name: "Filter runs by result" })
-      .getByRole("button", { name, exact: true });
-    await (tap ? tab.tap() : tab.click());
-    assert.equal(await tab.getAttribute("aria-pressed"), "true");
+  for (const [name, field] of runFilters) {
+    const button = page.getByRole("button", { name: /^Filter( \(\d+\))?$/ });
+    await (tap ? button.tap() : button.click());
+    const dialog = page.getByRole("dialog");
+    if (field) {
+      for (const label of ["Type", "Status", "Outcome"]) {
+        const control = dialog.getByRole("combobox", {
+          name: label,
+          exact: true,
+        });
+        if (label !== field && (await control.innerText()).trim() === "Any")
+          continue;
+        await control.click();
+        await page
+          .getByRole("option", {
+            name: label === field ? name : "Any",
+            exact: true,
+          })
+          .click();
+      }
+      await dialog.getByRole("button", { name: "Apply" }).click();
+    } else await dialog.getByRole("button", { name: "Clear filters" }).click();
     await page.waitForFunction(
-      ([count, allowed]) => {
+      ([count, field, name]) => {
         const rows = [...document.querySelectorAll(".run-days .run-row")];
         return (
           rows.length === count &&
           rows.every(
             (row) =>
-              !allowed || allowed.includes(row.getAttribute("data-outcome")!),
+              !field ||
+              (field === "Outcome"
+                ? row.getAttribute("data-outcome")
+                : row.querySelector(".run-" + field.toLowerCase())
+                    ?.textContent) === name,
           )
         );
       },
-      [
-        Math.min(expected.get(name)!, pageSize),
-        (outcomes as string[] | undefined) ?? null,
-      ] as const,
+      [Math.min(expected.get(name)!, pageSize), field, name] as const,
     );
+    if (name === "Fix") {
+      const row = page.locator(".run-row").first();
+      assert.equal(
+        await row.locator(".run-result a").getAttribute("href"),
+        "https://github.com/acme/app/pull/247",
+      );
+      // Check that the stretched row link does not intercept the PR.
+      await row.locator(".run-result a").click({ trial: true });
+      await row.locator(".run-agent").focus();
+      await page.keyboard.press("Tab");
+      assert.ok(
+        await row
+          .locator(".run-result a")
+          .evaluate((a) => a === document.activeElement),
+      );
+    }
     const rows = await renderedRuns(page);
     for (const row of rows) {
-      assert.equal(row.mark, row.outcome, row.agent);
+      assert.equal(row.mark, row.state, row.agent);
       assert.equal(row.day, "Today", row.agent);
       assert.notEqual(row.result, "", row.agent);
     }
@@ -635,7 +690,7 @@ try {
   };
   const allRuns = await everyRun();
   const runCounts = new Map<string, number>();
-  for (const [name, outcomes] of runFilters) {
+  for (const [name, outcomes] of legacyFilters) {
     const want = allRuns
       .filter((run) => !outcomes || outcomes.includes(runOutcome(run)))
       .map((run) => run.id);
@@ -645,6 +700,18 @@ try {
       want,
       `Postgres and TypeScript disagree for ${name}`,
     );
+  }
+  for (const [name, field] of runFilters) {
+    const want = allRuns.filter((run) =>
+      field === "Outcome"
+        ? historyResult(run) === name
+        : field === "Type"
+          ? historyType(run) === name
+          : field === "Status"
+            ? run.state === name.toLowerCase()
+            : true,
+    );
+    assert.ok(want.length > 0, name);
     runCounts.set(name, want.length);
   }
   await runSearch({ kind: "agent", runOutcomes: ["findings"] }, 400);
@@ -715,59 +782,60 @@ try {
         errors.push(error.message);
     });
     await page.goto(`${hosted!.origin}/#${section}`);
+    if (section === "agents") await sortList(page);
     return { page, errors, context };
   };
   const desktop = { width: 1280, height: 1200 };
   const phone = { width: 390, height: 2000 };
+  const views = releaseCases(
+    [
+      ["desktop", desktop],
+      ["phone", phone],
+    ] as const,
+    ["light", "dark"] as const,
+  );
   let hostedRows: Row[] = [];
-  for (const [label, viewport] of [
-    ["desktop", desktop],
-    ["phone", phone],
-  ] as const)
-    for (const scheme of ["light", "dark"] as const) {
-      const { page, errors, context } = await hostedPage(viewport, scheme);
-      if (label === "phone") {
-        // Phones start with the groups that need nothing collapsed.
-        await page.locator(".agent-groups").waitFor();
-        for (const group of ["Passing", "No result yet"]) {
-          const toggle = page.getByRole("button", {
-            name: new RegExp(`^${group}`),
-          });
-          assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-          await toggle.tap();
-        }
+  for (const [[label, viewport], scheme] of views) {
+    const { page, errors, context } = await hostedPage(viewport, scheme);
+    if (label === "phone") {
+      // Phones start with the groups that need nothing collapsed.
+      await page.locator(".agent-groups").waitFor();
+      for (const group of ["Passing", "No result yet"]) {
+        const toggle = page.getByRole("button", {
+          name: new RegExp(`^${group}`),
+        });
+        assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+        await toggle.tap();
       }
-      const list = await renderedList(page);
-      assertList(list);
-      if (label === "desktop" && scheme === "light") hostedRows = list.rows;
-      const report = await checkPage(page, policy);
-      const contrastProof = await reviewUnmeasuredContrast(
-        page,
-        report.findings,
-      );
-      const measured = new Set(contrastProof.map((proof) => proof.selector));
-      assert.deepEqual(
-        report.findings.filter((finding) => !measured.has(finding.selector)),
-        [],
-        `${label} ${scheme}`,
-      );
-      await page.screenshot({
-        path: `${output}/hosted-${label}-${scheme}.png`,
-        fullPage: true,
-      });
-      assert.deepEqual(errors, []);
-      (receipt.checks as unknown[]).push({
-        check: "hosted browser",
-        findings: report.findings,
-        contrastProof,
-        viewport: label,
-        scheme,
-        lintapple: "no findings",
-        screenshot: `${output}/hosted-${label}-${scheme}.png`,
-      });
-      await context.unrouteAll({ behavior: "ignoreErrors" });
-      await context.close();
     }
+    const list = await renderedList(page);
+    assertList(list);
+    if (label === "desktop" && scheme === "light") hostedRows = list.rows;
+    const report = await checkPage(page, policy);
+    const contrastProof = await reviewUnmeasuredContrast(page, report.findings);
+    const measured = new Set(contrastProof.map((proof) => proof.selector));
+    assert.deepEqual(
+      report.findings.filter((finding) => !measured.has(finding.selector)),
+      [],
+      `${label} ${scheme}`,
+    );
+    await page.screenshot({
+      path: `${output}/hosted-${label}-${scheme}.png`,
+      fullPage: true,
+    });
+    assert.deepEqual(errors, []);
+    (receipt.checks as unknown[]).push({
+      check: "hosted browser",
+      findings: report.findings,
+      contrastProof,
+      viewport: label,
+      scheme,
+      lintapple: "no findings",
+      screenshot: `${output}/hosted-${label}-${scheme}.png`,
+    });
+    await context.unrouteAll({ behavior: "ignoreErrors" });
+    await context.close();
+  }
 
   // The first agent has ten runs. Wait past the temporary fragment for
   // the address of that agent or its latest run.
@@ -790,8 +858,7 @@ try {
     );
     await passing.click();
     assert.equal(await page.locator("#agent-group-passing").isVisible(), true);
-    await page.getByRole("combobox", { name: "Sort agents" }).click();
-    await page.getByRole("option", { name: "Custom order" }).click();
+    await sortList(page, "Custom order");
     await page.locator(".agent-groups").waitFor({ state: "detached" });
     await page
       .locator("li.agent-list-row")
@@ -806,8 +873,7 @@ try {
       .click();
     await page.getByRole("menuitem", { name: "Move up" }).waitFor();
     await page.keyboard.press("Escape");
-    await page.getByRole("combobox", { name: "Sort agents" }).click();
-    await page.getByRole("option", { name: "By status" }).click();
+    await sortList(page, "By status");
     await page.locator(".agent-groups").waitFor();
     await page
       .getByRole("button", { name: "Actions for Cloud login verification" })
@@ -847,6 +913,9 @@ try {
       .locator(".row-link")
       .click();
     await page.waitForURL(`${workspace}/agent/1/checkout-and-refunds`);
+    await page
+      .getByRole("button", { name: "Show agents", exact: true })
+      .click();
     const navigator = page.getByRole("navigation", { name: "Agents" });
     await navigator.locator(".agent-groups").waitFor();
     const rows = await navigator
@@ -889,74 +958,64 @@ try {
 
   // Hosted Runs list: one line per run under its day, filtered by result.
   let hostedRuns: Awaited<ReturnType<typeof assertRunFilters>> | undefined;
-  for (const [label, viewport] of [
-    ["desktop", desktop],
-    ["phone", phone],
-  ] as const)
-    for (const scheme of ["light", "dark"] as const) {
-      // Open Runs by its own link. Next restores the URL it loaded with while
-      // the page starts, so a hash set before then is lost.
-      const { page, errors, context } = await hostedPage(
-        viewport,
-        scheme,
-        "runs",
-      );
-      await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
-      const shown = await assertRunFilters(
-        page,
-        runCounts,
-        25,
-        label === "phone",
-      );
-      if (label === "desktop" && scheme === "light") hostedRuns = shown;
-      assert.equal(await page.locator("#new-agent").count(), 0);
-      assert.equal(
-        await page.evaluate(
-          () =>
-            document.documentElement.scrollWidth <=
-            document.documentElement.clientWidth,
-        ),
-        true,
-        `${label} ${scheme} fits its width`,
-      );
-      const report = await checkPage(page, policy);
-      const contrastProof = await reviewUnmeasuredContrast(
-        page,
-        report.findings,
-      );
-      const measured = new Set(contrastProof.map((proof) => proof.selector));
-      assert.deepEqual(
-        report.findings.filter((finding) => !measured.has(finding.selector)),
-        [],
-        `runs ${label} ${scheme}`,
-      );
-      await page.screenshot({
-        path: `${output}/hosted-runs-${label}-${scheme}.png`,
-        fullPage: true,
-      });
-      // A filter with no match says so, and keeps the filter in reach.
-      if (label === "desktop" && scheme === "light") {
-        await page
-          .getByRole("searchbox", { name: "Search", exact: true })
-          .fill("no such run");
-        await page.getByText("No matching runs", { exact: true }).waitFor();
-        await page
-          .getByRole("group", { name: "Filter runs by result" })
-          .getByRole("button", { name: "All", exact: true })
-          .waitFor();
-      }
-      assert.deepEqual(errors, []);
-      (receipt.checks as unknown[]).push({
-        check: "hosted runs list",
-        viewport: label,
-        scheme,
-        findings: report.findings,
-        contrastProof,
-        screenshot: `${output}/hosted-runs-${label}-${scheme}.png`,
-      });
-      await context.unrouteAll({ behavior: "ignoreErrors" });
-      await context.close();
+  for (const [[label, viewport], scheme] of views) {
+    // Open Runs by its own link. Next restores the URL it loaded with while
+    // the page starts, so a hash set before then is lost.
+    const { page, errors, context } = await hostedPage(
+      viewport,
+      scheme,
+      "runs",
+    );
+    await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
+    const shown = await assertRunFilters(
+      page,
+      runCounts,
+      25,
+      label === "phone",
+    );
+    if (label === "desktop" && scheme === "light") hostedRuns = shown;
+    assert.equal(await page.locator("#new-agent").count(), 0);
+    assert.equal(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+      true,
+      `${label} ${scheme} fits its width`,
+    );
+    const report = await checkPage(page, policy);
+    const contrastProof = await reviewUnmeasuredContrast(page, report.findings);
+    const measured = new Set(contrastProof.map((proof) => proof.selector));
+    assert.deepEqual(
+      report.findings.filter((finding) => !measured.has(finding.selector)),
+      [],
+      `runs ${label} ${scheme}`,
+    );
+    await page.screenshot({
+      path: `${output}/hosted-runs-${label}-${scheme}.png`,
+      fullPage: true,
+    });
+    // A filter with no match says so, and keeps the filter in reach.
+    if (label === "desktop" && scheme === "light") {
+      await page
+        .getByRole("searchbox", { name: "Search", exact: true })
+        .fill("no such run");
+      await page.getByText("No matching runs", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Filter", exact: true }).waitFor();
     }
+    assert.deepEqual(errors, []);
+    (receipt.checks as unknown[]).push({
+      check: "hosted runs list",
+      viewport: label,
+      scheme,
+      findings: report.findings,
+      contrastProof,
+      screenshot: `${output}/hosted-runs-${label}-${scheme}.png`,
+    });
+    await context.unrouteAll({ behavior: "ignoreErrors" });
+    await context.close();
+  }
 
   // Local workspace: the same records render the same list.
   process.env.OPENAI_API_KEY = "offline-test-not-real";
@@ -971,6 +1030,7 @@ try {
     reducedMotion: "reduce",
   });
   await page.goto(`${local.origin}/#agents`);
+  await sortList(page);
   const list = await renderedList(page);
   assertList(list);
   assert.deepEqual(list.rows, hostedRows);
@@ -1029,7 +1089,7 @@ try {
   assert.notEqual(await prompt.inputValue(), "");
   await page.keyboard.press("Escape");
   // Leaving Agents closes the window; coming back doesn't reopen it.
-  const investigation = page.getByRole("dialog", { name: "New investigation" });
+  const investigation = page.locator("#new-investigation");
   await page.locator("#new-agent").click();
   await investigation.waitFor();
   await page.evaluate(() => (window.location.hash = "runs"));

@@ -1,7 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { ensure } from "./domain.ts";
-import { tokenOrigin } from "./administrator-access.ts";
+import { tokenCreators, tokenOrigin } from "./administrator-access.ts";
+import {
+  AutomationDenied,
+  requireActiveAutomationGrant,
+} from "./automation-grants.ts";
 import { cancelInvitationsFrom } from "./invitation-access.ts";
 import type { Agent } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -39,18 +43,26 @@ export async function serviceAccountAPI(
   ensure(context?.company, "Select a company workspace.", 409);
   const method = request.method;
   if (path === "/api/workspace/service-accounts" && method === "GET") {
-    const accounts = await store.query(
-      'SELECT id,name,role,purpose,created_at AS "createdAt",revoked_at AS "revokedAt" FROM lux_workspace_service_accounts WHERE owner=$1 ORDER BY created_at,id LIMIT 100',
-      [store.owner],
-    );
-    const tokens =
+    const [accounts, tokens, creators] = await Promise.all([
+      store.query(
+        'SELECT id,name,role,purpose,created_at AS "createdAt",revoked_at AS "revokedAt" FROM lux_workspace_service_accounts WHERE owner=$1 ORDER BY revoked_at IS NULL DESC,created_at,id LIMIT 100',
+        [store.owner],
+      ),
       context.role === "admin"
-        ? await store.query(
-            'SELECT id,name,service_account_id AS "serviceAccountId",scopes,expires_at AS "expiresAt",revoked_at AS "revokedAt",last_used_at AS "lastUsedAt" FROM lux_customer_tokens WHERE owner=$1 AND service_account_id IS NOT NULL ORDER BY created_at DESC LIMIT 500',
+        ? store.query(
+            'SELECT id,name,service_account_id AS "serviceAccountId",scopes,expires_at AS "expiresAt",revoked_at AS "revokedAt",last_used_at AS "lastUsedAt" FROM lux_customer_tokens WHERE owner=$1 AND service_account_id IS NOT NULL ORDER BY (revoked_at IS NULL AND expires_at>now()) DESC,created_at DESC LIMIT 500',
             [store.owner],
           )
-        : { rows: [] };
-    return send({ accounts: accounts.rows, tokens: tokens.rows });
+        : { rows: [] },
+      context.role === "admin" ? tokenCreators(store) : undefined,
+    ]);
+    return send({
+      accounts: accounts.rows,
+      tokens: tokens.rows.map((token) => ({
+        ...token,
+        ...creators?.(token.id),
+      })),
+    });
   }
   if (path === "/api/workspace/service-accounts" && method === "POST") {
     const input = serviceAccountInput.parse(await jsonBody(request));
@@ -85,13 +97,16 @@ export async function serviceAccountAPI(
       [store.owner, id],
     );
     ensure(account.rowCount, "Service account not found.", 404);
+    const tokens = await store.query(
+      "SELECT id,name,scopes,created_at,expires_at,revoked_at,last_used_at FROM lux_customer_tokens WHERE owner=$1 AND service_account_id=$2 ORDER BY (revoked_at IS NULL AND expires_at>now()) DESC,created_at DESC LIMIT 100",
+      [store.owner, id],
+    );
+    const creators = await tokenCreators(store);
     return send(
-      (
-        await store.query(
-          "SELECT id,name,scopes,created_at,expires_at,revoked_at,last_used_at FROM lux_customer_tokens WHERE owner=$1 AND service_account_id=$2 ORDER BY created_at DESC LIMIT 100",
-          [store.owner, id],
-        )
-      ).rows,
+      tokens.rows.map((token) => ({
+        ...token,
+        ...creators(token.id),
+      })),
     );
   }
   if (!match[2] && method === "PATCH") {
@@ -229,7 +244,7 @@ export async function serviceAccountAPI(
 
 export async function workspaceAutomationAccess(
   store: PostgresStore,
-  agent?: Pick<Agent, "automationId">,
+  agent?: Pick<Agent, "id" | "automationId">,
 ): Promise<CustomerAccess | undefined> {
   if (!store.owner.startsWith("workspace:")) return;
   const row = (
@@ -240,13 +255,16 @@ export async function workspaceAutomationAccess(
       [store.owner, agent?.automationId || null],
     )
   ).rows[0];
-  ensure(row, "The workspace automation service account is unavailable.", 403);
+  if (!row)
+    throw new AutomationDenied(
+      "The workspace automation service account is unavailable.",
+    );
   const permissions = rolePermissions[row.role as WorkspaceRole];
-  ensure(
-    permissions.includes("run"),
-    "The workspace automation service account cannot start runs.",
-    403,
-  );
+  if (!permissions.includes("run"))
+    throw new AutomationDenied(
+      "The workspace automation service account cannot start runs.",
+    );
+  if (agent?.automationId) await requireActiveAutomationGrant(store, agent);
   return {
     id: `automation:${row.id}`,
     owner: store.owner,

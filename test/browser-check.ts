@@ -4,11 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, devices } from "playwright";
 import { createLux } from "./local-server.ts";
-import { openManualAgentEditor } from "./agent-actions.ts";
+import {
+  chooseAgentModel,
+  nameAgent,
+  openManualAgentEditor,
+} from "./agent-actions.ts";
 import { checkPage } from "./ui-audit.ts";
 import { assertSteadyHover, launchWithScrollbars } from "./steady-hover.ts";
 import { projectSchema } from "../src/domain.ts";
-import { modelRates } from "../src/models.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
 // The core workspace journey owns browser wiring and client state. Domain/API
@@ -38,13 +41,12 @@ try {
   const newTask = page.locator("#editor").getByLabel("What should Lux test?");
   assert.equal(await newTask.inputValue(), "");
   assert.equal(await newTask.getAttribute("placeholder"), DEFAULT_TEST.task);
-  await page.getByRole("button", { name: "More options", exact: true }).click();
-  await page.getByLabel("Agent name").fill("Checkout journey");
+  await nameAgent(page, "Checkout journey");
   await page
     .locator("#editor")
     .getByLabel("What should Lux test?")
     .fill("Check that saved addresses survive reload.");
-  await page.getByLabel("Projected cost limit (USD)").fill("0.25");
+  await page.locator("#f-maxCostDollars").fill("0.25");
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   const agent = app.store.list("agent")[0]!;
@@ -104,25 +106,9 @@ try {
   app.store.update("agent", agent.id, { intervalMinutes: 60, scheduleWindow });
   await page.reload();
   await edit.click();
-  const model = page.getByRole("combobox", { name: "Model", exact: true });
-  const rates = page.locator("#editor-model-rates");
-  await model.selectOption("gpt-6.2-astra");
-  assert(await rates.isVisible());
-  await rates
-    .getByText("Estimates use long-context rates.", { exact: true })
-    .waitFor();
-  await page
-    .getByRole("combobox", { name: "Model", exact: true })
-    .selectOption("gpt-6-luna");
-  const price = modelRates("gpt-6-luna");
-  assert.equal(
-    await rates.textContent(),
-    `$${price.input / 1000000} input and $${price.output / 1000000} output per million tokens.`,
-  );
-  assert.equal(
-    await model.getAttribute("aria-describedby"),
-    "editor-model-rates",
-  );
+  const model = page.locator("#f-model");
+  await chooseAgentModel(page, "GPT-6.2 Astra");
+  await chooseAgentModel(page, "GPT-6 Luna", "Show smaller models");
   await page
     .getByRole("button", { name: "Save settings", exact: true })
     .click();
@@ -140,12 +126,7 @@ try {
       .inputValue(),
     assignment,
   );
-  assert.equal(
-    await page
-      .getByRole("combobox", { name: "Model", exact: true })
-      .inputValue(),
-    "gpt-6-luna",
-  );
+  assert.equal(await model.getAttribute("aria-label"), "Model: GPT-6 Luna");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
   // Old two-field briefs still fit the one editable assignment field.
@@ -222,7 +203,10 @@ try {
   assert.equal(starts, 1);
   assert.equal(app.store.list("run").length, 1);
   const run = app.store.list("run")[0]!;
+  const control = `${app.origin}/api/runs/${run.id}/control`;
+  const pause = page.waitForResponse(control);
   await page.getByRole("button", { name: "Pause", exact: true }).click();
+  assert.ok((await pause).ok());
   await app.runner.step(run.id);
   await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
   await page.getByRole("button", { name: "Resume", exact: true }).click();
@@ -230,9 +214,11 @@ try {
   await page
     .getByRole("button", { name: "Stop and clean up", exact: true })
     .click();
+  const stop = page.waitForResponse(control);
   await page
     .getByRole("button", { name: "Stop and clean up", exact: true })
     .click();
+  assert.ok((await stop).ok());
   await app.runner.step(run.id);
   assert.equal(app.store.get("run", run.id).state, "stopped");
   receipts.push({
@@ -341,42 +327,104 @@ try {
     await scrollbars.close();
   }
   assert.deepEqual(errors, []);
-  // Filter tabs space their labels evenly, however short a label is, and
-  // each tab still takes a 44px tap.
+  // The run list keeps headings aligned and filters keyboard accessible.
   {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
     });
     await page.goto(`${app.origin}/#runs`);
-    const tabs = page.locator(".lux-filter-tabs > button");
+    await page.locator(".run-row").first().waitFor();
+    const edges = await page.evaluate(() => {
+      const columns = (selector: string) =>
+        Array.from(document.querySelector(selector)!.children, (el, i) => {
+          const box = el.getBoundingClientRect();
+          return Math.round(i < 5 ? box.left : box.right);
+        });
+      return { head: columns(".run-head"), row: columns(".run-row") };
+    });
+    assert.equal(edges.head.length, 7);
+    assert.deepEqual(edges.head, edges.row);
+    const filter = page.getByRole("button", { name: "Filter", exact: true });
+    await filter.press("Enter");
+    await page
+      .getByRole("dialog")
+      .getByRole("combobox", { name: "Outcome" })
+      .waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await filter.click();
+    const from = page.getByLabel("From", { exact: true });
+    // A year typed directly into the field can exceed the picker maximum.
+    await from.evaluate((input: HTMLInputElement) => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      setter.call(input, "12026-01-01");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.equal(await from.inputValue(), "12026-01-01");
+    await page.getByRole("button", { name: "Apply", exact: true }).click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    assert.equal(await filter.count(), 1);
+    receipts.push({ check: "run-columns", edges });
+    await page.close();
+  }
+  // Check text spacing on desktop and the full tap target on touch screens.
+  for (const hasTouch of [false, true]) {
+    const page = await browser.newPage({
+      viewport: { width: hasTouch ? 390 : 1440, height: 900 },
+      hasTouch,
+    });
+    await page.goto(`${app.origin}/#search`);
+    await page.getByPlaceholder("Search this workspace").waitFor();
+    const tabs = page.getByRole("group", { name: "Show" }).getByRole("button");
     await tabs.first().waitFor();
-    const spacing = await tabs.evaluateAll((buttons) =>
-      buttons.map((button) => {
-        const range = document.createRange();
-        range.selectNodeContents(button);
-        const text = range.getBoundingClientRect();
-        const box = button.getBoundingClientRect();
-        const middle = box.top + box.height / 2;
-        const reach = [
-          box.left + box.width / 2 - 21,
-          box.left + box.width / 2 + 21,
-        ].map((x) => button.contains(document.elementFromPoint(x, middle)));
-        return {
-          left: text.left,
-          right: text.right,
-          reach: reach.every(Boolean),
-        };
-      }),
-    );
-    const gaps = spacing
-      .slice(1)
-      .map((tab, index) => Math.round(tab.left - spacing[index]!.right));
-    assert.equal(new Set(gaps).size, 1, `Uneven tab gaps: ${gaps.join(", ")}`);
-    assert(
-      spacing.every((tab) => tab.reach),
-      "Each tab spans a 44px tap.",
-    );
-    receipts.push({ check: "filter-tab-spacing", gaps });
+    assert.equal(await tabs.count(), 5);
+    await page.evaluate(() => document.fonts.ready);
+    if (hasTouch) {
+      for (const tab of await tabs.all()) {
+        await tab.scrollIntoViewIfNeeded();
+        const reachable = await tab.evaluate((button) => {
+          const box = button.getBoundingClientRect();
+          return (
+            box.width >= 44 &&
+            box.height >= 44 &&
+            [-21, 21].every((offset) =>
+              button.contains(
+                document.elementFromPoint(
+                  box.left + box.width / 2 + offset,
+                  box.top + box.height / 2,
+                ),
+              ),
+            )
+          );
+        });
+        assert.ok(
+          reachable,
+          `${await tab.innerText()} needs a 44px tap target`,
+        );
+      }
+      receipts.push({ check: "filter-tab-touch" });
+    } else {
+      const labels = await tabs.evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const range = document.createRange();
+          range.selectNodeContents(button.querySelector("span:last-child")!);
+          const { left, right } = range.getBoundingClientRect();
+          return { left, right };
+        }),
+      );
+      const gaps = labels
+        .slice(1)
+        .map((tab, index) => Math.round(tab.left - labels[index]!.right));
+      assert.equal(
+        new Set(gaps).size,
+        1,
+        `Uneven tab gaps: ${gaps.join(", ")}`,
+      );
+      receipts.push({ check: "filter-tab-spacing", gaps });
+    }
     await page.close();
   }
   await writeFile(

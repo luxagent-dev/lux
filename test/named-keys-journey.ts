@@ -1,5 +1,11 @@
 import { openSetting } from "./settings-page.ts";
-import { openManualAgentEditor } from "./agent-actions.ts";
+import {
+  chooseAgentModel,
+  closeAgentSetting,
+  openAgentSetting,
+  openManualAgentEditor,
+} from "./agent-actions.ts";
+import { MODELS, type ModelId } from "../src/models.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 // Real browser -> Next/Clerk -> customer API -> PostgreSQL; only vendor HTTP is
 // synthetic. Exercises named-key management, agent choice and a temporary run choice.
@@ -124,11 +130,12 @@ export async function verifyNamedKeys({
   await page
     .getByRole("button", { name: "Validate and save", exact: true })
     .click();
-  await page
-    .getByRole("heading", { name: "AI provider keys", exact: true })
-    .waitFor({ state: "hidden" });
-  await openKeys();
-  await page.getByLabel("Saved key", { exact: true }).selectOption("acme");
+  // Settings stay open and show the key that was saved.
+  const savedKey = page.getByLabel("Saved key", { exact: true });
+  await savedKey
+    .getByRole("option", { name: "Acme", exact: true })
+    .waitFor({ state: "attached" });
+  assert.equal(await savedKey.inputValue(), "acme");
   await page
     .getByRole("button", { name: "Use as default", exact: true })
     .click();
@@ -138,9 +145,9 @@ export async function verifyNamedKeys({
     .waitFor({ state: "attached" });
   await page.getByLabel("Key name", { exact: true }).fill("Acme workspace");
   await page.getByRole("button", { name: "Save name", exact: true }).click();
-  await page
-    .getByRole("heading", { name: "AI provider keys", exact: true })
-    .waitFor({ state: "hidden" });
+  await savedKey
+    .getByRole("option", { name: "Acme workspace (default)", exact: true })
+    .waitFor({ state: "attached" });
   const catalog = await api("GET", "/account/provider-keys");
   assert(
     catalog.keys.some(
@@ -166,10 +173,13 @@ export async function verifyNamedKeys({
   await page.goto(origin + "/#agents", { waitUntil: "domcontentloaded" });
   await openManualAgentEditor(page);
   await page.locator("#f-task").fill("Checkout tests");
-  await page.getByLabel("Model", { exact: true }).selectOption(model);
-  await page
-    .getByLabel("Billing account", { exact: true })
+  await chooseAgentModel(page, MODELS[model as ModelId].name);
+  await (
+    await openAgentSetting(page, "Billing account")
+  )
+    .getByRole("combobox")
     .selectOption("acme");
+  await closeAgentSetting(page);
   await audit("create-agent");
   const saved = page.waitForResponse(
     (response) =>
@@ -200,12 +210,15 @@ export async function verifyNamedKeys({
   await page
     .getByRole("button", { name: "Edit agent settings", exact: true })
     .click();
-  const account = page.getByLabel("Billing account", { exact: true });
+  const account = (await openAgentSetting(page, "Billing account")).getByRole(
+    "combobox",
+  );
   await account.selectOption("acme");
   await account
     .locator('option[value="personal"]')
     .waitFor({ state: "attached" });
   assert.equal(await account.locator("option").count(), 4);
+  await closeAgentSetting(page);
   await audit("agent-choice");
   await page
     .getByRole("button", { name: "Save settings", exact: true })
@@ -303,19 +316,30 @@ export async function verifyNamedKeys({
     "sk-test-named-replacement",
   );
   await audit("protected-key");
-  await page
-    .getByRole("button", { name: "Close AI provider keys", exact: true })
-    .click();
+  await page.getByRole("link", { name: /^Back to / }).click();
   await pool.query(
     "UPDATE lux_records SET data=data||jsonb_build_object('state','stopped','completedAt',now()::text) WHERE owner=$1 AND kind='run'",
     [owner],
   );
   await openKeys();
   await page.getByLabel("Saved key", { exact: true }).selectOption("personal");
-  await page.getByRole("button", { name: "Remove key", exact: true }).click();
-  await page
-    .getByRole("heading", { name: "AI provider keys", exact: true })
-    .waitFor({ state: "hidden" });
+  const remove = page.getByRole("button", { name: "Remove key", exact: true });
+  await remove.click();
+  const confirmation = page.getByRole("alertdialog", {
+    name: "Remove Personal?",
+  });
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await confirmation.waitFor({ state: "hidden" });
+  assert(
+    (await api("GET", "/account/provider-keys")).keys.some(
+      (k: any) => k.provider === provider && k.id === "personal",
+    ),
+  );
+  await remove.click();
+  await confirmation.getByRole("button", { name: "Remove key" }).click();
+  await savedKey
+    .getByRole("option", { name: /^Personal/ })
+    .waitFor({ state: "detached" });
   assert(
     !(await api("GET", "/account/provider-keys")).keys.some(
       (k: any) => k.provider === provider && k.id === "personal",

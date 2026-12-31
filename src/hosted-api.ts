@@ -1,3 +1,5 @@
+import { effectiveFixRule } from "./repair-rules.ts";
+import { repairRevision } from "./repair.ts";
 import { findingCodePattern, findingIdForCode } from "./finding-code.ts";
 import {
   addAlertRecipient,
@@ -21,6 +23,7 @@ import {
   supportAccess,
 } from "./support-access.ts";
 import { listOperatorAccounts } from "./operator-accounts.ts";
+import { readCiRuns } from "./ci-runs.ts";
 import { listOperatorRuns } from "./operator-runs.ts";
 import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
@@ -29,12 +32,19 @@ import { workspaceBillingAPI } from "./workspace-billing.ts";
 import { jsonBody } from "./request-body.ts";
 export { jsonBody };
 import { workspaceConnectorAPI } from "./connector-api.ts";
-import type { Agent, Project } from "./domain.ts";
+import type { Agent, AgentInput, Finding, Project, Run } from "./domain.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
 import { runDataExport } from "./run-data-export.ts";
 import { workspaceDataAPI } from "./workspace-data-api.ts";
 import { workspacePolicyAPI } from "./workspace-policy-api.ts";
 import { allowedWorkspaceModels } from "./workspace-policy-inputs.ts";
+import {
+  describeAdvice,
+  modelGroup,
+  settingsAdvice,
+  suggestedCostCents,
+  type RunSettings,
+} from "./run-advice.ts";
 import {
   workspacePolicy,
   requireWorkspaceRunPolicy,
@@ -45,6 +55,11 @@ import { workspaceSsoAPI } from "./workspace-sso.ts";
 import { workspaceAuditAPI } from "./workspace-audit.ts";
 import { auditWorkspaceExport } from "./workspace-audit-events.ts";
 import { serviceAccountAPI } from "./service-accounts.ts";
+import {
+  authorizeAutomationEdit,
+  requireAutomationAuthority,
+  saveAutomationGrant,
+} from "./automation-grants.ts";
 import {
   normalizeApiPath,
   workspacePermission,
@@ -63,6 +78,7 @@ import {
 import {
   connectJira,
   createJiraIssue,
+  jiraIssueInputSchema,
   disconnectJira,
   findingJira,
   jiraStatus,
@@ -72,7 +88,12 @@ import { prepareVerification } from "./verification.ts";
 import { requireHostedPolicy } from "./native-execution.ts";
 import { listPreviewChecks, readPreviewCheck } from "./preview-checks.ts";
 import { previewChecksQuerySchema } from "./deployment-inputs.ts";
-import { repositoryBranches } from "./github-source.ts";
+import {
+  addPrivateRepository,
+  privateBranches,
+  readPrivateCode,
+  workspaceBranches,
+} from "./private-repositories.ts";
 import {
   agentVerificationDefault,
   saveAgentVerificationDefault,
@@ -89,6 +110,12 @@ import {
   agentOrganizationSchema,
 } from "./agent-organization.ts";
 import { RateLimitError } from "./request-rates.ts";
+import {
+  approvalWait,
+  queuedStartWait,
+  runWait,
+  waitForChange,
+} from "./waits.ts";
 import {
   DatabaseUnavailableError,
   OperatorLogsError,
@@ -110,7 +137,12 @@ import {
   providerKeyStatus,
   changeProviderKey,
 } from "./account-provider-keys.ts";
-import { modelProvider, PROVIDERS } from "./models.ts";
+import {
+  currentModel,
+  modelProvider,
+  PROVIDERS,
+  supportsCredits,
+} from "./models.ts";
 import { listGeneratedFiles, readGeneratedFile } from "./generated-files.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import {
@@ -150,25 +182,25 @@ import {
   launchDefaultsSchema,
   launchDefaultsPatchSchema,
   patchLaunchDefaults,
-  withDefaultModel,
 } from "./launch-defaults.ts";
+import {
+  payableModel,
+  requirePayableModel,
+  schedulePaymentPlan,
+  withDefaultModel,
+} from "./default-model.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
 import { futureModelSettings } from "./agent-model-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
 import { logFailure, observe, recordRequestFailure } from "./observability.ts";
 import { receiveBrowserDiagnostic } from "./browser-diagnostics.ts";
+import { sendFeedback } from "./feedback.ts";
 import { readRunDiagnostics } from "./run-diagnostics.ts";
-import {
-  DEFAULT_MODEL,
-  MODELS,
-  MODEL_IDS,
-  modelPrice,
-  runModel,
-} from "./models.ts";
+import { MODELS, MODEL_IDS, modelPrice, runModel } from "./models.ts";
 import {
   reviewGithub,
-  listReviews,
+  searchReviews,
   decideReview,
   hostedReviewMedia,
   reviewMedia,
@@ -181,9 +213,10 @@ import {
 import { repairStatus } from "./repair.ts";
 import { settleRepairForRetry } from "./repair-settle.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
-import { repairGithub, validateRepairRepository } from "./repair-github.ts";
+import { PRIVATE_FIX_MESSAGE, repairRepository } from "./repair-github.ts";
 import { runStartSchema, evidenceDetail } from "./domain.ts";
 import { runDetailSince } from "./run-detail-updates.ts";
+import { runRecordsSince } from "./run-records-since.ts";
 import {
   saveRegression,
   regressionDetail,
@@ -200,14 +233,22 @@ import {
   deploymentRuleChangeSchema,
   findingReadSchema,
   customerInputSchemas,
+  queuedStartWaitQuery,
   runDetailQuery,
 } from "./customer-inputs.ts";
 import {
   accountLimits,
   changeAllowance,
   costReconciliationSchema,
-  isOperator,
 } from "./account-allowances.ts";
+import { isOperator, requireOperator } from "./operator-access.ts";
+import { operatorAdminsAPI } from "./operator-admins.ts";
+import { operatorLimitsAPI } from "./operator-limits.ts";
+import {
+  monthlyCommittedCents,
+  PLATFORM_OWNER,
+  platformLimits,
+} from "./platform-limits.ts";
 import { localRuntime } from "./runtime.ts";
 import {
   availableExecutions,
@@ -229,11 +270,17 @@ import { billingStatus, createCheckout } from "./billing.ts";
 import {
   changeDeploymentRule,
   deploymentSettings,
+  privateRepositoriesAvailable,
   disconnectInstallation,
   installationRepositories,
   saveDeploymentRule,
 } from "./github-deployments.ts";
-import { creditUnavailableReason, hostedCreditsEnabled } from "./prepaid.ts";
+import {
+  availableCreditMicros,
+  creditUnavailableReason,
+  hostedCreditsEnabled,
+  requireSchedulePayment,
+} from "./prepaid.ts";
 import {
   endActionGrant,
   gateAgentAction,
@@ -268,9 +315,7 @@ import {
   hostedServiceCheck,
   validateTestAgent,
   usageLedger,
-  activeRunCount,
   hostedRunCount,
-  HOSTED_RUN_LIMIT,
 } from "./hosted-runs.ts";
 import {
   createToken,
@@ -279,7 +324,7 @@ import {
 } from "./customer-access.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import { customerLifecycle, hostedProject } from "./customer-lifecycle.ts";
-import { customerGuide } from "./customer-guide.ts";
+import { publishedGuide } from "./customer-guide.ts";
 import {
   OpenAIKeyError,
   openaiKeyStatus,
@@ -287,7 +332,11 @@ import {
   saveOpenAIKey,
   deleteOpenAIKey,
 } from "./account-openai.ts";
-import { findingResolutions, fixReview } from "./fix-check.ts";
+import {
+  findingResolutions,
+  fixReview,
+  resolutionRunSql,
+} from "./fix-check.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { guardLuxTestSchedule } from "./self-test.ts";
 import { preflight } from "./preflight.ts";
@@ -304,8 +353,28 @@ import {
 } from "./repository-address.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
+import {
+  issueClients,
+  saveIssueAccess,
+  issueGrant,
+  linkableTeams,
+  auditIssueRequest,
+} from "./issue-access.ts";
+import { issuePreviewInput, tracker } from "./issue-inputs.ts";
+import {
+  destinations,
+  issueSettings,
+  previewIssue,
+  projectIssues,
+  saveIssueRoute,
+  runIssueAction,
+} from "./issue-tracking.ts";
 import { githubIssueReport } from "./github-issue.ts";
-import { githubIssueDraft } from "./github-issue-draft.ts";
+import {
+  githubIssueDraft,
+  issueAllowedIn,
+  privateIssueMessage,
+} from "./github-issue-draft.ts";
 import {
   githubIssueInputSchema,
   repositoryBranchesSchema,
@@ -320,6 +389,7 @@ import {
   findingViewWorkspaceSchema,
 } from "./finding-view-inputs.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
+import { IssueNotFound } from "./user-error.ts";
 import { accountCost, runCost, runSourceCosts } from "./costs.ts";
 import { costAlertSettings, monthlyCost, setCostAlert } from "./cost-alerts.ts";
 import {
@@ -342,6 +412,8 @@ import {
   linearStatus,
   linearTeams,
   linkLinearIssue,
+  pendingLinearTeam,
+  recoverLinearIssue,
 } from "./linear.ts";
 import {
   acceptFindingTeamInvite,
@@ -369,6 +441,7 @@ import {
   findingFixStatus,
   markFindingFixed,
   projectWatchesDeploys,
+  findingFixWait,
 } from "./fix-request.ts";
 
 // A run changes when its record, related records, usage, worker, reservation
@@ -406,6 +479,7 @@ async function runRevision(store: PostgresStore, owner: string, id: string) {
   return {
     state: state as string,
     revision: JSON.stringify({ state, ...version }),
+    evidenceExpired: version.evidence_expired === true,
   };
 }
 
@@ -427,6 +501,20 @@ export function csrf(owner: string) {
   return createHmac("sha256", process.env.LUX_CSRF_SECRET)
     .update(owner)
     .digest("hex");
+}
+
+// Only a signed-in writer gets the key for their drafts in this workspace.
+// Keep it separate from the workspace-wide CSRF token and stable across sign-in.
+export function investigationDraftKey(owner: string) {
+  return createHmac("sha256", process.env.LUX_CSRF_SECRET!)
+    .update(
+      JSON.stringify([
+        "investigation",
+        currentWorkspaceRequest()!.actor,
+        owner,
+      ]),
+    )
+    .digest("base64");
 }
 function webhookKind(request: Request) {
   return z
@@ -480,6 +568,7 @@ export function failure(error: unknown) {
       cause instanceof RateLimitError
         ? { code: cause.code }
         : {}),
+      ...(cause instanceof IssueNotFound ? { clear: cause.clear } : {}),
       error:
         serverFailure &&
         !(cause instanceof OpenAIKeyError) &&
@@ -512,6 +601,32 @@ export function refusal(message: string, status: number) {
 // owner and retention checks still run first. The shortest retention is one
 // day, so a private copy kept for five minutes adds little to it.
 const SCREENSHOT_CACHE = "private, max-age=300";
+// How many findings a finding page offers to group with.
+const GROUPING_FINDINGS = 100;
+// What a person needs to pick the finding that this one repeats.
+const groupingFields = [
+  "id",
+  "projectId",
+  "status",
+  "title",
+  "surface",
+  "createdAt",
+  "observedAt",
+  "duplicateOf",
+  "regressionOf",
+  "duplicateReason",
+] as const;
+type GroupingFinding = Pick<Finding, (typeof groupingFields)[number]>;
+// The instructions Lux gives its agent are most of a run's size. Only the full
+// run and its export include them.
+const withoutPrompts = (run: Run) => ({ ...run, prompts: undefined });
+const groupingFinding = (finding: Finding) =>
+  Object.fromEntries(
+    groupingFields.map((field) => [field, finding[field]]),
+  ) as GroupingFinding;
+const groupingFindingSql = `jsonb_strip_nulls(jsonb_build_object(${groupingFields
+  .map((field) => `'${field}',data->'${field}'`)
+  .join(",")}))`;
 async function screenshotResponse(
   store: PostgresStore,
   id: string,
@@ -525,7 +640,7 @@ async function screenshotResponse(
     .map((tag) => tag.trim().replace(/^W\//, ""));
   if (saved.observation.hasScreenshot && known.includes(etag))
     return new Response(null, { status: 304, headers });
-  const evidence = (await store.hydrate(saved)) as typeof saved;
+  const evidence = await store.hydrate(saved);
   return new Response(new Uint8Array(evidenceScreenshot(evidence)), {
     headers: {
       ...headers,
@@ -575,6 +690,23 @@ export async function hostedAPI(
   );
 }
 
+// The first projects with the names of what is saved for them.
+async function projectsWithCredentials(store: PostgresStore) {
+  const page = await workspaceHistory(
+    store,
+    { kind: "project", pageSize: 100 },
+    { includeRelated: false },
+  );
+  const projects = page.items.map(
+    ({ credentialNames: _credentialNames, ...project }) => project,
+  );
+  const credentials = await store.query(
+    "SELECT project_id,name FROM lux_secrets WHERE owner=$1 AND project_id=ANY($2::uuid[]) ORDER BY CASE WHEN name='login' THEN 0 ELSE 1 END,project_id,name LIMIT 1000",
+    [store.owner, projects.map((project) => project.id)],
+  );
+  return { projects, nextProject: page.nextCursor, credentials };
+}
+
 async function scopedHostedAPI(
   request: Request,
   owner: string,
@@ -591,34 +723,73 @@ async function scopedHostedAPI(
         const store = sharedStore || new PostgresStore(owner);
         await requireCurrentSchema(store);
         await requireAccountNotDeleted(store);
-        const gate = access
-          ? await gateAgentAction(store, access, request)
-          : ({ kind: "open" } as const);
-        if (gate.kind === "approval") return gate.response;
-        if (gate.kind === "open")
-          return handleHostedAPI(request, owner, access, store, identity);
-        // The approval is spent only when the action succeeds.
-        try {
-          const response = await handleHostedAPI(
-            request,
-            owner,
-            access,
-            store,
-            gate.approverEmail
-              ? {
-                  userId: memberId(owner),
-                  email: gate.approverEmail,
-                }
-              : identity,
-          );
-          if (!response.ok) await gate.release();
-          return response;
-        } catch (error) {
-          await gate.release();
-          throw error;
-        }
+        return auditIssueRequest(store, access, request, async () => {
+          const gate = access
+            ? await gateAgentAction(store, access, request)
+            : ({ kind: "open" } as const);
+          if (gate.kind === "approval") return gate.response;
+          if (gate.kind === "open")
+            return handleHostedAPI(request, owner, access, store, identity);
+          // The approval is spent only when the action succeeds.
+          try {
+            const response = await handleHostedAPI(
+              request,
+              owner,
+              access,
+              store,
+              gate.approverEmail
+                ? {
+                    userId: memberId(owner),
+                    email: gate.approverEmail,
+                  }
+                : identity,
+              gate.issueGrant,
+            );
+            if (!response.ok) await gate.release();
+            return response;
+          } catch (error) {
+            await gate.release();
+            throw error;
+          }
+        });
       }),
   );
+}
+// Checks who pays for an edit and who may make it. An edit of only the model,
+// its key or its payment method needs nothing more, so it is saved here. Call it
+// in the transaction that read the agent.
+async function saveModelSettings(
+  store: PostgresStore,
+  current: Agent,
+  input: AgentInput,
+  project?: Project,
+) {
+  if (current.schedulePaymentMethod)
+    input.schedulePaymentMethod ??= current.schedulePaymentMethod;
+  if (
+    current.schedulePaymentMethod !== "prepaid" ||
+    !supportsCredits(input.model, input.execution)
+  )
+    requireSchedulePayment(input);
+  await requirePayableModel(store, input, current);
+  // PUT keeps an omitted identity. Check it before saving only the model too,
+  // and authorize both sides of a replacement.
+  await authorizeAutomationEdit(store, current, input);
+  const future = futureModelSettings(current, input);
+  if (!future) return;
+  requireHostedPolicy({ ...input, regression: current.regression });
+  await validateTestAgent(store, input);
+  validateAgentProject(
+    input,
+    project ?? (await store.get("project", input.projectId)),
+  );
+  if (future.providerKeyId)
+    await selectedProviderKey(
+      store,
+      modelProvider(future.model),
+      future.providerKeyId,
+    );
+  return store.update("agent", current.id, future);
 }
 // Routes that bring other people into an account. A password server has one
 // owner, so these routes, and creating a company workspace, refuse there.
@@ -631,6 +802,7 @@ async function handleHostedAPI(
   access?: CustomerAccess,
   sharedStore?: PostgresStore,
   identity?: { userId: string; email?: string },
+  approvedIssueGrant?: string,
 ): Promise<Response> {
   const store = sharedStore || new PostgresStore(owner),
     path = normalizeApiPath(new URL(request.url).pathname).replace(
@@ -649,6 +821,21 @@ async function handleHostedAPI(
   if (CLERK_ORGANIZATION_PATHS.test(path)) requireClerkOrganizations();
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+  // Saved regression checks repeat fixed steps, so they need no more than they use.
+  const adviceFor = async (
+    agent: RunSettings & Pick<Agent, "regression" | "nativeRegression">,
+  ) => {
+    const advice =
+      agent.regression || agent.nativeRegression
+        ? undefined
+        : settingsAdvice(
+            agent,
+            allowedWorkspaceModels(await workspacePolicy(store)),
+          );
+    return advice ? { settingsAdvice: advice } : {};
+  };
+  const sendAgent = async (agent: Agent, status = 200) =>
+    send({ ...agent, ...(await adviceFor(agent)) }, status);
   const userId =
     identity?.userId || memberId(currentWorkspaceRequest()?.actor || owner);
   const inviteEmail = identity?.email || "";
@@ -694,9 +881,23 @@ async function handleHostedAPI(
       403,
     );
   }
+  const waiter = {
+    store,
+    actor: currentWorkspaceRequest()?.actor || owner,
+    signal: request.signal,
+  };
   if (path === "/api/diagnostics/browser" && method === "POST")
     return send(
       await receiveBrowserDiagnostic(await jsonBody(request, 8192), store),
+      202,
+    );
+  if (path === "/api/feedback" && method === "POST")
+    return send(
+      await sendFeedback(
+        store,
+        await jsonBody(request, 32768),
+        currentWorkspaceRequest()?.actor || owner,
+      ),
       202,
     );
   if (
@@ -744,7 +945,7 @@ async function handleHostedAPI(
     path === "/api/operator/logs/open" ||
     path === "/api/operator/logs/search"
   ) {
-    ensure(isOperator(owner), "Operator access is required.", 403);
+    await requireOperator(store, "read");
     if (path.endsWith("/open") && method === "GET")
       return new Response(null, {
         status: 303,
@@ -776,8 +977,14 @@ async function handleHostedAPI(
         access,
       ),
     );
+  const adminsResponse = await operatorAdminsAPI(request, store, path, access);
+  if (adminsResponse) return adminsResponse;
+  const limitsResponse = await operatorLimitsAPI(request, store, path, access);
+  if (limitsResponse) return limitsResponse;
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
+  if (path === "/api/operator/ci" && method === "GET")
+    return send(await readCiRuns(store, operationQuery(request), access));
   if (path === "/api/operator/runs" && method === "GET")
     return send(await listOperatorRuns(store, operationQuery(request), access));
   if (path === "/api/operator/accounts" && method === "GET")
@@ -829,7 +1036,7 @@ async function handleHostedAPI(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
   );
   if (operatorAccount) {
-    ensure(isOperator(owner), "Operator access is required.", 403);
+    await requireOperator(store, method === "GET" ? "read" : "edit");
     const target = new PostgresStore(
       personOwner(operatorAccount[1]!),
       store.pool,
@@ -845,7 +1052,7 @@ async function handleHostedAPI(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/cost-reconciliation$/,
   );
   if (costReconciliation) {
-    ensure(isOperator(owner), "Operator access is required.", 403);
+    await requireOperator(store, "edit");
     ensure(method === "PUT", "Method not allowed.", 405);
     const input = costReconciliationSchema.parse(await jsonBody(request));
     ensure(input.periodEnd > input.periodStart, "Invalid billing period.");
@@ -923,6 +1130,15 @@ async function handleHostedAPI(
   )?.[1];
   if (approvalRequest && method === "GET")
     return send(await readActionApproval(store, approvalRequest));
+  const approvalWaitId = path.match(
+    /^\/api\/approvals\/requests\/([a-f0-9-]{36})\/wait$/,
+  )?.[1];
+  if (approvalWaitId && method === "GET")
+    return send(
+      await waitForChange({ ...waiter, everyMs: 2000 }, () =>
+        approvalWait(store, approvalWaitId),
+      ),
+    );
   const approvalGrant = path.match(
     /^\/api\/approvals\/grants\/([a-f0-9-]{36})$/,
   )?.[1];
@@ -1062,13 +1278,9 @@ async function handleHostedAPI(
   }
   if (path === "/api/reviews/search" && method === "POST") {
     const input = reviewSearchSchema.parse(await jsonBody(request, 1024));
-    const { api } = await reviewGithub(store, {
-      installationId: input.installationId,
-      repository: input.repository,
-    });
     return send(
       hostedReviewMedia(
-        await listReviews(api, input),
+        await searchReviews(store, input),
         input.installationId,
         access ? "/api/v1" : "/api",
         access ? undefined : store.owner,
@@ -1076,24 +1288,38 @@ async function handleHostedAPI(
     );
   }
   if (path === "/api/reviews/decision" && method === "POST") {
-    const input = reviewDecisionSchema.parse(await jsonBody(request, 4096));
-    return store.transaction(async () => {
-      await store.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-        `review:${input.repository}:${input.number}`,
-      ]);
-      const { api } = await reviewGithub(store, {
-        installationId: input.installationId,
-        repository: input.repository,
-      });
-      return send(await decideReview(api, input));
+    const input = reviewDecisionSchema.parse(await jsonBody(request, 32768));
+    const { api } = await reviewGithub(store, {
+      installationId: input.installationId,
+      repository: input.repository,
     });
+    return send(await decideReview(api, input, store));
   }
   if (path === "/api/repositories/branches" && method === "GET") {
     const { repository, link } = repositoryBranchesSchema.parse(
       operationQuery(request),
     );
-    return send(await repositoryBranches(repository, link));
+    return send(await workspaceBranches(store, repository, link));
   }
+  if (path === "/api/repositories/private/branches" && method === "GET") {
+    const { installationId, repositoryId } = operationQuery(request);
+    return send(
+      await privateBranches(store, {
+        installationId: Number(installationId),
+        repositoryId: Number(repositoryId),
+      }),
+    );
+  }
+  if (path === "/api/repositories/private" && method === "POST")
+    return send(
+      await addPrivateRepository(
+        store,
+        await jsonBody(request, 1024),
+        (input, existing) =>
+          createProject(store, hostedProject(input), existing),
+      ),
+      201,
+    );
   if (path.startsWith("/api/deployments/github")) {
     const url = new URL(request.url);
     if (path === "/api/deployments/github" && method === "GET")
@@ -1265,7 +1491,9 @@ async function handleHostedAPI(
   );
   if (reproductionMatch && method === "GET") {
     const id = reproductionMatch[1]!;
-    const workspace = await storeForFindingMember(store, owner, userId, id);
+    const workspace = await storeForFindingMember(store, owner, userId, id, {
+      readsFinding: true,
+    });
     if (reproductionMatch[2] === "recording") {
       const reproduction = await findingRecording(workspace, id);
       ensure(!reproduction.expired, "Evidence expired.", 410);
@@ -1463,7 +1691,9 @@ async function handleHostedAPI(
   );
   if (queueItem) {
     const id = queueItem[1]!;
-    const workspace = await storeForFindingMember(store, owner, userId, id);
+    const workspace = await storeForFindingMember(store, owner, userId, id, {
+      readsFinding: queueItem[2] === "queue" && method === "GET",
+    });
     if (queueItem[2] === "queue" && method === "PUT")
       return send(
         await updateFindingQueue(
@@ -1475,88 +1705,101 @@ async function handleHostedAPI(
       );
     if (queueItem[2] === "queue" && method === "GET") {
       const finding = await workspace.get("finding", id);
-      // Deleting a project keeps its findings, so the project may be gone.
-      const [project, projectFindings, activity, workflow] = await Promise.all([
+      const root = finding.duplicateOf || finding.id;
+      const seen = ["confirmed", "duplicate"];
+      const withFinding = <T extends GroupingFinding>(
+        rows: { data: T }[],
+        opened: T,
+      ) => {
+        const items = rows
+          .map((row) => row.data)
+          .filter((item) => item.projectId === finding.projectId);
+        return items.some((item) => item.id === finding.id)
+          ? items
+          : [...items, opened];
+      };
+      const readResolved = async () => {
+        // Only this finding, its original and their duplicates decide its result.
+        // They are all in one project. Asking for that here would make Postgres
+        // read the whole project.
+        const related = await workspace.query(
+          `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+           AND data->>'status'=ANY($2::text[])
+           AND (id=$3::uuid OR data->>'duplicateOf'=$3::text)
+           ORDER BY sequence DESC`,
+          [workspace.owner, seen, root],
+        );
+        const family = withFinding<Finding>(related.rows, finding);
+        const runs = await workspace.query(
+          `SELECT ${resolutionRunSql} AS data FROM lux_records WHERE owner=$1 AND kind='run'
+               AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
+          [
+            workspace.owner,
+            family
+              .filter((item) => ["suspected", ...seen].includes(item.status))
+              .map((item) => item.id),
+          ],
+        );
+        return findingResolutions(
+          family,
+          runs.rows.map((row) => row.data),
+        );
+      };
+      const [
+        project,
+        newest,
+        resolved,
+        activity,
+        workflow,
+        fixStatus,
+        fixDeploys,
+      ] = await Promise.all([
+        // Deleting a project keeps its findings, so the project may be gone.
         workspace
           .query(
             "SELECT data->>'name' AS name FROM lux_records WHERE owner=$1 AND kind='project' AND id=$2",
             [workspace.owner, finding.projectId],
           )
           .then((result) => result.rows[0] as { name: string } | undefined),
+        // The newest findings that this one can be grouped with.
         workspace.query(
-          `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+          `SELECT ${groupingFindingSql} AS data FROM lux_records WHERE owner=$1 AND kind='finding'
            AND data->>'projectId'=$2 AND data->>'status'=ANY($3::text[])
-           ORDER BY sequence DESC`,
-          [workspace.owner, finding.projectId, ["confirmed", "duplicate"]],
+           ORDER BY sequence DESC LIMIT ${GROUPING_FINDINGS}`,
+          [workspace.owner, finding.projectId, seen],
         ),
+        readResolved(),
         findingQueueActivity(workspace, id),
         getFindingWorkflow(workspace),
+        findingFixStatus(workspace, finding),
+        projectWatchesDeploys(workspace, finding.projectId),
       ]);
-      const findings = projectFindings.rows.map((row) => row.data);
-      if (!findings.some((item) => item.id === finding.id))
-        findings.push(finding);
-      const findingIds = findings
-        .filter((item) =>
-          ["confirmed", "suspected", "duplicate"].includes(item.status),
-        )
-        .map((item) => item.id);
-      const runs = findingIds.length
-        ? await workspace.query(
-            `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-             AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($2::text[])`,
-            [workspace.owner, findingIds],
-          )
-        : { rows: [] };
-      const resolved = findingResolutions(
-        findings,
-        runs.rows.map((row) => row.data),
-      );
       return send({
         workspaceOwner: workspace.owner,
         canVerify: workspace.owner === owner,
         finding: {
           ...presentFinding(
-            resolved.find((item) => item.id === id),
+            resolved.find((item) => item.id === id)!,
             userId,
           ),
           projectName: project?.name || REMOVED_PROJECT_NAME,
         },
-        groupingFindings: findings
-          .filter(
-            (item) =>
-              item.projectId === finding.projectId &&
-              ["confirmed", "suspected", "duplicate"].includes(item.status),
+        groupingFindings: withFinding<GroupingFinding>(
+          newest.rows,
+          groupingFinding(finding),
+        )
+          .filter((item) =>
+            ["confirmed", "suspected", "duplicate"].includes(item.status),
           )
-          .slice(0, 100)
-          .map(
-            ({
-              id: itemId,
-              projectId,
-              status,
-              title,
-              surface,
-              createdAt,
-              observedAt,
-              duplicateOf,
-              regressionOf,
-              duplicateReason,
-            }) => ({
-              id: itemId,
-              projectId,
-              status,
-              title,
-              surface,
-              createdAt,
-              observedAt,
-              duplicateOf,
-              regressionOf,
-              duplicateReason,
-            }),
-          ),
+          .slice(0, GROUPING_FINDINGS),
         activity,
         workflow: workflow.states,
-        fixStatus: await findingFixStatus(workspace, finding),
-        fixDeploys: await projectWatchesDeploys(workspace, finding.projectId),
+        fixStatus,
+        fixDeploys,
+        fixWait:
+          fixStatus?.state === "waiting_for_deploy" && fixDeploys
+            ? await findingFixWait(workspace, finding)
+            : undefined,
       });
     }
     if (queueItem[2] === "activity" && method === "GET")
@@ -1580,6 +1823,99 @@ async function handleHostedAPI(
   }
   if (fixRequestId && !fixRequest[2] && method === "DELETE")
     return send(await cancelFixRequest(store, fixRequestId, userId));
+  if (path === "/api/issue-access" && method === "GET") {
+    ensure(!access, "Manage issue access in the dashboard.", 403);
+    return send(await issueClients(store));
+  }
+  if (access?.transport === "mcp") {
+    ensure(
+      !(method === "PUT" && /^\/api\/projects\/[^/]+\/linear$/.test(path)) &&
+        !(
+          method !== "GET" && /^\/api\/integrations\/(jira|linear)$/.test(path)
+        ) &&
+        path !== "/api/issue-tracking/destinations",
+      "Manage trackers in the dashboard.",
+      403,
+    );
+  }
+  if (path === "/api/issue-tracking" && method === "GET")
+    return send(await issueSettings(store));
+  if (path === "/api/issue-tracking/destinations" && method === "GET")
+    return send(
+      await destinations(store, tracker.parse(operationQuery(request).tracker)),
+    );
+  const issues = path.match(
+    /^\/api\/projects\/([a-f0-9-]{36})\/(issue-tracking|issue-access|issue-preview|issue)$/,
+  );
+  if (issues) {
+    const projectId = issues[1]!;
+    // Queue members file in the tracker the queue's owner chose, as with the
+    // finding shortcuts. An agent's access stays in its own workspace.
+    const issueStore = (findingId: string) =>
+      access ? store : storeForFindingMember(store, owner, userId, findingId);
+    if (issues[2] === "issue-access" && method === "PUT") {
+      ensure(!access, "Manage issue access in the dashboard.", 403);
+      return send(
+        await saveIssueAccess(store, projectId, await jsonBody(request, 1024)),
+      );
+    }
+    if (issues[2] === "issue-tracking") {
+      if (method === "GET") return send(await projectIssues(store, projectId));
+      if (method === "PUT") {
+        ensure(!access, "Change issue settings in the dashboard.", 403);
+        return send(
+          await saveIssueRoute(store, projectId, await jsonBody(request, 2048)),
+        );
+      }
+    }
+    if (method === "POST" && issues[2] === "issue-preview") {
+      const { findingId } = issuePreviewInput.parse(
+        await jsonBody(request, 512),
+      );
+      return send(
+        await previewIssue(await issueStore(findingId), projectId, findingId),
+      );
+    }
+    if (method === "POST" && issues[2] === "issue") {
+      const authorize = access
+        ? async () => {
+            ensure(
+              approvedIssueGrant &&
+                (await issueGrant(store, projectId, access)) ===
+                  approvedIssueGrant,
+              "Request approval again.",
+              403,
+            );
+          }
+        : undefined;
+      const input = await jsonBody(request, 1024);
+      const { findingId } = issuePreviewInput.strip().parse(input);
+      const workspace = await issueStore(findingId);
+      return send(
+        await runIssueAction(
+          workspace,
+          projectId,
+          input,
+          authorize,
+          access
+            ? undefined
+            : () => asQueueMember(workspace, userId, async () => {}),
+          !access && workspace.owner === owner,
+        ),
+      );
+    }
+    ensure(false, "Method not allowed.", 405);
+  }
+  const codeId = path.match(/^\/api\/findings\/([a-f0-9-]{36})\/code$/)?.[1];
+  if (codeId && method === "GET") {
+    // A chat would copy the code to its own servers.
+    ensure(
+      !access?.id.startsWith("chat:"),
+      "Open this finding in Lux to read its code.",
+      403,
+    );
+    return send(await readPrivateCode(store, z.uuid().parse(codeId)));
+  }
   const githubIssueId = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/github-issue$/,
   )?.[1];
@@ -1589,10 +1925,24 @@ async function handleHostedAPI(
       owner,
       userId,
       githubIssueId,
+      { readsFinding: true },
+    );
+    ensure(
+      !(
+        await workspace.query(
+          `SELECT FROM lux_records f JOIN lux_issue_routes r
+             ON r.owner=f.owner AND r.project_id::text=f.data->>'projectId'
+           WHERE f.owner=$1 AND f.kind='finding' AND f.id=$2`,
+          [workspace.owner, githubIssueId],
+        )
+      ).rowCount,
+      "Use the project's issue preview.",
+      409,
     );
     const report = await githubIssueReport(workspace, githubIssueId);
     if (method === "GET") return send(report);
     const input = githubIssueInputSchema.parse(await jsonBody(request, 1024));
+    ensure(issueAllowedIn(report, input.repository), privateIssueMessage, 409);
     return send(githubIssueDraft(report, input.repository));
   }
   const sharedReport = path.match(
@@ -1604,6 +1954,7 @@ async function handleHostedAPI(
       owner,
       userId,
       sharedReport,
+      { readsFinding: true },
     );
     return Response.json(await findingReport(workspace, sharedReport), {
       headers: {
@@ -1629,11 +1980,18 @@ async function handleHostedAPI(
       owner,
       userId,
       jiraFinding,
+      { readsFinding: method === "GET" },
     );
     if (method === "GET")
       return send(await findingJira(workspace, jiraFinding));
     if (method === "POST") {
+      ensure(
+        access?.transport !== "mcp",
+        "Use the project issue preview and request approval.",
+        403,
+      );
       const input = await jsonBody(request, 256);
+      if (access) jiraIssueInputSchema.parse(input);
       return send(
         await createJiraIssue(workspace, jiraFinding, input, () =>
           asQueueMember(workspace, userId, async () => {}),
@@ -1663,7 +2021,11 @@ async function handleHostedAPI(
   );
   if (linearFinding) {
     const id = linearFinding[1]!;
-    const workspace = await storeForFindingMember(store, owner, userId, id);
+    const workspace = await storeForFindingMember(store, owner, userId, id, {
+      readsFinding:
+        method === "GET" &&
+        (!linearFinding[2] || linearFinding[2] === "context"),
+    });
     let allowedTeamId: string | undefined;
     if (workspace.owner !== owner) {
       const finding = await workspace.get("finding", id);
@@ -1679,9 +2041,27 @@ async function handleHostedAPI(
       allowedTeamId = destination.id;
     }
     const suffix = linearFinding[2];
+    const route = (
+      await workspace.query(
+        `SELECT r.tracker,r.destination,r.label,j.issue_key AS key,j.issue_url AS url
+      FROM lux_records f JOIN lux_issue_routes r ON r.owner=f.owner AND r.project_id::text=f.data->>'projectId'
+      LEFT JOIN lux_jira_links j ON j.owner=f.owner AND j.finding_id=f.id
+      WHERE f.owner=$1 AND f.kind='finding' AND f.id=$2`,
+        [workspace.owner, id],
+      )
+    ).rows[0];
+    if (route && (suffix === "search" || suffix === "teams")) {
+      ensure(
+        route.tracker === "linear",
+        "This project does not use Linear.",
+        409,
+      );
+      allowedTeamId = route.destination;
+    }
     if (suffix === "context" && method === "GET")
       return send({
         ...(await findingLinearContext(workspace, id)),
+        route,
         canSaveDefault:
           workspace.owner === owner &&
           (!access || access.scopes.includes("credentials")),
@@ -1690,21 +2070,52 @@ async function handleHostedAPI(
       return send(await linearTeams(workspace, allowedTeamId));
     if (suffix === "search" && method === "POST") {
       const input = linearSearchSchema.parse(await jsonBody(request, 1024));
-      return send(await linearIssues(workspace, input.query, allowedTeamId));
+      let teams = allowedTeamId ? [allowedTeamId] : undefined;
+      if (route || access?.transport === "mcp") {
+        const { projectId } = await workspace.get("finding", id);
+        teams = await linkableTeams(workspace, access, projectId);
+        ensure(teams?.length, "Choose a private Linear team.", 409);
+      }
+      return send(await linearIssues(workspace, input.query, teams));
     }
     if (!suffix && method === "GET")
       return send(await linearLink(workspace, id));
     if (!suffix && method === "POST") {
+      if (access?.transport === "mcp") {
+        const link = await linearLink(workspace, id);
+        ensure(
+          link,
+          "Use the project issue preview and request approval.",
+          403,
+        );
+        return send(link);
+      }
       const input = linearFindingInputSchema.parse(
         await jsonBody(request, 1024),
       );
+      const member = () => asQueueMember(workspace, userId, async () => {});
+      if (!("issueId" in input) && !access && allowedTeamId) {
+        // A person can find the issue in a team the project has left. Agents
+        // keep to the project's team.
+        const team = await pendingLinearTeam(workspace, id);
+        if (team && team !== allowedTeamId)
+          return send(await recoverLinearIssue(workspace, id, member), 201);
+      }
       return send(
         "issueId" in input
-          ? await asQueueMember(workspace, userId, () =>
-              linkLinearIssue(workspace, id, input, allowedTeamId),
+          ? await linkLinearIssue(
+              workspace,
+              id,
+              input,
+              allowedTeamId ? [allowedTeamId] : undefined,
+              (work) => asQueueMember(workspace, userId, work),
             )
-          : await createLinearIssue(workspace, id, input, allowedTeamId, () =>
-              asQueueMember(workspace, userId, async () => {}),
+          : await createLinearIssue(
+              workspace,
+              id,
+              input,
+              allowedTeamId,
+              member,
             ),
         201,
       );
@@ -1721,6 +2132,7 @@ async function handleHostedAPI(
         await linearIssues(
           store,
           new URL(request.url).searchParams.get("query") || "",
+          await linkableTeams(store, access),
         ),
       );
     if (path === "/api/integrations/linear" && method === "DELETE")
@@ -1739,11 +2151,7 @@ async function handleHostedAPI(
     return send(await saveRegression(store, regressionFinding), 201);
   }
   if (path === "/api/regressions" && method === "GET")
-    return send(
-      (await store.list("agent")).filter(
-        (agent) => agent.regression || agent.nativeRegression,
-      ),
-    );
+    return send(await store.regressionAgents());
   const regressionId = path.match(/^\/api\/regressions\/([a-f0-9-]{36})$/)?.[1];
   if (regressionId && method === "GET")
     return send(await regressionDetail(store, regressionId));
@@ -1751,17 +2159,12 @@ async function handleHostedAPI(
     const input = regressionSettingsSchema.parse(await jsonBody(request));
     return store.transaction(async () => {
       const current = await store.get("agent", regressionId);
+      const next = { ...current, ...input };
+      delete next.cronExpression;
+      await authorizeAutomationEdit(store, current, next);
       requireSchedulePermission(access, current);
-      requireSchedulePermission(access, {
-        ...current,
-        ...input,
-        cronExpression: undefined,
-      });
-      await validateTestAgent(store, {
-        ...current,
-        ...input,
-        cronExpression: undefined,
-      });
+      requireSchedulePermission(access, next);
+      await validateTestAgent(store, next);
       return send(await updateRegression(store, regressionId, input));
     });
   }
@@ -1769,12 +2172,16 @@ async function handleHostedAPI(
     /^\/api\/agents\/([a-f0-9-]{36})\/verification-defaults$/,
   )?.[1];
   if (verificationAgent && ["GET", "PUT"].includes(method)) {
-    if (method === "PUT")
-      await saveAgentVerificationDefault(
-        store,
-        verificationAgent,
-        await jsonBody(request),
-      );
+    if (method === "PUT") {
+      const input = await jsonBody(request);
+      await store.transaction(async () => {
+        await saveAutomationGrant(
+          store,
+          await store.get("agent", verificationAgent),
+        );
+        await saveAgentVerificationDefault(store, verificationAgent, input);
+      });
+    }
     return send(
       await agentVerificationDefault(
         store,
@@ -1802,20 +2209,43 @@ async function handleHostedAPI(
   if (repairProject && method === "GET")
     return send(await repairStatus(store, repairProject));
   if (repairProject && method === "PUT") {
-    const project = await store.get("project", repairProject);
-    const settings = repairSettingsSchema.parse(await jsonBody(request));
-    if (settings.enabled)
-      await validateRepairRepository(
-        await repairGithub(store, settings),
-        settings.repository,
+    const expected = request.headers.get("if-match");
+    const readProject = async () => {
+      const project = await store.get("project", repairProject);
+      ensure(
+        !expected || expected === repairRevision(project),
+        "Project settings changed. Reload before saving.",
+        412,
       );
-    await store.update("project", project.id, {
-      repairSettings: settings,
-      repairEnabledAt: settings.enabled
-        ? project.repairSettings?.enabled && project.repairEnabledAt
-          ? project.repairEnabledAt
-          : new Date().toISOString()
-        : undefined,
+      return project;
+    };
+    const project = await readProject();
+    const settings = repairSettingsSchema.parse(await jsonBody(request));
+    const checkRepository = (current: typeof project) =>
+      ensure(
+        !settings.enabled || !current.privateRepository,
+        PRIVATE_FIX_MESSAGE,
+        409,
+      );
+    checkRepository(project);
+    if (settings.enabled)
+      await repairRepository(store, settings, settings.repository);
+    // Validate GitHub outside the account lock, then check the revision
+    // and use the latest project in the transaction that saves the choice.
+    await store.transaction(async () => {
+      const current = await readProject();
+      checkRepository(current);
+      await store.update("project", current.id, {
+        repairSettings: settings,
+        repairEnabledAt:
+          settings.enabled && !settings.manualOnly
+            ? current.repairSettings?.enabled &&
+              !current.repairSettings.manualOnly &&
+              current.repairEnabledAt
+              ? current.repairEnabledAt
+              : new Date().toISOString()
+            : undefined,
+      });
     });
     return send(await repairStatus(store, repairProject));
   }
@@ -1836,14 +2266,16 @@ async function handleHostedAPI(
     const finding = await store.get("finding", createRepair);
     const source = await store.get("run", finding.runId);
     return send(
-      await enqueue(
-        store,
-        source.agentId,
-        false,
-        undefined,
-        runSource,
-        undefined,
-        { findingId: finding.id, ...input },
+      withoutPrompts(
+        await enqueue(
+          store,
+          source.agentId,
+          false,
+          undefined,
+          runSource,
+          undefined,
+          { findingId: finding.id, ...input },
+        ),
       ),
       201,
     );
@@ -1877,22 +2309,25 @@ async function handleHostedAPI(
     const finding = await store.get("finding", fixFinding);
     const source = await store.get("run", finding.runId);
     return send(
-      await enqueue(
-        store,
-        source.agentId,
-        false,
-        finding.id,
-        runSource,
-        undefined,
-        undefined,
-        input.revision,
-        undefined,
-        input.maxMinutes,
+      withoutPrompts(
+        await enqueue(
+          store,
+          source.agentId,
+          false,
+          finding.id,
+          runSource,
+          undefined,
+          undefined,
+          input.revision,
+          undefined,
+          input.maxMinutes,
+        ),
       ),
       201,
     );
   }
-  if (path === "/api" && method === "GET") return send(customerGuide);
+  if (path === "/api" && method === "GET")
+    return send(publishedGuide(privateRepositoriesAvailable()));
   if (path === "/api/summary" && method === "GET")
     return send(await workspaceSummary(store, operationQuery(request)));
   if (path === "/api/history/search" && method === "POST") {
@@ -1938,6 +2373,10 @@ async function handleHostedAPI(
         [owner],
       )
     ).rows[0]!;
+    const draftKey =
+      !access && currentWorkspaceRequest()?.scopes.includes("write")
+        ? investigationDraftKey(owner)
+        : undefined;
     const revision = JSON.stringify([
       version.value,
       version.month,
@@ -1950,11 +2389,12 @@ async function handleHostedAPI(
       localRuntime(),
       missingServices(),
       access ? null : digest(csrf(owner)),
+      draftKey && digest(draftKey),
     ]);
     if (new URL(request.url).searchParams.get("revision") === revision)
       return send({ revision, unchanged: true });
     const [
-      projectPage,
+      { projects, nextProject, credentials },
       agentPage,
       runPage,
       findingPage,
@@ -1962,12 +2402,11 @@ async function handleHostedAPI(
       usage,
       catalog,
       launch,
+      operator,
+      policy,
+      connectors,
     ] = await Promise.all([
-      workspaceHistory(
-        store,
-        { kind: "project", pageSize: 100 },
-        { includeRelated: false },
-      ),
+      projectsWithCredentials(store),
       workspaceHistory(
         store,
         { kind: "agent", pageSize: 100 },
@@ -1979,37 +2418,33 @@ async function handleHostedAPI(
       usageLedger(store),
       providerKeyCatalog(store),
       launchDefaults(store),
+      isOperator(store),
+      workspacePolicy(store),
+      listConnectors(store),
     ]);
     const openaiKey = {
       ...defaultKeyStatus(catalog.keys, "openai"),
       model: MODEL,
     };
-    const projects = projectPage.items.map(
-        ({ credentialNames: _credentialNames, ...project }) => project,
-      ),
-      agents = agentPage.items.map(
-        ({
-          latestRun: _latestRun,
-          projectName: _projectName,
-          projectOrigin: _projectOrigin,
-          ...agent
-        }) => agent,
-      );
+    const agents = agentPage.items.map(
+      ({
+        latestRun: _latestRun,
+        projectName: _projectName,
+        projectOrigin: _projectOrigin,
+        ...agent
+      }) => agent,
+    );
     const runs = [
       ...new Map(
         [...runPage.items, ...activePage.items].map((run) => [run.id, run]),
       ).values(),
     ];
-    const credentials = await store.query(
-      "SELECT project_id,name FROM lux_secrets WHERE owner=$1 AND project_id=ANY($2::uuid[]) ORDER BY CASE WHEN name='login' THEN 0 ELSE 1 END,project_id,name LIMIT 1000",
-      [owner, projects.map((project) => project.id)],
-    );
     const savedCredentials: Record<string, string[]> = {};
     for (const row of credentials.rows)
       (savedCredentials[row.project_id] ||= []).push(row.name);
-    const policy = await workspacePolicy(store);
     const payload = {
       revision,
+      investigationDraftKey: draftKey,
       allowedModels: allowedWorkspaceModels(policy),
       permissions: currentWorkspaceRequest()?.company
         ? [...currentWorkspaceRequest()!.scopes]
@@ -2017,7 +2452,9 @@ async function handleHostedAPI(
       role: currentWorkspaceRequest()?.role,
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
-      defaultModel: launch.model || MODEL,
+      defaultModel:
+        launch.model ||
+        payableModel(catalog.keys, allowedWorkspaceModels(policy)),
       prepaid: hostedCreditsEnabled(),
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
@@ -2028,14 +2465,14 @@ async function handleHostedAPI(
         google: defaultKeyStatus(catalog.keys, "google"),
       },
       hosted: true,
-      operator: isOperator(owner),
+      operator,
       identity: identityKind(),
       localTargets: localRuntime(),
-      connectors: await listConnectors(store),
+      connectors,
       availableExecutions: [
         ...new Set([
           ...availableExecutions(),
-          ...((await listConnectors(store)).some((item) => !item.revokedAt)
+          ...(connectors.some((item) => !item.revokedAt)
             ? ["local_worker" as const]
             : []),
         ]),
@@ -2050,7 +2487,7 @@ async function handleHostedAPI(
       findings: findingPage.items,
       bounded: true,
       history: {
-        project: projectPage.nextCursor,
+        project: nextProject,
         agent: agentPage.nextCursor,
         run: runPage.nextCursor,
         finding: findingPage.nextCursor,
@@ -2072,9 +2509,14 @@ async function handleHostedAPI(
     );
   }
   if (path === "/api/models" && method === "GET") {
-    const allowed = allowedWorkspaceModels(await workspacePolicy(store));
+    const [policy, launch, { keys }] = await Promise.all([
+      workspacePolicy(store),
+      launchDefaults(store),
+      providerKeyCatalog(store),
+    ]);
+    const allowed = allowedWorkspaceModels(policy);
     return send({
-      defaultModel: DEFAULT_MODEL,
+      defaultModel: launch.model || payableModel(keys, allowed),
       models: MODEL_IDS.map((id) => ({
         id,
         name: MODELS[id].name,
@@ -2083,27 +2525,33 @@ async function handleHostedAPI(
         // False when this server lacks what the model's runtime needs.
         available: modelRuntimeReady(id),
         rates: modelPrice(id),
+        group: modelGroup(id),
+        suggestedCostCents: suggestedCostCents(id),
       })),
     });
   }
   if (path === "/api/account/launch-defaults") {
     if (method === "PATCH") {
-      const { applyToExistingAgents, ...patch } =
+      const { applyToExistingAgents, confirmScheduleChanges, ...patch } =
         launchDefaultsPatchSchema.parse(await jsonBody(request));
       if (patch.execution !== undefined)
         requireAvailableExecution(patch.execution);
-      if (patch.model)
-        ensure(
-          allowedWorkspaceModels(await workspacePolicy(store)).includes(
-            patch.model,
-          ),
-          "Choose a model allowed by workspace policy.",
-          403,
-        );
       return store.transaction(async () => {
         await requireAccountNotDeleted(store);
-        const defaults = await patchLaunchDefaults(store, patch);
-        if (!applyToExistingAgents) return send(defaults);
+        if (patch.model)
+          ensure(
+            allowedWorkspaceModels(await workspacePolicy(store)).includes(
+              patch.model,
+            ),
+            "Choose a model allowed by workspace policy.",
+            403,
+          );
+        if (!applyToExistingAgents || !patch.model) {
+          if (patch.model)
+            await requirePayableModel(store, { model: patch.model });
+          return send(await patchLaunchDefaults(store, patch));
+        }
+        const model = patch.model;
         const updated: { id: string; name: string }[] = [];
         const skipped: { id: string; name: string; reason: "archived" }[] = [];
         const rows = await store.query(
@@ -2112,35 +2560,62 @@ async function handleHostedAPI(
           WHERE a.owner=$1 AND a.kind='agent' ORDER BY a.sequence`,
           [owner],
         );
+        for (const { data } of rows.rows)
+          if (data.model) data.model = currentModel(data.model);
+        const agents: Agent[] = rows.rows
+          .filter((row) => !row.archived)
+          .map((row) => row.data);
+        const plan = await schedulePaymentPlan(
+          store,
+          { ...patch, model },
+          agents,
+        );
+        for (const agent of agents) requireSchedulePermission(access, agent);
+        if (
+          (plan.schedules.length || confirmScheduleChanges !== undefined) &&
+          confirmScheduleChanges !== plan.revision
+        )
+          return send(
+            {
+              code: "schedule_payment_confirmation_required",
+              error: plan.schedules.length
+                ? "Use the API or CLI to review and confirm which agents will switch from Lux credits to a provider key."
+                : "The plan changed. No agents would switch payment methods. Repeat the request without confirmScheduleChanges.",
+              ...plan,
+            },
+            409,
+          );
+        const switching = new Set(plan.schedules.map(({ id }) => id));
+        const defaults = await patchLaunchDefaults(store, patch);
+        const projects = new Map<string, Project>();
         for (const { data: agent, archived } of rows.rows) {
           const item = { id: agent.id, name: agent.name };
           if (archived) {
             skipped.push({ ...item, reason: "archived" });
             continue;
           }
-          const url = new URL(request.url);
-          url.pathname = `/api/agents/${agent.id}`;
-          // Use the same validation and model-save operation as single edits.
-          const response = await hostedAPI(
-            new Request(url, {
-              method: "PATCH",
-              headers: request.headers,
-              body: JSON.stringify({
-                model: patch.model,
-                ...(modelProvider(agent.model) !== modelProvider(patch.model!)
-                  ? { providerKeyId: null }
-                  : {}),
-              }),
-            }),
-            owner,
-            access,
-            store,
-            identity,
-          );
+          const input = agentSchema.parse({
+            ...agent,
+            model,
+            ...(modelProvider(agent.model) !== modelProvider(model)
+              ? { providerKeyId: null }
+              : {}),
+            ...(switching.has(agent.id)
+              ? { schedulePaymentMethod: "customer_key" }
+              : {}),
+          });
+          if (!input.connectorId) requireAvailableExecution(input.execution);
+          await requireAgentExecution(store, input);
+          let project = projects.get(input.projectId);
+          if (!project) {
+            project = await store.get("project", input.projectId);
+            projects.set(input.projectId, project);
+          }
+          // Use the same checks and save as an edit of one agent.
           ensure(
-            response.ok,
-            "Could not update agent models.",
-            response.status,
+            await saveModelSettings(store, agent, input, project),
+            `Could not change ${agent.name}. Edit it on its own.`,
+            409,
           );
           updated.push(item);
         }
@@ -2150,6 +2625,7 @@ async function handleHostedAPI(
     if (method === "GET") return send(await launchDefaults(store));
     if (method === "PUT") {
       const settings = launchDefaultsSchema.parse(await jsonBody(request));
+      const current = await launchDefaults(store);
       requireAvailableExecution(settings.execution);
       if (settings.model)
         ensure(
@@ -2158,6 +2634,12 @@ async function handleHostedAPI(
           ),
           "Choose a model allowed by workspace policy.",
           403,
+        );
+      if (settings.model)
+        await requirePayableModel(
+          store,
+          settings,
+          current.model ? current : undefined,
         );
       await store.query(
         "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
@@ -2170,22 +2652,24 @@ async function handleHostedAPI(
     const raw = await jsonBody(request);
     const validated = setupSchema.parse(raw);
     const defaults = validated.start ? await launchDefaults(store) : {};
-    const input = validated.start
+    const planned = validated.start
       ? setupSchema.parse({
           ...validated,
           agent: {
-            model: defaults.model,
             execution: defaults.execution,
             maxMinutes: defaults.maxMinutes,
             maxCostCents: defaults.maxCostCents,
             ...(raw as { agent?: object }).agent,
           },
         })
-      : {
-          ...validated,
-          agent: await withDefaultModel(store, validated.agent),
-        };
+      : validated;
+    const input = {
+      ...planned,
+      agent: await withDefaultModel(store, planned.agent),
+    };
     await requireAgentExecution(store, input.agent, input.project);
+    requireSchedulePayment(input.agent);
+    await requirePayableModel(store, input.agent);
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -2238,7 +2722,11 @@ async function handleHostedAPI(
         existing ||
         (await createProject(store, hostedProject(input.project), projects));
       const agentInput = {
-        ...repositoryAgent(input.agent, project, await store.list("agent")),
+        ...repositoryAgent(
+          input.agent,
+          project,
+          await store.projectAgents(project.id),
+        ),
         projectId: project.id,
       };
       validateAgentProject(agentInput, project);
@@ -2254,10 +2742,13 @@ async function handleHostedAPI(
         {
           project,
           agent,
-          ...(started?.kind === "started" ? { run: started.run } : {}),
+          ...(started?.kind === "started"
+            ? { run: withoutPrompts(started.run) }
+            : {}),
           ...(started?.kind === "queued"
             ? { queuedStart: queuedStartView(agent.id, started.queuedStart) }
             : {}),
+          ...(await adviceFor(agent)),
         },
         201,
       );
@@ -2311,13 +2802,14 @@ async function handleHostedAPI(
         projectId: project.id,
       });
       validateAgentProject(agentInput, project);
+      requireSchedulePayment(agentInput);
+      await requirePayableModel(store, agentInput);
       requireHostedPolicy(agentInput);
       await validateTestAgent(store, agentInput);
-      const agents = await store.list("agent");
+      const agents = await store.projectAgents(project.id);
       const agent =
         agents.find(
           (item) =>
-            item.projectId === project.id &&
             repeatsAgent(item, agentInput, project) &&
             isDeepStrictEqual(item.software, agentInput.software),
         ) ||
@@ -2379,14 +2871,15 @@ async function handleHostedAPI(
   );
   if (loginMatch) {
     const projectId = loginMatch[1]!;
-    await store.get("project", projectId);
     if (method === "GET") {
-      const rows = await store.query(
-        "SELECT 1 FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name=$3",
-        [owner, projectId, LOGIN_CREDENTIAL],
+      const rows = await store.projectRows(
+        projectId,
+        "SELECT 1 FROM lux_secrets WHERE owner=$1 AND project_id=$2::uuid AND name=$3",
+        [LOGIN_CREDENTIAL],
       );
-      return send({ configured: Boolean(rows.rowCount) });
+      return send({ configured: rows.length > 0 });
     }
+    await store.get("project", projectId);
     if (method === "PUT")
       return send(await saveLogin(store, projectId, await jsonBody(request)));
     if (method === "DELETE") return send(await saveLogin(store, projectId));
@@ -2395,8 +2888,7 @@ async function handleHostedAPI(
     const project = await store.get("project", secretMatch[1]!);
     const input = credentialSchema.parse(await jsonBody(request));
     ensure(
-      (await store.list("agent"))
-        .filter((agent) => agent.projectId === project.id)
+      (await store.projectAgents(project.id))
         .flatMap(
           (agent) =>
             agent.software?.credentials.map((item) =>
@@ -2424,8 +2916,12 @@ async function handleHostedAPI(
     const input = agentOrganizationSchema.parse(await jsonBody(request));
     return store.transaction(async () => {
       const agent = await store.get("agent", organizationMatch[1]!);
-      if (input.action === "restore" && agent.archivedAt)
+      if (input.action === "archive" && !agent.archivedAt)
+        requireAutomationAuthority(store, agent.automationId);
+      if (input.action === "restore" && agent.archivedAt) {
+        await saveAutomationGrant(store, agent);
         requireSchedulePermission(access, { ...agent, archivedAt: undefined });
+      }
       return send(await organizeAgent(store, agent.id, input));
     });
   }
@@ -2460,6 +2956,7 @@ async function handleHostedAPI(
         ...(copying
           ? {
               name: `${source.name} copy`.slice(0, 200),
+              schedulePaymentMethod: undefined,
               intervalMinutes: 0,
               cronExpression: undefined,
               scheduleStartAt: undefined,
@@ -2490,15 +2987,16 @@ async function handleHostedAPI(
         identity,
       );
       if (!copying || !start) return response;
-      const agent = await response.json();
+      const { settingsAdvice: advice, ...agent } = await response.json();
       const started = await startManualRun(store, agent.id, runSource);
       return send(
-        started.kind === "started"
-          ? { agent, run: started.run }
-          : {
-              agent,
-              queuedStart: queuedStartView(agent.id, started.queuedStart),
-            },
+        {
+          agent,
+          ...(started.kind === "started"
+            ? { run: withoutPrompts(started.run) }
+            : { queuedStart: queuedStartView(agent.id, started.queuedStart) }),
+          ...(advice ? { settingsAdvice: advice } : {}),
+        },
         201,
       );
     });
@@ -2509,6 +3007,17 @@ async function handleHostedAPI(
   if (queuedStartMatch && method === "DELETE") {
     const agent = await cancelQueuedStart(store, queuedStartMatch);
     return send({ agentId: agent.id, queued: false });
+  }
+  const queuedStartWaitId = path.match(
+    /^\/api\/agents\/([a-f0-9-]{36})\/queued-start\/wait$/,
+  )?.[1];
+  if (queuedStartWaitId && method === "GET") {
+    const { requestedAt } = queuedStartWaitQuery.parse(operationQuery(request));
+    return send(
+      await waitForChange({ ...waiter, everyMs: 5000 }, () =>
+        queuedStartWait(store, queuedStartWaitId, requestedAt),
+      ),
+    );
   }
   const agentMatch = path.match(/^\/api\/agents(?:\/([a-f0-9-]+)(\/runs)?)?$/);
   if (agentMatch) {
@@ -2523,10 +3032,12 @@ async function handleHostedAPI(
         runSource,
         input.paymentMethod,
         { id: input.providerKeyId, revision: input.providerKeyRevision },
+        input.fixPreference,
       );
+      const advice = await adviceFor(await store.get("agent", id));
       return started.kind === "started"
-        ? send(started.run, 201)
-        : send(queuedStartView(id, started.queuedStart), 202);
+        ? send({ ...withoutPrompts(started.run), ...advice }, 201)
+        : send({ ...queuedStartView(id, started.queuedStart), ...advice }, 202);
     }
     if (
       (!id && method === "POST") ||
@@ -2537,6 +3048,10 @@ async function handleHostedAPI(
       if (!input.connectorId) requireAvailableExecution(input.execution);
       await requireAgentExecution(store, input);
       const existing = id ? await store.get("agent", id) : undefined;
+      if (!id) {
+        requireSchedulePayment(input);
+        await requirePayableModel(store, input);
+      }
       if (access && input.software) {
         ensure(
           isCatalogPlan(input.software) ||
@@ -2565,22 +3080,8 @@ async function handleHostedAPI(
             "These settings changed. Review the target and limits again.",
             412,
           );
-          const future = futureModelSettings(current, input);
-          if (future) {
-            requireHostedPolicy({ ...input, regression: current.regression });
-            await validateTestAgent(store, input);
-            validateAgentProject(
-              input,
-              await store.get("project", input.projectId),
-            );
-            if (future.providerKeyId)
-              await selectedProviderKey(
-                store,
-                modelProvider(future.model),
-                future.providerKeyId,
-              );
-            return send(await store.update("agent", id, future));
-          }
+          const saved = await saveModelSettings(store, current, input);
+          if (saved) return sendAgent(saved);
         }
         validateSchedule(input);
         ensure(
@@ -2646,9 +3147,11 @@ async function handleHostedAPI(
           maxScheduledCostCents: input.maxScheduledCostCents,
           scheduleDisabledReason: undefined,
           nextRunAt: archivedAt ? undefined : initialScheduleTime(input),
+          scheduleWaitingSince: undefined,
+          scheduleBranchRetryAt: undefined,
         };
-        const agents = await store.list("agent");
-        return send(
+        const agents = await store.projectAgents(project.id);
+        return sendAgent(
           before
             ? await store.update(
                 "agent",
@@ -2720,7 +3223,10 @@ async function handleHostedAPI(
         );
         return saved.rowCount === new Set(names).size;
       },
-      { hostedServer: true },
+      {
+        hostedServer: true,
+        saved: { agent: policyAgent, project: policyProject },
+      },
     );
     ensure(
       result.agent.execution !== "local_worker" ||
@@ -2821,14 +3327,7 @@ async function handleHostedAPI(
             : `${PROVIDERS[selectedProvider]} billing key "${openaiKey.id}" is unavailable. Choose a saved, validated key in account settings.`),
     });
     if (paymentMethod === "prepaid" && !creditReason) {
-      const balance = Number(
-        (
-          await store.query(
-            "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
-            [owner],
-          )
-        ).rows[0]?.available_usd_micros || 0,
-      );
+      const balance = await availableCreditMicros(store);
       const needed = (result.agent.maxCostCents || 0) * 10000;
       result.checks.push({
         label: "Credits",
@@ -2840,50 +3339,62 @@ async function handleHostedAPI(
       });
     }
     result.checks.unshift(hostedServiceCheck());
-    const limits = await accountLimits(store);
-    const ledger = await usageLedger(store);
-    const committedCents =
-      (
-        await store.query(
-          "SELECT cents FROM lux_usage WHERE owner=$1 AND month=date_trunc('month',now())::date",
-          [owner],
-        )
-      ).rows[0]?.cents || 0;
-    const activeRuns = await activeRunCount(store);
+    const [
+      ledger,
+      committedCents,
+      shared,
+      platformCents,
+      hosted,
+      advice,
+      keys,
+    ] = await Promise.all([
+      usageLedger(store),
+      monthlyCommittedCents(store, owner),
+      platformLimits(store),
+      monthlyCommittedCents(store, PLATFORM_OWNER),
+      result.agent.execution === "local_worker" ? 0 : hostedRunCount(store),
+      adviceFor(result.agent),
+      providerKeyCatalog(store),
+    ]);
+    const { activeRuns } = ledger;
     const reservation = result.agent.maxCostCents || 0;
-    const globalLimit = Number(process.env.LUX_MONTHLY_CENTS || 100000);
-    const globalCommitted =
-      (
-        await store.query(
-          "SELECT cents FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
-        )
-      ).rows[0]?.cents || 0;
-    const activeHosted = await hostedRunCount(store);
+    const spendingLeft = platformCents + reservation <= shared.monthlyCents;
+    const placeFree =
+      result.agent.execution === "local_worker" ||
+      hosted < shared.concurrentRuns;
     result.checks.push({
       label: "Account allowance",
       status:
-        committedCents + reservation > limits.monthly_cents
+        committedCents + reservation > ledger.monthlyCents
           ? "fail"
-          : activeRuns >= limits.concurrent_runs
+          : activeRuns >= ledger.concurrentRuns
             ? "warning"
             : "pass",
-      detail: `${centsText(ledger.usedCents)} spent and ${centsText(ledger.reservedCents)} held of your ${centsText(limits.monthly_cents)} monthly limit. This run holds up to ${centsText(reservation)}. ${activeRuns} of ${limits.concurrent_runs} concurrent run slots are in use.`,
+      detail: `${centsText(ledger.usedCents)} spent and ${centsText(ledger.reservedCents)} held of your ${centsText(ledger.monthlyCents)} monthly limit. This run holds up to ${centsText(reservation)}. ${activeRuns} of ${ledger.concurrentRuns} concurrent run slots are in use.`,
     });
     result.checks.push({
       label: "Platform capacity",
-      status:
-        Number.isInteger(globalLimit) &&
-        globalLimit > 0 &&
-        globalCommitted + reservation <= globalLimit
-          ? result.agent.execution !== "local_worker" &&
-            activeHosted >= HOSTED_RUN_LIMIT
-            ? "warning"
-            : "pass"
-          : "fail",
-      detail:
-        "Lux checked hosted agent capacity and the platform spending limit.",
+      status: !spendingLeft ? "fail" : placeFree ? "pass" : "warning",
+      detail: !spendingLeft
+        ? "Lux has reached its spending limit for this month, so this run can't start."
+        : placeFree
+          ? "Lux has room for this run."
+          : "Lux is running as many hosted runs as it can. This run may have to wait.",
     });
+    if (advice.settingsAdvice) {
+      const { lines, recommended } = describeAdvice(
+        result.agent,
+        advice.settingsAdvice,
+      );
+      result.checks.push({
+        label: "Run settings",
+        status: "warning",
+        detail: `${lines.join(" ")} ${recommended}.`,
+      });
+    }
     return send({
+      ...advice,
+      fixRule: effectiveFixRule(policyProject.repairSettings, policyAgent.id),
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
       model: runModel(result.agent.model),
@@ -2892,9 +3403,7 @@ async function handleHostedAPI(
         revision: openaiKey.revision,
         name: openaiKey.name,
         provider: selectedProvider,
-        keys: (await providerKeyCatalog(store)).keys.filter(
-          (k) => k.provider === selectedProvider,
-        ),
+        keys: keys.keys.filter((k) => k.provider === selectedProvider),
       },
       checks: result.checks,
       reservation: {
@@ -2902,7 +3411,7 @@ async function handleHostedAPI(
         maxCostCents: result.agent.maxCostCents || 0,
         remainingAfterRun: Math.max(
           0,
-          limits.monthly_cents - committedCents - reservation,
+          ledger.monthlyCents - committedCents - reservation,
         ),
       },
     });
@@ -2954,27 +3463,34 @@ async function handleHostedAPI(
   const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
   if (evidenceMatch && method === "GET")
     return send(evidenceDetail(await store.get("evidence", evidenceMatch[1]!)));
+  const runWaitId = path.match(/^\/api\/runs\/([a-f0-9-]{36})\/wait$/)?.[1];
+  if (runWaitId && method === "GET")
+    return send(
+      await waitForChange({ ...waiter, everyMs: 5000 }, () =>
+        runWait(store, runWaitId),
+      ),
+    );
   const runMatch = path.match(
     /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|budget|cost|revision|trace|logs|diagnostics))?$/,
   );
   if (runMatch) {
     const id = runMatch[1]!;
-    if (runMatch[2] === "revision" && method === "GET")
-      return send(await runRevision(store, owner, id));
+    if (runMatch[2] === "revision" && method === "GET") {
+      const { state, revision } = await runRevision(store, owner, id);
+      return send({ state, revision });
+    }
+    // Parse before reading, so a bad cursor costs no record reads.
+    const { after, view } =
+      !runMatch[2] && method === "GET"
+        ? runDetailQuery.parse(operationQuery(request))
+        : {};
     // Detail carries the revision read before its records, so a change that
     // lands during the read shows up as a newer revision on the next poll.
     const detailRevision =
-      !runMatch[2] && method === "GET"
-        ? (await runRevision(store, owner, id)).revision
+      !runMatch[2] && method === "GET" && !view
+        ? await runRevision(store, owner, id)
         : undefined;
-    // Parse before reading, so a bad cursor costs no record reads.
-    const after =
-      !runMatch[2] && method === "GET"
-        ? runDetailQuery.parse(operationQuery(request)).after
-        : undefined;
-    const run = await store.get("run", id);
-    if (runMatch[2] === "diagnostics" && method === "GET")
-      return send(await readRunDiagnostics(store, run));
+    // The log shows only what the run saved. Those reads refuse a missing run.
     if (runMatch[2] === "logs" && method === "GET") {
       const { runLogPage } = await import("./run-logs.ts");
       const [evidence, findings] = await Promise.all([
@@ -2983,6 +3499,9 @@ async function handleHostedAPI(
       ]);
       return send(runLogPage(evidence, findings, operationQuery(request)));
     }
+    const run = await store.get("run", id);
+    if (runMatch[2] === "diagnostics" && method === "GET")
+      return send(await readRunDiagnostics(store, run));
     if (runMatch[2] === "trace" && method === "GET") {
       const { traceExport } = await import("./traces.ts");
       const summaries = (await store.forRun("evidence", id, false)).filter(
@@ -2994,7 +3513,7 @@ async function handleHostedAPI(
           ...(await Promise.all(
             summaries
               .slice(offset, offset + 20)
-              .map((item) => store.get("evidence", item.id)),
+              .map((item) => store.hydrate(item)),
           )),
         );
       return new Response(JSON.stringify(traceExport(run, records)), {
@@ -3006,43 +3525,83 @@ async function handleHostedAPI(
       });
     }
     if (runMatch[2] === "continue" && method === "POST")
-      return send(await continueRun(store, id, await jsonBody(request)), 201);
+      return send(
+        withoutPrompts(await continueRun(store, id, await jsonBody(request))),
+        201,
+      );
     if (runMatch[2] === "budget" && method === "POST")
-      return send(await changeRunBudget(store, id, await jsonBody(request)));
+      return send(
+        withoutPrompts(
+          await changeRunBudget(store, id, await jsonBody(request)),
+        ),
+      );
     if (runMatch[2] === "control" && method === "POST") {
       const data = runControlSchema.parse(await jsonBody(request));
-      return send(await command(store, id, data.command, data.message));
+      return send(
+        withoutPrompts(await command(store, id, data.command, data.message)),
+      );
     }
     if (runMatch[2] === "cost" && method === "GET")
       return send(await runCost(store, run));
-    if (method === "GET") {
-      const [
-        cost,
-        savedEvents,
-        evidence,
+    // The run's findings, each with the result of its later fix checks.
+    const withResolutions = async (findings: Finding[]) => {
+      const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
+      const history = await store.findingHistory(
+        run.snapshot.project.id,
+        roots,
+      );
+      return findingResolutions(history.findings, history.runs).filter(
+        (f) => f.runId === id,
+      );
+    };
+    if (view === "results") {
+      const [findings, evidence, expired] = await Promise.all([
+        store.forRun("finding", id).then(withResolutions),
+        store.forRun("evidence", id, false, { trace: false }),
+        evidenceExpired(store, id),
+      ]);
+      return send({
+        run: withoutPrompts(run),
         findings,
-        coverage,
+        evidence: evidence.map(evidenceSummary),
+        evidenceExpired: expired,
+      });
+    }
+    if (method === "GET") {
+      const exporting = runMatch[2] === "export";
+      const savedFindings = store.forRun("finding", id);
+      const saved = Promise.all([
+        runCost(store, run),
+        after
+          ? runRecordsSince(store, id, after)
+          : Promise.all([
+              store.forRun("event", id),
+              store.forRun("evidence", id, false),
+            ]).then(([events, evidence]) => ({ events, evidence })),
+        savedFindings,
+        store.forRun("resource", id),
+      ]).then(([cost, records, findings, resources]) => ({
+        cost,
+        ...records,
+        findings,
         resources,
+      }));
+      // Everything starts at once. Only the results of fix checks need another
+      // read first: the run's own findings.
+      const [
+        { cost, events: savedEvents, evidence, resources },
+        diagnostics,
+        resolvedFindings,
+        coverage,
         threadUrl,
       ] = await Promise.all([
-        runCost(store, run),
-        store.forRun("event", id),
-        store.forRun("evidence", id, false),
-        store.forRun("finding", id),
+        saved,
+        readRunDiagnostics(store, run, saved),
+        savedFindings.then(withResolutions),
         store.forRun("coverage", id),
-        store.forRun("resource", id),
-        discordRunThreadUrl(store, id),
+        exporting ? null : discordRunThreadUrl(store, id),
       ]);
       const events = displayActivity(savedEvents, evidence);
-      const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
-      const [diagnostics, history] = await Promise.all([
-        readRunDiagnostics(store, run, { evidence, resources, findings, cost }),
-        store.findingHistory(run.snapshot.project.id, roots),
-      ]);
-      const resolvedFindings = findingResolutions(
-        history.findings,
-        history.runs,
-      ).filter((f) => f.runId === id);
       const worker = diagnostics.worker
         ? {
             state: diagnostics.worker.state,
@@ -3052,7 +3611,7 @@ async function handleHostedAPI(
           }
         : null;
       const sessionsStarted = diagnostics.sessions.total;
-      if (runMatch[2] === "export") {
+      if (exporting) {
         async function* parts() {
           yield (
             JSON.stringify({
@@ -3069,7 +3628,7 @@ async function handleHostedAPI(
           );
           for (let i = 0; i < evidence.length; i += 20) {
             const chunk = await Promise.all(
-              evidence.slice(i, i + 20).map((e) => store.get("evidence", e.id)),
+              evidence.slice(i, i + 20).map((e) => store.hydrate(e)),
             );
             yield (
               (i ? "," : "") + chunk.map((e) => JSON.stringify(e)).join(",")
@@ -3106,13 +3665,13 @@ async function handleHostedAPI(
       return send(
         await runDetailSince(
           {
-            revision: detailRevision,
+            revision: detailRevision?.revision,
             worker,
             sessionsStarted,
             cost,
             threadUrl,
             diagnostics,
-            evidenceExpired: await evidenceExpired(store, id),
+            evidenceExpired: detailRevision?.evidenceExpired ?? false,
             run,
             events,
             evidence: evidence.map(evidenceSummary),

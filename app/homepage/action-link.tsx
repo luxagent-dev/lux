@@ -16,10 +16,10 @@ import { isSignedIn } from "./signed-in.ts";
 export const VIEW_EVENT = "console:view";
 
 /** The last view asked for, in case the console was not loaded yet when it was. */
-let asked: string | undefined;
 export const takeAskedView = () => {
-  const view = asked;
-  asked = undefined;
+  const { dataset } = document.documentElement;
+  const view = dataset.askedView;
+  delete dataset.askedView;
   return view;
 };
 
@@ -116,14 +116,16 @@ export function ActionLink({
   return (
     <PublicLink
       href={hrefFrom(atHome, to.href)}
+      data-console-view={to.view}
       className={className}
       aria-current={current ? "page" : undefined}
       onClick={() => {
-        asked = to.view;
-        if (to.view)
-          window.dispatchEvent(
-            new CustomEvent(VIEW_EVENT, { detail: to.view }),
-          );
+        if (!to.view) {
+          delete document.documentElement.dataset.askedView;
+          return;
+        }
+        document.documentElement.dataset.askedView = to.view;
+        window.dispatchEvent(new CustomEvent(VIEW_EVENT, { detail: to.view }));
       }}
     >
       {children}

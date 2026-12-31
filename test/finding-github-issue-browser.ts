@@ -1,6 +1,7 @@
 // Failures: cross-workspace report access, unverified exports, hostile repository
 // paths, secrets in target URLs, long reports truncated by URL limits, lost input
 // after errors, clipboard denial, unsafe Markdown, and a stale destination.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import { pickInFindingMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -169,160 +170,160 @@ try {
   checks.push(
     "REST with read scope: authorization, confirmed finding gate, repository normalization and path rejection, sanitized surface, exact prefilled body and private Lux source link.",
   );
-  for (const width of [1440, 390])
-    for (const theme of ["dark", "light"] as const) {
-      const page = await browser.newPage({
-        viewport: { width, height: 960 },
-        colorScheme: theme,
-        reducedMotion: "reduce",
-        hasTouch: width === 390,
-        permissions: ["clipboard-read", "clipboard-write"],
-      });
-      await page.addInitScript(
-        (mode) =>
-          window.addEventListener("DOMContentLoaded", () => {
-            document.documentElement.dataset.mode = mode;
-            document.documentElement.style.colorScheme = mode;
-          }),
-        theme,
-      );
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      const audit = async (state: string) => {
-        const report = await checkPage(page, policy),
-          controls = await reviewBoxlessControlContrast(page, report.findings),
-          measured = new Set(controls.map((p) => p.selector));
-        const contrastProof = [
-          ...controls,
-          ...(await reviewUnmeasuredContrast(
-            page,
-            report.findings.filter((f) => !measured.has(f.selector)),
-          )),
-        ];
-        for (const p of contrastProof) measured.add(p.selector);
-        await writeFile(
-          `${output}/${width}-${theme}-${state}.json`,
-          JSON.stringify({ ...report, contrastProof }, null, 2),
-        );
-        assert.deepEqual(
-          report.findings.filter((f) => !measured.has(f.selector)),
-          [],
-          state,
-        );
-        await page.screenshot({
-          path: `${output}/${width}-${theme}-${state}.png`,
-          fullPage: false,
-        });
-      };
-      await page.goto(`${app.origin}/#finding/${finding.id}`);
-      app.failNext(`/${finding.id}/github-issue`);
-      await pickInFindingMenu(page, "GitHub issue");
-      const dialog = page.getByRole("dialog", {
-        name: "GitHub issue",
-        exact: true,
-      });
-      await dialog
-        .getByRole("button", { name: "Retry", exact: true })
-        .waitFor();
-      await audit("load-error");
-      await dialog.getByRole("button", { name: "Retry", exact: true }).click();
-      const repository = dialog.getByLabel("Repository", { exact: true });
-      await repository.waitFor();
-      assert.equal(await repository.inputValue(), "fieldwork/storefront");
-      await audit("draft");
-      await repository.fill("fieldwork/payments");
-      const open = dialog.getByRole("link", {
-        name: "Open GitHub draft",
-        exact: true,
-      });
-      assert.equal(
-        new URL((await open.getAttribute("href"))!).pathname,
-        "/fieldwork/payments/issues/new",
-      );
-      await repository.fill("fieldwork/..");
-      await repository.blur();
-      await dialog.getByRole("alert").waitFor();
-      assert.equal(
-        await dialog
-          .getByRole("link", { name: "Open GitHub draft", exact: true })
-          .count(),
-        0,
-      );
-      await audit("invalid-repository");
-      await repository.fill("fieldwork/storefront");
-      await page.context().route("https://github.com/**", (route) =>
-        route.fulfill({
-          status: 200,
-          contentType: "text/html",
-          body: "<title>GitHub issue form fixture</title><h1>Review issue</h1>",
+  for (const [width, theme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
+    const page = await browser.newPage({
+      viewport: { width, height: 960 },
+      colorScheme: theme,
+      reducedMotion: "reduce",
+      hasTouch: width === 390,
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
+    await page.addInitScript(
+      (mode) =>
+        window.addEventListener("DOMContentLoaded", () => {
+          document.documentElement.dataset.mode = mode;
+          document.documentElement.style.colorScheme = mode;
         }),
+      theme,
+    );
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const audit = async (state: string) => {
+      const report = await checkPage(page, policy),
+        controls = await reviewBoxlessControlContrast(page, report.findings),
+        measured = new Set(controls.map((p) => p.selector));
+      const contrastProof = [
+        ...controls,
+        ...(await reviewUnmeasuredContrast(
+          page,
+          report.findings.filter((f) => !measured.has(f.selector)),
+        )),
+      ];
+      for (const p of contrastProof) measured.add(p.selector);
+      await writeFile(
+        `${output}/${width}-${theme}-${state}.json`,
+        JSON.stringify({ ...report, contrastProof }, null, 2),
       );
+      assert.deepEqual(
+        report.findings.filter((f) => !measured.has(f.selector)),
+        [],
+        state,
+      );
+      await page.screenshot({
+        path: `${output}/${width}-${theme}-${state}.png`,
+        fullPage: false,
+      });
+    };
+    await page.goto(`${app.origin}/#finding/${finding.id}`);
+    app.failNext(`/${finding.id}/github-issue`);
+    await pickInFindingMenu(page, "GitHub issue");
+    const dialog = page.getByRole("dialog", {
+      name: "GitHub issue",
+      exact: true,
+    });
+    await dialog.getByRole("button", { name: "Retry", exact: true }).waitFor();
+    await audit("load-error");
+    await dialog.getByRole("button", { name: "Retry", exact: true }).click();
+    const repository = dialog.getByLabel("Repository", { exact: true });
+    await repository.waitFor();
+    assert.equal(await repository.inputValue(), "fieldwork/storefront");
+    await audit("draft");
+    await repository.fill("fieldwork/payments");
+    const open = dialog.getByRole("link", {
+      name: "Open GitHub draft",
+      exact: true,
+    });
+    assert.equal(
+      new URL((await open.getAttribute("href"))!).pathname,
+      "/fieldwork/payments/issues/new",
+    );
+    await repository.fill("fieldwork/..");
+    await repository.blur();
+    await dialog.getByRole("alert").waitFor();
+    assert.equal(
       await dialog
         .getByRole("link", { name: "Open GitHub draft", exact: true })
-        .focus();
-      const [external] = await Promise.all([
-        page.waitForEvent("popup"),
-        page.keyboard.press("Enter"),
-      ]);
-      await external.waitForURL("https://github.com/**");
-      assert.equal(
-        new URL(external.url()).searchParams.get("title"),
-        finding.title,
-      );
-      assert.equal(await external.evaluate(() => window.opener === null), true);
-      await external.close();
-      await page.keyboard.press("Escape");
-      await page
-        .getByRole("button", { name: "More actions", exact: true })
-        .evaluate((el) => {
-          if (document.activeElement !== el)
-            throw new Error("More trigger lost focus");
-        });
-      const longSteps =
-        "Open checkout and retain the saved delivery address. ".repeat(400);
-      await app.store.update("finding", finding.id, { steps: longSteps });
-      await pickInFindingMenu(page, "GitHub issue");
-      await dialog
-        .getByRole("button", { name: "Copy full report", exact: true })
-        .waitFor();
-      await dialog
-        .getByRole("button", { name: "Copy full report", exact: true })
-        .click();
-      const copied = await page.evaluate(() => navigator.clipboard.readText());
-      assert(copied.includes(longSteps));
-      assert(
-        (await dialog
-          .getByRole("link", { name: "Open GitHub draft", exact: true })
-          .getAttribute("href"))!.length <= 7500,
-      );
-      await audit("long-report");
-      await page.evaluate(() =>
-        Object.defineProperty(navigator.clipboard, "writeText", {
-          configurable: true,
-          value: () => Promise.reject(new Error("Denied")),
-        }),
-      );
-      await dialog
-        .getByRole("button", { name: "Copy full report", exact: true })
-        .click();
-      const markdown = dialog.getByLabel("Report Markdown", { exact: true });
-      await markdown.waitFor();
-      assert((await markdown.inputValue()).includes(longSteps));
-      await audit("manual-copy");
-      await page.keyboard.press("Escape");
-      await app.store.update("finding", finding.id, { steps: finding.steps });
-      assert.equal(
-        await page.evaluate(
-          () => document.documentElement.scrollWidth > innerWidth,
-        ),
-        false,
-      );
-      assert.deepEqual(errors, []);
-      checks.push(
-        `${width}px ${theme}: retry, suggested repository, live destination changes, invalid path recovery, safe external draft opening, full long-report copy and clipboard-denial fallback.`,
-      );
-      await page.close();
-    }
+        .count(),
+      0,
+    );
+    await audit("invalid-repository");
+    await repository.fill("fieldwork/storefront");
+    await page.context().route("https://github.com/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: "<title>GitHub issue form fixture</title><h1>Review issue</h1>",
+      }),
+    );
+    await dialog
+      .getByRole("link", { name: "Open GitHub draft", exact: true })
+      .focus();
+    const [external] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.keyboard.press("Enter"),
+    ]);
+    await external.waitForURL("https://github.com/**");
+    assert.equal(
+      new URL(external.url()).searchParams.get("title"),
+      finding.title,
+    );
+    assert.equal(await external.evaluate(() => window.opener === null), true);
+    await external.close();
+    await page.keyboard.press("Escape");
+    await page
+      .getByRole("button", { name: "More actions", exact: true })
+      .evaluate((el) => {
+        if (document.activeElement !== el)
+          throw new Error("More trigger lost focus");
+      });
+    const longSteps =
+      "Open checkout and retain the saved delivery address. ".repeat(400);
+    await app.store.update("finding", finding.id, { steps: longSteps });
+    await pickInFindingMenu(page, "GitHub issue");
+    await dialog
+      .getByRole("button", { name: "Copy full report", exact: true })
+      .waitFor();
+    await dialog
+      .getByRole("button", { name: "Copy full report", exact: true })
+      .click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert(copied.includes(longSteps));
+    assert(
+      (await dialog
+        .getByRole("link", { name: "Open GitHub draft", exact: true })
+        .getAttribute("href"))!.length <= 7500,
+    );
+    await audit("long-report");
+    await page.evaluate(() =>
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: () => Promise.reject(new Error("Denied")),
+      }),
+    );
+    await dialog
+      .getByRole("button", { name: "Copy full report", exact: true })
+      .click();
+    const markdown = dialog.getByLabel("Report Markdown", { exact: true });
+    await markdown.waitFor();
+    assert((await markdown.inputValue()).includes(longSteps));
+    await audit("manual-copy");
+    await page.keyboard.press("Escape");
+    await app.store.update("finding", finding.id, { steps: finding.steps });
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > innerWidth,
+      ),
+      false,
+    );
+    assert.deepEqual(errors, []);
+    checks.push(
+      `${width}px ${theme}: retry, suggested repository, live destination changes, invalid path recovery, safe external draft opening, full long-report copy and clipboard-denial fallback.`,
+    );
+    await page.close();
+  }
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(

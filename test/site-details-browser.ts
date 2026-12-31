@@ -23,10 +23,13 @@ async function headingLinks() {
   const ids = await headings.evaluateAll((all) => all.map(({ id }) => id));
   const heading = headings.nth(1);
   const link = page.locator('a[aria-label="Link to this section"]').nth(1);
-  const shown = async () => {
-    await page.waitForTimeout(350);
-    return link.evaluate((link) => getComputedStyle(link).opacity);
-  };
+  const shown = () =>
+    link.evaluate(async (link) => {
+      await Promise.allSettled(
+        link.getAnimations().map((fade) => fade.finished),
+      );
+      return getComputedStyle(link).opacity;
+    });
   // A fade takes longer than its own time on a busy machine.
   const fades = async (opacity: string, color?: string) =>
     page.waitForFunction(
@@ -53,7 +56,17 @@ async function headingLinks() {
   await page.mouse.down();
   await page.mouse.up();
   await page.waitForURL(`**/${POST}#${ids[1]}`);
+  // The address changes before the heading stops moving under the pointer.
+  await page.waitForFunction(
+    (heading) => {
+      const margin = parseFloat(getComputedStyle(heading).scrollMarginTop);
+      return Math.abs(heading.getBoundingClientRect().top - margin) < 1;
+    },
+    await heading.elementHandle(),
+    { timeout: 5000 },
+  );
   await page.mouse.move(5, 500);
+  await fades("0");
   await page.keyboard.press(TAB);
   await link.focus();
   await fades("1", ink);
@@ -68,9 +81,9 @@ async function headingLinks() {
     });
   assert.deepEqual(await looks(), { light: true, outlined: true });
   await link.blur();
-  await heading.hover();
   // The page went to the section, so the heading has a new place.
   const now = (await heading.boundingBox())!;
+  await page.mouse.move(now.x + now.width / 2, now.y + now.height / 2);
   await fades("1", "rgb(133, 133, 133)");
   await page.mouse.move(now.x - 20, now.y + now.height / 2);
   await fades("1", ink);
@@ -133,7 +146,7 @@ function traceSectionLinks() {
   };
 }
 
-// Next can write the original address over a section chosen during startup.
+// A section chosen during startup must keep its address, including on Back.
 async function earlySectionLink() {
   const page = await browser.newPage(desktop);
   const errors: string[] = [];
@@ -173,30 +186,28 @@ async function earlySectionLink() {
       "#console",
     );
     await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
-    await page.waitForTimeout(250);
-    assert.equal(page.url(), `${app.origin}/`);
+    assert.equal(page.url(), `${app.origin}/#console`);
     await page.evaluate(() =>
       document
         .querySelector<HTMLAnchorElement>('footer a[href="/support"]')!
         .click(),
     );
     await page.waitForURL(`${app.origin}/support`);
+    await page
+      .getByRole("region", { name: "Product" })
+      .waitFor({ state: "detached" });
     await page.goBack();
     await page.getByRole("region", { name: "Product" }).waitFor();
     assert.deepEqual(errors, []);
-    assert.notEqual(
-      page.url(),
-      `${app.origin}/#console`,
-      "The early section link is fixed. Remove the exception.",
-    );
-    assert.equal(page.url(), `${app.origin}/`);
+    assert.equal(page.url(), `${app.origin}/#console`);
+    checks.push("An early section link keeps its address on Back");
   } finally {
     await page.close();
   }
 }
 
-async function slowReload() {
-  const { context, page, errors } = await open("", desktop);
+async function slowReload(options: BrowserContextOptions) {
+  const { context, page, errors } = await open("", options);
   const scripts = /\.js(?:\?|$)/;
   let resume!: () => void;
   const gate = new Promise<void>((resolve) => (resume = resolve));
@@ -212,6 +223,26 @@ async function slowReload() {
     await page.waitForFunction(
       () => document.readyState !== "loading" && scrollY === 3000,
     );
+    if (options.hasTouch) {
+      // Press on the first frame after Next takes over. The browser has
+      // already drawn the restored position while the scripts were held.
+      const start = page.waitForFunction(() => {
+        if (!Object.hasOwn(history, "pushState")) return false;
+        const before = scrollY;
+        document.querySelector<HTMLElement>('main a[href="#console"]')!.click();
+        return [before, scrollY];
+      });
+      resume();
+      assert.deepEqual(await (await start).jsonValue(), [3000, 3000]);
+      await page.waitForFunction(() => {
+        const target = document.getElementById("console")!;
+        const margin = parseFloat(getComputedStyle(target).scrollMarginTop);
+        return Math.abs(target.getBoundingClientRect().top - margin) < 4;
+      });
+      await page.waitForURL(`${app.origin}/#console`);
+      assert.deepEqual(errors, []);
+      return;
+    }
     await page.mouse.move(300, 300);
     await page.mouse.wheel(0, 500);
     await page.waitForFunction(() => scrollY === 3500);
@@ -258,6 +289,13 @@ async function goingBack(
   };
   const near = (is: number, was: number, what: string) =>
     assert.ok(Math.abs(is - was) < 4, `${what}: ${is}, not ${was}.`);
+
+  // On a phone the reviews grow when their live version arrives, so the end of
+  // the page is not always as far from the top.
+  const toEnd = () =>
+    page.evaluate(
+      () => document.documentElement.scrollHeight - innerHeight - scrollY,
+    );
 
   const toSection = () =>
     page.evaluate(() =>
@@ -330,7 +368,17 @@ async function goingBack(
       .waitFor();
     const reviews = page.locator(".fixes");
     await reviews.scrollIntoViewIfNeeded();
-    await reviews.getByRole("button", { name: "Show the code" }).waitFor();
+    // A phone starts on the conversation. The code is one tab away, folded.
+    await reviews.getByRole("tab", { name: "Files changed" }).tap();
+    const code = reviews.locator("pre").first();
+    assert.equal(await code.isVisible(), false);
+    await reviews.getByRole("button", { name: "Show the code" }).tap();
+    await code.waitFor();
+    assert.match(
+      await code.innerText(),
+      /Nothing comes back when someone else saved first/,
+    );
+    await reviews.getByRole("tab", { name: "Conversation" }).tap();
     const finding = "Two people editing erase each other’s work";
     await reviews.getByRole("button", { name: finding, exact: true }).tap();
     await preview.getByRole("heading", { name: finding }).waitFor();
@@ -440,7 +488,8 @@ async function goingBack(
       await page.goBack();
       await home.waitFor();
       await page.waitForTimeout(500);
-      near(await place(), left, `${what}, back`);
+      if (start === "end") near(await toEnd(), 0, `${what}, back`);
+      else near(await place(), left, `${what}, back`);
     }
 
   // The homepage's place must outlive the document that opened Support.
@@ -457,7 +506,7 @@ async function goingBack(
   await page.waitForURL(`${app.origin}/`);
   await home.waitFor();
   await page.waitForTimeout(500);
-  near(await place(), end, `${name}, back after reloading Support`);
+  near(await toEnd(), 0, `${name}, back after reloading Support`);
 
   // Someone scrolls on while the next page is still on its way.
   let arrive!: () => void;
@@ -693,7 +742,9 @@ async function goingBack(
 
 try {
   const results = await Promise.allSettled([
-    ...(engine === "chrome" ? [earlySectionLink(), slowReload()] : []),
+    ...(engine === "chrome"
+      ? [earlySectionLink(), slowReload(phone), slowReload(desktop)]
+      : []),
     headingLinks(),
     footerStays("phone", phone),
     footerStays("desktop", desktop),

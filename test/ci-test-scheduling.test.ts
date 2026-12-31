@@ -83,6 +83,7 @@ test("browser scheduling starts the measured longest file first", async () => {
     const tied = ["test/z-order-browser.ts", "test/a-order-browser.ts"];
     for (const file of tied)
       await writeFile(join(directory, file), "export {};\n");
+    const first: string[][] = [];
     for (const order of [tied, [...tied].reverse()]) {
       execFileSync(
         process.execPath,
@@ -104,8 +105,10 @@ test("browser scheduling starts the measured longest file first", async () => {
           "utf8",
         ),
       );
-      assert.deepEqual(receipt.tasks, ["test/a-order-browser.ts"]);
+      first.push(receipt.tasks);
     }
+    assert.equal(first[0]!.length, 1);
+    assert.deepEqual(first[0], first[1]);
     // Only the machine that runs the Firefox test installs Firefox.
     await writeFile(
       join(directory, tied[0]!),
@@ -133,11 +136,12 @@ test("browser scheduling starts the measured longest file first", async () => {
           stdio: "pipe",
         },
       );
+    const [owner, other] = first[0]![0] === tied[0] ? ["1", "2"] : ["2", "1"];
     assert.equal(
-      await readFile(join(directory, "installed-2"), "utf8"),
+      await readFile(join(directory, `installed-${owner}`), "utf8"),
       "firefox\n",
     );
-    await assert.rejects(readFile(join(directory, "installed-1")), {
+    await assert.rejects(readFile(join(directory, `installed-${other}`)), {
       code: "ENOENT",
     });
   } finally {

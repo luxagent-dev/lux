@@ -13,7 +13,8 @@ import {
 } from "./site-browser.ts";
 
 export const app = await startProductionApp();
-export const browser = await launchSiteBrowser();
+// test/homepage-browser.ts checks what moves.
+export const browser = await launchSiteBrowser({ still: true });
 export const phone =
   engine === "chrome" ? { ...phoneMode, isMobile: false } : phoneMode;
 export const paths = [...Object.keys(contentPages), "blog/bugs-lux-found"];
@@ -134,7 +135,11 @@ export async function walk(options: BrowserContextOptions) {
     const look = () => {
       watch();
       seen.add(
-        [...document.querySelectorAll(".bar, .bar-box, .bar-box a")]
+        [
+          ...document.querySelectorAll(
+            ".bar, .bar-box, .bar-box a, .bar-burger",
+          ),
+        ]
           .map((part) => {
             const { x, y, width, height } = part.getBoundingClientRect();
             return [x, y, width, height].map(Math.round).join(" ");
@@ -224,6 +229,7 @@ export async function walk(options: BrowserContextOptions) {
     );
   }
   assert.equal(bars.length, 1, `The top bar moved: ${bars.join("\n")}`);
+  if (options.viewport!.width < 1024) assert.match(bars[0]!, /^0 0 390 52;/);
   assert.deepEqual(jumps.slice(0, 3), [], "A page moved after it appeared.");
   assert.equal(loads, 0, "A link between public pages reloaded the site.");
   assert.equal(fonts, 0, "The fonts loaded again.");

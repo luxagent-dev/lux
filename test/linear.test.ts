@@ -111,7 +111,12 @@ test("a restart restores only a valid record from the original attempt", async (
     const read = (record: string) =>
       connectionReturn(
         provider,
-        connectionState(provider, "person", "person", "", record),
+        connectionState(
+          provider,
+          "person",
+          "person",
+          kind === "agent" ? { agentId: record } : { findingId: record },
+        ),
       );
     assert.equal(
       connectionDestination(destination(), "personal", read(id)).hash,
@@ -170,6 +175,8 @@ test("Linear recovery uses and verifies the destination team before linking", as
     get: async () => ({ id: findingId, status: "confirmed" }),
     transaction: async (work: () => Promise<unknown>) => work(),
     query: async (sql: string, values: unknown[]) => {
+      if (sql.includes("AS taken"))
+        return { rows: [{ revision: null, taken: false }] };
       if (sql.includes("SELECT access_box"))
         return {
           rows: [

@@ -79,9 +79,10 @@ try {
   const queuedA = await north.call(
     `/agents/${north.agents[1].id}/runs`,
     "POST",
-    {},
+    { fixPreference: "manual" },
   );
   assert.equal(queuedA.status, 202);
+  assert.equal(queuedA.data.fixPreference, "manual");
   assert.equal(queuedA.data.reason, "workspace_capacity");
   assert.equal(
     storage.state.modelReads,
@@ -129,6 +130,12 @@ try {
       1,
     );
   }
+  assert.equal(
+    (await north.store.list("run")).find(
+      (run) => run.agentId === north.agents[1].id,
+    )?.fixPreference,
+    "manual",
+  );
   assert((await north.store.get("agent", north.agents[2].id)).queuedStart);
   assert.equal(
     (

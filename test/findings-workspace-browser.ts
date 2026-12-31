@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { releaseShare } from "../scripts/test-cases.mjs";
 
 const f = await enterpriseFixture("findings-workspace");
 const suffix = randomUUID().slice(0, 8);
@@ -168,6 +169,22 @@ try {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(new URL("#findings", page.url()).toString());
+    // The list opens without waiting for the names of the other queues.
+    const queues = "**/api/findings/workspaces";
+    let release = () => {};
+    const listed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(queues, async (route) => {
+      await listed;
+      await route.fallback();
+    });
+    await page.reload();
+    await rows(page, 50);
+    const names = page.waitForResponse(queues);
+    release();
+    await names;
+    await page.unroute(queues);
     // Nothing opens, or becomes read, by itself.
     await rows(page, 50);
     await page.waitForLoadState("networkidle");
@@ -422,78 +439,80 @@ try {
     await context.close();
 
     // Phone: one screen at a time, and the same place on the way back.
-    const phone = await app.page(user, workspace, 390, scheme);
-    phone.page.setDefaultTimeout(10_000);
-    await phone.page.goto(new URL("#findings", phone.page.url()).toString());
-    await row(phone.page, data.ids[0]!).waitFor();
-    assert.equal(await comingSoon(phone.page), 0);
-    await phone.page.goto(
-      new URL("#findings?search=Finding+1", phone.page.url()).toString(),
-    );
-    await rows(phone.page, 10);
-    await checkRowEdges(phone.page);
-    assert((await phone.page.locator(".finding-workflow-mark").count()) > 0);
-    assert(
-      await phone.page
-        .locator(".finding-workflow-touch-label")
-        .first()
-        .isVisible(),
-    );
-    assert(
-      await phone.page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-      "The touch status label must not cause horizontal overflow",
-    );
-
-    assert.deepEqual(
-      (await app.audit(phone.page, `${label}-phone-list`)).findings,
-      [],
-    );
-    await row(phone.page, data.ids[17]!).getByRole("link").tap();
-    await heading(phone.page, data.titles[17]!).waitFor();
-    assert.equal(await phone.page.locator(".finding-list-row").count(), 0);
-    assert(
-      await phone.page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    );
-    await phone.page
-      .getByRole("combobox", { name: "State", exact: true })
-      .waitFor();
-    assert.deepEqual(
-      (await app.audit(phone.page, `${label}-phone-finding`)).findings,
-      [],
-    );
-    await phone.page.reload();
-    await phone.page
-      .getByRole("navigation", { name: "Breadcrumb" })
-      .getByRole("link", { name: "Findings", exact: true })
-      .tap();
-    await rows(phone.page, 10);
-    // With no list beside it, J and K step from finding to finding.
-    await row(phone.page, data.ids[17]!).getByRole("link").tap();
-    await heading(phone.page, data.titles[17]!).waitFor();
-    const from = await place(phone.page);
-    await phone.page.keyboard.press("j");
-    await phone.page.waitForFunction(
-      (from) =>
-        ![from, undefined].includes(
-          document.querySelector(".finding-place")?.textContent ?? undefined,
+    for (const width of releaseShare([390], workspace ? 1 : 0)) {
+      const phone = await app.page(user, workspace, width, scheme);
+      phone.page.setDefaultTimeout(10_000);
+      await phone.page.goto(new URL("#findings", phone.page.url()).toString());
+      await row(phone.page, data.ids[0]!).waitFor();
+      assert.equal(await comingSoon(phone.page), 0);
+      await phone.page.goto(
+        new URL("#findings?search=Finding+1", phone.page.url()).toString(),
+      );
+      await rows(phone.page, 10);
+      await checkRowEdges(phone.page);
+      assert((await phone.page.locator(".finding-workflow-mark").count()) > 0);
+      assert(
+        await phone.page
+          .locator(".finding-workflow-touch-label")
+          .first()
+          .isVisible(),
+      );
+      assert(
+        await phone.page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
         ),
-      from,
-    );
-    await phone.page.keyboard.press("k");
-    await heading(phone.page, data.titles[17]!).waitFor();
-    await phone.page.goBack();
-    await rows(phone.page, 10);
-    await phone.page
-      .getByRole("button", { name: "Clear search: Finding 1", exact: true })
-      .waitFor();
-    await phone.page.goto(new URL("#agents", phone.page.url()).toString());
-    await phone.page.getByRole("heading", { name: "Agents" }).waitFor();
-    assert.equal(await comingSoon(phone.page), 0);
-    await phone.context.close();
+        "The touch status label must not cause horizontal overflow",
+      );
+
+      assert.deepEqual(
+        (await app.audit(phone.page, `${label}-phone-list`)).findings,
+        [],
+      );
+      await row(phone.page, data.ids[17]!).getByRole("link").tap();
+      await heading(phone.page, data.titles[17]!).waitFor();
+      assert.equal(await phone.page.locator(".finding-list-row").count(), 0);
+      assert(
+        await phone.page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      await phone.page
+        .getByRole("combobox", { name: "State", exact: true })
+        .waitFor();
+      assert.deepEqual(
+        (await app.audit(phone.page, `${label}-phone-finding`)).findings,
+        [],
+      );
+      await phone.page.reload();
+      await phone.page
+        .getByRole("navigation", { name: "Breadcrumb" })
+        .getByRole("link", { name: "Findings", exact: true })
+        .tap();
+      await rows(phone.page, 10);
+      // With no list beside it, J and K step from finding to finding.
+      await row(phone.page, data.ids[17]!).getByRole("link").tap();
+      await heading(phone.page, data.titles[17]!).waitFor();
+      const from = await place(phone.page);
+      await phone.page.keyboard.press("j");
+      await phone.page.waitForFunction(
+        (from) =>
+          ![from, undefined].includes(
+            document.querySelector(".finding-place")?.textContent ?? undefined,
+          ),
+        from,
+      );
+      await phone.page.keyboard.press("k");
+      await heading(phone.page, data.titles[17]!).waitFor();
+      await phone.page.goBack();
+      await rows(phone.page, 10);
+      await phone.page
+        .getByRole("button", { name: "Clear search: Finding 1", exact: true })
+        .waitFor();
+      await phone.page.goto(new URL("#agents", phone.page.url()).toString());
+      await phone.page.getByRole("heading", { name: "Agents" }).waitFor();
+      assert.equal(await comingSoon(phone.page), 0);
+      await phone.context.close();
+    }
   }
 
   // A member who may only read sees everything and is offered no change.
@@ -520,7 +539,8 @@ try {
     await heading(page, shared.titles[1]!).waitFor();
     await page.waitForLoadState("networkidle");
     await page.getByText("Keep the saved total.", { exact: true }).waitFor();
-    await page.getByText("Waiting for deploy", { exact: true }).waitFor();
+    await page.getByText("Manual check", { exact: true }).waitFor();
+    await page.getByText("No deploys are connected to this project.").waitFor();
     for (const name of [
       "Mark fixed",
       "Undo",
@@ -577,6 +597,114 @@ try {
     );
     await context.close();
   }
+  // A live run alone cannot prove deployment. Only the matching recorded
+  // attempt links this fix and the current production event to that run.
+  const issue = shared.ids[1]!;
+  const rule = randomUUID(),
+    blocker = randomUUID(),
+    requestedAt = new Date().toISOString();
+  const commit = "a".repeat(40);
+  await f.pool.query(
+    "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,42,'shop',3,'offline')",
+    [company],
+  );
+  await f.pool.query(
+    `INSERT INTO lux_deployment_rules(id,owner,installation_id,repository_id,repository_name,agent_id)
+    SELECT $2,owner,42,34,'shop/cart',id FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'projectId'=$3 LIMIT 1`,
+    [company, rule, shared.projects[0]],
+  );
+  await f.pool.query(
+    `UPDATE lux_records SET data=data||jsonb_build_object('fixRequest',$3::jsonb)
+    WHERE owner=$1 AND kind='finding' AND id=$2`,
+    [
+      company,
+      issue,
+      {
+        requestedAt,
+        requestedBy: operator,
+        mergedRevision: commit,
+        mergeCommit: commit,
+        mergedRepository: "shop/cart",
+        mergedRepositoryId: 34,
+        mergedAt: requestedAt,
+      },
+    ],
+  );
+  const verify = async (label: string, message: string) => {
+    for (const user of [viewer, operator])
+      for (const width of [320, 390, 1440]) {
+        const { page, context } = await app.page(
+          user,
+          company,
+          width === 320 ? 390 : width,
+          user === viewer ? "dark" : "light",
+        );
+        try {
+          if (width === 320) await page.setViewportSize({ width, height: 844 });
+          await page.goto(new URL("#finding/" + issue, page.url()).href);
+          const block = page.getByRole("region", { name: "Fix check" });
+          await block
+            .getByText(label, { exact: true })
+            .waitFor({ timeout: 6000 });
+          assert.equal(
+            await block.locator("p").first().textContent(),
+            label + " " + message,
+          );
+          assert.equal(
+            await block.getByRole("button", { name: "Undo" }).count(),
+            user === operator ? 1 : 0,
+          );
+          assert.equal(
+            await block.getByRole("button", { name: "Check now" }).count(),
+            user === operator && label !== "Agent busy" ? 1 : 0,
+          );
+          if (user === viewer)
+            assert.equal(await block.getByRole("button").count(), 0);
+          assert.equal(
+            await page.evaluate(
+              () =>
+                document.documentElement.scrollWidth -
+                document.documentElement.clientWidth,
+            ),
+            0,
+          );
+          await page.screenshot({
+            path: `${app.output}/${label}-${user === operator ? "operator" : "viewer"}-${width}.png`,
+          });
+        } finally {
+          await context.close();
+        }
+      }
+  };
+  await verify(
+    "Waiting for deployment",
+    "Lux needs a successful production deployment that includes this fix.",
+  );
+  await f.pool.query(
+    `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result,production_project_id,production_repository_id,production_installation_id,production_sha,production_created_at,production_success_at)
+     VALUES($1,2,3,'queued',$2,34,42,$3,now(),now())`,
+    [rule, shared.projects[0], commit],
+  );
+  await f.pool.query(
+    `INSERT INTO lux_records(owner,kind,id,data)
+     SELECT owner,'run',$2,data||$3::jsonb FROM lux_records WHERE owner=$1 AND kind='run' AND data->>'projectId'=$4 LIMIT 1`,
+    [
+      company,
+      blocker,
+      { id: blocker, state: "running", completedAt: null },
+      shared.projects[0],
+    ],
+  );
+  await verify("Verification pending", "Lux hasn’t started the fix check yet.");
+  await f.pool.query(
+    `INSERT INTO lux_deployment_fix_attempts(rule_id,deployment_id,finding_id,requested_at,retry_at,blocked_by)
+    VALUES($1,2,$2,$3,now(),$4)`,
+    [rule, issue, requestedAt, blocker],
+  );
+  await verify(
+    "Agent busy",
+    "The fix was deployed. Another run is blocking the check.",
+  );
   assert.deepEqual(refused, [], "Nothing is sent that the role cannot do");
   console.log("Findings workspace checks passed.");
 } finally {

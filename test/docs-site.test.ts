@@ -17,6 +17,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import sharp from "sharp";
 import { listed, navigation } from "../docs/lib/navigation.ts";
 import { MOST, find, marks, type IndexedPage } from "../docs/lib/search.ts";
 import { colored } from "../docs/lib/code.ts";
@@ -35,11 +36,16 @@ const slug = (heading: string) =>
     .replace(/\s/g, "-");
 
 test("the API description matches the code that serves the API", () => {
+  const api = JSON.parse(readFileSync(API_FILE, "utf8"));
   assert.deepEqual(
-    JSON.parse(readFileSync(API_FILE, "utf8")),
+    api,
     JSON.parse(docsApi()),
     "Run node scripts/docs-api.ts and bun fmt docs/api.json",
   );
+  const update = api.paths["/account/launch-defaults"].patch;
+  assert.equal(update["x-permission"], "write");
+  assert.equal(update["x-company-permission"], "admin");
+  assert.equal(update["x-company-token"], "Full access");
 });
 
 test("the docs use the product's colors and the homepage's fonts", () => {
@@ -244,6 +250,30 @@ test("search shows titles, then headings, then text, and never a wall", () => {
   );
 });
 
+test("search builds word patterns once per query across pages and sections", (t) => {
+  const pages = ["First", "Second"].map((title) => ({
+    url: `/${title}`,
+    title,
+    group: "Guides",
+    detail: "",
+    headings: [
+      { id: "events", title: "Webhook events" },
+      { id: "setup", title: "Setup" },
+    ],
+    text: [{ id: "setup", words: "Send webhook events." }],
+  }));
+  const patterns = t.mock.method(globalThis, "RegExp");
+  const results = find(pages, "webhooks events");
+  assert.ok(
+    patterns.mock.callCount() <= 2,
+    `Built ${patterns.mock.callCount()} patterns`,
+  );
+  assert.deepEqual(
+    results.map(({ url }) => url),
+    ["/First#events", "/Second#events", "/First#setup", "/Second#setup"],
+  );
+});
+
 test("coloring code keeps every character", () => {
   for (const { file, text } of pages)
     for (const [, language, code] of text.matchAll(
@@ -258,16 +288,21 @@ test("coloring code keeps every character", () => {
       );
 });
 
-test("each picture exists in both themes and says what it shows", () => {
+test("each picture has its size, both themes and a description", async () => {
   for (const { file, text } of pages)
     for (const [picture] of text.matchAll(/<Picture[^>]*\/>/g)) {
       const name = /name="([\w-]+)"/.exec(picture)?.[1];
       assert.match(picture, /alt="[^"]{20,}"/, file);
-      for (const theme of ["dark", "light"])
+      for (const theme of ["dark", "light"]) {
+        const path = join(root, `docs/public/pictures/${name}-${theme}.webp`);
+        assert.ok(existsSync(path), `${file} has no ${theme} picture ${name}`);
+        const { width, height } = await sharp(path).metadata();
         assert.ok(
-          existsSync(join(root, `docs/public/pictures/${name}-${theme}.webp`)),
-          `${file} has no ${theme} picture ${name}`,
+          picture.includes(`width={${width / 2}}`) &&
+            picture.includes(`height={${height / 2}}`),
+          `${file} gives ${name} another size than ${width / 2} by ${height / 2}`,
         );
+      }
     }
 });
 

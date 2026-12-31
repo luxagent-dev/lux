@@ -1,4 +1,15 @@
 "use client";
+import { ConfirmAction } from "./confirmation.tsx";
+import SegmentedControl from "./uiarc/segmented-control/segmented-control";
+import { SearchField } from "./uiarc/search-field/search-field";
+import { MoreIcon } from "./icons";
+import { Handoff } from "./direct-connection";
+import StatusDot from "./uiarc/status-dot/status-dot";
+import ArcButton from "./uiarc/button/button";
+import { ControlTooltip, SettingRoot } from "./ui";
+import { InlineId } from "./ui";
+import { useContext as useInline } from "react";
+import { detailId } from "./settings-detail";
 
 import { ReadError, useRead } from "./read-error.tsx";
 import { workspaceApi } from "./workspace-api.ts";
@@ -12,7 +23,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { AlertRecipient, RequestFn, WebhookStatus } from "./model.ts";
@@ -146,39 +157,53 @@ function ChatDestination({
       workspaceApi(`/api/integrations/notifications/${kind}/start?${params}`),
     );
   };
-  const notificationChoice = (
-    <Select
-      label="Notification choice"
-      value={choice}
-      disabled={busy}
-      onValueChange={(value) => {
-        const next = value as Choice;
-        if (!status?.configured) return setChoice(next);
-        const previous = choice;
-        setChoice(next);
-        if (next === "other") return;
-        void act(
-          async () => {
-            await request("/api/account/webhook/mention", "PUT", {
-              kind,
-              mentionId: next === "me" ? "self" : null,
-            });
-            notify(`${name} notification choice saved.`);
-          },
-          () => setChoice(previous),
-        );
-      }}
-      items={
-        status?.configured
-          ? {
-              channel: "Post in channel",
-              ...(status.canMentionMe ? { me: "Mention me" } : {}),
-              other: "Mention another person",
-            }
-          : { channel: "Post in channel", me: "Mention me" }
-      }
-    />
-  );
+  const notificationChoice =
+    loaded && !status?.configured ? (
+      <div className="channel-settings">
+        <p>New bug alerts</p>
+        <SegmentedControl
+          label="Notification choice"
+          value={choice}
+          options={[
+            { value: "channel", label: "Post in channel" },
+            { value: "me", label: "Mention me" },
+          ]}
+          onValueChange={(next) => setChoice(next as Choice)}
+        />
+      </div>
+    ) : (
+      <Select
+        label="Notification choice"
+        value={choice}
+        disabled={busy}
+        onValueChange={(value) => {
+          const next = value as Choice;
+          if (!status?.configured) return setChoice(next);
+          const previous = choice;
+          setChoice(next);
+          if (next === "other") return;
+          void act(
+            async () => {
+              await request("/api/account/webhook/mention", "PUT", {
+                kind,
+                mentionId: next === "me" ? "self" : null,
+              });
+              notify(`${name} notification choice saved.`);
+            },
+            () => setChoice(previous),
+          );
+        }}
+        items={
+          status?.configured
+            ? {
+                channel: "Post in channel",
+                ...(status.canMentionMe ? { me: "Mention me" } : {}),
+                other: "Mention another person",
+              }
+            : { channel: "Post in channel", me: "Mention me" }
+        }
+      />
+    );
   return (
     <div className="connection-panel-body">
       <p>
@@ -273,19 +298,30 @@ function ChatDestination({
           >
             Send test message
           </Button>
-          <Button
-            variant="secondary-destructive"
-            className="connection-danger"
-            disabled={busy}
-            onClick={() =>
+          <ConfirmAction
+            destructive
+            title={`Disconnect ${name}?`}
+            description={`Lux will stop sending alerts to this destination.`}
+            action="Disconnect"
+            onConfirm={() => {
               void act(async () => {
                 await request(`/api/account/webhook?kind=${kind}`, "DELETE");
                 notify(`${name} disconnected from Lux.`);
-              })
-            }
+              });
+            }}
           >
-            {kind === "slack" ? "Stop Lux alerts" : "Disconnect"}
-          </Button>
+            {(ask) => (
+              <Button
+                variant="secondary-destructive"
+                className="connection-danger"
+                disabled={busy}
+                type="button"
+                onClick={ask}
+              >
+                {kind === "slack" ? "Stop Lux alerts" : "Disconnect"}
+              </Button>
+            )}
+          </ConfirmAction>
         </div>
       ) : (
         <div className="chat-actions">
@@ -609,6 +645,8 @@ function EmailDestination({
 }
 
 export function ConnectionsDialog({
+  manageTrackers = true,
+  manageLinear = true,
   restart,
   notice,
   dismissNotice,
@@ -628,6 +666,8 @@ export function ConnectionsDialog({
   agentId?: string;
   deploymentAgentId?: string;
   restart?: "github" | "linear";
+  manageTrackers?: boolean;
+  manageLinear?: boolean;
   notice?: ReactNode;
   dismissNotice?: () => void;
   canManageEmail: boolean;
@@ -635,7 +675,9 @@ export function ConnectionsDialog({
   projects: Project[];
   hosted: boolean;
 }) {
-  const [activeService, setActiveService] = useState<ServiceId>(
+  const inline = useInline(InlineId) === "connections-dialog";
+  const param = detailId() as ServiceId;
+  const [localService, setActiveService] = useState<ServiceId>(
     restart === "linear"
       ? "linear"
       : (deploymentAgentId || restart === "github") && hosted
@@ -643,9 +685,11 @@ export function ConnectionsDialog({
         : "slack",
   );
   // On a phone the list and the selected service take turns on screen.
-  const [showDetail, setShowDetail] = useState(
+  const activeService = localService;
+  const [localDetail, setShowDetail] = useState(
     Boolean(restart || (deploymentAgentId && hosted)),
   );
+  const showDetail = localDetail;
   const [reported, setReported] = useState<
     Partial<Record<ReportedId, ConnectionSummary>>
   >({});
@@ -771,8 +815,22 @@ export function ConnectionsDialog({
       />
     ),
     webhook: null,
-    linear: <LinearConnection request={request} onSummary={report.linear} />,
-    jira: <JiraConnection request={request} onSummary={report.jira} />,
+    linear: (
+      <LinearConnection
+        compact={inline}
+        manage={manageLinear}
+        request={request}
+        onSummary={report.linear}
+      />
+    ),
+    jira: (
+      <JiraConnection
+        compact={inline}
+        manage={manageTrackers}
+        request={request}
+        onSummary={report.jira}
+      />
+    ),
     deployments: hosted ? (
       <GitHubDeployments
         agentId={deploymentAgentId}
@@ -864,10 +922,12 @@ export function ConnectionsDialog({
             Save destination
           </Button>
           {selected?.configured && kind !== "slack" && kind !== "discord" ? (
-            <Button
-              variant="secondary-destructive"
-              disabled={busy}
-              onClick={() =>
+            <ConfirmAction
+              destructive
+              title={`Remove this destination?`}
+              description={`Lux will stop sending events to ${selected.target || "this destination"}.`}
+              action="Remove destination"
+              onConfirm={() => {
                 void (async () => {
                   setBusy(true);
                   try {
@@ -886,11 +946,20 @@ export function ConnectionsDialog({
                   } finally {
                     setBusy(false);
                   }
-                })()
-              }
+                })();
+              }}
             >
-              Remove destination
-            </Button>
+              {(ask) => (
+                <Button
+                  variant="secondary-destructive"
+                  disabled={busy}
+                  type="button"
+                  onClick={ask}
+                >
+                  Remove destination
+                </Button>
+              )}
+            </ConfirmAction>
           ) : null}
         </div>
       </form>
@@ -902,8 +971,139 @@ export function ConnectionsDialog({
     </div>
   );
   const visible = (id: ServiceId) => summaries[id].state !== "hidden";
+  const [expanded, expand] = useState<ServiceId | undefined>(() =>
+    Object.hasOwn(serviceNames, param) && param !== "linear" && param !== "jira"
+      ? param
+      : undefined,
+  );
+  const [filter, filterBy] = useState("");
+  const matches = (id: ServiceId) =>
+    visible(id) &&
+    serviceNames[id].toLowerCase().includes(filter.trim().toLowerCase());
+  if (inline)
+    return (
+      <div id="connections-dialog" className="direct-providers">
+        <div className="integration-filter">
+          <SearchField
+            hideLabel
+            label="Search connections"
+            value={filter}
+            onValueChange={filterBy}
+            placeholder="Search connections"
+          />
+        </div>
+        {!serviceGroups.some((g) => g.ids.some(matches)) && (
+          <p role="status">No matching connections.</p>
+        )}
+        {serviceGroups.map((group) => {
+          const ids = group.ids.filter(matches);
+          if (!ids.length) return null;
+          return (
+            <section key={group.label} aria-label={group.label}>
+              <h2>{group.label}</h2>
+              {ids.map((id) => {
+                const status = summaries[id],
+                  name = serviceNames[id],
+                  chat = id === "slack" || id === "discord",
+                  tracker = id === "linear" || id === "jira";
+                const connected = status.state === "connected",
+                  open = expanded === id;
+                const direct =
+                  chat &&
+                  (status.state === "off" || status.state === "attention");
+                const action = open
+                  ? "Close"
+                  : direct
+                    ? ""
+                    : id === "webhook" && !connected
+                      ? "Set up"
+                      : "Manage";
+                const actionName = action
+                  ? action + " " + name
+                  : name + " options";
+                return (
+                  <div
+                    key={id}
+                    className="provider-item"
+                    role="group"
+                    aria-label={name}
+                  >
+                    <div className="provider-name">
+                      <ServiceMark id={id} />
+                      <div>
+                        <strong>{name}</strong>
+                        <small>
+                          {connected && (
+                            <StatusDot
+                              size="sm"
+                              status="online"
+                              showLabel={false}
+                              label="Connected"
+                              pulse={false}
+                            />
+                          )}
+                          {summaryDetail(status)}
+                        </small>
+                      </div>
+                    </div>
+                    {tracker ? (
+                      panels[id]
+                    ) : (
+                      <>
+                        {direct && !open && (
+                          <Handoff
+                            service={name}
+                            label={
+                              status.state === "off" ? "Connect" : "Reconnect"
+                            }
+                            path={`/api/integrations/notifications/${id}/start?choice=${statuses.find((item) => item.kind === id)?.mentionsMe ? "me" : "channel"}`}
+                            refresh={refresh}
+                          />
+                        )}
+                        {summaryDetail(status) !== "Not available" && (
+                          <ControlTooltip label={actionName}>
+                            <ArcButton
+                              aria-controls={"settings-" + id}
+                              type="button"
+                              aria-expanded={open}
+                              size="sm"
+                              variant={direct ? "ghost" : "secondary"}
+                              aria-label={actionName}
+                              onClick={() => expand(open ? undefined : id)}
+                            >
+                              {action || <MoreIcon />}
+                            </ArcButton>
+                          </ControlTooltip>
+                        )}
+                        <div
+                          id={"settings-" + id}
+                          className="provider-options"
+                          hidden={!open}
+                        >
+                          {panels[id]}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+              {group.ids.includes("webhook") && webhookError && (
+                <div className="connections-error">
+                  {webhookError.status === 403 && !canManageEmail ? (
+                    <span className="muted">An admin manages bug alerts.</span>
+                  ) : (
+                    <ReadError {...webhookError} />
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })}
+        {error && <p role="alert">{error}</p>}
+      </div>
+    );
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && !busy && close()}>
+    <SettingRoot open onOpenChange={(open) => !open && !busy && close()}>
       <DialogFrame
         id="connections-dialog"
         title="Connections"
@@ -934,11 +1134,13 @@ export function ConnectionsDialog({
                           <button
                             type="button"
                             className="connections-item"
+                            data-return={id}
                             aria-current={
                               activeService === id ? "true" : undefined
                             }
                             onClick={() => {
                               if (restart) dismissNotice?.();
+
                               setActiveService(id);
                               setShowDetail(true);
                             }}
@@ -988,6 +1190,7 @@ export function ConnectionsDialog({
               icon={<PreviousIcon aria-hidden="true" />}
               onClick={() => {
                 if (restart) dismissNotice?.();
+
                 setShowDetail(false);
               }}
             >
@@ -1010,6 +1213,6 @@ export function ConnectionsDialog({
           </div>
         </div>
       </DialogFrame>
-    </Dialog.Root>
+    </SettingRoot>
   );
 }

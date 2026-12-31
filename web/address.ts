@@ -1,4 +1,4 @@
-import { clearConnectionResult } from "../src/page-address.ts";
+import { clearConnectionResult } from "../src/page-query.ts";
 import type { OpenPage } from "../src/open-page.ts";
 /**
  * Changes the address without telling Next. Next replaces these functions on
@@ -18,6 +18,24 @@ const write =
 
 export const pushAddress = write("pushState");
 export const replaceAddress = write("replaceState");
+
+/**
+ * What a run keeps with one history entry: the open finding and the place in
+ * its list. The browser's Navigation API stores it apart from `history.state`,
+ * which Next reads on Back. Older browsers still use `history.state`.
+ */
+type RunEntry = { runFinding?: string; runListTop?: number };
+export const runEntry = (): RunEntry =>
+  ((window.navigation?.currentEntry
+    ? window.navigation.currentEntry.getState()
+    : history.state) as RunEntry | null) ?? {};
+export function saveRunEntry(value: RunEntry, push = false) {
+  const state = { ...runEntry(), ...value };
+  if (window.navigation?.currentEntry) {
+    if (push) History.prototype.pushState.call(history, null, "");
+    window.navigation.updateCurrentEntry({ state });
+  } else history[push ? "pushState" : "replaceState"](state, "");
+}
 
 const routes = new Map<string, string>();
 const queues = new Map<string, string>();
@@ -93,8 +111,10 @@ export function showPath(path: string, address: string, queue?: string) {
   }
   routes.set(routeKey(path), address);
   if (queue) queues.set(routeKey(path), queue);
-  if (location.pathname + location.search + location.hash !== path)
+  if (location.pathname + location.search + location.hash !== path) {
     History.prototype.replaceState.call(history, null, "", path);
+    window.dispatchEvent(new Event("lux:path"));
+  }
 }
 
 export function knownPath() {

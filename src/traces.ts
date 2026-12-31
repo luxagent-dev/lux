@@ -164,11 +164,13 @@ async function saveTraceBody(
   trace: TraceStep,
   body: string,
   secrets: string[],
+  // Workers save one record at a time.
+  together = false,
 ) {
-  const parts = [];
+  const steps: Parameters<Storage["insertTraces"]>[1] = [];
   for (let offset = TRACE_PART; offset < body.length; offset += TRACE_PART) {
     const source = `${trace.source}:part:${offset / TRACE_PART}`;
-    const part = await store.insert("evidence", {
+    steps.push({
       runId: run.id,
       phase: run.phase,
       kind: "trace",
@@ -184,8 +186,13 @@ async function saveTraceBody(
       action: { action: "Saved content part" },
       observation: { body: body.slice(offset, offset + TRACE_PART) },
     });
-    parts.push(part.id);
   }
+  const parts: string[] = [];
+  if (together && steps.length)
+    parts.push(...(await store.insertTraces(run.id, steps)));
+  else
+    for (const step of steps)
+      parts.push((await store.insert("evidence", step)).id);
   const complete = parts.length
     ? {
         ...trace,
@@ -211,7 +218,7 @@ function traceBatch(store: Storage, run: Run, secrets: string[]) {
     if (body.length > TRACE_PART) {
       // Its parts are separate records that it refers to by ID.
       await flush();
-      await saveTraceBody(store, run, trace, body, secrets);
+      await saveTraceBody(store, run, trace, body, secrets, true);
       return;
     }
     steps.push(traceEvidence(run, trace, body, secrets));
@@ -238,6 +245,31 @@ export async function captureSessionTrace(
   );
 }
 
+// A run on a private repository keeps what happened and when, and how much it
+// used, but no commands, file contents or messages: they can hold its code.
+function withoutCode(
+  { preview: _preview, ...trace }: TraceStep,
+  payload: unknown,
+): [TraceStep, unknown] {
+  const item = payload as { type?: unknown; status?: unknown; usage?: unknown };
+  const type = typeof item?.type === "string" ? item.type : trace.type;
+  return [
+    {
+      ...trace,
+      name:
+        trace.type === "tool"
+          ? type.replaceAll("_", " ").slice(0, 60)
+          : trace.name,
+    },
+    {
+      type,
+      status: trace.status,
+      ...(item?.usage ? { usage: item.usage } : {}),
+      note: "Lux does not save the contents of steps that read a private repository.",
+    },
+  ];
+}
+
 async function captureTracePages(
   store: Storage,
   run: Run,
@@ -246,16 +278,12 @@ async function captureTracePages(
   secrets: string[],
 ) {
   const batch = traceBatch(store, run, secrets);
+  const save: typeof batch.save = run.investigation?.private
+    ? (trace, payload) => batch.save(...withoutCode(trace, payload))
+    : batch.save;
   let complete: boolean;
   try {
-    complete = await readTracePages(
-      store,
-      run,
-      api,
-      session,
-      secrets,
-      batch.save,
-    );
+    complete = await readTracePages(store, run, api, session, secrets, save);
   } catch (error) {
     // Keep the steps read before the failure. The next check continues there.
     await batch.flush().catch(() => {});
@@ -307,6 +335,22 @@ async function readTracePages(
   let after = cursor.itemAfter;
   let complete = false;
   const deadline = Date.now() + 8000;
+  const readTurns = (turnAfter?: string | null) =>
+    api
+      .listTurns(
+        session.id,
+        {
+          limit: 100,
+          order: "asc",
+          ...(turnAfter ? { after: turnAfter } : {}),
+        },
+        { timeout: Math.max(1, deadline - Date.now()) },
+      )
+      .catch(traceReadTimeout);
+  // The turns don't depend on the items, so ask for both now.
+  const firstTurns = readTurns(cursor.turnAfter);
+  // The failure is thrown where the turns are used.
+  firstTurns.catch(() => {});
   for (let pageNumber = 0; pageNumber < 4; pageNumber++) {
     if (Date.now() >= deadline) return false;
     const before = after;
@@ -469,17 +513,7 @@ async function readTracePages(
   for (let pageNumber = 0; pageNumber < 4; pageNumber++) {
     if (Date.now() >= deadline) return false;
     const before = turnAfter;
-    const page = await api
-      .listTurns(
-        session.id,
-        {
-          limit: 100,
-          order: "asc",
-          ...(turnAfter ? { after: turnAfter } : {}),
-        },
-        { timeout: Math.max(1, deadline - Date.now()) },
-      )
-      .catch(traceReadTimeout);
+    const page = await (pageNumber ? readTurns(turnAfter) : firstTurns);
     if (!page) return false;
     let pending = false;
     for (const turn of page.data) {
@@ -538,9 +572,11 @@ export async function captureProviderDiagnostics(
   sessionId: string,
   secrets: string[],
 ) {
+  // They can hold a private repository's code.
+  if (run.investigation?.private) return;
   const source = `provider-diagnostics:${sessionId}`;
-  const saved = await store.forRun("evidence", run.id, false);
-  if (saved.some((e) => e.trace?.source === source)) return;
+  if ((await store.forRun("evidence", run.id, false, { source })).length)
+    return;
   let status = "completed";
   let payload: unknown;
   try {
@@ -581,6 +617,9 @@ export async function captureProviderDiagnostics(
         : {}),
     };
   }
+  const saved = run.blockers?.length
+    ? await store.forRun("evidence", run.id, false, { trace: false })
+    : [];
   await saveTrace(
     store,
     run,

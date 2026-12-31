@@ -1,3 +1,4 @@
+import { SearchField } from "./uiarc/search-field/search-field";
 import { ReadError, useRead } from "./read-error.tsx";
 import { dashboardHash, replaceAddress } from "./address.ts";
 import {
@@ -20,6 +21,11 @@ import {
   type WorkspaceRole,
 } from "../src/workspace-roles.ts";
 import type { WorkspaceDetails } from "../src/workspace-inputs.ts";
+import type {
+  ServiceAccountSummary,
+  ServiceTokenSummary,
+} from "../src/service-account-inputs.ts";
+import type { ConnectorView } from "../src/connector-inputs.ts";
 import { date, type RequestFn } from "./model.ts";
 import {
   MailIcon,
@@ -400,6 +406,7 @@ export function WorkspaceMembers({
     description: string,
     action: string,
     destructive?: boolean,
+    details?: ReactNode | Promise<ReactNode>,
   ) => Promise<boolean>;
 }) {
   const [details, setDetails] = useState<WorkspaceDetails>();
@@ -414,18 +421,22 @@ export function WorkspaceMembers({
   const load = useCallback(async () => {
     setDetails(await request<WorkspaceDetails>("/api/workspace"));
   }, [request]);
+  const active = useRef(false);
   useEffect(() => {
+    active.current = true;
     if (dashboardHash().endsWith("?invite"))
       replaceAddress("#workspace/members");
+    return () => {
+      active.current = false;
+    };
   }, []);
   const readError = useRead(load);
-  const act = async (work: () => Promise<void>) => {
+  const act = async (work: () => Promise<void | false>) => {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
-      await work();
-      await load();
+      if ((await work()) !== false) await load();
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not update members.",
@@ -433,6 +444,103 @@ export function WorkspaceMembers({
     } finally {
       setBusy(false);
     }
+  };
+  // What happens to the tokens and connectors a member created, or nothing.
+  const tokenNote = async (
+    memberId: string,
+    action: "remove" | "change-role",
+  ) => {
+    const signal = AbortSignal.timeout(10_000);
+    const serviceTokens = async () => {
+      const { accounts, tokens } = await request<{
+        accounts: ServiceAccountSummary[];
+        tokens: ServiceTokenSummary[];
+      }>(
+        "/api/workspace/service-accounts",
+        "GET",
+        undefined,
+        undefined,
+        signal,
+      );
+      return tokens
+        .filter(
+          (token) =>
+            !token.stopped &&
+            token.creators.some((person) => person.memberId === memberId),
+        )
+        .map((token) => ({
+          id: token.id,
+          name: token.name,
+          detail: accounts.find(
+            (account) => account.id === token.serviceAccountId,
+          )?.name,
+          stops: token.scopes.includes("admin"),
+        }));
+    };
+    const privateConnectors = async () => {
+      const connectors = await request<ConnectorView[]>(
+        "/api/workspace/connectors",
+        "GET",
+        undefined,
+        undefined,
+        signal,
+      );
+      return connectors
+        .filter(
+          (connector) =>
+            !connector.revokedAt &&
+            connector.tokenCreatedBy?.memberId === memberId,
+        )
+        .map((connector) => ({
+          id: connector.id,
+          name: connector.name,
+          detail: "Private connector",
+          stops: false,
+        }));
+    };
+    const results = await Promise.allSettled([
+      serviceTokens(),
+      privateConnectors(),
+    ]);
+    const incomplete = results.some((result) => result.status === "rejected");
+    const items = results.flatMap((result) =>
+      result.status === "fulfilled" ? result.value : [],
+    );
+    if (
+      !incomplete &&
+      (!items.length ||
+        (action === "change-role" && !items.some((item) => item.stops)))
+    )
+      return null;
+    const groups = [true, false].map((stops) => {
+      const group = items.filter((item) => item.stops === stops);
+      const heading = stops ? "Will stop working" : "Will keep working";
+      return group.length ? (
+        <section
+          className="member-token-group"
+          key={heading}
+          aria-label={heading}
+        >
+          <h3>{heading}</h3>
+          <ul className="record-list member-tokens">
+            {group.map((item) => (
+              <li key={item.id}>
+                <span>{item.name}</span>
+                <span>{item.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null;
+    });
+    return (
+      <>
+        {incomplete ? (
+          <p role="alert">Lux couldn’t check all tokens and connectors.</p>
+        ) : null}
+        {groups}
+      </>
+    );
   };
   if (!details)
     return (
@@ -468,14 +576,17 @@ export function WorkspaceMembers({
         ) : null}
       </div>
       {details.members.length > 5 ? (
-        <Input
-          className="members-search"
-          aria-label="Search members"
-          placeholder="Search by email"
-          type="search"
-          value={query}
-          onValueChange={setQuery}
-        />
+        <div className="people-filter">
+          <h2 className="settings-subheading">
+            Members <span>{details.members.length}</span>
+          </h2>
+          <SearchField
+            label="Search members"
+            placeholder="Search by email"
+            value={query}
+            onValueChange={setQuery}
+          />
+        </div>
       ) : null}
       {error ? <Banner variant="error">{error}</Banner> : null}
       {admin && details.directoryEnabled ? (
@@ -510,15 +621,29 @@ export function WorkspaceMembers({
                     value={member.role as WorkspaceRole}
                     disabled={busy}
                     onChange={(role) =>
-                      void act(() =>
-                        request(
+                      void act(async () => {
+                        const note =
+                          member.role === "admin" && role !== "admin"
+                            ? await tokenNote(member.id, "change-role")
+                            : "";
+                        if (!active.current) return false;
+                        if (
+                          note &&
+                          !(await confirmChoice(
+                            `Change ${label} to ${workspaceRoleLabels[role]}?`,
+                            "",
+                            "Change role",
+                            false,
+                            note,
+                          ))
+                        )
+                          return false;
+                        await request(
                           `/api/workspace/members/${member.id}`,
                           "PATCH",
-                          {
-                            role,
-                          },
-                        ),
-                      )
+                          { role },
+                        );
+                      })
                     }
                   />
                 ) : (
@@ -566,19 +691,19 @@ export function WorkspaceMembers({
                         <DropdownMenu.Item
                           variant="danger"
                           onClick={() =>
-                            void confirmChoice(
-                              `Remove ${label}?`,
-                              "They lose access to this workspace right away. Their runs and findings stay.",
-                              "Remove",
-                              true,
-                            ).then((yes) => {
-                              if (yes)
-                                void act(() =>
-                                  request(
-                                    `/api/workspace/members/${member.id}`,
-                                    "DELETE",
-                                  ),
-                                );
+                            void act(async () => {
+                              const yes = await confirmChoice(
+                                `Remove ${label}?`,
+                                "They lose access to this workspace right away. Their runs and findings stay.",
+                                "Remove",
+                                true,
+                                tokenNote(member.id, "remove"),
+                              );
+                              if (!yes) return false;
+                              await request(
+                                `/api/workspace/members/${member.id}`,
+                                "DELETE",
+                              );
                             })
                           }
                         >
@@ -669,14 +794,23 @@ export function WorkspaceMembers({
                       ) : null}
                       <DropdownMenu.Item
                         variant="danger"
-                        onClick={() =>
+                        onClick={async () => {
+                          if (
+                            !(await confirmChoice(
+                              `Cancel the invitation for ${invite.email}?`,
+                              "The invitation link will stop working.",
+                              "Cancel invitation",
+                              true,
+                            ))
+                          )
+                            return;
                           void act(() =>
                             request(
                               `/api/workspace/invitations/${invite.id}`,
                               "DELETE",
                             ),
-                          )
-                        }
+                          );
+                        }}
                       >
                         Cancel invitation
                       </DropdownMenu.Item>

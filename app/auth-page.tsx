@@ -75,10 +75,13 @@ const early = `{
 export default function AuthPage({
   children,
   hostedFlow,
+  signedIn,
   redirectUrl,
 }: {
   children: ReactNode;
   hostedFlow?: "sign-in" | "sign-up";
+  /** The page is only for someone who is signed in. */
+  signedIn?: boolean;
   /** Where someone goes after signing in, once safeAuthRedirect has checked it. */
   redirectUrl?: string;
 }) {
@@ -88,7 +91,11 @@ export default function AuthPage({
       <script dangerouslySetInnerHTML={{ __html: early }} />
       <AccountHistory />
       {/* The hosted service's site and policies do not apply to a self-hosted server. */}
-      <AccountPage hosted={hosted} redirectUrl={redirectUrl}>
+      <AccountPage
+        hosted={hosted}
+        signedIn={signedIn}
+        redirectUrl={redirectUrl}
+      >
         {hostedFlow ? (
           <>
             <noscript>

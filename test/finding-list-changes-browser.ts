@@ -6,6 +6,7 @@
 // refuses.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/finding-list-changes-browser.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -174,266 +175,264 @@ const staysOnScreen = async (
 };
 
 try {
-  for (const [label, user, workspace, ids] of [
-    ["personal", owner, "", personal],
-    ["company", owner, company, shared],
-  ] as const)
-    for (const width of [1440, 390]) {
-      const { page, context } = await app.page(
-        user,
-        workspace,
-        width,
-        workspace ? "light" : "dark",
-      );
-      page.setDefaultTimeout(10_000);
-      const at = `${label} ${width}`;
-      const row = (index: number) =>
-        page.locator(`.finding-list-row[data-finding-id="${ids[index]}"]`);
+  for (const [[label, user, workspace, ids], width] of releaseCases(
+    [
+      ["personal", owner, "", personal],
+      ["company", owner, company, shared],
+    ] as const,
+    [1440, 390],
+  )) {
+    const { page, context } = await app.page(
+      user,
+      workspace,
+      width,
+      workspace ? "light" : "dark",
+    );
+    page.setDefaultTimeout(10_000);
+    const at = `${label} ${width}`;
+    const row = (index: number) =>
+      page.locator(`.finding-list-row[data-finding-id="${ids[index]}"]`);
 
-      await check(
-        `${at}: the filter menu stays while its list shrinks`,
-        async () => {
-          await list(page);
-          const menu = await openFindingsMenu(page);
-          await menu
-            .getByRole("menuitemcheckbox", { name: "Unread only" })
-            .click();
-          await page.waitForFunction(
-            () => document.querySelectorAll(".finding-list-row").length === 2,
-          );
-          await onScreen(page, menu, "The filter menu");
-          await page.screenshot({
-            path: `${app.output}/${label}-${width}-menu.png`,
-          });
-          await menu
-            .getByRole("menuitemcheckbox", { name: "Unread only" })
-            .click();
-          await page.waitForFunction(
-            (n) => document.querySelectorAll(".finding-list-row").length === n,
-            count,
-          );
-          await onScreen(page, menu, "The filter menu, list back,");
-          await page.keyboard.press("Escape");
-          await menu.waitFor({ state: "detached" });
-        },
-      );
-
-      if (width === 1440) {
-        for (const surface of [
-          "workspace menu",
-          "preferences submenu",
-          "project select",
-        ])
-          await check(
-            `${at}: the ${surface} stays when a scrolled page gets shorter`,
-            async () => {
-              await list(page);
-              const select = surface === "project select";
-              if (select) {
-                await pickInFindingsMenu(page, "More filters");
-                await page
-                  .getByRole("combobox", { name: "Filter by project" })
-                  .waitFor();
-              }
-              const top = await page.evaluate(() => {
-                const spacer = document
-                  .querySelector(".app-main")!
-                  .appendChild(document.createElement("div"));
-                spacer.id = "extra-rows";
-                spacer.style.height = "3000px";
-                window.scrollTo(0, 900);
-                return window.scrollY;
-              });
-              assert(top > 0, "The page scrolled");
-              let item: Locator;
-              if (select) {
-                await page
-                  .getByRole("combobox", { name: "Filter by project" })
-                  .click();
-                item = page.getByRole("option", { name: "Shop", exact: true });
-              } else {
-                await page.locator(".lux-sidebar .workspace-switcher").click();
-                item = page
-                  .locator(
-                    ".workspace-switcher-menu[data-open] [role=menuitem]",
-                  )
-                  .first();
-                if (surface === "preferences submenu") {
-                  await page
-                    .getByRole("menuitem", { name: "Preferences" })
-                    .press("ArrowRight");
-                  item = page.getByRole("menuitemradio", {
-                    name: "System",
-                    exact: true,
-                  });
-                }
-              }
-              await item.waitFor();
-              await onScreen(page, item, surface);
-              const moved = await item.evaluate((row) => {
-                const before = row.getBoundingClientRect();
-                // Hit-test before the menu has a frame to reposition itself.
-                const scroll = window.scrollY;
-                document.getElementById("extra-rows")!.remove();
-                const hit = document.elementFromPoint(
-                  before.x + before.width / 2,
-                  before.y + before.height / 2,
-                );
-                return {
-                  scroll,
-                  by: row.getBoundingClientRect().top - before.top,
-                  scrolled: window.scrollY,
-                  landed: row.contains(hit),
-                };
-              });
-              await page.keyboard.press("Escape");
-              if (surface !== "workspace menu")
-                await page.keyboard.press("Escape");
-              assert(moved.scroll > 0, "The page was still scrolled");
-              assert.equal(moved.scrolled, 0);
-              assert(
-                Math.abs(moved.by) <= 1,
-                `The ${surface} moved by ${moved.by}px`,
-              );
-              assert(moved.landed, "The click still lands on the same item");
-            },
-          );
-      }
-      await check(`${at}: every menu stays when the page changes`, async () => {
+    await check(
+      `${at}: the filter menu stays while its list shrinks`,
+      async () => {
         await list(page);
-        await staysOnScreen(page, "Filter", async () => {
-          await openFindingsMenu(page);
-        });
-        await staysOnScreen(page, "Severity", async () => {
-          await openFindingsMenu(page);
-          await openFindingsSubmenu(page, /^Severity/);
-          await page.getByRole("menuitemradio", { name: "High" }).waitFor();
-        }).catch(async (cause) => {
-          // Escape closes a menu inside a menu first.
-          if (!/detached/.test(String(cause))) throw cause;
-          await page.keyboard.press("Escape");
-          await page.getByRole("menu").first().waitFor({ state: "detached" });
-        });
-        const top = width === 390 ? ".mobile-topbar" : ".lux-sidebar";
-        await staysOnScreen(page, "Workspace", () =>
-          page.locator(`${top} .workspace-switcher`).click(),
-        );
-        await staysOnScreen(page, "New run", () =>
-          page
-            .locator(top)
-            .getByRole("button", { name: "Run an agent", exact: true })
-            .click(),
-        );
-        if (width === 1440)
-          await staysOnScreen(page, "Row", async () => {
-            await row(0).hover();
-            await row(0)
-              .getByRole("button", { name: /^Actions for/ })
-              .click();
-          });
-        await page.goto(new URL(`#finding/${ids[5]}`, page.url()).toString());
-        await staysOnScreen(page, "More actions", () =>
-          page
-            .getByRole("button", { name: "More actions", exact: true })
-            .click(),
-        );
-        await staysOnScreen(
-          page,
-          "State",
-          () =>
-            page.getByRole("combobox", { name: "State", exact: true }).click(),
-          "listbox",
-        );
-      });
-
-      if (width === 1440) {
-        await check(`${at}: Enter opens what was typed`, async () => {
-          await list(page);
-          await page.keyboard.press("ControlOrMeta+k");
-          const box = page.getByRole("combobox", { name: /^Search findings/ });
-          await box.waitFor();
-          await page
-            .getByRole("option", { name: "Finding 1", exact: true })
-            .waitFor();
-          // The new results are still on their way when Enter is pressed.
-          let release = () => {};
-          const held = new Promise<void>((resolve) => (release = resolve));
-          await page.route("**/api/findings/search", async (route) => {
-            if (route.request().postData()?.includes('"search":"runs"'))
-              await held;
-            await route.fallback();
-          });
-          await page.keyboard.type("runs");
-          await page.keyboard.press("Enter");
-          await page.waitForURL(/#runs$/, { timeout: 5000 }).finally(release);
-        });
-
-        await check(`${at}: the sidebar counts at once`, async () => {
-          await list(page);
-          const counts = (unread: number) =>
-            page.waitForFunction(
-              (text) =>
-                document.querySelector("#findings-nav")?.textContent === text,
-              `Findings${unread}`,
-              { timeout: 5000 },
-            );
-          await counts(2);
-          await pickInRowMenu(page, row(0), "Manage…");
-          const dialog = page.getByRole("dialog");
-          await dialog
-            .getByRole("combobox", { name: "State", exact: true })
-            .click();
-          await page
-            .getByRole("option", { name: /progress/i })
-            .waitFor()
-            .catch(() => undefined);
-          await page.keyboard.press("Escape");
-          await dialog.getByRole("combobox", { name: /^Snooze/ }).click();
-          await page.getByRole("option").nth(1).click();
-          await dialog
-            .getByRole("button", { name: "Save changes", exact: true })
-            .click();
-          await counts(1);
-        });
-        // Put it back for the checks that count rows.
-        await f.pool.query(
-          "UPDATE lux_records SET data=data-'snoozedUntil' WHERE kind='finding' AND id=$1",
-          [ids[0]],
-        );
-      }
-
-      await check(`${at}: Back keeps the place after a reload`, async () => {
-        await page.goto("about:blank");
-        await page.goBack();
-        await list(page);
-        await row(40).scrollIntoViewIfNeeded();
-        await page.waitForTimeout(200);
-        // Beside a finding the list scrolls on its own.
-        const scroller = width === 1440 ? ".finding-inbox-list" : "html";
-        const top = await page
-          .locator(scroller)
-          .evaluate((element) => element.scrollTop);
-        assert(top > 200, `The list was scrolled to ${top}`);
-        await row(40).getByRole("link").click();
-        await page
-          .getByRole("heading", { name: "Finding 41", level: 1 })
-          .waitFor();
-        await page.reload();
-        await page
-          .getByRole("heading", { name: "Finding 41", level: 1 })
-          .waitFor();
-        await page.waitForLoadState("networkidle");
-        await page.goBack();
-        await row(40).waitFor();
+        const menu = await openFindingsMenu(page);
+        await menu
+          .getByRole("menuitemcheckbox", { name: "Unread only" })
+          .click();
         await page.waitForFunction(
-          ([scroller, top]) =>
-            Math.abs(document.querySelector(scroller)!.scrollTop - top) <= 1,
-          [scroller, top] as const,
-          { timeout: 5000 },
+          () => document.querySelectorAll(".finding-list-row").length === 2,
         );
-      });
-      await context.close();
+        await onScreen(page, menu, "The filter menu");
+        await page.screenshot({
+          path: `${app.output}/${label}-${width}-menu.png`,
+        });
+        await menu
+          .getByRole("menuitemcheckbox", { name: "Unread only" })
+          .click();
+        await page.waitForFunction(
+          (n) => document.querySelectorAll(".finding-list-row").length === n,
+          count,
+        );
+        await onScreen(page, menu, "The filter menu, list back,");
+        await page.keyboard.press("Escape");
+        await menu.waitFor({ state: "detached" });
+      },
+    );
+
+    if (width === 1440) {
+      for (const surface of [
+        "workspace menu",
+        "preferences submenu",
+        "project select",
+      ])
+        await check(
+          `${at}: the ${surface} stays when a scrolled page gets shorter`,
+          async () => {
+            await list(page);
+            const select = surface === "project select";
+            if (select) {
+              await pickInFindingsMenu(page, "More filters");
+              await page
+                .getByRole("combobox", { name: "Filter by project" })
+                .waitFor();
+            }
+            const top = await page.evaluate(() => {
+              const spacer = document
+                .querySelector(".app-main")!
+                .appendChild(document.createElement("div"));
+              spacer.id = "extra-rows";
+              spacer.style.height = "3000px";
+              window.scrollTo(0, 900);
+              return window.scrollY;
+            });
+            assert(top > 0, "The page scrolled");
+            let item: Locator;
+            if (select) {
+              await page
+                .getByRole("combobox", { name: "Filter by project" })
+                .click();
+              item = page.getByRole("option", { name: "Shop", exact: true });
+            } else {
+              await page.locator(".lux-sidebar .workspace-switcher").click();
+              item = page
+                .locator(".workspace-switcher-menu[data-open] [role=menuitem]")
+                .first();
+              if (surface === "preferences submenu") {
+                await page
+                  .getByRole("menuitem", { name: "Preferences" })
+                  .press("ArrowRight");
+                item = page.getByRole("menuitemradio", {
+                  name: "System",
+                  exact: true,
+                });
+              }
+            }
+            await item.waitFor();
+            await onScreen(page, item, surface);
+            const moved = await item.evaluate((row) => {
+              const before = row.getBoundingClientRect();
+              // Hit-test before the menu has a frame to reposition itself.
+              const scroll = window.scrollY;
+              document.getElementById("extra-rows")!.remove();
+              const hit = document.elementFromPoint(
+                before.x + before.width / 2,
+                before.y + before.height / 2,
+              );
+              return {
+                scroll,
+                by: row.getBoundingClientRect().top - before.top,
+                scrolled: window.scrollY,
+                landed: row.contains(hit),
+              };
+            });
+            await page.keyboard.press("Escape");
+            if (surface !== "workspace menu")
+              await page.keyboard.press("Escape");
+            assert(moved.scroll > 0, "The page was still scrolled");
+            assert.equal(moved.scrolled, 0);
+            assert(
+              Math.abs(moved.by) <= 1,
+              `The ${surface} moved by ${moved.by}px`,
+            );
+            assert(moved.landed, "The click still lands on the same item");
+          },
+        );
     }
+    await check(`${at}: every menu stays when the page changes`, async () => {
+      await list(page);
+      await staysOnScreen(page, "Filter", async () => {
+        await openFindingsMenu(page);
+      });
+      await staysOnScreen(page, "Severity", async () => {
+        await openFindingsMenu(page);
+        await openFindingsSubmenu(page, /^Severity/);
+        await page.getByRole("menuitemradio", { name: "High" }).waitFor();
+      }).catch(async (cause) => {
+        // Escape closes a menu inside a menu first.
+        if (!/detached/.test(String(cause))) throw cause;
+        await page.keyboard.press("Escape");
+        await page.getByRole("menu").first().waitFor({ state: "detached" });
+      });
+      const top = width === 390 ? ".mobile-topbar" : ".lux-sidebar";
+      await staysOnScreen(page, "Workspace", () =>
+        page.locator(`${top} .workspace-switcher`).click(),
+      );
+      await staysOnScreen(page, "New run", () =>
+        page
+          .locator(top)
+          .getByRole("button", { name: "Run an agent", exact: true })
+          .click(),
+      );
+      if (width === 1440)
+        await staysOnScreen(page, "Row", async () => {
+          await row(0).hover();
+          await row(0)
+            .getByRole("button", { name: /^Actions for/ })
+            .click();
+        });
+      await page.goto(new URL(`#finding/${ids[5]}`, page.url()).toString());
+      await staysOnScreen(page, "More actions", () =>
+        page.getByRole("button", { name: "More actions", exact: true }).click(),
+      );
+      await staysOnScreen(
+        page,
+        "State",
+        () =>
+          page.getByRole("combobox", { name: "State", exact: true }).click(),
+        "listbox",
+      );
+    });
+
+    if (width === 1440) {
+      await check(`${at}: Enter opens what was typed`, async () => {
+        await list(page);
+        await page.keyboard.press("ControlOrMeta+k");
+        const box = page.getByRole("combobox", { name: "Search", exact: true });
+        await box.waitFor();
+        await page
+          .getByRole("option", { name: "Finding 1", exact: true })
+          .waitFor();
+        // The new results are still on their way when Enter is pressed.
+        let release = () => {};
+        const held = new Promise<void>((resolve) => (release = resolve));
+        await page.route("**/api/findings/search", async (route) => {
+          if (route.request().postData()?.includes('"search":"runs"'))
+            await held;
+          await route.fallback();
+        });
+        await page.keyboard.type("runs");
+        await page.keyboard.press("Enter");
+        await page.waitForURL(/#runs$/, { timeout: 5000 }).finally(release);
+      });
+
+      await check(`${at}: the sidebar counts at once`, async () => {
+        await list(page);
+        const counts = (unread: number) =>
+          page.waitForFunction(
+            (text) =>
+              document.querySelector("#findings-nav")?.textContent === text,
+            `Findings${unread}`,
+            { timeout: 5000 },
+          );
+        await counts(2);
+        await pickInRowMenu(page, row(0), "Manage…");
+        const dialog = page.getByRole("dialog");
+        await dialog
+          .getByRole("combobox", { name: "State", exact: true })
+          .click();
+        await page
+          .getByRole("option", { name: /progress/i })
+          .waitFor()
+          .catch(() => undefined);
+        await page.keyboard.press("Escape");
+        await dialog.getByRole("combobox", { name: /^Snooze/ }).click();
+        await page.getByRole("option").nth(1).click();
+        await dialog
+          .getByRole("button", { name: "Save changes", exact: true })
+          .click();
+        await counts(1);
+      });
+      // Put it back for the checks that count rows.
+      await f.pool.query(
+        "UPDATE lux_records SET data=data-'snoozedUntil' WHERE kind='finding' AND id=$1",
+        [ids[0]],
+      );
+    }
+
+    await check(`${at}: Back keeps the place after a reload`, async () => {
+      await page.goto("about:blank");
+      await page.goBack();
+      await list(page);
+      await row(40).scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+      // Beside a finding the list scrolls on its own.
+      const scroller = width === 1440 ? ".finding-inbox-list" : "html";
+      const top = await page
+        .locator(scroller)
+        .evaluate((element) => element.scrollTop);
+      assert(top > 200, `The list was scrolled to ${top}`);
+      await row(40).getByRole("link").click();
+      await page
+        .getByRole("heading", { name: "Finding 41", level: 1 })
+        .waitFor();
+      await page.reload();
+      await page
+        .getByRole("heading", { name: "Finding 41", level: 1 })
+        .waitFor();
+      await page.waitForLoadState("networkidle");
+      await page.goBack();
+      await row(40).waitFor();
+      await page.waitForFunction(
+        ([scroller, top]) =>
+          Math.abs(document.querySelector(scroller)!.scrollTop - top) <= 1,
+        [scroller, top] as const,
+        { timeout: 5000 },
+      );
+    });
+    await context.close();
+  }
 
   for (const width of [1440, 390]) {
     const { page, context } = await app.page(viewer, company, width, "dark");

@@ -4,6 +4,16 @@ import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
+// These hosted cases share the repository check's disposable PostgreSQL.
+export const automationTests = [
+  "test/enterprise-directory.ts",
+  "test/enterprise-service-accounts.ts",
+  "test/enterprise-run-admission.ts",
+  "test/repository-admission.test.ts",
+  "test/regression-hosted.test.ts",
+  "test/repair-hosted.test.ts",
+];
+
 async function inputs(entryPoints, platform) {
   const { metafile } = await build({
     entryPoints,
@@ -26,8 +36,11 @@ export async function pageSelector() {
     inputs(
       [
         "test/repository-finding-browser.ts",
+        "test/docs-pictures.ts",
         "test/connect-repository-browser.ts",
+        "test/credits-first-browser.ts",
         "test/repository-investigation.test.ts",
+        ...automationTests,
       ],
       "node",
     ),
@@ -62,6 +75,7 @@ export async function pageSelector() {
       changed.some(
         (path) =>
           repository.has(path) ||
+          /^(app\/demo|docs\/public\/pictures)\//.test(path) ||
           /^(test\/offline-openai\.ts|scripts\/(ci-repository|build-native-browser)\.mjs)$/.test(
             path,
           ),
