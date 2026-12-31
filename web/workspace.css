@@ -10001,7 +10001,6 @@ code.run-log-address {
   border-top: 0;
 }
 
-
 .run-logs-tab {
   grid-template-columns: minmax(0, 1fr);
   font-size: var(--text-menu);
@@ -10026,7 +10025,9 @@ code.run-log-address {
 .request-ticks g {
   cursor: pointer;
 }
-.request-ticks g:is(:hover, :focus-visible, [aria-pressed="true"]) line:last-child {
+.request-ticks
+  g:is(:hover, :focus-visible, [aria-pressed="true"])
+  line:last-child {
   stroke-width: 4;
 }
 .request-ticks g:focus-visible {
