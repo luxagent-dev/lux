@@ -21,12 +21,18 @@ import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
-import { checkInvestigationReceipt } from "./investigation-recovery.ts";
+import { enterpriseStorage } from "./enterprise-storage.ts";
+import {
+  checkInvestigationReceipt,
+  recoverInvestigation,
+} from "./investigation-recovery.ts";
 import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
 import { testMatrix } from "../scripts/test-cases.mjs";
 
 const f = await enterpriseFixture("connect-repository");
+const storage = await enterpriseStorage();
 const github = publicGithub({
+  "acme/storefront": ["main", "release"],
   "northwind/invoices": ["main", "next", "release/2.x"],
   "northwind/busy": [
     "main",
@@ -127,6 +133,12 @@ const setup = (page: Page) =>
 try {
   const operator = await account("operator");
   await checkInvestigationReceipt(f, operator.user, operator.workspace);
+  for (const width of [390, 1440]) {
+    for (const role of [undefined, "operator"] as const) {
+      const { user, workspace } = await account(role);
+      await recoverInvestigation(f, app, user, workspace, width);
+    }
+  }
   await Promise.all(
     (
       [
@@ -636,10 +648,12 @@ try {
       });
       const start = form.getByRole("button", { name: "Start investigation" });
       await start.click();
-      await form.getByText("Lux did not answer. Try again.").waitFor();
+      const retrySave = form.getByRole("button", { name: "Try again" });
+      await retrySave.waitFor();
       assert.equal((await agents()).length, 1);
       await shot("lost-answer");
-      await start.click();
+      await retrySave.click();
+      await page.getByRole("button", { name: "Open investigation" }).click();
       await form.waitFor({ state: "detached" });
       const [only, ...others] = await agents();
       assert.equal(others.length, 0);
@@ -652,14 +666,19 @@ try {
       await page.reload();
       await open("northwind/invoices");
       await start.click();
-      await form.getByText("Lux did not answer. Try again.").waitFor();
+      await retrySave.waitFor();
+      await page.keyboard.press("Escape");
+      await form.waitFor({ state: "detached" });
+      await open("northwind/invoices");
       await form.getByLabel("Cost limit (USD)").fill("9");
       await start.click();
-      await form
-        .getByText(/^Lux already saved this investigation when you tried/)
-        .waitFor();
+      const recovered = page.getByRole("dialog", {
+        name: "Investigation saved",
+      });
+      await recovered.getByText("9.00", { exact: true }).waitFor();
       assert.equal((await agents()).length, 2);
-      await form.getByRole("button", { name: "Cancel" }).click();
+      await page.keyboard.press("Escape");
+      await recovered.waitFor({ state: "detached" });
 
       // An app is not a page on GitHub.
       const invoices = (await agents()).find(
@@ -801,5 +820,6 @@ try {
 } finally {
   github.restore();
   await app.close();
+  await storage.close();
   await f.close();
 }
