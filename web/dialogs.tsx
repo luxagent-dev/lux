@@ -11,7 +11,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { motionTokensV2 } from "./uiarc/lib/motion-tokens";
 import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { CheckIcon as DoneMark } from "./icons";
-import { SettingRoot } from "./ui";
+import { InlineId, SettingRoot } from "./ui";
 import { ReadError, useRead } from "./read-error.tsx";
 import { VerificationTimeDefault } from "./verification-time-default.tsx";
 import { availableProviderKeyAlias } from "../src/provider-key-inputs.ts";
@@ -38,6 +38,7 @@ import {
 } from "../src/run-limits.ts";
 import {
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -487,6 +488,7 @@ export function OpenAISettingsDialog({
     "idle" | "saving" | "removing" | "defaulting"
   >("idle");
   const [retry, setRetry] = useState(0);
+  const inline = useContext(InlineId) === "openai-editor";
   const busy = mutation !== "idle";
   useEffect(() => {
     let active = true;
@@ -557,7 +559,14 @@ export function OpenAISettingsDialog({
         );
         setKey("");
         await refresh();
-        close();
+        if (inline) {
+          // The settings page has no window to close. Show the saved list.
+          setSelection(
+            action === "removing" ? "" : adding ? alias : selectedId,
+          );
+          setName(null);
+          setRetry((value) => value + 1);
+        } else close();
       }
     } catch (cause) {
       setError(
