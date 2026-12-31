@@ -1,3 +1,4 @@
+import { middayTimeZone } from "./midday-time-zone.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -754,6 +755,7 @@ try {
       viewport,
       colorScheme,
       reducedMotion: "reduce",
+      timezoneId: middayTimeZone(),
       ...(viewport.width < 600 ? { hasTouch: true, isMobile: true } : {}),
     });
     await context.route(`${clerk.issuer}/**`, (route) => route.abort());
@@ -1028,6 +1030,7 @@ try {
   const page = await browser.newPage({
     viewport: desktop,
     reducedMotion: "reduce",
+    timezoneId: middayTimeZone(),
   });
   await page.goto(`${local.origin}/#agents`);
   await sortList(page);
