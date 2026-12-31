@@ -1,10 +1,10 @@
 ---
-title: Lux and Playwright
-summary: Turn a bug Lux found into a test that catches it if it comes back.
-description: See how Lux found a broken filter and how a Playwright test can catch the same bug if it returns.
+title: Keep a fixed bug from coming back
+summary: Turn the steps in a finding into a Playwright test, or ask Lux to check the fix.
+description: See how Lux found a broken filter, and how to turn the steps in a finding into a Playwright test or a check that Lux repeats.
 ---
 
-Give Lux a goal, such as finding a model by provider. Lux chooses steps in your app and reports what went wrong. With Playwright, you write the steps and the result you expect, then run that check again whenever the app changes.
+Every finding has the steps that show the bug. Put them in a test, and you will know if the bug returns.
 
 ## What Lux found
 
@@ -14,7 +14,7 @@ On Model release dates, Lux chose DeepSeek in the provider filter. The catalog h
 
 The filter asked for `deepseek-ai`. The catalog used `deepseek`. [Watch the search before and after the fix](/blog/bugs-lux-found#model-release-dates).
 
-## How to check the fix
+## Write the test
 
 If your project already uses Playwright, start with the steps in the Lux finding. For this filter, the check selects DeepSeek, runs the search and counts the rows whose names start with `deepseek/`.
 
@@ -34,3 +34,15 @@ test("the DeepSeek filter finds models", async ({ page }) => {
 ```
 
 The test found zero rows before the fix and seven after it. If the catalog changes often, use a fixed set of models for the test so a new release won’t break it.
+
+## Or ask Lux to check the fix
+
+For a bug Lux found in a running app, it tries the steps again. For a bug it found by reading code, it reads the current code again without running it.
+
+Connect [your coding agent](/guides/claude-code-and-codex) to Lux, then send this.
+
+```text
+Save the last bug Lux found as a regression check, and run it now.
+```
+
+You can run the check again after any change. Each run uses an AI model, which costs money. Lux can't save a bug it found on a pull request's preview this way.
