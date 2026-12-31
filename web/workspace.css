@@ -12688,6 +12688,10 @@ a.finding-log-row:hover {
 .finding-fix-panel > h3 {
   margin: 0;
 }
+.finding-fix-panel > .expired-review-link {
+  justify-self: end;
+  text-decoration: none;
+}
 .fix-heading {
   display: flex;
   width: 100%;

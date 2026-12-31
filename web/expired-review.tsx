@@ -13,7 +13,8 @@ export function ExpiredReview({ url }: { url?: string }) {
       </p>
       {url ? (
         <LinkButton
-          variant="secondary"
+          variant="primary"
+          className="expired-review-link"
           href={url}
           target="_blank"
           rel="noreferrer"
