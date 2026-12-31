@@ -1,0 +1,9 @@
+Lux finds bugs in your code while you sleep
+Choose a repository, and Lux will:
+Read the code
+Look for bugs and double-check each one
+Show you the lines that are wrong and how to fix them
+Connect GitHub
+Or enter a public repository
+[https://github.com/owner/repository]
+Continue

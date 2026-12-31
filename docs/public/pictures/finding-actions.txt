@@ -1,0 +1,32 @@
+}
+src/orders/create.ts:41-42
+const subtotalCents = sum(lines.map((line) => line.cents * line.quantity));
+const totalCents = applyDiscount(subtotalCents, discount);
+Evidence
+8:05 PM
+Report
+Agent report /acme/storefront/blob/main/src/orders/update.ts
+Found in a run of acme/storefront, 1d ago.
+Steps to reproduce
+Place an order for $100.00 with the code WELCOME10. It costs $90.00.
+Change the delivery note and save.
+The order now costs $81.00.
+Suggested fix
+Start from order.subtotalCents, the price before the discount, when updateOrder calculates the total.
+Create Linear issue
+Triage
+Mark fixed
+Priority, assignee and tags
+Add note
+Snooze finding
+Not a bug
+Copy link
+Copy page address
+Copy report
+Download report
+Choose a Linear team
+Link a Linear issue
+GitHub issue
+Jira issue
+Verify
+Save as regression test
