@@ -163,7 +163,7 @@ export async function saveIssueRoute(
       value.tracker === "jira",
     "This tracker only supports manual creation.",
   );
-  await store.get("project", id);
+  const project = await store.get("project", id);
   const selected = (await destinations(store, value.tracker)).find(
     (o) =>
       o.destination === value.destination && o.connection === value.connection,
@@ -173,6 +173,12 @@ export async function saveIssueRoute(
     "Choose a private destination available to this workspace.",
     409,
   );
+  if (selected.tracker === "github")
+    ensure(
+      issueAllowedIn(githubIssueRestriction(project), selected.label),
+      "Choose this project's private repository for GitHub drafts.",
+      409,
+    );
   await privateDestination(store, selected);
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);

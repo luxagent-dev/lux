@@ -12,9 +12,9 @@ import {
 
 export function githubIssueRestriction(
   project: Project | undefined,
-  finding: Finding,
+  finding?: Finding,
 ) {
-  return project?.privateRepository || isPrivateFinding(finding)
+  return project?.privateRepository || (finding && isPrivateFinding(finding))
     ? { privateRepository: (project && projectRepository(project)) ?? "" }
     : {};
 }
