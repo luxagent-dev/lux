@@ -592,7 +592,7 @@ async function checkTurns(t: TestContext, f: Fixture) {
   // One workspace has 30 times due, 30 others have one each.
   const busy = await workspace(f);
   for (let i = 0; i < 30; i++) await busy.agent(at);
-  const others = [];
+  const others: Workspace[] = [];
   for (let i = 0; i < 30; i++) {
     const w = await workspace(f);
     await w.agent(at);
@@ -614,7 +614,7 @@ async function checkTurns(t: TestContext, f: Fixture) {
   for (const w of others) assert.equal(await w.runs(), 1);
 
   // A workspace that joins later waits behind those already in the queue.
-  const late = [];
+  const late: Workspace[] = [];
   for (let i = 0; i < 20; i++) {
     const w = await workspace(f);
     await w.agent({ ...at, due: at.now - 5000 });
