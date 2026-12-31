@@ -704,6 +704,83 @@ html[data-signed-in] .landing .bar .for-members {
     caret-color: #f4f4f2;
   }
 
+  .console-report {
+    container-type: inline-size;
+    overflow-wrap: anywhere;
+  }
+  @container (max-width: 20rem) {
+    .console-report .finding-actions {
+      gap: 0.25rem;
+      font-size: max(0.8125rem, 13px);
+    }
+    .console-report .finding-actions > button:not([data-tip]) {
+      padding-inline: 0.5rem;
+      gap: 0.25rem;
+    }
+  }
+  @container (max-width: 18rem) {
+    .console-report .finding-actions > button .finding-workflow-mark {
+      display: none;
+    }
+  }
+  .console-report .finding-content > section {
+    margin-top: 2rem;
+    border-top: 1px solid var(--console-line);
+    padding-block: 1rem;
+  }
+  .console-report .finding-content h3 {
+    color: var(--console-name);
+    font-family: var(--font-ui);
+    font-size: inherit;
+    font-weight: 500;
+  }
+  .console-report .finding-impact,
+  .console-report .reproduction-steps {
+    margin-top: 0.75rem;
+    line-height: 1.5;
+  }
+  .console-report .reproduction-steps {
+    display: grid;
+    gap: 0.5rem;
+    list-style: decimal;
+    padding-left: 1.25rem;
+  }
+  .console-report .reproduction-steps li::marker,
+  .console-report .finding-comparison h3 {
+    color: #858585;
+    font-weight: 400;
+  }
+  .console-report .finding-comparison {
+    display: grid;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+  }
+  .console-report .finding-comparison p {
+    margin-top: 0.25rem;
+    font-family: var(--font-sans);
+    font-size: 1.125rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    line-height: 1.35;
+    color: #a4a4a2;
+  }
+  /* On a wide screen the wrong line of the first finding shows without scrolling. */
+  @media (width >= 64rem) {
+    .console-report .finding-content > section {
+      margin-top: 1rem;
+    }
+    .console-report .finding-impact,
+    .console-report .reproduction-steps {
+      margin-top: 0.5rem;
+    }
+    .console-report .finding-comparison {
+      margin-top: 0.25rem;
+    }
+  }
+  .console-report .finding-observed p {
+    color: var(--color-danger);
+  }
+
   /* The console's scrolling views. At either end the page scrolls on. */
   .console-main {
     scrollbar-width: thin;

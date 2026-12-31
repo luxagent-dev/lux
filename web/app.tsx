@@ -1,4 +1,5 @@
 "use client";
+import { navigationItems } from "./navigation-items.ts";
 import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { FindingActivity } from "./finding-activity";
 import { createPortal } from "react-dom";
@@ -186,7 +187,6 @@ import {
   VerifyFixIcon,
   PreviousIcon,
   NextIcon,
-  PullRequestIcon,
   BillingIcon,
   SettingsIcon,
   BugIcon,
@@ -593,12 +593,6 @@ if (typeof window !== "undefined") {
 // How long a run read started from a resting pointer stays usable.
 const RUN_PRELOAD_MS = 10000;
 
-const navigationItems = [
-  { path: "findings", label: "Findings", icon: BugIcon },
-  { path: "agents", label: "Agents", icon: AgentIcon },
-  { path: "reviews", label: "Reviews", icon: PullRequestIcon },
-  { path: "runs", label: "Runs", icon: HistoryIcon },
-] as const;
 // A section's code starts loading when someone points at or focuses its
 // link, so it is usually ready by the click. A failed early load is ignored
 // here; opening the section reports it as before.
