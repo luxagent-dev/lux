@@ -48165,11 +48165,19 @@
       "number": 2121,
       "head": "ff111f9130b2e0be413392b56b45aa31a7c334af",
       "devSha": "ff111f9130b2e0be413392b56b45aa31a7c334af",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-31T19:42:27.033Z",
       "requestedAt": "2026-12-31T19:42:11.000Z",
       "separateRelease": false,
-      "checkId": 164194924769
+      "checkId": 164194924769,
+      "base": "667163d2006fcf35fcc6d8015d160b13bbab448d",
+      "candidate": {
+        "sha": "13296ce757bda6bac8a670c9b00838a01afbf4a1",
+        "tree": "36f4115d8086c9bdaeef761b77022fac01239ab5",
+        "base": "667163d2006fcf35fcc6d8015d160b13bbab448d",
+        "head": "ff111f9130b2e0be413392b56b45aa31a7c334af",
+        "branch": "lux-queue/candidate/2121-ff111f9130b2-667163d2006f"
+      }
     }
   ],
   "release": null,
