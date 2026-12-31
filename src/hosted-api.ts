@@ -2920,6 +2920,7 @@ async function handleHostedAPI(
           maxScheduledCostCents: input.maxScheduledCostCents,
           scheduleDisabledReason: undefined,
           nextRunAt: archivedAt ? undefined : initialScheduleTime(input),
+          scheduleWaitingSince: undefined,
         };
         const agents = await store.projectAgents(project.id);
         return sendAgent(

@@ -57,7 +57,7 @@ test(
             completedAt: new Date().toISOString(),
           });
       };
-      return { store, create, start, release };
+      return { user, store, create, start, release };
     }
     for (const [first, second] of [
       [undefined, "main"],
@@ -268,6 +268,41 @@ test(
         assert.equal((await store.list("run")).length, 3);
       },
     );
+    for (const delay of [10000, 2 * 60 * 60000]) {
+      await t.test(
+        `editing a waiting schedule to start ${delay / 1000} seconds from now gives it a fresh wait`,
+        async (t) => {
+          const { user, store, create, start, release } = await workspace();
+          t.after(release);
+          assert.equal((await start(await create("main"))).status, 201);
+          const id = await create("main");
+          const original = Date.now() - 2 * 60 * 60000;
+          await store.update("agent", id, {
+            intervalMinutes: 1440,
+            nextRunAt: original,
+          });
+          await enqueueScheduled(store, id);
+          const waiting = await store.get("agent", id);
+          assert.equal(waiting.scheduleWaitingSince, original);
+          const due = Date.now() + delay;
+          assert.equal(due < waiting.nextRunAt!, delay === 10000);
+          const edit = await f.call(user, "/agents/" + id, "PUT", {
+            ...waiting,
+            intervalMinutes: 60,
+            scheduleStartAt: new Date(due).toISOString(),
+          });
+          assert.equal(edit.status, 200, JSON.stringify(edit.data));
+          assert.equal(edit.data.nextRunAt, due);
+          t.mock.method(Date, "now", () => due);
+          await enqueueScheduled(store, id);
+          const saved = await store.get("agent", id);
+          assert.equal(saved.skippedScheduledRuns, undefined);
+          assert.equal(saved.scheduleWaitingSince, due);
+          assert.equal(edit.data.scheduleWaitingSince, undefined);
+          assert.equal((await store.list("run")).length, 1);
+        },
+      );
+    }
     await t.test(
       "a schedule keeps its due time and starts once the branch is free",
       async (t) => {
