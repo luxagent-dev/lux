@@ -210,11 +210,7 @@ import {
 import { repairStatus } from "./repair.ts";
 import { settleRepairForRetry } from "./repair-settle.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
-import {
-  PRIVATE_FIX_MESSAGE,
-  repairGithub,
-  validateRepairRepository,
-} from "./repair-github.ts";
+import { PRIVATE_FIX_MESSAGE, repairRepository } from "./repair-github.ts";
 import { runStartSchema, evidenceDetail } from "./domain.ts";
 import { runDetailSince } from "./run-detail-updates.ts";
 import { runRecordsSince } from "./run-records-since.ts";
@@ -2022,10 +2018,7 @@ async function handleHostedAPI(
       409,
     );
     if (settings.enabled)
-      await validateRepairRepository(
-        await repairGithub(store, settings),
-        settings.repository,
-      );
+      await repairRepository(store, settings, settings.repository);
     await store.update("project", project.id, {
       repairSettings: settings,
       repairEnabledAt: settings.enabled

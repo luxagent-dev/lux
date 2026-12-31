@@ -2,7 +2,8 @@
 // commit and the requester one after another; a changed base or pull request is
 // reported as something else, or something is written; a slow answer is not
 // waited for, so the fix is claimed before every read is done; an unread failure
-// ends the process.
+// ends the process; the signing rules of both branches are read one after another,
+// or one of them is missed.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -12,14 +13,21 @@ import type { Run } from "../src/domain.ts";
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const sha = (letter: string) => letter.repeat(40);
 
-async function publish(changes: Record<string, unknown> = {}) {
+async function publish(
+  changes: Record<string, unknown> = {},
+  // The branches with a signing rule, for a fix from a connected GitHub app.
+  signed?: string[],
+) {
   const id = randomUUID();
   const branch = `lux/fix-${randomUUID()}`;
   let run = {
     id,
     state: "running",
     deadline: Date.now() + 60000,
-    snapshot: { project: {}, agent: {} },
+    snapshot: {
+      project: signed ? { repairSettings: { installationId: 42 } } : {},
+      agent: {},
+    },
     repairRequesterId: 73,
     repair: {
       findingId: randomUUID(),
@@ -43,6 +51,8 @@ async function publish(changes: Record<string, unknown> = {}) {
   } as unknown as Run;
   let open = 0,
     most = 0,
+    rules = 0,
+    mostRules = 0,
     claimedDuring = -1;
   const writes: string[] = [];
   const store = {
@@ -126,6 +136,14 @@ async function publish(changes: Record<string, unknown> = {}) {
           ? { ...pull, head: { ref: branch, sha: sha("d") } }
           : { sha: sha("d") };
       }
+      const rule = path.match(/\/rules\/branches\/([^?]+)/)?.[1];
+      if (rule) {
+        mostRules = Math.max(mostRules, ++rules);
+        await pause(20);
+        rules--;
+        const name = decodeURIComponent(rule) === "main" ? "base" : "fix";
+        return signed!.includes(name) ? [{ type: "required_signatures" }] : [];
+      }
       asked.push(path);
       most = Math.max(most, ++open);
       // The requester's profile is the slowest answer.
@@ -136,7 +154,7 @@ async function publish(changes: Record<string, unknown> = {}) {
       return answer;
     },
   ).catch((error: Error) => error);
-  return { result, most, writes, asked, claimedDuring, commit, run };
+  return { result, most, mostRules, writes, asked, claimedDuring, commit, run };
 }
 
 test("publishing a fix asks GitHub what it can together", async () => {
@@ -175,5 +193,19 @@ test("publishing a fix asks GitHub what it can together", async () => {
     assert.deepEqual(unhandled, []);
   } finally {
     process.off("unhandledRejection", note);
+  }
+});
+
+test("publishing a fix reads both branches' signing rules together", async () => {
+  for (const signed of [[], ["base"], ["fix"], ["base", "fix"]]) {
+    const { result, mostRules, commit } = await publish({}, signed);
+    assert(!(result instanceof Error), String(result));
+    assert.equal(mostRules, 2);
+    // GitHub signs a commit only when Lux leaves its identities out.
+    assert.equal(
+      commit.author === undefined,
+      signed.length > 0,
+      String(signed),
+    );
   }
 });
