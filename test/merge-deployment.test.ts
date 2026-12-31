@@ -193,6 +193,9 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
   const due = async () => (await f.pool.query(productionCheckDueSql)).rowCount;
   let installation = 10;
   t.afterEach(async () => {
+    // These subtests complete synthetic runs without worker settlement.
+    // Keep the real monthly cap, but don't carry reservations into another case.
+    await f.pool.query("DELETE FROM lux_usage WHERE owner='__platform__'");
     await f.pool.query("UPDATE lux_deployment_rules SET enabled=false");
     await f.pool.query(
       "UPDATE lux_records SET data=data || '{\"state\":\"completed\"}'::jsonb WHERE kind='run' AND data->>'state'='queued'",
@@ -1341,6 +1344,36 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
       assert.equal((await fix.checks()).length, 0);
       assert.equal((await event(15)).fix_checks, 0);
       assert.equal(await due(), 0);
+    },
+  );
+  await t.test(
+    "the platform cap prevents a check without spending a slot",
+    async () => {
+      const { store, publish, deploy, finish, event } = await setup();
+      const fix = await publish(26);
+      await fix.merged(time());
+      await deploy(16, time(1));
+      await finish(16);
+      await store.query(
+        "INSERT INTO lux_platform_limits(owner,monthly_cents) VALUES('__platform__',500)",
+      );
+      try {
+        await dispatch(noHostedWorkers);
+        assert.equal((await fix.checks()).length, 0);
+        assert.equal((await event(16)).fix_checks, 0);
+        assert.equal(
+          (
+            await store.query(
+              "SELECT cents FROM lux_usage WHERE owner='__platform__'",
+            )
+          ).rows[0].cents,
+          500,
+        );
+      } finally {
+        await store.query(
+          "DELETE FROM lux_platform_limits WHERE owner='__platform__'",
+        );
+      }
     },
   );
   await t.test(
