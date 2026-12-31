@@ -86,9 +86,12 @@ try {
     assert.equal(settings.evidenceDays, 7);
     assert.equal(settings.retainScreenshots, false);
     await page.getByLabel("Run ID", { exact: true }).fill(randomUUID());
-    page.once("dialog", (dialog) => dialog.accept());
     await page
       .getByRole("button", { name: "Delete run data", exact: true })
+      .click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Delete run", exact: true })
       .click();
     await page.getByText("run not found.", { exact: true }).waitFor();
     // Audit the settled page, after the request re-enables the controls.
@@ -102,9 +105,12 @@ try {
       [],
     );
     await page.getByLabel("Run ID", { exact: true }).fill(run.id);
-    page.once("dialog", (dialog) => dialog.accept());
     await page
       .getByRole("button", { name: "Delete run data", exact: true })
+      .click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Delete run", exact: true })
       .click();
     await page.getByText("Waiting for cleanup", { exact: true }).waitFor();
     // Audit the settled page, after the request re-enables the controls.

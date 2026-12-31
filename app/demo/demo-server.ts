@@ -1,3 +1,5 @@
+import { matchesRunHistory } from "../../src/run-history.ts";
+import { regressionOutcome } from "../../src/regression-result.ts";
 import {
   findingTagsSchema,
   hasFindingTag,
@@ -176,6 +178,15 @@ export function createServer(db: Db, onChange: () => void) {
   const repeatBugCount = (runId: string) =>
     db.findings.filter((item) => item.runId === runId && repeatBugFinding(item))
       .length;
+  const runFindingTitle = (item: Run) => {
+    const id =
+      item.repair?.findingId ??
+      item.nativeCheck?.findingId ??
+      item.fixCheck?.findingId;
+    return id
+      ? db.findings.find((finding) => finding.id === id)?.title
+      : undefined;
+  };
   const runSummary = (item: Run) => ({
     id: item.id,
     agentId: item.agentId,
@@ -187,9 +198,16 @@ export function createServer(db: Db, onChange: () => void) {
     projectId: item.snapshot.project.id,
     agentName: item.snapshot.agent.name,
     completedAt: item.completedAt,
-    fixCheck: item.fixCheck,
+    projectName: item.snapshot.project.name,
+    uncertainWrite: item.uncertainWrite,
+    regressionResult:
+      item.snapshot.agent.nativeRegression || item.snapshot.agent.regression
+        ? regressionOutcome(item)
+        : undefined,
+    fixCheck: item.nativeCheck || item.fixCheck,
     fixResult: item.fixResult,
     repairFindingId: item.repair?.findingId,
+    findingTitle: runFindingTitle(item),
     repairResult: item.repairResult,
     newBugs: newBugCount(item.id),
     repeatBugs: repeatBugCount(item.id),
@@ -321,9 +339,11 @@ export function createServer(db: Db, onChange: () => void) {
               item.state,
               item.stopReason,
               item.snapshot.agent.name,
+              runFindingTitle(item),
             ]),
         )
-        .map(runSummary);
+        .map(runSummary)
+        .filter((run) => matchesRunHistory(run, input));
     if (kind === "finding")
       items = newest(db.findings)
         .filter(
@@ -2767,6 +2787,8 @@ export function createServer(db: Db, onChange: () => void) {
     if (path === "/api/integrations/github/start") {
       connectGithub();
       const returnTo = target.searchParams.get("returnTo");
+      if (!agentId && returnTo === "create-agent")
+        return { search: "", hash: "agents/create" };
       if (!agentId && (returnTo === "reviews" || returnTo === "checks"))
         return { search: "", hash: returnTo };
       if (

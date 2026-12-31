@@ -54,13 +54,13 @@ In **Workspace settings**, open **Issue tracking** and choose a project. In a co
 - Choose a private [Linear](/linear) team to create issues or link existing ones.
 - Choose the connected [Jira](/jira) space to create issues there. The space must block anonymous access.
 - Choose a private **GitHub** repository to open drafts. If the project checks a private repository, choose that same repository. Review and submit each draft on GitHub.
-- Choose **Lux only** to keep new findings in Lux.
+- Choose **None** to stop creating external issues for this project. Every finding stays in Lux regardless of your choice.
 
 Until you save a choice, the project's existing shortcuts and Linear default still work. Changing the tracker keeps existing links in place. Lux never copies issues between trackers.
 
 Creation starts on **Manually**. Open a reported finding to review the issue before sending it. The issue includes the finding code or ID, severity and a link to Lux. The report, source code, notes and evidence stay in Lux.
 
-For Linear or Jira, you can choose **High and critical** or **All confirmed**. The count shows how many unlinked findings from the last 30 days match. **Preview issue contents** shows an example without sending it. Only new confirmations after you save can create issues automatically. Hosted reports qualify when a second check reproduces the bug. Choosing a tracker never starts a check. A changed connection needs a new selection.
+For Linear or Jira, you can choose **High and critical** or **All confirmed findings**. The count shows how many unlinked findings from the last 30 days match. **Preview issue contents** shows an example without sending it. Only new confirmations after you save can create issues automatically. Hosted reports qualify when a second check reproduces the bug. Choosing a tracker never starts a check. A changed connection needs a new selection.
 
 If a request is unconfirmed, use **Check for issue** to look for the original. In Jira, you can also enter the issue key from the original space to recover the link. Lux retries temporary outages before sending, and stops if the tracker might have received the issue.
 

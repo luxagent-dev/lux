@@ -19,6 +19,18 @@ export async function openSettingsMenu(page: Page) {
 /** Opens one setting by the name people see. */
 export async function openSetting(page: Page, name: string) {
   const starts = new RegExp(`^${name}(?:\\s|$)`);
+  const current = page.locator(".workspace-settings-nav");
+  if (!isPhone(page) && (await current.isVisible())) {
+    const dest = name === "Workspace settings" ? /^General$/ : starts;
+    const target = current
+      .getByRole("link", { name: dest })
+      .or(current.getByRole("button", { name: dest }));
+    if (await target.count()) {
+      await target.click();
+      return;
+    }
+    await page.locator(".settings-exit").click();
+  }
   await openSettingsMenu(page);
   if (isPhone(page)) {
     await page
@@ -57,4 +69,14 @@ export async function chooseTheme(
   await page.locator(MENU).click();
   await page.getByRole("menuitem", { name: "Preferences" }).click();
   await page.getByRole("menuitemradio", { name: theme, exact: true }).click();
+}
+
+/** Navigate inside Settings, including the grouped phone picker. */
+export async function selectSetting(page: Page, name: string) {
+  const nav = page.getByRole("navigation", { name: "Workspace settings" });
+  if ((page.viewportSize()?.width ?? 1440) < 900)
+    await nav
+      .getByRole("combobox", { name: "Settings page" })
+      .selectOption({ label: name });
+  else await nav.getByRole("link", { name, exact: true }).click();
 }

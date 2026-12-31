@@ -43,13 +43,18 @@ test(
       });
       return id;
     };
-    const bug = async (projectId: string, state = "completed") => {
+    const bug = async (
+      projectId: string,
+      state = "completed",
+      fixPreference?: string,
+    ) => {
       const id = randomUUID(),
         runId = randomUUID();
       await save("run", {
         id: runId,
         createdAt: hours(80),
         agentId: randomUUID(),
+        fixPreference,
         state,
         snapshot: { project: { id: projectId } },
       });
@@ -59,6 +64,7 @@ test(
         projectId,
         createdAt: hours(80),
         status: "confirmed",
+        severity: "high",
       });
       return id;
     };
@@ -103,6 +109,33 @@ test(
       await bug(busy);
       assert.deepEqual(await tried(), [], "three fixes in a day is the limit");
 
+      const limited = await project({
+        repairSettings: { enabled: true, dailyLimit: 1 },
+      });
+      await fix(limited, hours(2));
+      await bug(limited);
+      assert.deepEqual(await tried(), [], "respect the lower daily limit");
+      const budgeted = await project({
+        repairSettings: {
+          enabled: true,
+          dailyBudgetCents: 550,
+          maxCostCents: 100,
+        },
+      });
+      await fix(budgeted, hours(3));
+      await bug(budgeted);
+      assert.deepEqual(
+        await tried(),
+        [],
+        "missing historical cost reserves the maximum",
+      );
+      await bug(shop, "completed", "manual");
+      await bug(shop, "completed", "critical");
+      assert.deepEqual(
+        await tried(),
+        [],
+        "the source run can narrow eligibility",
+      );
       const quiet = await project();
       for (const age of [1, 23, 25, 48]) await fix(quiet, hours(age));
       const other = `clerk:user_${randomUUID()}`;
@@ -114,6 +147,17 @@ test(
       await bug(await project({ repairSettings: { enabled: false } }));
       await bug(await project({ repairEnabledAt: hours(70) }));
       assert.deepEqual(await tried(), [], "automatic fixes were off");
+
+      const criticalOnly = await project({
+        repairSettings: { enabled: true, minimumSeverity: "critical" },
+      });
+      const critical = await bug(criticalOnly);
+      await store.update("finding", critical, { severity: "critical" });
+      for (let i = 0; i < 20; i++) {
+        const newer = await bug(criticalOnly);
+        await store.update("finding", newer, { severity: "low" });
+      }
+      assert.deepEqual(await tried(), [critical], "skip newer ineligible bugs");
 
       const calm = await project();
       const next = await bug(calm);

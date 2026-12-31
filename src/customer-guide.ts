@@ -65,7 +65,7 @@ export const customerGuide = {
   repairs:
     "Enable draft fixes with PUT /projects/{id}/repairs. This permits bounded fix runs for new bugs after source cleanup. The GitHub app needs Contents and Pull requests write permission. No automatic merge is available. Request changes on a Lux PR sends commit-bound feedback to another bounded run; at most three versions are permitted. GET the project repair status for run IDs and PR links.",
   reviewQueue:
-    "Connect GitHub in the browser, then GET /reviews for account installations. POST /reviews/repositories with {installationId,page} lists permitted repositories. POST /reviews/search with {installationId,repository,page,number?} returns open PRs and exact-commit visual evidence. The optional number includes that PR when it is outside the selected page. Fetch private media URLs from that feed with the same API token; video GET requests support Range headers. POST /reviews/decision requires the review scope and {installationId,repository,number,sha,action,requestId,feedback?}. Actions are merge, deny, or changes. Reuse the same requestId UUID after an uncertain response. Merges require a ready PR, matching evidence, successful checks, and GitHub branch rules. Required merge queues remain on GitHub.",
+    "Connect GitHub in the browser, then GET /reviews for account installations. POST /reviews/repositories with {installationId,page} lists permitted repositories. POST /reviews/search with {installationId,repository,page,number?} lists open pull requests created by Lux in this workspace. Evidence can be null. Include number and changes:{sha,page} for changed files, plus conversation and up to 100 commits on the first page. Direct lookups can also report a closed or merged pull request, or return stale without a comparison when the published commit has changed. Missing publication records exclude a pull request from the queue and decisions. The optional number includes that PR when it is outside the selected page. Fetch private media URLs from that feed with the same API token; video GET requests support Range headers. POST /reviews/decision requires the review scope and {installationId,repository,number,sha,action,requestId,feedback?,location?,targetBranch?}. Use comment with feedback and optional location:{path,line,side} (LEFT or RIGHT) to post on GitHub, or approve or request_changes (with feedback) for a formal GitHub review of another author’s non-draft pull request. Set targetBranch to require the same target at submission. Use ready to mark a draft ready on GitHub. Use merge to squash a ready pull request, deny to close it or changes to request a revision. Reuse the same requestId UUID after an uncertain response. Merges require a ready PR, matching evidence, successful checks, and GitHub branch rules. Required merge queues remain on GitHub. An authorized merge can start one paid fix check for the published revision with run access. For a running app with deployment rules, Lux waits for a successful production deployment that includes the merged commit. GitHub merge notifications use the existing automation permissions. Only a successful check confirms the fix.",
   settingsAdvice:
     "Small models and tight limits often miss bugs. Unless the user asks for something else, use a model whose group in GET /models is recommended or stronger, at least its suggestedCostCents, and at least 60 minutes. Creating, changing, copying, checking or starting an agent below that still works, and the response adds settingsAdvice: {warnings: [{setting, message}], recommended: {model, maxMinutes, maxCostCents}}. Tell the user what it says before you start a run, and start with the low settings only if they want them. Preflight also lists it as a Run settings check with status warning; ready stays true. No settingsAdvice means the settings are fine.",
   launchDefaults:
@@ -821,7 +821,7 @@ export const customerGuide = {
       "GET",
       "/operator/overview",
       "observe",
-      "Read whether production Lux is healthy: a status headline, request, error and latency series, grouped recent errors and warnings, synthetic check results, metered database compute hours against their daily budget, background work and run activity, with the runs Lux could not finish counted by reason. No check starts a run, so a healthy status does not show that runs work: read work.data.runs.lastSucceededAt for when one last succeeded, and synthetics.data.latest.full.checkedAt for when the API, MCP and sign-in were last checked. window is 15m, 1h (default), 6h, 24h or 7d. Results are cached for 10 seconds to 5 minutes by window. Requires a platform operator and observe scope.",
+      "Read whether production Lux is healthy: a status headline, request, error and latency series, grouped recent errors and warnings, synthetic check results, metered database compute hours against their daily budget, background work and run activity, with the runs Lux could not finish counted by reason. Traffic includes p50, p95 and p99 latency. The comparison covers the same elapsed portion of the preceding window. Server failures are grouped by status and route where available. Current job samples include agent IDs, states and start times. No check starts a run, so a healthy status does not show that runs work: read work.data.runs.lastSucceededAt for when one last succeeded, and synthetics.data.latest.full.checkedAt for when the API, MCP and sign-in were last checked. window is 15m, 1h (default), 6h, 24h or 7d. Results are cached for 10 seconds to 5 minutes by window. Requires a platform operator and observe scope.",
     ],
     [
       "GET",
@@ -917,13 +917,13 @@ export const customerGuide = {
       "POST",
       "/reviews/search",
       "read",
-      "List PRs with comparison evidence for their current commit",
+      "List Lux fixes and read comments, commits, checks and changed files for a published revision",
     ],
     [
       "POST",
       "/reviews/decision",
       "review",
-      "Request changes, close, or merge the exact reviewed PR commit",
+      "Mark a Lux draft ready, comment, request changes, approve, close or merge the exact reviewed commit",
     ],
     [
       "GET",
@@ -935,7 +935,7 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/repairs",
       "credentials",
-      "Enable or disable draft fixes. Body: enabled, optional installationId, maxMinutes (1-20), maxCostCents (1-500). At most three automatic attempts per project per day. Required when enabled: repository (owner/name from the connected GitHub app). Optional: startScript (default dev), buildScript, checkScripts (default [test]), sourcePaths (default [src]).",
+      "Enable or disable draft fixes. Body: enabled, optional installationId, maxMinutes (1-20), maxCostCents (1-500). Optional automatic draft restrictions: manualOnly, minimumSeverity (low, medium, high, critical), findingType (new or regression), dailyLimit (1-3), dailyBudgetCents (1-1500 projected), agentRules (agent UUID to critical or manual). Attempts in the last 24 hours count toward both limits. revisionLimit (1-3) includes the first attempt. Use If-Match with the GET revision to reject stale edits. Required when enabled: repository (owner/name from the connected GitHub app). Optional: startScript (default dev), buildScript, checkScripts (default [test]), sourcePaths (default [src]).",
     ],
     [
       "POST",
@@ -1256,7 +1256,7 @@ export const customerGuide = {
       "POST",
       "/history/search",
       "read",
-      "Read a bounded page of projects, agents, runs, or finding summaries. Supply kind, optional projectId, agentId, search or exact name, pageSize up to 100, and nextCursor or previousCursor as cursor to continue. With kind:'run', add runOutcomes, a list of findings, failed, active, passed or stopped, to keep only runs with those results. New inserts appear after refreshing the first page.",
+      "Read a bounded page of projects, agents, runs, or finding summaries. Supply kind, optional projectId, agentId, search or exact name, pageSize up to 100, and nextCursor or previousCursor as cursor to continue. For runs, search matches agent names and linked finding titles. With kind:'run', add runOutcomes, a list of findings, failed, active, passed or stopped, to keep only runs with those results. Filter runs independently by runType (Scan, Verify, Fix), runState, runResult (Bugs found, No bugs found, Bug still present, Fix verified, PR opened, Inconclusive), startedFrom (inclusive) and startedBefore (exclusive). Use UTC timestamps for both bounds. New inserts appear after refreshing the first page.",
     ],
     [
       "GET",
@@ -1338,7 +1338,7 @@ export const customerGuide = {
       "POST",
       "/agents/{id}/runs",
       "run",
-      "Start one run; body may be empty. paymentMethod is customer_key (default, your provider key) or prepaid (Lux credits, Claude models only). 201 returns the run. 202 means scope overlap or temporary hosted/workspace/project capacity: agent.queuedStart names the reason and stable request ID. Waiting reserves no run resources. Repeated starts preserve the first request and its billing selection. Cancel before replacing it. Admission rechecks the original requester's current role, token/session, policy, and unchanged agent settings; it never substitutes workspace automation. Waiting expires after the maximum run duration plus one hour, and transient failures stop after five attempts.",
+      "Start one run. The body may be empty. Optional fixPreference (manual or critical) restricts automatic drafting for this run only. paymentMethod is customer_key (default, your provider key) or prepaid (Lux credits, Claude models only). 201 returns the run. 202 means scope overlap or temporary hosted/workspace/project capacity: agent.queuedStart names the reason and stable request ID. Waiting reserves no run resources. Repeated starts preserve the first request and its billing selection. Cancel before replacing it. Admission rechecks the original requester's current role, token/session, policy, and unchanged agent settings; it never substitutes workspace automation. Waiting expires after the maximum run duration plus one hour, and transient failures stop after five attempts.",
     ],
     [
       "DELETE",

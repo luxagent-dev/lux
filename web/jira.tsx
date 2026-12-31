@@ -1,4 +1,7 @@
 "use client";
+import { useUnsavedChanges } from "./use-unsaved-changes";
+import { Options } from "./direct-connection";
+import ArcButton from "./uiarc/button/button";
 
 import { JiraRecovery } from "./jira-recovery.tsx";
 import { ReadError, useRead } from "./read-error.tsx";
@@ -30,14 +33,22 @@ const projectLabel = (status: Extract<Status, { connected: true }>) =>
   `${status.projectName} (${status.projectKey})`;
 
 export function JiraConnection({
+  compact = false,
+  manage = true,
+  direct = false,
+  afterSave,
   request,
   onSummary,
 }: {
   request: RequestFn;
   onSummary: ReportSummary;
+  compact?: boolean;
+  manage?: boolean;
+  direct?: boolean;
+  afterSave?: () => void;
 }) {
   const [status, setStatus] = useState<Status>();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(direct);
   const [form, setForm] = useState({
     siteUrl: "",
     email: "",
@@ -72,6 +83,7 @@ export function JiraConnection({
     try {
       setStatus(await action());
       setEditing(false);
+      afterSave?.();
       setForm((value) => ({ ...value, apiToken: "" }));
     } catch (cause) {
       setError(
@@ -90,6 +102,38 @@ export function JiraConnection({
     disabled: busy,
     onValueChange: (value: string) => setForm({ ...form, [key]: value }),
   });
+  useUnsavedChanges(
+    compact && editing && !busy && Object.values(form).some(Boolean),
+  );
+  if (compact && !editing)
+    return (
+      <>
+        {manage && status && (
+          <ArcButton
+            size="sm"
+            variant="secondary"
+            aria-label={status.connected ? "Change Jira" : "Connect Jira"}
+            disabled={busy}
+            onClick={() => setEditing(true)}
+          >
+            {status.connected ? "Change" : "Connect"}
+          </ArcButton>
+        )}
+        {manage && status?.connected && (
+          <Options
+            service="Jira"
+            busy={busy}
+            disconnect={() =>
+              void act(() =>
+                request<Status>("/api/integrations/jira", "DELETE"),
+              )
+            }
+          />
+        )}
+        {readError && <ReadError {...readError} />}
+        {error && <p role="alert">{error}</p>}
+      </>
+    );
   return (
     <div className="connection-panel-body">
       {!editing ? (
@@ -157,7 +201,10 @@ export function JiraConnection({
             <Button
               variant="secondary"
               disabled={busy}
-              onClick={() => setEditing(false)}
+              onClick={() => {
+                setEditing(false);
+                setForm({ ...form, apiToken: "" });
+              }}
             >
               Cancel
             </Button>

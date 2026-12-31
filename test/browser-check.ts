@@ -327,42 +327,104 @@ try {
     await scrollbars.close();
   }
   assert.deepEqual(errors, []);
-  // Filter tabs space their labels evenly, however short a label is, and
-  // each tab still takes a 44px tap.
+  // The run list keeps headings aligned and filters keyboard accessible.
   {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
     });
     await page.goto(`${app.origin}/#runs`);
-    const tabs = page.locator(".lux-filter-tabs > button");
+    await page.locator(".run-row").first().waitFor();
+    const edges = await page.evaluate(() => {
+      const columns = (selector: string) =>
+        Array.from(document.querySelector(selector)!.children, (el, i) => {
+          const box = el.getBoundingClientRect();
+          return Math.round(i < 5 ? box.left : box.right);
+        });
+      return { head: columns(".run-head"), row: columns(".run-row") };
+    });
+    assert.equal(edges.head.length, 7);
+    assert.deepEqual(edges.head, edges.row);
+    const filter = page.getByRole("button", { name: "Filter", exact: true });
+    await filter.press("Enter");
+    await page
+      .getByRole("dialog")
+      .getByRole("combobox", { name: "Outcome" })
+      .waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await filter.click();
+    const from = page.getByLabel("From", { exact: true });
+    // A year typed directly into the field can exceed the picker maximum.
+    await from.evaluate((input: HTMLInputElement) => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      setter.call(input, "12026-01-01");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.equal(await from.inputValue(), "12026-01-01");
+    await page.getByRole("button", { name: "Apply", exact: true }).click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    assert.equal(await filter.count(), 1);
+    receipts.push({ check: "run-columns", edges });
+    await page.close();
+  }
+  // Check text spacing on desktop and the full tap target on touch screens.
+  for (const hasTouch of [false, true]) {
+    const page = await browser.newPage({
+      viewport: { width: hasTouch ? 390 : 1440, height: 900 },
+      hasTouch,
+    });
+    await page.goto(`${app.origin}/#search`);
+    await page.getByPlaceholder("Search this workspace").waitFor();
+    const tabs = page.getByRole("group", { name: "Show" }).getByRole("button");
     await tabs.first().waitFor();
-    const spacing = await tabs.evaluateAll((buttons) =>
-      buttons.map((button) => {
-        const range = document.createRange();
-        range.selectNodeContents(button);
-        const text = range.getBoundingClientRect();
-        const box = button.getBoundingClientRect();
-        const middle = box.top + box.height / 2;
-        const reach = [
-          box.left + box.width / 2 - 21,
-          box.left + box.width / 2 + 21,
-        ].map((x) => button.contains(document.elementFromPoint(x, middle)));
-        return {
-          left: text.left,
-          right: text.right,
-          reach: reach.every(Boolean),
-        };
-      }),
-    );
-    const gaps = spacing
-      .slice(1)
-      .map((tab, index) => Math.round(tab.left - spacing[index]!.right));
-    assert.equal(new Set(gaps).size, 1, `Uneven tab gaps: ${gaps.join(", ")}`);
-    assert(
-      spacing.every((tab) => tab.reach),
-      "Each tab spans a 44px tap.",
-    );
-    receipts.push({ check: "filter-tab-spacing", gaps });
+    assert.equal(await tabs.count(), 5);
+    await page.evaluate(() => document.fonts.ready);
+    if (hasTouch) {
+      for (const tab of await tabs.all()) {
+        await tab.scrollIntoViewIfNeeded();
+        const reachable = await tab.evaluate((button) => {
+          const box = button.getBoundingClientRect();
+          return (
+            box.width >= 44 &&
+            box.height >= 44 &&
+            [-21, 21].every((offset) =>
+              button.contains(
+                document.elementFromPoint(
+                  box.left + box.width / 2 + offset,
+                  box.top + box.height / 2,
+                ),
+              ),
+            )
+          );
+        });
+        assert.ok(
+          reachable,
+          `${await tab.innerText()} needs a 44px tap target`,
+        );
+      }
+      receipts.push({ check: "filter-tab-touch" });
+    } else {
+      const labels = await tabs.evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const range = document.createRange();
+          range.selectNodeContents(button.querySelector("span:last-child")!);
+          const { left, right } = range.getBoundingClientRect();
+          return { left, right };
+        }),
+      );
+      const gaps = labels
+        .slice(1)
+        .map((tab, index) => Math.round(tab.left - labels[index]!.right));
+      assert.equal(
+        new Set(gaps).size,
+        1,
+        `Uneven tab gaps: ${gaps.join(", ")}`,
+      );
+      receipts.push({ check: "filter-tab-spacing", gaps });
+    }
     await page.close();
   }
   await writeFile(

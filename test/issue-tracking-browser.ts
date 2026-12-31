@@ -1,3 +1,4 @@
+import { selectSetting } from "./settings-page.ts";
 // The production dashboard and API run against disposable PostgreSQL.
 // Only sign-in and the provider transport are fixtures.
 import assert from "node:assert/strict";
@@ -165,6 +166,10 @@ try {
         hasTouch: width < 640,
       });
       page.setDefaultTimeout(6500);
+      if (personal && width === 768)
+        await page.addInitScript(() =>
+          Object.defineProperty(window, "navigation", { value: undefined }),
+        );
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
       await page.route("**/api/**", async (route) => {
@@ -265,6 +270,148 @@ try {
         await row.waitFor();
         await page.evaluate(() => document.fonts.ready.then(() => true));
         await shot("projects");
+        const navigation = page.getByRole("navigation", {
+          name: "Workspace settings",
+        });
+        if (!personal) {
+          for (const name of [
+            "Connections",
+            "Agent access",
+            "Lux API tokens",
+            "AI provider keys",
+            "Credentials",
+            "General",
+          ])
+            assert.equal(
+              await navigation
+                .getByRole(width < 900 ? "option" : "link", {
+                  name,
+                  exact: true,
+                })
+                .count(),
+              0,
+              name,
+            );
+        }
+        if (personal && (width === 390 || width === 1440)) {
+          const section = (name: string) => selectSetting(page, name);
+          await section("General");
+          const runs = main.getByRole("spinbutton", {
+            name: "Concurrent runs",
+          });
+          await runs.waitFor();
+          await shot("general");
+          await runs.fill("0");
+          assert.equal(
+            await runs.evaluate((el) =>
+              (el as HTMLInputElement).checkValidity(),
+            ),
+            false,
+          );
+          await main
+            .getByRole("button", { name: "Discard", exact: true })
+            .click();
+          const edit = main
+            .locator(".record-row")
+            .filter({ hasText: "Checkout" })
+            .getByRole("button", { name: "Edit", exact: true });
+          await edit.click();
+          const field = main
+            .getByRole("textbox", { name: /Project name/ })
+            .first();
+          await field.waitFor();
+          await page.reload();
+          assert.equal(await field.inputValue(), "Checkout");
+          await page.goBack();
+          await edit.waitFor();
+          const nav = await navigation.elementHandle();
+          await section("Connections");
+          const linearRow = main.getByRole("group", {
+            name: "Linear",
+            exact: true,
+          });
+          await linearRow
+            .getByRole("button", { name: "Linear options" })
+            .click();
+          await page
+            .getByRole("menuitem", { name: "Disconnect Linear" })
+            .waitFor();
+          await page.keyboard.press("Escape");
+          assert.ok(
+            await nav.evaluate(
+              (el) => el.isConnected && el.getBoundingClientRect().height > 0,
+            ),
+            "keep settings navigation mounted while switching sections",
+          );
+          await shot("connections");
+          if (width === 1440) {
+            const paths = await page.evaluateHandle(() => {
+              const paths: string[] = [];
+              window.open = (url) => {
+                paths.push(String(url));
+                return null;
+              };
+              return paths;
+            });
+            await page.route("**/api/account/webhooks", (route) =>
+              route.fulfill({
+                json: ["slack", "discord"].map((kind) => ({
+                  kind,
+                  configured: true,
+                  needsReconnect: true,
+                  mentionsMe: true,
+                })),
+              }),
+            );
+            let connected = false;
+            await page.route("**/api/integrations/linear", (route) =>
+              route.fulfill({
+                json: {
+                  connected,
+                  syncsStatus: connected,
+                  workspace: "Checkout",
+                },
+              }),
+            );
+            await section("Agent access");
+            await section("Connections");
+            for (const service of ["Slack", "Discord"])
+              await main
+                .getByRole("button", { name: "Reconnect " + service })
+                .click();
+            const connect = linearRow.getByRole("button", {
+              name: "Connect Linear",
+              exact: true,
+            });
+            await connect.click();
+            assert.deepEqual(
+              (await paths.jsonValue()).map((path) =>
+                new URL(path, app.origin).searchParams.get("choice"),
+              ),
+              ["me", "me", null],
+            );
+            const resume = async () => {
+              const read = page.waitForResponse("**/api/integrations/linear");
+              await page.evaluate(() =>
+                window.dispatchEvent(new Event("focus")),
+              );
+              await read;
+            };
+            await resume();
+            await connect.waitFor();
+            connected = true;
+            await resume();
+            await linearRow
+              .getByRole("button", { name: "Linear options" })
+              .waitFor();
+            await paths.dispose();
+            await page.unroute("**/api/account/webhooks");
+            await page.unroute("**/api/integrations/linear");
+          }
+          await section("Issue tracking");
+          await row.waitFor();
+        }
+
         const geometry = await main
           .locator(".settings-row-action")
           .evaluateAll((rows) => {
@@ -272,67 +419,72 @@ try {
             return rows.map((row) => {
               const box = (selector: string) =>
                 row.querySelector(selector)!.getBoundingClientRect();
-              const label = box(".settings-row-label");
-              const mode = box(".issue-mode");
+              const label = box('[data-slot="item-title"]');
+              const summary = box('[data-slot="item-description"]');
               const chevron = box(".settings-row-chevron svg");
-              const destination = row.querySelector(".issue-destination")!;
-              const icon = destination.querySelector(".service-logo");
-              const text = document.createRange();
-              text.selectNodeContents(destination.lastChild!);
-              const firstLine = text.getClientRects()[0]!;
-              const target = destination.getBoundingClientRect();
-              const center = middle(row.getBoundingClientRect());
+              const bounds = row.getBoundingClientRect();
+              const range = document.createRange();
+              range.selectNodeContents(
+                row.querySelector('[data-slot="item-title"]')!,
+              );
               return {
-                title: label.left,
-                destination: target.left,
+                left: label.left,
                 right: chevron.right,
-                iconOffset: icon
-                  ? middle(icon.getBoundingClientRect()) - middle(firstLine)
-                  : 0,
-                chevronOffset: middle(chevron) - center,
-                contentOffset: (label.top + mode.bottom) / 2 - center,
-                destinationOffset: middle(target) - center,
-                fits:
-                  target.right <= chevron.left &&
-                  label.right <= chevron.left &&
-                  mode.left === label.left,
+                centered: Math.abs(middle(chevron) - middle(bounds)) <= 1.5,
+                balanced:
+                  Math.abs(
+                    label.top - bounds.top - (bounds.bottom - summary.bottom),
+                  ) <= 1.5,
                 stacked:
-                  target.left === label.left &&
-                  target.top >= label.bottom &&
-                  mode.top >= target.bottom &&
-                  label.right === target.right,
-                columns: target.left >= label.right && mode.top >= label.bottom,
-                wrapped: text.getClientRects().length > 1,
+                  label.left === summary.left &&
+                  label.right === summary.right &&
+                  label.right < chevron.left &&
+                  label.bottom < summary.top &&
+                  summary.top - label.bottom < label.top - bounds.top,
+                wrapped: range.getClientRects().length > 1,
               };
             });
           });
         assert.equal(geometry.length, 4);
         for (const item of geometry) {
           const context = width + "px " + JSON.stringify(item);
-          assert.equal(item.title, geometry[0]!.title, context);
-          assert.equal(item.destination, geometry[0]!.destination, context);
+          assert.equal(item.left, geometry[0]!.left, context);
           assert.equal(item.right, geometry[0]!.right, context);
-          assert(
-            item.fits &&
-              Math.abs(item.iconOffset) <= 1.5 &&
-              Math.abs(item.chevronOffset) <= 1.5 &&
-              Math.abs(item.contentOffset) <= 1.5,
-            context,
-          );
-          if (width < 640) assert(item.stacked, context);
-          else
-            assert(
-              item.columns && Math.abs(item.destinationOffset) <= 1.5,
-              context,
-            );
+          assert(item.centered && item.balanced && item.stacked, context);
         }
-        if (width < 640)
+        if (width === 320)
           assert(
             geometry.some((item) => item.wrapped),
-            "Exercise a wrapped destination",
+            "Exercise a wrapped project title",
+          );
+        const projects = main.getByRole("group", { name: "Projects" });
+        assert.equal(await projects.locator(".service-logo").count(), 0);
+        assert(
+          await projects
+            .getByRole("button", {
+              name: "International billing and subscriptions Linear · Automatic",
+              exact: true,
+            })
+            .isVisible(),
+        );
+        assert(
+          await projects
+            .getByRole("button", {
+              name: "Mobile app Linear · Manual",
+              exact: true,
+            })
+            .isVisible(),
+        );
+        if (!personal)
+          assert(
+            await projects
+              .getByRole("button", { name: "Website No default", exact: true })
+              .isVisible(),
           );
         const field = (name: string) =>
           main.getByRole("combobox", { name, exact: true });
+        const radio = (name: string) =>
+          main.getByRole("radio", { name: new RegExp("^" + name + "(?: |$)") });
         const choose = async (name: string, option: string) => {
           await field(name).click();
           await page.getByRole("option", { name: option, exact: true }).click();
@@ -349,7 +501,12 @@ try {
         }
         if (personal && width === 1440) {
           await main.getByRole("button", { name: /Website/ }).click();
-          await main.getByRole("button", { name: "Use this team" }).click();
+          const keepTeam = main.getByRole("button", { name: "Use this team" });
+          await keepTeam.waitFor();
+          await radio("Linear").click();
+          assert.equal(await field("Linear team").innerText(), "Engineering");
+          assert.equal(await main.getByText("Unsaved changes").count(), 0);
+          await keepTeam.click();
           await main.getByRole("button", { name: "Save changes" }).click();
           await main.getByText("Changes saved.").waitFor();
           await main.getByRole("button", { name: "All projects" }).click();
@@ -362,40 +519,51 @@ try {
         assert.equal(await button.count(), 0);
         if (personal) {
           if (width === 1440) {
-            const tracker = field("Issue tracker");
-            await tracker.focus();
-            await page.keyboard.press("Enter");
-            await page.keyboard.press("l");
-            await page.keyboard.press("i");
-            await page.keyboard.press("Enter");
+            await radio("None").click();
+            assert(await button.isEnabled());
+            await main.getByRole("button", { name: "Discard" }).click();
+            assert.equal(
+              await main.getByRole("radio", { checked: true }).count(),
+              0,
+            );
+            await radio("Linear").focus();
+            await page.keyboard.press("Space");
+            assert(await radio("Linear").isChecked());
             await choose("Linear team", "Engineering");
-            assert.equal(await field("Create issues").innerText(), "Manually");
-            await choose("Create issues", "High and critical");
+            assert(await radio("Manually").isChecked());
+            await radio("High and critical").click();
             await main.getByText(/1\sunlinked finding matched/).waitFor();
             await shot("edits");
             await button.click();
             await main.getByText("Changes saved.").waitFor();
           }
-          await choose("Create issues", "All confirmed");
+          await radio("All confirmed findings").click();
           await shot("unsaved");
-          if (width === 390) {
-            const section = page.getByLabel("Settings section", {
-              exact: true,
+          if (width === 390 || width === 768) {
+            const section = page.getByRole("navigation", {
+              name: "Workspace settings",
             });
-            page.once("dialog", (dialog) => void dialog.dismiss());
-            await section.selectOption("issue-access");
-            assert.equal(await section.inputValue(), "issue-tracking");
+            let warned = false;
+            page.once("dialog", (dialog) => {
+              warned = true;
+              void dialog.dismiss();
+            });
+            await selectSetting(page, "MCP access");
+            assert(warned, "Protect unsaved edits when switching sections");
             assert.equal(
-              await field("Create issues").innerText(),
-              "All confirmed",
+              await section
+                .getByRole("combobox", { name: "Settings page" })
+                .inputValue(),
+              "issue-tracking",
             );
+            assert(await radio("All confirmed findings").isChecked());
           }
           await main.getByRole("button", { name: "Discard" }).click();
-          assert.equal(
-            await field("Create issues").innerText(),
-            "High and critical",
-          );
-        } else assert.equal(await main.getByRole("combobox").count(), 0);
+          assert(await radio("High and critical").isChecked());
+        } else {
+          assert.equal(await main.getByRole("combobox").count(), 0);
+          assert.equal(await main.getByRole("radio").count(), 0);
+        }
         await main.getByText("Preview issue contents").click();
         await main
           .getByText(width === 320 ? /No unlinked/ : /Lux finding /)
@@ -404,17 +572,31 @@ try {
         await shot("preview");
         if (personal) {
           await page.goto(app.origin + "/#workspace/issue-access");
-          const issueAccess = field("Issue access");
-          await issueAccess.waitFor();
-          assert.equal(
-            await issueAccess.innerText(),
+          const issueAccess = radio(
             width === 1440 ? "Read only" : "Ask each time",
           );
+          await issueAccess.waitFor();
+          assert(await issueAccess.isChecked());
+          const permissions = main.getByRole("region", {
+            name: "Agent permissions",
+          });
           if (width === 1440) {
-            await choose("Issue access", "Ask each time");
+            assert.match(
+              await permissions.innerText(),
+              /Can’t create or link issues/,
+            );
+            await radio("Ask each time").click();
             await button.click();
             await main.getByText("Changes saved.").waitFor();
           }
+          assert.match(
+            await permissions.innerText(),
+            /Must ask to create or link issues/,
+          );
+          assert.match(
+            await permissions.innerText(),
+            /Can’t change issue settings/,
+          );
           await shot("mcp");
           if (width === 320) {
             const long = "International billing and subscriptions";

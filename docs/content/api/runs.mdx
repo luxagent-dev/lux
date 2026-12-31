@@ -45,6 +45,7 @@ with urlopen(request) as response:
   idempotencyKey="required"
   explain={{
     id: "The agent to run.",
+    fixPreference: "`manual` skips automatic drafts for this run. `critical` limits them to critical bugs. Project and agent restrictions still apply.",
     paymentMethod:
       "`prepaid` pays with Lux credits and needs an agent on a Claude model. `customer_key` uses your own AI key, and is the default.",
     providerKeyId:
@@ -137,6 +138,7 @@ With `202`, the run has to wait, for example because your other runs use every s
   id="POST /agents/{id}/preflight"
   explain={{
     id: "The agent to check.",
+    fixPreference: "`manual` skips automatic drafts for this run. `critical` limits them to critical bugs. Project and agent restrictions still apply.",
     paymentMethod: "The way you plan to pay, as in the start request.",
     providerKeyId: "The saved AI key you plan to use.",
     providerKeyRevision: "The revision of that key you expect.",
@@ -451,3 +453,7 @@ Use this after a `202`, before the run has an ID.
 ```json title="Response"
 { "agentId": "5b0f3c9e-2a1d-4e57-8c43-7d2c1f9b6a10", "queued": false }
 ```
+
+## Filter run history
+
+Send `POST /history/search` with `{"kind":"run","runType":"Verify","runState":"completed","runResult":"Bug still present"}` to find checks that finished and reproduced the bug. Set `search` to match an agent name or the finding title shown for a Verify or Fix run. Omit any filter to broaden the search. To limit when runs started, set `startedFrom` (inclusive) and `startedBefore` (exclusive) to UTC timestamps. Keep the filters unchanged when sending the next page's cursor.

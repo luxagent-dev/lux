@@ -1,3 +1,4 @@
+import { ConfirmAction } from "./confirmation.tsx";
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -42,9 +43,11 @@ export function WorkspaceSsoSettings({
           ) : null}
           <div className="actions">
             {!directoryEnabled ? (
-              <Button
-                disabled={busy}
-                onClick={() => {
+              <ConfirmAction
+                title={`${status.required ? "Stop requiring company SSO?" : "Require company SSO?"}`}
+                description={`${status.required ? "Members can sign in without company SSO." : "Everyone must sign out and sign in again."}`}
+                action="Confirm change"
+                onConfirm={() => {
                   setBusy(true);
                   setError("");
                   void request<Status>("/api/workspace/sso", "PUT", {
@@ -55,19 +58,22 @@ export function WorkspaceSsoSettings({
                     .finally(() => setBusy(false));
                 }}
               >
-                {status.required ? "Stop requiring SSO" : "Require company SSO"}
-              </Button>
+                {(ask) => (
+                  <Button disabled={busy} type="button" onClick={ask}>
+                    {status.required
+                      ? "Stop requiring SSO"
+                      : "Require company SSO"}
+                  </Button>
+                )}
+              </ConfirmAction>
             ) : null}
             {status.required ? (
-              <Button
-                disabled={busy}
-                onClick={() => {
-                  if (
-                    !window.confirm(
-                      "Require everyone to sign out and sign in again? Active work and service accounts will continue.",
-                    )
-                  )
-                    return;
+              <ConfirmAction
+                destructive
+                title={`Revoke workspace sessions?`}
+                description={`Everyone must sign in again. Active work and service accounts will continue.`}
+                action="Revoke sessions"
+                onConfirm={() => {
                   setBusy(true);
                   setError("");
                   void request("/api/workspace/sso/revoke-sessions", "POST", {})
@@ -78,8 +84,12 @@ export function WorkspaceSsoSettings({
                     .finally(() => setBusy(false));
                 }}
               >
-                Revoke workspace sessions
-              </Button>
+                {(ask) => (
+                  <Button disabled={busy} type="button" onClick={ask}>
+                    Revoke workspace sessions
+                  </Button>
+                )}
+              </ConfirmAction>
             ) : null}
           </div>
         </>

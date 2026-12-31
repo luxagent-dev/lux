@@ -70,7 +70,18 @@ const interactionSchema = z.looseObject({
 });
 type Interaction = z.infer<typeof interactionSchema>;
 const failureBody = z.object({
-  error: z.object({ status: z.string().regex(/^[A-Z_]{3,64}$/) }),
+  error: z.object({
+    status: z.string().regex(/^[A-Z_]{3,64}$/),
+    details: z
+      .array(
+        z.object({
+          "@type": z.string().optional(),
+          reason: z.string().optional(),
+          retryDelay: z.string().optional(),
+        }),
+      )
+      .optional(),
+  }),
 });
 const environmentSchema = z.object({ id: z.string() });
 const outputFilesSchema = z.object({
@@ -168,13 +179,35 @@ export class GoogleAgentsAPI extends AgentsAPI {
       const detail = failureBody.safeParse(
         await response.json().catch(() => undefined),
       );
+      const failure = detail.data?.error;
+      // Resource exhaustion can also mean a hard quota. Keep only the
+      // machine-readable retry signal, never the provider response text.
+      const details = failure?.details ?? [];
+      const limited =
+        response.status === 429 &&
+        failure?.status === "RESOURCE_EXHAUSTED" &&
+        !details.some((d) => d.reason && d.reason !== "RATE_LIMIT_EXCEEDED") &&
+        (details.some(
+          (d) =>
+            d.reason === "RATE_LIMIT_EXCEEDED" ||
+            (d["@type"] === "type.googleapis.com/google.rpc.RetryInfo" &&
+              /^\d+(?:\.\d+)?s$/.test(d.retryDelay ?? "")),
+        ) ||
+          // Request identifiers carry no quota or billing decision.
+          (/^\d+$/.test(response.headers.get("retry-after") ?? "") &&
+            details.every(
+              (d) =>
+                d["@type"] === "type.googleapis.com/google.rpc.RequestInfo" &&
+                d.reason === undefined &&
+                d.retryDelay === undefined,
+            )));
       throw APIError.generate(
         response.status,
         {
           error: {
             message: `Google request failed (${[response.status, detail.data?.error.status].filter(Boolean).join(", ")}).`,
             type: "provider_error",
-            code: "google_provider_error",
+            code: limited ? "google_rate_limited" : "google_provider_error",
           },
         },
         undefined,

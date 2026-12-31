@@ -1,5 +1,7 @@
 import type { ComponentProps } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
+import AlertCircle from "@hugeicons/core-free-icons/AlertCircleIcon";
+import MinusSignCircle from "@hugeicons/core-free-icons/MinusSignCircleIcon";
 import Alert02 from "@hugeicons/core-free-icons/Alert02Icon";
 import Archive02 from "@hugeicons/core-free-icons/Archive02Icon";
 import Analytics01 from "@hugeicons/core-free-icons/Analytics01Icon";
@@ -7,7 +9,6 @@ import CommandLine from "@hugeicons/core-free-icons/CommandLineIcon";
 import SidebarLeft01 from "@hugeicons/core-free-icons/SidebarLeft01Icon";
 import ArrowDown01 from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import ArrowDown02 from "@hugeicons/core-free-icons/ArrowDown02Icon";
-import ArrowExpand01 from "@hugeicons/core-free-icons/ArrowExpand01Icon";
 import ArrowLeft01 from "@hugeicons/core-free-icons/ArrowLeft01Icon";
 import ArrowLeft02 from "@hugeicons/core-free-icons/ArrowLeft02Icon";
 import ArrowLeftRight from "@hugeicons/core-free-icons/ArrowLeftRightIcon";
@@ -33,8 +34,10 @@ import Files01 from "@hugeicons/core-free-icons/Files01Icon";
 import FilterHorizontal from "@hugeicons/core-free-icons/FilterHorizontalIcon";
 import Flash from "@hugeicons/core-free-icons/FlashIcon";
 import FloppyDisk from "@hugeicons/core-free-icons/FloppyDiskIcon";
-import Focus from "@hugeicons/core-free-icons/FocusIcon";
 import Folder01 from "@hugeicons/core-free-icons/Folder01Icon";
+import GitCommitHorizontal from "@hugeicons/core-free-icons/GitCommitHorizontalIcon";
+import Comment01 from "@hugeicons/core-free-icons/Comment01Icon";
+import CheckmarkCircle02 from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
 import GitPullRequest from "@hugeicons/core-free-icons/GitPullRequestIcon";
 import GitPullRequestClosed from "@hugeicons/core-free-icons/GitPullRequestClosedIcon";
 import Globe02 from "@hugeicons/core-free-icons/Globe02Icon";
@@ -104,6 +107,9 @@ export const AdminIcon = icon(UserShield01);
 export const TokenIcon = icon(SecurityCheck);
 export const BillingIcon = icon(CreditCard);
 export const CopyIcon = icon(Copy01);
+export const CommitIcon = icon(GitCommitHorizontal);
+export const CommentIcon = icon(Comment01);
+export const ChecksIcon = icon(CheckmarkCircle02);
 export const PullRequestIcon = icon(GitPullRequest);
 export const GlobeIcon = icon(Globe02);
 export const ArrowRightIcon = icon(ArrowRight02);
@@ -120,10 +126,7 @@ export const PauseIcon = icon(PauseCircle);
 export const LinkIcon = icon(Link01);
 export const UnlinkIcon = icon(Unlink01);
 export const ResetViewIcon = icon(ArrowShrink02);
-export const ExitFullscreenIcon = icon(ArrowShrink02);
-export const FullscreenIcon = icon(ArrowExpand01);
 export const WipeIcon = icon(ArrowLeftRight);
-export const ChangeOutlinesIcon = icon(Focus);
 export const FocusChangeIcon = icon(Target02);
 export const PreviousIcon = icon(ArrowLeft01);
 export const NextIcon = icon(ArrowRight01);
@@ -169,6 +172,8 @@ export const WrenchIcon = icon(Wrench01);
 export const FolderIcon = icon(Folder01);
 export const ViewsIcon = icon(Bookmark02);
 export const SaveViewIcon = icon(FloppyDisk);
+export const AlertCircleIcon = icon(AlertCircle);
+export const MinusCircleIcon = icon(MinusSignCircle);
 export const WarningIcon = icon(Alert02);
 export const SelectIcon = icon(CheckmarkSquare02);
 
@@ -340,6 +345,213 @@ export function ServiceLogo({
           }
         />
       )}
+    </svg>
+  );
+}
+
+// Motion glyphs adapted from the free Arc controls. See uiarc/LICENSE.
+import { motion as iconMotion } from "motion/react";
+import { motionTokensV2 as glyphMotion } from "./uiarc/motion-tokens";
+export { HugeiconsIcon };
+export type { IconSvgElement } from "@hugeicons/react";
+export function ArcCopyGlyph({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="9" y="9" width="12" height="12" rx="2.5" />
+      <path d="M5 15c-1.1 0-2-.9-2-2V5c0-1.1.9-2 2-2h8c1.1 0 2 .9 2 2" />
+    </svg>
+  );
+}
+export function ArcCopiedGlyph({
+  size,
+  reduced,
+}: {
+  size: number;
+  reduced: boolean;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <iconMotion.path
+        d="M5.5 12.5l4 4 9-9"
+        initial={reduced ? false : { pathLength: 0 }}
+        animate={{ pathLength: 1 }}
+        transition={
+          reduced
+            ? { duration: 0 }
+            : {
+                duration: 0.15,
+                ease: [...glyphMotion.ease.enter] as [
+                  number,
+                  number,
+                  number,
+                  number,
+                ],
+                delay: 0.03,
+              }
+        }
+      />
+    </svg>
+  );
+}
+export function ArcCopyErrorGlyph({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7.5v5" />
+      <path d="M12 16.2h.01" />
+    </svg>
+  );
+}
+export function ArcCheckboxGlyph({
+  className,
+  mixed,
+  on,
+  reduced,
+}: {
+  className?: string;
+  mixed: boolean;
+  on: boolean;
+  reduced: boolean;
+}) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 18 18"
+      fill="none"
+      focusable="false"
+    >
+      <iconMotion.path
+        initial={false}
+        animate={{
+          d: mixed
+            ? "M4.75 9 L9 9 L13.25 9"
+            : "M4.25 9.25 L7.25 12.25 L13.75 5.75",
+          pathLength: on ? 1 : 0,
+          opacity: on ? 1 : 0,
+        }}
+        transition={
+          reduced
+            ? { duration: 0 }
+            : {
+                d: glyphMotion.spring.morph,
+                pathLength: glyphMotion.spring.snappy,
+                opacity: {
+                  duration: on
+                    ? glyphMotion.duration.instant
+                    : glyphMotion.duration.fast,
+                  ease: [...glyphMotion.ease.standard],
+                },
+              }
+        }
+        stroke="currentColor"
+        strokeWidth={1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+export function ArcHoldGlyph({ reduced }: { reduced: boolean }) {
+  return (
+    <svg
+      width={18}
+      height={18}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <iconMotion.path
+        d="M4 12.5l5 5L20 6.5"
+        initial={reduced ? false : { pathLength: 0, opacity: 0 }}
+        animate={{ pathLength: 1, opacity: 1 }}
+        transition={{
+          pathLength: {
+            duration: glyphMotion.duration.considered,
+            ease: [...glyphMotion.ease.enter],
+          },
+          opacity: { duration: glyphMotion.duration.instant / 2 },
+        }}
+      />
+    </svg>
+  );
+}
+export { default as ArcArrowDown01Icon } from "@hugeicons/core-free-icons/ArrowDown01Icon";
+export { default as ArcCancel01Icon } from "@hugeicons/core-free-icons/Cancel01Icon";
+export { default as ArcCommandIcon } from "@hugeicons/core-free-icons/CommandIcon";
+export { default as ArcDelete02Icon } from "@hugeicons/core-free-icons/Delete02Icon";
+export { default as ArcEraser01Icon } from "@hugeicons/core-free-icons/Eraser01Icon";
+export { default as ArcSearch01Icon } from "@hugeicons/core-free-icons/Search01Icon";
+export { default as ArcTick02Icon } from "@hugeicons/core-free-icons/Tick02Icon";
+
+// GitHub Octicons v19.44.0. See octicons-LICENSE.
+export function DraftPullIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      width="1.0625rem"
+      height="1.0625rem"
+      fill="currentColor"
+      viewBox="0 0 16 16"
+    >
+      <path d="M3.25 1A2.25 2.25 0 0 1 4 5.372v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.251 2.251 0 0 1 3.25 1Zm9.5 14a2.25 2.25 0 1 1 0-4.5 2.25 2.25 0 0 1 0 4.5ZM2.5 3.25a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0ZM3.25 12a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm9.5 0a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5ZM14 7.5a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Zm0-4.25a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Z" />
+    </svg>
+  );
+}
+export function OpenPullIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      width="1.0625rem"
+      height="1.0625rem"
+      fill="currentColor"
+      viewBox="0 0 16 16"
+    >
+      <path d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z" />
+    </svg>
+  );
+}
+export function MergedPullIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      width="1.0625rem"
+      height="1.0625rem"
+      fill="currentColor"
+      viewBox="0 0 16 16"
+    >
+      <path d="M5.45 5.154A4.25 4.25 0 0 0 9.25 7.5h1.378a2.251 2.251 0 1 1 0 1.5H9.25A5.734 5.734 0 0 1 5 7.123v3.505a2.25 2.25 0 1 1-1.5 0V5.372a2.25 2.25 0 1 1 1.95-.218ZM4.25 13.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Zm8.5-4.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM5 3.25a.75.75 0 1 0 0 .005V3.25Z" />
     </svg>
   );
 }

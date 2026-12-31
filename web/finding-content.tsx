@@ -1,11 +1,19 @@
+import { workspaceApi } from "./workspace-api.ts";
 import { findingVerificationLabel } from "../src/finding-reading.ts";
 import type { ReactNode } from "react";
 import { Collapsible } from "./ui.tsx";
 import type { Evidence, Finding } from "../src/domain.ts";
 import { FindingSource } from "./finding-code.tsx";
-import { FindingEvidence } from "./finding-evidence.tsx";
-import type { RequestFn } from "./model.ts";
-import { SeverityMark } from "./severity-mark.tsx";
+import {
+  EvidenceGallery,
+  FindingEvidence,
+  FindingLog,
+} from "./finding-evidence.tsx";
+import { Link } from "@cloudflare/kumo/components/link";
+import { runLogHref } from "./run-logs.tsx";
+import { clock } from "./run-log-timeline.tsx";
+import { describeEvidence, type RequestFn } from "./model.ts";
+
 import { StatusBadge } from "./ui.tsx";
 import { FindingText, ReproductionSteps } from "./finding-links.tsx";
 
@@ -74,9 +82,12 @@ function FindingBasis({ finding }: { finding: Finding }) {
 export function FindingOutcome({ finding }: { finding: Finding }) {
   return (
     <div className="finding-content">
-      <p className="finding-impact">
-        <FindingText text={finding.impact || "Impact not recorded."} />
-      </p>
+      <section>
+        <h3>Impact</h3>
+        <p className="finding-impact">
+          <FindingText text={finding.impact || "Impact not recorded."} />
+        </p>
+      </section>
       <div className="finding-comparison">
         <section className="finding-expected">
           <h3>Expected</h3>
@@ -91,11 +102,15 @@ export function FindingOutcome({ finding }: { finding: Finding }) {
           </p>
         </section>
       </div>
+      <section>
+        <h3>Steps to reproduce</h3>
+        <ReproductionSteps text={finding.steps} />
+      </section>
     </div>
   );
 }
 
-/** How to see it again, and what may fix it. The fix panel follows. */
+/** What may fix it. The fix panel follows. */
 export function FindingSolution({
   finding,
   fix,
@@ -105,10 +120,6 @@ export function FindingSolution({
 }) {
   return (
     <div className="finding-content">
-      <section>
-        <h3>Steps to reproduce</h3>
-        <ReproductionSteps text={finding.steps} />
-      </section>
       <section className="finding-suggestion">
         <h3>Suggested fix</h3>
         <p>
@@ -128,82 +139,141 @@ export function FindingContent({
   finding,
   evidence,
   evidenceExpired,
-  fix,
-  facts = true,
-  children,
 }: {
   request: RequestFn;
   finding: Finding;
-  evidence?: Evidence[];
+  evidence: Evidence[];
   evidenceExpired?: boolean;
-  /** When set, the suggested fix and this fix panel lead the report. */
-  fix?: ReactNode;
-  /** Hide the status and severity badges when the caller shows them. */
-  facts?: boolean;
-  children?: ReactNode;
 }) {
-  const fixFirst = fix !== undefined;
-  const suggested = finding.suggestedFix ? (
-    <section>
-      <h3>Suggested fix</h3>
-      <p>
-        <FindingText text={finding.suggestedFix} />
-      </p>
-    </section>
-  ) : null;
-  const saved = finding.sourceCode ? (
-    <FindingSource finding={finding} request={request} />
-  ) : evidence ? (
-    <FindingEvidence
-      finding={finding}
-      evidence={evidence}
-      expired={evidenceExpired}
-    />
-  ) : (
-    children
+  const linked = evidence
+    .filter((item) => finding.evidenceIds.includes(item.id))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const shots = linked.filter(
+    (item) => item.observation.hasScreenshot || item.observation.screenshot,
+  );
+  const requests = linked.filter(
+    (item) => item.kind === "http" || item.kind === "browser_network",
+  );
+  const recording = linked.some(
+    (item) => item.observation.hasRecording || item.observation.recording,
   );
   return (
     <div className="finding-content">
-      {/* A bug fixed on its pull request has no open severity to show. */}
-      {facts && !(finding.pullRequest && finding.closeReason) ? (
-        <div className="queue-facts">
-          <FindingCheck finding={finding} />
-          <SeverityMark level={finding.severity} />
-          <FindingResolutionBadge finding={finding} />
-        </div>
-      ) : null}
       {finding.impact ? (
         <p className="finding-impact">
           <FindingText text={finding.impact} />
         </p>
       ) : null}
-      {fixFirst && (suggested || fix) ? (
-        <div className="finding-fix-first">
-          {suggested}
-          {fix}
+      {evidenceExpired && finding.evidenceIds.length ? (
+        <p className="hint">Evidence expired.</p>
+      ) : (
+        <>
+          {recording ? (
+            <video
+              controls
+              playsInline
+              preload="metadata"
+              aria-label={`Recording of ${finding.title}`}
+              src={workspaceApi(`/api/findings/${finding.id}/recording`)}
+            />
+          ) : null}
+          {shots.length === 2 ? (
+            <div className="run-shot-pair">
+              {shots.map((item, index) => (
+                <FindingEvidence
+                  caption={`Capture ${index + 1}`}
+                  key={item.id}
+                  finding={{ title: finding.title, evidenceIds: [item.id] }}
+                  evidence={[item]}
+                />
+              ))}
+            </div>
+          ) : shots.length > 2 ? (
+            <EvidenceGallery evidence={shots} title={finding.title} />
+          ) : !shots.length && !recording && requests.length > 1 ? (
+            <section className="run-requests">
+              <h3>
+                Requests (
+                {requests.length > 5
+                  ? `5 of ${requests.length}`
+                  : requests.length}
+                )
+              </h3>
+              {requests.slice(0, 5).map((item, index) => {
+                const facts = describeEvidence(item);
+                return (
+                  <div key={item.id}>
+                    <span>
+                      <Link
+                        href={runLogHref(finding.runId, finding.id, item.id)}
+                        aria-label={`Open request ${index + 1}, record ${item.id}`}
+                      >
+                        #{index + 1} · {item.id.slice(0, 8)}
+                      </Link>
+                      <time dateTime={item.createdAt}>
+                        {clock(item.createdAt)}
+                      </time>
+                    </span>
+                    <span>
+                      {facts.action}{" "}
+                      {facts.target === "Target not saved" ? "" : facts.target}
+                    </span>
+                    <span>{facts.result}</span>
+                  </div>
+                );
+              })}
+            </section>
+          ) : linked.length && (!recording || shots.length) ? (
+            <FindingEvidence finding={finding} evidence={linked} />
+          ) : null}
+        </>
+      )}
+      {finding.steps ? (
+        <section>
+          <h3>Steps to reproduce</h3>
+          <ReproductionSteps text={finding.steps} />
+        </section>
+      ) : null}
+      {finding.expected || finding.actual ? (
+        <div className="finding-comparison">
+          {finding.expected ? (
+            <section className="finding-expected">
+              <h3>Expected</h3>
+              <p>
+                <FindingText text={finding.expected} />
+              </p>
+            </section>
+          ) : null}
+          {finding.actual ? (
+            <section className="finding-observed">
+              <h3>Observed</h3>
+              <p>
+                <FindingText text={finding.actual} />
+              </p>
+            </section>
+          ) : null}
         </div>
       ) : null}
-      {saved}
-      <div className="finding-comparison">
-        <section className="finding-expected">
-          <h3>Expected behavior</h3>
+      {finding.sourceCode || finding.rootCause ? (
+        <FindingSource finding={finding} request={request} />
+      ) : null}
+      {finding.suggestedFix ? (
+        <section>
+          <h3>Suggested fix</h3>
           <p>
-            <FindingText text={finding.expected || "Not recorded."} />
+            <FindingText text={finding.suggestedFix} />
           </p>
         </section>
-        <section className="finding-observed">
-          <h3>Observed behavior</h3>
-          <p>
-            <FindingText text={finding.actual || "Not recorded."} />
-          </p>
-        </section>
-      </div>
-      <section>
-        <h3>Steps to reproduce</h3>
-        <ReproductionSteps text={finding.steps} />
-      </section>
-      {fixFirst ? null : suggested}
+      ) : null}
       <FindingBasis finding={finding} />
+      {!evidenceExpired && linked.length ? (
+        <Collapsible.Root>
+          <Collapsible.DefaultTrigger>Logs</Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel>
+            <FindingLog finding={finding} request={request} />
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
+      ) : null}
     </div>
   );
 }

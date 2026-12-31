@@ -1,3 +1,5 @@
+import { repairSettingsSchema } from "../src/repair-plan.ts";
+import { selectSetting } from "./settings-page.ts";
 import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -51,6 +53,13 @@ assert.equal(
 const agent = agents[1],
   app = await enterpriseBrowser(f, "run-admission");
 try {
+  await new PostgresStore(owner, f.pool).update("project", agent.projectId, {
+    repairSettings: repairSettingsSchema.parse({
+      enabled: true,
+      repository: "acme/shop",
+      minimumSeverity: "high",
+    }),
+  });
   for (const [width, theme] of releaseCases([1440, 390], [
     "light",
     "dark",
@@ -70,8 +79,13 @@ try {
           ?.textContent?.includes("Waiting for workspace capacity") ||
         !!document.querySelector("#confirm-start:not(:disabled)"),
     );
-    if (await page.locator("#confirm-start").isVisible())
-      await page.locator("#confirm-start").click();
+    const once = page.getByRole("combobox", {
+      name: "Automatic fixes for this run",
+    });
+    await once.selectOption("manual");
+    const starting = page.waitForRequest("**/api/agents/*/runs");
+    await page.locator("#confirm-start").click();
+    assert.equal((await starting).postDataJSON().fixPreference, "manual");
     const banner = page
       .locator(".agent-detail-banner")
       .filter({ hasText: "Waiting for workspace capacity" });
@@ -137,6 +151,47 @@ try {
       .waitFor();
     assert.deepEqual(
       (await app.audit(page, `${width}-${theme}-expired`)).findings,
+      [],
+    );
+    // Choosing a narrower rule for this run leaves the project and agent alone.
+    await page.goto(
+      new URL(
+        `#workspace/fix-preferences?detail=${agent.projectId}:${agent.id}`,
+        page.url(),
+      ).toString(),
+    );
+    const choice = page.getByRole("combobox", {
+      name: "Automatic fixes",
+      exact: true,
+    });
+    await choice.waitFor();
+    assert.equal(await choice.inputValue(), "");
+    assert.equal(
+      await page
+        .getByRole("combobox", { name: "Agent", exact: true })
+        .inputValue(),
+      agent.id,
+    );
+    await choice.selectOption("manual");
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    await page.getByRole("alertdialog").waitFor();
+    await page.keyboard.press("Escape");
+    await save.and(page.locator(":focus")).waitFor();
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
+    assert.equal(await choice.inputValue(), "");
+    await selectSetting(page, "Review and merge");
+    await page.getByText("Merge policy", { exact: true }).waitFor();
+    assert.equal(
+      await page
+        .getByRole("combobox", { name: "Project", exact: true })
+        .inputValue(),
+      agent.projectId,
+    );
+    await page.goBack();
+    await choice.waitFor();
+    assert.deepEqual(
+      (await app.audit(page, `${width}-${theme}-fix-preferences`)).findings,
       [],
     );
     await context.close();

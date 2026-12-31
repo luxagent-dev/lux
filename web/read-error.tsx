@@ -9,6 +9,12 @@ export function readFailure(cause: unknown, fallback = "The request failed.") {
   };
 }
 
+export function transientRead(status: number | undefined) {
+  return (
+    status === undefined || status === 408 || status === 429 || status >= 500
+  );
+}
+
 export function useRead(
   load: ((signal: AbortSignal) => Promise<unknown>) | undefined,
   fallback = "The request failed.",

@@ -93,8 +93,10 @@ export function showPath(path: string, address: string, queue?: string) {
   }
   routes.set(routeKey(path), address);
   if (queue) queues.set(routeKey(path), queue);
-  if (location.pathname + location.search + location.hash !== path)
+  if (location.pathname + location.search + location.hash !== path) {
     History.prototype.replaceState.call(history, null, "", path);
+    window.dispatchEvent(new Event("lux:path"));
+  }
 }
 
 export function knownPath() {

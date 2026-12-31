@@ -9,6 +9,12 @@ export class ConnectionRestart extends UserError {
   }
 }
 
+// An OAuth return may select a project, never supply an arbitrary URL.
+export function fixSettingsProject(target?: string | null) {
+  if (!target?.startsWith("fixes-")) return;
+  return z.uuid().safeParse(target.slice(6)).data;
+}
+
 // A restart can return to a record without selecting a deployment agent.
 export const githubRestartPage = z.union([
   z.object({ kind: z.enum(["agent", "finding"]), id: z.string().uuid() }),

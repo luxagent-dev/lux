@@ -1,8 +1,20 @@
+import {
+  AutomaticRules,
+  ReviewRules,
+  AgentRules,
+  ControlRow,
+} from "./fix-rules.tsx";
+import { ConfirmDialog } from "./confirmation.tsx";
+import type { ScopedPage } from "./settings-scope.tsx";
+import { useUnsavedChanges } from "./use-unsaved-changes";
+import { SettingRoot } from "./ui";
+import { useContext as useInline } from "react";
+import { InlineId } from "./ui";
 import { ReadError, useRead } from "./read-error.tsx";
-import { useCallback, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useState, useRef } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+
 import { Input } from "@cloudflare/kumo/components/input";
 import type { RequestFn } from "./model.ts";
 import type { RepairSettings } from "../src/repair-plan.ts";
@@ -34,21 +46,6 @@ function usesDefaults(settings: RepairSettings) {
     settings.startScript === DEFAULTS.startScript &&
     same(settings.checkScripts, DEFAULTS.checkScripts) &&
     same(settings.sourcePaths, DEFAULTS.sourcePaths)
-  );
-}
-
-function ControlRow({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="settings-row fix-control-row">
-      <span className="settings-row-label">{label}</span>
-      <span className="settings-row-value">{children}</span>
-    </div>
   );
 }
 
@@ -122,6 +119,10 @@ function NameList({
 }
 
 export function FixSettingsDialog({
+  section,
+  agentId,
+  agentName,
+  run,
   githubStart,
   readOnly,
   projectId,
@@ -130,6 +131,10 @@ export function FixSettingsDialog({
   onSaved,
   onClose,
 }: {
+  section?: ScopedPage;
+  agentId?: string;
+  agentName?: string;
+  run?: () => void;
   githubStart: string;
   readOnly?: boolean;
   projectId: string;
@@ -138,21 +143,35 @@ export function FixSettingsDialog({
   onSaved: () => void;
   onClose: () => void;
 }) {
+  const inline = useInline(InlineId) === "project-fix-settings";
+  const [original, setOriginal] = useState<RepairSettings>();
   const [settings, setSettings] = useState<RepairSettings>();
   const [installations, setInstallations] = useState<Installation[]>();
   const [repositories, setRepositories] = useState<string[]>([]);
-  const [page, setPage] = useState<"main" | "build">("main");
+  const [page, setPage] = useState<"main" | "build">(
+    section === "code-checks" ? "build" : "main",
+  );
+  const chooseRepo = !readOnly && (!section || section === "automatic-fixes");
+  const [confirm, setConfirm] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const revision = useRef<string | undefined>(undefined);
+  const lock = useRef(false);
+  const submit = useRef<HTMLButtonElement>(null);
+  type Status = { settings: RepairSettings; revision?: string };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const installationId =
-    settings?.installationId || installations?.[0]?.installation_id;
+    settings?.installationId ||
+    (chooseRepo ? installations?.[0]?.installation_id : undefined);
 
   const readSettings = useCallback(
     async (signal: AbortSignal) => {
-      const value = await request<{ settings: RepairSettings }>(
-        `/api/projects/${projectId}/repairs`,
-      );
-      if (!signal.aborted) setSettings(value.settings);
+      const value = await request<Status>(`/api/projects/${projectId}/repairs`);
+      if (!signal.aborted) {
+        revision.current = value.revision;
+        setSettings(value.settings);
+        setOriginal(value.settings);
+      }
     },
     [projectId, request],
   );
@@ -166,7 +185,9 @@ export function FixSettingsDialog({
     },
     [request],
   );
-  const installationError = useRead(readOnly ? undefined : readInstallations);
+  const installationError = useRead(
+    !chooseRepo ? undefined : readInstallations,
+  );
   const readRepositories = useCallback(
     async (signal: AbortSignal) => {
       setRepositories([]);
@@ -181,7 +202,7 @@ export function FixSettingsDialog({
     },
     [installationId, request],
   );
-  const repositoryError = useRead(readOnly ? undefined : readRepositories);
+  const repositoryError = useRead(!chooseRepo ? undefined : readRepositories);
 
   // All three reads supply the same form. Retry the failed ones together.
   const failures = [settingsError, installationError, repositoryError].filter(
@@ -190,31 +211,49 @@ export function FixSettingsDialog({
   const firstFailure =
     failures.find((failure) => failure.status !== 403) ?? failures[0];
 
-  const update = (change: Partial<RepairSettings>) =>
+  const dirty = JSON.stringify(original) !== JSON.stringify(settings);
+  useUnsavedChanges(inline && dirty && !saving);
+  const update = (change: Partial<RepairSettings>) => {
+    if (readOnly || lock.current) return;
+    setSaved(false);
     setSettings((current) => current && { ...current, ...change });
+  };
 
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    if (readOnly || !settings || saving) return;
+  const save = async () => {
+    if (readOnly || !settings || lock.current) return;
+    lock.current = true;
     const names = (items: string[]) =>
       items.map((item) => item.trim()).filter(Boolean);
     setSaving(true);
     setError("");
     try {
-      await request(`/api/projects/${projectId}/repairs`, "PUT", {
-        ...settings,
-        installationId,
-        buildScript: settings.buildScript?.trim() || undefined,
-        startScript: settings.startScript.trim(),
-        checkScripts: names(settings.checkScripts),
-        sourcePaths: names(settings.sourcePaths),
-      });
+      const result = await request<Status>(
+        `/api/projects/${projectId}/repairs`,
+        "PUT",
+        {
+          ...settings,
+          installationId,
+          buildScript: settings.buildScript?.trim() || undefined,
+          startScript: settings.startScript.trim(),
+          checkScripts: names(settings.checkScripts),
+          sourcePaths: names(settings.sourcePaths),
+        },
+        revision.current ? { "if-match": revision.current } : undefined,
+      );
       onSaved();
-      onClose();
+      if (section) {
+        revision.current = result.revision;
+        setOriginal(result.settings);
+        setSettings(result.settings);
+        setSaved(true);
+      } else onClose();
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not save fix settings.",
       );
+      requestAnimationFrame(() => submit.current?.focus());
+    } finally {
+      lock.current = false;
       setSaving(false);
     }
   };
@@ -227,26 +266,44 @@ export function FixSettingsDialog({
   ];
 
   return (
-    <Dialog.Root
+    <SettingRoot
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !saving) onClose();
       }}
     >
       <DialogFrame
         id="project-fix-settings"
         title="Automatic fixes"
-        description={`For every agent in ${projectName || "this project"}.`}
+        description={
+          section
+            ? undefined
+            : `For every agent in ${projectName || "this project"}.`
+        }
+        closeDisabled={saving}
         onClose={onClose}
         footer={
-          readOnly ? undefined : (
+          readOnly || (inline && !dirty) ? undefined : (
             <>
-              <Button type="button" variant="secondary" onClick={onClose}>
-                Cancel
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={saving}
+                onClick={
+                  inline
+                    ? () => {
+                        setSettings(original);
+                        setError("");
+                      }
+                    : onClose
+                }
+              >
+                {inline ? "Discard" : "Cancel"}
               </Button>
               <Button
                 type="submit"
                 form="fix-settings-form"
+                ref={submit}
                 variant="secondary"
                 className="primary-action"
                 aria-busy={saving}
@@ -258,6 +315,30 @@ export function FixSettingsDialog({
           )
         }
       >
+        {readOnly && section && (
+          <p className="hint">You have read-only access to these settings.</p>
+        )}
+        {saved && <p role="status">Changes saved.</p>}
+        {confirm && settings && (
+          <ConfirmDialog
+            confirmation={{
+              title: `Save fix settings for ${section === "fix-preferences" ? agentName : settings.repository || projectName}?`,
+              description:
+                section === "fix-preferences" &&
+                agentId &&
+                settings.agentRules?.[agentId] === "manual"
+                  ? "Lux will only draft fixes you request for this agent. Other agents keep their settings."
+                  : settings.enabled
+                    ? `Each fix can run for up to ${settings.maxMinutes} minutes with a projected limit of $${(settings.maxCostCents / 100).toFixed(2)}. ${settings.manualOnly ? "Only requested fixes will run." : `Lux can start automatic drafts within the daily limit of ${settings.dailyLimit ?? 3}.`}`
+                    : "Lux will stop accepting new fixes for this project.",
+              action: "Save settings",
+            }}
+            close={(accepted) => {
+              setConfirm(false);
+              if (accepted) void save();
+            }}
+          />
+        )}
         {error ? (
           <p className="form-error" role="alert">
             {error}
@@ -277,7 +358,7 @@ export function FixSettingsDialog({
           settingsError || error ? null : (
             <p role="status">Loading fix settings…</p>
           )
-        ) : readOnly ? (
+        ) : readOnly && !section ? (
           <SettingsList label="Automatic fixes">
             <SettingsRow
               label="Repository"
@@ -295,175 +376,230 @@ export function FixSettingsDialog({
         ) : (
           <form
             id="fix-settings-form"
-            className="fix-settings"
-            onSubmit={(event) => void save(event)}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!readOnly && !saving) setConfirm(true);
+            }}
           >
-            {page === "main" ? (
-              <>
-                <div className="fix-settings-group">
-                  <SettingsList label="Draft fixes">
-                    <SettingsSwitch
-                      label="Draft fixes"
-                      checked={settings.enabled}
-                      onCheckedChange={(enabled) => update({ enabled })}
-                    />
-                  </SettingsList>
-                  <p className="settings-list-note">
-                    When an agent confirms a bug, Lux opens a draft pull
-                    request.
-                  </p>
-                </div>
-                <div className="fix-settings-group">
-                  <SettingsList label="Repository">
-                    {installations && installations.length > 1 ? (
-                      <ControlRow label="GitHub account">
-                        <NativeSelect
-                          aria-label="GitHub account"
-                          value={String(installationId || "")}
-                          onChange={(event) =>
-                            update({
-                              installationId: Number(event.target.value),
-                              repository: undefined,
-                            })
-                          }
-                        >
-                          {installations.map((item) => (
-                            <option
-                              key={item.installation_id}
-                              value={String(item.installation_id)}
-                            >
-                              {item.account_login}
-                            </option>
-                          ))}
-                        </NativeSelect>
-                      </ControlRow>
-                    ) : null}
-                    <ControlRow label="Repository">
-                      {installations && !installations.length ? (
-                        <a href={githubStart}>Connect GitHub</a>
+            <fieldset className="fix-settings" disabled={readOnly || saving}>
+              {section === "review-merge" ? (
+                <ReviewRules settings={settings} update={update} />
+              ) : section === "fix-preferences" && agentId ? (
+                <AgentRules
+                  settings={settings}
+                  update={update}
+                  agentId={agentId}
+                />
+              ) : page === "main" ? (
+                <>
+                  <div className="fix-settings-group">
+                    <SettingsList label="Draft fixes">
+                      {section ? (
+                        <>
+                          <SettingsSwitch
+                            label="Draft fixes automatically"
+                            checked={settings.enabled && !settings.manualOnly}
+                            onCheckedChange={(automatic) =>
+                              update({
+                                enabled: automatic || settings.enabled,
+                                manualOnly: !automatic,
+                              })
+                            }
+                          />
+                          {(!settings.enabled || settings.manualOnly) && (
+                            <SettingsSwitch
+                              label="Allow manual requests"
+                              checked={settings.enabled}
+                              onCheckedChange={(enabled) =>
+                                update({ enabled, manualOnly: true })
+                              }
+                            />
+                          )}
+                        </>
                       ) : (
-                        <NativeSelect
-                          aria-label="Repository"
-                          value={settings.repository || ""}
-                          onChange={(event) =>
-                            update({
-                              repository: event.target.value || undefined,
-                            })
-                          }
-                        >
-                          <option value="">Choose a repository</option>
-                          {repositoryOptions.map((name) => (
-                            <option key={name} value={name}>
-                              {name}
-                            </option>
-                          ))}
-                        </NativeSelect>
+                        <SettingsSwitch
+                          label="Draft fixes"
+                          checked={settings.enabled}
+                          onCheckedChange={(enabled) => update({ enabled })}
+                        />
                       )}
-                    </ControlRow>
-                    <SettingsRow
-                      label="Build and checks"
-                      value={usesDefaults(settings) ? "Defaults" : "Custom"}
-                      onClick={() => setPage("build")}
+                    </SettingsList>
+                    <p className="settings-list-note">
+                      {section && !settings.enabled
+                        ? "Draft fixes are off for every agent in this project."
+                        : settings.manualOnly
+                          ? "You can request a fix from a finding."
+                          : "Lux can open a draft pull request for eligible bugs."}
+                    </p>
+                  </div>
+                  <div className="fix-settings-group">
+                    <SettingsList label="Repository">
+                      {installations && installations.length > 1 ? (
+                        <ControlRow label="GitHub account">
+                          <NativeSelect
+                            aria-label="GitHub account"
+                            value={String(installationId || "")}
+                            onChange={(event) =>
+                              update({
+                                installationId: Number(event.target.value),
+                                repository: undefined,
+                              })
+                            }
+                          >
+                            {installations.map((item) => (
+                              <option
+                                key={item.installation_id}
+                                value={String(item.installation_id)}
+                              >
+                                {item.account_login}
+                              </option>
+                            ))}
+                          </NativeSelect>
+                        </ControlRow>
+                      ) : null}
+                      <ControlRow label="Repository">
+                        {readOnly ? (
+                          settings.repository || "None"
+                        ) : installations && !installations.length ? (
+                          <a href={githubStart}>Connect GitHub</a>
+                        ) : (
+                          <NativeSelect
+                            aria-label="Repository"
+                            value={settings.repository || ""}
+                            onChange={(event) =>
+                              update({
+                                repository: event.target.value || undefined,
+                              })
+                            }
+                          >
+                            <option value="">Choose a repository</option>
+                            {repositoryOptions.map((name) => (
+                              <option key={name} value={name}>
+                                {name}
+                              </option>
+                            ))}
+                          </NativeSelect>
+                        )}
+                      </ControlRow>
+                      {!section && (
+                        <SettingsRow
+                          label="Build and checks"
+                          value={usesDefaults(settings) ? "Defaults" : "Custom"}
+                          onClick={() => setPage("build")}
+                        />
+                      )}
+                    </SettingsList>
+                    <p className="settings-list-note">
+                      Public repositories only. Fixes run in a hosted sandbox
+                      with no saved credentials.
+                    </p>
+                  </div>
+                  {section && settings.enabled && (
+                    <AutomaticRules settings={settings} update={update} />
+                  )}
+                  <div className="fix-settings-group">
+                    <h3>Each fix</h3>
+                    <SettingsList label="Each fix">
+                      <ControlRow label="Time limit">
+                        <Stepper
+                          label="Time limit"
+                          value={settings.maxMinutes}
+                          min={1}
+                          max={20}
+                          step={1}
+                          format={(value) => `${value} min`}
+                          onChange={(maxMinutes) => update({ maxMinutes })}
+                        />
+                      </ControlRow>
+                      <ControlRow label="Cost limit">
+                        <Stepper
+                          label="Cost limit"
+                          value={settings.maxCostCents}
+                          min={25}
+                          max={500}
+                          step={25}
+                          format={(value) => `$${(value / 100).toFixed(2)}`}
+                          onChange={(maxCostCents) => update({ maxCostCents })}
+                        />
+                      </ControlRow>
+                    </SettingsList>
+                    <p className="settings-list-note">Cost is projected.</p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {!section && (
+                    <div className="fix-settings-back">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        icon={<PreviousIcon />}
+                        onClick={() => setPage("main")}
+                      >
+                        Back
+                      </Button>
+                      <h3>Build and checks</h3>
+                    </div>
+                  )}
+                  <div className="fix-settings-group">
+                    <h3>Scripts</h3>
+                    <Input
+                      label="Start script"
+                      description={`npm run ${settings.startScript || DEFAULTS.startScript} must serve the app on the PORT environment variable.`}
+                      value={settings.startScript}
+                      onChange={(event) =>
+                        update({ startScript: event.target.value })
+                      }
                     />
-                  </SettingsList>
-                  <p className="settings-list-note">
-                    Public repositories only. Fixes run in a hosted sandbox with
-                    no saved credentials.
-                  </p>
-                </div>
-                <div className="fix-settings-group">
-                  <h3>Each fix</h3>
-                  <SettingsList label="Each fix">
-                    <ControlRow label="Time limit">
-                      <Stepper
-                        label="Time limit"
-                        value={settings.maxMinutes}
-                        min={1}
-                        max={20}
-                        step={1}
-                        format={(value) => `${value} min`}
-                        onChange={(maxMinutes) => update({ maxMinutes })}
-                      />
-                    </ControlRow>
-                    <ControlRow label="Cost limit">
-                      <Stepper
-                        label="Cost limit"
-                        value={settings.maxCostCents}
-                        min={25}
-                        max={500}
-                        step={25}
-                        format={(value) => `$${(value / 100).toFixed(2)}`}
-                        onChange={(maxCostCents) => update({ maxCostCents })}
-                      />
-                    </ControlRow>
-                  </SettingsList>
-                  <p className="settings-list-note">
-                    Cost is projected. Up to 3 fixes a day.
-                  </p>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="fix-settings-back">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    icon={<PreviousIcon />}
-                    onClick={() => setPage("main")}
-                  >
-                    Back
-                  </Button>
-                  <h3>Build and checks</h3>
-                </div>
-                <div className="fix-settings-group">
-                  <h3>Scripts</h3>
-                  <Input
-                    label="Start script"
-                    description={`npm run ${settings.startScript || DEFAULTS.startScript} must serve the app on the PORT environment variable.`}
-                    value={settings.startScript}
-                    onChange={(event) =>
-                      update({ startScript: event.target.value })
-                    }
-                  />
-                  <Input
-                    label="Build script"
-                    placeholder="None"
-                    value={settings.buildScript || ""}
-                    onChange={(event) =>
-                      update({ buildScript: event.target.value })
-                    }
-                  />
-                </div>
-                <div className="fix-settings-group">
-                  <h3>Checks</h3>
-                  <NameList
-                    label="Check"
-                    items={settings.checkScripts}
-                    min={0}
-                    max={MAX_CHECKS}
-                    addLabel="Add check"
-                    onChange={(checkScripts) => update({ checkScripts })}
-                  />
-                  <p className="settings-list-note">
-                    Each check runs with npm run and must pass after the fix.
-                  </p>
-                </div>
-                <div className="fix-settings-group">
-                  <h3>Folders the fix can change</h3>
-                  <NameList
-                    label="Folder"
-                    items={settings.sourcePaths}
-                    min={1}
-                    max={MAX_FOLDERS}
-                    addLabel="Add folder"
-                    onChange={(sourcePaths) => update({ sourcePaths })}
-                  />
-                </div>
-              </>
+                    <Input
+                      label="Build script"
+                      placeholder="None"
+                      value={settings.buildScript || ""}
+                      onChange={(event) =>
+                        update({ buildScript: event.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="fix-settings-group">
+                    <h3>Checks</h3>
+                    <NameList
+                      label="Check"
+                      items={settings.checkScripts}
+                      min={0}
+                      max={MAX_CHECKS}
+                      addLabel="Add check"
+                      onChange={(checkScripts) => update({ checkScripts })}
+                    />
+                    <p className="settings-list-note">
+                      Each check runs with npm run and must pass after the fix.
+                    </p>
+                  </div>
+                  <div className="fix-settings-group">
+                    <h3>Folders the fix can change</h3>
+                    <NameList
+                      label="Folder"
+                      items={settings.sourcePaths}
+                      min={1}
+                      max={MAX_FOLDERS}
+                      addLabel="Add folder"
+                      onChange={(sourcePaths) => update({ sourcePaths })}
+                    />
+                  </div>
+                </>
+              )}
+            </fieldset>
+            {section === "fix-preferences" && run && !dirty && (
+              <SettingsList>
+                <SettingsRow
+                  label="Run now"
+                  value="Review settings"
+                  onClick={run}
+                />
+              </SettingsList>
             )}
           </form>
         )}
       </DialogFrame>
-    </Dialog.Root>
+    </SettingRoot>
   );
 }

@@ -9,7 +9,10 @@ import {
   withAutomationDispatch,
   runScheduleBatch,
 } from "./automation-grants.ts";
-import { retryDeployments } from "./github-deployments.ts";
+import {
+  retryDeployments,
+  productionCheckDueSql,
+} from "./github-deployments.ts";
 import { settleFixRequests } from "./fix-request.ts";
 import { advancePreviewChecks, previewCheckDueSql } from "./preview-checks.ts";
 import { reportFixCheckToLinear } from "./linear-sync.ts";
@@ -448,6 +451,7 @@ export async function nextDispatchDue(changedSince: Date | null) {
           AND coalesce(f.data->>'duplicateOf','')='' AND coalesce(f.data->>'repairAutoAttemptedAt','')=''
           AND NOT f.data ? 'pullRequest')
       UNION ALL ${outcomeDueSql}
+      UNION ALL ${productionCheckDueSql}
       UNION ALL ${previewCheckDueSql}
     ) SELECT min(at) AS at FROM due`,
     [changedSince],

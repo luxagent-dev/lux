@@ -1,3 +1,4 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -248,9 +249,17 @@ export function WorkspaceBilling({ request }: { request: RequestFn }) {
                     <div>
                       <p>{project.name}</p>
                       <p>
-                        {exactDollars(project.usedCents * 10000)} charged and{" "}
-                        {exactDollars(project.reservedCents * 10000)} held;{" "}
-                        {project.activeRuns} active runs.
+                        <Readout
+                          value={project.usedCents * 10000}
+                          text={exactDollars(project.usedCents * 10000)}
+                        />{" "}
+                        charged and{" "}
+                        <Readout
+                          value={project.reservedCents * 10000}
+                          text={exactDollars(project.reservedCents * 10000)}
+                        />{" "}
+                        held; <Readout value={project.activeRuns} /> active
+                        runs.
                       </p>
                       <p>
                         Estimated {exactDollars(project.estimatedMicros)}

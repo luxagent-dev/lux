@@ -1,4 +1,5 @@
 "use client";
+import { Handoff, Options } from "./direct-connection";
 
 import { RoutedIssue } from "./routed-issue.tsx";
 import { ReadError, useRead } from "./read-error.tsx";
@@ -43,11 +44,15 @@ function LinearMark() {
 }
 
 export function LinearConnection({
+  compact = false,
+  manage = true,
   request,
   onSummary,
 }: {
   request: RequestFn;
   onSummary: ReportSummary;
+  compact?: boolean;
+  manage?: boolean;
 }) {
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState("");
@@ -60,14 +65,19 @@ export function LinearConnection({
   useEffect(() => {
     onSummary(
       status?.connected
-        ? { state: "connected", detail: status.workspace ?? "Connected" }
+        ? {
+            state: "connected",
+            detail:
+              (status.workspace ?? "Connected") +
+              (compact && !status.syncsStatus ? " · Status sync off" : ""),
+          }
         : status
           ? { state: "off", detail: "Not connected" }
           : unavailable
             ? { state: "unavailable" }
             : { state: "loading" },
     );
-  }, [status, unavailable, onSummary]);
+  }, [compact, status, unavailable, onSummary]);
 
   const disconnect = async () => {
     setBusy(true);
@@ -82,6 +92,25 @@ export function LinearConnection({
       setBusy(false);
     }
   };
+  if (compact)
+    return (
+      <>
+        {manage && status && (!status.connected || !status.syncsStatus) && (
+          <Handoff
+            label={status.connected ? "Reconnect" : "Connect"}
+            service="Linear"
+            path="/api/integrations/linear/start"
+            refresh={load}
+            disabled={busy}
+          />
+        )}
+        {manage && status?.connected && (
+          <Options service="Linear" disconnect={disconnect} busy={busy} />
+        )}
+        {readError && <ReadError {...readError} />}
+        {error && <p role="alert">{error}</p>}
+      </>
+    );
   return (
     <div className="connection-panel-body">
       <p>

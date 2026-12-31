@@ -20,6 +20,7 @@
 
 @import "./nav.css";
 @import "./reading/legal.css";
+@source "../../web/diff-line.tsx";
 
 /*
  * What text shows in until its own font loads (typefaces.ts), scaled to the same width, so

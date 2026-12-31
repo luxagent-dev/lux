@@ -114,8 +114,7 @@ async function oneEdge(page: Page) {
   for (const edge of edges)
     assert(Math.abs(edge - edges[0]!) <= 1, JSON.stringify(edges));
 }
-const dialog = (page: Page) =>
-  page.getByRole("dialog", { name: "New investigation" });
+const dialog = (page: Page) => page.locator("#new-investigation");
 const setup = (page: Page) =>
   page.waitForResponse(
     (response) =>
@@ -350,7 +349,10 @@ try {
           const query = new URL(request.url()).searchParams;
           assert.equal(query.get("returnTo"), "repositories");
           assert.equal(query.get("restartFrom"), "agents");
-          await page.keyboard.press("Escape");
+          await page
+            .getByRole("main")
+            .getByRole("link", { name: "Agents", exact: true })
+            .click();
           await form.waitFor({ state: "detached" });
         }
         await page.goto(
@@ -384,6 +386,7 @@ try {
       await branch.waitFor();
       assert.equal(await branch.inputValue(), "next");
       const again = setup(page);
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       await form.getByRole("button", { name: "Start investigation" }).click();
       const second = await (await again).json();
       assert.equal(second.project.id, saved.project.id);
@@ -450,6 +453,7 @@ try {
       assert.equal(await branch.count(), 0);
       await shot("form-app");
       const tested = setup(page);
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       await form.getByRole("button", { name: "Start investigation" }).click();
       const live = await (await tested).json();
       assert.equal(live.project.origin, "https://staging.example.com");
@@ -648,8 +652,12 @@ try {
       await page.goto(`${origin}/#agents`);
       await page.reload();
       await open("northwind/invoices");
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       await start.click();
       await form.getByText("Lux did not answer. Try again.").waitFor();
+      await form
+        .getByRole("button", { name: "Limits and permissions" })
+        .click();
       await form.getByLabel("Cost limit (USD)").fill("9");
       await start.click();
       await form

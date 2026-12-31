@@ -205,6 +205,10 @@ try {
       await dialog
         .getByRole("button", { name: "Save", exact: true })
         .press("Enter");
+      await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Save settings", exact: true })
+        .click();
       return saved;
     };
     await fixes.filter({ hasText: /Off|On/ }).waitFor();

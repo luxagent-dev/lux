@@ -1,3 +1,5 @@
+import { effectiveFixRule } from "./repair-rules.ts";
+import { repairRevision } from "./repair.ts";
 import { findingCodePattern, findingIdForCode } from "./finding-code.ts";
 import {
   addAlertRecipient,
@@ -438,6 +440,7 @@ import {
   findingFixStatus,
   markFindingFixed,
   projectWatchesDeploys,
+  findingFixWait,
 } from "./fix-request.ts";
 
 // A run changes when its record, related records, usage, worker, reservation
@@ -1262,7 +1265,7 @@ async function handleHostedAPI(
     });
     return send(
       hostedReviewMedia(
-        await listReviews(api, input),
+        await listReviews(api, input, store),
         input.installationId,
         access ? "/api/v1" : "/api",
         access ? undefined : store.owner,
@@ -1270,16 +1273,12 @@ async function handleHostedAPI(
     );
   }
   if (path === "/api/reviews/decision" && method === "POST") {
-    const input = reviewDecisionSchema.parse(await jsonBody(request, 4096));
+    const input = reviewDecisionSchema.parse(await jsonBody(request, 32768));
     const { api } = await reviewGithub(store, {
       installationId: input.installationId,
       repository: input.repository,
     });
-    // GitHub answers slowly, so only this pull request waits for it.
-    return store.withLock(
-      `review:${input.repository}:${input.number}`,
-      async () => send(await decideReview(api, input)),
-    );
+    return send(await decideReview(api, input, store));
   }
   if (path === "/api/repositories/branches" && method === "GET") {
     const { repository, link } = repositoryBranchesSchema.parse(
@@ -1782,6 +1781,10 @@ async function handleHostedAPI(
         workflow: workflow.states,
         fixStatus,
         fixDeploys,
+        fixWait:
+          fixStatus?.state === "waiting_for_deploy" && fixDeploys
+            ? await findingFixWait(workspace, finding)
+            : undefined,
       });
     }
     if (queueItem[2] === "activity" && method === "GET")
@@ -2149,6 +2152,12 @@ async function handleHostedAPI(
     return send(await repairStatus(store, repairProject));
   if (repairProject && method === "PUT") {
     const project = await store.get("project", repairProject);
+    const expected = request.headers.get("if-match");
+    ensure(
+      !expected || expected === repairRevision(project),
+      "Project settings changed. Reload before saving.",
+      412,
+    );
     const settings = repairSettingsSchema.parse(await jsonBody(request));
     ensure(
       !settings.enabled || !project.privateRepository,
@@ -2162,11 +2171,14 @@ async function handleHostedAPI(
       );
     await store.update("project", project.id, {
       repairSettings: settings,
-      repairEnabledAt: settings.enabled
-        ? project.repairSettings?.enabled && project.repairEnabledAt
-          ? project.repairEnabledAt
-          : new Date().toISOString()
-        : undefined,
+      repairEnabledAt:
+        settings.enabled && !settings.manualOnly
+          ? project.repairSettings?.enabled &&
+            !project.repairSettings.manualOnly &&
+            project.repairEnabledAt
+            ? project.repairEnabledAt
+            : new Date().toISOString()
+          : undefined,
     });
     return send(await repairStatus(store, repairProject));
   }
@@ -2940,6 +2952,7 @@ async function handleHostedAPI(
         runSource,
         input.paymentMethod,
         { id: input.providerKeyId, revision: input.providerKeyRevision },
+        input.fixPreference,
       );
       const advice = await adviceFor(await store.get("agent", id));
       return started.kind === "started"
@@ -3301,6 +3314,7 @@ async function handleHostedAPI(
     }
     return send({
       ...advice,
+      fixRule: effectiveFixRule(policyProject.repairSettings, policyAgent.id),
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
       model: runModel(result.agent.model),

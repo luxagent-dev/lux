@@ -1,10 +1,8 @@
+import { useUnsavedChanges } from "./use-unsaved-changes";
+import RadioCards from "./uiarc/radio-cards/radio-cards";
 import { useEffect, useState } from "react";
 import { Button } from "./arc/button.tsx";
-import {
-  DestinationName,
-  EditActions,
-  useIssueEdits,
-} from "./issue-settings.tsx";
+import { trackerName, EditActions } from "./issue-settings.tsx";
 import { Select } from "./arc/select.tsx";
 import { SettingsList, SettingsRow } from "./ui.tsx";
 import { readFailure } from "./read-error.tsx";
@@ -53,7 +51,7 @@ export function IssueAccess({
   const client = clients?.find((c) => c.id === clientId) ?? clients?.[0];
   const allowed = !!(project && client?.projects.includes(project.id));
   const dirty = change !== undefined && change !== allowed;
-  useIssueEdits(dirty);
+  useUnsavedChanges(dirty);
   if (!clients || !overview)
     return error ? (
       <p role="alert">{error}</p>
@@ -146,55 +144,60 @@ export function IssueAccess({
               />
             }
           />
-          <SettingsRow
-            label="Issue access"
-            value={
-              <Select
-                aria-label="Issue access"
-                value={(change ?? allowed) ? "approve" : "read"}
-                disabled={
-                  busy || (!allowed && (!supported || !client.writable))
+          <div className="arc-choices">
+            <h2>Issue access</h2>
+            <RadioCards
+              layout="list"
+              aria-label="Issue access"
+              value={(change ?? allowed) ? "approve" : "read"}
+              disabled={busy || (!allowed && (!supported || !client.writable))}
+              options={[
+                { value: "read", label: "Read only" },
+                { value: "approve", label: "Ask each time" },
+              ]}
+              onValueChange={(value) => {
+                if (value) {
+                  setChange(value === "approve");
+                  setSaved(false);
                 }
-                items={{ read: "Read only", approve: "Ask each time" }}
-                onValueChange={(value) => {
-                  if (value) {
-                    setChange(value === "approve");
-                    setSaved(false);
-                  }
-                }}
-              />
-            }
-          />
+              }}
+            />
+          </div>
         </SettingsList>
       </div>
       {!supported ? (
         <p className="hint">
-          Choose a connected Linear team or Jira space in Issue tracking to
-          enable requests.
+          Choose a Linear team or Jira space in Issue tracking to enable
+          requests.
         </p>
       ) : !client.writable ? (
         <p className="hint">This connection has read access only.</p>
       ) : null}
-      <div className="issue-rows issue-permissions">
-        <h2 className="settings-subheading">Agent preview</h2>
-        <SettingsList>
-          <SettingsRow
-            label="Issue tracker"
-            value={<DestinationName project={project} />}
-          />
-          <SettingsRow
-            label="Create issues"
-            value={enabled ? "Ask each time" : "Off"}
-          />
-          <SettingsRow
-            label="Link issues"
-            value={
-              enabled && project.tracker === "linear" ? "Ask each time" : "Off"
-            }
-          />
-          <SettingsRow label="Change issue settings" value="Off" />
-        </SettingsList>
-      </div>
+      <section
+        className="issue-permissions"
+        aria-labelledby="issue-permissions-title"
+      >
+        <h2 id="issue-permissions-title" className="settings-subheading">
+          Agent permissions
+        </h2>
+        <p className="hint">
+          {trackerName(project)}
+          {project.tracker === "lux" ? "" : " · " + project.label}
+        </p>
+        <ul className="connection-permissions">
+          <li>
+            {enabled
+              ? project.tracker === "linear"
+                ? "Must ask to create or link issues."
+                : "Must ask to create issues."
+              : "Can’t create or link issues."}
+          </li>
+          {enabled && project.tracker === "jira" ? (
+            <li>Can’t link Jira issues.</li>
+          ) : null}
+          <li>Can’t change issue settings.</li>
+        </ul>
+      </section>
       {error ? <p role="alert">{error}</p> : null}
       {dirty ? (
         <EditActions save={() => void save()} discard={reset} busy={busy} />

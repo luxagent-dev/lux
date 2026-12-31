@@ -1,6 +1,7 @@
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import { admissionTransaction } from "./repository-admission.ts";
 import { projectRepository } from "./repository-address.ts";
+import { fixChoices, type FixChoice } from "./repair-rules.ts";
 import { isAccountDeleted, isPersonRemoved } from "./account-status.ts";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
@@ -46,7 +47,11 @@ export type ManualStart =
   | { kind: "queued"; queuedStart: QueuedStart };
 type StartRequest = Pick<
   QueuedStart,
-  "source" | "paymentMethod" | "providerKeyId" | "providerKeyRevision"
+  | "fixPreference"
+  | "source"
+  | "paymentMethod"
+  | "providerKeyId"
+  | "providerKeyRevision"
 >;
 const authorityInput = z
   .object({
@@ -70,6 +75,7 @@ const reasonInput = z
   .strict();
 const requestInput = z
   .object({
+    fixPreference: z.enum(fixChoices).optional(),
     source: z.enum(["web", "api", "slack", "discord", "deployment"]).optional(),
     paymentMethod: z.enum(["customer_key", "prepaid"]).optional(),
     providerKeyId: z.string().max(100).optional(),
@@ -284,6 +290,9 @@ async function start(
         request.providerKeyRevision === undefined
         ? undefined
         : { id: request.providerKeyId, revision: request.providerKeyRevision },
+      undefined,
+      undefined,
+      request.fixPreference,
     ),
   );
 }
@@ -303,6 +312,7 @@ export async function startManualRun(
   source?: QueuedStart["source"],
   paymentMethod?: PaymentMethod,
   billingKey?: { id?: string; revision?: number },
+  fixPreference?: FixChoice,
 ): Promise<ManualStart> {
   return store.transaction(async () => {
     const agent = await store.get("agent", agentId);
@@ -316,6 +326,7 @@ export async function startManualRun(
     if (current)
       return { kind: "queued", queuedStart: await publish(store, current) };
     const request: StartRequest = {
+      ...(fixPreference ? { fixPreference } : {}),
       ...(source ? { source } : {}),
       ...(paymentMethod ? { paymentMethod } : {}),
       ...(billingKey?.id ? { providerKeyId: billingKey.id } : {}),

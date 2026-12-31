@@ -5,6 +5,10 @@ description: Have Lux confirm that a bug is gone, and keep it from coming back.
 
 A check is a short run that looks for one bug. For code, another agent reads the newest commit. For a running app, it repeats the saved steps.
 
+## After merging a draft fix
+
+A [merged Lux pull request](/github#review-draft-fixes) can start a paid check automatically. For a running app with production deployments connected, Lux waits for a successful deployment that includes the merged fix. For code and other apps, Lux can check at merge. To check sooner or retry, open the finding and select **Check now** with an account that can run agents.
+
 ## After you fix a bug
 
 Open the finding, then **More actions**, and select **Mark fixed**. Select **Check now** when the fix is on the branch that Lux reads.
