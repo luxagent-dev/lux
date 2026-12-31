@@ -23,10 +23,11 @@ async function headingLinks() {
   const ids = await headings.evaluateAll((all) => all.map(({ id }) => id));
   const heading = headings.nth(1);
   const link = page.locator('a[aria-label="Link to this section"]').nth(1);
-  const shown = async () => {
-    await page.waitForTimeout(350);
-    return link.evaluate((link) => getComputedStyle(link).opacity);
-  };
+  const shown = () =>
+    link.evaluate(async (link) => {
+      await Promise.all(link.getAnimations().map((fade) => fade.finished));
+      return getComputedStyle(link).opacity;
+    });
   // A fade takes longer than its own time on a busy machine.
   const fades = async (opacity: string, color?: string) =>
     page.waitForFunction(
@@ -53,7 +54,17 @@ async function headingLinks() {
   await page.mouse.down();
   await page.mouse.up();
   await page.waitForURL(`**/${POST}#${ids[1]}`);
+  // The address changes before the heading stops moving under the pointer.
+  await page.waitForFunction(
+    (heading) => {
+      const margin = parseFloat(getComputedStyle(heading).scrollMarginTop);
+      return Math.abs(heading.getBoundingClientRect().top - margin) < 1;
+    },
+    await heading.elementHandle(),
+    { timeout: 5000 },
+  );
   await page.mouse.move(5, 500);
+  await fades("0");
   await page.keyboard.press(TAB);
   await link.focus();
   await fades("1", ink);
@@ -68,9 +79,9 @@ async function headingLinks() {
     });
   assert.deepEqual(await looks(), { light: true, outlined: true });
   await link.blur();
-  await heading.hover();
   // The page went to the section, so the heading has a new place.
   const now = (await heading.boundingBox())!;
+  await page.mouse.move(now.x + now.width / 2, now.y + now.height / 2);
   await fades("1", "rgb(133, 133, 133)");
   await page.mouse.move(now.x - 20, now.y + now.height / 2);
   await fades("1", ink);
