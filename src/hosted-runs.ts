@@ -107,6 +107,7 @@ import {
   scheduleEnabled,
   scheduleStopReason,
 } from "./schedule.ts";
+import { observedSchedule } from "./schedule-waits.ts";
 import { queueScheduleCompletion } from "./outgoing-webhook.ts";
 import { activeLuxTest } from "./self-test.ts";
 import { queueLocalWorker } from "./local-worker.ts";
@@ -208,6 +209,8 @@ export async function enqueueScheduled(
   agentId: string,
   defer = false,
   signal?: AbortSignal,
+  // When this tick recorded the waits. Only the schedule queue sets it.
+  captured?: number,
 ) {
   const lookup = { agentId: defer ? undefined : agentId, signal };
   return admissionTransaction(store, lookup, async () => {
@@ -218,6 +221,10 @@ export async function enqueueScheduled(
       return;
     }
     if (!agent.nextRunAt || agent.nextRunAt > Date.now()) return;
+    // Without a matching record the time stays due for the next dispatch.
+    const observed =
+      captured && (await observedSchedule(store, agentId, captured));
+    if (captured && !observed) return;
     const disable = async (error: AutomationDenied) => {
       logFailure("A schedule was turned off", error, {
         owner: store.owner,
@@ -321,9 +328,15 @@ export async function enqueueScheduled(
       agent.scheduleBranchRetryAt === agent.nextRunAt &&
       since !== undefined &&
       since <= agent.nextRunAt;
+    // The queue vouches for a time it saw soon enough. That time then has the
+    // same hour as any wait, however late its first turn is.
+    const due = since ?? agent.nextRunAt;
     const late =
       (agent.cronExpression || agent.maxScheduledRuns || agent.scheduleEndAt) &&
-      Date.now() - agent.nextRunAt > SCHEDULE_LATE_MS;
+      (observed
+        ? observed - due > SCHEDULE_LATE_MS ||
+          Date.now() >= waitDeadline(agent, due, SCHEDULE_WAIT_MS)
+        : Date.now() - agent.nextRunAt > SCHEDULE_LATE_MS);
     if (
       !own &&
       overlap &&
@@ -375,8 +388,18 @@ export async function enqueueScheduled(
       if (error instanceof AutomationLookupError) throw error;
       if (error instanceof AutomationDenied) return disable(error);
       const full = error instanceof AdmissionCapacityError;
+      // The queue may check a long branch wait rarely. Its hour for a slot
+      // starts when the branch is found free, not at the last check.
+      const freed =
+        observed && branchWait && Date.now() - since > SCHEDULE_WAIT_MS
+          ? {
+              ...agent,
+              nextRunAt: Date.now(),
+              scheduleWaitingSince: undefined,
+            }
+          : agent;
       const retry = full
-        ? scheduleRetry(agent, Date.now(), "capacity")
+        ? scheduleRetry(freed, Date.now(), "capacity")
         : undefined;
       if (retry) {
         await store.update("agent", agentId, retry);

@@ -12,6 +12,8 @@ CREATE TABLE lux_schedule_waits (
   observed_since bigint NOT NULL,
   checked_at bigint NOT NULL,
   deadline bigint NOT NULL,
+  -- When the workspace last had a schedule checked. Empty until it has a turn.
+  turn_at bigint,
   PRIMARY KEY(owner,agent_id),
   FOREIGN KEY(owner,record_kind,agent_id) REFERENCES lux_records(owner,kind,id) ON DELETE CASCADE,
   FOREIGN KEY(company) REFERENCES lux_workspaces(owner) ON DELETE CASCADE,
