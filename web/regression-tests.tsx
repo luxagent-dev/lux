@@ -5,7 +5,7 @@ import { Input } from "@cloudflare/kumo/components/input";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import type { Agent } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 
 export function RegressionSettingsDialog({
   agent,

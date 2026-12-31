@@ -64,13 +64,8 @@ import {
   unpayable,
   type OpenProviderKeys,
 } from "./schedule/schedule-key.tsx";
-import {
-  DialogFrame,
-  Disclosure,
-  FilterTabs,
-  NativeSelect,
-  SettingsRow,
-} from "./ui.tsx";
+import { Disclosure, FilterTabs, NativeSelect, SettingsRow } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 
 import { keepPage } from "./leave.ts";
 import { useUnsavedChanges } from "./use-unsaved-changes.ts";

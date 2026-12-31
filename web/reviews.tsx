@@ -34,14 +34,13 @@ import { Popover } from "@cloudflare/kumo/components/popover";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Input } from "@cloudflare/kumo/components/input";
 import {
-  CloseButton,
   ControlTooltip,
   TruncatedText,
-  DialogFrame,
   useInertBackground,
   containTabFocus,
   NativeSelect,
 } from "./ui.tsx";
+import { CloseButton, DialogFrame } from "./dialog/dialog.tsx";
 import { ReviewMarkdown } from "./review-markdown.tsx";
 import {
   ComparisonViewer,

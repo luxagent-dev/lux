@@ -21,7 +21,6 @@ import type { RepairSettings } from "../src/repair-plan.ts";
 import { REPAIR_WORKSPACE_DEFAULTS as DEFAULTS } from "../src/repair-defaults.ts";
 import {
   ControlTooltip,
-  DialogFrame,
   focusAfterKey,
   NativeSelect,
   SettingsList,
@@ -29,6 +28,7 @@ import {
   SettingsSwitch,
   Stepper,
 } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import { CloseIcon, PlusIcon, PreviousIcon } from "./icons.tsx";
 
 type Installation = { installation_id: number; account_login: string };

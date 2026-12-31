@@ -7,7 +7,7 @@ import {
 } from "react";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Button } from "./arc/button.tsx";
-import { CloseButton, DialogFrame } from "./ui.tsx";
+import { CloseButton, DialogFrame } from "./dialog/dialog.tsx";
 import {
   Popover,
   PopoverContent,

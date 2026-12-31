@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
-import { SettingsList, SettingsRow, DialogFrame } from "./ui.tsx";
+import { SettingsList, SettingsRow } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import { Button } from "./arc/button.tsx";
 import { Menu } from "./arc/menu.tsx";
 import { ArrowLeftIcon, DownIcon, EditIcon } from "./icons.tsx";

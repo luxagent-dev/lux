@@ -11,7 +11,7 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import type { RequestFn } from "./model.ts";
 import { ServiceLogo } from "./icons.tsx";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import type { ReportSummary } from "./connection-summary.ts";
 
 type Status =
