@@ -14,6 +14,8 @@ export type Screen = {
   group: string;
   route: string;
   states: readonly SampleState[];
+  /** Shows this component's example instead of the dashboard. */
+  component?: "dialog";
   steps?: readonly { selector: string; text?: string; media?: string }[];
   ready: string;
 };
@@ -150,6 +152,15 @@ export const screens: readonly Screen[] = [
       },
     ],
     ready: "#editor-form",
+  },
+  {
+    id: "dialog",
+    title: "Dialog",
+    group: "Components",
+    route: "agents",
+    states: ["populated"],
+    component: "dialog",
+    ready: "#rename-dialog",
   },
 ];
 export const findScreen = (id: string | null | undefined) =>
