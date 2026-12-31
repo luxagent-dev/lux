@@ -47,6 +47,7 @@ import {
   WorkspaceMenu,
 } from "./workspace-switcher.tsx";
 import { PersonalMenu } from "./personal-menu.tsx";
+import { SettingsScope, scopedPages } from "./settings-scope.tsx";
 import { WorkspaceSettingsPage } from "./workspace-settings.tsx";
 import { isNotABugState } from "../src/finding-decision.ts";
 import { runDuration } from "../src/run-cost-copy.ts";
@@ -2034,7 +2035,10 @@ export function Dashboard({
     route.name === "finding" &&
     detailError?.id === route.id &&
     queueFinding?.finding.id !== route.id;
-  const connectionStart = (source: NonNullable<typeof restartProvider>) => {
+  const connectionStart = (
+    source: NonNullable<typeof restartProvider>,
+    projectId?: string,
+  ) => {
     const params = new URLSearchParams();
     if (
       source === "fixes" &&
@@ -2042,6 +2046,13 @@ export function Dashboard({
     ) {
       params.set("restartFrom", route.name);
       params.set("restartId", route.id);
+    } else if (
+      (source === "fixes" || source === "github") &&
+      route.name === "workspace" &&
+      route.section === "automatic-fixes"
+    ) {
+      const project = projectId ?? route.detail?.split(":")[0];
+      if (project) params.set("returnTo", "fixes-" + project);
     } else if (source === "github" && route.name === "agent") {
       params.set("agentId", route.id);
     } else if (source === "linear" && route.name === "finding") {
@@ -2244,7 +2255,7 @@ export function Dashboard({
             lastPage.current?.owner === owner ? lastPage.current : undefined
           }
           personalMenu={personalMenu}
-          notice={noticeBanner}
+          notice={restartNotice ?? noticeBanner}
           more={settings.filter(
             ({ label, theme }) =>
               !theme &&
@@ -2264,6 +2275,130 @@ export function Dashboard({
           }
           detail={sectionDetail}
           sections={[
+            ...(state.hosted && can("read") && state.role !== "billing"
+              ? scopedPages.map(([id, label]) => ({
+                  id,
+                  label,
+                  content: (
+                    <SettingsScope
+                      page={id}
+                      detail={sectionDetail}
+                      state={state}
+                      request={request}
+                      edit={
+                        can("write")
+                          ? (agent) =>
+                              openEditor({ type: "agent", id: agent.id })
+                          : undefined
+                      }
+                      canConnect={can("credentials")}
+                      render={(project, agent) => {
+                        if (id === "verification")
+                          return (
+                            <>
+                              <SettingsList label="Finding verification">
+                                <VerificationSettings
+                                  projectId={project.id}
+                                  request={request}
+                                  readOnly={!can("write")}
+                                />
+                              </SettingsList>
+                              <p className="settings-list-note">
+                                Automatic checks apply to new findings from
+                                every agent in this project.
+                              </p>
+                              <SettingsList label="After merge">
+                                <SettingsRow
+                                  label="Check a merged fix"
+                                  value="After merge or deployment"
+                                />
+                              </SettingsList>
+                              <p className="settings-list-note">
+                                A merge can start one paid check. Deployment
+                                tracking delays the check until deployment.
+                              </p>
+                            </>
+                          );
+                        if (id === "triggers" && agent)
+                          return (
+                            <>
+                              <SettingsList label="When it runs">
+                                <SettingsRow
+                                  label="Schedule"
+                                  value={
+                                    project.privateRepository?.lost
+                                      ? "Off"
+                                      : scheduleText(agent)
+                                  }
+                                  onClick={
+                                    can("write")
+                                      ? () =>
+                                          openEditor({
+                                            type: "agent",
+                                            id: agent.id,
+                                          })
+                                      : undefined
+                                  }
+                                />
+                                <DeploymentRow
+                                  agentId={agent.id}
+                                  request={request}
+                                  revision={state.revision}
+                                  open={
+                                    can("write")
+                                      ? () =>
+                                          viewProps.openDeploymentConnection(
+                                            agent.id,
+                                          )
+                                      : undefined
+                                  }
+                                />
+                              </SettingsList>
+                              <a href={`#agent/${agent.id}`}>Open agent</a>
+                            </>
+                          );
+                        return inline(
+                          "project-fix-settings",
+                          <FixSettingsDialog
+                            githubStart={connectionStart("fixes", project.id)}
+                            projectId={project.id}
+                            projectName={project.name}
+                            section={id}
+                            agentId={agent?.id}
+                            agentName={agent?.name}
+                            run={
+                              agent && can("run")
+                                ? () => start(agent.id, true, agent)
+                                : undefined
+                            }
+                            readOnly={!can("admin") || !can("credentials")}
+                            request={request}
+                            onSaved={() => setFixesRevision((v) => v + 1)}
+                            onClose={closeSettings}
+                          />,
+                        );
+                      }}
+                    />
+                  ),
+                }))
+              : []),
+            ...(workspaces?.actor
+              ? [
+                  {
+                    id: "profile" as const,
+                    label: "Profile",
+                    content: (
+                      <PersonalMenu
+                        page
+                        email={accountEmail}
+                        profile={workspaces.profile}
+                        save={updateProfile}
+                        request={request}
+                      />
+                    ),
+                  },
+                ]
+              : []),
             ...(can("admin")
               ? [
                   {

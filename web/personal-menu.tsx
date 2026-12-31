@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
-import { DialogFrame } from "./ui.tsx";
+import { SettingsList, SettingsRow, DialogFrame } from "./ui.tsx";
 import { Button } from "./arc/button.tsx";
 import { Menu } from "./arc/menu.tsx";
 import { ArrowLeftIcon, DownIcon, EditIcon } from "./icons.tsx";
@@ -56,12 +56,14 @@ export function Avatar({
   );
 }
 export function PersonalMenu({
+  page = false,
   email,
   profile,
   save,
   request,
   signOut,
 }: {
+  page?: boolean;
   email?: string;
   profile?: PersonalProfile;
   save: (p: PersonalProfile) => void;
@@ -100,43 +102,59 @@ export function PersonalMenu({
   };
   return (
     <>
-      <Menu>
-        <Menu.Trigger
-          render={
-            <Button
-              ref={opener}
-              variant="ghost"
-              className="personal-trigger"
-              aria-label={`Personal menu for ${label}`}
-            />
-          }
-        >
-          <Avatar photo={profile?.photo} label={label} />
-          <span>{label}</span>
-          <DownIcon />
-        </Menu.Trigger>
-        <Menu.Content side="top" className="personal-menu">
-          <div className="personal-summary">
+      {page ? (
+        <SettingsList label="Your profile">
+          <SettingsRow
+            label="Photo"
+            value={<Avatar photo={profile?.photo} label={label} />}
+          />
+          <SettingsRow label="Full name" value={profile?.name || "—"} />
+          {email && <SettingsRow label="Email" value={email} />}
+          <SettingsRow
+            label="Edit profile"
+            icon={<EditIcon />}
+            onClick={edit}
+          />
+        </SettingsList>
+      ) : (
+        <Menu>
+          <Menu.Trigger
+            render={
+              <Button
+                ref={opener}
+                variant="ghost"
+                className="personal-trigger"
+                aria-label={`Personal menu for ${label}`}
+              />
+            }
+          >
             <Avatar photo={profile?.photo} label={label} />
-            <span>
-              {label}
-              {email && label !== email ? <small>{email}</small> : null}
-            </span>
-          </div>
-          <Menu.Separator />
-          <Menu.Item icon={<EditIcon />} onClick={edit}>
-            Edit profile
-          </Menu.Item>
-          {signOut && (
-            <>
-              <Menu.Separator />
-              <Menu.Item icon={<ArrowLeftIcon />} onClick={signOut}>
-                Sign out
-              </Menu.Item>
-            </>
-          )}
-        </Menu.Content>
-      </Menu>
+            <span>{label}</span>
+            <DownIcon />
+          </Menu.Trigger>
+          <Menu.Content side="top" className="personal-menu">
+            <div className="personal-summary">
+              <Avatar photo={profile?.photo} label={label} />
+              <span>
+                {label}
+                {email && label !== email ? <small>{email}</small> : null}
+              </span>
+            </div>
+            <Menu.Separator />
+            <Menu.Item icon={<EditIcon />} onClick={edit}>
+              Edit profile
+            </Menu.Item>
+            {signOut && (
+              <>
+                <Menu.Separator />
+                <Menu.Item icon={<ArrowLeftIcon />} onClick={signOut}>
+                  Sign out
+                </Menu.Item>
+              </>
+            )}
+          </Menu.Content>
+        </Menu>
+      )}
       {open && (
         <Dialog.Root
           open

@@ -16,7 +16,7 @@ const number = /^[1-9]\d{0,9}$/;
 const code = /^[A-Z]{2,5}-[1-9]\d{0,9}$/i;
 const workspaceName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const settings =
-  /^settings\/(general|issue-tracking|issue-access|connections|agent-access|api-tokens|provider-keys|credentials|activity|usage|members|security|service-accounts|policies|data|audit|connectors)$/;
+  /^settings\/(general|automatic-fixes|code-checks|review-merge|verification|triggers|fix-preferences|notifications|profile|issue-tracking|issue-access|connections|agent-access|api-tokens|provider-keys|credentials|activity|usage|members|security|service-accounts|policies|data|audit|connectors)$/;
 // The callback stays in the initial URL until the dashboard consumes it.
 // A saved address must still match after that one-time result is gone.
 export { clearConnectionResult, takeConnectionRestart } from "./page-query.ts";

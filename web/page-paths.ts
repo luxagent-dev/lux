@@ -111,7 +111,7 @@ export function followPagePaths(
       return;
     }
     if (
-      !/^(?:findings|feed|home|agents|runs|checks|usage|reviews|workspace\/(?:general|issue-tracking|issue-access|connections|agent-access|api-tokens|provider-keys|credentials|activity|usage|members|security|policies|audit|connectors|data|service-accounts)|new-workspace(?:\/invite)?)$/.test(
+      !/^(?:findings|feed|home|agents|runs|checks|usage|reviews|workspace\/(?:general|automatic-fixes|code-checks|review-merge|verification|triggers|fix-preferences|notifications|profile|issue-tracking|issue-access|connections|agent-access|api-tokens|provider-keys|credentials|activity|usage|members|security|policies|audit|connectors|data|service-accounts)|new-workspace(?:\/invite)?)$/.test(
         resource!,
       )
     )

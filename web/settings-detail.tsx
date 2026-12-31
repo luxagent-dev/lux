@@ -4,8 +4,6 @@ import { dashboardAddress } from "./address";
 import { PreviousIcon } from "./icons";
 import Button from "./uiarc/button/button";
 import Skeleton from "./uiarc/skeleton/skeleton";
-import { motion, useReducedMotion } from "motion/react";
-import { motionTokensV2 } from "./uiarc/lib/motion-tokens";
 
 const returns = new Map<string, { scroll: number; idx: number }>();
 export function openDetail(section: string, detail: string) {
@@ -103,16 +101,5 @@ export function ProjectDetail({
         <Skeleton lines={3} />
       )}
     </>
-  );
-}
-export function SettingsIndicator() {
-  if (useReducedMotion()) return null;
-  return (
-    <motion.span
-      aria-hidden
-      className="settings-indicator"
-      layoutId="workspace-section"
-      transition={motionTokensV2.spring.morph}
-    />
   );
 }
