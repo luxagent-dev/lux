@@ -571,6 +571,14 @@ test("a copied log record keeps the finding code and drops any previous page tit
   const old = "#logs/old?finding=id&record=event";
   assert.equal(
     sharedLogPath(
+      new URL("https://lux.example/northwind/run/4?mode=dark"),
+      "#logs/old?record=event",
+      "event",
+    ),
+    "/northwind/run/4/logs?record=event",
+  );
+  assert.equal(
+    sharedLogPath(
       new URL(
         "https://lux.example/northwind/run/4/logs?finding=NOR-12&record=first&mode=dark",
       ),

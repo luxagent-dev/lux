@@ -155,6 +155,13 @@ export function sharedFindingPath(pathname: string, hash: string, id: string) {
 
 export function sharedLogPath(here: URL, legacy: string, record: string) {
   const page = pageAddress(here.pathname, here.search);
+  if (!here.hash && page?.route === "run" && page.record)
+    return pagePath(
+      page.workspace,
+      "logs",
+      new URLSearchParams({ record }),
+      page.record,
+    );
   if (here.hash || page?.route !== "logs") return "/" + legacy;
   const query = new URLSearchParams();
   const finding = page.query.get("finding");
