@@ -380,16 +380,38 @@ async function checkBlocked(t: TestContext, f: Fixture) {
     await w.clear();
   }
 
-  const company = await workspace(f, true);
-  const member = await company.agent(at);
-  await captureScheduleWaits(f.pool, at.now);
-  await f.pool.query(
-    "UPDATE lux_workspaces SET deleted_at=now() WHERE owner=$1",
-    [company.owner],
-  );
-  await enqueueScheduled(company.store, member, false, undefined, at.now);
-  assert.equal(await company.runs(), 0);
-  await company.clear();
+  // A company agent starts as its service account, unless the workspace goes.
+  for (const deleted of [false, true]) {
+    const w = await workspace(f, true);
+    const id = await w.agent(at);
+    const account = randomUUID();
+    const boss = person();
+    await f.pool.query(
+      "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES(gen_random_uuid(),$1,$2,'admin')",
+      [w.owner, boss],
+    );
+    await f.pool.query(
+      "INSERT INTO lux_workspace_service_accounts(id,owner,name,role,created_by) VALUES($1,$2,'Checks','operator',$3)",
+      [account, w.owner, boss],
+    );
+    await f.pool.query(
+      "INSERT INTO lux_automation_grants(owner,agent_id,service_account_id,actor) VALUES($1,$2,$3,$4)",
+      [w.owner, id, account, boss],
+    );
+    await f.pool.query(
+      "UPDATE lux_records SET data=data||jsonb_build_object('automationId',$3::text) WHERE owner=$1 AND id=$2",
+      [w.owner, id, account],
+    );
+    await captureScheduleWaits(f.pool, at.now);
+    if (deleted)
+      await f.pool.query(
+        "UPDATE lux_workspaces SET deleted_at=now() WHERE owner=$1",
+        [w.owner],
+      );
+    await enqueueScheduled(w.store, id, false, undefined, at.now);
+    assert.equal(await w.runs(), deleted ? 0 : 1, `deleted: ${deleted}`);
+    await w.clear();
+  }
 
   // A record from an earlier dispatch says nothing about this one.
   const stale = await workspace(f);
@@ -602,41 +624,39 @@ async function checkRelease(t: TestContext, f: Fixture) {
 
 async function checkTurns(t: TestContext, f: Fixture) {
   const at = clock(t);
-  // One workspace has 30 times due, 30 others have one each.
-  const busy = await workspace(f);
-  for (let i = 0; i < 30; i++) await busy.agent(at);
-  const others: Workspace[] = [];
-  for (let i = 0; i < 30; i++) {
-    const w = await workspace(f);
-    await w.agent(at);
-    others.push(w);
-  }
-  const all = [busy, ...others];
-  t.after(() => Promise.all(all.map((w) => w.clear())));
-  const counts: number[] = [];
-  for (let i = 0; i < 4; i++) {
-    const rows = await tick(f);
-    assert.ok(rows.length <= 20);
-    counts.push(rows.length);
+  const add = async (count: number, times: number) => {
+    const added = [];
+    for (let i = 0; i < count; i++) {
+      const w = await workspace(f);
+      t.after(w.clear);
+      for (let n = 0; n < times; n++)
+        await w.agent({ ...at, due: at.now - 5000 });
+      added.push(w);
+    }
+    return added;
+  };
+  const counts = (list: Workspace[]) => Promise.all(list.map((w) => w.runs()));
+  const busy = await add(20, 3);
+  const single = await add(20, 1);
+  const all = [...busy, ...single];
+  const next = async () => {
+    assert.ok((await tick(f)).length <= 20);
     for (const w of all) await w.finish();
     at.now += MINUTE;
-    if (i === 1) for (const w of others) assert.equal(await w.runs(), 1);
-  }
-  // Two minutes serve everyone once. The busy workspace has one slot a minute.
-  assert.ok((await busy.runs()) >= 3);
-  for (const w of others) assert.equal(await w.runs(), 1);
-
-  // A workspace that joins later waits behind those already in the queue.
-  const late: Workspace[] = [];
-  for (let i = 0; i < 20; i++) {
-    const w = await workspace(f);
-    await w.agent({ ...at, due: at.now - 5000 });
-    late.push(w);
-  }
-  t.after(() => Promise.all(late.map((w) => w.clear())));
-  const before = await busy.runs();
-  await tick(f);
-  assert.equal(await busy.runs(), before + 1);
+  };
+  // Two rounds of 20 give all 40 workspaces exactly one start.
+  await next();
+  await next();
+  assert.deepEqual(await counts(all), Array(40).fill(1));
+  // Those already waiting go before workspaces that join now, then after them.
+  const late = await add(20, 1);
+  all.push(...late);
+  await next();
+  assert.deepEqual(await counts(busy), Array(20).fill(2));
+  assert.deepEqual(await counts(late), Array(20).fill(0));
+  await next();
+  assert.deepEqual(await counts(late), Array(20).fill(1));
+  assert.deepEqual(await counts(busy), Array(20).fill(2));
 }
 
 async function checkBranches(t: TestContext, f: Fixture) {

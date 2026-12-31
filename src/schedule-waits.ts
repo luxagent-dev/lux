@@ -79,9 +79,7 @@ export async function observedSchedule(
     `SELECT s.observed_since FROM lux_schedule_waits s
      JOIN lux_records a ON a.owner=s.owner AND a.kind='agent' AND a.id=s.agent_id
      WHERE s.owner=$1 AND s.agent_id=$2 AND s.checked_at=$3
-       AND s.due_at=${dueAtSql} AND s.revision=${scheduleRevisionSql}
-       AND (s.company IS NULL OR EXISTS (
-         SELECT FROM lux_workspaces w WHERE w.owner=s.company AND w.deleted_at IS NULL))`,
+       AND s.due_at=${dueAtSql} AND s.revision=${scheduleRevisionSql}`,
     [store.owner, agentId, captured],
   );
   return rows[0] && Number(rows[0].observed_since);
