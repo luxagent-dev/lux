@@ -196,20 +196,22 @@ async function journey(
     return { id, reveal };
   };
   const fixtureFetch = globalThis.fetch;
-  const isSearch = async (request: Request) => {
+  const isSearch = async (request: Request, last = false) => {
     if (new URL(request.url).hostname !== "api.linear.app") return false;
     const { variables } = await request.clone().json();
-    return !!variables?.filter?.description;
+    const { description, team } = variables?.filter ?? {};
+    return !!description && (!last || !!team.id.neq);
   };
-  // Holds the next search for a sent issue until it is released.
-  const holdSearch = () => {
+  // Holds the next search for a sent issue until it is released. The last one
+  // before a clear looks in the other teams.
+  const holdSearch = (last = false) => {
     let arrive!: () => void, go!: () => void;
     const reached = new Promise<void>((resolve) => (arrive = resolve)),
       released = new Promise<void>((resolve) => (go = resolve));
     let held = false;
     globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
-      if (!held && (await isSearch(request))) {
+      if (!held && (await isSearch(request, last))) {
         held = true;
         const answer = await fixtureFetch(request);
         arrive();
@@ -346,6 +348,35 @@ async function journey(
     assert.deepEqual(await records(id), []);
     assert.equal((await clear(id)).status, 200, "the link stays");
     assert.equal((await shown(id)).link.tracker, "linear");
+  });
+
+  await t.test("an issue that was moved or archived still exists", async () => {
+    const { id, reveal } = await pend();
+    const issue = linear.created.at(-1)!;
+    const teamId = issue.team.id;
+    reveal();
+    issue.team = { id: linear.otherTeam.id };
+    for (const archivedAt of [undefined, new Date().toISOString()]) {
+      issue.archivedAt = archivedAt;
+      if (!archivedAt) delete issue.archivedAt;
+      for (const attempt of [await act(id), await clear(id)]) {
+        assert.equal(attempt.status, 409);
+        assert.deepEqual(Object.keys(attempt.data), ["error"]);
+        assert(!JSON.stringify(attempt.data).includes(issue.identifier));
+      }
+    }
+    assert.deepEqual(await requests(id), ["linear"]);
+    assert.deepEqual(await records(id), []);
+
+    // A deleted issue is gone, wherever it was.
+    issue.trashed = true;
+    assert.equal((await act(id)).data.clear, "linear");
+    issue.team = { id: teamId };
+    assert.equal((await act(id)).data.clear, "linear");
+    issue.trashed = false;
+    const linked = await clear(id);
+    assert.equal(linked.status, 200, JSON.stringify(linked.data));
+    assert.equal(linked.data.id, issue.id);
   });
 
   await t.test("only the named one of two requests goes", async () => {
@@ -493,13 +524,16 @@ async function journey(
     assert.equal((await records(id)).length, 1);
 
     // Or a link that was saved in the meantime.
-    const next = holdSearch();
+    const next = holdSearch(true);
     const last = clear(id);
     await next.reached;
     const issueId = linear.existing.id;
     assert.equal((await act(id, filer, { issueId })).status, 200);
     next.release();
-    assert.equal((await last).status, 200);
+    const kept = await last;
+    assert.equal(kept.status, 200);
+    assert.equal(kept.data.key, linear.existing.identifier);
+    assert.equal((await records(id)).length, 1);
     assert.equal((await shown(id)).link.key, linear.existing.identifier);
     assert.equal(linear.created.length, count);
   });
@@ -572,5 +606,37 @@ async function journey(
     assert.equal(await delivery(manual), "cleared");
     // A person can still file it.
     assert.equal((await act(manual)).status, 200);
+  });
+
+  await t.test("access and settings are checked again at the end", async () => {
+    await choose("linear", "manual");
+    const during = async (change: () => Promise<unknown>, who: string) => {
+      const { id } = await pend();
+      const hold = holdSearch(true);
+      const clearing = clear(id, who);
+      await hold.reached;
+      await change();
+      hold.release();
+      const { status } = await clearing;
+      assert.deepEqual(await requests(id), ["linear"]);
+      assert.deepEqual(await records(id), []);
+      assert.notEqual(await delivery(id), "cleared");
+      return status;
+    };
+    const resave = async () => {
+      await choose("jira");
+      await choose("linear");
+    };
+    assert.equal(await during(resave, admin), 409);
+    const remove = async () => {
+      const { rowCount } = await f.pool.query(
+        company
+          ? "UPDATE lux_workspace_members SET revoked_at=now() WHERE owner=$1 AND actor='clerk:'||$2"
+          : "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+        [owner, filer],
+      );
+      assert.equal(rowCount, 1);
+    };
+    assert([403, 404].includes(await during(remove, filer)));
   });
 }

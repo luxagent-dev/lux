@@ -596,6 +596,7 @@ async function sentIssue(
   token: string,
   teamId: string,
   findingId: string,
+  otherTeams = false,
 ) {
   const links = await messageLinks(appOrigin(), "linear", store, [findingId]);
   for (const path of links.paths("finding", findingId)) {
@@ -606,7 +607,7 @@ async function sentIssue(
         } }`,
       {
         filter: {
-          team: { id: { eq: teamId } },
+          team: { id: { [otherTeams ? "neq" : "eq"]: teamId } },
           description: {
             contains: path.startsWith("/#")
               ? appOrigin() + path
@@ -626,7 +627,7 @@ async function sentIssue(
     ensure(found.success, "Linear is unavailable. Try again.", 502);
     // Never link an issue from another team, even if Linear returns one.
     const sent = found.data.find(
-      ({ team, trashed }) => team.id === teamId && !trashed,
+      ({ team, trashed }) => (team.id !== teamId) === otherTeams && !trashed,
     );
     if (sent) return sent;
   }
@@ -684,6 +685,16 @@ export async function findSentLinearIssue(
     found &&
     (() => saveSentIssue(store, findingId, found, payload, checkAccess))
   );
+}
+// Whether the issue now belongs to another team. Says nothing else about it.
+export async function sentIssueLeftTeam(
+  store: PostgresStore,
+  findingId: string,
+) {
+  const teamId = await pendingLinearTeam(store, findingId);
+  ensure(teamId, "Connect Linear in Settings first.", 409);
+  const token = await accessToken(store);
+  return !!(await sentIssue(store, token, teamId, findingId, true));
 }
 export async function recoverLinearIssue(
   store: PostgresStore,

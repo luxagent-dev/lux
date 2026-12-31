@@ -24,6 +24,7 @@ import {
   askQueueOwner,
   createLinearIssue,
   findSentLinearIssue,
+  sentIssueLeftTeam,
   linearTeams,
   linkFromLinear,
   linkLinearIssue,
@@ -560,8 +561,13 @@ export async function runIssueAction(
       // anything is linked: one link closes the way to the other issue.
       if (route.tracker === "jira") finds.reverse();
       const found = [];
+      let leftTeam = false;
       try {
         for (const find of finds) found.push(await find());
+        // Someone may have moved it to a team this project can't use. It still
+        // exists, so its request stays, and nobody is told where it is.
+        if (linear && found.every((value) => value === null))
+          leftTeam = await sentIssueLeftTeam(store, action.findingId);
       } catch (error) {
         // Someone else may have linked or cleared it in the meantime.
         const latest = await previewIssue(store, id, action.findingId);
@@ -578,7 +584,7 @@ export async function runIssueAction(
       const named =
         jira && (!linear || route.tracker === "jira") ? "jira" : "linear";
       const cleared = action.clear && requests[action.clear];
-      if (action.clear && cleared?.settled)
+      if (action.clear && cleared?.settled && !leftTeam)
         return clearRequest(
           store,
           id,
@@ -594,7 +600,7 @@ export async function runIssueAction(
           : route.tracker === "linear" && !(moved && ownWorkspace)
             ? askQueueOwner
             : linkFromLinear;
-      throw requests[named]?.settled
+      throw requests[named]?.settled && !leftTeam
         ? new IssueNotFound(message, named)
         : new UserError(message, 409);
     }
