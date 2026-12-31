@@ -133,7 +133,10 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /integrations/linear": { roles: ["admin", "operator", "viewer"] },
   "GET /integrations/linear/teams": { roles: ["admin", "operator", "viewer"] },
   // Issues are searched only to link one, so these take the roles that link.
-  "GET /integrations/linear/issues": { roles: ["admin", "operator"] },
+  "GET /integrations/linear/issues": {
+    roles: ["admin", "operator"],
+    policy: "export",
+  },
   "GET /deployments/github": { roles: ["admin", "operator", "viewer"] },
   "GET /deployments/github/preview-checks": {
     roles: ["admin", "operator", "viewer"],
@@ -216,7 +219,10 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   },
   "GET /findings/{id}/linear": { roles: ["admin", "operator", "viewer"] },
   "GET /findings/{id}/linear/teams": { roles: ["admin", "operator", "viewer"] },
-  "POST /findings/{id}/linear/search": { roles: ["admin", "operator"] },
+  "POST /findings/{id}/linear/search": {
+    roles: ["admin", "operator"],
+    policy: "export",
+  },
   "POST /findings/{id}/linear": {
     roles: ["admin", "operator"],
     policy: "export",

@@ -319,18 +319,21 @@ export async function linearTeams(
 export async function linearIssues(
   store: PostgresStore,
   query: string,
-  allowedTeamId?: string,
+  // Every team when left out.
+  teams?: string[],
 ) {
   const text = z.string().trim().min(3).max(100).parse(query);
+  const token = await accessToken(store);
+  if (teams && !teams.length) return [];
   const data = await graphQL<{ issues: { nodes: unknown[] } }>(
-    await accessToken(store),
+    token,
     `query($filter: IssueFilter!) { issues(first: 10, filter: $filter) {
       nodes { id identifier title url }
     } }`,
     {
       filter: {
         title: { containsIgnoreCase: text },
-        ...(allowedTeamId ? { team: { id: { eq: allowedTeamId } } } : {}),
+        ...(teams ? { team: { id: { in: teams } } } : {}),
       },
     },
   );
