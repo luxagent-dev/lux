@@ -45848,11 +45848,19 @@
       "number": 2047,
       "head": "01cab2a8a5dd60065be61528e4a3bfcca29f5254",
       "devSha": "01cab2a8a5dd60065be61528e4a3bfcca29f5254",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-31T09:01:15.442Z",
       "requestedAt": "2026-12-31T09:00:53.000Z",
       "separateRelease": false,
-      "checkId": 163889925860
+      "checkId": 163889925860,
+      "base": "98d169726641178c9414af5bfec1b96aa55f1711",
+      "candidate": {
+        "sha": "2545a4115ea5d3a6ed1e2a3224c56f3e7390ac70",
+        "tree": "c7485b2a32f69262e1521d93c8151456173e42f0",
+        "base": "98d169726641178c9414af5bfec1b96aa55f1711",
+        "head": "01cab2a8a5dd60065be61528e4a3bfcca29f5254",
+        "branch": "lux-queue/candidate/2047-01cab2a8a5dd-98d169726641"
+      }
     }
   ],
   "release": null,
