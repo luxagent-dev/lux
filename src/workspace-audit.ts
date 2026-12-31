@@ -1,6 +1,7 @@
 import { log, withLogContext } from "./operational-logs.ts";
 import { createHmac, randomUUID } from "node:crypto";
 import { PostgresStore, database } from "./postgres.ts";
+import { claimTogether } from "./settled.ts";
 import {
   currentWorkspaceRequest,
   operationQuery,
@@ -138,11 +139,8 @@ export async function deliverAuditStreams(
   deadline = Date.now() + 5000,
   sendRequest: typeof safeRequest = safeRequest,
 ) {
-  for (
-    let count = 0;
-    count < Math.min(5, limit) && Date.now() < deadline - 250;
-    count++
-  ) {
+  const claim = async () => {
+    if (Date.now() >= deadline - 250) return;
     const lease = randomUUID();
     const row = (
       await database().query(
@@ -152,7 +150,10 @@ export async function deliverAuditStreams(
         [lease],
       )
     ).rows[0];
-    if (!row) return;
+    return row && { row, lease };
+  };
+  // Each stream has its own receiver, so a slow one holds up no other.
+  await claimTogether(Math.min(5, limit), claim, async ({ row, lease }) => {
     const store = new PostgresStore(row.owner);
     try {
       const events = (
@@ -217,7 +218,7 @@ export async function deliverAuditStreams(
         [row.owner, row.revision, lease],
       );
     }
-  }
+  });
 }
 
 // Deletes expired audit history in bounded batches through the retention index.
