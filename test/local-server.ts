@@ -14,6 +14,7 @@ import {
   saveVerificationSettings,
 } from "../src/verification-settings.ts";
 import { fixReview } from "../src/fix-check.ts";
+import { matchesRunHistory } from "../src/run-history.ts";
 import { verifyFixInputSchema } from "../src/customer-inputs.ts";
 import { projectSite, siteHost } from "../src/site.ts";
 import { organizeAgent } from "../src/agent-organization.ts";
@@ -66,7 +67,7 @@ import {
   summarizeWorkspace,
   workspaceSummaryQuerySchema,
 } from "../src/workspace-summary.ts";
-import { newBugFinding } from "../src/bug-suggestions.ts";
+import { newBugFinding, repeatBugFinding } from "../src/bug-suggestions.ts";
 import { defaultWorkflow } from "../src/finding-queue.ts";
 import {
   agentSchema,
@@ -180,25 +181,43 @@ export async function createLux(
       input.kind === "agent"
         ? sortAgents(store.list("agent"), "custom", "active")
         : [];
+    const counts = new Map<string, { fresh: number; repeat: number }>();
+    if (input.kind === "run")
+      for (const finding of store.list("finding")) {
+        const count = counts.get(finding.runId) ?? { fresh: 0, repeat: 0 };
+        if (newBugFinding(finding)) count.fresh++;
+        else if (repeatBugFinding(finding)) count.repeat++;
+        counts.set(finding.runId, count);
+      }
     const rows: HistoryRow[] = records
+
       .map((row) => {
         const data = JSON.parse(row.data);
+        const summary =
+          input.kind === "run"
+            ? historyRunSummary(
+                data,
+                counts.get(data.id)?.fresh,
+                counts.get(data.id)?.repeat,
+              )
+            : undefined;
+        if (summary && !matchesRunHistory(summary, input)) return null;
         return {
           position: String(row.position),
-          data:
-            input.kind === "run"
-              ? historyRunSummary(data)
-              : input.kind === "agent"
-                ? {
-                    ...data,
-                    canMoveUp:
-                      !data.archivedAt && data.id !== activeAgents[0]?.id,
-                    canMoveDown:
-                      !data.archivedAt && data.id !== activeAgents.at(-1)?.id,
-                  }
-                : data,
+          data: summary
+            ? summary
+            : input.kind === "agent"
+              ? {
+                  ...data,
+                  canMoveUp:
+                    !data.archivedAt && data.id !== activeAgents[0]?.id,
+                  canMoveDown:
+                    !data.archivedAt && data.id !== activeAgents.at(-1)?.id,
+                }
+              : data,
         };
       })
+      .filter((row) => row !== null)
       .filter(
         ({ data }) =>
           (!input.agentStatus ||
@@ -345,6 +364,8 @@ export async function createLux(
                       ...run
                     }) => ({
                       ...run,
+                      fixCheck: run.nativeCheck || _fixCheck,
+                      repairFindingId: run.repair?.findingId,
                       projectId: snapshot.project.id,
                       agentName: snapshot.agent.name,
                       ...(snapshot.agent.regression

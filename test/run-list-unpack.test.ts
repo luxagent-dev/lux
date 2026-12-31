@@ -79,6 +79,26 @@ test("run lists unpack each saved run once", { timeout: 120000 }, async () => {
       ids(failed),
       runs.filter((_, index) => (299 - index) % 3 === 1).slice(0, 10),
     );
+    const filters = {
+      kind: "run",
+      runType: "Scan",
+      runState: "failed",
+      startedFrom: "2026-02-28T00:00:00Z",
+      startedBefore: "2026-03-02T00:00:00Z",
+    };
+    assert.deepEqual(ids(await list(filters)), ids(failed));
+    assert.deepEqual(
+      ids(await list({ ...filters, runResult: "No bugs found" })),
+      [],
+    );
+    assert.deepEqual(
+      ids(await list({ ...filters, startedBefore: "2026-02-28T00:00:00Z" })),
+      [],
+    );
+    assert.deepEqual(
+      ids(await list({ kind: "run", runResult: "Bugs found" })),
+      [runs[6]],
+    );
     const search = await list({ kind: "run", search: "timed out" });
     assert.deepEqual(ids(search), [runs[299 - 40]]);
     const searched = await blocks();

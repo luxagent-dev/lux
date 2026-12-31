@@ -1,3 +1,4 @@
+import { historyTypes, historyStates, historyResults } from "./run-history.ts";
 import { currentModel } from "./models.ts";
 import { newBugFindingSql, repeatBugFindingSql } from "./bug-suggestions.ts";
 import { agentSorts, agentStatuses } from "./agent-order.ts";
@@ -43,6 +44,11 @@ export const historyQuerySchema = z
       .optional(),
     activeOnly: z.boolean().default(false),
     // Keep only runs with one of these results: see runOutcome.
+    runType: z.enum(historyTypes).optional(),
+    runState: z.enum(historyStates).optional(),
+    runResult: z.enum(historyResults).optional(),
+    startedFrom: z.iso.datetime().optional(),
+    startedBefore: z.iso.datetime().optional(),
     runOutcomes: z.array(z.enum(runOutcomes)).min(1).max(5).optional(),
   })
   .strict();
@@ -117,6 +123,11 @@ export function historySelection(owner: string, raw: unknown) {
       agentStatus: input.agentStatus,
       agentGroup: input.agentGroup,
     });
+  const { runType, runState, runResult, startedFrom, startedBefore } = input;
+  if (runType || runState || runResult || startedFrom || startedBefore) {
+    ensure(input.kind === "run", "Run filters apply to runs.");
+    parts.push({ runType, runState, runResult, startedFrom, startedBefore });
+  }
   if (input.runOutcomes)
     parts.push({ runOutcomes: [...new Set(input.runOutcomes)].sort() });
   const query = createHash("sha256")
@@ -190,6 +201,7 @@ export function historyRunSummary(run: Run, newBugs = 0, repeatBugs = 0) {
     updatedAt: run.updatedAt,
     actions: run.actions,
     projectId: run.snapshot.project.id,
+    projectName: run.snapshot.project.name,
     agentName: run.snapshot.agent.name,
     completedAt: run.completedAt,
     uncertainWrite: run.uncertainWrite,
@@ -215,6 +227,7 @@ const runSummary = `jsonb_strip_nulls(jsonb_build_object(
   'id',h.data->'id','agentId',h.data->'agentId','state',h.data->'state',
   'stopReason',h.data->'stopReason','createdAt',h.data->'createdAt','updatedAt',h.data->'updatedAt',
   'actions',h.data->'actions','projectId',h.data#>'{snapshot,project,id}',
+  'projectName',h.data#>'{snapshot,project,name}',
   'agentName',h.data#>'{snapshot,agent,name}',
   'completedAt',h.data->'completedAt','uncertainWrite',h.data->'uncertainWrite',
   'fixCheck',COALESCE(h.data->'nativeCheck',h.data->'fixCheck'),'fixResult',h.data->'fixResult',
@@ -281,6 +294,18 @@ export async function workspaceHistory(
     : input.kind === "run"
       ? `lux_records r CROSS JOIN LATERAL (SELECT r.owner,r.kind,r.id,${unpackedRun} OFFSET 0) h`
       : "lux_records h";
+  // Mirror historyType and historyResult before applying the page limit.
+  const typeSql = `CASE WHEN h.data#>>'{repair,findingId}' IS NOT NULL THEN 'Fix'
+    WHEN COALESCE(h.data->'nativeCheck',h.data->'fixCheck',h.data#>'{snapshot,agent,nativeRegression}',h.data#>'{snapshot,agent,regression}') IS NOT NULL THEN 'Verify'
+    ELSE 'Scan' END`;
+  const resultSql = `CASE (${typeSql})
+    WHEN 'Scan' THEN CASE WHEN ${bugSeenSql("h")} THEN 'Bugs found' WHEN h.data->>'state'='completed' THEN 'No bugs found' END
+    WHEN 'Fix' THEN CASE WHEN h.data#>>'{repairResult,number}' IS NOT NULL THEN 'PR opened' WHEN h.data->>'state'='completed' THEN 'Inconclusive' END
+    ELSE CASE WHEN h.data->>'state'='completed' THEN CASE
+      WHEN h.data->>'uncertainWrite'='true' THEN 'Inconclusive'
+      WHEN h.data#>>'{fixResult,status}'='fixed' THEN 'Fix verified'
+      WHEN h.data#>>'{fixResult,status}'='still_failing' THEN 'Bug still present'
+      ELSE 'Inconclusive' END END END`;
   // An ID matches from eight characters on, or "add" would find random records.
   const matching = `${row}.owner=$1 AND ${row}.kind=$2 AND ${row}.sequence<=${ceilingSql}
     AND ($5::text IS NULL OR CASE WHEN ${row}.kind='run' THEN ${row}.data#>>'{snapshot,project,id}' WHEN ${row}.kind='project' THEN ${row}.id::text ELSE ${row}.data->>'projectId' END=$5)
@@ -292,7 +317,12 @@ export async function workspaceHistory(
     AND (NOT $12::boolean OR (${row}.data->>'state'=ANY($13::text[]) AND NOT(h.data->>'state'='blocked' AND h.data->>'completedAt' IS NOT NULL)))
     AND ($14::text IS NULL OR lower(h.data->>'name')=lower($14))
     AND ($16::text IS NULL OR $16='all' OR (h.data->>'archivedAt' IS NOT NULL)=($16='archived'))
-    AND ($17::text[] IS NULL OR (${runOutcomeSql("h", bugSeenSql("h"))})=ANY($17::text[]))`;
+    AND ($17::text[] IS NULL OR (${runOutcomeSql("h", bugSeenSql("h"))})=ANY($17::text[]))
+    AND ($18::text IS NULL OR (${typeSql})=$18)
+    AND ($19::text IS NULL OR h.data->>'state'=$19)
+    AND ($20::text IS NULL OR (${resultSql})=$20)
+    AND ($21::timestamptz IS NULL OR (h.data->>'createdAt')::timestamptz >= $21)
+    AND ($22::timestamptz IS NULL OR (h.data->>'createdAt')::timestamptz < $22)`;
   const newer = position?.direction === "newer";
   const order = newer ? "ASC" : "DESC";
   const pageSql = `SELECT ${row}.sequence::text AS position,${ceilingSql}::text AS ceiling,${input.kind === "run" ? runSummary : input.kind === "finding" ? findingSummary : "h.data"} AS data
@@ -327,6 +357,11 @@ export async function workspaceHistory(
       newer,
       input.agentStatus || null,
       input.runOutcomes || null,
+      input.runType ?? null,
+      input.runState ?? null,
+      input.runResult ?? null,
+      input.startedFrom ?? null,
+      input.startedBefore ?? null,
     ],
   );
   const groupCounts = page.rows[0]?.groups as

@@ -38,6 +38,8 @@ export type RunSummary = Pick<
   | "actions"
 > & {
   projectId: string;
+  projectName?: string;
+  uncertainWrite?: boolean;
   // New bugs the run found: see newBugFinding.
   newBugs?: number;
   // Known bugs the run hit again: see repeatBugFinding.

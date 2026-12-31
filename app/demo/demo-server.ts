@@ -1,3 +1,5 @@
+import { matchesRunHistory } from "../../src/run-history.ts";
+import { regressionOutcome } from "../../src/regression-result.ts";
 import {
   findingTagsSchema,
   hasFindingTag,
@@ -187,7 +189,13 @@ export function createServer(db: Db, onChange: () => void) {
     projectId: item.snapshot.project.id,
     agentName: item.snapshot.agent.name,
     completedAt: item.completedAt,
-    fixCheck: item.fixCheck,
+    projectName: item.snapshot.project.name,
+    uncertainWrite: item.uncertainWrite,
+    regressionResult:
+      item.snapshot.agent.nativeRegression || item.snapshot.agent.regression
+        ? regressionOutcome(item)
+        : undefined,
+    fixCheck: item.nativeCheck || item.fixCheck,
     fixResult: item.fixResult,
     repairFindingId: item.repair?.findingId,
     repairResult: item.repairResult,
@@ -323,7 +331,8 @@ export function createServer(db: Db, onChange: () => void) {
               item.snapshot.agent.name,
             ]),
         )
-        .map(runSummary);
+        .map(runSummary)
+        .filter((run) => matchesRunHistory(run, input));
     if (kind === "finding")
       items = newest(db.findings)
         .filter(
