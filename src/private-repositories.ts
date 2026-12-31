@@ -170,17 +170,20 @@ async function repositoryAccess(
   repositoryId: number,
 ) {
   const { githubJwt } = await import("./github-deployments.ts");
-  const repository = await askGithub(
-    repositorySchema,
-    `/repositories/${repositoryId}`,
-    userToken,
-  );
-  const access = await askGithub(
-    tokenSchema,
-    `/app/installations/${installationId}/access_tokens`,
-    githubJwt(),
-    { repository_ids: [repositoryId], permissions: { contents: "read" } },
-  );
+  // Neither answer needs the other. The person's own access is judged first.
+  const [person, app] = await Promise.allSettled([
+    askGithub(repositorySchema, `/repositories/${repositoryId}`, userToken),
+    askGithub(
+      tokenSchema,
+      `/app/installations/${installationId}/access_tokens`,
+      githubJwt(),
+      { repository_ids: [repositoryId], permissions: { contents: "read" } },
+    ),
+  ]);
+  if (person.status === "rejected") throw person.reason;
+  if (app.status === "rejected") throw app.reason;
+  const repository = person.value;
+  const access = app.value;
   if (
     repository.id !== repositoryId ||
     access.repositories.length !== 1 ||
