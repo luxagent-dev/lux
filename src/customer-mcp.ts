@@ -82,6 +82,11 @@ const readPosts = [
   "/findings/workflow",
   "/quickstart/plan",
 ];
+// These change nothing, but only someone who may link an issue can search.
+const issueSearches = [
+  "/integrations/linear/issues",
+  "/findings/{id}/linear/search",
+];
 export const mcpOperations = customerGuide.operations.map(
   ([method, path, permission, description]) => {
     const values = routeValues(path!);
@@ -131,6 +136,7 @@ export const mcpOperations = customerGuide.operations.map(
     // Operators change allowances and admins with the observe permission.
     const reads =
       permission === "read" ||
+      issueSearches.includes(path!) ||
       (permission === "observe" && (method === "GET" || readPost));
     return {
       method: method!,

@@ -16,12 +16,13 @@ test(
     process.env.LUX_RUNTIME = "local";
     const actor = "user_owner",
       member = "user_queue",
+      leaving = "user_leaving",
       owner = "clerk:" + actor;
     const linear = await installLinearFixture({ owner, pool: f.pool });
     t.after(linear.restore);
     let space = "FW",
       outage = false,
-      searchOutage = false,
+      searchOutage = 0,
       found: { key: string; href: string } | undefined;
     const sent: unknown[] = [];
     const server = createServer(async (req, res) => {
@@ -47,7 +48,7 @@ test(
           fields: { project: { key: issue[1] } },
         });
       if (req.url === "/rest/api/3/search/jql" && searchOutage)
-        return reply({}, 503);
+        return reply({}, searchOutage);
       if (req.url === "/rest/api/3/search/jql")
         return reply({
           isLast: true,
@@ -174,17 +175,19 @@ test(
         assert.equal(second.data.key, "FW-12");
       },
     );
-    const invite = await call("/findings/team/invites", "POST", {
-      email: member + "@example.test",
-      role: "member",
-    });
-    const joined = await call(
-      "/findings/team/invites/accept",
-      "POST",
-      { token: new URL(invite.data.inviteUrl).searchParams.get("token") },
-      member,
-    );
-    assert.equal(joined.status, 200, JSON.stringify(joined.data));
+    for (const who of [member, leaving]) {
+      const invite = await call("/findings/team/invites", "POST", {
+        email: who + "@example.test",
+        role: "member",
+      });
+      const joined = await call(
+        "/findings/team/invites/accept",
+        "POST",
+        { token: new URL(invite.data.inviteUrl).searchParams.get("token") },
+        who,
+      );
+      assert.equal(joined.status, 200, JSON.stringify(joined.data));
+    }
     // Both requests time out before the project saves a tracker.
     const both = async () => {
       const id = await finding();
@@ -241,6 +244,40 @@ test(
         assert.equal(result.status, 201, JSON.stringify(result.data));
         assert.equal(result.data.id, linear.created.at(-1)!.id);
         assert.deepEqual(counts(), before);
+
+        // Someone removed from the queue while Linear looks can't link.
+        const late = await finding(),
+          latePath = "/findings/" + late + "/linear";
+        await setTeam(linear.team);
+        linear.loseNextResponse();
+        assert.equal((await call(latePath, "POST", {}, leaving)).status, 409);
+        await setTeam(linear.otherTeam);
+        const transport = globalThis.fetch;
+        let removed = 0;
+        globalThis.fetch = async (input, init) => {
+          const request = new Request(input, init);
+          if ((await request.clone().text()).includes("description"))
+            removed +=
+              (
+                await f.pool.query(
+                  "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+                  [owner, leaving],
+                )
+              ).rowCount ?? 0;
+          return transport(request);
+        };
+        try {
+          const refused = await call(latePath, "POST", {}, leaving);
+          assert.equal(refused.status, 404, JSON.stringify(refused.data));
+        } finally {
+          globalThis.fetch = transport;
+        }
+        assert.equal(removed, 1);
+        const links = await f.pool.query(
+          "SELECT FROM lux_linear_links WHERE owner=$1 AND finding_id=$2",
+          [owner, late],
+        );
+        assert.equal(links.rowCount, 0);
       },
     );
     await choose("linear");
@@ -288,14 +325,13 @@ test(
           (await call(base + "-preview", "POST", { findingId })).data.issue
             .sourceUrl;
         const transport = globalThis.fetch;
-        const linearAnswers = (reply?: () => Response) => {
+        type Reply = (request: Request) => Response | Promise<Response>;
+        const linearAnswers = (reply?: Reply) => {
           globalThis.fetch = async (input, init) => {
-            const { hostname } = new URL(
-              input instanceof Request ? input.url : input,
-            );
-            return reply && hostname === "api.linear.app"
-              ? reply()
-              : transport(input, init);
+            const request = new Request(input, init);
+            return reply && new URL(request.url).hostname === "api.linear.app"
+              ? reply(request)
+              : transport(request);
           };
         };
         const unlinked = async (id: string) => {
@@ -306,8 +342,9 @@ test(
           });
           assert.equal(shown.data.link, null);
           assert.equal(shown.data.pending, true);
+          return refused;
         };
-        const failures = [
+        const failures: Reply[] = [
           () => new Response("{}", { status: 503 }),
           () => new Response("{}", { status: 429 }),
           () => new Response("{}", { status: 401 }),
@@ -315,6 +352,11 @@ test(
           () => {
             throw new DOMException("Too slow", "TimeoutError");
           },
+          // It finds the issue, but Lux can't read the answer.
+          async (request) =>
+            (await request.clone().text()).includes("description")
+              ? Response.json({ data: { issues: { nodes: [{ id: "new" }] } } })
+              : transport(request),
         ];
         try {
           // Jira has the issue and Linear, the project's tracker, fails.
@@ -325,9 +367,21 @@ test(
           }
           linearAnswers();
           // Linear has it and Jira fails.
-          searchOutage = true;
+          searchOutage = 503;
           await unlinked(inBoth);
-          searchOutage = false;
+          // Jira refuses to search the space its connection has left.
+          await connectJira("OPS");
+          for (const status of [400, 404]) {
+            searchOutage = status;
+            const refused = await unlinked(inBoth);
+            assert.equal(refused.status, 409);
+            assert.match(
+              refused.data.error,
+              /^Jira has not confirmed this request\./,
+            );
+          }
+          searchOutage = 0;
+          await connectJira("FW");
           // Agents still can't pick one of two unconfirmed requests.
           const { preview } = (
             await call(base + "-preview", "POST", { findingId: inBoth })
@@ -348,9 +402,9 @@ test(
 
           await choose("jira");
           found = { key: "FW-52", href: await source(inBothUnderJira) };
-          searchOutage = true;
+          searchOutage = 503;
           await unlinked(inBothUnderJira);
-          searchOutage = false;
+          searchOutage = 0;
           linearAnswers(failures[0]);
           await unlinked(inBothUnderJira);
           linearAnswers();
@@ -359,7 +413,7 @@ test(
           assert.equal(jira.data.key, "FW-52");
         } finally {
           globalThis.fetch = transport;
-          searchOutage = false;
+          searchOutage = 0;
           found = undefined;
         }
         assert.deepEqual(counts(), before);
