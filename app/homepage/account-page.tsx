@@ -4,7 +4,7 @@ import { LoadsAnew } from "./action-link.tsx";
 import { BlackHole } from "./black-hole.tsx";
 import { AccountFooter } from "./footer.tsx";
 import { LogoBar, SiteBar } from "./site-bar.tsx";
-import { typefaces } from "./typefaces.ts";
+import { typefaces } from "./fonts/typefaces.ts";
 
 /**
  * The page around sign-in, sign-up and the other account forms. The form

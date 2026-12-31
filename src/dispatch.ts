@@ -6,10 +6,14 @@ import { deliverAuditStreams, pruneWorkspaceAudit } from "./workspace-audit.ts";
 import { pruneIdentityChecks } from "./workspace-identity-checks.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
 import {
+  runFollowUpBatch,
   withAutomationDispatch,
   runScheduleBatch,
 } from "./automation-grants.ts";
-import { retryDeployments } from "./github-deployments.ts";
+import {
+  retryDeployments,
+  productionCheckDueSql,
+} from "./github-deployments.ts";
 import { settleFixRequests } from "./fix-request.ts";
 import { advancePreviewChecks, previewCheckDueSql } from "./preview-checks.ts";
 import { reportFixCheckToLinear } from "./linear-sync.ts";
@@ -59,6 +63,7 @@ import {
   eraseDeletedAccountKey,
 } from "./account-openai.ts";
 import { deliverPrepaidUsage, settlePrepaid } from "./prepaid.ts";
+import { deliverProjectIssue } from "./issue-dispatch.ts";
 import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
 import { checkCostAlerts } from "./cost-alerts.ts";
 import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
@@ -80,6 +85,7 @@ import { localRuntime } from "./runtime.ts";
 import { unseal } from "./secrets.ts";
 import { runLimits } from "./run-limits.ts";
 import { terminalRun, runFinished } from "./run-transitions.ts";
+import { eachOwnerTogether } from "./settled.ts";
 
 export function workerExitMessage(machine?: WorkerMachine | null) {
   const exit = machine?.events?.find((event) => event.type === "exit")?.request
@@ -234,15 +240,15 @@ export async function dueSchedules(tick: number) {
          AND p.kind='project' AND p.id=d.project_id::uuid
          AND p.data->>'origin' ~ '^https://github[.]com/[^/]+/[^/]+$'
          AND NOT p.data ? 'privateRepository'
-     ), reading AS (
-       SELECT owner,repository,array_agg(coalesce(
+     ), reading AS MATERIALIZED (
+       -- Read each active snapshot once. Joining targets here can make
+       -- PostgreSQL unpack every snapshot again for every due repository.
+       SELECT owner,lower(r.data#>>'{snapshot,project,origin}') AS repository,array_agg(coalesce(
          r.data#>>'{snapshot,agent,branch}',nullif(r.data#>>'{investigation,branch}','HEAD'),''
        )) AS names
-       FROM (SELECT DISTINCT owner,repository FROM targets WHERE repository IS NOT NULL) t
-       JOIN unfinished r USING(owner)
+       FROM unfinished r
        WHERE r.data->>'state'=ANY($7::text[])
          AND NOT (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NOT NULL)
-         AND lower(r.data#>>'{snapshot,project,origin}')=t.repository
          AND r.data#>'{snapshot,project,privateRepository}' IS NULL
          AND NOT r.data ?| array['nativeCheck','fixCheck','repair']
          AND NOT (r.data#>'{snapshot,agent}') ?| array['nativeRegression','regression']
@@ -286,9 +292,13 @@ export async function dueSchedules(tick: number) {
              OVER (PARTITION BY owner))) AS priority
        FROM queues
      ), rotation AS (
-       -- Rotate whole workspace queues for starts. Rotate individual rows
-       -- for renewals, which cannot take a slot ahead of an omitted retry.
-       SELECT *,rank() OVER (PARTITION BY priority ORDER BY owner) - 1 AS start_pos,
+       -- $6 is one minute ago. A timed schedule older than that has one
+       -- check left before the two-minute cutoff. A branch wait has its
+       -- own deadline. Admission checks both deadlines again at start.
+       SELECT *,timed AND branch_wait IS NOT TRUE AND due<$6::bigint-60000 AS expired,
+         timed AND branch_wait IS NOT TRUE AND due<$6 AS urgent,
+         -- Rotate whole workspace queues for starts and individual rows for renewals.
+         rank() OVER (PARTITION BY priority ORDER BY owner) - 1 AS start_pos,
          row_number() OVER (PARTITION BY priority ORDER BY owner,place)-1 AS pos,
          count(*) FILTER (WHERE priority) OVER () AS needed,
          count(*) OVER (PARTITION BY priority) AS total,
@@ -296,7 +306,10 @@ export async function dueSchedules(tick: number) {
        FROM ranked
      ), ranked_batch AS (
        SELECT *, $1::bigint / greatest(1,(needed+$2-1)/$2) AS cycle,
+         -- A ready retry gets its last timely check first. Keep expired
+         -- times in the normal rotation so admission can advance them.
          row_number() OVER (ORDER BY priority DESC,
+           (urgent AND (NOT priority OR (waiting IS NOT NULL AND NOT expired))) DESC,
            CASE WHEN priority THEN (start_pos+$1::bigint*$2) % total
              ELSE (pos+($1::bigint/visits)*greatest(0,$2-needed)) % total END,place) AS position
        FROM rotation
@@ -308,22 +321,24 @@ export async function dueSchedules(tick: number) {
              AND g.actor NOT LIKE 'service:%'
          ) AS directory
        FROM ranked_batch
-       -- A shrinking queue can skip a retry twice even when the remaining
-       -- rows fit in two ticks. Keep a wait-only check available if the
-       -- next minute would take a timed retry past its two-minute cutoff.
-       -- A busy branch or uncertain default can also move another branch
-       -- outside the batch twice. Give either a wait-only check until a
-       -- branch wait protects it from the cutoff.
+       -- A shrinking queue can skip a schedule twice even when the
+       -- remaining rows fit in two ticks. Keep a wait-only check available
+       -- on its last timely tick, including before its first retry.
        WHERE position<=$2 OR ((saturated OR repository IS NOT NULL) AND branch_wait IS NOT TRUE AND (
-         slots<=0 OR total>2*($2-needed)
-         OR (timed AND waiting IS NOT NULL AND due<$6)
+         slots<=0 OR total>2*($2-needed) OR urgent
        ))
+     ), ordered AS (
+       -- Ready schedules already get first choice of start slots. Give
+       -- the other schedules first choice of wait-only checks.
+       SELECT *,row_number() OVER (
+         PARTITION BY standby ORDER BY expired,priority,due,sequence
+       ) AS wait_order
+       FROM options
      ), selected AS (
-       -- Keep the oldest two waits for normal overflow. Beyond those,
+       -- Keep the first two waits for normal overflow. Beyond those,
        -- replacements only help if they do not need the failing directory.
-       SELECT * FROM options
-       ORDER BY standby, (directory AND row_number() OVER (
-         PARTITION BY standby ORDER BY due,sequence)>2),due,sequence
+       SELECT * FROM ordered
+       ORDER BY standby,(directory AND wait_order>2),wait_order
        LIMIT $2*2
      )
      SELECT owner,id,cycle,standby,directory,
@@ -332,7 +347,7 @@ export async function dueSchedules(tick: number) {
          ELSE slot>count(*) FILTER (WHERE NOT uncertain) OVER batch END AS defer
      FROM selected
      WINDOW batch AS (PARTITION BY owner,standby ORDER BY place)
-     ORDER BY standby,CASE WHEN standby THEN due END,CASE WHEN standby THEN sequence END,owner,place`,
+     ORDER BY standby,CASE WHEN standby THEN wait_order END,owner,place`,
     [
       tick,
       20,
@@ -383,6 +398,7 @@ export async function nextDispatchDue(changedSince: Date | null) {
     ), due(at) AS (
       SELECT to_timestamp(min((data->>'nextRunAt')::bigint)/1000.0) FROM lux_records
         WHERE kind='agent' AND data->>'archivedAt' IS NULL AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
+      UNION ALL SELECT min(due) FROM lux_issue_deliveries WHERE state='pending'
       UNION ALL SELECT min(next_attempt_at) FROM lux_run_admissions
       UNION ALL SELECT min(next_attempt_at) FROM lux_deployment_events WHERE result='pending'
       UNION ALL SELECT now() WHERE
@@ -446,6 +462,7 @@ export async function nextDispatchDue(changedSince: Date | null) {
           AND coalesce(f.data->>'duplicateOf','')='' AND coalesce(f.data->>'repairAutoAttemptedAt','')=''
           AND NOT f.data ? 'pullRequest')
       UNION ALL ${outcomeDueSql}
+      UNION ALL ${productionCheckDueSql}
       UNION ALL ${previewCheckDueSql}
     ) SELECT min(at) AS at FROM due`,
     [changedSince],
@@ -523,6 +540,22 @@ async function dispatchLocked(
       await client.query("ROLLBACK");
     }
   });
+}
+
+// A provider or GitHub can be slow for one customer, so the others don't wait
+// for it. The batch limits how many database connections this holds.
+function eachOwner(
+  owners: string[],
+  deadline: number,
+  work: (owner: string) => Promise<void>,
+) {
+  return runFollowUpBatch(
+    owners.map((owner) => ({ owner })),
+    deadline,
+    async ({ owner }) => {
+      if (Date.now() <= deadline) await work(owner);
+    },
+  );
 }
 
 async function dispatchCurrent(
@@ -605,14 +638,13 @@ async function dispatchCurrent(
         return [];
       },
     );
-    for (const owner of owners) {
-      if (Date.now() - started > 10000) break;
+    await eachOwner(owners, started + 10000, async (owner) => {
       try {
         await enqueueAutomaticVerification(new PostgresStore(owner));
       } catch (error) {
         log.error("Automatic verification admission needs review.", error);
       }
-    }
+    });
   }
   if (startWork) {
     const tick = Math.floor(started / 60000);
@@ -620,8 +652,7 @@ async function dispatchCurrent(
       log.error("Automatic repair owners need another attempt.", error);
       return [];
     });
-    for (const owner of owners) {
-      if (Date.now() - started > 10000) break;
+    await eachOwner(owners, started + 10000, async (owner) => {
       try {
         const repairStore = new PostgresStore(owner);
         await settleStuckRepair(repairStore, started + 10000).catch((error) =>
@@ -632,7 +663,7 @@ async function dispatchCurrent(
       } catch (error) {
         log.error("Automatic fix admission needs review.", error);
       }
-    }
+    });
   }
   if (startWork)
     await settleFixRequests(20, reportFixCheckToLinear).catch((error) =>
@@ -1130,23 +1161,33 @@ async function dispatchCurrent(
          AND NOT EXISTS (SELECT 1 FROM lux_sessions s WHERE s.owner=r.owner AND s.run_id=r.run_id AND NOT s.closed)
        ORDER BY COALESCE((SELECT max(u.updated_at) FROM lux_model_usage u WHERE u.owner=r.owner AND u.run_id=r.run_id),'epoch'::timestamptz),x.sequence LIMIT 5`,
     );
-    for (const row of billing.rows) {
-      if (Date.now() - started > 35000) break;
-      try {
-        const account = new PostgresStore(row.owner);
-        const run = await account.get("run", row.run_id);
-        await refreshPrepaidUsage(account, run, injectedAPI);
-        await settlePrepaid(account, run);
-      } catch (error) {
-        log.error("Prepaid settlement needs another attempt.", error);
-      }
-    }
+    // Each run waits for its provider's usage.
+    await eachOwnerTogether<{ owner: string; run_id: string }>(
+      billing.rows,
+      started + 35000,
+      async (row) => {
+        try {
+          const account = new PostgresStore(row.owner);
+          const run = await account.get("run", row.run_id);
+          await refreshPrepaidUsage(account, run, injectedAPI);
+          await settlePrepaid(account, run);
+        } catch (error) {
+          log.error("Prepaid settlement needs another attempt.", error);
+        }
+      },
+    );
     try {
       await deliverPrepaidUsage(new PostgresStore("__billing__"));
     } catch (error) {
       log.error("Metronome usage delivery needs another attempt.", error);
     }
   }
+  if (startWork && Date.now() - started < 20000)
+    try {
+      await deliverProjectIssue(pool);
+    } catch (error) {
+      log.error("Issue delivery needs another attempt.", error);
+    }
   if (startWork && Date.now() - started < 40000)
     try {
       await checkCostAlerts(3, pool, started + 50000);
@@ -1172,13 +1213,13 @@ async function dispatchCurrent(
     }
   if (startWork && Date.now() - started < 50000)
     try {
-      await deliverDiscordRunThreads(1);
+      await deliverDiscordRunThreads(3, undefined, Date.now() + 2000);
     } catch (error) {
       log.error("Discord run threads need another attempt.", error);
     }
   if (startWork && Date.now() - started < 50000)
     try {
-      await deliverSlackRunThreads(1);
+      await deliverSlackRunThreads(3, undefined, Date.now() + 2000);
     } catch (error) {
       log.error("Slack run threads need another attempt.", error);
     }

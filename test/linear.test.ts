@@ -175,6 +175,8 @@ test("Linear recovery uses and verifies the destination team before linking", as
     get: async () => ({ id: findingId, status: "confirmed" }),
     transaction: async (work: () => Promise<unknown>) => work(),
     query: async (sql: string, values: unknown[]) => {
+      if (sql.includes("AS taken"))
+        return { rows: [{ revision: null, taken: false }] };
       if (sql.includes("SELECT access_box"))
         return {
           rows: [

@@ -48,7 +48,37 @@ const failure = (cause: unknown) =>
   cause instanceof Error ? cause.message : "Cannot reach Lux.";
 
 // The two halves of Reviews: tests of pull requests, and Lux's own fixes.
-export function ReviewHeading({ current }: { current: "tests" | "fixes" }) {
+export function ReviewHeading({
+  current,
+  tests,
+  fixes,
+  request,
+}: {
+  current: "tests" | "fixes";
+  tests?: number;
+  fixes?: string;
+  request?: RequestFn;
+}) {
+  const [testCount, setTestCount] = useState<number>();
+  useEffect(() => {
+    if (!request) return;
+    let current = true;
+    void request<{ checks: PreviewCheckView[] }>(
+      "/api/deployments/github/preview-checks?limit=50",
+    )
+      .then(({ checks }) => {
+        if (current) setTestCount(latestPerPull(checks).length);
+      })
+      .catch(() => {
+        if (current) setTestCount(undefined);
+      });
+    return () => {
+      current = false;
+    };
+  }, [request]);
+  const count = (value: number | string | undefined) =>
+    value === undefined ? null : <span aria-hidden="true" data-count={value} />;
+
   const heading = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (document.activeElement === document.body)
@@ -63,11 +93,10 @@ export function ReviewHeading({ current }: { current: "tests" | "fixes" }) {
       <h1>Reviews</h1>
       <FilterTabs
         label="Reviews"
-        variant="pills"
         value={current}
         options={[
-          ["tests", "Tests"],
-          ["fixes", "Fixes"],
+          ["tests", <>Tests{count(tests ?? testCount)}</>],
+          ["fixes", <>Fixes{count(fixes)}</>],
         ]}
         onChange={(next) => {
           if (next !== current)
@@ -105,7 +134,7 @@ export function CheckList({
   return (
     <section className="checks" aria-label="Pull request tests">
       <header className="checks-heading">
-        <ReviewHeading current="tests" />
+        <ReviewHeading current="tests" tests={pulls?.length} />
       </header>
       {restartNotice}
       <CheckSetup agents={agents} request={request} canEdit={canEdit} />

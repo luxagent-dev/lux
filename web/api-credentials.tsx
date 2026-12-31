@@ -9,11 +9,13 @@ import type { RequestFn } from "./model.ts";
 export function useApiTokens({
   projectId,
   selected,
+  savedCredentials,
   request,
 }: {
   /** Empty when the agent can't use tokens. */
   projectId: string;
   selected: string[];
+  savedCredentials?: string[];
   request: RequestFn;
 }) {
   const [tokens, setTokens] = useState<ApiCredentialMetadata[]>();
@@ -40,7 +42,16 @@ export function useApiTokens({
   return {
     tokens,
     error,
-    shown: Boolean(tokens?.length || selected.length || error),
+    // Keep the other settings in place while the project list loads. Once
+    // it arrives it takes precedence over the workspace snapshot.
+    shown: Boolean(
+      selected.length ||
+      error ||
+      (tokens
+        ? tokens.length
+        : projectId &&
+          savedCredentials?.some((name) => name.startsWith("api:"))),
+    ),
     retry: () => setAttempt((value) => value + 1),
   };
 }

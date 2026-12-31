@@ -1,3 +1,4 @@
+import { SearchField } from "./uiarc/search-field/search-field";
 import { ReadError, useRead } from "./read-error.tsx";
 import { dashboardHash, replaceAddress } from "./address.ts";
 import {
@@ -501,14 +502,12 @@ export function WorkspaceMembers({
       serviceTokens(),
       privateConnectors(),
     ]);
-    const warnOnRemoval =
-      action === "remove" &&
-      results.some((result) => result.status === "rejected");
+    const incomplete = results.some((result) => result.status === "rejected");
     const items = results.flatMap((result) =>
       result.status === "fulfilled" ? result.value : [],
     );
     if (
-      !warnOnRemoval &&
+      !incomplete &&
       (!items.length ||
         (action === "change-role" && !items.some((item) => item.stops)))
     )
@@ -536,7 +535,7 @@ export function WorkspaceMembers({
     });
     return (
       <>
-        {warnOnRemoval ? (
+        {incomplete ? (
           <p role="alert">Lux couldn’t check all tokens and connectors.</p>
         ) : null}
         {groups}
@@ -577,14 +576,17 @@ export function WorkspaceMembers({
         ) : null}
       </div>
       {details.members.length > 5 ? (
-        <Input
-          className="members-search"
-          aria-label="Search members"
-          placeholder="Search by email"
-          type="search"
-          value={query}
-          onValueChange={setQuery}
-        />
+        <div className="people-filter">
+          <h2 className="settings-subheading">
+            Members <span>{details.members.length}</span>
+          </h2>
+          <SearchField
+            label="Search members"
+            placeholder="Search by email"
+            value={query}
+            onValueChange={setQuery}
+          />
+        </div>
       ) : null}
       {error ? <Banner variant="error">{error}</Banner> : null}
       {admin && details.directoryEnabled ? (
@@ -792,14 +794,23 @@ export function WorkspaceMembers({
                       ) : null}
                       <DropdownMenu.Item
                         variant="danger"
-                        onClick={() =>
+                        onClick={async () => {
+                          if (
+                            !(await confirmChoice(
+                              `Cancel the invitation for ${invite.email}?`,
+                              "The invitation link will stop working.",
+                              "Cancel invitation",
+                              true,
+                            ))
+                          )
+                            return;
                           void act(() =>
                             request(
                               `/api/workspace/invitations/${invite.id}`,
                               "DELETE",
                             ),
-                          )
-                        }
+                          );
+                        }}
                       >
                         Cancel invitation
                       </DropdownMenu.Item>

@@ -101,7 +101,7 @@ try {
     else await button.focus();
     await requested;
     await button.click();
-    await page.getByRole("dialog").waitFor();
+    await page.locator(".agent-create #new-investigation").waitFor();
     assert.equal(early, 1, "The dialog's code downloads once");
     await page.close();
   }

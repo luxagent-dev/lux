@@ -156,7 +156,9 @@ test(
       assert.equal(run.model, "gpt-6-luna");
       assert.equal(run.snapshot.agent.mode, agent.mode);
       assert.equal(run.snapshot.agent.maxFindings, agent.maxFindings);
-      assert(run.prompts.explore);
+      // The answer leaves out the instructions Lux gives its agent.
+      assert.equal(run.prompts, undefined);
+      assert((await store.get("run", run.id)).prompts!.explore);
       assert.equal(
         (
           await store.query(

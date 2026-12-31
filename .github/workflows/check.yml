@@ -4,39 +4,20 @@ on:
     branches: [dev, main]
   push:
     branches: [main]
-permissions:
-  contents: read
-  actions: read
-  checks: read
-  statuses: read
+permissions: {}
 concurrency:
   group: lux-check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
-  # With lux-mini-feedback selected, GitHub takes checks while the mini has a
-  # queue, is stuck or is testing a release. Other selections run as given.
-  route:
-    if: github.server_url == 'https://github.com' && github.event_name == 'pull_request' && vars.LUX_FEEDBACK_RUNNER == 'lux-mini-feedback'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 1
-    continue-on-error: true
-    outputs:
-      runner: ${{ steps.route.outputs.runner }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ci-route.mjs
-          sparse-checkout-cone-mode: false
-      - id: route
-        run: node scripts/ci-route.mjs
-        env:
-          FEEDBACK_RUNNER: ${{ vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04' }}
-          GH_TOKEN: ${{ github.token }}
   validation:
-    needs: route
-    if: ${{ !cancelled() }}
-    runs-on: ${{ github.server_url != 'https://github.com' && 'ubuntu-24.04' || github.event_name == 'push' && (vars.LUX_QUEUE_RUNNER || 'lux-mini-control') || needs.route.outputs.runner || vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04' }}
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # The feedback budget reads run times and required checks on dev.
+      actions: read
+      checks: read
+      statuses: read
     timeout-minutes: 6
     steps:
       # The time limit covers the work, not the wait for a machine or an earlier
@@ -49,31 +30,28 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - uses: ./.github/actions/dependencies
-        if: github.event_name == 'pull_request'
-      - uses: actions/setup-node@v4
-        if: github.event_name == 'push'
-        with:
-          node-version: 24.19.0
       - name: Lint, format, and typecheck in parallel
-        if: github.event_name == 'pull_request'
         run: bun run --parallel --no-exit-on-error lint format:check check
       - name: Run affected fast unit and tooling tests
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
+        if: github.event.pull_request.base.ref == 'dev'
         # Older copies of mini-backup.mjs find this step by its exact text. Until
         # the Mac mini has the current copy, it must keep starting with node.
         run: node scripts/ci-feedback.mjs --base "$CI_BASE_SHA"
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       - name: Enforce the development feedback budget
-        if: always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
+        if: always() && github.event.pull_request.base.ref == 'dev'
         run: bun scripts/ci-budget.mjs dev
         env:
           CI_VALIDATION_RESULT: ${{ job.status }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           LUX_CI_ADMITTED_AT: ${{ steps.start.outputs.at }}
           GH_TOKEN: ${{ github.token }}
+      # Forgejo on the Mac mini uses the same Ubuntu label as GitHub.
+      # A report upload failure must leave the validation result intact.
       - uses: ./.github/actions/store
-        if: always() && runner.environment == 'self-hosted' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
+        if: always() && github.event.pull_request.base.ref == 'dev' && github.server_url != 'https://github.com'
+        continue-on-error: true
         with: &feedback
           name: ci-feedback-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -82,19 +60,31 @@ jobs:
             test-results/suite-unit.json
             test-results/failures-unit.json
           retention-days: 14
-      # The CI artifact store exists only on the Mac mini. Nothing reads these
-      # reports later, so a full GitHub storage quota must not fail the check.
       - uses: actions/upload-artifact@v4
-        if: always() && runner.environment == 'github-hosted' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
+        if: always() && github.event.pull_request.base.ref == 'dev' && github.server_url == 'https://github.com'
         continue-on-error: true
         with: *feedback
+  receipt:
+    if: github.event_name == 'push'
+    runs-on: ${{ github.server_url == 'https://github.com' && (vars.LUX_QUEUE_RUNNER || 'lux-mini-control') || 'ubuntu-24.04' }}
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
       - name: Confirm the integration receipt for this main commit
-        if: github.event_name == 'push'
         run: node scripts/queue-verify.mjs
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: ./.github/actions/store
-        if: github.event_name == 'push'
         with:
           name: queue-main-${{ github.sha }}
           path: queue-main-receipt.json
@@ -134,9 +124,16 @@ jobs:
           name: review-report
           path: artifacts/reviews/lintapple.json
           retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: failure() && contains(steps.pages.outputs.checks, 'ci:repository')
+        with:
+          name: docs-pictures
+          path: test-results/docs-pictures/
+          if-no-files-found: ignore
+          retention-days: 3
   test:
     if: always()
-    needs: [validation, pages]
+    needs: [validation, pages, receipt]
     runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 1
@@ -145,13 +142,15 @@ jobs:
         env:
           VALIDATION: ${{ needs.validation.result }}
           PAGES: ${{ needs.pages.result }}
+          RECEIPT: ${{ needs.receipt.result }}
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
           REF: ${{ github.ref }}
         run: |
-          test "$VALIDATION" = success || exit 1
           case "$EVENT:$BASE:$REF" in
-            pull_request:dev:*) test "$PAGES" = success ;;
-            pull_request:main:*|push::refs/heads/main) test "$PAGES" = skipped ;;
+            pull_request:dev:*) expected=success:success:skipped ;;
+            pull_request:main:*) expected=success:skipped:skipped ;;
+            push::refs/heads/main) expected=skipped:skipped:success ;;
             *) exit 1 ;;
           esac
+          test "$VALIDATION:$PAGES:$RECEIPT" = "$expected"

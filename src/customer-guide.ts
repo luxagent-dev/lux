@@ -34,7 +34,7 @@ export const customerGuide = {
     'GET /state returns availableExecutions for this Lux instance. Hosted sandbox uses openai_hosted. local_worker uses local Lux with Podman, or a workspace private connector selected with connectorId. GET /workspace/connectors lists approved origins and health. Private connectors poll outbound and receive only run-scoped worker credentials. Unavailable execution is rejected when saving settings and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6.2-sol","execution":"local_worker"}. CLI: api PATCH /agents/{id} with the model and execution as JSON. API and MCP use the same agent schema. Model usage is billed to the selected model provider.',
   cliSelection: `For hosted runs, set software.clis to selected entries from ${JSON.stringify(CLI_IDS)} and apiCredentials to the saved token names. Example: api PATCH /agents/{id} {"software":{"clis":["${CLI_IDS[0]}"]},"apiCredentials":["GitHub test repo"]}. Lux installs verified binaries under /workspace/lux-cli/bin. gh uses a token placeholder in GH_TOKEN. Stripe supports API request commands through --request-header with a dummy local validation key; login and listen are unsupported. Catalog selection installs tools; it does not restrict the sandbox shell. Custom packages, setup and command restrictions require workspace approval and local execution.`,
   advancedCommands:
-    "Web: press Cmd+K/Ctrl+K, then submit an Advanced command. Discord: /lux home for buttons and forms, or /lux command with <command>. Slack: mention Lux with <command>. CLI: node scripts/lux.mjs <command>. Commands: models; model <agent name or ID> [model]; default-model [model or reset]; config get|set|unset default-model [model]; launch <URL> [--model model or agent settings as JSON]; run <agent name or ID> [--key alias]; keys; key <agent name or ID> <alias or reset>; default-key <provider> <alias>; api METHOD /path [JSON]. Every public operation below can be invoked in one command; normal permissions and readiness still apply. API/MCP: POST /setup with start:true creates and starts in one operation. Guided flows remain available. Keep credentials out of shared chat.",
+    "Web: press Cmd+K/Ctrl+K, then submit an Advanced command. Discord: /lux home for buttons and forms, or /lux command with <command>. Slack: mention Lux with <command>. CLI: node scripts/lux.mjs <command>. Commands: models; model <agent name or ID> [model]; default-model [model or reset]; config get|set|unset default-model [model]; launch <URL> [--model model or agent settings as JSON]; run <agent name or ID> [--key alias]; keys; key <agent name or ID> <alias or reset>; default-key <provider> <alias>; api METHOD /path [JSON]. Every public operation below can be invoked in one command; normal permissions and readiness still apply. Guided flows remain available. Keep credentials out of shared chat.",
   authentication:
     "Connect an agent application with OAuth at /mcp, or use a customer API token. OAuth discovery is at /.well-known/oauth-protected-resource/mcp. For REST OAuth request resource <APP_ORIGIN>/api/v1. Create and revoke manual tokens in the signed-in Lux API tokens dialog. Manage agent connections in Settings > Connect your agent. Target credentials do not authenticate to Lux. Tokens cannot create tokens or bypass account ownership.",
   scopes,
@@ -54,7 +54,7 @@ export const customerGuide = {
   copyAgent:
     "POST /agents/{id}/copy with optional assignment overrides. The copy retains the saved assignment, model, execution and limits; schedules are disabled unless explicitly supplied. Add start:true to create and queue the copy atomically with run permission. Reuse Idempotency-Key after a lost response. Regression checks must be saved from a finding. Destination projects must belong to your account and support the selected MCP tools.",
   repositories:
-    'To find bugs in code without a running app, create a project whose origin is a public GitHub repository: {"origin":"https://github.com/owner/repository"}. Its agents read the code in the hosted sandbox and never install or run it. Lux decides what to look for: each run reads how the code is laid out, starts with the riskiest parts, and saves what it covered so the next run can start with the rest. An agent without a name is named after its repository and branch. Set branch on an agent to read another branch than the default; null goes back to it. GET /repositories/branches lists the branches. In one workspace, investigations of the same public repository take turns on each branch, even if one names the default branch and another leaves it blank. Example: POST /setup {"project":{"origin":"https://github.com/owner/repository"},"start":true}. The task of an agent is optional and only narrows where Lux looks. Each run reads the newest commit when it starts and saves it as investigation {repository, branch, commit}. A finding has rootCause and sourceCode: up to four excerpts {path, startLine, endLine, text, url}, which Lux read at that commit. A finding whose quoted code is not there is not saved, and the run activity says why. These findings were read, not reproduced; verify-fix has another agent read the newest code. Repository projects take no MCP connections or private network access, and their agents take no API tokens, input files, software, contract goals, additional origins or local execution. Saved test logins are not sent. Private repositories: when GET /deployments/github says privateRepositories is true, POST /repositories/private {installationId, repositoryId} adds one that the connected GitHub account can read, and answers with its project; use that project as for a public repository. It needs the credentials permission. The sandbox gets a copy of the code at one commit, without network access or a GitHub credential. Models from OpenAI and Anthropic can read it. Its findings have no text in sourceCode: GET /findings/{id}/code returns the quoted lines {excerpts: [{url, text}], unavailable?} until the run\'s evidence is deleted. When Lux loses access on GitHub, its runs and schedules stop and project.privateRepository.lost says why.',
+    'To find bugs in code without a running app, create a project whose origin is a public GitHub repository: {"origin":"https://github.com/owner/repository"}. Its agents read the code in the hosted sandbox and never install or run it. Lux decides what to look for: each run reads how the code is laid out, starts with the riskiest parts, and saves what it covered so the next run can start with the rest. An agent without a name is named after its repository and branch. Set branch on an agent to read another branch than the default; null goes back to it. GET /repositories/branches lists the branches. In one workspace, investigations of the same public repository take turns on each branch, even if one names the default branch and another leaves it blank. Example: POST /setup {"project":{"origin":"https://github.com/owner/repository"}}. To start the run, POST /agents/{id}/runs with the returned agent ID. For Lux credits, use a hosted Claude model and send {"paymentMethod":"prepaid"}. The task of an agent is optional and only narrows where Lux looks. Each run reads the newest commit when it starts and saves it as investigation {repository, branch, commit}. A finding has rootCause and sourceCode: up to four excerpts {path, startLine, endLine, text, url}, which Lux read at that commit. A finding whose quoted code is not there is not saved, and the run activity says why. These findings were read, not reproduced; verify-fix has another agent read the newest code. Repository projects take no MCP connections or private network access, and their agents take no API tokens, input files, software, contract goals, additional origins or local execution. Saved test logins are not sent. Private repositories: when GET /deployments/github says privateRepositories is true, POST /repositories/private {installationId, repositoryId} adds one that the connected GitHub account can read, and answers with its project; use that project as for a public repository. It needs the credentials permission. The sandbox gets a copy of the code at one commit, without network access or a GitHub credential. Models from OpenAI and Anthropic can read it. Its findings have no text in sourceCode: GET /findings/{id}/code returns the quoted lines {excerpts: [{url, text}], unavailable?} until the run\'s evidence is deleted. When Lux loses access on GitHub, its runs and schedules stop and project.privateRepository.lost says why.',
   scheduledAgents:
     'Choose intervalMinutes or a five-field cronExpression, not both. Cron uses scheduleTimeZone (IANA name, UTC by default); append x4 to a cron expression or set maxScheduledRuns:4 to stop after four admitted attempts. scheduleStartAt and scheduleEndAt are ISO times. Interval schedules use UTC scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). Cron schedules also use the monthly cap. Monthly counts reset in a new UTC month; total scheduled counts do not. Failed and stopped attempts count. Manual runs do not use scheduled counts. maxScheduledMinutes and maxScheduledCostCents limit reserved schedule capacity; the cost budget requires a per-run maxCostCents. stopOnFinding stops future scheduled runs after a run finds a bug. If another agent is investigating the same branch, the scheduled run waits up to 25 hours or until its next scheduled time, whichever comes first. Lux skips other overlaps and missed times. If every run slot is taken, a scheduled run waits up to an hour for one, but not past its next scheduled time or allowed hours; scheduleWaitingSince then holds its scheduled time. notificationEvents selects finding.confirmed, finding.suspected, run.failed, and schedule.completed deliveries to connected destinations. run.thread sends queued, blocked, and final run updates to connected Slack and Discord threads. Slack connections made before run threads need a reconnect. Scheduled runs use your provider key unless the agent sets schedulePaymentMethod to prepaid. Then Lux credits pay: the agent needs a Claude model and hosted execution, Lux holds maxCostCents before each run, and a run that the balance can\'t cover is skipped with lastScheduleSkipReason "Not enough Lux credits." Ask the user before you set prepaid, because each run spends their credits. Creating or changing a scheduled agent requires both write and run permissions. A schedule can also be disabled by account or platform allowance. Check scheduleDisabledReason and nextRunAt.',
   idempotency:
@@ -65,16 +65,16 @@ export const customerGuide = {
   repairs:
     "Enable draft fixes with PUT /projects/{id}/repairs. This permits bounded fix runs for new bugs after source cleanup. The GitHub app needs Contents and Pull requests write permission. No automatic merge is available. Request changes on a Lux PR sends commit-bound feedback to another bounded run; at most three versions are permitted. GET the project repair status for run IDs and PR links.",
   reviewQueue:
-    "Connect GitHub in the browser, then GET /reviews for account installations. POST /reviews/repositories with {installationId,page} lists permitted repositories. POST /reviews/search with {installationId,repository,page,number?} returns open PRs and exact-commit visual evidence. The optional number includes that PR when it is outside the selected page. Fetch private media URLs from that feed with the same API token; video GET requests support Range headers. POST /reviews/decision requires the review scope and {installationId,repository,number,sha,action,requestId,feedback?}. Actions are merge, deny, or changes. Reuse the same requestId UUID after an uncertain response. Merges require a ready PR, matching evidence, successful checks, and GitHub branch rules. Required merge queues remain on GitHub.",
+    "Connect GitHub in the browser, then GET /reviews for account installations. POST /reviews/repositories with {installationId,page} lists permitted repositories. POST /reviews/search with {installationId,repository,page,number?} lists open pull requests created by Lux in this workspace. Evidence can be null. Include number and changes:{sha,page} for changed files, plus conversation and up to 100 commits on the first page. Direct lookups can also report a closed or merged pull request, or return stale without a comparison when the published commit has changed. Missing publication records exclude a pull request from the queue and decisions. The optional number includes that PR when it is outside the selected page. Fetch private media URLs from that feed with the same API token; video GET requests support Range headers. POST /reviews/decision requires the review scope and {installationId,repository,number,sha,action,requestId,feedback?,location?,targetBranch?}. Use comment with feedback and optional location:{path,line,side} (LEFT or RIGHT) to post on GitHub, or approve or request_changes (with feedback) for a formal GitHub review of another author’s non-draft pull request. Set targetBranch to require the same target at submission. Use ready to mark a draft ready on GitHub. Use merge to squash a ready pull request, deny to close it or changes to request a revision. Reuse the same requestId UUID after an uncertain response. Merges require a ready PR, matching evidence, successful checks, and GitHub branch rules. Required merge queues remain on GitHub. An authorized merge can start one paid fix check for the published revision with run access. For a running app with deployment rules, Lux waits for a successful production deployment that includes the merged commit. GitHub merge notifications use the existing automation permissions. Only a successful check confirms the fix.",
   settingsAdvice:
     "Small models and tight limits often miss bugs. Unless the user asks for something else, use a model whose group in GET /models is recommended or stronger, at least its suggestedCostCents, and at least 60 minutes. Creating, changing, copying, checking or starting an agent below that still works, and the response adds settingsAdvice: {warnings: [{setting, message}], recommended: {model, maxMinutes, maxCostCents}}. Tell the user what it says before you start a run, and start with the low settings only if they want them. Preflight also lists it as a Run settings check with status warning; ready stays true. No settingsAdvice means the settings are fine.",
   launchDefaults:
     "PUT /account/launch-defaults with optional model, execution, maxMinutes and maxCostCents to replace your personal launch defaults. GET reads them. PATCH changes only supplied fields; model:null clears only the model. Send {} with PUT to reset all fields. The model is your account default model: every new agent that omits model uses it, from the API, MCP, web, Slack or Discord. Without one, Lux picks a model that a saved key can run, or a Claude model when no key is saved and Lux credits are available. GET /models returns the result as defaultModel. execution, maxMinutes and maxCostCents apply only to new agents created with POST /setup start:true. Explicit agent fields win. Existing agents keep their settings unless you send a model and applyToExistingAgents:true with PATCH. Where Lux credits are available, saving or choosing a model whose provider has no saved key returns 409, unless credits can pay for it: a Claude model with hosted execution. This covers new and copied agents, model changes and this default. Save the key first. Agents that already use that provider can still be changed. Example command: default-model claude-sonnet-5-5.",
   modelSelection: `List accepted models with models, set an agent model with model "Checkout tests" claude-sonnet-5-5, and set the account default with default-model claude-sonnet-5-5. default-model reset clears only the model preference. These commands work in web Command, Slack, Discord and the connected CLI. CLI also accepts config get|set|unset default-model [model]. GET /models exposes accepted IDs and estimated rates. PATCH /account/launch-defaults changes only supplied fields; model:null clears the model default. Add applyToExistingAgents:true with a model to update existing agents and return agentModels.updated and agentModels.skipped. Archived agents and closed or expired tests are skipped with reason archived. ${paymentReview} Model and billing-key edits are allowed during unfinished runs and affect future runs only; existing run snapshots, keys, prices, limits and cleanup remain unchanged. A model change to another provider clears the old billing-key selection unless a new alias is supplied.`,
   verification:
-    "Findings need meaningful user impact and evidence from the original test. They do not require another paid run. New projects check each new finding once automatically, within the project's lifetime check budget; other projects check on demand. GET /findings/{id}/verify-fix reviews a focused replay and projected limits; POST with its revision starts it. An optional maxMinutes query/body value sets the time for one check. Time resolves from that choice, agent.verificationMaxMinutes, account verificationMaxMinutes, then the agent normal maxMinutes. PATCH /account/launch-defaults changes verificationMaxMinutes; null clears it. Completed checks that reproduce the problem expose verificationRunId and verifiedAt. Existing result values remain compatible: still_failing means reproduced, fixed means not reproduced, and an incomplete check is inconclusive. A passing check alone does not establish a code fix. GET/PUT /projects/{id}/verification controls automatic checks. Each new reported root gets at most one automatic attempt after opt-in and source cleanup. totalBudgetCents bounds the sum of reserved projected check limits, not actual provider invoices; reservations never reset when settings are toggled. Increase the total explicitly to permit more checks. Existing run cost/time stops apply; delayed provider metering can exceed projected limits.",
+    "Findings need meaningful user impact and evidence from the original test. They do not require another paid run. New projects check each new finding once automatically, within the project's lifetime check budget; other projects check on demand. GET /findings/{id}/verify-fix shows what Lux will check and the projected limits; POST with its revision starts it. An optional maxMinutes query/body value sets the time for one check. Time resolves from that choice, agent.verificationMaxMinutes, account verificationMaxMinutes, then the agent normal maxMinutes. PATCH /account/launch-defaults changes verificationMaxMinutes; null clears it. still_failing means Lux found the bug again. If a check found it, Lux sets verificationRunId and verifiedAt. fixed means Lux did not find it. An incomplete check is inconclusive. A passing check alone does not establish a code fix. GET/PUT /projects/{id}/verification controls automatic checks. Each new reported root gets at most one automatic attempt after opt-in and source cleanup. totalBudgetCents bounds the sum of reserved projected check limits, not actual provider invoices; reservations never reset when settings are toggled. Increase the total explicitly to permit more checks. Existing run cost/time stops apply; delayed provider metering can exceed projected limits.",
   approvals:
-    "Some actions need the account owner's approval in the browser. The first call returns HTTP 403 with approval.url. Give that link to the user. Then call GET /approvals/requests/{id}/wait with approval.id until waiting is false, so the user doesn't have to tell you. If state is approved, repeat the same call with the same body and query. Approval of one request lasts an hour. The owner can also allow an agent to repeat some actions for a set time; those standing approvals are listed at GET /approvals.",
+    "Some actions need the account owner's approval in the browser. The first call returns HTTP 403 with approval.url. Give that link to the user. Then call GET /approvals/requests/{id}/wait with approval.id until waiting is false, so the user doesn't have to tell you. If state is approved, repeat the same call with the same body and query. In a company workspace, most agents can't read the approval. The error then says to ask a workspace administrator to approve it at approval.url, and to repeat the same request. Don't call wait there. Approval of one request lasts an hour. The owner can also allow an agent to repeat some actions for a set time; those standing approvals are listed at GET /approvals.",
   operations: [
     [
       "POST",
@@ -404,7 +404,7 @@ export const customerGuide = {
     [
       "GET",
       "/integrations/linear/issues",
-      "read",
+      "write",
       "Search issues in the connected Linear workspace. Query: {query?}.",
     ],
     [
@@ -609,6 +609,54 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/issue-access",
+      "credentials",
+      "Browser only. List connected clients and project issue permissions.",
+    ],
+    [
+      "PUT",
+      "/projects/{id}/issue-access",
+      "credentials",
+      "Browser only. Allow a client to request one-time approval for issues in this project, or restore read-only access.",
+    ],
+    [
+      "GET",
+      "/issue-tracking",
+      "read",
+      "List project issue routes and connected trackers in this workspace.",
+    ],
+    [
+      "GET",
+      "/issue-tracking/destinations",
+      "credentials",
+      "List available private destinations for a tracker in workspace settings.",
+    ],
+    [
+      "GET",
+      "/projects/{id}/issue-tracking",
+      "read",
+      "Read the project route, up to 50 recent reported findings and 30-day counts. No issues are sent.",
+    ],
+    [
+      "PUT",
+      "/projects/{id}/issue-tracking",
+      "credentials",
+      "Browser only. Save one default tracker for future confirmations. No backfill.",
+    ],
+    [
+      "POST",
+      "/projects/{id}/issue-preview",
+      "read",
+      "Preview a reported finding by findingId. Returns the exact issue, links and a preview value without sending anything.",
+    ],
+    [
+      "POST",
+      "/projects/{id}/issue",
+      "write",
+      "Create from {findingId,preview} or link a Linear issue with issueId. Uses the project destination. Agents need one-time approval.",
+    ],
+    [
+      "GET",
       "/findings/{id}/linear/context",
       "read",
       "Read Linear connection, project destination, linked issue and creation state for an authorized finding workspace.",
@@ -628,14 +676,14 @@ export const customerGuide = {
     [
       "POST",
       "/findings/{id}/linear/search",
-      "read",
+      "write",
       "Search existing Linear issues with {query} (3–100 characters) before linking. Shared members are limited to the project's configured Linear team.",
     ],
     [
       "POST",
       "/findings/{id}/linear",
       "write",
-      "Create with {teamId?} or link with {issueId}. An omitted team uses the project default. Supports every reported finding. Repeated creation returns the existing link; an uncertain mutation reconciles before another create. No paid verification is started.",
+      "For projects without an explicit tracker, create with {teamId?} or link with {issueId}. An omitted team uses the Linear default. Agents and configured projects use the project issue preview and issue operations instead.",
     ],
     [
       "GET",
@@ -647,7 +695,7 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/linear",
       "credentials",
-      "Set {teamId} or clear with null. The project owner configures the destination used by authorized workspace members. Members can create, search and link only within that team.",
+      "Set or clear a legacy Linear default with {teamId} or {teamId:null}. Configure project issue tracking in the dashboard. Agents cannot change it.",
     ],
     [
       "POST",
@@ -773,7 +821,7 @@ export const customerGuide = {
       "GET",
       "/operator/overview",
       "observe",
-      "Read whether production Lux is healthy: a status headline, request, error and latency series, grouped recent errors and warnings, synthetic check results, metered database compute hours against their daily budget, background work and run activity, with the runs Lux could not finish counted by reason. No check starts a run, so a healthy status does not show that runs work: read work.data.runs.lastSucceededAt for when one last succeeded, and synthetics.data.latest.full.checkedAt for when the API, MCP and sign-in were last checked. window is 15m, 1h (default), 6h, 24h or 7d. Results are cached for 10 seconds to 5 minutes by window. Requires a platform operator and observe scope.",
+      "Read whether production Lux is healthy: a status headline, request, error and latency series, grouped recent errors and warnings, synthetic check results, metered database compute hours against their daily budget, background work and run activity, with the runs Lux could not finish counted by reason. Traffic includes p50, p95 and p99 latency. The comparison covers the same elapsed portion of the preceding window. Server failures are grouped by status and route where available. Current job samples include agent IDs, states and start times. No check starts a run, so a healthy status does not show that runs work: read work.data.runs.lastSucceededAt for when one last succeeded, and synthetics.data.latest.full.checkedAt for when the API, MCP and sign-in were last checked. window is 15m, 1h (default), 6h, 24h or 7d. Results are cached for 10 seconds to 5 minutes by window. Requires a platform operator and observe scope.",
     ],
     [
       "GET",
@@ -869,13 +917,13 @@ export const customerGuide = {
       "POST",
       "/reviews/search",
       "read",
-      "List PRs with comparison evidence for their current commit",
+      "List Lux fixes and read comments, commits, checks and changed files for a published revision",
     ],
     [
       "POST",
       "/reviews/decision",
       "review",
-      "Request changes, close, or merge the exact reviewed PR commit",
+      "Mark a Lux draft ready, comment, request changes, approve, close or merge the exact reviewed commit",
     ],
     [
       "GET",
@@ -887,7 +935,7 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/repairs",
       "credentials",
-      "Enable or disable draft fixes. Body: enabled, optional installationId, maxMinutes (1-20), maxCostCents (1-500). At most three automatic attempts per project per day. Required when enabled: repository (owner/name from the connected GitHub app). Optional: startScript (default dev), buildScript, checkScripts (default [test]), sourcePaths (default [src]).",
+      "Enable or disable draft fixes. Body: enabled, optional installationId, maxMinutes (1-20), maxCostCents (1-500). Optional automatic draft restrictions: manualOnly, minimumSeverity (low, medium, high, critical), findingType (new or regression), dailyLimit (1-3), dailyBudgetCents (1-1500 projected), agentRules (agent UUID to critical or manual). Attempts in the last 24 hours count toward both limits. revisionLimit (1-3) includes the first attempt. Use If-Match with the GET revision to reject stale edits. Required when enabled: repository (owner/name from the connected GitHub app). Optional: startScript (default dev), buildScript, checkScripts (default [test]), sourcePaths (default [src]).",
     ],
     [
       "POST",
@@ -972,7 +1020,7 @@ export const customerGuide = {
       "POST",
       "/findings/{id}/verify-fix",
       "run",
-      "Replay the saved failing procedure with a fresh identity. Body: {}. Requires Idempotency-Key. No new exploration. Missing inputs or unsafe resource writes return an error, not a fixed result.",
+      "Read the latest code for a repository finding or repeat the saved steps with a fresh identity for a running app. Body: {}. Requires Idempotency-Key. No new exploration. Missing inputs or unsafe resource writes return an error, not a fixed result.",
     ],
     [
       "POST",
@@ -1148,7 +1196,7 @@ export const customerGuide = {
       "POST",
       "/findings/{id}/jira",
       "write",
-      "Create a Jira issue for an original finding in the workspace's connected project, or return the issue already linked to it. Body: {}.",
+      "For projects without an explicit tracker, create a Jira issue with {} or return the existing link. Agents and configured projects use the project issue preview and issue operations instead.",
     ],
     [
       "GET",
@@ -1208,7 +1256,7 @@ export const customerGuide = {
       "POST",
       "/history/search",
       "read",
-      "Read a bounded page of projects, agents, runs, or finding summaries. Supply kind, optional projectId, agentId, search or exact name, pageSize up to 100, and nextCursor or previousCursor as cursor to continue. With kind:'run', add runOutcomes, a list of findings, failed, active, passed or stopped, to keep only runs with those results. New inserts appear after refreshing the first page.",
+      "Read a bounded page of projects, agents, runs, or finding summaries. Supply kind, optional projectId, agentId, search or exact name, pageSize up to 100, and nextCursor or previousCursor as cursor to continue. For runs, search matches agent names and linked finding titles. With kind:'run', add runOutcomes, a list of findings, failed, active, passed or stopped, to keep only runs with those results. Filter runs independently by runType (Scan, Verify, Fix), runState, runResult (Bugs found, No bugs found, Bug still present, Fix verified, PR opened, Inconclusive), startedFrom (inclusive) and startedBefore (exclusive). Use UTC timestamps for both bounds. New inserts appear after refreshing the first page.",
     ],
     [
       "GET",
@@ -1228,7 +1276,7 @@ export const customerGuide = {
       "POST",
       "/setup",
       "write",
-      "Create an agent atomically: {project,agent,start?:boolean,reuseProject?:boolean}. start:true also queues its first run and requires write and run permission. All creation rolls back if admission fails. reuseProject:true uses existing settings for the supplied origin; supply only origin when reusing. Reuse the Idempotency-Key after an uncertain response.",
+      'Create an agent atomically: {project,agent,start?:boolean,reuseProject?:boolean}. For Lux credits, omit start and POST /agents/{id}/runs with {"paymentMethod":"prepaid"} using the returned agent ID and a hosted Claude model. With your own key, start:true queues the first run and requires write and run permission. All creation rolls back if admission fails. reuseProject:true uses existing settings for the supplied origin; supply only origin when reusing. Reuse the Idempotency-Key after an uncertain response.',
     ],
     [
       "DELETE",
@@ -1290,7 +1338,7 @@ export const customerGuide = {
       "POST",
       "/agents/{id}/runs",
       "run",
-      "Start one run; body may be empty. paymentMethod is customer_key (default, your provider key) or prepaid (Lux credits, Claude models only). 201 returns the run. 202 means scope overlap or temporary hosted/workspace/project capacity: agent.queuedStart names the reason and stable request ID. Waiting reserves no run resources. Repeated starts preserve the first request and its billing selection. Cancel before replacing it. Admission rechecks the original requester's current role, token/session, policy, and unchanged agent settings; it never substitutes workspace automation. Waiting expires after the maximum run duration plus one hour, and transient failures stop after five attempts.",
+      "Start one run. The body may be empty. Optional fixPreference (manual or critical) restricts automatic drafting for this run only. paymentMethod is customer_key (default, your provider key) or prepaid (Lux credits, Claude models only). 201 returns the run. 202 means scope overlap or temporary hosted/workspace/project capacity: agent.queuedStart names the reason and stable request ID. Waiting reserves no run resources. Repeated starts preserve the first request and its billing selection. Cancel before replacing it. Admission rechecks the original requester's current role, token/session, policy, and unchanged agent settings; it never substitutes workspace automation. Waiting expires after the maximum run duration plus one hour, and transient failures stop after five attempts.",
     ],
     [
       "DELETE",
@@ -1314,7 +1362,7 @@ export const customerGuide = {
       "GET",
       "/runs/{id}",
       "read",
-      "State, worker expiry, actions used, sessionsStarted, findings, coverage, resources, evidence summaries. To follow a live run, pass after (the newest createdAt among the events and evidence you hold): events and evidence then hold only records saved at or after it, and recordsDigest is the hex SHA-256 of all sorted event IDs joined by commas, then |, then all sorted evidence IDs joined by commas. Read without after again when your merged IDs do not match it. With view=results, the answer holds only the run, its findings, and the evidence its tools saved: no activity, model steps, coverage, resources, or cost.",
+      "State, worker expiry, actions used, sessionsStarted, findings, coverage, resources, evidence summaries. To follow a live run, pass after (the newest createdAt among the events and evidence you hold): events and evidence then hold only records saved at or after it, and recordsDigest is the hex SHA-256 of all sorted event IDs joined by commas, then |, then all sorted evidence IDs joined by commas. Read without after again when your merged IDs do not match it. With view=results, the answer holds only the run, its findings, and the evidence its tools saved: no activity, model steps, coverage, resources, cost, or prompts (the instructions Lux gave its agent).",
     ],
     [
       "GET",
@@ -1564,3 +1612,31 @@ export const customerGuide = {
       "Keep passed, failed, and untested steps separate. Local tests do not prove cloud operation. Request acceptance does not prove deployment readiness.",
   },
 };
+
+// Discovery follows the server settings. Permission checks and routing still
+// use the full operation list, including when a server turns a feature off.
+export function privateRepositoryOperation(path: string) {
+  return (
+    path === "/repositories/private" ||
+    path === "/repositories/private/branches" ||
+    path === "/findings/{id}/code"
+  );
+}
+
+export function publishedGuide(privateRepositories: boolean) {
+  if (privateRepositories) return customerGuide;
+  const inputSchemas = { ...customerGuide.inputSchemas };
+  const operations = customerGuide.operations.filter(([method, path]) => {
+    if (!privateRepositoryOperation(path!)) return true;
+    delete inputSchemas[`${method} ${path}`];
+    return false;
+  });
+  return {
+    ...customerGuide,
+    repositories: customerGuide.repositories.split(
+      " Private repositories:",
+    )[0]!,
+    operations,
+    inputSchemas,
+  };
+}

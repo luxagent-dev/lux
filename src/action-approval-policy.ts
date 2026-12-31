@@ -22,6 +22,11 @@ export const durationMilliseconds: Record<ApprovalDuration, number | null> = {
 // and shows the first subject it finds under it. Text that an agent writes,
 // such as a token's name or a reason, must stay out of the question.
 export const approvalActions = {
+  "issue.write": {
+    title: "Create or link one issue",
+    question: "Create or link one issue",
+    durations: ["once"],
+  },
   "team.invite": {
     title: "Invite someone to a finding queue",
     question: "Invite {Email}?",

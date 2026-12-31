@@ -103,7 +103,9 @@ export async function waitForArtifact() {
       artifactState(artifacts, producer, { name, runId, attempt, copied }) ===
       "available"
     ) {
-      await get(runId, name);
+      await get(runId, name, ".", {
+        expected: ["next-build.tgz", "next-build.json"],
+      });
       await mkdir("test-results", { recursive: true });
       await writeFile(
         "test-results/ci-artifact-app.json",

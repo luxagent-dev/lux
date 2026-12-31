@@ -17,6 +17,21 @@ for (const [page, route] of Object.entries({
   runs: "runs",
   usage: "usage",
   checks: "checks",
+  "settings/automatic-fixes": "workspace/automatic-fixes",
+  "settings/code-checks": "workspace/code-checks",
+  "settings/review-merge": "workspace/review-merge",
+  "settings/verification": "workspace/verification",
+  "settings/triggers": "workspace/triggers",
+  "settings/fix-preferences": "workspace/fix-preferences",
+  "settings/notifications": "workspace/notifications",
+  "settings/profile": "workspace/profile",
+  "settings/connections": "workspace/connections",
+  "settings/agent-access": "workspace/agent-access",
+  "settings/api-tokens": "workspace/api-tokens",
+  "settings/provider-keys": "workspace/provider-keys",
+  "settings/credentials": "workspace/credentials",
+  "settings/activity": "workspace/activity",
+  "settings/usage": "workspace/usage",
   "settings/members": "workspace/members",
   reviews: "/reviews",
   "reviews/acme/store": "/reviews/acme/store",
@@ -562,6 +577,14 @@ test("changing the theme keeps the open review and restoring the path finds it a
 
 test("a copied log record keeps the finding code and drops any previous page title", () => {
   const old = "#logs/old?finding=id&record=event";
+  assert.equal(
+    sharedLogPath(
+      new URL("https://lux.example/northwind/run/4?mode=dark"),
+      "#logs/old?record=event",
+      "event",
+    ),
+    "/northwind/run/4/logs?record=event",
+  );
   assert.equal(
     sharedLogPath(
       new URL(

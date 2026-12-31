@@ -1,3 +1,4 @@
+import { ConfirmDialog } from "./confirmation.tsx";
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useState } from "react";
 import { workspaceApi } from "./workspace-api.ts";
@@ -37,6 +38,7 @@ export function WorkspaceDataDialog({
 }) {
   const [data, setData] = useState<WorkspaceDataView>();
   const [jobs, setJobs] = useState<Jobs>({ jobs: [], nextCursor: null });
+  const [deletion, setDeletion] = useState<string>();
   const [runId, setRunId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -168,18 +170,7 @@ export function WorkspaceDataDialog({
         onSubmit={(event) => {
           event.preventDefault();
           if (busy) return;
-          if (
-            !window.confirm(
-              "Stop this run and permanently delete its records, saved files, and provider sessions? Billing and audit records remain. Copies already sent to external integrations remain with those services.",
-            )
-          )
-            return;
-          void perform(async () => {
-            await request("/api/workspace/data/deletions", "POST", { runId });
-            setRunId("");
-            await loadJobs();
-            await refresh();
-          });
+          setDeletion(runId);
         }}
       >
         <h3>Delete run data</h3>
@@ -211,6 +202,29 @@ export function WorkspaceDataDialog({
           </Button>
         </div>
       </form>
+      {deletion && (
+        <ConfirmDialog
+          confirmation={{
+            title: `Delete run ${deletion}?`,
+            description:
+              "This stops the run and permanently removes its records, saved files and provider sessions. Billing and audit records stay. Copies sent to other services stay there.",
+            action: "Delete run",
+            destructive: true,
+          }}
+          close={(accepted) => {
+            setDeletion(undefined);
+            if (accepted && deletion === runId && !busy)
+              void perform(async () => {
+                await request("/api/workspace/data/deletions", "POST", {
+                  runId: deletion,
+                });
+                setRunId("");
+                await loadJobs();
+                await refresh();
+              });
+          }}
+        />
+      )}
       <div
         className="record-list"
         role="region"

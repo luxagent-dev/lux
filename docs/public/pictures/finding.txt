@@ -1,0 +1,22 @@
+Editing an order applies its discount twice
+High
+Triage
+Impact
+The store loses money each time a customer or the support team edits an order with a discount.
+Expected
+An edited order keeps its discount of 10%.
+Happened
+Each edit takes another 10% off the price that was already reduced.
+Steps to reproduce
+Place an order for $100.00 with the code WELCOME10. It costs $90.00.
+Change the delivery note and save.
+The order now costs $81.00.
+Root cause
+updateOrder passes order.totalCents to applyDiscount. That total already has the discount in it.
+Code
+src/orders/update.ts:28-32
+export async function updateOrder(order: Order, changes: OrderChanges) {
+const next = { ...order, ...changes };
+next.totalCents = applyDiscount(order.totalCents, order.discount);
+return orders.save(next);
+}

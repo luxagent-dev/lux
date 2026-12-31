@@ -19,7 +19,7 @@ import {
   agentPatchSchema,
   agentCopySchema,
 } from "./domain.ts";
-import { jsonBody, csrf } from "./hosted-api.ts";
+import { jsonBody, csrf, investigationDraftKey } from "./hosted-api.ts";
 import { requiredScope, requireSchedulePermission } from "./customer-access.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import type { Pool } from "pg";
@@ -133,8 +133,17 @@ async function scopedCustomerRequest(
     key && /^[A-Za-z0-9_-]{16,100}$/.test(key),
     "Supply an Idempotency-Key of 16 to 100 letters, digits, underscores, or hyphens.",
   );
-  const body =
+  const submitted =
     path.endsWith("/runs") && !request.body ? null : await jsonBody(request);
+  // The dashboard wraps the original input so a receipt check cannot create
+  // anything, even on a server that only understands the strict setup schema.
+  const checking =
+    path === "/api/v1/setup" &&
+    access.id === "session" &&
+    submitted !== null &&
+    typeof submitted === "object" &&
+    "check" in submitted;
+  const body = checking ? submitted.check : submitted;
   if (path === "/api/v1/agents")
     requireSchedulePermission(access, agentSchema.parse(body));
   if (path === "/api/v1/setup") {
@@ -214,6 +223,11 @@ async function scopedCustomerRequest(
           },
         });
       }
+      if (checking)
+        return Response.json(
+          { agent: null },
+          { headers: { "Cache-Control": "no-store" } },
+        );
       const response = await execute(bufferedRequest, store);
       if (response.ok)
         await store.query(
@@ -276,6 +290,14 @@ async function scopedSessionRequest(
     403,
   );
   const url = new URL(request.url);
+  // Another tab may have changed the signed-in person inside the same company.
+  if (url.pathname === "/api/setup" && request.headers.has("x-lux-draft"))
+    ensure(
+      request.headers.get("x-lux-draft") ===
+        digest(investigationDraftKey(owner)),
+      "Reload before making changes.",
+      403,
+    );
   url.pathname = url.pathname.replace(/^\/api(?=\/|$)/, "/api/v1");
   return customerRequest(
     new Request(url, request),

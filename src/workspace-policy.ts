@@ -33,6 +33,17 @@ export function policyOperation(
   if (workspacePermission(method, path, role) === "credentials")
     return "credentialRoles" as const;
   if (
+    method === "POST" &&
+    /^\/(?:projects\/[^/]+\/issue|findings\/[^/]+\/(?:linear|jira))$/.test(path)
+  )
+    return "exportRoles" as const;
+  // Issues are searched only to link one, so the same policy applies.
+  if (
+    path === "/integrations/linear/issues" ||
+    /^\/findings\/[^/]+\/linear\/search$/.test(path)
+  )
+    return "exportRoles" as const;
+  if (
     /^\/(?:runs\/[^/]+\/export|findings\/export|findings\/[^/]+\/report|evidence\/[^/]+\/file|workspace\/data\/export)$/.test(
       path,
     )

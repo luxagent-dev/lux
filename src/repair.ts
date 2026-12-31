@@ -1,14 +1,16 @@
+import { reviewPublications } from "./review-publications.ts";
+import { expiredReviewRuns } from "./expired-reviews.ts";
 import { runFinished } from "./run-transitions.ts";
 import { ensure } from "./domain.ts";
 import type { Snapshot, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
-import type { PostgresStore } from "./postgres.ts";
+import { PostgresStore } from "./postgres.ts";
 import { identityDirectory, isPersonOwner } from "./identity.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
 import {
   creditLookup,
   PRIVATE_FIX_MESSAGE,
-  repairGithub,
+  repairRepository,
   validateRepairRepository,
 } from "./repair-github.ts";
 import { gh } from "./github-deployments.ts";
@@ -110,15 +112,16 @@ export async function prepareRepair(
         ["completed", "stopped", "failed", "blocked"].includes(
           previous.state,
         ) &&
-        previous.repair!.revision < 3,
+        previous.repair!.revision < (settings.revisionLimit ?? 3),
       "This attempt cannot be retried automatically. Reconcile any publication first.",
       409,
     );
   }
   if (previous && !input.retry) {
     ensure(
-      previous.repairResult && previous.repair!.revision < 3,
-      "A fix permits at most three reviewed versions.",
+      previous.repairResult &&
+        previous.repair!.revision < (settings.revisionLimit ?? 3),
+      "This fix has reached its version limit.",
       409,
     );
     ensure(
@@ -132,7 +135,6 @@ export async function prepareRepair(
       409,
     );
   }
-  const api = injected || (await repairGithub(store, settings));
   // A new version of an open fix keeps the repository and base branch of its
   // PR. So does a retry of a version that ended before it changed that PR.
   const open = previous?.repairResult
@@ -141,7 +143,12 @@ export async function prepareRepair(
       ? { number: previous.repair.pullNumber, commit: previous.repair.startSha }
       : undefined;
   const repository = open ? previous!.repair!.repository : settings.repository!;
-  const repo = await validateRepairRepository(api, repository);
+  const { api, repo } = injected
+    ? {
+        api: injected,
+        repo: await validateRepairRepository(injected, repository),
+      }
+    : await repairRepository(store, settings, repository);
   const baseBranch =
     (open && previous!.repair!.baseBranch) || repo.default_branch;
   const base = gh.ref.parse(
@@ -209,10 +216,38 @@ export async function prepareRepair(
     },
   };
 }
+export const repairRevision = (project: Snapshot["project"]) =>
+  `"${project.updatedAt ?? project.createdAt}"`;
 export async function repairStatus(store: Storage, projectId: string) {
   const project = await store.get("project", projectId);
   const runs = await store.listRuns({ projectId, repairOnly: true });
+  const links = new Set<string>();
+  const repositories = new Map<string, number[]>();
+  for (const run of runs) {
+    if (!run.repair || !run.repairResult) continue;
+    const name = run.repair.repository;
+    const numbers = repositories.get(name) || [];
+    numbers.push(run.repairResult.number);
+    repositories.set(name, numbers);
+  }
+  if (store instanceof PostgresStore)
+    for (const [name, numbers] of repositories) {
+      for (const publication of (
+        await reviewPublications(store, name, numbers)
+      ).values())
+        links.add(publication.run_id);
+    }
+  const expired =
+    store instanceof PostgresStore
+      ? await expiredReviewRuns(
+          store,
+          runs
+            .filter((run) => run.repairResult && !links.has(run.id))
+            .map((run) => run.id),
+        )
+      : new Set<string>();
   return {
+    revision: repairRevision(project),
     settings: repairSettingsSchema.parse(
       project.repairSettings || { enabled: false },
     ),
@@ -227,6 +262,13 @@ export async function repairStatus(store: Storage, projectId: string) {
         publicationPending: r.repairPublishing && !r.repairResult,
         repair: r.repair,
         result: r.repairResult,
+        ...(links.has(r.id) && { published: true }),
+        // Lux saves this at the merge and keeps it after the review expires.
+        ...((links.has(r.id) || expired.has(r.id)) && {
+          mergeVerification: r.mergeVerification,
+        }),
+        ...(expired.has(r.id) &&
+          !r.mergeVerification && { reviewExpired: true }),
       })),
     reviewUrl: "#reviews",
   };

@@ -31,11 +31,13 @@ import { log } from "./operational-logs.ts";
 import { logFailure } from "./observability.ts";
 import { resumeBudgetRun } from "./run-budget.ts";
 import {
+  hostedRunCount,
   lockHostedAdmission,
   requireHostedCapacity,
+  requireHostedPlace,
 } from "./hosted-capacity.ts";
-export { hostedRunCount } from "./hosted-capacity.ts";
-import { platformLimits } from "./platform-limits.ts";
+export { hostedRunCount };
+import { platformLimits, type PlatformLimits } from "./platform-limits.ts";
 import {
   nativeExecution,
   NATIVE_RUN_SQL,
@@ -483,20 +485,22 @@ async function requireWorkspaceCapacity(store: PostgresStore) {
 // has answered. Another start may have used the last place meanwhile.
 async function admitHostedRun(store: PostgresStore, local: boolean) {
   await lockHostedAdmission(store);
-  if (!local) await requireHostedCapacity(store);
+  const platform = await platformLimits(store);
+  if (!local) requireHostedPlace(platform, await hostedRunCount(store));
+  return platform;
 }
 
 async function reserveAllowance(
   store: PostgresStore,
   reservedCents: number,
   limits: Awaited<ReturnType<typeof accountLimits>>,
+  { monthlyCents: globalLimit }: PlatformLimits,
 ) {
   // Provider access is checked for the selected model before admission.
   await store.query(
     "INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
     [store.owner, limits.concurrent_runs, limits.monthly_cents],
   );
-  const { monthlyCents: globalLimit } = await platformLimits(store);
   const globalUsage = await store.query(
     `INSERT INTO lux_usage(owner,month,cents) VALUES('__platform__',date_trunc('month',now() AT TIME ZONE 'UTC')::date,$1) ON CONFLICT(owner,month) DO UPDATE SET cents=lux_usage.cents+EXCLUDED.cents WHERE lux_usage.cents+EXCLUDED.cents<=$2 RETURNING cents`,
     [reservedCents, globalLimit],
@@ -528,6 +532,7 @@ export async function enqueue(
   billingKey?: { id?: string; revision?: number },
   verificationMinutes?: number,
   preview?: PreviewPreparation,
+  fixPreference?: import("./repair-rules.ts").FixChoice,
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
@@ -568,10 +573,12 @@ export async function enqueue(
     const automation = !currentWorkspaceRequest()
       ? await workspaceAutomationAccess(store, agent)
       : undefined;
+    const project =
+      fix?.snapshot.project || (await store.get("project", agent.projectId));
     await requireWorkspaceRunPolicy(
       store,
       agent,
-      fix?.snapshot.project || (await store.get("project", agent.projectId)),
+      project,
       currentWorkspaceRequest()?.role || automation?.role,
     );
     ensure(!agent.archivedAt, "Restore this agent before running it.", 409);
@@ -595,8 +602,6 @@ export async function enqueue(
       409,
     );
     await requireSelectedInputFiles(store, agent.projectId, agent.inputFiles);
-    const project =
-      fix?.snapshot.project || (await store.get("project", agent.projectId));
     const requesterId =
       repairRequest && source === "web" && !scheduled
         ? await repairRequesterId(
@@ -646,11 +651,12 @@ export async function enqueue(
       method,
       selectedKey?.id,
     );
-    await admitHostedRun(store, local);
+    const platform = await admitHostedRun(store, local);
     const { usage, globalUsage, globalLimit } = await reserveAllowance(
       store,
       reservedCents,
       limits,
+      platform,
     );
     let run = await reservePrepaid(
       store,
@@ -660,10 +666,12 @@ export async function enqueue(
         fix,
         source,
         method,
+        { agent, project },
       ),
     );
     const attemptId = randomUUID();
     run = await store.update("run", run.id, {
+      ...(fixPreference ? { fixPreference } : {}),
       ...(requesterId ? { repairRequesterId: requesterId } : {}),
       startedBy:
         currentWorkspaceRequest()?.actor || automation?.actor || store.owner,
@@ -1094,8 +1102,8 @@ export async function continueRun(
       run.providerKeyId || "default",
       run.providerKeyRevision || 1,
     );
-    await admitHostedRun(store, local);
-    await reserveAllowance(store, reservedCents, limits);
+    const platform = await admitHostedRun(store, local);
+    await reserveAllowance(store, reservedCents, limits, platform);
     const candidate = run.candidateId
       ? await store.get("finding", run.candidateId)
       : null;

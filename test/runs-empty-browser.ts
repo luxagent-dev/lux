@@ -73,9 +73,7 @@ try {
   const facts = async () => {
     await page.goto(`${app.origin}/#run/${run.id}`);
     await page.reload();
-    await page
-      .getByRole("button", { name: "Run details", exact: true })
-      .click();
+    await page.getByRole("tab", { name: "Details", exact: true }).click();
     const details = page.locator("#run-details");
     await details.getByText("Phase", { exact: true }).waitFor();
     return details

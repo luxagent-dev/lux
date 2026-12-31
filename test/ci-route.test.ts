@@ -1,151 +1,116 @@
-// Failures: an idle Mac mini is skipped; a check joins a line that already has
-// one waiting; a check that is stuck keeps later ones behind it; an offline Mac
-// mini collects every check; this run, a finished run, or another workflow's job
-// counts as work ahead; a GitHub API failure stops the check instead of using
-// the Mac mini; a setting that names another machine is ignored; a check runs
-// beside a release's tests, which slows both; or a finished release sends checks away.
+// A runner override must not move PR checks onto a queue machine. Only a
+// main push should verify and store a queue receipt.
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { promisify } from "node:util";
 import { parse } from "yaml";
+import { ciCommands } from "../scripts/mini-backup.mjs";
 
-const now = Date.now();
-const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();
-const job = (status: string, seconds: number, label = "lux-mini-feedback") => ({
-  status,
-  labels: [label],
-  created_at: ago(seconds + 2),
-  started_at: ago(seconds),
-});
-const run = (id: number, status = "in_progress") => ({ id, status });
+const check = parse(readFileSync(".github/workflows/check.yml", "utf8"));
+const size = parse(readFileSync(".github/workflows/size.yml", "utf8"));
 
-async function route(
-  runs: { id: number; status: string }[],
-  jobs: Record<number, ReturnType<typeof job>[]>,
-  env: Record<string, string> = {},
-  releases: { id: number; status: string }[] = [],
-) {
-  const server = createServer((request, response) => {
-    const id = /runs\/(\d+)\/jobs/.exec(request.url!)?.[1];
-    response.setHeader("content-type", "application/json");
-    if (env.BROKEN) response.statusCode = 503;
-    response.end(
-      JSON.stringify(
-        id
-          ? { jobs: jobs[Number(id)] ?? [] }
-          : {
-              workflow_runs: request.url!.includes("/queue-integration.yml/")
-                ? releases
-                : runs,
-            },
-      ),
-    );
+test("pull request jobs use hosted Ubuntu and read only what they need", () => {
+  assert.deepEqual(check.on, {
+    pull_request: { branches: ["dev", "main"] },
+    push: { branches: ["main"] },
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const directory = await mkdtemp(join(tmpdir(), "lux-ci-route-"));
-  const output = join(directory, "output");
-  try {
-    await promisify(execFile)(
-      process.execPath,
-      [resolve("scripts/ci-route.mjs")],
-      {
-        env: {
-          NODE_ENV: "test",
-          PATH: process.env.PATH,
-          GITHUB_API_URL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
-          GITHUB_REPOSITORY: "luxagent-dev/lux",
-          GITHUB_RUN_ID: "1",
-          GITHUB_OUTPUT: output,
-          GH_TOKEN: "test",
-          ...env,
-        },
-        timeout: 20_000,
-      },
+  assert.deepEqual(size.on, { pull_request: { branches: ["dev"] } });
+  assert.deepEqual(Object.keys(check.jobs).sort(), [
+    "pages",
+    "receipt",
+    "test",
+    "validation",
+  ]);
+  assert.deepEqual(Object.keys(size.jobs), ["size"]);
+  assert.equal(check.jobs.validation.if, "github.event_name == 'pull_request'");
+  const contents = { contents: "read" };
+  for (const [workflow, name, permissions] of [
+    [
+      check,
+      "validation",
+      { ...contents, actions: "read", checks: "read", statuses: "read" },
+    ],
+    [check, "pages", contents],
+    [check, "test", {}],
+    [size, "size", contents],
+  ] as const) {
+    const job = workflow.jobs[name];
+    assert.equal(job["runs-on"], "ubuntu-24.04", name);
+    assert.deepEqual(
+      job.permissions ?? workflow.permissions,
+      permissions,
+      name,
     );
-    return /^runner=(.+)$/m.exec(await readFile(output, "utf8"))![1];
-  } finally {
-    server.close();
-    await rm(directory, { recursive: true, force: true });
+    assert.equal(job.environment, undefined, name);
+    for (const step of job.steps) {
+      if (step.uses === "./.github/actions/store")
+        assert.equal(name, "validation");
+      if (step.uses?.startsWith("actions/checkout@"))
+        assert.equal(step.with["persist-credentials"], false, name);
+    }
   }
-}
-const MINI = "lux-mini-feedback";
-const GITHUB = "ubuntu-24.04";
-
-test("pull request checks use the Mac mini unless it has a line", async () => {
-  assert.equal(await route([], {}), MINI, "idle");
-  assert.equal(
-    await route([run(2)], { 2: [job("in_progress", 40)] }),
-    MINI,
-    "one running",
-  );
-  assert.equal(
-    await route([run(2), run(3, "queued")], {
-      2: [job("in_progress", 40)],
-      3: [job("queued", 5)],
-    }),
-    GITHUB,
-    "one waiting",
-  );
-  assert.equal(
-    await route([run(2)], { 2: [job("in_progress", 400)] }),
-    GITHUB,
-    "one stuck",
-  );
-  assert.equal(
-    await route([run(2, "queued")], { 2: [job("queued", 3600)] }),
-    GITHUB,
-    "the Mac mini is offline",
-  );
-});
-test("only other unfinished work on the Mac mini counts as a line", async () => {
-  assert.equal(
-    await route([run(1), run(2, "completed"), run(3)], {
-      1: [job("queued", 5)],
-      2: [job("queued", 5)],
-      3: [job("queued", 5, GITHUB), job("completed", 5)],
-    }),
-    MINI,
-  );
-});
-test("checks leave the Mac mini to a release that is being tested", async () => {
-  assert.equal(await route([], {}, {}, [run(9)]), GITHUB, "being tested");
-  assert.equal(
-    await route([], {}, {}, [run(9, "queued")]),
-    GITHUB,
-    "about to be tested",
-  );
-  assert.equal(
-    await route([], {}, {}, [run(9, "completed"), run(8, "completed")]),
-    MINI,
-    "finished",
-  );
-});
-test("a GitHub failure falls back to the Mac mini, and a setting wins", async () => {
-  assert.equal(await route([], {}, { BROKEN: "1" }), MINI);
-  assert.equal(await route([], {}, { FEEDBACK_RUNNER: GITHUB }), GITHUB);
 });
 
-test("the workflow keeps the selected machine when routing gives no answer", async () => {
-  const { jobs } = parse(await readFile(".github/workflows/check.yml", "utf8"));
-  const selection = "vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04'";
-  const step = jobs.route.steps.find(
-    (item: { id?: string }) => item.id === "route",
+test("dev feedback goes to the workflow host even when validation fails", () => {
+  const reports = check.jobs.validation.steps.filter(
+    (step: { uses?: string }) =>
+      step.uses === "./.github/actions/store" ||
+      step.uses?.startsWith("actions/upload-artifact@"),
+  );
+  assert.equal(reports.length, 2);
+  const [backup, hosted] = reports;
+  assert.equal(backup.uses, "./.github/actions/store");
+  assert.equal(hosted.uses, "actions/upload-artifact@v4");
+  const dev = "always() && github.event.pull_request.base.ref == 'dev'";
+  assert.equal(
+    backup.if,
+    `${dev} && github.server_url != 'https://github.com'`,
   );
   assert.equal(
-    jobs.route.if,
-    "github.server_url == 'https://github.com' && github.event_name == 'pull_request' && vars.LUX_FEEDBACK_RUNNER == 'lux-mini-feedback'",
+    hosted.if,
+    `${dev} && github.server_url == 'https://github.com'`,
   );
-  assert.equal(step.env.FEEDBACK_RUNNER, "${{ " + selection + " }}");
-  assert(
-    jobs.validation["runs-on"].endsWith(
-      "needs.route.outputs.runner || " + selection + " }}",
-    ),
+  for (const step of reports) {
+    assert.equal(step["continue-on-error"], true);
+    assert.deepEqual(step.with, {
+      name: "ci-feedback-${{ github.run_id }}-${{ github.run_attempt }}",
+      path: [
+        "test-results/ci-budget.json",
+        "test-results/ci-feedback.json",
+        "test-results/suite-unit.json",
+        "test-results/failures-unit.json",
+        "",
+      ].join("\n"),
+      "retention-days": 14,
+    });
+  }
+});
+
+test("only main pushes use the queue runner and publish a receipt", () => {
+  const { receipt } = check.jobs;
+  assert.equal(receipt.if, "github.event_name == 'push'");
+  assert.equal(
+    receipt["runs-on"],
+    "${{ github.server_url == 'https://github.com' && (vars.LUX_QUEUE_RUNNER || 'lux-mini-control') || 'ubuntu-24.04' }}",
   );
-  assert.equal(jobs.validation.needs, "route");
-  assert.equal(jobs.validation.if, "${{ !cancelled() }}");
+  assert.deepEqual(receipt.permissions, { contents: "read", actions: "read" });
+  const [verify, store] = receipt.steps.slice(-2);
+  assert.equal(verify.run, "node scripts/queue-verify.mjs");
+  assert.equal(store.uses, "./.github/actions/store");
+  assert.deepEqual(store.with, {
+    name: "queue-main-${{ github.sha }}",
+    path: "queue-main-receipt.json",
+    "retention-days": 30,
+  });
+});
+
+test("the backup still selects every PR command from the workflow", () => {
+  const base = "a".repeat(40);
+  assert.deepEqual(ciCommands(process.cwd(), base), [
+    ["bun", ["run", "lint"]],
+    ["bun", ["run", "format:check"]],
+    ["bun", ["run", "check"]],
+    ["node", ["scripts/ci-feedback.mjs", "--base", base]],
+    ["node", ["scripts/ci-pages.mjs", "--base", base]],
+  ]);
 });

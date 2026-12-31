@@ -1,4 +1,5 @@
 import { APIError } from "openai";
+import Anthropic from "@anthropic-ai/sdk";
 import { AgentsAPI } from "./provider.ts";
 import {
   storedProviderKey,
@@ -43,6 +44,10 @@ export async function providerKey(
   return (await selectedProviderKey(store, provider, id, cleanup, revision))
     .apiKey;
 }
+// Preserve the manual validation response. Automatic checks can distinguish
+// a temporary model access limit from a rejected key without logging its cause.
+export class ModelAccessThrottle extends UserError {}
+
 export async function validateProviderKey(
   provider: ProviderId,
   key: string,
@@ -84,7 +89,19 @@ export async function validateProviderKey(
         502,
       );
     }
-    throw new UserError(
+    const throttled =
+      model &&
+      ((error instanceof APIError &&
+        error.status === 429 &&
+        error.code === "google_rate_limited") ||
+        (error instanceof Anthropic.APIError &&
+          error.status === 429 &&
+          error.type === "rate_limit_error" &&
+          (!error.errorCode ||
+            error.errorCode === "ramp_limit_exceeded" ||
+            error.errorCode === "rate_limit_exceeded")));
+    const Refusal = throttled ? ModelAccessThrottle : UserError;
+    throw new Refusal(
       `${PROVIDERS[provider]} rejected the key or managed-agent access. Check the key and account permissions.`,
       422,
     );

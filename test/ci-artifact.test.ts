@@ -77,7 +77,10 @@ test("artifact readiness requires this run's unique output and a healthy produce
 
 // Runs the real command against a real store. Only the GitHub CLI is replaced:
 // its first call fails, and later calls report the given producer.
-async function waitAfterFailedRead(producer: object, copying = false) {
+async function waitAfterFailedRead(
+  producer: object,
+  { files = ["next-build.tgz", "next-build.json"], copying = false } = {},
+) {
   const base = await mkdtemp(join(tmpdir(), "lux-ci-artifact-"));
   try {
     const candidate = "a".repeat(40),
@@ -87,17 +90,19 @@ async function waitAfterFailedRead(producer: object, copying = false) {
       work = join(base, "work");
     for (const path of [entry, bin, work])
       await mkdir(path, { recursive: true });
-    await writeFile(join(entry, "app.txt"), "built\n");
+    await writeFile(join(entry, "next-build.tgz"), "built\n");
+    await writeFile(join(entry, "next-build.json"), "{}\n");
     await writeFile(
       join(entry, ".lux-store.json"),
       JSON.stringify({
+        version: 1,
         name,
         runId: 42,
         attempt: 1,
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 86400000).toISOString(),
-        size: 6,
-        files: ["app.txt"],
+        size: 9,
+        files,
       }),
     );
     if (copying) await rename(entry, join(base, "pending"));
@@ -145,7 +150,12 @@ cat "${base}/jobs.json"
       ...result,
       calls:
         (await readFile(join(base, "calls"), "utf8")).split("\n").length - 1,
-      output: await readFile(join(work, "app.txt"), "utf8").catch(() => null),
+      receipt: await readFile(join(work, "next-build.json"), "utf8").catch(
+        () => null,
+      ),
+      output: await readFile(join(work, "next-build.tgz"), "utf8").catch(
+        () => null,
+      ),
     };
   } finally {
     await rm(base, { recursive: true, force: true });
@@ -170,11 +180,23 @@ test("one failed GitHub read does not end the wait or hide a failed producer", a
   assert.equal(failed.calls, 2);
 });
 
+test("a completed app build must list its receipt before the archive is copied", async () => {
+  const result = await waitAfterFailedRead(
+    { status: "completed", conclusion: "success" },
+    { files: ["next-build.tgz"] },
+  );
+  assert.equal(result.ok, false);
+  assert.match(result.stderr, /Unexpected artifact files/);
+  assert.equal(result.output, null);
+  assert.equal(result.receipt, null);
+});
+
 test("a Mac mini service waits for a finished GitHub build to reach its store", async () => {
   const result = await waitAfterFailedRead(
     { status: "completed", conclusion: "success" },
-    true,
+    { copying: true },
   );
   assert.equal(result.ok, true, result.stderr);
   assert.equal(result.output, "built\n");
+  assert.equal(result.receipt, "{}\n");
 });

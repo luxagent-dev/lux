@@ -43,6 +43,8 @@ test("retaining five outputs lists inventory once and preserves every file", asy
   const rows: any[] = [];
   const store = {
     forRun: async (kind: string) => (kind === "evidence" ? [...rows] : []),
+    withUploads: (_evidence: object[], work: (uploads: []) => unknown) =>
+      work([]),
     insert: async (_kind: string, row: unknown) => {
       const saved = { id: String(rows.length), ...(row as object) };
       rows.push(saved);

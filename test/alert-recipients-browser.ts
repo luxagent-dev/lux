@@ -24,7 +24,7 @@
 // Uses the production Next server and PostgreSQL. Clerk and the email provider
 // are local fixtures; nothing leaves the machine.
 import { releaseCases } from "../scripts/test-cases.mjs";
-import { openSetting, openSettingsMenu } from "./settings-page.ts";
+import { openSettingsMenu } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -264,8 +264,9 @@ try {
   const auditEmailPage = (page: Page, name: string) =>
     auditAccountPage(page, policy, `${output}/${name}`);
   const openConnections = async (page: Page) => {
-    await page.goto(origin);
-    await openSetting(page, "Connections");
+    // Test the callback dialog, whose panel stays the same height as
+    // destinations are added. The inline page is covered by Connections.
+    await page.goto(origin + "/?notification=cancelled");
     return page.getByRole("dialog", { name: "Connections", exact: true });
   };
   const openEmail = async (page: Page) => {

@@ -65,6 +65,28 @@ test("repair settings need a chosen repository, valid scripts, and bounded budge
   assert.throws(() => repairFilePath("srcx/app.ts", ["src"]));
 });
 
+test("repair submissions validate optional change areas for screenshots and recordings", () => {
+  const box = { x: 5, y: 10, width: 25, height: 30 };
+  for (const kind of ["image", "video"]) {
+    const input = {
+      kind,
+      summary: "Keep blue selected",
+      description: "Blue stays selected.",
+    };
+    const focused = { ...input, focus: { before: box, after: box } };
+    assert.deepEqual(repairSubmissionSchema.parse(input), input);
+    assert.deepEqual(repairSubmissionSchema.parse(focused), focused);
+    for (const focus of [
+      { before: box },
+      { before: box, after: { ...box, width: 100 } },
+    ])
+      assert.equal(
+        repairSubmissionSchema.safeParse({ ...input, focus }).success,
+        false,
+      );
+  }
+});
+
 test("isolated repair preserves a failing check, runs checks, and binds files and media to the result", async () => {
   const root = await mkdtemp(join(tmpdir(), "lux-repair-e2e-"));
   try {
@@ -204,7 +226,7 @@ test("isolated repair preserves a failing check, runs checks, and binds files an
 
 import { publishRepair } from "../src/repair-github.ts";
 import { settleRepair } from "../src/repair-settle.ts";
-import { reviewEvidence } from "../src/reviews.ts";
+import { reviewDescription, reviewEvidence } from "../src/reviews.ts";
 import { Store } from "./sqlite-store.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 
@@ -293,10 +315,6 @@ async function publication() {
       summary: "Keep green when the red download ends.",
       description: "Before: red replaces green. After: green stays selected.",
       kind: "image" as const,
-      focus: {
-        before: { x: 0, y: 0, width: 100, height: 100 },
-        after: { x: 0, y: 0, width: 100, height: 100 },
-      },
       files: [
         {
           path: "src/value.ts",
@@ -393,13 +411,19 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
     assert(visible.includes(`![Before](${evidence?.before})`));
     assert(visible.includes(`![After](${evidence?.after})`));
     const log = visible.match(/^```text\n([\s\S]*?)\n```$/m)?.[1] || "";
-    assert.match(
-      log,
-      /^Before the fix \(failed\)\nAssertionError: expected green, got red\n/,
+    assert.equal(log, "Regression before fix: AssertionError\nunit: 12 passed");
+    assert.doesNotMatch(visible, /expected green|noise|PASS:|patch-review/);
+    assert(!visible.includes("\u001b"));
+    assert.match(visible, /Regression before fix \| Failed/);
+    assert.match(visible, /Regression after fix \| Passed/);
+    assert.match(visible, /`unit` \| Passed/);
+    const conversation = reviewDescription(pr.body)!;
+    assert.match(conversation, /green stays selected/);
+    assert.match(conversation, /Regression before fix — Failed/);
+    assert.doesNotMatch(
+      conversation,
+      /raw.github|patch-review|AssertionError|<details>|\|/,
     );
-    assert.match(log, /\nAfter the fix \(passed\)\n[^]*PASS: green stays\n/);
-    assert.match(log, /\nunit \(passed\)\n[^]*12 passed$/);
-    assert(log.length < 2000);
     assert.match(
       visible,
       /Found and fixed by \[Lux\]\(https:\/\/luxagent\.dev\)/,

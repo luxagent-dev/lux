@@ -1,6 +1,6 @@
 import { messageLinks } from "./message-links.ts";
 import { appOrigin } from "./agent-oauth.ts";
-import { ensure, UserError, type Project } from "./domain.ts";
+import { ensure, UserError, type Finding, type Project } from "./domain.ts";
 import { findingReportFields } from "./finding-report.ts";
 import { projectRepository } from "./repository-address.ts";
 import { isPrivateFinding } from "./shared-finding.ts";
@@ -9,6 +9,15 @@ import {
   githubIssueRepository,
   type GithubIssueReport,
 } from "./github-issue-draft.ts";
+
+export function githubIssueRestriction(
+  project: Project | undefined,
+  finding?: Finding,
+) {
+  return project?.privateRepository || (finding && isPrivateFinding(finding))
+    ? { privateRepository: (project && projectRepository(project)) ?? "" }
+    : {};
+}
 
 export async function githubIssueReport(
   store: Storage,
@@ -63,8 +72,6 @@ export async function githubIssueReport(
     title: safe.title,
     body,
     sourceUrl,
-    ...(project?.privateRepository || isPrivateFinding(finding)
-      ? { privateRepository: (project && projectRepository(project)) ?? "" }
-      : {}),
+    ...githubIssueRestriction(project, finding),
   };
 }

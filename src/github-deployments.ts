@@ -1,6 +1,13 @@
+import {
+  DEPLOY_FIX_CHECK_LIMIT,
+  deployCandidates,
+  latestStatus,
+} from "./deployment-fixes.ts";
+import { verifyMergedPull, checkFixesAfterDeploy } from "./fix-request.ts";
 import { notifyPull } from "./outcome-github.ts";
 import {
   ConnectionRestart,
+  fixSettingsProject,
   connectionState,
   githubRestartPage,
 } from "./integration-workspace.ts";
@@ -17,6 +24,7 @@ import { appOrigin } from "./agent-oauth.ts";
 import {
   AutomationLookupError,
   requireAutomationAuthority,
+  runFollowUpBatch,
 } from "./automation-grants.ts";
 import {
   ensure,
@@ -33,7 +41,6 @@ import { projectRepository } from "./repository-address.ts";
 import { MAX_RUN_WAIT_MS } from "./run-limits.ts";
 import { logFailure } from "./observability.ts";
 import { enqueue } from "./hosted-runs.ts";
-import { checkFixesAfterDeploy } from "./fix-request.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import {
   loseInstallationAccess,
@@ -58,10 +65,12 @@ const eventInput = z.object({
     id,
     environment: z.string(),
     sha: z.string().optional(),
+    created_at: z.string().optional(),
   }),
   deployment_status: z.object({
     id,
     state: z.string(),
+    created_at: z.string().optional(),
     environment_url: z.string().nullish(),
     target_url: z.string().nullish(),
   }),
@@ -84,6 +93,10 @@ function configured() {
   ].every((name) => Boolean(process.env[name]));
 }
 
+export function privateRepositoriesAvailable() {
+  return configured() && privateRepositoriesEnabled();
+}
+
 export function githubJwt() {
   const now = Math.floor(Date.now() / 1000);
   const body = `${Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")}.${Buffer.from(JSON.stringify({ iat: now - 60, exp: now + 540, iss: setting("GITHUB_APP_ID") })).toString("base64url")}`;
@@ -97,15 +110,26 @@ const login = z.object({ login: z.string() });
 const sha = z.object({ sha: z.string() });
 const pull = z.object({
   id: id.optional(),
+  node_id: z.string().min(1).optional(),
   number: z.number(),
   title: z.string(),
   state: z.string(),
   draft: z.boolean().optional(),
   merged: z.boolean().optional(),
+  merge_commit_sha: z.string().nullish(),
+  merged_at: z.iso.datetime({ offset: true }).nullish(),
   body: z.string().nullish(),
   html_url: z.string(),
   created_at: z.string(),
   comments: z.number().optional(),
+  commits: z.number().int().nonnegative().optional(),
+  requested_reviewers: z.array(login).optional(),
+  requested_teams: z.array(z.object({ slug: z.string() })).optional(),
+  changed_files: z.number().int().nonnegative().optional(),
+  additions: z.number().int().nonnegative().optional(),
+  deletions: z.number().int().nonnegative().optional(),
+  mergeable: z.boolean().nullish(),
+  mergeable_state: z.string().optional(),
   user: login,
   head: z.object({ ref: z.string().optional(), sha: z.string() }),
   base: z.object({
@@ -147,6 +171,7 @@ export const gh = {
   }),
   repositoryId: z.object({ id: z.number(), full_name: z.string() }),
   repository: z.object({
+    id: id.optional(),
     full_name: z.string().optional(),
     default_branch: z.string(),
     private: z.boolean().optional(),
@@ -172,10 +197,20 @@ export const gh = {
   checkRuns: z.object({
     total_count: z.number(),
     check_runs: z.array(
-      z.object({ status: z.string(), conclusion: z.string().nullable() }),
+      z.object({
+        name: z.string().optional(),
+        status: z.string(),
+        conclusion: z.string().nullable(),
+      }),
     ),
   }),
-  status: z.object({ total_count: z.number(), state: z.string() }),
+  status: z.object({
+    total_count: z.number(),
+    state: z.string(),
+    statuses: z
+      .array(z.object({ context: z.string(), state: z.string() }))
+      .optional(),
+  }),
   comments: z.array(
     z.object({
       id: z.number().optional(),
@@ -208,7 +243,9 @@ export const gh = {
     }),
   ),
   permission: z.object({ permission: z.string() }),
-  merge: z.object({ merged: z.boolean() }),
+  merge: z.object({ merged: z.boolean(), sha: z.string().optional() }),
+  deploymentRevision: z.object({ sha: z.string(), created_at: z.string() }),
+  comparison: z.object({ status: z.string() }),
 };
 
 export async function github<T>(
@@ -616,7 +653,7 @@ export async function deploymentSettings(store: PostgresStore) {
   ]);
   return {
     configured: configured(),
-    privateRepositories: configured() && privateRepositoriesEnabled(),
+    privateRepositories: privateRepositoriesAvailable(),
     installations: installations.rows.map((item) => ({
       ...item,
       installation_id: id.parse(item.installation_id),
@@ -855,11 +892,66 @@ export function verifyGithubWebhook(body: Buffer, signature: string | null) {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
+const mergedPull = z.object({
+  action: z.literal("closed"),
+  installation: z.object({ id }),
+  repository: z.object({
+    id: id.optional(),
+    full_name: z.string(),
+    default_branch: z.string(),
+  }),
+  pull_request: z.object({
+    id,
+    number: id,
+    merged: z.literal(true),
+    merge_commit_sha: z.string().nullish(),
+    merged_at: z.iso.datetime({ offset: true }).nullish(),
+    head: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) }),
+    base: z.object({
+      ref: z.string(),
+      repo: z.object({ full_name: z.string() }),
+    }),
+  }),
+});
+
+export async function checkMergedPull(
+  store: PostgresStore,
+  payload: unknown,
+  start?: Parameters<typeof verifyMergedPull>[3],
+) {
+  const parsed = mergedPull.safeParse(payload);
+  if (!parsed.success) return;
+  const { repository, installation, pull_request: pull } = parsed.data;
+  const name = repository.full_name.toLowerCase();
+  if (
+    pull.base.ref !== repository.default_branch ||
+    pull.base.repo.full_name.toLowerCase() !== name
+  )
+    return;
+  const { rows } = await store.query(
+    `SELECT p.owner,coalesce(p.current_repository,p.repository) AS publication_repository FROM lux_outcome_pulls p
+     JOIN lux_github_installations i ON p.owner=i.owner
+     WHERE i.installation_id=$1 AND p.github_id=$2 AND p.number=$3
+       AND p.fix='lux' AND (coalesce(p.current_repository,p.repository)=$4 OR EXISTS (
+         SELECT 1 FROM lux_deployment_rules r WHERE r.owner=p.owner AND r.installation_id=$1
+           AND r.repository_id=$5 AND r.enabled AND r.environment='production'))`,
+    [installation.id, pull.id, pull.number, name, repository.id],
+  );
+  for (const row of rows)
+    await verifyMergedPull(
+      new PostgresStore(row.owner, store.pool),
+      row.publication_repository,
+      { ...pull, repositoryId: repository.id },
+      start,
+    );
+}
+
 export async function receiveGithubWebhook(
   store: PostgresStore,
   type: string | null,
   payload: unknown,
 ) {
+  if (type === "pull_request") await checkMergedPull(store, payload);
   if (type === "pull_request" || type === "pull_request_review")
     return notifyPull(store, payload);
   if (type === "github_app_authorization") {
@@ -944,10 +1036,53 @@ export async function receiveGithubWebhook(
     }
     await startProductionDeployment(account, rule.id, event.deployment.id, {
       statusId: event.deployment_status.id,
+      succeededAt: event.deployment_status.created_at,
+      repositoryId: event.repository.id,
+      deployment: event.deployment,
       repository: event.repository.full_name,
       installationId: event.installation.id,
     });
   }
+}
+
+// Dispatch retries have the deployment ID but no webhook body. Fetch its
+// original creation time and SHA only if a merged fix is actually waiting.
+export function productionRevision(
+  repository: string,
+  token: string,
+  id: number,
+  observed?: { sha?: string; created_at?: string },
+) {
+  let revision = observed;
+  return {
+    repository,
+    async includes(commit: string, requestedAt: string) {
+      revision ??= await github(
+        gh.deploymentRevision,
+        `/repos/${repository}/deployments/${id}`,
+        token,
+      );
+      const { sha, created_at } = revision;
+      if (
+        !sha ||
+        !created_at ||
+        !(
+          Date.parse(created_at) >=
+          Math.floor(Date.parse(requestedAt) / 1000) * 1000
+        ) ||
+        !/^[a-f0-9]{40}$/.test(sha) ||
+        !/^[a-f0-9]{40}$/.test(commit)
+      )
+        return false;
+      if (sha === commit) return true;
+      const result = await github(
+        gh.comparison,
+        `/repos/${repository}/compare/${commit}...${sha}?per_page=1`,
+        token,
+      );
+      return result.status === "ahead" || result.status === "identical";
+    },
+  };
 }
 
 // A duplicate webhook never claims a pending event. Only dispatch retries it,
@@ -956,15 +1091,22 @@ async function startProductionDeployment(
   account: PostgresStore,
   ruleId: string,
   deploymentId: number,
-  delivery?: { statusId: number; repository: string; installationId: number },
+  delivery?: {
+    deployment: z.infer<typeof eventInput>["deployment"];
+    statusId: number;
+    succeededAt?: string;
+    repositoryId: number;
+    repository: string;
+    installationId: number;
+  },
 ) {
   let deployedProject: string | undefined;
-  const readRepository = async (installationId: number, name: string) =>
-    github(
-      gh.repositoryId,
-      `/repos/${name}`,
-      await userAccessToken(account, installationId),
-    );
+  let revision: Parameters<typeof checkFixesAfterDeploy>[4];
+  const readRepository = async (installationId: number, name: string) => {
+    const token = await userAccessToken(account, installationId);
+    const repository = await github(gh.repositoryId, `/repos/${name}`, token);
+    return { repository, token };
+  };
   // GitHub can be slow, so ask before holding the account. Skip it for an event
   // that will not start a run.
   const next = (
@@ -996,18 +1138,67 @@ async function startProductionDeployment(
       )
     ).rows[0];
     let repositoryName: string;
+    let statusId: number;
+    let observed: Parameters<typeof productionRevision>[3] =
+      delivery?.deployment;
     if (delivery) {
+      statusId = delivery.statusId;
       if (
         !current ||
-        Number(current.installation_id) !== delivery.installationId
+        Number(current.installation_id) !== delivery.installationId ||
+        Number(current.repository_id) !== delivery.repositoryId
       )
         return;
+      const { sha, created_at } = delivery.deployment;
+      const revisionSha = sha && /^[a-f0-9]{40}$/.test(sha) ? sha : null;
+      const timestamp = z.iso.datetime({ offset: true });
+      const created = timestamp.safeParse(created_at).data;
+      const success = timestamp.safeParse(delivery.succeededAt).data;
       const inserted = await account.query(
-        `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result) VALUES($1,$2,$3,'skipped')
-           ON CONFLICT DO NOTHING RETURNING rule_id`,
-        [ruleId, deploymentId, delivery.statusId],
+        `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result,
+           production_sha,production_created_at,production_success_at,production_project_id,
+           production_repository_id,production_installation_id)
+         VALUES($1,$2,$3,'skipped',$4,$5,$6,
+           (SELECT (data->>'projectId')::uuid FROM lux_records WHERE owner=$7 AND kind='agent' AND id=$8),$9,$10)
+         ON CONFLICT DO NOTHING RETURNING rule_id`,
+        [
+          ruleId,
+          deploymentId,
+          delivery.statusId,
+          revisionSha,
+          created,
+          success,
+          account.owner,
+          current.agent_id,
+          delivery.repositoryId,
+          delivery.installationId,
+        ],
       );
-      if (!inserted.rowCount) return;
+      if (!inserted.rowCount) {
+        // A deployment can go live again after a rollback. Advance just the
+        // observation, preserving its run, retry state and paid checks.
+        // For the same status, fill only the missing clock. A pending
+        // deployment still has to recover its own identity and revision.
+        await account.query(
+          `UPDATE lux_deployment_events SET status_id=$3,production_success_at=$4,
+             fix_retry_at=CASE WHEN status_id=$3 THEN fix_retry_at END,
+             production_sha=CASE WHEN status_id=$3 THEN production_sha ELSE $5 END,
+             production_created_at=CASE WHEN status_id=$3 THEN production_created_at ELSE $6 END
+           WHERE rule_id=$1 AND deployment_id=$2 AND (
+             (status_id=$3 AND production_success_at IS NULL AND $4::timestamptz IS NOT NULL)
+             OR (status_id<>$3 AND EXISTS (
+               SELECT 1 FROM lux_deployment_rules r WHERE r.id=$1 AND ${latestStatus}=$3)))`,
+          [
+            ruleId,
+            deploymentId,
+            delivery.statusId,
+            success,
+            revisionSha,
+            created,
+          ],
+        );
+        return;
+      }
       repositoryName = delivery.repository;
     } else {
       const retry = (
@@ -1017,7 +1208,8 @@ async function startProductionDeployment(
            FROM lux_deployment_events pending
            WHERE e.rule_id=$1 AND e.deployment_id=$2 AND e.result='pending' AND e.next_attempt_at<=now()
              AND pending.rule_id=e.rule_id AND pending.deployment_id=e.deployment_id
-           RETURNING pending.retry_agent_id,pending.retry_installation_id,pending.retry_repository`,
+           RETURNING pending.status_id,pending.production_sha,pending.production_created_at,
+             pending.production_installation_id,pending.retry_agent_id,pending.retry_installation_id,pending.retry_repository`,
           [ruleId, deploymentId],
         )
       ).rows[0];
@@ -1028,7 +1220,30 @@ async function startProductionDeployment(
         current.installation_id !== retry.retry_installation_id
       )
         return;
+      statusId = Number(retry.status_id);
       repositoryName = retry.retry_repository;
+      observed = {
+        sha: retry.production_sha,
+        created_at: retry.production_created_at?.toISOString(),
+      };
+      // Pre-111 pending rows still identify their original agent and
+      // installation. Schedule revision recovery only after matching both.
+      if (!retry.production_installation_id) {
+        await account.query(
+          `UPDATE lux_deployment_events SET production_installation_id=$3,production_repository_id=$4,
+             production_project_id=(SELECT (data->>'projectId')::uuid FROM lux_records
+               WHERE owner=$5 AND kind='agent' AND id=$6),fix_retry_at=now()
+           WHERE rule_id=$1 AND deployment_id=$2`,
+          [
+            ruleId,
+            deploymentId,
+            current.installation_id,
+            current.repository_id,
+            account.owner,
+            current.agent_id,
+          ],
+        );
+      }
     }
     const daily = await account.query(
       `SELECT count(*) FILTER (WHERE result='queued' AND created_at>now()-interval '24 hours')::int AS count,
@@ -1075,7 +1290,7 @@ async function startProductionDeployment(
       );
     await account.query("SAVEPOINT deployment_admission");
     try {
-      const repository = await (asked ??
+      const { repository, token } = await (asked ??
         readRepository(current.installation_id, repositoryName));
       ensure(
         repository.id === Number(current.repository_id),
@@ -1088,6 +1303,20 @@ async function startProductionDeployment(
           [ruleId, repositoryName],
         );
       const agent = await account.get("agent", current.agent_id);
+      deployedProject = agent.projectId;
+      revision = {
+        ...productionRevision(repositoryName, token, deploymentId, observed),
+        repositoryId: repository.id,
+        ruleId,
+        mergedOnly: true,
+        claim: claimCheck(
+          account,
+          ruleId,
+          deploymentId,
+          agent.projectId,
+          statusId,
+        ),
+      };
       ensure(
         agent.maxCostCents && agent.maxCostCents > 0,
         "Set a cost limit on this agent first.",
@@ -1149,7 +1378,7 @@ async function startProductionDeployment(
         [ruleId, run.id],
       );
       await account.query("RELEASE SAVEPOINT deployment_admission");
-      deployedProject = agent.projectId;
+      revision.mergedOnly = false;
     } catch (error) {
       await account.query("ROLLBACK TO SAVEPOINT deployment_admission");
       logFailure("A deployment could not start its run", error, {
@@ -1178,7 +1407,156 @@ async function startProductionDeployment(
   // Findings someone marked fixed get one check after this deploy. Each
   // check starts in its own transaction, after the deploy run is saved.
   if (deployedProject)
-    await checkFixesAfterDeploy(account, deployedProject, String(deploymentId));
+    await checkFixesAfterDeploy(
+      account,
+      deployedProject,
+      String(deploymentId),
+      undefined,
+      revision,
+    );
+}
+
+// Use GitHub's order, not delivery order. A newer rollback must supersede
+// an older deployment that contained the merge. Never transfer history to a
+// different installation or project when a rule is edited.
+const currentProduction = `
+  FROM lux_deployment_rules r
+  JOIN lux_records a ON a.owner=r.owner AND a.kind='agent' AND a.id=r.agent_id
+  JOIN lux_deployment_events e ON e.rule_id=r.id AND e.status_id=${latestStatus}
+    -- If a replay supplies a previously missing clock, it must also win on time.
+    AND (e.production_success_at IS NULL OR e.status_id=r.latest_timed_id)
+  WHERE r.enabled AND r.environment='production'
+    AND e.production_project_id::text=a.data->>'projectId'
+    AND e.production_repository_id=r.repository_id AND e.production_installation_id=r.installation_id
+    AND e.fix_checks<${DEPLOY_FIX_CHECK_LIMIT}`;
+
+// Reserve a slot under the same workspace lock as enqueue. Failure rolls
+// back both the slot and any partial run or spending reservation.
+function claimCheck(
+  store: PostgresStore,
+  ruleId: string,
+  deploymentId: number,
+  projectId: string,
+  statusId: number,
+) {
+  return async (merged: boolean) => {
+    // A manually marked finding only needs a queued rule run. Older GitHub
+    // deliveries have no SHA or timestamp with which to prove a merge.
+    const result = await store.query(
+      `UPDATE lux_deployment_events d SET fix_checks=fix_checks+1
+       WHERE d.rule_id=$1 AND d.deployment_id=$2 AND d.fix_checks<${DEPLOY_FIX_CHECK_LIMIT}
+         AND CASE WHEN $5 THEN EXISTS (
+           SELECT 1 ${currentProduction}
+           AND e.production_sha IS NOT NULL AND e.production_created_at IS NOT NULL
+           AND r.owner=$3 AND r.id=$1 AND e.deployment_id=$2 AND e.production_project_id=$4 AND e.status_id=$6)
+         ELSE d.result='queued' AND EXISTS (
+           SELECT 1 FROM lux_deployment_rules r
+           JOIN lux_records a ON a.owner=r.owner AND a.kind='agent' AND a.id=r.agent_id
+           WHERE r.owner=$3 AND r.id=$1 AND r.enabled AND r.environment='production'
+             AND a.data->>'projectId'=$4::uuid::text) END`,
+      [ruleId, deploymentId, store.owner, projectId, merged, statusId],
+    );
+    return !!result.rowCount;
+  };
+}
+
+const waitingForProduction = `
+  SELECT r.owner,r.id,r.repository_id,r.repository_name,r.installation_id,
+    e.deployment_id,e.status_id,e.production_project_id,e.production_sha,e.production_created_at,
+    e.fix_attempt_at,e.fix_retry_at,
+    (SELECT min(coalesce(t.retry_at,now())) ${deployCandidates(true)}) AS due
+  ${currentProduction}`;
+
+export const productionCheckDueSql = `
+  SELECT greatest(fix_retry_at,due) FROM (${waitingForProduction}) pending WHERE due IS NOT NULL`;
+
+async function retryProductionChecks(deadline: number) {
+  const pool = database();
+  const { rows } = await pool.query(
+    `SELECT * FROM (${waitingForProduction}) pending
+     WHERE due<=now() AND (fix_retry_at IS NULL OR fix_retry_at<=now())
+     ORDER BY fix_attempt_at NULLS FIRST,id LIMIT 10`,
+  );
+  for (const row of rows) {
+    if (Date.now() >= deadline) break;
+    const store = new PostgresStore(row.owner, pool);
+    const deploymentId = Number(row.deployment_id);
+    try {
+      const key = [row.id, deploymentId, row.status_id];
+      const claimed = await store.query(
+        `UPDATE lux_deployment_events SET fix_attempt_at=now(),fix_retry_at=now()+interval '1 minute'
+         WHERE rule_id=$1 AND deployment_id=$2 AND status_id=$3
+           AND (fix_retry_at IS NULL OR fix_retry_at<=now())`,
+        key,
+      );
+      if (!claimed.rowCount) continue;
+      const token = await userAccessToken(store, Number(row.installation_id));
+      const repository = await github(
+        gh.repositoryId,
+        `/repos/${row.repository_name}`,
+        token,
+      );
+      ensure(
+        repository.id === Number(row.repository_id),
+        "GitHub repository access changed.",
+        409,
+      );
+      const revision =
+        row.production_sha && row.production_created_at
+          ? {
+              sha: row.production_sha,
+              created_at: row.production_created_at.toISOString(),
+            }
+          : await github(
+              gh.deploymentRevision,
+              `/repos/${repository.full_name}/deployments/${deploymentId}`,
+              token,
+            );
+      const valid =
+        /^[a-f0-9]{40}$/.test(revision.sha) &&
+        z.iso.datetime({ offset: true }).safeParse(revision.created_at).success;
+      const saved = await store.query(
+        `UPDATE lux_deployment_events SET fix_retry_at=NULL,production_sha=$4,production_created_at=$5
+         WHERE rule_id=$1 AND deployment_id=$2 AND status_id=$3`,
+        [
+          ...key,
+          valid ? revision.sha : null,
+          valid ? revision.created_at : null,
+        ],
+      );
+      if (!saved.rowCount || !valid) continue;
+      await checkFixesAfterDeploy(
+        store,
+        row.production_project_id,
+        String(deploymentId),
+        undefined,
+        {
+          ...productionRevision(
+            repository.full_name,
+            token,
+            deploymentId,
+            revision,
+          ),
+          repositoryId: repository.id,
+          ruleId: row.id,
+          mergedOnly: true,
+          deadline,
+          claim: claimCheck(
+            store,
+            row.id,
+            deploymentId,
+            row.production_project_id,
+            Number(row.status_id),
+          ),
+        },
+      );
+    } catch (error) {
+      // Failed provider reads retain the retry time set when claimed.
+      logFailure("A fix check after deploy did not start.", error, {
+        owner: store.owner,
+      });
+    }
+  }
 }
 
 export async function retryDeployments(deadline: number) {
@@ -1189,14 +1567,27 @@ export async function retryDeployments(deadline: number) {
      WHERE e.result='pending' AND e.next_attempt_at<=now()
      ORDER BY e.next_attempt_at,e.rule_id,e.deployment_id LIMIT 10`,
   );
-  for (const row of pending.rows) {
-    if (Date.now() >= deadline) break;
-    await startProductionDeployment(
-      new PostgresStore(row.owner, pool),
-      row.rule_id,
-      Number(row.deployment_id),
-    );
-  }
+  const failures: unknown[] = [];
+  // GitHub can be slow for one customer, so the others don't wait for it. One
+  // customer's deployments start in order, because they share its run limits.
+  await runFollowUpBatch(
+    pending.rows.map((row) => ({
+      owner: row.owner as string,
+      id: row.rule_id as string,
+      deployment: Number(row.deployment_id),
+    })),
+    deadline,
+    async ({ owner, id, deployment }) => {
+      if (Date.now() >= deadline) return;
+      await startProductionDeployment(
+        new PostgresStore(owner, pool),
+        id,
+        deployment,
+      ).catch((error) => failures.push(error));
+    },
+  );
+  if (Date.now() < deadline) await retryProductionChecks(deadline);
+  if (failures.length) throw failures[0];
 }
 
 export function githubReturnDestination(
@@ -1215,6 +1606,15 @@ export function githubReturnDestination(
     return page;
   }
   const destination = new URL(appOrigin());
+  if (!agentId && returnTo === "create-agent") {
+    destination.hash = "agents/create";
+    return destination;
+  }
+  const project = fixSettingsProject(returnTo);
+  if (!agentId && project) {
+    destination.hash = "workspace/automatic-fixes?detail=" + project;
+    return destination;
+  }
   if (!agentId && (returnTo === "reviews" || returnTo === "checks")) {
     destination.hash = returnTo;
     return destination;

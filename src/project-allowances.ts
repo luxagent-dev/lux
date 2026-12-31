@@ -6,6 +6,7 @@ import { projectLimitsInput } from "./workspace-billing-inputs.ts";
 import { projectCosts } from "./costs.ts";
 import { settingRevision } from "./setting-revisions.ts";
 import { queueCostAlert } from "./outgoing-webhook.ts";
+import { eachOwnerTogether } from "./settled.ts";
 import type {
   ProjectUsage,
   WorkspaceUsage,
@@ -124,8 +125,7 @@ export async function checkProjectCostAlerts(
     )
   ).rows;
   const { PostgresStore } = await import("./postgres.ts");
-  for (const row of rows) {
-    if (Date.now() >= deadline) break;
+  const check = async (row: { owner: string; project_id: string }) => {
     const store = new PostgresStore(row.owner);
     await store.transaction(async () => {
       const current = (
@@ -166,5 +166,10 @@ export async function checkProjectCostAlerts(
           [store.owner, row.project_id],
         );
     });
-  }
+  };
+  await eachOwnerTogether<{ owner: string; project_id: string }>(
+    rows,
+    deadline,
+    check,
+  );
 }
