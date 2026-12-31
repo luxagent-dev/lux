@@ -13,6 +13,7 @@ import { publicReason } from "./public-reason.ts";
 import { safeRequest } from "./network.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { unseal } from "./secrets.ts";
+import { claimTogether } from "./settled.ts";
 import { terminalRun } from "./run-transitions.ts";
 
 type ThreadRow = {
@@ -423,19 +424,24 @@ async function processThread(
 export async function deliverSlackRunThreads(
   limit = 3,
   send: typeof safeRequest = safeRequest,
+  deadline = Infinity,
 ) {
   let delivered = 0;
-  for (let i = 0; i < limit; i++) {
-    const result = await database().query(
+  const claim = async (busy: string[]) => {
+    if (Date.now() >= deadline) return;
+    const result = await database().query<ThreadRow>(
       `WITH due AS (SELECT run_id FROM lux_slack_run_threads
-       WHERE (status='pending' AND next_attempt_at<=now()) OR
-         (status='sending' AND locked_at<now()-interval '2 minutes')
+       WHERE ((status='pending' AND next_attempt_at<=now()) OR
+         (status='sending' AND locked_at<now()-interval '2 minutes'))
+         AND NOT webhook_id::text=ANY($1::text[])
        ORDER BY next_attempt_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1)
        UPDATE lux_slack_run_threads t SET status='sending',attempts=attempts+1,
          locked_at=now(),updated_at=now() FROM due WHERE t.run_id=due.run_id RETURNING t.*`,
+      [busy],
     );
-    const row = result.rows[0] as ThreadRow | undefined;
-    if (!row) break;
+    return result.rows[0];
+  };
+  const deliver = async (row: ThreadRow) => {
     let error: string | undefined;
     try {
       await processThread(new PostgresStore(row.owner), row, send);
@@ -465,7 +471,13 @@ export async function deliverSlackRunThreads(
       ],
     );
     if (!error) delivered++;
-  }
+  };
+  // One channel gets its messages in order. Three at once leave database
+  // connections for other work.
+  await claimTogether(limit, claim, deliver, {
+    group: (row) => row.webhook_id,
+    atOnce: 3,
+  });
   await database().query(
     `DELETE FROM lux_slack_run_threads WHERE run_id IN (
        SELECT run_id FROM lux_slack_run_threads

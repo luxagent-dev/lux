@@ -1186,13 +1186,13 @@ async function dispatchCurrent(
     }
   if (startWork && Date.now() - started < 50000)
     try {
-      await deliverDiscordRunThreads(1);
+      await deliverDiscordRunThreads(3, undefined, Date.now() + 2000);
     } catch (error) {
       log.error("Discord run threads need another attempt.", error);
     }
   if (startWork && Date.now() - started < 50000)
     try {
-      await deliverSlackRunThreads(1);
+      await deliverSlackRunThreads(3, undefined, Date.now() + 2000);
     } catch (error) {
       log.error("Slack run threads need another attempt.", error);
     }
