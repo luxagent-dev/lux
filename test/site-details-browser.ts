@@ -290,6 +290,13 @@ async function goingBack(
   const near = (is: number, was: number, what: string) =>
     assert.ok(Math.abs(is - was) < 4, `${what}: ${is}, not ${was}.`);
 
+  // On a phone the reviews grow when their live version arrives, so the end of
+  // the page is not always as far from the top.
+  const toEnd = () =>
+    page.evaluate(
+      () => document.documentElement.scrollHeight - innerHeight - scrollY,
+    );
+
   const toSection = () =>
     page.evaluate(() =>
       document.querySelector<HTMLElement>('main a[href="#console"]')!.click(),
@@ -361,7 +368,17 @@ async function goingBack(
       .waitFor();
     const reviews = page.locator(".fixes");
     await reviews.scrollIntoViewIfNeeded();
-    await reviews.getByRole("button", { name: "Show the code" }).waitFor();
+    // A phone starts on the conversation. The code is one tab away, folded.
+    await reviews.getByRole("tab", { name: "Files changed" }).tap();
+    const code = reviews.locator("pre").first();
+    assert.equal(await code.isVisible(), false);
+    await reviews.getByRole("button", { name: "Show the code" }).tap();
+    await code.waitFor();
+    assert.match(
+      await code.innerText(),
+      /Nothing comes back when someone else saved first/,
+    );
+    await reviews.getByRole("tab", { name: "Conversation" }).tap();
     const finding = "Two people editing erase each other’s work";
     await reviews.getByRole("button", { name: finding, exact: true }).tap();
     await preview.getByRole("heading", { name: finding }).waitFor();
@@ -471,7 +488,8 @@ async function goingBack(
       await page.goBack();
       await home.waitFor();
       await page.waitForTimeout(500);
-      near(await place(), left, `${what}, back`);
+      if (start === "end") near(await toEnd(), 0, `${what}, back`);
+      else near(await place(), left, `${what}, back`);
     }
 
   // The homepage's place must outlive the document that opened Support.
@@ -488,7 +506,7 @@ async function goingBack(
   await page.waitForURL(`${app.origin}/`);
   await home.waitFor();
   await page.waitForTimeout(500);
-  near(await place(), end, `${name}, back after reloading Support`);
+  near(await toEnd(), 0, `${name}, back after reloading Support`);
 
   // Someone scrolls on while the next page is still on its way.
   let arrive!: () => void;
