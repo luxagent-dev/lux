@@ -258,11 +258,13 @@ export async function repairStatus(store: Storage, projectId: string) {
         publicationPending: r.repairPublishing && !r.repairResult,
         repair: r.repair,
         result: r.repairResult,
-        ...(links.has(r.id) && {
-          published: true,
+        ...(links.has(r.id) && { published: true }),
+        // Lux saves this at the merge and keeps it after the review expires.
+        ...((links.has(r.id) || expired.has(r.id)) && {
           mergeVerification: r.mergeVerification,
         }),
-        ...(expired.has(r.id) && { reviewExpired: true }),
+        ...(expired.has(r.id) &&
+          !r.mergeVerification && { reviewExpired: true }),
       })),
     reviewUrl: "#reviews",
   };

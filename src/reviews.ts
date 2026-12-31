@@ -256,7 +256,7 @@ const expiredFeed = (
 });
 
 // Someone who can't open the pull request still learns that its review expired
-// in their own workspace, without a link.
+// in their own workspace, without a link. A merged fix waits for no review.
 export async function searchReviews(
   store: PostgresStore,
   input: z.infer<typeof reviewSearchSchema>,
@@ -270,7 +270,8 @@ export async function searchReviews(
   } catch (error) {
     if (
       input.number &&
-      (await expiredReview(store, input.repository, input.number))
+      (await expiredReview(store, input.repository, input.number))?.merged ===
+        false
     ) {
       const [record] = (
         await reviewPublications(store, input.repository, [input.number])
@@ -338,15 +339,26 @@ export async function listReviews(
       input.repository,
       requested.number,
     );
-    if (expired)
-      return expiredFeed(
-        input,
+    if (expired) {
+      const confirmed =
         requested.head.ref === expired.branch &&
-          requested.base.repo.full_name.toLowerCase() ===
-            input.repository.toLowerCase()
-          ? requested.html_url
-          : undefined,
-      );
+        requested.base.repo.full_name.toLowerCase() ===
+          input.repository.toLowerCase();
+      // It no longer waits for a review, so its status matters, not the expiry.
+      if (confirmed && requested.state === "closed")
+        return {
+          repository: input.repository,
+          targetBranch: repo.default_branch,
+          bugs: [],
+          hasMore: false,
+          closed: {
+            id: String(requested.number),
+            merged: !!requested.merged,
+            findingId: expired.findingId,
+          },
+        };
+      return expiredFeed(input, confirmed ? requested.html_url : undefined);
+    }
   }
   const eligible = publications
     ? pulls.filter(

@@ -1,6 +1,7 @@
 // Failures: the page hides why automatic filing paused, or stops a signed-in
 // member from filing by hand; an expired review keeps its old status, or links
-// to a pull request that GitHub didn't confirm for this person.
+// to a pull request that GitHub didn't confirm for this person; a merged or
+// closed fix shows an expired review.
 // The production dashboard and API run against disposable PostgreSQL. Only
 // sign-in and the provider transports are fixtures.
 import assert from "node:assert/strict";
@@ -96,7 +97,7 @@ try {
       steps: "Retry",
       fingerprint: title,
     });
-  const publish = async (number: number) => {
+  const publish = async (number: number, more = {}) => {
     const run = {
       state: "completed",
       phase: "explore",
@@ -128,12 +129,19 @@ try {
         url: `https://github.com/${repository}/pull/${number}`,
         state: "draft",
       },
+      ...more,
     });
     return finding;
   };
   // GitHub confirms the first pull request and can't find the second.
   const confirmed = await publish(7),
     unconfirmed = await publish(8);
+  // Lux saved one merge. GitHub reports the other, and a closed pull request.
+  const settled = [
+    [await publish(9, { mergeVerification: "started" }), 9, "Merged"],
+    [await publish(10), 10, "Merged"],
+    [await publish(11), 11, "Closed"],
+  ] as const;
   await f.pool.query("DELETE FROM lux_issue_deliveries");
   await f.pool.query(
     "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,42,'owner',1,$2)",
@@ -152,15 +160,18 @@ try {
     if (url.pathname === "/repos/" + repository)
       return Response.json({ ...repo, default_branch: "main" });
     if (url.pathname.endsWith("/pulls")) return Response.json([]);
-    if (url.pathname.endsWith("/pulls/7"))
+    const number = Number(url.pathname.match(/\/pulls\/(\d+)$/)?.[1]);
+    const done = settled.find((fix) => fix[1] === number);
+    if (number === 7 || done)
       return Response.json({
-        number: 7,
-        id: 700,
+        number,
+        id: 700 + number,
         title: "Fix",
-        state: "open",
+        state: done ? "closed" : "open",
+        merged: done?.[2] === "Merged",
         created_at: daysAgo(1),
-        html_url: `https://github.com/${repository}/pull/7`,
-        head: { sha, ref: "lux/fix-" + confirmed },
+        html_url: `https://github.com/${repository}/pull/${number}`,
+        head: { sha, ref: "lux/fix-" + (done ? done[0] : confirmed) },
         base: { ref: "main", repo },
         user: { login: "lux" },
       });
@@ -310,6 +321,24 @@ try {
         await page.goto(`${app.origin}/reviews/${repository}/pull/${number}`);
         await title.waitFor();
         await check("review");
+      }
+      for (const [finding, number, state] of settled) {
+        const shown = async (where: string) => {
+          const pull = page.locator(".pull-reference");
+          await pull.getByText(state).waitFor();
+          assert.equal(
+            await pull.getByRole("link").getAttribute("href"),
+            `https://github.com/${repository}/pull/${number}`,
+          );
+          assert.equal(await title.count(), 0);
+          await pull.scrollIntoViewIfNeeded();
+          await shot(`${where}-${number}-${state.toLowerCase()}`);
+        };
+        await page.goto("about:blank");
+        await page.goto(app.origin + "/#finding/" + finding);
+        await shown("finding");
+        await page.goto(`${app.origin}/reviews/${repository}/pull/${number}`);
+        await shown("review");
       }
       assert.deepEqual(errors, []);
       await page.close();

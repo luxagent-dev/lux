@@ -31,7 +31,7 @@ export async function expiredReviewRuns(
   return new Set(rows.map((row) => row.id as string));
 }
 
-// The branch Lux published this pull request from, when its review expired.
+// The fix Lux published in this pull request, when its review expired.
 export async function expiredReview(
   store: Pick<PostgresStore, "query" | "owner">,
   repository: string,
@@ -39,7 +39,9 @@ export async function expiredReview(
 ) {
   const [latest] = (
     await store.query(
-      `SELECT id::text AS id,data#>>'{repair,branch}' AS branch FROM lux_records
+      `SELECT id::text AS id,data#>>'{repair,branch}' AS branch,
+         data#>>'{repair,findingId}' AS finding,data ? 'mergeVerification' AS merged
+       FROM lux_records
        WHERE owner=$1 AND kind='run' AND data ? 'repair'
          AND lower(data#>>'{repair,repository}')=$2
          AND data#>>'{repairResult,number}'=$3
@@ -48,5 +50,9 @@ export async function expiredReview(
     )
   ).rows;
   if (!latest || !(await expiredReviewRuns(store, [latest.id])).size) return;
-  return { branch: latest.branch as string };
+  return {
+    branch: latest.branch as string,
+    findingId: latest.finding as string,
+    merged: latest.merged as boolean,
+  };
 }

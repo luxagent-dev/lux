@@ -262,7 +262,12 @@ export function Repairs({
               : phase === "setup"
                 ? "Let Lux draft this fix"
                 : "Fix this bug";
-  if (findingId && phase === "draft" && latest?.result && latest.published)
+  if (
+    findingId &&
+    phase === "draft" &&
+    latest?.result &&
+    (latest.published || latest.mergeVerification)
+  )
     return (
       <PublishedFix
         key={[
@@ -279,13 +284,7 @@ export function Repairs({
         request={request}
       />
     );
-  if (
-    findingId &&
-    phase === "draft" &&
-    latest?.result &&
-    latest.reviewExpired &&
-    !latest.mergeVerification
-  )
+  if (findingId && phase === "draft" && latest?.result && latest.reviewExpired)
     return (
       <ExpiredFix
         key={latest.id}
@@ -548,27 +547,43 @@ function ExpiredFix({
   installationId?: number;
   request: RequestFn;
 }) {
-  const [url, setUrl] = useState<string>();
+  // Unset until GitHub has answered, since a closed one isn't waiting anymore.
+  const [feed, setFeed] =
+    useState<Partial<import("../src/reviews.ts").ReviewFeed>>();
   useEffect(() => {
     let live = true;
     void (async () => {
       const installation =
         installationId || (await findInstallation(request, repository));
-      if (!installation) return;
-      const feed = await request<import("../src/reviews.ts").ReviewFeed>(
+      if (!installation) return {};
+      return request<import("../src/reviews.ts").ReviewFeed>(
         "/api/reviews/search",
         "POST",
         { installationId: installation, repository, number },
       );
-      if (live) setUrl(feed.expired?.url);
-    })().catch(() => {});
+    })()
+      .catch(() => ({}))
+      .then((value) => {
+        if (live) setFeed(value);
+      });
     return () => {
       live = false;
     };
   }, [repository, number, installationId, request]);
+  if (!feed) return null;
+  if (feed.closed)
+    return (
+      <div className="review-fix-links">
+        <PullReference
+          id={feed.closed.id}
+          state={feed.closed.merged ? "Merged" : "Closed"}
+          url={`https://github.com/${repository}/pull/${number}`}
+        />
+      </div>
+    );
   return (
     <LayerCard className="panel repair-panel finding-fix-panel">
-      <ExpiredReview url={url} />
+      <ExpiredReview url={feed.expired?.url} />
     </LayerCard>
   );
 }
