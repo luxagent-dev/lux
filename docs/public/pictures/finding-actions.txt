@@ -1,3 +1,11 @@
+Root cause
+updateOrder passes order.totalCents to . That total already has the discount in it.
+Code
+src/orders/update.ts:28-32
+export async function updateOrder(order: Order, changes: OrderChanges) {
+const next = { ...order, ...changes };
+next.totalCents = applyDiscount(order.totalCents, order.discount);
+return orders.save(next);
 }
 src/orders/create.ts:41-42
 const subtotalCents = sum(lines.map((line) => line.cents * line.quantity));
@@ -6,13 +14,6 @@ Evidence
 8:05 PM
 Report
 Agent report /acme/storefront/blob/main/src/orders/update.ts
-Found in a run of acme/storefront, 1d ago.
-Steps to reproduce
-Place an order for $100.00 with the code WELCOME10. It costs $90.00.
-Change the delivery note and save.
-The order now costs $81.00.
-Suggested fix
-Start from order.subtotalCents, the price before the discount, when updateOrder calculates the total.
 Create Linear issue
 Triage
 Mark fixed
