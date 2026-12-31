@@ -54,6 +54,7 @@ export function FindingActions({
       )}
       <Menu
         label="State"
+        side="top"
         align="start"
         className="min-w-[11rem]"
         trigger={
@@ -83,7 +84,7 @@ export function FindingActions({
       </Menu>
       {/* on a pull request the next commit is the check, so there is nothing to mark */}
       {open && (
-        <Menu label="More actions" trigger={more}>
+        <Menu label="More actions" side="top" trigger={more}>
           {f.fix && (
             <MenuItem
               icon="check"
@@ -211,7 +212,7 @@ export function FixActions({
       <span className="max-sm:hidden">
         <Button onClick={() => setAsking(true)}>Request changes</Button>
       </span>
-      <Menu label="More actions" trigger={more}>
+      <Menu label="More actions" side="top" trigger={more}>
         <MenuItem className="sm:hidden" onSelect={() => setAsking(true)}>
           Request changes
         </MenuItem>

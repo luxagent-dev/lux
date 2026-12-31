@@ -19,6 +19,7 @@ export function Menu({
   trigger,
   label,
   align = "end",
+  side,
   keepFocus = true,
   className = "",
   children,
@@ -27,6 +28,7 @@ export function Menu({
   trigger: ReactNode;
   label: string;
   align?: "start" | "end";
+  side?: "top" | "bottom";
   /** Whether focus goes back to the button when the menu closes. */
   keepFocus?: boolean;
   className?: string;
@@ -39,6 +41,7 @@ export function Menu({
         <Dropdown.Content
           aria-label={label}
           align={align}
+          side={side}
           sideOffset={4}
           collisionPadding={8}
           loop

@@ -443,7 +443,7 @@ export function SearchPage({
           placeholder={consoleDemo.search}
           value={query}
           onChange={(e) => change({ ...search, query: e.target.value })}
-          className="h-full min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-[#858585] max-lg:text-[16px]"
+          className="h-full min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-[#858585] max-lg:text-[16px] [&::-webkit-search-cancel-button]:hidden"
         />
       </label>
       <div className="flex items-center gap-2 py-2 pl-6 pr-2">
