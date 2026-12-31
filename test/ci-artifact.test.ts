@@ -57,7 +57,10 @@ test("artifact readiness requires this run's unique output and a healthy produce
 
 // Runs the real command against a real store. Only the GitHub CLI is replaced:
 // its first call fails, and later calls report the given producer.
-async function waitAfterFailedRead(producer: object) {
+async function waitAfterFailedRead(
+  producer: object,
+  files = ["next-build.tgz", "next-build.json"],
+) {
   const base = await mkdtemp(join(tmpdir(), "lux-ci-artifact-"));
   try {
     const candidate = "a".repeat(40),
@@ -79,7 +82,7 @@ async function waitAfterFailedRead(producer: object) {
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 86400000).toISOString(),
         size: 9,
-        files: ["next-build.tgz", "next-build.json"],
+        files,
       }),
     );
     await writeFile(
@@ -148,4 +151,14 @@ test("one failed GitHub read does not end the wait or hide a failed producer", a
   assert.match(failed.stderr, /The artifact producer failed/);
   assert.equal(failed.output, null);
   assert.equal(failed.calls, 2);
+});
+
+test("a completed app build must list its receipt before the archive is copied", async () => {
+  const result = await waitAfterFailedRead(
+    { status: "completed", conclusion: "success" },
+    ["next-build.tgz"],
+  );
+  assert.equal(result.ok, false);
+  assert.match(result.stderr, /Unexpected artifact files/);
+  assert.equal(result.output, null);
 });
