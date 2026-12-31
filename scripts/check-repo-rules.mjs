@@ -1,6 +1,7 @@
 // Repository rules that used to live as prose in AGENTS.md.
 // Failure cases this catches:
 // - a script, workflow, or package script runs the Docker CLI instead of Podman;
+// - customer text names the npm package, which is an empty placeholder;
 // - a change adds a Markdown file (tracked, or untracked and not ignored);
 // - a repository guide loses a link or mentions a retired command;
 // - the dashboard calls an API path that agents cannot reach through MCP;
@@ -32,6 +33,27 @@ function files(directory, pattern) {
 
 function lineOf(source, index) {
   return source.slice(0, index).split("\n").length;
+}
+
+// The luxagent npm package is an empty placeholder that holds the name, so
+// installing it gives people nothing. Delete this rule once the command line
+// tool is released there.
+const NPM_PACKAGE =
+  /(?:(?<![\w./-])|\bnpmjs\.com\/package\/)luxagent\b(?!-dev|\.dev)/g;
+for (const file of [
+  "README.md",
+  "DEPLOYMENT.md",
+  ...files("app", /\.tsx?$/),
+  ...files("content", /\.md$/),
+  ...files("docs/content", /\.mdx$/),
+  ...files("src", /\.ts$/),
+  ...files("web", /\.tsx?$/),
+]) {
+  const source = readFileSync(join(root, file), "utf8");
+  for (const match of source.matchAll(NPM_PACKAGE))
+    problems.push(
+      `${file}:${lineOf(source, match.index)} the luxagent npm package is an empty placeholder. Point to a clone of the repository.`,
+    );
 }
 
 // Podman only. Image references such as docker.io/... are fine.
@@ -225,16 +247,20 @@ const published = new Set();
 for (const [method, path] of customerGuide.operations) {
   const key = `${method} ${path}`;
   published.add(key);
-  const actual = workspaceAccess(method, path);
   const declared = workspaceAccessContract[key];
-  if (!declared)
+  if (!declared) {
     problems.push(
-      `${contract}: ${key} has no company workspace decision. Decide which roles may use it, whether it acts for the person instead of the open workspace, and which workspace policy applies. The server currently gives ${JSON.stringify(actual)}.`,
+      `${contract}: ${key} has no company workspace decision. Decide which roles may use it, whether it acts for the person instead of the open workspace, and which workspace policy applies.`,
     );
-  else if (JSON.stringify(declared) !== JSON.stringify(actual))
-    problems.push(
-      `${contract}: ${key} is declared ${JSON.stringify(declared)}, but the server enforces ${JSON.stringify(actual)}. Change whichever one is wrong.`,
-    );
+    continue;
+  }
+  for (const prefix of ["/api", "/api/v1"]) {
+    const actual = workspaceAccess(method, path, prefix);
+    if (JSON.stringify(declared) !== JSON.stringify(actual))
+      problems.push(
+        `${contract}: ${key} is declared ${JSON.stringify(declared)}, but ${method} ${prefix}${path} enforces ${JSON.stringify(actual)}. Change whichever one is wrong.`,
+      );
+  }
 }
 for (const key of Object.keys(workspaceAccessContract))
   if (!published.has(key))

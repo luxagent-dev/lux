@@ -56,6 +56,14 @@ try {
     await page
       .getByRole("button", { name: "Add connector", exact: true })
       .click();
+    const setup =
+      "https://github.com/luxagent-dev/lux/blob/main/DEPLOYMENT.md#private-connectors";
+    assert.equal(
+      await page
+        .getByRole("link", { name: "build the worker image" })
+        .getAttribute("href"),
+      setup,
+    );
     await page.getByLabel("Connector name", { exact: true }).fill(name);
     await page
       .getByLabel("Approved target origins", { exact: true })
@@ -73,14 +81,36 @@ try {
     await page
       .getByLabel("Connector token (shown once)", { exact: true })
       .waitFor();
-    assert(
-      (
-        await page
-          .getByLabel("Connector token (shown once)", { exact: true })
-          .inputValue()
-      ).length >= 40,
+    const token = page.getByLabel("Connector token (shown once)", {
+      exact: true,
+    });
+    const unchanged = await token.evaluateHandle((field: HTMLInputElement) => {
+      const value = field.value;
+      return () =>
+        field.isConnected && value.length >= 40 && field.value === value;
+    });
+    // The buttons are off until the list has reloaded.
+    await page
+      .getByRole("button", { name: "Copy token", exact: true })
+      .click({ trial: true });
+    assert.deepEqual(
+      (await app.audit(page, `${width}-${theme}-token`, [token])).findings,
+      [],
     );
+    await context.route(setup.split("#")[0]!, (route) =>
+      route.fulfill({ body: "Repository" }),
+    );
+    const [tab] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.getByRole("link", { name: "setup instructions" }).click(),
+    ]);
+    assert.equal(tab.url(), setup);
+    await tab.close();
+    assert(await token.isVisible());
+    assert(await unchanged.evaluate((same) => same()));
+    await unchanged.dispose();
     await page.getByRole("button", { name: "Done", exact: true }).click();
+    await token.waitFor({ state: "detached" });
     const row = page
       .locator(".record-row")
       .filter({ has: page.getByText(name, { exact: true }) });

@@ -20,24 +20,29 @@ Use [private vulnerability reporting](SECURITY.md) for security issues. Keep key
 
 ## Setup
 
-Install Node.js 24 and [Bun](https://bun.sh) 1.5.0 or later. These commands need no Lux account or team credentials:
+Install Node.js 24 and [Bun](https://bun.sh) 1.5.0 or later. For `bun run test`, put PostgreSQL 17's `postgres` and `initdb` on your `PATH` so tests can start a temporary database. Some unit tests also launch Playwright's Chromium. These checks need no Lux account or team credentials.
+
+If Git uses a custom hooks directory, keep it and chain `.githooks/pre-push` from its pre-push hook. Then use `bun install --frozen-lockfile --ignore-scripts` for the first step below. The default installer rejects custom hook directories even after chaining.
 
 ```sh
 bun install --frozen-lockfile
 bun run check
 bun run lint
 bun run format:check
+node node_modules/playwright/cli.js install --only-shell chromium
 bun run test
 ```
+
+On macOS, install Google Chrome as well. The repair test uses Chrome, and other tests use Playwright’s Chromium.
+
+On Linux, if Chromium reports missing system libraries, run `node node_modules/playwright/cli.js install-deps chromium` and try again. Installing system packages may require administrator access.
 
 - Run `bun run test:local` for offline infrastructure checks with [Podman](https://podman.io). Start the Podman machine on macOS, or install `passt` on Linux. This suite needs no Clerk or model provider keys.
 - To sign in to the full app, use [local setup](README.md#run-the-full-app-locally) with your own Clerk development instance. Use your own provider key for real model runs, which can incur charges. `bun run demo` serves a sample target on port 3200.
 
 For one unit file, use `bun run test:unit test/schedule-form.test.ts`. This uses the normal test harness. Some unit tests skip without a test database.
 
-If installation finds an existing custom Git hook directory, keep it and chain `.githooks/pre-push` from its pre-push hook.
-
-`bun run test:browser` runs the browser checks. Tests that need a database read `LUX_TEST_DATABASE_URL`. That database's name must start with `lux_test_`.
+`bun run test:browser` runs the browser checks. For tests that require `LUX_TEST_DATABASE_URL`, use a disposable PostgreSQL database whose name starts with `lux_test_`.
 
 Add a new browser test to `test:outside` in `package.json`. Releases don't run that list. The workflow "Browser tests outside releases" runs it every day on `dev` and opens an issue when a test fails. After 20 clean runs in a row on one commit, the test can move to `test:browser`. To make them, start the workflow by hand with the test's file and 20 rounds.
 
@@ -134,6 +139,8 @@ node --test test/customer.test.ts
 ```
 
 ### Add or run a focused check
+
+To reproduce a CI failure, find the job in [GitHub workflows](.github/workflows/) and its command in [package scripts](package.json) or [scripts](scripts/).
 
 Keep checks in [`test/`](test/), named after the behavior they protect. Extend an existing check before adding a file. Add data to [`test/fixtures/`](test/fixtures/) when a check consumes it. Capture output in `test-results/`; for review evidence, attach it to the PR.
 

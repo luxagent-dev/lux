@@ -67,6 +67,7 @@ async function listRefs(
   repository: string,
   prefixes: string[],
   token?: string,
+  signal = AbortSignal.timeout(TIMEOUT_MS),
 ) {
   const response = await fetch(
     `${repositoryUrl(repository)}.git/git-upload-pack`,
@@ -84,7 +85,7 @@ async function listRefs(
       },
       body: `${packet("command=ls-refs\n")}0001${packet("symrefs\n")}${prefixes.map((prefix) => packet(`ref-prefix ${prefix}\n`)).join("")}0000`,
       redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal,
     },
   );
   ensure(
@@ -115,9 +116,10 @@ export async function newestCommit(
   repository: string,
   branch?: string | null,
   token?: string,
+  signal?: AbortSignal,
 ): Promise<{ branch: string; commit: string }> {
   const wanted = branch ? `${BRANCHES}${branch}` : "HEAD";
-  const { refs } = await listRefs(repository, [wanted], token);
+  const { refs } = await listRefs(repository, [wanted], token, signal);
   const ref = refs.find((item) => item.name === wanted);
   if (ref)
     return { branch: branch || ref.target || "HEAD", commit: ref.commit };

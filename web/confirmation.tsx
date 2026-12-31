@@ -19,6 +19,8 @@ type Choice = {
   description: string;
   action: string;
   destructive?: boolean;
+  details?: ReactNode;
+  pending?: boolean;
 };
 export interface Confirmation extends Choice {
   resolve: (confirmed: boolean) => void;
@@ -35,7 +37,7 @@ export function ConfirmDialog({
 }) {
   const settled = useRef(false);
   function finish(accepted: boolean) {
-    if (busy || settled.current) return;
+    if (busy || settled.current || (accepted && confirmation.pending)) return;
     settled.current = true;
     close(accepted);
   }
@@ -61,13 +63,19 @@ export function ConfirmDialog({
             <Button
               variant={confirmation.destructive ? "danger" : "primary"}
               disabled={busy}
+              loading={confirmation.pending}
+              aria-label={
+                confirmation.pending ? confirmation.action : undefined
+              }
               onClick={() => finish(true)}
             >
               {confirmation.action}
             </Button>
           </>
         }
-      />
+      >
+        {confirmation.details}
+      </DialogFrame>
     </Dialog.Root>
   );
 }

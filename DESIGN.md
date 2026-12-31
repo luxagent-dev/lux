@@ -53,9 +53,9 @@ The top bar has values of its own, in `nav.css`. You must not use them anywhere 
 | Name, menu button               | `#ececea`        |
 | Links at rest                   | `#b4b4b2`        |
 | Links in the list on a phone    | `#f2f2f0`        |
-| The bar once the page has moved | `#040404` at 86% |
+| The desktop bar after scrolling | `#040404` at 86% |
 
-Below 1024px the homepage has a sticky, opaque page-black bar (`#040404`) at every scroll position. Keep only the logo, name and menu button in the bar. Put Get started or Dashboard in the menu. The button has a 44px minimum target with 4px above and below it, plus the phone’s safe area.
+Below 1024px the homepage, Blog, guides, Support and hosted account forms share a sticky 52px bar. It stays solid `#040404` as the page scrolls. Show only the logo, name and menu button. The menu shows Sign in and Get started for visitors or Dashboard for members. Leave 4px above and below the 44px button, plus the phone’s safe area. Privacy and Terms use their own navigation.
 
 The two lines at the end of the homepage also have their own: `#7d7a74` and `#f2eee6`, with an arrow in `#ffa729`. They are only in `footer.css`.
 
@@ -102,7 +102,7 @@ Monospace is only for code and commands. Each family has a stand-in of the same 
 | Text under a section heading | 1.125rem / 1.75rem, then 1.25rem / 1.875rem, medium                                                                                                            | `SectionHeading`                 |
 | Text in a card, links        | 1.125rem / 1.75rem, medium                                                                                                                                     | `pricing.tsx`                    |
 | Rows on a page               | 1.0625rem / 1.5rem                                                                                                                                             | `features.css`                   |
-| Top bar                      | Name 1.375rem / 1.5. Links and button `max(1rem,16px)` / 1, medium. Button `min(1rem,5vw)` where enlarged text leaves less than 19rem. List on a phone 1.25rem | `nav.css`                        |
+| Top bar                      | Name 1.375rem / 1.5. Links and button `max(1rem,16px)` / 1, medium. Links in a phone menu 1.25rem. Get started and Dashboard use `max(1rem,16px)` in the menu. | `nav.css`                        |
 | Code beside a bug's fix      | `max(0.9375rem,13px)`, 12px from 1024px, 1rem from 1400px                                                                                                      | `features.css`                   |
 | Footer                       | The values at the top of `footer.css`: name, title, link and note. 1rem under an account form                                                                  | `footer.css`                     |
 | End of the homepage          | Two lines, 60px / 70px in a window 1512px wide. On a phone, the size that fits the second line                                                                 | `footer.css`                     |

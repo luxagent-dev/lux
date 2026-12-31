@@ -1,7 +1,7 @@
 import { openSetting } from "./settings-page.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import { createLux } from "./local-server.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
@@ -98,13 +98,13 @@ export async function enterpriseBrowser(
         .locator("#workspace-settings-title", { hasText: label })
         .waitFor();
     },
-    async audit(page: Page, label: string) {
+    async audit(page: Page, label: string, mask: Locator[] = []) {
       const report = await checkPage(
         page,
         JSON.parse(await readFile("ui-policy.json", "utf8")),
       );
       const screenshot = `${output}/${label}.png`;
-      await page.screenshot({ path: screenshot });
+      await page.screenshot({ path: screenshot, mask, maskColor: "#858585" });
       await writeFile(
         `${output}/${label}.json`,
         JSON.stringify(report, null, 2),

@@ -1,3 +1,6 @@
+import { isClerkAPIResponseError } from "@clerk/backend/errors";
+import { admissionTransaction } from "./repository-admission.ts";
+import { projectRepository } from "./repository-address.ts";
 import { fixChoices, type FixChoice } from "./repair-rules.ts";
 import { isAccountDeleted, isPersonRemoved } from "./account-status.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -17,7 +20,7 @@ import {
   agentSettingsRevision,
   matchesQueuedSettings,
 } from "./agent-settings.ts";
-import { MAX_RUN_MINUTES } from "./run-limits.ts";
+import { MAX_RUN_WAIT_MS } from "./run-limits.ts";
 import { scopes } from "./customer-permissions.ts";
 import {
   currentWorkspaceRequest,
@@ -27,6 +30,7 @@ import type { WorkspaceRequest } from "./workspace-request.ts";
 import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { identityDirectory, isPersonOwner } from "./identity.ts";
 import { log } from "./operational-logs.ts";
+import { DatabaseUnavailableError, httpFailure } from "./http-errors.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 // Current | event | guard | result
 // none | start | capacity + scope available | run + receipt commit atomically
@@ -64,6 +68,7 @@ const authorityInput = z
 const reasonInput = z
   .object({
     kind: z.enum(ADMISSION_REASONS),
+    branchWait: z.literal(true).optional(),
     runId: z.uuid().optional(),
     agentName: z.string().max(200).optional(),
   })
@@ -90,7 +95,6 @@ type Admission = {
   failures: number;
 };
 const LEGACY_AGENT_REVISION = "legacy";
-const QUEUE_LIMIT_MS = (MAX_RUN_MINUTES + 60) * 60000;
 function view(row: Admission): QueuedStart {
   const reason = reasonInput.parse(row.reason);
   return {
@@ -235,6 +239,30 @@ async function withAuthority<T>(
     path: `/api/agents/${row.agent_id}/runs`,
   };
   return withSavedWorkspaceRequest(store, context, work);
+}
+// A provider's message, stack or nested errors can contain account data.
+function retryFailure(step: string, error: unknown) {
+  if (isClerkAPIResponseError(error))
+    return {
+      step,
+      reason: "Clerk request failed",
+      code: error.errors.some((issue) => issue.code === "unexpected_error")
+        ? "unexpected_error"
+        : undefined,
+      status: Number.isInteger(error.status) ? error.status : undefined,
+    };
+  const { cause, status } = httpFailure(error);
+  const reason =
+    cause instanceof DatabaseUnavailableError
+      ? "Database unavailable"
+      : cause instanceof z.ZodError
+        ? "Invalid data"
+        : cause instanceof TypeError
+          ? "TypeError"
+          : cause instanceof UserError
+            ? "Request failed"
+            : "Unexpected error";
+  return { step, reason, status };
 }
 function waiting(error: unknown) {
   return error instanceof ScopeConflictError
@@ -393,8 +421,12 @@ export async function cancelQueuedStart(store: PostgresStore, agentId: string) {
     return store.update("agent", agentId, { queuedStart: undefined });
   });
 }
-export async function startQueuedRun(store: PostgresStore, agentId: string) {
-  return store.transaction(async () => {
+export async function startQueuedRun(
+  store: PostgresStore,
+  agentId: string,
+  signal?: AbortSignal,
+) {
+  return admissionTransaction(store, { agentId, signal }, async () => {
     const row = await find(store, agentId);
     if (!row) return;
     let queued: QueuedStart;
@@ -408,7 +440,7 @@ export async function startQueuedRun(store: PostgresStore, agentId: string) {
       );
       return;
     }
-    if (Date.now() - new Date(row.requested_at).getTime() > QUEUE_LIMIT_MS) {
+    if (Date.now() - new Date(row.requested_at).getTime() > MAX_RUN_WAIT_MS) {
       await end(
         store,
         row,
@@ -418,6 +450,8 @@ export async function startQueuedRun(store: PostgresStore, agentId: string) {
       );
       return;
     }
+    let branchWait = reasonInput.parse(row.reason).branchWait;
+    let step = "load settings";
     try {
       const agent = await store.get("agent", agentId),
         project = await store.get("project", agent.projectId);
@@ -429,9 +463,26 @@ export async function startQueuedRun(store: PostgresStore, agentId: string) {
         "Agent settings changed. Review them and request this start again.",
         409,
       );
-      const run = await withAuthority(store, row, () =>
-        start(store, agentId, requestInput.parse(row.request)),
-      );
+      // A schedule may start before the queue is swept. Keep a request
+      // delayed by its branch, even if it also had to wait for a slot.
+      // A capacity wait alone still has the usual busy-agent check.
+      if (
+        queued.reason === "scope" &&
+        !project.privateRepository &&
+        projectRepository(project)
+      )
+        branchWait = true;
+      step = "check access";
+      const run = await withAuthority(store, row, async () => {
+        step = "start run";
+        if (branchWait) {
+          const own = (await store.active()).find((r) => r.agentId === agentId);
+          if (own)
+            throw new ScopeConflictError(own.id, own.snapshot.agent.name);
+        }
+        return start(store, agentId, requestInput.parse(row.request));
+      });
+      step = "finish admission";
       await end(store, row, undefined, run.id);
       return { kind: "started" as const, run };
     } catch (error) {
@@ -439,7 +490,7 @@ export async function startQueuedRun(store: PostgresStore, agentId: string) {
       if (reason) {
         await store.query(
           "UPDATE lux_run_admissions SET reason=$3,failures=0,last_attempt_at=now(),next_attempt_at=now()+interval '15 seconds' WHERE owner=$1 AND id=$2",
-          [store.owner, row.id, reason],
+          [store.owner, row.id, { ...reason, branchWait }],
         );
         await publish(store, { ...row, reason });
         return;
@@ -447,11 +498,13 @@ export async function startQueuedRun(store: PostgresStore, agentId: string) {
       const transient = !(error instanceof UserError) || error.status >= 500;
       if (transient && row.failures < 4) {
         const retried = await store.query(
-          'UPDATE lux_run_admissions SET reason=\'{"kind":"retry"}\',failures=failures+1,last_attempt_at=now(),next_attempt_at=now()+make_interval(secs=>LEAST(300,15*power(2,failures)::int)) WHERE owner=$1 AND id=$2 RETURNING *',
-          [store.owner, row.id],
+          "UPDATE lux_run_admissions SET reason=$3,failures=failures+1,last_attempt_at=now(),next_attempt_at=now()+make_interval(secs=>LEAST(300,15*power(2,failures)::int)) WHERE owner=$1 AND id=$2 RETURNING *",
+          [store.owner, row.id, { kind: "retry", branchWait }],
         );
         await publish(store, retried.rows[0]);
-        log.error("Run admission will retry after a transient failure.");
+        log.error("Run admission will retry after a transient failure.", {
+          error: retryFailure(step, error),
+        });
         return;
       }
       await end(
@@ -483,11 +536,15 @@ export async function processRunAdmissions(
       [limit, slotFreed],
     )
   ).rows;
+  // One lookup budget for the whole sweep, even if GitHub is down.
+  const signal = AbortSignal.timeout(
+    Math.max(0, Math.min(1000, deadline - Date.now())),
+  );
   let processed = 0;
   for (const row of rows) {
     if (Date.now() >= deadline) break;
     try {
-      await startQueuedRun(new PostgresStore(row.owner), row.agent_id);
+      await startQueuedRun(new PostgresStore(row.owner), row.agent_id, signal);
       processed++;
     } catch (error) {
       log.error("A queued start needs another attempt.", error);

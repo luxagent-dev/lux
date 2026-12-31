@@ -63,8 +63,8 @@ const shopOrigin = `http://${hostFromContainer}:${await listen(shop, "0.0.0.0")}
 
 // The model provider's agent sessions. Exploration and verification share
 // one session: the worker runs each requested tool call and posts the result
-// back, and the run enters verification once the candidate is saved. The
-// agent stops at its first reproduced finding, so no finish call follows.
+// back, and the run enters verification once the candidate is saved. After
+// the verdict the runner resumes exploration, so the shop test must finish.
 interface Session {
   id: string;
   runId: string;
@@ -128,6 +128,7 @@ function nextCall(session: Session): [string, unknown] | undefined {
         ),
       },
     ],
+    ["finish", { summary: "Checked the two-item cart total on /cart." }],
   ];
   return calls[session.step];
 }
@@ -266,6 +267,9 @@ try {
   await page.waitForLoadState("networkidle");
   // Switch to the company workspace the way a person does; the page reloads.
   await page.getByRole("button", { name: "Personal" }).first().click();
+  await page
+    .getByRole("menuitem", { name: "Switch workspace", exact: true })
+    .click();
   await page.getByRole("menuitemradio", { name: /Shop team/ }).click();
   await page.getByRole("button", { name: "Shop team" }).first().waitFor();
   await page.goto(`${server.origin}/#workspace/connectors`);
@@ -363,7 +367,11 @@ try {
       throw new Error(`The run ended as ${state}.`);
     await new Promise((done) => setTimeout(done, 5000));
   }
-  assert.equal(state, "completed", `The run is still ${state}.`);
+  assert.equal(
+    state,
+    "completed",
+    `The run is still ${state}. Tool calls: ${toolCalls.join(", ") || "none"}.`,
+  );
   assert.deepEqual(toolCalls, [
     "explore:http_request",
     "explore:coverage",
@@ -371,6 +379,7 @@ try {
     "verify:http_request",
     "verify:known_findings",
     "verify:verdict",
+    "explore:finish",
   ]);
   step("the connector's worker tested the private shop", { runId, toolCalls });
 

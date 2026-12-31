@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { Pool } from "pg";
+import { customerGuide } from "../src/customer-guide.ts";
 import {
   enforceRequestRate,
   RateLimitError,
@@ -61,24 +62,57 @@ test("request limits fail open when their storage is unavailable", async () => {
 });
 
 // The same workspace serves the dashboard and the versioned API.
+function apiPaths(path: string) {
+  return [`/api${path}`, `/api${path}/`, `/api/v1${path}`, `/api/v1${path}/`];
+}
+
+test("published operations count toward the read, search or change allowance", async () => {
+  const now = new Date("2026-11-29T04:00:30Z");
+  const counts = async (method: string, path: string) => {
+    const pool = fakePool();
+    await enforceRequestRate(pool, "team", method, now, { path, actor: "one" });
+    return pool.counts;
+  };
+  const read = await counts("GET", "/api/projects");
+  const search = await counts("POST", "/api/history/search");
+  const change = await counts("POST", "/api/projects");
+  const uuid = "abc123de-4567-4890-abcd-123456789abc";
+  const ids = [uuid, "made-up-id", uuid.toUpperCase()];
+  for (const [method, route, scope] of customerGuide.operations) {
+    // Invitation previews always count against the signed-in person's allowance.
+    const personal =
+      method === "POST" && route === "/workspace/invitations/preview";
+    const expected =
+      method === "GET" ? read : scope === "read" && !personal ? search : change;
+    const samples = route!.includes("{")
+      ? ids.map((id) => route!.replace(/\{\w+\}/g, id))
+      : [route!];
+    for (const path of samples.flatMap(apiPaths))
+      assert.deepEqual(
+        await counts(method!, path),
+        expected,
+        `${method} ${path}`,
+      );
+  }
+});
+
+const searches = [
+  "/findings/search",
+  "/findings/views/search",
+  "/history/search",
+  "/reviews/search",
+].flatMap(apiPaths);
+
 test("searches share a separate allowance for each person in each workspace", async () => {
   const pool = fakePool();
   const now = new Date("2026-11-29T04:00:30Z");
   const hit = (method: string, path: string, actor = "one", owner = "team") =>
     enforceRequestRate(pool, owner, method, now, { path, actor });
-  const searches = [
-    ["POST", "/api/findings/search"],
-    ["POST", "/api/v1/history/search"],
-    ["POST", "/api/history/search/"],
-    ["POST", "/api/v1/findings/search"],
-  ] as const;
   const limit = Math.min(300, REQUEST_RATE_LIMITS.write);
-  for (let i = 0; i < limit; i++) {
-    const [method, path] = searches[i % searches.length]!;
-    await hit(method, path);
-  }
-  for (const [method, path] of searches)
-    await assert.rejects(hit(method, path), RateLimitError);
+  for (let i = 0; i < limit; i++)
+    await hit("POST", searches[i % searches.length]!);
+  for (const path of searches)
+    await assert.rejects(hit("POST", path), RateLimitError, path);
   await hit("GET", "/api/findings/team");
   await hit("GET", "/api/v1/findings/team");
   await hit("POST", "/api/projects");
@@ -86,35 +120,38 @@ test("searches share a separate allowance for each person in each workspace", as
   await hit("POST", "/api/history/search", "one", "other");
 });
 
-test("a full write allowance still permits a search", async () => {
+test("searches and project changes use separate allowances", async () => {
   const pool = fakePool();
   const now = new Date("2026-11-29T04:00:30Z");
-  const hit = (method: string, path: string) =>
-    enforceRequestRate(pool, "team", method, now, { path, actor: "one" });
-  for (let i = 0; i < REQUEST_RATE_LIMITS.write; i++)
+  const hit = (method: string, path: string, actor = "one") =>
+    enforceRequestRate(pool, "team", method, now, { path, actor });
+  for (let i = 1; i < REQUEST_RATE_LIMITS.write; i++)
     await hit("PUT", "/api/projects/one");
+  for (const [index, path] of searches.entries())
+    await hit("POST", path, `member-${index}`);
+  await hit("POST", "/api/projects");
   await assert.rejects(hit("POST", "/api/v1/projects"), RateLimitError);
   await assert.rejects(
     hit("POST", "/api/findings/team/invites"),
     RateLimitError,
   );
   await hit("POST", "/api/history/search");
-  await hit("POST", "/api/v1/findings/search");
+  await hit("POST", "/api/v1/findings/search", "two");
   await hit("GET", "/api/findings/team");
 });
 
 test("only searches within a member's allowance count toward the workspace limit", async () => {
   const pool = fakePool();
   const now = new Date("2026-11-29T04:00:30Z");
-  const search = (actor: string, owner = "team") =>
+  const search = (actor: string, owner = "team", index = 0) =>
     enforceRequestRate(pool, owner, "POST", now, {
       actor,
-      path: "/api/history/search",
+      path: searches[index % searches.length]!,
     });
   const limit = Math.min(300, REQUEST_RATE_LIMITS.write);
   for (let i = 0; i < 1200; i++) {
     const actor = String(Math.floor(i / limit));
-    await search(actor);
+    await search(actor, "team", i);
     if (i === limit - 1) {
       await assert.rejects(search(actor), RateLimitError);
       await enforceRequestRate(pool, "team", "PUT", now, {
@@ -125,10 +162,13 @@ test("only searches within a member's allowance count toward the workspace limit
   }
   await assert.rejects(search("another"), RateLimitError);
   await search("another", "other");
-  await enforceRequestRate(pool, "team", "POST", now, {
+  const change = enforceRequestRate(pool, "team", "POST", now, {
     actor: "another",
     path: "/api/projects",
   });
+  if (REQUEST_RATE_LIMITS.write === 1)
+    await assert.rejects(change, RateLimitError);
+  else await change;
   await enforceRequestRate(pool, "team", "GET", now, {
     actor: "another",
     path: "/api/findings/team",

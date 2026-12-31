@@ -183,9 +183,16 @@ try {
     ],
   );
   const first = await dueSchedules(0);
-  assert.equal(first.length, 20);
-  assert.ok(first.every((row) => row.owner === blocked));
-  assert.equal((await dueSchedules(1))[0]?.id, later);
+  const second = await dueSchedules(1);
+  for (const rows of [first, second]) {
+    assert.equal(rows.length, 20);
+    assert.equal(rows.filter((row) => row.owner === blocked).length, 19);
+    assert.ok(rows.some((row) => row.id === later && !row.defer));
+  }
+  assert.deepEqual(
+    new Set([first[0]!.owner, second[0]!.owner]),
+    new Set([blocked, other]),
+  );
   await store.query(
     "DELETE FROM lux_records WHERE kind='agent' AND owner IN ($1,$2)",
     [blocked, other],

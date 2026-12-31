@@ -779,13 +779,17 @@ export function TokenDialog({
   }
   const row = (token: TokenRecord) => {
     const ending = endedLabel(token);
+    const former = token.creators?.find((person) => !person.administrator);
     return (
       <li key={token.id} className="token-row">
         <div className="token-identity">
           <strong>{token.name}</strong>
           <p>
-            <span>{scopeSummary(token.scopes)}</span>
-            {ending ? null : (
+            <span>
+              {token.stopped && !ending ? "Stopped · " : null}
+              {scopeSummary(token.scopes)}
+            </span>
+            {ending || token.stopped ? null : (
               <span className="token-expiry" title={date(token.expires_at)}>
                 <span className="token-separator" aria-hidden="true">
                   ·
@@ -814,6 +818,15 @@ export function TokenDialog({
             />
           </div>
         )}
+        {!ending && (token.stopped || former) ? (
+          <p className="token-creator">
+            {former?.email
+              ? `${former.email} is no longer an administrator.`
+              : former
+                ? "The creator is no longer an administrator."
+                : "Token creator unknown"}
+          </p>
+        ) : null}
         {revocation.status === "error" && revocation.id === token.id ? (
           <p role="alert" className="form-error token-revoke-error">
             {revocation.message}
@@ -833,7 +846,9 @@ export function TokenDialog({
           : "New token";
   const description =
     flow.step === "list"
-      ? "Let scripts and agents use Lux."
+      ? supportsRotation
+        ? undefined
+        : "Let scripts and agents use Lux."
       : flow.step === "result"
         ? "Copy it now. Lux won’t show it again."
         : undefined;

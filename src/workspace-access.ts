@@ -25,8 +25,11 @@ const policies = {
 export function workspaceAccess(
   method: string,
   guidePath: string,
+  prefix: "/api" | "/api/v1" = "/api",
 ): WorkspaceAccess {
-  const path = `/api${guidePath.replace(/\{\w+\}/g, "00000000-0000-4000-8000-000000000000")}`;
+  const path =
+    prefix +
+    guidePath.replace(/\{\w+\}/g, "00000000-0000-4000-8000-000000000000");
   if (actsForPerson(path)) return "person";
   const roles = workspaceRoles.filter((role) =>
     rolePermissions[role].includes(workspacePermission(method, path, role)),
@@ -35,7 +38,7 @@ export function workspaceAccess(
     roles.map((role) => policyOperation(method, path, role)).filter(Boolean),
   );
   if (found.size > 1)
-    throw new Error(`${method} ${guidePath} falls under several policies.`);
+    throw new Error(`${method} ${path} falls under several policies.`);
   const [policy] = [...found];
   return policy ? { roles, policy: policies[policy] } : { roles };
 }
@@ -91,6 +94,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /workspace/billing/invoices": { roles: ["admin", "billing"] },
   "PUT /operator/workspace-billing": { roles: [] },
   "PUT /operator/workspace-allowance": { roles: [] },
+  // Only administrators receive the connector token creator.
   "GET /workspace/connectors": { roles: ["admin", "operator", "viewer"] },
   "POST /workspace/connectors": { roles: ["admin"] },
   "PUT /workspace/connectors/{id}": { roles: ["admin"] },
@@ -109,6 +113,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "PUT /workspace/audit/stream": { roles: ["admin"] },
   "DELETE /workspace/audit/stream": { roles: ["admin"] },
   "GET /workspace/service-accounts/{id}/tokens": { roles: ["admin"] },
+  // Only administrators receive the token summaries and their creators.
   "GET /workspace/service-accounts": { roles: ["admin", "operator", "viewer"] },
   "POST /workspace/service-accounts": { roles: ["admin"] },
   "PATCH /workspace/service-accounts/{id}": { roles: ["admin"] },

@@ -59,7 +59,7 @@ for (const name of [
   "CLERK_WEBHOOK_SIGNING_SECRET",
 ])
   process.env[name] ||= "offline-test";
-publicGithub({ "northwind/invoices": ["main"] });
+publicGithub({ "northwind/invoices": ["main", "next", "stable"] });
 const transport = globalThis.fetch;
 let providerRequests = 0;
 // Lux may ask Anthropic whether its key and model work. Session work is refused,
@@ -392,13 +392,14 @@ try {
     const user = person();
     const owner = `clerk:${user}`;
     const store = new PostgresStore(owner);
-    const create = async (name: string) => {
+    const create = async (name: string, branch: string) => {
       const made = await f.call(
         user,
         "/setup",
         "POST",
         setup({
           name,
+          branch,
           intervalMinutes: 60,
           maxCostCents: 250,
           schedulePaymentMethod: "prepaid",
@@ -407,8 +408,8 @@ try {
       assert.equal(made.status, 201);
       return made.data.agent.id as string;
     };
-    const first = await create("First");
-    const second = await create("Second");
+    const first = await create("First", "main");
+    const second = await create("Second", "next");
     await setBalance(owner, 250);
     const results = await Promise.all([due(owner, first), due(owner, second)]);
     const runs = results.flatMap((result) => result.runs);
@@ -454,18 +455,72 @@ try {
     }
   }
   {
+    // The balance runs out while another agent is reading the default branch.
+    const user = person();
+    const owner = `clerk:${user}`;
+    const store = new PostgresStore(owner);
+    const first = await f.call(
+      user,
+      "/setup",
+      "POST",
+      setup({ branch: "main" }),
+    );
+    assert.equal(first.status, 201);
+    const run = await new Runner(store).startRun(first.data.agent.id);
+    const scheduled = await f.call(
+      user,
+      "/setup",
+      "POST",
+      setup({
+        intervalMinutes: 60,
+        maxCostCents: 250,
+        schedulePaymentMethod: "prepaid",
+      }),
+    );
+    assert.equal(scheduled.status, 201);
+    const { id } = scheduled.data.agent;
+    await setBalance(owner, 250);
+    const waiting = await due(owner, id);
+    assert.ok(waiting.agent.scheduleWaitingSince);
+    assert.equal(waiting.agent.skippedScheduledRuns, undefined);
+    assert.equal(waiting.runs.length, 0);
+    assert.deepEqual(waiting.holds, []);
+    assert.equal(await balance(owner), 250);
+    await setBalance(owner, 0);
+    await store.update("run", run.id, { state: "completed" });
+    const skipped = await due(owner, id);
+    assert.equal(skipped.agent.scheduleWaitingSince, undefined);
+    assert.equal(skipped.agent.skippedScheduledRuns, 1);
+    assert.equal(
+      skipped.agent.lastScheduleSkipReason,
+      "Not enough Lux credits.",
+    );
+    assert.equal(skipped.runs.length, 0);
+    assert.deepEqual(skipped.holds, []);
+    assert.equal(await balance(owner), 0);
+    assert.equal(
+      (
+        await store.query(
+          "SELECT 1 FROM lux_metronome_usage_events WHERE owner=$1",
+          [owner],
+        )
+      ).rowCount,
+      0,
+    );
+  }
+  {
     // A full workspace skips this time. Only the next start takes a hold.
     const user = person();
     const owner = `clerk:${user}`;
     const store = new PostgresStore(owner);
     const runner = new Runner(store);
     const occupied = [];
-    for (const name of ["First", "Second"]) {
+    for (const branch of ["next", "stable"]) {
       const made = await f.call(
         user,
         "/setup",
         "POST",
-        setup({ name, mode: "vanilla" }),
+        setup({ name: branch, branch, mode: "vanilla" }),
       );
       assert.equal(made.status, 201);
       occupied.push(await runner.startRun(made.data.agent.id));
