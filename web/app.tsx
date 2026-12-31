@@ -6922,7 +6922,7 @@ function FindingView({
     workspaceOwner,
     canVerify,
     fixStatus,
-    fixDeploys,
+    fixWait,
   } = queueFinding;
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -7178,13 +7178,13 @@ function FindingView({
           <FindingFixStatus
             findingId={finding.id}
             status={fixStatus}
-            deploys={fixDeploys}
+            wait={fixWait}
             deployed={!!finding.fixRequest?.deploymentId}
             merged={!!finding.fixRequest?.mergedRevision}
-            unavailable={!!finding.fixRequest?.checkUnavailable}
             request={request}
             refresh={changed}
             readOnly={
+              !canVerify ||
               readOnly ||
               (!!state.permissions && !state.permissions.includes("run"))
             }

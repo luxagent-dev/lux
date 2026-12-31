@@ -539,7 +539,7 @@ try {
     await heading(page, shared.titles[1]!).waitFor();
     await page.waitForLoadState("networkidle");
     await page.getByText("Keep the saved total.", { exact: true }).waitFor();
-    await page.getByText("Waiting for deploy", { exact: true }).waitFor();
+    await page.getByText("Verification pending", { exact: true }).waitFor();
     for (const name of [
       "Mark fixed",
       "Undo",
@@ -596,6 +596,114 @@ try {
     );
     await context.close();
   }
+  // A live run alone cannot prove deployment. Only the matching recorded
+  // attempt links this fix and the current production event to that run.
+  const issue = shared.ids[1]!;
+  const rule = randomUUID(),
+    blocker = randomUUID(),
+    requestedAt = new Date().toISOString();
+  const commit = "a".repeat(40);
+  await f.pool.query(
+    "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,42,'shop',3,'offline')",
+    [company],
+  );
+  await f.pool.query(
+    `INSERT INTO lux_deployment_rules(id,owner,installation_id,repository_id,repository_name,agent_id)
+    SELECT $2,owner,42,34,'shop/cart',id FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'projectId'=$3 LIMIT 1`,
+    [company, rule, shared.projects[0]],
+  );
+  await f.pool.query(
+    `UPDATE lux_records SET data=data||jsonb_build_object('fixRequest',$3::jsonb)
+    WHERE owner=$1 AND kind='finding' AND id=$2`,
+    [
+      company,
+      issue,
+      {
+        requestedAt,
+        requestedBy: operator,
+        mergedRevision: commit,
+        mergeCommit: commit,
+        mergedRepository: "shop/cart",
+        mergedRepositoryId: 34,
+        mergedAt: requestedAt,
+      },
+    ],
+  );
+  const verify = async (label: string, message: string) => {
+    for (const user of [viewer, operator])
+      for (const width of [320, 390, 1440]) {
+        const { page, context } = await app.page(
+          user,
+          company,
+          width === 320 ? 390 : width,
+          user === viewer ? "dark" : "light",
+        );
+        try {
+          if (width === 320) await page.setViewportSize({ width, height: 844 });
+          await page.goto(new URL("#finding/" + issue, page.url()).href);
+          const block = page.getByRole("region", { name: "Fix check" });
+          await block
+            .getByText(label, { exact: true })
+            .waitFor({ timeout: 6000 });
+          assert.equal(
+            await block.locator("p").first().textContent(),
+            label + " " + message,
+          );
+          assert.equal(
+            await block.getByRole("button", { name: "Undo" }).count(),
+            user === operator ? 1 : 0,
+          );
+          assert.equal(
+            await block.getByRole("button", { name: "Check now" }).count(),
+            user === operator && label !== "Agent busy" ? 1 : 0,
+          );
+          if (user === viewer)
+            assert.equal(await block.getByRole("button").count(), 0);
+          assert.equal(
+            await page.evaluate(
+              () =>
+                document.documentElement.scrollWidth -
+                document.documentElement.clientWidth,
+            ),
+            0,
+          );
+          await page.screenshot({
+            path: `${app.output}/${label}-${user === operator ? "operator" : "viewer"}-${width}.png`,
+          });
+        } finally {
+          await context.close();
+        }
+      }
+  };
+  await verify(
+    "Waiting for deployment",
+    "Lux needs a successful production deployment that includes this fix.",
+  );
+  await f.pool.query(
+    `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result,production_project_id,production_repository_id,production_installation_id,production_sha,production_created_at,production_success_at)
+     VALUES($1,2,3,'queued',$2,34,42,$3,now(),now())`,
+    [rule, shared.projects[0], commit],
+  );
+  await f.pool.query(
+    `INSERT INTO lux_records(owner,kind,id,data)
+     SELECT owner,'run',$2,data||$3::jsonb FROM lux_records WHERE owner=$1 AND kind='run' AND data->>'projectId'=$4 LIMIT 1`,
+    [
+      company,
+      blocker,
+      { id: blocker, state: "running", completedAt: null },
+      shared.projects[0],
+    ],
+  );
+  await verify("Verification pending", "Lux hasn’t started the fix check yet.");
+  await f.pool.query(
+    `INSERT INTO lux_deployment_fix_attempts(rule_id,deployment_id,finding_id,requested_at,retry_at,blocked_by)
+    VALUES($1,2,$2,$3,now(),$4)`,
+    [rule, issue, requestedAt, blocker],
+  );
+  await verify(
+    "Agent busy",
+    "The fix was deployed. Another run is blocking the check.",
+  );
   assert.deepEqual(refused, [], "Nothing is sent that the role cannot do");
   console.log("Findings workspace checks passed.");
 } finally {

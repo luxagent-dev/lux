@@ -315,6 +315,7 @@ export type FindingQueueDetail = {
       };
   // Whether a production deploy of the project starts fix checks.
   fixDeploys: boolean;
+  fixWait?: "deployment" | "busy";
 };
 
 export interface Preflight {

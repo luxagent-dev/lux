@@ -318,8 +318,8 @@ try {
     await audit("list");
     await page.goto(app.origin + `/#finding/${second.id}`);
     const block = page.getByRole("region", { name: "Fix check" });
-    await block.getByText("Waiting for deploy").waitFor();
-    await block.getByText(/No deploys are connected/).waitFor();
+    await block.getByText("Verification pending", { exact: true }).waitFor();
+    await block.getByText("Lux hasn’t started the fix check yet.").waitFor();
     await block.getByRole("button", { name: "Check now" }).click();
     await block.getByRole("alert").waitFor();
     await audit("waiting");
@@ -331,7 +331,7 @@ try {
     );
     // Checking, then a confirmed fix moves the finding to done.
     await pickInFindingMenu(page, "Mark fixed");
-    await block.getByText("Waiting for deploy").waitFor();
+    await block.getByText("Verification pending", { exact: true }).waitFor();
     const run = await checkRun(second.id, "running");
     await page.reload();
     await block.getByText("Checking the fix").waitFor();
