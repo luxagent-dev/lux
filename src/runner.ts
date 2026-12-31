@@ -46,6 +46,8 @@ import {
   agentSchema,
 } from "./domain.ts";
 import type {
+  Agent,
+  Project,
   Run,
   Evidence,
   Finding,
@@ -127,10 +129,16 @@ export class Runner {
       | PreviewPreparation,
     source: Run["source"] = scheduled ? "schedule" : "api",
     paymentMethod?: PaymentMethod,
+    // What the caller read earlier in the same transaction.
+    read?: { agent: Agent; project: Project },
   ): Promise<Run> {
     return await this.store.transaction(async () => {
       const savedAgent =
-        fix?.snapshot.agent || (await this.store.get("agent", agentId));
+        fix?.snapshot.agent ||
+        read?.agent ||
+        (await this.store.get("agent", agentId));
+      const readProject = async () =>
+        read?.project || this.store.get("project", savedAgent.projectId);
       const prepaid =
         selectedPaymentMethod(paymentMethod, savedAgent.model) === "prepaid";
       ensure(
@@ -140,7 +148,7 @@ export class Runner {
       );
       agentSchema.parse(savedAgent);
       if (!fix && savedAgent.regression) {
-        const project = await this.store.get("project", savedAgent.projectId);
+        const project = await readProject();
         ensure(
           project.origin === savedAgent.regression.origin,
           "The regression target origin changed. Save a new test for this target.",
@@ -152,7 +160,7 @@ export class Runner {
         };
       }
       if (!fix && savedAgent.nativeRegression) {
-        const project = await this.store.get("project", savedAgent.projectId);
+        const project = await readProject();
         ensure(
           project.origin === savedAgent.nativeRegression.origin,
           "The regression target origin changed. Save a new test for this target.",
@@ -164,9 +172,7 @@ export class Runner {
         };
       }
       const agent = { ...(fix?.snapshot.agent || savedAgent) },
-        savedProject =
-          fix?.snapshot.project ||
-          (await this.store.get("project", agent.projectId));
+        savedProject = fix?.snapshot.project || (await readProject());
       const project = agent.connectorId
         ? { ...savedProject, allowLocal: true }
         : savedProject;
