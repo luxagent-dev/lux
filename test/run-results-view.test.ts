@@ -2,7 +2,7 @@
 // model steps and costs too; the smaller answer misses a bug, its fix state, a
 // picture or a request that the full run has; storage locations reach the
 // browser; expired evidence is shown; another workspace reads the run; agents
-// cannot ask for it.
+// cannot ask for it; the answer repeats the instructions Lux gives its agent.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -38,6 +38,7 @@ test(
         agentId: randomUUID(),
         state: "completed",
         phase: "explore",
+        prompts: { explore: "Find bugs.", verify: "Find bugs." },
         completedAt: new Date().toISOString(),
         snapshot: {
           project: { id: projectId, name: "Shop" },
@@ -119,8 +120,10 @@ test(
         `The full run is ${full.text.length} bytes; its results are ${results.text.length}`,
       );
       assert.ok(statements.length <= 10, statements.join("\n"));
+      const { prompts, ...withoutPrompts } = full.detail.run;
+      assert.equal(prompts?.explore, "Find bugs.");
       assert.deepEqual(results.detail, {
-        run: full.detail.run,
+        run: withoutPrompts,
         evidenceExpired: false,
         evidence: full.detail.evidence.filter(({ kind }) => kind !== "trace"),
         findings: full.detail.findings,

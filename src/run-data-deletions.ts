@@ -132,7 +132,13 @@ async function advance(store: PostgresStore, job: Deletion, deadline: number) {
     return;
   }
   if (job.phase === "artifacts") {
-    const page = await listRunEvidence(store.owner, run.id, 20, null, deadline);
+    const page = await listRunEvidence(
+      store.owner,
+      run.id,
+      100,
+      null,
+      deadline,
+    );
     if (page.rows.length) {
       const result = await deleteEvidenceBatch(
         store.owner,
@@ -173,18 +179,10 @@ async function advance(store: PostgresStore, job: Deletion, deadline: number) {
     }
     // The old prepaid adapter uses store:false. Its local encrypted conversation
     // is erased while settled payment facts keep their stable foreign keys.
-    const funded = (
-      await store.query(
-        "SELECT id FROM lux_funded_sessions WHERE owner=$1 AND run_id=$2 AND value<>'' LIMIT 100",
-        [store.owner, run.id],
-      )
-    ).rows;
-    for (const row of funded)
-      await store.query(
-        "UPDATE lux_funded_sessions SET value='' WHERE owner=$1 AND run_id=$2 AND id=$3",
-        [store.owner, run.id, row.id],
-      );
-    if (funded.length) return;
+    await store.query(
+      "UPDATE lux_funded_sessions SET value='' WHERE owner=$1 AND run_id=$2 AND value<>''",
+      [store.owner, run.id],
+    );
     await store.query(
       "UPDATE lux_run_data_deletions SET phase='records' WHERE owner=$1 AND id=$2",
       [store.owner, job.id],
