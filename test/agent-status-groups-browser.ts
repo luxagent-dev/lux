@@ -1089,7 +1089,7 @@ try {
   assert.notEqual(await prompt.inputValue(), "");
   await page.keyboard.press("Escape");
   // Leaving Agents closes the window; coming back doesn't reopen it.
-  const investigation = page.getByRole("dialog", { name: "New investigation" });
+  const investigation = page.locator("#new-investigation");
   await page.locator("#new-agent").click();
   await investigation.waitFor();
   await page.evaluate(() => (window.location.hash = "runs"));

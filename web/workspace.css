@@ -6919,6 +6919,36 @@ g[data-partial][data-dim] > .overview-bar {
   padding: 0;
   background: transparent;
 }
+.agent-create .page-shell {
+  max-width: calc(var(--u) * 52);
+  margin-inline: auto;
+}
+.agent-create .connected-panel .connected-footer {
+  position: static;
+  flex-wrap: wrap;
+}
+.agent-create .investigation-repository {
+  border-bottom: 1px solid var(--color-kumo-line);
+  padding-bottom: var(--space-3);
+}
+.agent-create .settings-row {
+  padding-inline: 0;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.agent-create .agent-limits {
+  border-top: 1px solid var(--color-kumo-line);
+  padding-block: var(--space-3);
+}
+.agent-create .agent-limits .lux-disclosure-trigger {
+  width: 100%;
+  justify-content: space-between;
+}
+.agent-create .agent-limits .field-row {
+  margin-top: var(--space-3);
+}
+.agent-create .investigation-app {
+  margin-right: auto;
+}
 @container (min-width: 801px) {
   .app-main:not(.agent-split-page)
     .agent-detail-grid[data-tab="overview"]

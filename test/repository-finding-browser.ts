@@ -395,7 +395,7 @@ try {
       .first()
       .waitFor();
     await page.locator("#new-agent").click();
-    const form = page.getByRole("dialog", { name: "New investigation" });
+    const form = page.locator("#new-investigation");
     await form
       .getByLabel("Public repository address")
       .fill(`${REPOSITORY}/tree/next`);

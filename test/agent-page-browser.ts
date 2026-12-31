@@ -552,6 +552,91 @@ try {
     receipts.push({ check: "after-deployment-value", passed: true });
     await page.close();
   }
+  // The inline creation page uses the same setup handler. A manual save must
+  // neither start a run nor opt the project into automatic fixes.
+  for (const width of [390, 1440]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 900 },
+      reducedMotion: "reduce",
+    });
+    page.setDefaultTimeout(8000);
+    await stubRepairsOff(page);
+    await page.route("**/api/deployments/github", (route) =>
+      route.fulfill({
+        json: { configured: false, installations: [], rules: [] },
+      }),
+    );
+    await page.route("**/api/repositories/branches?*", (route) =>
+      route.fulfill({
+        json: {
+          repository: "acme/shop",
+          defaultBranch: "main",
+          branches: ["main", "beta"],
+          more: false,
+        },
+      }),
+    );
+    const starts: string[] = [];
+    page.on("request", (req) => {
+      if (
+        req.method() === "POST" &&
+        /\/(runs|preflight|repairs)$/.test(req.url())
+      )
+        starts.push(req.url());
+    });
+    await page.goto(app.origin + "/#agents");
+    const search = page.getByRole("searchbox", { name: "Search", exact: true });
+    await search.fill("Checkout");
+    const link = page
+      .locator(".agent-list-copy a")
+      .filter({ hasText: agent.name });
+    await link.press("Enter");
+    await page.locator(".agent-finding-row").waitFor();
+    for (const tab of ["Findings", "Runs", "Settings", "Overview"]) {
+      await page
+        .locator(".agent-tabs")
+        .getByText(tab, { exact: true })
+        .press("Enter");
+      await page
+        .locator(`.agent-detail-grid[data-tab="${tab.toLowerCase()}"]`)
+        .waitFor();
+    }
+    await page.goBack();
+    await link.waitFor();
+    assert.equal(await search.inputValue(), "Checkout");
+    assert(await link.evaluate((el) => el === document.activeElement));
+    await page.locator("#new-agent").click();
+    await page.getByLabel("Public repository address").fill("acme/shop");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const field = page.getByLabel("Agent name");
+    await field.waitFor();
+    const trigger = page.getByLabel("Run on", { exact: true });
+    assert.equal(await trigger.inputValue(), "manual");
+    await page.getByLabel("Branch").selectOption("beta");
+    assert.match(await field.inputValue(), /^acme\/shop \(beta\)/);
+    const name = `Checkout on beta ${width}`;
+    await field.fill(name);
+    await trigger.selectOption("schedule");
+    await page.getByRole("button", { name: "Daily", exact: true }).click();
+    await page.locator(".schedule-summary").waitFor();
+    await trigger.selectOption("manual");
+    assert.equal(await page.locator(".schedule-summary").count(), 0);
+    await page.getByRole("button", { name: "Limits and permissions" }).click();
+    await page.getByLabel("Time limit (minutes)").fill("45");
+    const saved = page.waitForResponse("**/api/setup");
+    await page
+      .getByRole("button", { name: "Create agent", exact: true })
+      .click();
+    const result = await (await saved).json();
+    assert.equal(result.agent?.name, name, JSON.stringify(result));
+    assert.equal(result.agent.branch, "beta");
+    assert.equal(result.agent.maxMinutes, 45);
+    assert.equal(result.agent.cronExpression, undefined);
+    assert.equal(result.agent.intervalMinutes, 0);
+    await page.getByRole("heading", { name, exact: true }).waitFor();
+    assert.deepEqual(starts, []);
+    await page.close();
+  }
   console.log(
     `Agent page passed on phone/desktop in light/dark; evidence in ${output}.`,
   );

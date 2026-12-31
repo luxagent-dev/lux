@@ -1373,7 +1373,8 @@ export function Dashboard({
       // A window belongs to the page it was opened on.
       if (syncedPage !== currentPage()) {
         setInvestigation(undefined);
-        setQuickStartOpen(false);
+        if (syncedPage !== "#agents/create" || currentPage() !== "#agents")
+          setQuickStartOpen(false);
         setRestartProvider(undefined);
       }
       syncedPage = currentPage();
@@ -2227,6 +2228,11 @@ export function Dashboard({
   const inline = (id: string, content: ReactNode) => (
     <InlineId.Provider value={id}>{settingsSurface(content)}</InlineId.Provider>
   );
+  const createAgent =
+    route.name === "agents" &&
+    route.create &&
+    can("write") &&
+    session !== "expired";
   const settingsPage =
     route.name === "workspace" ? (
       <DeferredContent>
@@ -2606,9 +2612,50 @@ export function Dashboard({
         />
       </DeferredContent>
     ) : null;
+  const creationPage = createAgent ? (
+    <main className="app-main agent-create">
+      <header className="app-header">
+        <BackLink href="#agents">Agents</BackLink>
+      </header>
+      <div className="page-shell">
+        {noticeBanner}
+        <div className="page-top">
+          <div>
+            <h1>Create agent</h1>
+          </div>
+        </div>
+        {inline(
+          "new-investigation",
+          <InvestigationDialog
+            create={{
+              configure: openProjectFixSettings,
+              revision: fixesRevision,
+            }}
+            connect={() => leaveFor(connectionStart("investigation"))}
+            state={state}
+            request={request}
+            refresh={refresh}
+            start={startSaved}
+            close={() => navigate("agents")}
+            testApp={
+              state.projects.some((project) => !projectRepository(project))
+                ? () => {
+                    navigate("agents");
+                    setQuickStartOpen(true);
+                  }
+                : undefined
+            }
+            openProviderKeys={openProviderKeys}
+            providerKeyDialog={null}
+            company={!!currentWorkspace && !currentWorkspace.personal}
+          />,
+        )}
+      </div>
+    </main>
+  ) : null;
   return frame(
     settings,
-    settingsPage ?? (
+    settingsPage ?? creationPage ?? (
       <main
         data-session-expired={session === "expired" || undefined}
         className={
@@ -2710,9 +2757,9 @@ export function Dashboard({
                     className="primary-action"
                     icon={<PlusIcon />}
                     {...early(loadInvestigation)}
-                    onClick={() => newInvestigation()}
+                    onClick={() => navigate("agents/create")}
                   >
-                    New investigation
+                    Create agent
                   </Button>
                 ) : null}
               </section>

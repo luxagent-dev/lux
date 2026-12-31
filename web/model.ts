@@ -439,7 +439,8 @@ export const workspaceSections = [
 export type WorkspaceSection = (typeof workspaceSections)[number];
 
 export type Route =
-  | { name: "agents" | "runs" | "findings" | "usage" | "checks" | "search" }
+  | { name: "agents"; create?: boolean }
+  | { name: "runs" | "findings" | "usage" | "checks" | "search" }
   | { name: "new-workspace"; step: "name" | "invite" }
   | { name: "workspace"; section: WorkspaceSection; detail?: string }
   | ({ name: "reviews" } & ReviewLocation)
@@ -484,6 +485,7 @@ export const routeFromHash = (hash: string): Route => {
     id
   )
     return { name, id };
+  if (name === "agents" && id === "create") return { name, create: true };
   if (name === "logs" && id) {
     const query = new URLSearchParams(hash.split("?")[1] || "");
     const part = (key: string) =>
