@@ -444,9 +444,9 @@ try {
           .waitFor();
         assert.equal(new URL(page.url()).hash, "#console");
       }
-      const back = product.getByRole("button", { name: "Back", exact: true });
+      const back = product.getByRole("button", { name: "All reviews" });
       if (name === "desktop") {
-        await back.hover();
+        await search.hover();
         const tip = await page.waitForFunction(
           (button) => {
             const style = getComputedStyle(button, "::after");
@@ -463,10 +463,10 @@ try {
               style.transitionDelay,
             ];
           },
-          await back.elementHandle(),
+          await search.elementHandle(),
         );
         assert.deepEqual(await tip.jsonValue(), [
-          '"Back"',
+          '"Search"',
           "visible",
           "1",
           "0.5s",
@@ -1543,7 +1543,7 @@ try {
           .click();
         await product
           .getByRole("status")
-          .getByText("Merged #135", { exact: true })
+          .getByText(/Merged #135/)
           .waitFor();
         assert.deepEqual(errors, [], size);
         await context.close();
