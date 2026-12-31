@@ -267,6 +267,7 @@ import { billingStatus, createCheckout } from "./billing.ts";
 import {
   changeDeploymentRule,
   deploymentSettings,
+  privateRepositoriesAvailable,
   disconnectInstallation,
   installationRepositories,
   saveDeploymentRule,
@@ -320,7 +321,7 @@ import {
 } from "./customer-access.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import { customerLifecycle, hostedProject } from "./customer-lifecycle.ts";
-import { customerGuide } from "./customer-guide.ts";
+import { publishedGuide } from "./customer-guide.ts";
 import {
   OpenAIKeyError,
   openaiKeyStatus,
@@ -477,6 +478,20 @@ export function csrf(owner: string) {
   return createHmac("sha256", process.env.LUX_CSRF_SECRET)
     .update(owner)
     .digest("hex");
+}
+
+// Only a signed-in writer gets the key for their drafts in this workspace.
+// Keep it separate from the workspace-wide CSRF token and stable across sign-in.
+export function investigationDraftKey(owner: string) {
+  return createHmac("sha256", process.env.LUX_CSRF_SECRET!)
+    .update(
+      JSON.stringify([
+        "investigation",
+        currentWorkspaceRequest()!.actor,
+        owner,
+      ]),
+    )
+    .digest("base64");
 }
 function webhookKind(request: Request) {
   return z
@@ -2115,7 +2130,8 @@ async function handleHostedAPI(
       201,
     );
   }
-  if (path === "/api" && method === "GET") return send(customerGuide);
+  if (path === "/api" && method === "GET")
+    return send(publishedGuide(privateRepositoriesAvailable()));
   if (path === "/api/summary" && method === "GET")
     return send(await workspaceSummary(store, operationQuery(request)));
   if (path === "/api/history/search" && method === "POST") {
@@ -2161,6 +2177,10 @@ async function handleHostedAPI(
         [owner],
       )
     ).rows[0]!;
+    const draftKey =
+      !access && currentWorkspaceRequest()?.scopes.includes("write")
+        ? investigationDraftKey(owner)
+        : undefined;
     const revision = JSON.stringify([
       version.value,
       version.month,
@@ -2173,6 +2193,7 @@ async function handleHostedAPI(
       localRuntime(),
       missingServices(),
       access ? null : digest(csrf(owner)),
+      draftKey && digest(draftKey),
     ]);
     if (new URL(request.url).searchParams.get("revision") === revision)
       return send({ revision, unchanged: true });
@@ -2227,6 +2248,7 @@ async function handleHostedAPI(
       (savedCredentials[row.project_id] ||= []).push(row.name);
     const payload = {
       revision,
+      investigationDraftKey: draftKey,
       allowedModels: allowedWorkspaceModels(policy),
       permissions: currentWorkspaceRequest()?.company
         ? [...currentWorkspaceRequest()!.scopes]
