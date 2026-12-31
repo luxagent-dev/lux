@@ -48,3 +48,7 @@ export const TOKEN_CREATOR_ACTIVE = `(NOT 'admin'=ANY(t.scopes) OR t.service_acc
   SELECT 1 FROM origins o
   WHERE o.creator NOT IN (SELECT creator FROM services)
     AND o.creator NOT IN (SELECT creator FROM administrators)))`;
+
+// Each workspace's directory policy, with the company sign-in it depends on.
+export const DIRECTORY_POLICY_SQL = `SELECT d.*,s.organization_id,s.connection_id,s.required_since
+  FROM lux_workspace_directory d JOIN lux_workspace_sso s USING(owner)`;

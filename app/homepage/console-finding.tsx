@@ -1,4 +1,7 @@
 import type { ReactNode } from "react";
+import { FindingStateMark } from "../../web/finding-state-mark.tsx";
+import { SeverityMark } from "../../web/severity-mark.tsx";
+import { levelOf } from "./severity-level.ts";
 import type { Finding, Fixed, Run, ShotBlock } from "./content/types.ts";
 import {
   Counts,
@@ -6,9 +9,7 @@ import {
   fixName,
   Log,
   pending,
-  SeverityMark,
-  STATUS,
-  StatusMark,
+  stateOf,
   sum,
   type ConsoleState,
 } from "./console-parts.tsx";
@@ -94,6 +95,39 @@ export function Shot({
   );
 }
 
+/** The lines a bug is in, with the wrong one marked. */
+export function Excerpt({ code }: { code: NonNullable<Finding["code"]> }) {
+  return (
+    <figure className="overflow-hidden rounded-[0.625rem] border border-white/[0.1] bg-card">
+      <figcaption className="border-b border-white/[0.05] px-3 py-[0.4375rem] text-[#858585]">
+        {code.path}
+      </figcaption>
+      <pre className="py-2 font-mono text-[max(0.8125rem,12px)] leading-[1.6]">
+        {code.lines.map((line, i) => {
+          const at = code.from + i;
+          const wrong = at === code.marked;
+          return (
+            <code
+              key={at}
+              className={`grid grid-cols-[1.75em_minmax(0,1fr)] gap-x-[1em] px-3 ${wrong ? "bg-danger/[0.1] text-[#ededeb]" : "text-[#a4a4a2]"}`}
+            >
+              <span className="text-right text-[#858585]">{at}</span>
+              <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {line}
+              </span>
+              {wrong && (
+                <span className="col-start-2 whitespace-pre-wrap font-ui font-medium text-danger">
+                  {code.mark}
+                </span>
+              )}
+            </code>
+          );
+        })}
+      </pre>
+    </figure>
+  );
+}
+
 function Head({ children, note }: { children: ReactNode; note?: ReactNode }) {
   return (
     <h4 className="mb-1 flex items-center justify-between gap-3 font-ui font-medium text-[#ededeb]">
@@ -109,17 +143,17 @@ const title =
 const actions =
   "sticky bottom-0 z-10 -mx-4 mt-6 border-t border-line bg-card px-4 py-[0.6875rem] lg:-mx-7 lg:px-7";
 
-function BeforeAndNow({ finding: f }: { finding: Finding }) {
+function BeforeAndNow({ shot: s }: { shot: NonNullable<Finding["shot"]> }) {
   return (
     <div className="mt-6 grid gap-x-3 gap-y-5 sm:grid-cols-2">
       {[
-        { name: "Before", blocks: f.shot.blocks },
-        { name: "After", blocks: f.shot.fixed, good: true },
+        { name: "Before", blocks: s.blocks },
+        { name: "After", blocks: s.fixed, good: true },
       ].map(({ name, ...shot }) => (
         <section key={name} className="flex flex-col">
           <Head>{name}</Head>
           <div className="mt-1 grow">
-            <Shot address={f.shot.address} phone={f.shot.phone} {...shot} />
+            <Shot address={s.address} phone={s.phone} {...shot} />
           </div>
         </section>
       ))}
@@ -127,7 +161,7 @@ function BeforeAndNow({ finding: f }: { finding: Finding }) {
   );
 }
 
-/** A finding, as Lux reports it: what broke, the proof, how to see it again, and what may fix it. */
+/** A finding, as Lux reports it: what broke, what was seen, how to see it again, and what may fix it. */
 export function FindingPane({
   finding: f,
   app,
@@ -138,7 +172,8 @@ export function FindingPane({
   const run = app.runs.find((r) => r.id === f.run) as Run;
   const [expected, happened] = f.versus;
   const later = app.runs.find((r) => r.checks === f.id);
-  const says = app.waiting.includes(f.id)
+  const checking = app.waiting.includes(f.id);
+  const says = checking
     ? "Waiting for deploy. Lux checks the fix after the next production deploy."
     : (f.closed ??
       (run.pr && pending(f.status)
@@ -150,10 +185,10 @@ export function FindingPane({
         {f.title}
       </h3>
       <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[#a8a8a6]">
-        <SeverityMark level={f.severity} />
+        <SeverityMark level={levelOf(f.severity)} />
         <span className="inline-flex items-center gap-[0.4375rem]">
-          <StatusMark status={f.status} />
-          {STATUS[f.status]}
+          <FindingStateMark state={stateOf(f.status, checking)} />
+          {stateOf(f.status, checking).name}
         </span>
         {f.checked && <span>Reproduced by a second agent</span>}
       </p>
@@ -206,20 +241,15 @@ export function FindingPane({
         </p>
       )}
 
-      {f.closed ? (
-        <BeforeAndNow finding={f} />
-      ) : (
+      {f.code && (
         <section className="mt-6">
-          <Head>Screenshot</Head>
+          <Head>Code</Head>
           <div className="mt-1">
-            <Shot
-              address={f.shot.address}
-              phone={f.shot.phone}
-              blocks={f.shot.blocks}
-            />
+            <Excerpt code={f.code} />
           </div>
         </section>
       )}
+      {f.shot && <BeforeAndNow shot={f.shot} />}
 
       <section className="mt-7">
         <Head>Evidence</Head>
@@ -259,7 +289,7 @@ export function FindingPane({
   );
 }
 
-/** A draft fix, as its pull request shows it: the cause, before and after, every changed line, what was checked. */
+/** A draft fix, as its pull request shows it: the cause, what was checked, every changed line. */
 export function FixPane({
   finding: f,
   app,
@@ -289,10 +319,8 @@ export function FixPane({
         {f.fix.cause}
       </p>
 
-      <BeforeAndNow finding={f} />
-
       <section className="mt-7">
-        <Head>Checked before you see it</Head>
+        <Head>Checks</Head>
         <ul>
           {checks.map((c) => (
             <li
@@ -316,7 +344,12 @@ export function FixPane({
 
       <section className="mt-7">
         <Head note={<Counts {...sum(f)} />}>{files.length} files changed</Head>
-        {app.Diffs && <app.Diffs finding={f} />}
+        {app.Diffs ? (
+          <app.Diffs finding={f} />
+        ) : (
+          // the place of the button that shows the code on small screens
+          <div className="mt-3 h-11 lg:hidden" />
+        )}
       </section>
 
       <div className={actions}>

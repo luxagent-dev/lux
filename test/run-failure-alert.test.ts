@@ -116,6 +116,7 @@ test(
     const later = await nextDispatchDue(null);
     assert(later === null || later - Date.now() > 24 * 60 * 60000);
 
+    await pool.query("ANALYZE lux_records");
     await pool.query("SET enable_seqscan=off");
     const plan = JSON.stringify(
       (

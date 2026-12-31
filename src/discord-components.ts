@@ -1,3 +1,4 @@
+import type { MessageLinks } from "./message-links.ts";
 import { modelInput } from "./model-input.ts";
 import { discordReceiptId } from "./discord-receipts.ts";
 import { discordFindingCopy } from "./discord-finding-presentation.ts";
@@ -58,13 +59,7 @@ import type {
   CommandResult,
   RunReport,
 } from "./discord-commands.ts";
-import {
-  DEFAULT_MODEL,
-  MODEL_IDS,
-  MODELS,
-  PROVIDERS,
-  modelProvider,
-} from "./models.ts";
+import { MODEL_IDS, MODELS, PROVIDERS, modelProvider } from "./models.ts";
 import type { ProviderId } from "./models.ts";
 import {
   discordModelSelectionSchema,
@@ -207,6 +202,7 @@ export function renderDiscord(
   result: CommandResult,
   origin: string,
   receipt: string,
+  links: MessageLinks | undefined = result.links,
 ) {
   const card = new ContainerBuilder();
   const view = result.card;
@@ -427,12 +423,7 @@ export function renderDiscord(
     );
     card.addSeparatorComponents(new SeparatorBuilder());
     card.addActionRowComponents(
-      row(
-        button(
-          `Use ${MODELS[DEFAULT_MODEL].name} (Lux default)`,
-          "default-model-reset",
-        ),
-      ),
+      row(button("Use the Lux default", "default-model-reset")),
     );
   } else if (view.kind === "keys") {
     card.addTextDisplayComponents(
@@ -596,7 +587,10 @@ export function renderDiscord(
       row(
         button("Start run", `start:${a.id}`, ButtonStyle.Primary),
         button("Advanced settings", `settings:${a.id}`),
-        link("Open in Lux", `${origin}/#agent/${a.id}`),
+        link(
+          "Open in Lux",
+          links?.url("agent", a.id) ?? `${origin}/#agent/${a.id}`,
+        ),
       ),
     );
   } else if (view.kind === "runs") {
@@ -729,7 +723,8 @@ export function renderDiscord(
         row(
           link(
             "View evidence",
-            `${origin}/#finding/${finding.duplicateOf || finding.id}`,
+            links?.url("finding", finding.duplicateOf || finding.id) ??
+              `${origin}/#finding/${finding.duplicateOf || finding.id}`,
           ),
           button(
             "Verify fix",
@@ -763,7 +758,12 @@ export function renderDiscord(
         ),
       );
     card.addActionRowComponents(
-      row(link("View report", `${origin}/#run/${view.run.id}`)),
+      row(
+        link(
+          "View report",
+          links?.url("run", view.run.id) ?? `${origin}/#run/${view.run.id}`,
+        ),
+      ),
     );
   } else if (view.kind === "activity") {
     card.addTextDisplayComponents(
@@ -803,7 +803,12 @@ export function renderDiscord(
         ),
       );
     card.addActionRowComponents(
-      row(link("View report", `${origin}/#run/${view.run.id}`)),
+      row(
+        link(
+          "View report",
+          links?.url("run", view.run.id) ?? `${origin}/#run/${view.run.id}`,
+        ),
+      ),
     );
   } else if (view.kind === "projects") {
     card.addTextDisplayComponents(
@@ -861,7 +866,11 @@ export function renderDiscord(
         row(
           link(
             "Original finding",
-            `${origin}/#finding/${(run.nativeCheck || run.fixCheck)!.findingId}`,
+            links?.url(
+              "finding",
+              (run.nativeCheck || run.fixCheck)!.findingId,
+            ) ??
+              `${origin}/#finding/${(run.nativeCheck || run.fixCheck)!.findingId}`,
           ),
         ),
       );
@@ -889,7 +898,10 @@ export function renderDiscord(
         row(
           button("Review retry", `agent:${run.agentId}`, ButtonStyle.Primary),
           ...(saved ? [button("Open findings", `findings:${run.id}:0`)] : []),
-          link("View report", `${origin}/#run/${run.id}`),
+          link(
+            "View report",
+            links?.url("run", run.id) ?? `${origin}/#run/${run.id}`,
+          ),
         ),
       );
     } else if (run.state === "blocked") {
@@ -911,7 +923,11 @@ export function renderDiscord(
       );
       card.addActionRowComponents(
         row(
-          link("Update access", `${origin}/#agent/${run.agentId}`),
+          link(
+            "Update access",
+            links?.url("agent", run.agentId) ??
+              `${origin}/#agent/${run.agentId}`,
+          ),
           ...(resumable
             ? [button("Resume", `resume:${run.id}`, ButtonStyle.Primary)]
             : []),
@@ -952,7 +968,10 @@ export function renderDiscord(
         history.setButtonAccessory(link("Open activity", report.threadUrl!));
       else
         history.setButtonAccessory(
-          link("View report", `${origin}/#run/${run.id}`),
+          link(
+            "View report",
+            links?.url("run", run.id) ?? `${origin}/#run/${run.id}`,
+          ),
         );
       card.addSectionComponents(history);
       const started = Date.parse(run.createdAt);
@@ -964,7 +983,7 @@ export function renderDiscord(
     } else if (run.snapshot.agent.mode === "vanilla") {
       card.addTextDisplayComponents(
         text(
-          run.vanillaResult
+          run.vanillaResult && !run.investigation?.private
             ? clean(run.vanillaResult, 3000)
             : reason
               ? `Stop reason: ${clean(reason, 180)}`
@@ -1044,7 +1063,10 @@ export function renderDiscord(
       button("Refresh", `status:${run.id}`),
       compactComplete && discordThreadChannel(report?.threadUrl)
         ? link("Open run thread", report.threadUrl!)
-        : link("View report", `${origin}/#run/${run.id}`),
+        : link(
+            "View report",
+            links?.url("run", run.id) ?? `${origin}/#run/${run.id}`,
+          ),
     ];
     if (ended && !failure && !verification)
       actions.push(
@@ -1063,7 +1085,10 @@ export function renderDiscord(
       );
       card.addActionRowComponents(
         row(
-          link("View evidence", `${origin}/#run/${run.id}`),
+          link(
+            "View evidence",
+            links?.url("run", run.id) ?? `${origin}/#run/${run.id}`,
+          ),
           button(
             "Verify fix",
             `verify-fix:${f.id}`,

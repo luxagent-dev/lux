@@ -1,3 +1,4 @@
+import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -45,126 +46,124 @@ try {
       )
       .run(new Date(Date.now() - (i + 1) * 60000).toISOString(), run.id);
   }
-  for (const width of [390, 1440])
-    for (const colorScheme of ["light", "dark"] as const) {
-      const page = await browser.newPage({
-        viewport: { width, height: 960 },
-        colorScheme,
-        reducedMotion: "reduce",
-      });
-      const calls: Record<string, unknown>[] = [];
-      page.on("request", (request) => {
-        if (new URL(request.url()).pathname === "/api/history/search")
-          calls.push(request.postDataJSON());
-      });
-      await page.goto(`${app.origin}/#agent/${agent.id}`);
-      const result = page.getByRole("region", { name: "Open bugs" });
-      await result.getByRole("link", { name: "View result" }).waitFor();
-      await page.waitForLoadState("networkidle");
-      receipts.push({
-        case: "shared first page",
-        width,
-        colorScheme,
-        requests: calls.filter(
-          (c) => c.kind === "run" && c.agentId === agent.id,
-        ).length,
-      });
-      const latestHref = await result
-        .getByRole("link", { name: "View result" })
-        .getAttribute("href");
-      await page
-        .getByRole("button", { name: "Next runs", exact: true })
-        .click();
-      await page.getByText("Page 2", { exact: true }).waitFor();
-      assert.equal(
-        await result
-          .getByRole("link", { name: "View result" })
-          .getAttribute("href"),
-        latestHref,
-      );
-      await page
-        .getByRole("button", { name: "Previous runs", exact: true })
-        .click();
-      await page.getByText("Page 1", { exact: true }).waitFor();
-      await page.waitForLoadState("networkidle");
-      calls.length = 0;
-      app.store.update("agent", agent.id, {
-        task: `Revision ${width}-${colorScheme}`,
-      });
-      const refreshedHistory = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === "/api/history/search" &&
-          response.request().postDataJSON().kind === "run",
-      );
-      await page.evaluate(() =>
-        document.dispatchEvent(new Event("visibilitychange")),
-      );
-      await refreshedHistory;
-      await page.waitForLoadState("networkidle");
-      await result.getByRole("link", { name: "View result" }).waitFor();
-      receipts.push({
-        case: "changed revision",
-        width,
-        colorScheme,
-        requests: calls.filter(
-          (c) => c.kind === "run" && c.agentId === agent.id,
-        ).length,
-      });
-
-      let fail = true;
-      await page.route("**/api/history/search", (route) =>
-        route.request().postDataJSON().kind === "run" && fail
-          ? route.fulfill({
-              status: 503,
-              json: { error: "History interrupted." },
-            })
-          : route.continue(),
-      );
-      await page.reload();
-      await result.getByText("History interrupted.", { exact: true }).waitFor();
-      await page
-        .getByRole("button", { name: "Retry history", exact: true })
-        .waitFor();
-      fail = false;
+  for (const [width, colorScheme] of releaseCases([390, 1440], [
+    "light",
+    "dark",
+  ] as const)) {
+    const page = await browser.newPage({
+      viewport: { width, height: 960 },
+      colorScheme,
+      reducedMotion: "reduce",
+    });
+    const calls: Record<string, unknown>[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/history/search")
+        calls.push(request.postDataJSON());
+    });
+    await page.goto(`${app.origin}/#agent/${agent.id}`);
+    const result = page.getByRole("region", { name: "Open bugs" });
+    await result.getByRole("link", { name: "View result" }).waitFor();
+    await page.waitForLoadState("networkidle");
+    receipts.push({
+      case: "shared first page",
+      width,
+      colorScheme,
+      requests: calls.filter((c) => c.kind === "run" && c.agentId === agent.id)
+        .length,
+    });
+    const latestHref = await result
+      .getByRole("link", { name: "View result" })
+      .getAttribute("href");
+    await page.getByRole("button", { name: "Next runs", exact: true }).click();
+    await page.getByText("Page 2", { exact: true }).waitFor();
+    assert.equal(
       await result
-        .getByRole("button", { name: "Retry latest result", exact: true })
-        .click();
-      await result.getByRole("link", { name: "View result" }).waitFor();
-      await page
-        .getByRole("button", { name: "Retry history", exact: true })
-        .click();
-      await page.getByRole("region", { name: "Runs", exact: true }).waitFor();
-      await page.goto(`${app.origin}/#agents`);
-      await page.getByText("Checkout", { exact: true }).first().waitFor();
-      await page.waitForLoadState("networkidle");
-      calls.length = 0;
-      // Checkout is already visible before the search starts.
-      const searched = page.waitForResponse((response) => {
-        if (new URL(response.url()).pathname !== "/api/history/search")
-          return false;
-        const query = response.request().postDataJSON();
-        return query.kind === "agent" && query.search === "Checkout";
-      });
-      await page
-        .getByRole("searchbox", { name: "Search", exact: true })
-        .pressSequentially("Checkout", { delay: 20 });
-      await searched;
-      await page.waitForLoadState("networkidle");
-      receipts.push({
-        case: "typing",
-        width,
-        colorScheme,
-        queries: calls.filter((c) => c.kind === "agent").map((c) => c.search),
-      });
-      await page.getByText("Checkout", { exact: true }).first().waitFor();
-      const report = await checkPage(page, policy);
-      await writeFile(
-        `${output}/${width}-${colorScheme}.json`,
-        JSON.stringify(report, null, 2),
-      );
-      assert.deepEqual(report.findings, []);
-      await page.close();
-    }
+        .getByRole("link", { name: "View result" })
+        .getAttribute("href"),
+      latestHref,
+    );
+    await page
+      .getByRole("button", { name: "Previous runs", exact: true })
+      .click();
+    await page.getByText("Page 1", { exact: true }).waitFor();
+    await page.waitForLoadState("networkidle");
+    calls.length = 0;
+    app.store.update("agent", agent.id, {
+      task: `Revision ${width}-${colorScheme}`,
+    });
+    const refreshedHistory = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/history/search" &&
+        response.request().postDataJSON().kind === "run",
+    );
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await refreshedHistory;
+    await page.waitForLoadState("networkidle");
+    await result.getByRole("link", { name: "View result" }).waitFor();
+    receipts.push({
+      case: "changed revision",
+      width,
+      colorScheme,
+      requests: calls.filter((c) => c.kind === "run" && c.agentId === agent.id)
+        .length,
+    });
+
+    let fail = true;
+    await page.route("**/api/history/search", (route) =>
+      route.request().postDataJSON().kind === "run" && fail
+        ? route.fulfill({
+            status: 503,
+            json: { error: "History interrupted." },
+          })
+        : route.continue(),
+    );
+    await page.reload();
+    await result.getByText("History interrupted.", { exact: true }).waitFor();
+    await page
+      .getByRole("button", { name: "Retry history", exact: true })
+      .waitFor();
+    fail = false;
+    await result
+      .getByRole("button", { name: "Retry latest result", exact: true })
+      .click();
+    await result.getByRole("link", { name: "View result" }).waitFor();
+    await page
+      .getByRole("button", { name: "Retry history", exact: true })
+      .click();
+    await page.getByRole("region", { name: "Runs", exact: true }).waitFor();
+    await page.goto(`${app.origin}/#agents`);
+    await page.getByText("Checkout", { exact: true }).first().waitFor();
+    await page.waitForLoadState("networkidle");
+    calls.length = 0;
+    // Checkout is already visible before the search starts.
+    const searched = page.waitForResponse((response) => {
+      if (new URL(response.url()).pathname !== "/api/history/search")
+        return false;
+      const query = response.request().postDataJSON();
+      return query.kind === "agent" && query.search === "Checkout";
+    });
+    await page
+      .getByRole("searchbox", { name: "Search", exact: true })
+      .pressSequentially("Checkout", { delay: 20 });
+    await searched;
+    await page.waitForLoadState("networkidle");
+    receipts.push({
+      case: "typing",
+      width,
+      colorScheme,
+      queries: calls.filter((c) => c.kind === "agent").map((c) => c.search),
+    });
+    await page.getByText("Checkout", { exact: true }).first().waitFor();
+    const report = await checkPage(page, policy);
+    await writeFile(
+      `${output}/${width}-${colorScheme}.json`,
+      JSON.stringify(report, null, 2),
+    );
+    assert.deepEqual(report.findings, []);
+    await page.close();
+  }
   // A later change recovers the visible page after a failed background read.
   {
     const runs = await browser.newPage({

@@ -77,7 +77,7 @@ Text in the pull request is treated as a description of the change, never as ins
 
 You need previews that report to GitHub as deployments. Vercel does this for you, and other hosts can.
 
-1. Connect Lux to [Claude Code or Codex](/guides/claude-code-and-codex).
+1. Connect [your coding agent](/guides/claude-code-and-codex) to Lux.
 2. Open your repository and send the message below.
 3. Approve GitHub access and the rule when Lux asks.
 4. Open a pull request.

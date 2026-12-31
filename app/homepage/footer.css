@@ -1,0 +1,251 @@
+.landing {
+  /* The black hole just fits into this shape, with some dark on every side. */
+  .black-hole {
+    aspect-ratio: 2.1;
+  }
+
+  .footer {
+    /* Every size of the footer. They count in pixels of a window 1512px wide, or of a phone. */
+    --u: 0.0625rem;
+    --mark: calc(36 * var(--u));
+    --name: calc(38 * var(--u));
+    --title: calc(20 * var(--u));
+    --title-row: calc(28 * var(--u));
+    --title-gap: calc(5 * var(--u));
+    --link: calc(17 * var(--u));
+    --row: calc(44 * var(--u));
+    --note: calc(15 * var(--u));
+    --edge: calc(64 * var(--u));
+    /* How far the titles stand above the baseline of the copyright, where they are beside it. */
+    --lift: calc(23 * var(--u));
+
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    container-type: inline-size;
+    background: #040404;
+
+    /* The picture ends the homepage. The other pages have a line above the footer. */
+    &:not(:has(.footer-ask)) {
+      border-top: 1px solid #1b1b1b;
+      padding-bottom: var(--edge);
+    }
+  }
+  .footer-box {
+    display: grid;
+    padding-top: var(--edge);
+  }
+  .footer-brand {
+    display: inline-flex;
+    align-items: center;
+    justify-self: start;
+    gap: calc(15 * var(--u));
+    color: #f3efe6;
+
+    img {
+      width: auto;
+      height: var(--mark);
+    }
+    span {
+      font-size: var(--name);
+      line-height: var(--name);
+      letter-spacing: -0.045em;
+    }
+  }
+  .footer-columns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-top: calc(44 * var(--u));
+
+    h2 {
+      font-size: var(--title);
+      line-height: var(--title-row);
+      letter-spacing: -0.02em;
+      color: #f3efe6;
+    }
+    ul {
+      margin-top: var(--title-gap);
+    }
+  }
+  .footer-link {
+    display: inline-flex;
+    align-items: center;
+    height: var(--row);
+    border-radius: 0.25rem;
+    font-size: var(--link);
+    font-weight: 450;
+    white-space: nowrap;
+    color: #a4a4a2;
+    transition: color 0.2s;
+
+    &:hover {
+      color: #f3efe6;
+    }
+    &:active {
+      color: #858585;
+    }
+  }
+  .footer-note {
+    margin-top: calc(28 * var(--u));
+    font-size: var(--note);
+    line-height: 1.4;
+    font-weight: 500;
+    color: #858585;
+  }
+
+  @media (min-width: 640px) {
+    .footer {
+      --mark: calc(42 * var(--u));
+      --name: calc(44 * var(--u));
+      --title-gap: calc(10 * var(--u));
+      --row: calc(34 * var(--u));
+      --edge: calc(77 * var(--u));
+    }
+    .footer-box {
+      grid-template-columns: 1fr auto;
+      align-items: baseline;
+    }
+    .footer-brand {
+      grid-column: 1 / -1;
+    }
+    .footer-columns {
+      grid-area: 2 / 2;
+      grid-template-columns: auto auto;
+      gap: calc(104 * var(--u));
+      position: relative;
+      bottom: var(--lift);
+      margin: 0 0 calc(-1 * var(--lift));
+    }
+    .footer-note {
+      grid-area: 2 / 1;
+      margin-top: calc(20 * var(--u));
+    }
+  }
+  @media (min-width: 1024px) {
+    /* a rem is 13.2px in that window */
+    .footer {
+      --u: calc(1rem / 13.2);
+    }
+  }
+
+  /* ---------- The end of the homepage ---------- */
+
+  .footer:has(.footer-ask) {
+    /* The top of the lines, and the room under the black hole, where the mark stands. */
+    --edge: calc(56 * var(--u));
+    --under: calc(100 * var(--u));
+    --base: calc(32 * var(--u));
+    --mark: calc(27 * var(--u));
+    --name: calc(28 * var(--u));
+  }
+  /* The second line is 8.7em long with its arrow, and has to fit between the edges. */
+  .footer-ask {
+    --line: min(60 * var(--u), (100cqw - 2.5rem) / 8.8);
+    justify-self: start;
+    font-size: var(--line);
+    line-height: calc(7 / 6);
+    letter-spacing: -0.045em;
+    white-space: nowrap;
+    color: #7d7a74;
+
+    a {
+      display: flex;
+      width: fit-content;
+      align-items: center;
+      gap: calc(22em / 60);
+      border-radius: 0.25rem;
+      color: #f2eee6;
+    }
+    svg {
+      width: calc(46em / 60);
+      flex-shrink: 0;
+      margin-top: calc(8em / 60);
+      fill: none;
+      stroke: #ffa729;
+      stroke-width: 2.6;
+      transition: transform 0.25s;
+    }
+    a:hover svg {
+      transform: translateX(calc(8em / 60));
+    }
+  }
+  .footer-base {
+    position: absolute;
+    inset: auto 0 var(--base);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+
+    .footer-brand {
+      gap: calc(10 * var(--u));
+    }
+    .footer-note {
+      margin: 0;
+    }
+  }
+  /*
+   * It is a little wider than the page, whose edges cut only its dark. The characters begin 6% of
+   * its width under its top and end as far above its bottom.
+   */
+  .footer-hole {
+    --wide: min(105cqw, 195svh);
+    width: var(--wide);
+    margin: calc(40 * var(--u) - 0.06 * var(--wide))
+      calc(50cqw - var(--wide) / 2) calc(var(--under) - 0.057 * var(--wide));
+    z-index: -1;
+  }
+
+  @media (min-width: 640px) and (max-width: 767px) {
+    .footer:has(.footer-ask) {
+      .footer-box {
+        grid-template-columns: 1fr;
+      }
+      .footer-columns {
+        grid-area: auto;
+        bottom: 0;
+        justify-content: start;
+        margin: calc(44 * var(--u)) 0 0;
+      }
+    }
+  }
+  @media (min-width: 768px) {
+    .footer:has(.footer-ask) {
+      --edge: calc(76.5 * var(--u));
+      --base: calc(38 * var(--u));
+
+      .footer-box {
+        align-items: start;
+      }
+      .footer-columns {
+        grid-area: 1 / 2;
+        bottom: 0;
+        margin: calc(16 * var(--u)) 0 0;
+      }
+    }
+    .footer-ask {
+      --line: min(60 * var(--u), 5.7cqw);
+    }
+  }
+  @media (min-width: 1024px) {
+    /*
+     * The black hole rises between the lines and the columns. At the end of the page the first
+     * line is clear of the top bar: in a lower window there is less room under the black hole, whose
+     * foot is narrow enough to stand between the mark and the copyright. Then the black hole gets
+     * smaller, down to 60% of the width.
+     */
+    .footer-hole {
+      --wide: clamp(60cqw, 2.784 * (100svh - 4rem - 229.5 * var(--u)), 105cqw);
+      --under: clamp(
+        47 * var(--u),
+        100svh - 4rem - 182.5 * var(--u) - 0.3592 * var(--wide),
+        87 * var(--u)
+      );
+      margin-top: calc(10.5 * var(--u) - 0.06 * var(--wide));
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .footer-ask a:hover svg {
+      transform: none;
+    }
+  }
+}

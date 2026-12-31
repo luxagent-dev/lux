@@ -8,7 +8,7 @@ export const allowanceSchema = z
 
 export const costReconciliationSchema = z
   .object({
-    provider: z.enum(["fly", "openai"]),
+    provider: z.enum(["fly", "openai", "anthropic", "google"]),
     periodStart: z.iso.date(),
     periodEnd: z.iso.date(),
     scope: z.string().trim().min(1).max(200),

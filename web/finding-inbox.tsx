@@ -6,6 +6,7 @@ import {
 import { onPageReturn, pageAttended } from "./attention.ts";
 import { FindingDateFields } from "./finding-date-fields.tsx";
 import { useTypingDelay } from "./typing-delay.ts";
+import { readFindingTeam } from "./finding-team.ts";
 import {
   datePeriodLabels,
   findingDateInputSchema,
@@ -24,7 +25,6 @@ import {
   useEffect,
   useRef,
   useState,
-  lazy,
   type ReactNode,
 } from "react";
 import { Button, LinkButton } from "./arc/button.tsx";
@@ -59,7 +59,7 @@ import {
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
 import { ControlTooltip, DialogFrame } from "./ui.tsx";
-import { DeferredContent } from "./deferred.tsx";
+import { DeferredContent, lazy } from "./deferred.tsx";
 const FindingQueueSettingsDialog = lazy(() =>
   import("./finding-queue-settings.tsx").then((m) => ({
     default: m.FindingQueueSettingsDialog,
@@ -211,11 +211,13 @@ const onFindings = () =>
 
 export function FindingInbox({
   request,
+  openWorkspace,
   search,
   setSearch,
   projectId,
   setProjectId,
   empty,
+  restartNotice,
   hasFindings,
   companyName,
   readOnly = false,
@@ -226,11 +228,14 @@ export function FindingInbox({
   /** The open company workspace, or nothing in a personal one. */
   companyName?: string;
   request: RequestFn;
+  /** The open workspace's owner, when it is known before the list loads. */
+  openWorkspace?: string;
   search: string;
   setSearch: (v: string) => void;
   projectId: string;
   setProjectId: (v: string) => void;
   empty: ReactNode;
+  restartNotice?: ReactNode;
   hasFindings: boolean;
   /** The person's role may read findings but not change them. */
   readOnly?: boolean;
@@ -656,6 +661,21 @@ export function FindingInbox({
     );
   }, [request]);
   useEffect(() => {
+    // A link or a queue chosen before may name another workspace. Otherwise
+    // the list opens on this one, so it need not wait for the others.
+    const chosen = localStorage.getItem("lux-finding-workspace");
+    if (
+      !openWorkspace ||
+      linkWorkspace.current ||
+      (chosen &&
+        chosen !== openWorkspace &&
+        !openWorkspace.startsWith("workspace:"))
+    )
+      return;
+    ownWorkspace.current ||= openWorkspace;
+    setWorkspaceOwner((current) => current || openWorkspace);
+  }, [openWorkspace]);
+  useEffect(() => {
     void loadWorkspaces().catch((cause) => {
       if (alive.current)
         setError(
@@ -670,9 +690,7 @@ export function FindingInbox({
     if (!workspaceOwner) return;
     let current = true;
     localStorage.setItem("lux-finding-workspace", workspaceOwner);
-    void request<{ members: typeof members }>(
-      `/api/findings/team?workspaceOwner=${encodeURIComponent(workspaceOwner)}`,
-    )
+    void readFindingTeam(request, workspaceOwner)
       .then((v) => {
         if (current) setMembers(v.members);
       })
@@ -1395,6 +1413,9 @@ export function FindingInbox({
         aria-busy={loading || undefined}
         ref={rows}
       >
+        {restartNotice ? (
+          <div className="finding-inbox-empty">{restartNotice}</div>
+        ) : null}
         {error ? (
           <EmptyState
             role="alert"

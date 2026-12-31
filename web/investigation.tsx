@@ -10,8 +10,14 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
-import type { Agent } from "../src/domain.ts";
-import { DEFAULT_MODEL, type ModelId } from "../src/models.ts";
+import type { Agent, PaymentMethod } from "../src/domain.ts";
+import {
+  DEFAULT_MODEL,
+  modelProvider,
+  privateRepositoryModel,
+  PROVIDERS,
+  type ModelId,
+} from "../src/models.ts";
 import {
   freeName,
   projectRepository,
@@ -29,6 +35,7 @@ import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import type { RequestFn, State } from "./model.ts";
 import {
   RepositoryPicker,
+  type PrivateRepository,
   type RepositoryChoice,
 } from "./repository-picker.tsx";
 import { SimpleScheduleFields } from "./schedule-fields.tsx";
@@ -39,8 +46,15 @@ import {
   EVERY_DAY,
   monthlyRunLimit,
   type SimpleSchedule,
-} from "./schedule-form.ts";
-import { ScheduleKey, type OpenProviderKeys } from "./schedule-key.tsx";
+} from "./schedule/schedule-form.ts";
+import {
+  creditsOffered,
+  ModelNeedsKey,
+  SchedulePayment,
+  suggestedPayment,
+  unpayable,
+  type OpenProviderKeys,
+} from "./schedule/schedule-key.tsx";
 import { DialogFrame, FilterTabs, NativeSelect } from "./ui.tsx";
 
 type Branches = {
@@ -57,6 +71,7 @@ const costPattern = /^\d{1,4}(?:\.\d{1,2})?$/;
 
 /** The one form for a new investigation: which code to read, for how long, and when. */
 export function InvestigationDialog({
+  connect,
   initial,
   state,
   request,
@@ -66,22 +81,28 @@ export function InvestigationDialog({
   testApp,
   openProviderKeys,
   providerKeyDialog,
+  company,
 }: {
+  connect: () => void;
   initial?: RepositoryChoice;
   state: State;
   request: RequestFn;
   refresh: () => Promise<void>;
-  start: (agentId: string) => void;
+  start: (agent: Agent) => void;
   close: () => void;
   /** Opens the app test form, for a workspace that has a running app. */
   testApp?: () => void;
   openProviderKeys: OpenProviderKeys;
   providerKeyDialog: ReactNode;
+  /** Other people work in this workspace. */
+  company: boolean;
 }) {
   const [address, setAddress] = useState(
     initial ? repositoryUrl(initial.repository) : "",
   );
   const [chosen, setChosen] = useState<Branches>();
+  // The private repository to add when the form is saved.
+  const [adding, setAdding] = useState<PrivateRepository>();
   const [checking, setChecking] = useState(Boolean(initial));
   const [branch, setBranch] = useState("");
   const [cost, setCost] = useState(
@@ -95,6 +116,9 @@ export function InvestigationDialog({
     time: DEFAULT_TIME,
   });
   const [zone, setZone] = useState(browserTimeZone);
+  const defaultModel = (state.defaultModel as ModelId) || DEFAULT_MODEL;
+  const [pickedModel, setModel] = useState(defaultModel);
+  const [pickedPayment, setPayment] = useState<PaymentMethod>();
   const [app, setApp] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -112,11 +136,14 @@ export function InvestigationDialog({
       setApp("");
       try {
         const found = await request<Branches>(
-          `/api/repositories/branches?${new URLSearchParams({
-            repository: choice.repository,
-            ...(choice.branch ? { link: choice.branch } : {}),
-          })}`,
+          choice.add
+            ? `/api/repositories/private/branches?installationId=${choice.add.installationId}&repositoryId=${choice.add.repositoryId}`
+            : `/api/repositories/branches?${new URLSearchParams({
+                repository: choice.repository,
+                ...(choice.branch ? { link: choice.branch } : {}),
+              })}`,
         );
+        setAdding(choice.add);
         const { linked } = found;
         setBranch(linked && linked !== found.defaultBranch ? linked : "");
         setMissing(choice.branch && !linked ? choice.branch : "");
@@ -141,7 +168,27 @@ export function InvestigationDialog({
     if (chosen) repositoryName.current?.focus();
   }, [chosen]);
 
-  const apps = chosen ? runningApps(state.projects, chosen.repository) : [];
+  // GitHub ignores capitals, so a known repository keeps its saved name.
+  const known =
+    chosen &&
+    state.projects.find(
+      (project) =>
+        projectRepository(project)?.toLowerCase() ===
+        chosen.repository.toLowerCase(),
+    );
+  const isPrivate = !!adding || !!known?.privateRepository;
+  const model = isPrivate
+    ? privateRepositoryModel(
+        pickedModel,
+        state.billingKeys,
+        state.allowedModels,
+      )
+    : pickedModel;
+  const needsKey = unpayable(state, { model });
+  const payment = pickedPayment ?? suggestedPayment(state, model);
+  // Its code never leaves for the test of an app.
+  const apps =
+    chosen && !isPrivate ? runningApps(state.projects, chosen.repository) : [];
   const scheduled = when === "schedule";
   const runsPerMonth = monthlyRunLimit(schedule);
 
@@ -152,16 +199,12 @@ export function InvestigationDialog({
       return setError("Enter a cost limit above $0 with at most two decimals.");
     setSaving(true);
     setError("");
-    // GitHub ignores capitals, so a known repository keeps its saved name.
-    const known = state.projects
-      .flatMap((project) => projectRepository(project) ?? [])
-      .find((name) => name.toLowerCase() === chosen.repository.toLowerCase());
     key.current ||= crypto.randomUUID();
     // The first attempt may have saved this name, so a second one must not see
     // it as taken.
     if (app)
       names.current[app] ??= freeName(
-        `${known ?? chosen.repository} (${targetName(app)})`,
+        `${(known && projectRepository(known)) ?? chosen.repository} (${targetName(app)})`,
         state.agents.map((agent) => agent.name),
       );
     const input = {
@@ -171,6 +214,7 @@ export function InvestigationDialog({
         // Lux names the agent of a repository after it, and decides where to look.
         ...(app ? { name: names.current[app] } : {}),
         ...(branch.trim() && !app ? { branch: branch.trim() } : {}),
+        ...(model !== defaultModel ? { model } : {}),
         maxFindings: DEFAULT_TEST.maxFindings,
         maxMinutes: Number(minutes),
         maxCostCents: Math.round(Number(cost) * 100),
@@ -178,6 +222,9 @@ export function InvestigationDialog({
           ? {
               cronExpression: cronFor(schedule),
               scheduleTimeZone: zone,
+              ...(creditsOffered(state, { model })
+                ? { model, schedulePaymentMethod: payment }
+                : {}),
               scheduleWindow: {
                 days: [...EVERY_DAY],
                 start: "00:00",
@@ -189,6 +236,11 @@ export function InvestigationDialog({
       },
     };
     try {
+      if (adding) {
+        await request("/api/repositories/private", "POST", adding);
+        setAdding(undefined);
+        await refresh();
+      }
       const { agent } = await request<{ agent: Agent }>(
         "/api/setup",
         "POST",
@@ -198,7 +250,7 @@ export function InvestigationDialog({
       await refresh();
       close();
       window.location.hash = `agent/${agent.id}`;
-      if (!scheduled) start(agent.id);
+      if (!scheduled) start(agent);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "";
       // The browser's own words for a lost connection help nobody.
@@ -215,7 +267,6 @@ export function InvestigationDialog({
     }
   }
 
-  const model = (state.defaultModel as ModelId) || DEFAULT_MODEL;
   const working = saving || checking;
   return (
     <Dialog.Root
@@ -247,7 +298,7 @@ export function InvestigationDialog({
                 className="primary-action"
                 form="investigation-form"
                 type="submit"
-                disabled={saving}
+                disabled={saving || needsKey}
               >
                 {saving
                   ? "Saving…"
@@ -440,12 +491,33 @@ export function InvestigationDialog({
                   choose={setSchedule}
                   setTimeZone={setZone}
                 />
-                <ScheduleKey
-                  state={state}
-                  model={model}
-                  open={openProviderKeys}
-                />
+                {needsKey ? null : (
+                  <SchedulePayment
+                    state={state}
+                    model={model}
+                    open={openProviderKeys}
+                    method={payment}
+                    choose={setPayment}
+                    maxCostDollars={cost}
+                  />
+                )}
               </>
+            ) : null}
+            {needsKey ? (
+              <ModelNeedsKey
+                state={state}
+                agent={{ model }}
+                open={openProviderKeys}
+                choose={(next) => {
+                  setModel(next);
+                  setPayment(undefined);
+                }}
+              />
+            ) : null}
+            {isPrivate ? (
+              <p className="hint">
+                {`Lux sends this code to ${PROVIDERS[modelProvider(model)]}.${company ? " Everyone in this workspace can see the lines that Lux quotes." : ""}`}
+              </p>
             ) : null}
             {error ? (
               <p className="form-error" role="alert">
@@ -457,7 +529,11 @@ export function InvestigationDialog({
           <RepositoryPicker
             projects={state.projects}
             request={request}
-            canConnect={state.permissions?.includes("credentials") ?? true}
+            connect={
+              (state.permissions?.includes("credentials") ?? true)
+                ? connect
+                : undefined
+            }
             busy={checking}
             error={error}
             address={address}

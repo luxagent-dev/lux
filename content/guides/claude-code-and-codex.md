@@ -52,11 +52,11 @@ One finding, medium severity: Cities asks “Find St. Petersburg” without a co
 
 Five steps to repeat it, what Lux expected, what it saw, and this suggested fix: when a city's name appears more than once in the data, show the country too.
 
-![A pin on St. Petersburg, Russia, marked 8,407 km away.](/bugs/cities/reported.webp)
+![A pin on St. Petersburg, Russia, marked 8,407 km away.](/bugs/cities/before-4.webp)
 
 ### The result
 
-Claude Code wrote the fix, and it was merged in [pull request 248](https://github.com/gholtzap/Dailyo/pull/248). Eight city names had the same problem. [Watch the bug and the fix](/results#dailyo).
+Claude Code wrote the fix, and it was merged in [pull request 248](https://github.com/gholtzap/Dailyo/pull/248). Eight city names had the same problem. [Watch the bug and the fix](/blog/bugs-lux-found#dailyo).
 
 ## What to ask for
 
@@ -66,7 +66,7 @@ Claude Code wrote the fix, and it was merged in [pull request 248](https://githu
 Use Lux to find bugs in https://github.com/example/shop. Set a cost limit of $2 and show me the settings before you start.
 ```
 
-The repository has to be public. Lux [reads the code](/guides/investigate-a-repository) and doesn't run it.
+Use the address of a public repository. Lux [reads the code](https://docs.luxagent.dev/quickstart) and doesn't run it.
 
 **Check for bugs in the running app too**
 

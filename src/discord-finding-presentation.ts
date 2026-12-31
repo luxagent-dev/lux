@@ -1,3 +1,4 @@
+import type { MessageLinks } from "./message-links.ts";
 import { targetName } from "./repository-address.ts";
 import { safeText } from "./discord-text.ts";
 import { nativeExecution } from "./native-execution.ts";
@@ -80,7 +81,7 @@ type PresentationFinding = Pick<
 export function renderDiscordFindingSummary(
   finding: PresentationFinding,
   targetOrigin: string,
-  origin: string,
+  evidenceUrl: string,
   options: { preview?: boolean; mentionId?: string } = {},
 ) {
   const mention =
@@ -95,12 +96,7 @@ export function renderDiscordFindingSummary(
       text(
         `${mention ? `<@${mention}>\n` : ""}${options.preview ? "Design preview\n\n" : ""}${targetName(targetOrigin)}\n\n**${plain(finding.title.replace(/\s+/g, " "), 180)}**${finding.impact ? "\n\n" + plain(finding.impact, 180) : ""}`,
       ),
-      row([
-        link(
-          "View evidence",
-          `${origin.replace(/\/$/, "")}/#finding/${finding.duplicateOf || finding.id}`,
-        ),
-      ]),
+      row([link("View evidence", evidenceUrl)]),
     ],
     allowed_mentions: {
       parse: [] as string[],
@@ -113,17 +109,24 @@ export function renderDiscordFinding(
   run: Run,
   origin: string,
   part: "summary" | "detail",
-  options: { preview?: boolean; mentionId?: string; imageName?: string } = {},
+  options: {
+    links?: MessageLinks;
+    preview?: boolean;
+    mentionId?: string;
+    imageName?: string;
+  } = {},
 ) {
   const base = origin.replace(/\/$/, "");
-  const evidenceUrl = `${base}/#finding/${finding.duplicateOf || finding.id}`;
+  const evidenceUrl =
+    options.links?.url("finding", finding.duplicateOf || finding.id) ??
+    `${base}/#finding/${finding.duplicateOf || finding.id}`;
   const preview = options.preview ? "Design preview\n\n" : "";
   const components: object[] = [];
   if (part === "summary")
     return renderDiscordFindingSummary(
       finding,
       run.snapshot.project.origin,
-      origin,
+      evidenceUrl,
       options,
     );
   components.push(
@@ -167,7 +170,10 @@ export function renderDiscordFinding(
             },
           ]
         : []),
-      link("Open in Lux", `${base}/#run/${run.id}`),
+      link(
+        "Open in Lux",
+        options.links?.url("run", run.id) ?? `${base}/#run/${run.id}`,
+      ),
     ]),
   );
   return {

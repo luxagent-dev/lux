@@ -38,6 +38,47 @@ export async function openManualAgentEditor(page: Page, touch = false) {
   await page.locator("#editor").waitFor();
 }
 
+/** Opens one setting in the agent window and returns the panel of its fields. */
+export async function openAgentSetting(page: Page, label: string) {
+  const panel = page.getByRole("dialog", { name: label, exact: true });
+  if (!(await panel.count()))
+    await page
+      .locator("#editor")
+      .getByRole("button", { name: new RegExp(`^${label}: `) })
+      .click();
+  await panel.waitFor();
+  return panel;
+}
+
+/** Closes the open setting. The agent window stays. */
+export async function closeAgentSetting(page: Page) {
+  await page.keyboard.press("Escape");
+  await page.locator(".arc-popover").waitFor({ state: "detached" });
+  await page.locator("#editor").waitFor();
+}
+
+export async function nameAgent(page: Page, name: string) {
+  const panel = await openAgentSetting(page, "Agent name");
+  await panel.getByRole("textbox").fill(name);
+  await closeAgentSetting(page);
+}
+
+/** Picks a model by its name. `show` opens the models that start hidden. */
+export async function chooseAgentModel(
+  page: Page,
+  name: string,
+  show?: "Show smaller models" | "Show older models",
+) {
+  await page.locator("#f-model").click();
+  const menu = page.getByRole("menu");
+  if (show) await menu.getByRole("menuitem", { name: show }).click();
+  await menu
+    .getByRole("menuitemradio")
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .click();
+  await menu.waitFor({ state: "detached" });
+}
+
 export async function openAgentActions(page: Page, name: string) {
   await page
     .getByRole("button", { name: `Actions for ${name}`, exact: true })

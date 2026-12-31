@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
+import { connectGithub } from "./connect-github.ts";
 import { ServiceLogo } from "./icons.tsx";
 import type { RequestFn } from "./model.ts";
 import {
-  connectGithub,
   REPOSITORY_EXAMPLE,
   repositoryAddressError,
   typedRepository,
@@ -16,9 +16,13 @@ export function FirstInvestigation({
   request,
   open,
   canConnect,
+  agentsPage,
+  restarting,
 }: {
   /** Only some roles may connect GitHub. Others can use what is connected. */
   canConnect: boolean;
+  agentsPage?: boolean;
+  restarting?: boolean;
   request: RequestFn;
   /** Opens the form, on this repository or on the choice of one. */
   open: (choice?: RepositoryChoice) => void;
@@ -39,7 +43,8 @@ export function FirstInvestigation({
   }, [request]);
   // The button keeps its place while Lux learns whether GitHub is connected.
   const connected = Boolean(github?.configured && github.installations.length);
-  const offered = canConnect ? !github || github.configured : connected;
+  const offered =
+    !restarting && (canConnect ? !github || github.configured : connected);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -71,7 +76,7 @@ export function FirstInvestigation({
           className="primary-action"
           icon={<ServiceLogo service="github" />}
           disabled={!github}
-          onClick={() => (connected ? open() : connectGithub())}
+          onClick={() => (connected ? open() : connectGithub(agentsPage))}
         >
           {connected ? "Choose a repository" : "Connect GitHub"}
         </Button>

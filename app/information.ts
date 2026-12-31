@@ -1,11 +1,8 @@
-import { pricingSummary } from "./pricing-content.ts";
-
-// The words of the information pages. The pricing page's own words are in
-// pricing-content.ts.
-export const SUPPORT_EMAIL = "holtzapplegavin@gmail.com";
+// The words of the information pages.
+export { SUPPORT_EMAIL } from "../src/hosted-service.ts";
 
 // The day the Privacy and Terms text on the site last changed.
-const POLICIES_UPDATED = "Last updated December 28, 2026";
+const POLICIES_UPDATED = "Last updated December 29, 2026";
 
 export type PublicPage = {
   title: string;
@@ -14,88 +11,110 @@ export type PublicPage = {
   intro: string;
   /** What search results and link previews say. */
   description: string;
-  sections: [string, ...(string | string[])[]][];
+  sections: [string, ...(string | string[] | { rows: [string, string][] })[]][];
 };
 
 export const informationPages: Record<string, PublicPage> = {
-  pricing: {
-    title: "Pricing",
-    intro: "",
-    description: pricingSummary,
-    sections: [],
-  },
   privacy: {
     title: "Privacy",
     updated: POLICIES_UPDATED,
-    intro: "",
+    intro: "What Lux collects, how we use it, and the choices you have.",
     description:
       "What Lux stores when it tests your app, which services receive it, how long it is kept, and when Lux staff can see a run.",
     sections: [
+      ["Information we collect"],
       [
-        "Account and payment data",
-        [
-          "Clerk handles account sign-in.",
-          "If you use your own model key, that provider bills runs to your account.",
-          "If you pay with Lux credits, the provider bills Lux, and Lux charges your credits for the run.",
-          "Stripe takes payments for credits. It receives your card details, account ID, and purchases, and the billing details a company workspace adds.",
-          "Metronome tracks your credits. It receives your account ID, purchases, run IDs, and what Lux charged for each run.",
-          "Lux stores account identifiers, run usage, credit purchases, and email addresses, including those of people you invite or add to alerts.",
-        ],
+        "Account and payments",
+        "We store account identifiers, email addresses, run usage, and credit purchases. This includes the email addresses of people you invite or add to alerts.",
+        "If you use your own model key, the provider bills you. If you use Lux credits, Anthropic bills us and we charge your credits for the run.",
+        "You enter your card details on Stripe’s checkout page. Stripe receives your account ID, purchases, and any company billing details you add. Metronome tracks credits using your account ID, purchases, run IDs, and charges.",
       ],
       [
-        "Test data and evidence",
-        "Lux stores project URLs, tasks, agent settings, files you upload, run activity, and findings. Evidence can include the agent's instructions, messages, and commands with their results, and page text, screenshots, recordings, network responses, and test results from the app you test.",
+        "Projects and runs",
+        "We store project URLs, tasks, agent settings, files you upload, run activity, and findings, which can quote your code. Run evidence can include agent instructions, messages, commands and their results, page text, screenshots, recordings, network responses, and test results.",
       ],
       [
         "GitHub",
+        "If you give Lux a public repository, the agent copies it into its sandbox. Code it reads can appear in run evidence. Lux reads files from GitHub to check code quoted in findings.",
+        "When you connect GitHub, we store the account or organization name, your GitHub user ID, the installation ID, and an encrypted access token. We also store the encrypted refresh token and expiry time if GitHub provides them. Lux acts as you to list repositories, read code, branches, pull requests and comments, and make changes you authorize. For reviews, we also read author names, feedback, pictures, videos, and commit check results. GitHub tells us about changes to repository access and sends deployment details, including the repository, commit, environment, status, and URL.",
+        "For preview checks, the agent receives the pull request title, description, and code changes. Lux clears its working copy of the description and changes after the check. Copies in run evidence stay until that evidence is deleted. Lux comments on the pull request with the results. Anyone with a link to a picture in the comment can open it.",
+        "For draft fixes, the agent works on a copy of a public repository. Lux publishes a branch and a draft pull request with the changes and before-and-after pictures or videos. Anyone can see them.",
+      ],
+      [
+        "How we use information",
+        "We use information to:",
         [
-          "If you name a public repository as a project's source, the agent copies its code into its sandbox and reads it there. Code it reads can be saved in the run's evidence.",
-          "If you connect GitHub, Lux stores the name of the GitHub account or organization you connect, your GitHub user ID, and an encrypted access token. Lux uses the token to list your repositories, read repositories and pull requests, and do what you turn on or choose in Lux. It acts as you on GitHub. GitHub also tells Lux about new deployments.",
-          "If you turn on preview checks, Lux gives the agent the pull request's title, description, and code changes. When the check ends, Lux clears its working copy of the description and changes. A copy stays in the run's evidence until that evidence is deleted. Lux posts the result as a comment on the pull request. Anyone with the link to a picture in that comment can open it.",
-          "If you turn on draft fixes, the agent works on a copy of the repository. Lux adds a branch and a draft pull request with the code change and a picture or video from before and after the fix. The repository is public, so anyone can see them.",
-          "Disconnect GitHub in Settings to delete the access token. Pull requests and comments stay on GitHub.",
+          "run Lux and show you the results",
+          "process payments and prevent abuse",
+          "provide support and send service messages",
+          "maintain, develop, and improve Lux",
         ],
       ],
       [
-        "Service providers",
-        [
-          "The provider of the model you choose hosts the agents that process test tasks, selected access credentials, code, and target data: OpenAI for GPT models, Anthropic for Claude models, and Google for Gemini models. Runs paid with Lux credits use Anthropic, through Lux's account.",
-          "For hosted runs, the same provider also hosts the sandbox. For Gemini runs, Vercel hosts the isolated browser, which receives the target data and selected access credentials.",
-          "Vercel serves the app.",
-          "Neon hosts the database. It holds accounts, projects, runs, findings, uploaded files, encrypted credentials, and a summary of each piece of evidence.",
-          "AWS S3 stores evidence and database backups.",
-          "Lux may send its service logs to Axiom. They can include account and run IDs, page addresses, browser details, and error messages.",
-          "Resend sends emails from Lux. It receives the address and the message, which can describe a finding.",
-          "If you connect Slack, Discord, Linear, Jira, GitHub, or a webhook address, it receives the findings and run updates you choose to send there.",
-          "MCP servers you add to a project receive what the agent sends them. Coding agents you connect can read what you allow in Lux.",
-        ],
-        "Information sent to these services is subject to their data policies.",
+        "Improving Lux",
+        "We may use information about how you use Lux, including feedback and interactions with Lux in connected services such as GitHub, to maintain, develop, and improve it. We do not use code from private repositories for this unless you agree.",
       ],
       [
-        "Credentials and access",
-        "Saved model keys, target credentials, and access tokens are encrypted. Agents and browsers for a run receive the selected credentials for their assigned project. Use test accounts with only the access the test needs.",
+        "Who receives information",
+        "We share information with the companies that help us run Lux:",
+        {
+          rows: [
+            ["Purpose", "Company"],
+            [
+              "AI models",
+              "OpenAI for GPT, Anthropic for Claude, or Google for Gemini",
+            ],
+            ["Sign-in", "Clerk"],
+            [
+              "Hosting and storage",
+              "Vercel serves Lux. Neon stores account and project data, runs, findings, uploaded files, encrypted credentials, and evidence summaries. AWS S3 stores evidence and database backups.",
+            ],
+            ["Payments and credits", "Stripe and Metronome"],
+            [
+              "Email",
+              "Resend receives the address and message, which can describe a finding or be a report you send Lux support.",
+            ],
+            [
+              "Logs",
+              "Axiom may receive service logs with account and run IDs, page addresses, browser details, and errors.",
+            ],
+            [
+              "Services you connect",
+              "GitHub, Slack, Discord, Linear, Jira, and webhooks receive the findings and run updates you choose to send.",
+            ],
+          ],
+        },
+        "The model provider hosts the agent and, for hosted runs, its sandbox. It processes tasks, code, selected credentials, and data from the app you test. For Gemini runs, Vercel also hosts the isolated browser, which receives app data and selected credentials.",
+        "MCP servers you add receive what the agent sends them. Connected coding agents can read what you allow in Lux. Each service’s data policies apply.",
+      ],
+      [
+        "Security and access",
+        "We encrypt saved model keys, target credentials, and access tokens. Agents and browsers receive the credentials you select for their project. Use test accounts with only the access the test needs.",
       ],
       [
         "Lux support",
-        [
-          "To keep the service working, Lux staff can see service logs, when a run started and ended, why it ended, its model, and its cost.",
-          "For each account, they can also see its ID, which model providers it has keys for, how many projects, runs, connected coding agents, and API tokens it has, and when it was last active.",
-          "Lux staff can open a run's tasks, activity, evidence, and findings in Lux only after you allow it for that run.",
-          "You choose how long access lasts, up to 7 days. You can end it early and see what support opened.",
-        ],
+        "To keep the service working, Lux staff can see service logs, errors, run times, status, stop reasons, models, and estimated costs. They can see account IDs, last activity, which providers have keys, and counts of projects, runs, connected coding agents, and API tokens.",
+        "To open a run’s tasks, activity, evidence, and findings in Lux, support needs permission for that run. You control access in a personal workspace. In a company workspace, an admin controls it. Whoever grants access can choose up to 7 days, end it early, and see what support opened.",
       ],
       [
-        "Retention and requests",
+        "How long we keep information",
+        "Run evidence expires 30 days after a run ends by default. We remove expired evidence during cleanup. Run records, activity, and findings, including quoted code, stay.",
+        "When a hosted run ends, Lux asks the model provider to delete the session. Providers may keep records on their own schedules.",
+        "For Gemini runs, Lux also keeps an encrypted copy of the agent's session until the run or the account is deleted.",
+        "A company workspace admin can delete a run’s activity, evidence, and findings. Usage, payment, and security records stay.",
+        "When you delete your account, Lux stops your runs and removes your saved keys, credentials, uploaded files, and personal connections during cleanup. Your projects, agents, runs, findings, and payment records stay, as do company workspaces. Evidence follows its retention period.",
+        "A GitHub connection you made in a company workspace stays until someone disconnects it there or you revoke Lux on GitHub.",
+        "Deleted evidence and records can remain in backups for a limited time.",
+      ],
+      [
+        "Your choices",
         [
-          "Evidence is kept for 30 days by default. Account settings can change this to between 1 and 365 days.",
-          "Evidence removal does not remove run records, activity, or findings.",
-          "An admin of a company workspace can delete a run's activity, evidence, and findings. Usage, payment, and security records stay.",
-          "When an account is deleted, Lux stops its runs and deletes its saved keys, credentials, files, and connections. Its projects, agents, runs, findings, and payment records stay, and so do company workspaces. Evidence is deleted when its period ends.",
-          "Deleted evidence and records can stay in backups for a limited time.",
-          "When a hosted run ends, Lux asks the model provider to delete its session. Provider records can have separate retention periods.",
-          "Contact support for account or data requests.",
+          "Disconnecting GitHub in Connections removes the tokens Lux saved for that workspace. Pull requests and comments stay on GitHub.",
+          "You or your company workspace admin can set evidence retention to 1–365 days. A shorter period applies to past runs. Extending it cannot restore deleted evidence.",
+          "Delete your account or [contact support](/support) to request a copy or deletion of your data.",
         ],
       ],
+      ["Changes to this page", "We may update this page as Lux changes."],
     ],
   },
   terms: {
@@ -111,7 +130,7 @@ export const informationPages: Record<string, PublicPage> = {
       ],
       [
         "GitHub repositories",
-        "Connect GitHub, preview checks, or draft fixes only for repositories you own or have permission to change this way. Lux adds comments, branches, and draft pull requests there under your GitHub account. You decide what to merge.",
+        "Connect GitHub, preview checks, or draft fixes only for repositories you own or have permission to change this way. Lux adds comments there under your GitHub account. The Lux GitHub app adds branches and draft pull requests under its own name. You decide what to merge.",
       ],
       [
         "Your test scope",
@@ -138,50 +157,39 @@ export const informationPages: Record<string, PublicPage> = {
   support: {
     title: "Support",
     intro: "",
-    description:
-      "How to start a first Lux run, what Lux can check, what a run costs, and how to report a problem.",
-    sections: [
-      [
-        "Prepare a first run",
-        "[Choose a public GitHub repository](/guides/investigate-a-repository) and your limits. Lux decides where to look. Pay with Lux credits or your own OpenAI, Anthropic, or Google key. Then start one run and review its findings.",
-        "To check a running app, add the address of one you own or are allowed to test, and a test login if it needs one.",
-      ],
-      [
-        "What Lux can check",
-        "Lux reads the code in public GitHub repositories. It doesn't run the code, and it can't read private repositories yet. It can also test running web apps, HTTP APIs, MCP servers, and CLIs.",
-        "Tests of a running app use Chromium. Password logins can use saved test credentials. Private networks and sign-in challenges that need human help are outside the hosted pilot.",
-      ],
-      [
-        "Costs and limits",
-        "Lux credits pay for model use and hosted sandbox time. If you use your own key, your provider bills you directly. Cost limits are projected stop thresholds, not hard billing caps. Preflight checks key access, target access, and available account and platform capacity.",
-      ],
-      [
-        "Review a result",
-        "A bug from code shows its root cause and the lines that are wrong. Lux has read it, not reproduced it. In a running app, the agent reproduces a bug before it reports it. If a second agent has checked the bug too, the finding says what it saw. Reproduce the bug before you accept a fix. A finished run does not mean that everything was covered.",
-      ],
-      [
-        "Draft fixes",
-        "Automatic draft fixes open draft PRs in the public GitHub repository you choose for each project. The repository must hold a web app, because Lux tests the fix in a browser. Review changes and their checks before merging.",
-      ],
-      [
-        "Report a problem",
-        "To let support read a run, ask your agent to allow support access for it. You approve the request and choose how long it lasts.",
-        "Include the run link, what you expected, and what happened. For a billing question, include the purchase or run reference.",
-      ],
-    ],
+    description: "How to reach Lux support.",
+    sections: [],
   },
 };
+
+const subheadings = new Set([
+  "Account and payments",
+  "Projects and runs",
+  "GitHub",
+  "Improving Lux",
+  "Lux support",
+]);
+
+export function sectionHeading(title: string) {
+  const id = title.toLowerCase().replaceAll(" ", "-");
+  return { title, id, subheading: subheadings.has(title) };
+}
+
+export function blockMarkdown(block: PublicPage["sections"][number][number]) {
+  if (typeof block === "string") return block;
+  if (Array.isArray(block)) return block.map((text) => `- ${text}`).join("\n");
+  const [head, ...rows] = block.rows;
+  return [head!, ["---", "---"], ...rows]
+    .map((row) => `| ${row.join(" | ")} |`)
+    .join("\n");
+}
 
 export function sectionMarkdown([
   title,
   ...blocks
 ]: PublicPage["sections"][number]) {
   return [
-    `## ${title}`,
-    ...blocks.map((block) =>
-      typeof block === "string"
-        ? block
-        : block.map((text) => `- ${text}`).join("\n"),
-    ),
+    `${sectionHeading(title).subheading ? "###" : "##"} ${title}`,
+    ...blocks.map(blockMarkdown),
   ].join("\n\n");
 }

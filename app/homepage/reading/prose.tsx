@@ -5,10 +5,12 @@ import { CodeBlock } from "./code-block.tsx";
 
 /** The longest line of text on a page people read. */
 export const MEASURE = "max-w-[40rem]";
+/** The column of a page with nothing beside it. */
+export const COLUMN = `reading-column mx-auto ${MEASURE}`;
 export const TEXT = "text-[1.125rem] leading-[1.75rem] text-[#c4c4c2]";
 export const HEADING =
   "serif mt-14 scroll-mt-28 text-[1.875rem] leading-[1.12] text-ink outline-none lg:mt-16";
-export const SUBHEADING = "mt-10 text-[1.125rem] font-[650] leading-6 text-ink";
+const SUBHEADING = "mt-10 text-[1.125rem] font-[650] leading-6 text-ink";
 export const LINK =
   "rounded-[0.25rem] font-medium text-[#ededeb] underline decoration-white/25 underline-offset-[0.1875rem] transition-colors hover:decoration-white/80";
 const LIST = "mt-4 flex flex-col gap-2 pl-5 marker:text-[#858585] [&_p]:mt-0";
@@ -29,7 +31,7 @@ const components: Components = {
     </PublicLink>
   ),
   code: ({ children }) => (
-    <code className="rounded-[0.25rem] bg-white/[0.07] px-[0.3em] py-[0.1em] font-mono text-[0.95em] text-ink [overflow-wrap:anywhere]">
+    <code className="rounded-[0.25rem] bg-white/[0.07] px-[0.3em] py-[0.1em] font-mono text-[0.95em] whitespace-nowrap text-ink">
       {children}
     </code>
   ),

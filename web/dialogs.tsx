@@ -10,6 +10,7 @@ import {
   MODELS,
   PROVIDERS,
   modelProvider,
+  providerKeyName,
   type ModelId,
   type ProviderId,
 } from "../src/models.ts";
@@ -35,7 +36,7 @@ import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Select } from "@cloudflare/kumo/components/select";
-import type { Run, PaymentMethod } from "../src/domain.ts";
+import type { Agent, Run, PaymentMethod } from "../src/domain.ts";
 type StartResponse = Run | { queued: true; agentId: string };
 import type {
   Account,
@@ -100,6 +101,91 @@ export function ConfirmDialog({
           </>
         }
       />
+    </Dialog.Root>
+  );
+}
+
+/** Offered when an agent needs a key nobody saved and credits could pay for a
+ * Claude model instead. Nothing changes until the person chooses. */
+export function SwitchModelDialog({
+  agent,
+  model,
+  addKey,
+  switched,
+  request,
+  close,
+}: {
+  agent: Pick<Agent, "id" | "model" | "cronExpression" | "intervalMinutes">;
+  model: ModelId;
+  addKey?: () => void;
+  switched: () => void;
+  request: RequestFn;
+  close: () => void;
+}) {
+  const current = agent.model ?? DEFAULT_MODEL;
+  const provider = PROVIDERS[modelProvider(current)];
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const change = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      await request(`/api/agents/${agent.id}`, "PATCH", { model });
+      switched();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not switch the model.",
+      );
+      setSaving(false);
+    }
+  };
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      disablePointerDismissal={saving}
+    >
+      <DialogFrame
+        id="switch-model-dialog"
+        title="Use Claude with Lux credits?"
+        onClose={close}
+        footer={
+          <>
+            {addKey ? (
+              <Button variant="secondary" disabled={saving} onClick={addKey}>
+                Add {provider} key
+              </Button>
+            ) : null}
+            <Button
+              className="primary-action"
+              disabled={saving}
+              onClick={() => void change()}
+            >
+              {saving ? "Switching…" : "Switch to Claude"}
+            </Button>
+          </>
+        }
+      >
+        <p>
+          This agent runs on {MODELS[current].name}, which needs{" "}
+          {providerKeyName(modelProvider(current))}. Lux credits only pay for
+          Claude.
+        </p>
+        <p className="hint">
+          Switching changes this agent to {MODELS[model].name} for all its runs.
+          You review the cost before anything starts.
+          {agent.cronExpression || agent.intervalMinutes
+            ? " Its schedule won’t use credits until you choose them in the agent’s settings."
+            : ""}
+        </p>
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </DialogFrame>
     </Dialog.Root>
   );
 }

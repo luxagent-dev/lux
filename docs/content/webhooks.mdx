@@ -1,0 +1,75 @@
+---
+title: Webhooks
+description: Send new bugs and run events to your own service or GitHub Actions.
+---
+
+Open **Workspace settings** and select **Connections**. In a company workspace, only [an administrator](/members#roles) can change these.
+
+## Your own service
+
+Choose **Webhook**, then **User automation**, and enter an HTTPS address and a signing secret of at least 16 characters. Lux sends a `POST` request with JSON:
+
+```json
+{
+  "id": "6f1d2c3b-0a9e-4d8c-b7a6-5f4e3d2c1b0a",
+  "type": "finding.confirmed",
+  "createdAt": "2027-01-11T09:42:00.000Z",
+  "finding": {
+    "id": "3c2b1a09-8f7e-4d6c-9b5a-4c3d2e1f0a9b",
+    "title": "Editing an order applies its discount twice",
+    "severity": "high",
+    "suggestedFix": "Apply the discount to the items, not to the saved total."
+  },
+  "run": { "id": "0d9b7a52-6f0e-4c1f-9a55-3f1f0c6f2b11" },
+  "project": {
+    "id": "7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918",
+    "name": "acme/storefront",
+    "origin": "https://github.com/acme/storefront"
+  }
+}
+```
+
+This leaves some fields out. `finding.url` opens the finding in Lux.
+
+| Type | When |
+| --- | --- |
+| `finding.confirmed`, `finding.suspected` | A new bug. Treat both the same |
+| `finding.reopened` | A bug came back after a fix |
+| `finding.not_reproduced` | The second agent couldn't confirm a bug you already got |
+| `run.failed` | A run failed |
+| `schedule.completed` | A schedule reached its end |
+| `cost.threshold` | The month passed your cost alert |
+
+Runs and schedules are only sent for agents that have them turned on under **Alerts** in the agent's settings.
+
+### Check that it came from Lux
+
+`X-Lux-Signature` is `sha256=` and the HMAC-SHA256 of the timestamp, a period and the body, with your secret as the key. Use the body exactly as it arrived.
+
+```js
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+function fromLux(headers, body, secret) {
+  const signed = `${headers["x-lux-timestamp"]}.${body}`;
+  const expected = `sha256=${createHmac("sha256", secret).update(signed).digest("hex")}`;
+  const received = headers["x-lux-signature"] ?? "";
+  return (
+    received.length === expected.length &&
+    timingSafeEqual(Buffer.from(received), Buffer.from(expected))
+  );
+}
+```
+
+If your service doesn't answer, Lux tries up to five times. `X-Lux-Delivery` stays the same each time, so you can skip one you already have.
+
+## GitHub Actions
+
+Choose **Webhook**, then **GitHub Actions**, and enter the repository and a GitHub access token that may write its contents. Lux sends a `repository_dispatch` event. Its name is the type with `lux_` in front and underscores for periods:
+
+```yaml
+on:
+  repository_dispatch:
+    types: [lux_finding_confirmed, lux_finding_suspected]
+```
+
+The JSON above is in `github.event.client_payload`.

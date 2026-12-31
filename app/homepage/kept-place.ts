@@ -1,20 +1,31 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect } from "react";
 
-/** The server's name for the homepage never shows in the address. */
-const address = (path: string) => (path === "/signed-out" ? "/" : path);
+// Chrome can drop a smooth scroll while it is still painting a jump. Let the
+// browser go straight to the section until it has drawn the new position.
+let painted = 0;
+function afterScroll() {
+  const top = scrollY;
+  requestAnimationFrame(() => requestAnimationFrame(() => (painted = top)));
+}
 
-/**
- * A scroll that is still running would go on in the next page. Firefox stops one only for a
- * scroll that moves.
- */
+export function smoothSectionLink() {
+  const root = document.documentElement;
+  root.toggleAttribute("data-smooth", painted === scrollY);
+  // Only the link should scroll smoothly. Focus and Back can follow at once.
+  requestAnimationFrame(() => root.removeAttribute("data-smooth"));
+}
+
+// Firefox lets a smooth scroll run on into the next page unless the position changes.
 export function holdStill() {
-  document.documentElement.removeAttribute("data-smooth");
   const top = scrollY;
   scrollTo({ top: top ? top - 1 : 1, behavior: "instant" });
   scrollTo({ top, behavior: "instant" });
 }
 
-/** The page the server sent is on screen. */
+// A link can take time to open. Keep following the scroll until the page
+// changes, without writing to history on every frame.
+const moving = new Map<number, number>();
+
 let started = false;
 
 /** The browser loaded this page for Back or Forward. */
@@ -28,94 +39,86 @@ function cameBack() {
   }
 }
 
-/**
- * Back and Forward return to the place the visitor left, as they do between separate pages.
- *
- * The browser puts the place back while the page being left is still on screen, and stops at the
- * end of that page if it is shorter. So each history entry carries its place, and it is put back
- * again once the page is drawn. Reloads and returns from other sites are the browser's alone.
- */
 export function useKeptPlace(path: string) {
-  const shown = useRef(path);
-  /** What Next.js needs to draw this page. A link to a section makes an entry without it. */
-  const page = useRef<object | null>(null);
-  /** False from Back or Forward until its page is drawn. */
-  const drawn = () => address(shown.current) === location.pathname;
-
   useLayoutEffect(() => {
-    shown.current = path;
-    const fresh = !started;
-    started = true;
-    // The browser puts the place of a page it loads back by itself, but Firefox takes the place of
-    // the wrong step when a visitor goes back several steps over another site.
-    if (fresh && !cameBack()) return;
-    if (!drawn()) return;
-    const top = history.state?.top;
-    if (typeof top === "number") scrollTo({ top, behavior: "instant" });
-    // Chrome adds the last frame of a smooth scroll to the place this page starts at. Next.js
-    // sets that place right after this.
-    let frame = 0;
-    queueMicrotask(() => {
-      const place = scrollY;
-      frame = requestAnimationFrame(() =>
-        scrollTo({ top: place, behavior: "instant" }),
-      );
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [path]);
+    const address = path === "/signed-out" ? "/" : path;
+    const here = () => location.pathname === address;
+    const page = history.state;
+    // Next can replace an early link's address on its first render. The
+    // browser still marks the section it followed. Keep that same entry.
+    if (!started && here()) {
+      const id = document.querySelector(":target")?.id;
+      if (id && location.hash !== `#${id}`)
+        history.replaceState(page, "", `#${id}`);
+    }
+    // The browser can only scroll to the end of the shorter page until
+    // Next has drawn this one.
+    const top = moving.get(page?.place) ?? page?.top;
+    // On reload the browser may have restored the page before we could
+    // hear a scroll. Only wait for a new paint when we move it ourselves.
+    if (typeof top === "number" && here() && (started || cameBack())) {
+      scrollTo({ top, behavior: "instant" });
+      afterScroll();
+    } else painted = scrollY;
 
-  useEffect(() => {
+    // Chrome can carry the last frame of a smooth scroll onto the next
+    // page. Keep the position Next chooses after its layout effects.
+    let frame = 0;
+    if (started)
+      queueMicrotask(() => {
+        const start = scrollY;
+        frame = requestAnimationFrame(() =>
+          scrollTo({ top: start, behavior: "instant" }),
+        );
+      });
+    started = true;
+
     let timer = 0;
-    let saves: number[] = [];
     const save = () => {
       clearTimeout(timer);
-      if (!drawn()) return;
-      if (history.state?.__NA) page.current = history.state;
-      else if (!page.current) return;
-      if (history.state?.top === scrollY) return;
-      // Safari allows 100 changes in ten seconds, and Next.js fails without one for its next link.
-      const now = performance.now();
-      saves = saves.filter((at) => now - at < 10_000);
-      if (saves.length >= 80) {
-        timer = window.setTimeout(save, 1000);
-        return;
-      }
-      saves.push(now);
+      if (!here()) return;
+      const state = history.state;
+      moving.delete(state?.place);
+      if (state?.top === scrollY || (!state && !page)) return;
       try {
-        history.replaceState({ ...page.current, top: scrollY }, "");
+        history.replaceState(
+          {
+            ...(state ?? page),
+            place: state?.place ?? Math.random(),
+            top: scrollY,
+          },
+          "",
+        );
       } catch {
-        // Safari refuses many changes in a row. The browser's own place is still there.
+        // Safari can refuse a burst of history writes. Let the link open.
       }
     };
-    let clicked = -1000;
     const onClick = (event: MouseEvent) => {
-      const link = (event.target as Element).closest?.("a");
-      if (link && !link.getAttribute("href")?.startsWith("#"))
-        clicked = performance.now();
-      save();
+      if (event.target instanceof Element && event.target.closest("a")) save();
     };
     const onScroll = () => {
+      if (!here()) return;
+      afterScroll();
+      const place = history.state?.place;
+      if (place !== undefined) moving.set(place, scrollY);
       clearTimeout(timer);
-      // A scroll that is still running goes on a little after a link is pressed.
-      if (performance.now() - clicked < 300) save();
-      // Saving less often after many saves leaves room for the save when a link is pressed.
-      else timer = window.setTimeout(save, saves.length < 20 ? 100 : 500);
+      timer = window.setTimeout(save, 200);
     };
-    const onPop = () => {
+    const onPop = (event: PopStateEvent) => {
       clearTimeout(timer);
-      if (!drawn()) holdStill();
-      else if (!history.state) save();
+      if (!here()) holdStill();
+      // A native section entry needs the page data Next uses on Back.
+      else if (!event.state) save();
     };
-    // Saving here would replace the place the browser is about to put back.
-    if (history.state?.__NA) page.current = history.state;
+    window.addEventListener("popstate", onPop);
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("click", onClick, { capture: true });
-    window.addEventListener("popstate", onPop);
     return () => {
       clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      window.removeEventListener("popstate", onPop);
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("click", onClick, { capture: true });
-      window.removeEventListener("popstate", onPop);
     };
-  }, []);
+  }, [path]);
 }

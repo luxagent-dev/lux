@@ -2322,7 +2322,7 @@ export function createServer(db: Db, onChange: () => void) {
       );
       ensure(
         !known?.private,
-        `Lux can't read ${repository}. Check its name and that it is public.`,
+        `Lux can't read ${repository}. Check its name. If it is private, it must be added from your connected GitHub account.`,
         409,
       );
       // The demo asks GitHub nothing, so it can't name another repository's
@@ -2433,6 +2433,12 @@ export function createServer(db: Db, onChange: () => void) {
       return json({ requested: true });
     if (path === "/api/account/launch-defaults") {
       if (method === "PATCH" || method === "PUT") {
+        ensure(
+          !input.applyToExistingAgents &&
+            input.confirmScheduleChanges === undefined,
+          "This action isn’t available in the demo.",
+          404,
+        );
         if (typeof input.model === "string")
           db.launchDefaults.model = currentModel(
             input.model as typeof db.launchDefaults.model,
@@ -2440,8 +2446,6 @@ export function createServer(db: Db, onChange: () => void) {
         if (typeof input.verificationMaxMinutes === "number")
           db.launchDefaults.verificationMaxMinutes =
             input.verificationMaxMinutes;
-        if (input.applyToExistingAgents)
-          for (const item of db.agents) item.model = db.launchDefaults.model;
         bump();
       }
       return json(db.launchDefaults);
@@ -2507,6 +2511,8 @@ export function createServer(db: Db, onChange: () => void) {
           .sort((x, y) => x.kind.localeCompare(y.kind))
           .map((hook) => webhookStatus(hook.kind)),
       );
+    if (path === "/api/account/webhook/recipients" && method === "GET")
+      return json({ recipients: [] });
     if (path === "/api/account/webhook") {
       if (method === "GET")
         return json(webhookStatus(db.webhooks[0]?.kind ?? ""));
@@ -2763,8 +2769,14 @@ export function createServer(db: Db, onChange: () => void) {
       const returnTo = target.searchParams.get("returnTo");
       if (!agentId && (returnTo === "reviews" || returnTo === "checks"))
         return { search: "", hash: returnTo };
-      if (!agentId && returnTo === "repositories")
-        return { search: "?github=repositories", hash: "findings" };
+      if (
+        !agentId &&
+        (returnTo === "repositories" || returnTo === "repositories-agents")
+      )
+        return {
+          search: "?github=repositories",
+          hash: returnTo === "repositories-agents" ? "agents" : "findings",
+        };
       const search = new URLSearchParams({ github: "connected" });
       if (agentId) search.set("agentId", agentId);
       return {

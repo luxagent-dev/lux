@@ -1,0 +1,19 @@
+name: Size
+on:
+  pull_request:
+    branches: [dev]
+permissions:
+  contents: read
+concurrency:
+  group: lux-size-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  size:
+    runs-on: ${{ vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: node scripts/ci-size.mjs --base "$(git rev-parse HEAD^1)"

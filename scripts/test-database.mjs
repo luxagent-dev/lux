@@ -2,6 +2,33 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { Pool } from "pg";
 
+// A pool keeps an unused connection open for 10 seconds, and a test file that
+// leaves its pool open would wait for that before it ends. A connection in use
+// still holds the file open.
+const pools = new Set();
+const open = new Map();
+const connect = Reflect.get(Pool.prototype, "connect");
+Pool.prototype.connect = function (...args) {
+  this.options.allowExitOnIdle = true;
+  if (!pools.has(this)) {
+    pools.add(this);
+    this.on("connect", (client) => open.set(client, Promise.withResolvers()));
+    this.on("remove", (client) => {
+      open.get(client)?.resolve();
+      open.delete(client);
+    });
+  }
+  return Reflect.apply(connect, this, args);
+};
+/** Closes the pools that a finished file left open, before its database goes. */
+export async function closePools() {
+  await Promise.all([...pools].map((pool) => pool.ending || pool.end()));
+  // A pool has ended before its connections have closed. Dropping the database
+  // then breaks them off, which fails the file.
+  for (const client of open.keys()) client.ref();
+  await Promise.all([...open.values()].map((closed) => closed.promise));
+}
+
 // Each Node test process owns its database. Schemas cannot isolate PostgreSQL's
 // database-wide advisory locks, including migrations, dispatch and admission.
 if (
@@ -35,6 +62,7 @@ if (
   // still removes the namespace after a forced exit or interrupted suite.
   process.once("beforeExit", () => {
     void (async () => {
+      await closePools();
       const cleanup = new Pool({ connectionString: controlURL, max: 1 });
       try {
         await cleanup.query(`DROP DATABASE ${name} WITH (FORCE)`);

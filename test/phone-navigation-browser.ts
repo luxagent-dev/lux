@@ -3,6 +3,7 @@
 // marks the wrong page; it shows on wide screens; the tab names the wrong page.
 // Real app, store and styles; workers are off, so no run work starts.
 // Evidence: test-results/phone-navigation/*.png and receipt.json.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -144,43 +145,42 @@ try {
         assert(near(button.left - buttons[index - 1]!.right, gap), "Even gaps");
     }
   };
-  for (const colorScheme of ["light", "dark"] as const)
-    for (const width of [320, 390]) {
-      const page = await browser.newPage({
-        viewport: { width, height: 800 },
-        colorScheme,
-        hasTouch: true,
-      });
-      await page.goto(`${app.origin}/#findings`);
-      const bar = page.getByRole("navigation", { name: "Mobile navigation" });
-      await fills(page, width, names);
-      for (const name of ["Agents", "Reviews", "Runs", "Findings"]) {
-        const button = bar.getByRole("link", { name, exact: true });
-        await button.tap();
-        await page.waitForFunction(
-          (title) => document.title === title,
-          `${name} · Lux`,
-        );
-        assert.equal(
-          await bar.locator("[aria-current=page]").innerText(),
-          name,
-        );
-      }
-      await page.screenshot({ path: `${output}/${colorScheme}-${width}.png` });
-      const report = await checkPage(page, policy);
-      assert.deepEqual(report.findings, [], `${colorScheme} ${width}`);
-      // Fewer buttons still fill the bar.
-      await bar
-        .getByRole("link", { name: "Reviews", exact: true })
-        .evaluate((button) => button.remove());
-      await fills(
-        page,
-        width,
-        names.filter((name) => name !== "Reviews"),
+  for (const [colorScheme, width] of releaseCases(
+    ["light", "dark"] as const,
+    [320, 390],
+  )) {
+    const page = await browser.newPage({
+      viewport: { width, height: 800 },
+      colorScheme,
+      hasTouch: true,
+    });
+    await page.goto(`${app.origin}/#findings`);
+    const bar = page.getByRole("navigation", { name: "Mobile navigation" });
+    await fills(page, width, names);
+    for (const name of ["Agents", "Reviews", "Runs", "Findings"]) {
+      const button = bar.getByRole("link", { name, exact: true });
+      await button.tap();
+      await page.waitForFunction(
+        (title) => document.title === title,
+        `${name} · Lux`,
       );
-      checks.push(`${colorScheme}-${width}`);
-      await page.close();
+      assert.equal(await bar.locator("[aria-current=page]").innerText(), name);
     }
+    await page.screenshot({ path: `${output}/${colorScheme}-${width}.png` });
+    const report = await checkPage(page, policy);
+    assert.deepEqual(report.findings, [], `${colorScheme} ${width}`);
+    // Fewer buttons still fill the bar.
+    await bar
+      .getByRole("link", { name: "Reviews", exact: true })
+      .evaluate((button) => button.remove());
+    await fills(
+      page,
+      width,
+      names.filter((name) => name !== "Reviews"),
+    );
+    checks.push(`${colorScheme}-${width}`);
+    await page.close();
+  }
   // A phone zoomed in has no room for one row: three buttons, then the rest.
   const zoomed = await browser.newPage({
     viewport: { width: 280, height: 600 },

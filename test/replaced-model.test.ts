@@ -27,6 +27,8 @@ test(
       CLERK_WEBHOOK_SIGNING_SECRET: "offline",
       VERCEL: "1",
     });
+    const user = `user_replaced_${randomUUID().replaceAll("-", "")}`;
+    const fixtureFetch = globalThis.fetch;
     const asked: string[] = [];
     t.mock.method(
       globalThis,
@@ -34,8 +36,10 @@ test(
       async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         const request = new Request(input, init);
         const url = new URL(request.url);
-        assert.equal(url.hostname, "generativelanguage.googleapis.com");
         assert.equal(request.method, "GET", "A test must not start paid work.");
+        if (url.href === `https://api.clerk.com/v1/users/${user}`)
+          return fixtureFetch(request);
+        assert.equal(url.hostname, "generativelanguage.googleapis.com");
         const model = /\/models\/([^/]+)$/.exec(url.pathname)?.[1];
         if (model) asked.push(model);
         return model === ARGON
@@ -44,14 +48,12 @@ test(
       },
     );
     const f = await enterpriseFixture("replaced-model");
-    const person = () => `user_replaced_${randomUUID().replaceAll("-", "")}`;
     const saveKey = (owner: string) =>
       f.pool.query(
         "INSERT INTO lux_provider_keys(owner,provider,value,validated) VALUES($1,'google',$2,true)",
         [owner, seal("google-offline", `${owner}:google`)],
       );
     try {
-      const user = person();
       const owner = `clerk:${user}`;
       await saveKey(owner);
       const call = async (
