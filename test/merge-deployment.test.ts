@@ -16,6 +16,8 @@ import { dispatch } from "../src/dispatch.ts";
 import { noHostedWorkers } from "../src/worker-host.ts";
 import { missingServices } from "../src/hosted-runs.ts";
 import { PostgresStore } from "../src/postgres.ts";
+import { PREFERRED_MODELS, type ProviderId } from "../src/models.ts";
+import { writeProviderKey } from "../src/provider-key-storage.ts";
 import { seal } from "../src/secrets.ts";
 
 test("production fix checks through GitHub and the dispatcher", async (t) => {
@@ -35,6 +37,8 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
     merge = "d".repeat(40);
   t.mock.method(S3Client.prototype, "send", async () => ({ Contents: [] }));
   let providerFailure: string | undefined;
+  let failAccess = false;
+  let refusals = 0;
   let duringComparison: (() => Promise<void>) | undefined;
   let revisionReads = 0,
     comparisons = 0,
@@ -63,6 +67,59 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
           id: url.pathname.split("/").at(-1),
           object: "model",
         });
+      }
+      if (
+        url.hostname === "generativelanguage.googleapis.com" ||
+        url.hostname === "api.anthropic.com"
+      ) {
+        const google = url.hostname === "generativelanguage.googleapis.com";
+        const model = url.pathname.includes("/models/");
+        if (!model)
+          assert.match(
+            url.pathname,
+            google ? /\/environments$/ : /\/sessions$/,
+          );
+        if (providerFailure && model !== failAccess) {
+          refusals++;
+          const denied = providerFailure === "permission_denied";
+          const limited = providerFailure === "rate_limit_exceeded";
+          const error = google
+            ? {
+                status: denied ? "PERMISSION_DENIED" : "RESOURCE_EXHAUSTED",
+                details: failAccess
+                  ? [
+                      {
+                        "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                        retryDelay: "30s",
+                      },
+                    ]
+                  : providerFailure === "ambiguous"
+                    ? []
+                    : [
+                        {
+                          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                          reason: providerFailure.toUpperCase(),
+                        },
+                      ],
+              }
+            : {
+                ...(providerFailure === "ambiguous"
+                  ? { details: { error_code: "insufficient_quota" } }
+                  : {}),
+                type:
+                  limited || providerFailure === "ambiguous"
+                    ? "rate_limit_error"
+                    : denied
+                      ? "permission_error"
+                      : "billing_error",
+              };
+          return Response.json({ error }, { status: denied ? 403 : 429 });
+        }
+        return Response.json(
+          model
+            ? { id: url.pathname.split("/").at(-1) }
+            : { data: [], next_page: null },
+        );
       }
       assert.equal(url.hostname, "api.github.com");
       if (url.pathname === "/repos/acme/shop/deployments/95") {
@@ -97,7 +154,11 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
       "UPDATE lux_records SET data=data || '{\"state\":\"completed\"}'::jsonb WHERE kind='run' AND data->>'state'='queued'",
     );
   });
-  const setup = async (company = false, sourceState = "completed") => {
+  const setup = async (
+    company = false,
+    sourceState = "completed",
+    provider: ProviderId = "openai",
+  ) => {
     const owner = company ? f.workspace : person();
     const store = new PostgresStore(owner, f.pool);
     const install = ++installation;
@@ -110,11 +171,14 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
       agentSchema.parse({
         projectId: project.id,
         mode: "vanilla",
+        model: PREFERRED_MODELS.find(([name]) => name === provider)?.[1],
         execution: "openai_hosted",
         task: "Check the shop.",
         maxCostCents: 500,
       }),
     );
+    if (provider !== "openai")
+      await writeProviderKey(store, provider, "default", "synthetic-key");
     await store.query(
       "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
       [owner, seal("sk-test-key", owner + ":openai")],
@@ -688,40 +752,57 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
       assert.equal(await due(), 0);
     },
   );
-  for (const code of ["rate_limit_exceeded", "insufficient_quota"]) {
-    await t.test("provider admission after " + code, async () => {
-      const { store, rule, publish, deploy, finish, event } = await setup();
-      const fix = await publish(73);
-      await fix.merged(time());
-      await deploy(96, time(1));
-      await finish(96);
-      providerFailure = code;
-      try {
+  for (const provider of ["openai", "google", "anthropic"] as const) {
+    for (const code of [
+      "rate_limit_exceeded",
+      "insufficient_quota",
+      ...(provider === "openai"
+        ? []
+        : ["permission_denied", "access_throttle", "ambiguous"]),
+    ]) {
+      await t.test(provider + " admission after " + code, async () => {
+        const { store, rule, publish, deploy, finish, event } = await setup(
+          false,
+          "completed",
+          provider,
+        );
+        const fix = await publish(73);
+        await fix.merged(time());
+        await deploy(96, time(1));
+        await finish(96);
+        const beforeFailures = refusals;
+        failAccess = code === "access_throttle";
+        providerFailure = failAccess ? "rate_limit_exceeded" : code;
+        try {
+          await dispatch(noHostedWorkers);
+        } finally {
+          providerFailure = undefined;
+          failAccess = false;
+        }
+        if (provider !== "openai") assert.equal(refusals - beforeFailures, 1);
+        assert.equal((await event(96)).fix_checks, 0);
+        assert.equal((await fix.checks()).length, 0);
+        const transient =
+          code === "rate_limit_exceeded" || code === "access_throttle";
+        const attempts = await store.query(
+          "SELECT retry_at > now() AS delayed FROM lux_deployment_fix_attempts WHERE rule_id=$1 AND finding_id=$2",
+          [rule, fix.issue],
+        );
+        assert.equal(attempts.rows[0].delayed, transient ? true : null);
+        const before = reads;
+        await retry();
+        assert.equal(reads, before);
+        await store.query(
+          "UPDATE lux_deployment_fix_attempts SET retry_at=now() WHERE rule_id=$1 AND retry_at IS NOT NULL",
+          [rule],
+        );
         await dispatch(noHostedWorkers);
-      } finally {
-        providerFailure = undefined;
-      }
-      assert.equal((await event(96)).fix_checks, 0);
-      assert.equal((await fix.checks()).length, 0);
-      const transient = code === "rate_limit_exceeded";
-      const attempts = await store.query(
-        "SELECT retry_at > now() AS delayed FROM lux_deployment_fix_attempts WHERE rule_id=$1 AND finding_id=$2",
-        [rule, fix.issue],
-      );
-      assert.equal(attempts.rows[0].delayed, transient ? true : null);
-      const before = reads;
-      await retry();
-      assert.equal(reads, before);
-      await store.query(
-        "UPDATE lux_deployment_fix_attempts SET retry_at=now() WHERE rule_id=$1 AND retry_at IS NOT NULL",
-        [rule],
-      );
-      await dispatch(noHostedWorkers);
-      await retry();
-      assert.equal((await fix.checks()).length, transient ? 1 : 0);
-      assert.equal((await event(96)).fix_checks, transient ? 1 : 0);
-      assert.equal(await due(), 0);
-    });
+        await retry();
+        assert.equal((await fix.checks()).length, transient ? 1 : 0);
+        assert.equal((await event(96)).fix_checks, transient ? 1 : 0);
+        assert.equal(await due(), 0);
+      });
+    }
   }
   await t.test(
     "a running Lux self-test releases the pending check when it finishes",

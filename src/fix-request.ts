@@ -16,6 +16,7 @@ import {
   deployCandidates,
 } from "./deployment-fixes.ts";
 import { activeLuxTest } from "./self-test.ts";
+import { ModelAccessThrottle } from "./account-provider-keys.ts";
 import { OpenAIKeyError } from "./account-openai.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { ScopeConflictError, UserError, ensure } from "./domain.ts";
@@ -421,8 +422,9 @@ export async function checkFixesAfterDeploy(
         else if (error instanceof AdmissionCapacityError)
           await defer(candidate, 0);
         else if (
-          error instanceof OpenAIKeyError &&
-          error.code.endsWith("_rate_limited")
+          error instanceof ModelAccessThrottle ||
+          (error instanceof OpenAIKeyError &&
+            error.code.endsWith("_rate_limited"))
         )
           await defer(candidate, 60);
         else if (
