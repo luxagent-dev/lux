@@ -1,0 +1,23 @@
+name: Branch release page checks
+on:
+  push:
+    branches: [ci/tests-pages-lost-save-2a410]
+permissions:
+  contents: read
+jobs:
+  pages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2a410b042dd0636743280caea1abef36239f3d04
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "2a410b042dd0636743280caea1abef36239f3d04"
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - run: node node_modules/playwright/cli.js install-deps chromium
+      - run: bun scripts/build-web.mjs
+      - run: bun run --parallel --no-exit-on-error ci:review ci:traces
