@@ -164,7 +164,7 @@ test("the guide and MCP list private repository options only when available", as
     process.env[name] = value;
   }
   const access = {
-    owner: "clerk:alice",
+    owner: "clerk:guide-reader",
     id: randomUUID(),
     scopes: ["read", "write", "credentials"],
   };
