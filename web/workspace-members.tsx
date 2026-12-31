@@ -478,8 +478,12 @@ export function WorkspaceMembers({
       const group = items.filter((item) => item.stops === stops);
       const heading = stops ? "Will stop working" : "Will keep working";
       return group.length ? (
-        <section key={heading} aria-label={heading}>
-          <h3 className="settings-subheading">{heading}</h3>
+        <section
+          className="member-token-group"
+          key={heading}
+          aria-label={heading}
+        >
+          <h3>{heading}</h3>
           <ul className="record-list member-tokens">
             {group.map((item) => (
               <li key={item.id}>

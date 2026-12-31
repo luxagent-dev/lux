@@ -2426,6 +2426,9 @@ p.leading-snug,
   border-top: 1px solid var(--color-kumo-line);
   background: var(--color-kumo-elevated);
 }
+#confirm-dialog .dialog-heading + .dialog-footer {
+  border-top: 0;
+}
 #editor-form,
 #openai-form,
 #token-form,
@@ -8348,17 +8351,9 @@ body:has(.agent-list-resizer[data-dragging]) {
   padding: var(--space-3) var(--space-2);
   border-radius: var(--radius-lg);
 }
-.token-row + .token-row {
-  box-shadow: 0 -1px 0 var(--color-kumo-line);
-}
 .token-row:hover,
 .token-row:focus-within {
   background: var(--color-kumo-base);
-  box-shadow: none;
-}
-.token-row:hover + .token-row,
-.token-row:focus-within + .token-row {
-  box-shadow: none;
 }
 .token-identity {
   min-width: 0;
@@ -9015,6 +9010,9 @@ body:has(.agent-list-resizer[data-dragging]) {
   gap: var(--space-4);
 }
 
+.member-token-group + .member-token-group {
+  margin-top: var(--space-6);
+}
 .member-tokens {
   padding: 0;
   margin: 0;
@@ -9038,6 +9036,10 @@ body:has(.agent-list-resizer[data-dragging]) {
 }
 .service-account-list .record-row {
   flex-wrap: wrap;
+}
+.service-account-list > .record-row:last-child,
+#connectors-dialog .record-list > .record-row:last-child {
+  border-bottom: 1px solid var(--color-kumo-line);
 }
 
 #workspace-audit-dialog .dialog-body {
@@ -9660,6 +9662,8 @@ body:has(.agent-list-resizer[data-dragging]) {
 }
 .settings-subheading {
   margin: var(--space-6) 0 var(--space-2);
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-medium);
 }
 .workspace-rename {
   display: grid;

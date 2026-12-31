@@ -161,6 +161,33 @@ try {
       assert.deepEqual(report.findings, []);
     };
     const dialog = page.getByRole("alertdialog");
+    const checkDivider = async () => {
+      const line = await dialog
+        .locator(".dialog-heading")
+        .evaluate((heading) => {
+          const footer = heading.nextElementSibling!;
+          return footer.classList.contains("dialog-footer")
+            ? parseFloat(getComputedStyle(heading).borderBottomWidth) +
+                parseFloat(getComputedStyle(footer).borderTopWidth)
+            : null;
+        });
+      assert.equal(line, 1);
+    };
+    const checkCard = async (list: string) => {
+      const edges = await page
+        .locator(`${list} .record-row:last-child`)
+        .evaluate((row) => {
+          const style = getComputedStyle(row);
+          return [
+            style.borderTop,
+            style.borderRight,
+            style.borderBottom,
+            style.borderLeft,
+          ];
+        });
+      assert.match(edges[0]!, /^1px solid /);
+      assert.equal(new Set(edges).size, 1, list);
+    };
     await app.openSettings(page, width, "Members");
     const remove = async (email: string) => {
       await page.getByRole("button", { name: `Actions for ${email}` }).click();
@@ -171,8 +198,19 @@ try {
     };
     await remove(nina.email);
     assert.equal(await dialog.getByRole("list").count(), 0);
+    await checkDivider();
     await shot("remove-none");
     await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await page
+      .getByRole("button", { name: `Actions for ${lucas.email}` })
+      .click();
+    await page.getByRole("menuitem", { name: "Make owner" }).click();
+    await dialog
+      .getByRole("heading", { name: `Make ${lucas.email} the owner?` })
+      .waitFor();
+    await checkDivider();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
     await dialog.waitFor({ state: "detached" });
     await remove(maya.email);
     const stopping = dialog.getByRole("region", { name: "Will stop working" });
@@ -247,11 +285,13 @@ try {
     await app.openSettings(page, width, "Private connectors");
     await page.getByText(`Token created by ${maya.email}`).waitFor();
     await page.getByText("Connected", { exact: true }).waitFor();
+    await checkCard("#connectors-dialog");
     await shot("connector");
     await page.goto(page.url().split("#")[0]!);
     await app.openSettings(page, width, "Service accounts");
     const row = page.locator("li").filter({ hasText: "Release pipeline" });
     await row.getByText("Administrator · 2 tokens to rotate").waitFor();
+    await checkCard(".service-account-list");
     await shot("accounts");
     await row.getByRole("button", { name: "Tokens", exact: true }).click();
     const deploy = page.locator(".token-row", { hasText: "Deploy" });
