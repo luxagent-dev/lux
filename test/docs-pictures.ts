@@ -14,9 +14,9 @@ import { openSetting } from "./settings-page.ts";
 
 type Crop = { x: number; y: number; width: number; height: number };
 
-// Compares squares of 2 by 2 CSS pixels, because text edges differ between
-// machines and WebP is lossy. Up to 50 squares may differ. A changed label or
-// a button moved by 8 pixels must still fail, which the run proves each time.
+// Text edges differ by a pixel between machines, and WebP is lossy. So each CSS
+// pixel only has to match one next to it, in both directions, and 12 may not.
+// An unchanged screen has up to 3. One more letter in a label has 24 or more.
 async function compare(name: string, shot: Buffer, save: boolean) {
   const path = "docs/public/pictures/" + name + ".webp";
   const { width, height } = await sharp(shot).metadata();
@@ -30,33 +30,45 @@ async function compare(name: string, shot: Buffer, save: boolean) {
     if (save) await writeFile(out + ".png", shot);
     return false;
   }
-  const thumb = (img: ReturnType<typeof sharp>) =>
-    img
+  const across = width / 2;
+  const down = height / 2;
+  const pixels = (picture: string | Buffer) =>
+    sharp(picture)
       .removeAlpha()
-      .resize(Math.ceil(width / 4), Math.ceil(height / 4), { fit: "fill" })
+      .resize(across, down, { fit: "fill" })
       .raw()
       .toBuffer();
-  const a = await thumb(sharp(path));
-  const b = await thumb(sharp(shot));
+  const before = await pixels(path);
+  const now = await pixels(shot);
+  const near = (from: Buffer, to: Buffer, x: number, y: number) => {
+    const at = (y * across + x) * 3;
+    for (let row = Math.max(0, y - 1); row <= Math.min(down - 1, y + 1); row++)
+      for (
+        let column = Math.max(0, x - 1);
+        column <= Math.min(across - 1, x + 1);
+        column++
+      ) {
+        const other = (row * across + column) * 3;
+        if (
+          [0, 1, 2].every((c) => Math.abs(from[at + c]! - to[other + c]!) <= 64)
+        )
+          return true;
+      }
+    return false;
+  };
+  const diff = Buffer.alloc(across * down);
   let changed = 0;
-  for (let i = 0; i < a.length; i += 3) {
-    let delta = 0;
-    for (let c = i; c < i + 3; c++)
-      delta = Math.max(delta, Math.abs(a[c]! - b[c]!));
-    if (delta > 32) changed++;
-    b.fill(delta, i, i + 3);
-  }
-  console.log(`${name}: ${changed} squares differ`);
-  if (changed <= 50) return true;
+  for (let y = 0; y < down; y++)
+    for (let x = 0; x < across; x++)
+      if (!near(before, now, x, y) || !near(now, before, x, y)) {
+        diff[y * across + x] = 255;
+        changed++;
+      }
+  console.log(`${name}: ${changed} pixels differ`);
+  if (changed <= 12) return true;
   if (!save) return false;
   await writeFile(out + ".png", shot);
-  await sharp(b, {
-    raw: {
-      width: Math.ceil(width / 4),
-      height: Math.ceil(height / 4),
-      channels: 3,
-    },
-  })
+  await sharp(diff, { raw: { width: across, height: down, channels: 1 } })
     .png()
     .toFile(out + "-diff.png");
   return false;
@@ -139,12 +151,12 @@ try {
       if (!write) {
         const button = page.locator("#connect-github");
         await button.evaluate((el) => {
-          el.lastChild!.textContent = "Link GitHub";
+          el.lastChild!.textContent = "Connect GitLab";
         });
         await capture("choose-repository", first, true);
         await button.evaluate((el) => {
           el.lastChild!.textContent = "Connect GitHub";
-          el.style.transform = "translateX(8px)";
+          el.style.transform = "translateX(2px)";
         });
         await capture("choose-repository", first, true);
       }
