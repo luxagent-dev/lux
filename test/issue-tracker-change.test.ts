@@ -323,7 +323,8 @@ test(
         assert.equal(shared.data.id, issueId);
 
         assert.equal((await file(hidden)).status, 409);
-        assert((await search(hidden)).includes(hiddenIssue.id));
+        // The search never opens the old team. A person can name the issue.
+        assert(!(await search(hidden)).includes(hiddenIssue.id));
         const linked = await file(hidden, actor, { issueId: hiddenIssue.id });
         assert.equal(linked.status, 200, JSON.stringify(linked.data));
         assert.equal(linked.data.id, hiddenIssue.id);

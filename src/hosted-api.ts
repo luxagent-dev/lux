@@ -2053,17 +2053,7 @@ async function handleHostedAPI(
       return send(await linearTeams(workspace, allowedTeamId));
     if (suffix === "search" && method === "POST") {
       const input = linearSearchSchema.parse(await jsonBody(request, 1024));
-      const pendingTeam =
-        route && workspace.owner === owner ? await leftTeam() : undefined;
-      return send(
-        await linearIssues(
-          workspace,
-          input.query,
-          allowedTeamId
-            ? [allowedTeamId, ...(pendingTeam ? [pendingTeam] : [])]
-            : undefined,
-        ),
-      );
+      return send(await linearIssues(workspace, input.query, allowedTeamId));
     }
     if (!suffix && method === "GET")
       return send(await linearLink(workspace, id));

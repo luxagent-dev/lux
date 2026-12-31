@@ -319,7 +319,7 @@ export async function linearTeams(
 export async function linearIssues(
   store: PostgresStore,
   query: string,
-  allowedTeamIds?: string[],
+  allowedTeamId?: string,
 ) {
   const text = z.string().trim().min(3).max(100).parse(query);
   const data = await graphQL<{ issues: { nodes: unknown[] } }>(
@@ -330,7 +330,7 @@ export async function linearIssues(
     {
       filter: {
         title: { containsIgnoreCase: text },
-        ...(allowedTeamIds ? { team: { id: { in: allowedTeamIds } } } : {}),
+        ...(allowedTeamId ? { team: { id: { eq: allowedTeamId } } } : {}),
       },
     },
   );
