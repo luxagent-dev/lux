@@ -86,3 +86,23 @@
   display: inline-block;
   overflow-x: clip;
 }
+.readout {
+  font-variant-numeric: tabular-nums;
+}
+.place {
+  position: relative;
+  display: inline;
+}
+.faces {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: 1lh;
+  transform: translateY(-50%);
+  overflow: clip;
+  pointer-events: none;
+  user-select: none;
+}
+.glyph[data-face]::before {
+  content: attr(data-face);
+}
