@@ -1,3 +1,4 @@
+import { projectRepository } from "./repository-address.ts";
 import { defaultInvestigation } from "./repository-admission.ts";
 import { prepareVerification } from "./verification.ts";
 import { toolCallPhase } from "./tools.ts";
@@ -185,11 +186,19 @@ export class Runner {
         "A Lux test run is active. Wait for it to end before starting another run.",
         409,
       );
-      ensure(
-        !active.some((r) => r.agentId === agentId),
-        "This agent already has an unfinished run.",
-        409,
-      );
+      const own = active.find((run) => run.agentId === agentId);
+      // Dispatch runs due schedules before manual waits. A schedule that
+      // starts in between must leave the person's request in the queue.
+      if (
+        own &&
+        !scheduled &&
+        !fix &&
+        agent.queuedStart &&
+        !project.privateRepository &&
+        projectRepository(project)
+      )
+        throw new ScopeConflictError(own.id, own.snapshot.agent.name);
+      ensure(!own, "This agent already has an unfinished run.", 409);
       const investigation = !fix
         ? defaultInvestigation(agent, project)
         : undefined;

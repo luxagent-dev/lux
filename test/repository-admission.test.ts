@@ -208,16 +208,21 @@ test(
       t.after(release);
       const a = await create(),
         b = await create("next");
-      const entered = Promise.withResolvers<void>(),
-        resume = Promise.withResolvers<void>();
+      let notify!: () => void, resume!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        notify = resolve;
+      });
+      const paused = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
       const fetch = globalThis.fetch;
       t.mock.method(
         globalThis,
         "fetch",
         async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
           if (new URL(new Request(input, init).url).hostname === "github.com") {
-            entered.resolve();
-            await resume.promise;
+            notify();
+            await paused;
           }
           return fetch(input, init);
         },
@@ -225,16 +230,44 @@ test(
       const lookup = start(a);
       try {
         await Promise.race([
-          entered.promise,
+          entered,
           lookup.then(() => assert.fail("Expected a Git request")),
         ]);
         assert.equal((await start(b)).status, 201);
       } finally {
-        resume.resolve();
+        resume();
         await lookup;
       }
       assert.equal((await lookup).status, 201);
     });
+    await t.test(
+      "a schedule starting first cannot consume a manual wait",
+      async (t) => {
+        const { store, create, start, release } = await workspace();
+        t.after(release);
+        const a = await create("main"),
+          b = await create();
+        await store.update("agent", b, {
+          intervalMinutes: 1440,
+          nextRunAt: Date.now() - 1,
+        });
+        assert.equal((await start(a)).status, 201);
+        const request = await start(b);
+        assert.equal(request.status, 202);
+        await release();
+        await enqueueScheduled(store, b);
+        assert.equal((await store.active())[0]?.scheduled, true);
+        await startQueuedRun(store, b);
+        assert.equal(
+          (await store.get("agent", b)).queuedStart?.id,
+          request.data.id,
+        );
+        await release();
+        await startQueuedRun(store, b);
+        assert.equal((await store.active())[0]?.scheduled, false);
+        assert.equal((await store.list("run")).length, 3);
+      },
+    );
     await t.test(
       "a schedule keeps its due time and starts once the branch is free",
       async (t) => {
