@@ -261,7 +261,7 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 - **Labels:** the status mark must expose its exact workflow name on hover and keyboard focus, and to screen readers. In the inbox and search results, each workflow mark takes keyboard focus independently. Focusing it shows its label without opening or selecting the finding. A tooltip contains the name only, not a duplicate dot, glyph, explanatory badge, or colored background. On touch, make the text available without hover. Never change row selection or the status merely for reading a label. Preserve unread marks and existing keyboard and bulk-selection behavior.
 - **Reference review:** compare the resulting pane to the approved geometry, then verify light/dark themes, narrow widths, long titles, status customizations, accessibility and reduced-motion behavior before considering the design shipped. Keep the state name visible next to the mark in headers.
 
-**D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. Projects are a group that folds. The main content must sit in a rounded panel on a darker frame (`--console-backdrop`). Phones have no frame, and a tab bar instead of the sidebar.
+**D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. Keep the current collapsible group and its label when changing a content view. The main content must sit in a rounded panel on a darker frame (`--console-backdrop`). Phones have no frame, and a tab bar instead of the sidebar.
 
 **D5.** Search must be its own page, opened by the round search button and by `/`. Its field is one line across the top of the panel, without a box. Under it are the type filters, and one filter menu on the right, as in Findings (D3). Results are grouped by type in the rows of the findings list, with the matching words marked. Before anyone types, there is nothing under the filters. The text cursor shows focus in the field. When someone gets there with a key, the line under it is also the 2px blue of A1.
 
@@ -270,6 +270,23 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 **D7.** Every window in the dashboard must use `DialogFrame` from [web/ui.tsx](web/ui.tsx), which has the title and the close button. Two windows are exceptions: search ([web/palette.tsx](web/palette.tsx)), which has only its field, and the Settings sheet on phones ([web/app.tsx](web/app.tsx)), which closes with the word "Close". The close button's square must be `2.125 × --u`, or `1.75 × --u` up to 900px, and its X must sit on the window's right padding, level with the title. Below 1024px and on touch screens, the button must answer to 44px around the square, which meets A3, and the extra room must not be drawn. A window opened without the keyboard must show no focus outline on the close button and no "Close" label. Opened with the keyboard, it must show both, unless the window starts in a field. A panel that closes with an X, as in Reviews, must use the same button, `CloseButton`.
 
 **D8.** A window's own padding is the only space above and below what it shows: its first and last items must add none. A title too long for the window must break. Help text under a field must be `.hint` or the `description` of a Kumo field, which look the same. Field labels must use `--font-weight-medium`.
+
+### Runs and Reviews
+
+**D9. Lists.** Put a compact heading above a full-width table. When views share a page, underline the active tab and put the count beside its label where it helps people choose a view. Keep search, scope, filters and any refresh action in one toolbar. Align the heading, search field and first column. Use one column layout across groups, including rows with missing values (L6–L8). Use the dashboard type scale and icons (D6). Pair status and severity marks with readable labels. Keep routine completion quiet.
+
+**D10. Navigation.** Give the row title and any pull request separate links. People must be able to open either in a new tab. Preserve native scrolling and browser history. On phones, keep the title, state and outcome together as columns wrap or stack. Give the detail screen a way back to the same filtered list and scroll position.
+
+**D11. Details.** Keep the title, state and supporting facts close together. Lead with the finding or change. Show evidence only when available. Label comparisons, keep logs collapsed and omit empty sections and their controls. Show decision actions only when the item’s state and the person’s permissions allow them.
+
+These examples illustrate the patterns. Use the fields and actions the product supports.
+
+- **Runs history.** Group runs by day. A checkout verification can have status “Completed” and outcome “Bug still present”. A timeout can have status “Failed” and outcome “Timed out”. Keep type, status and outcome independently filterable. Align durations and start times across days.
+- **Run detail.** Put status beside the run title, with timing and cost below. Keep “Run again” secondary. Use Findings, Activity and Details tabs. Show a lone finding directly. For several, keep the list beside the selected finding on desktop. Add search and filters when scanning becomes difficult. A cart bug might have paired screenshots or a recording, followed by reproduction steps.
+- **Reviews queue.** Tests and Fixes tabs show their own counts. In Fixes, align the change title, project, severity, pull request, status and opening time. A critical fix can still have a draft pull request.
+- **Review detail.** For a duplicate charge, explain what changed and link to the finding and pull request. Compare payment history before and after the fix. Keep navigation between reviews separate from decisions such as “Request changes” and “Mark ready for review”.
+
+**Check the result.** At the [checklist](#checklist) widths, measure title edges and compare each column with its heading across groups, long names, missing values and selection changes. Check that the document’s scroll width fits its client width. Tab to the title and pull request separately and verify each destination. Open a detail with Enter and return with Back. Verify the selected tab, filters, focus and scroll position. Repeat with and without evidence and decision permissions. Check that hidden controls leave no gaps or keyboard stops.
 
 ## Do and don't
 
