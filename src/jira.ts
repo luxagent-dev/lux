@@ -469,12 +469,16 @@ async function submitIssue(
 
 export const jiraUnconfirmed =
   "Jira has not confirmed this request. Check Jira and link the issue by key.";
+// Only a project on Jira has a place to enter the key.
+export const jiraUnconfirmedElsewhere =
+  "Jira has not confirmed this request. Check again, or choose Jira in Issue tracking to link it by key.";
 
 // The key of an unconfirmed issue in the space it was sent to, or null once
 // Jira has answered that the space has none. Anything else is an error.
 export async function findSentJiraIssue(
   store: PostgresStore,
   findingId: string,
+  unconfirmed: string,
 ) {
   const row = await connection(store);
   ensure(row, "Connect Jira in Settings first.", 409);
@@ -486,7 +490,7 @@ export async function findSentJiraIssue(
   );
   const [prior] = rows;
   // Another site can't say whether the original one has the issue.
-  ensure(prior && prior.site_url === row.site_url, jiraUnconfirmed, 409);
+  ensure(prior && prior.site_url === row.site_url, unconfirmed, 409);
   const origin = appOrigin();
   const links = await messageLinks(origin, "jira", store, [findingId]);
   return findIssue(
@@ -502,7 +506,7 @@ export async function findSentJiraIssue(
       cause instanceof JiraRejection &&
       (cause.jiraStatus === 400 || cause.jiraStatus === 404)
     )
-      throw new UserError(jiraUnconfirmed, 409, { cause });
+      throw new UserError(unconfirmed, 409, { cause });
     throw cause;
   });
 }

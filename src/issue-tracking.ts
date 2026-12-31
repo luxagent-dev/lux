@@ -15,6 +15,7 @@ import {
   findSentJiraIssue,
   jiraRecoveryInput,
   jiraUnconfirmed,
+  jiraUnconfirmedElsewhere,
   requirePrivateJira,
 } from "./jira.ts";
 import {
@@ -438,10 +439,16 @@ export async function runIssueAction(
         ? linear
         : route.tracker !== "linear" || jira || moved;
     if (elsewhere) {
+      const jiraText =
+        route.tracker === "jira" ? jiraUnconfirmed : jiraUnconfirmedElsewhere;
       const findLinear = () =>
         findSentLinearIssue(store, action.findingId, payload);
       const findJira = async () => {
-        const jiraKey = await findSentJiraIssue(store, action.findingId);
+        const jiraKey = await findSentJiraIssue(
+          store,
+          action.findingId,
+          jiraText,
+        );
         if (!jiraKey) return null;
         // Linking by key checks the issue again and never sends one.
         const input = { jiraKey };
@@ -461,7 +468,7 @@ export async function runIssueAction(
       if (link) return link();
       throw new UserError(
         jira && (!linear || route.tracker === "jira")
-          ? jiraUnconfirmed
+          ? jiraText
           : route.tracker === "linear" && !(moved && ownWorkspace)
             ? askQueueOwner
             : linkFromLinear,
