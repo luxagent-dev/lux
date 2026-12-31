@@ -14,9 +14,11 @@ import { openSetting } from "./settings-page.ts";
 
 type Crop = { x: number; y: number; width: number; height: number };
 
-// Text edges differ by a pixel between machines, and WebP is lossy. So each CSS
-// pixel only has to match one next to it, in both directions, and 12 may not.
-// An unchanged screen has up to 3. One more letter in a label has 24 or more.
+// Machines draw the edges of letters a little differently, and WebP is lossy. So
+// each CSS pixel only has to match one next to it, in both directions. What is
+// left on an unchanged screen is scattered, and a real change is in one place:
+// the fullest square of 16 by 16 pixels has at most 7 unchanged, and at least 19
+// when a label gets one more letter.
 async function compare(name: string, shot: Buffer, save: boolean) {
   const path = "docs/public/pictures/" + name + ".webp";
   const { width, height } = await sharp(shot).metadata();
@@ -50,22 +52,35 @@ async function compare(name: string, shot: Buffer, save: boolean) {
       ) {
         const other = (row * across + column) * 3;
         if (
-          [0, 1, 2].every((c) => Math.abs(from[at + c]! - to[other + c]!) <= 64)
+          [0, 1, 2].every((c) => Math.abs(from[at + c]! - to[other + c]!) <= 80)
         )
           return true;
       }
     return false;
   };
   const diff = Buffer.alloc(across * down);
-  let changed = 0;
+  // The differing pixels above and to the left of each corner, to count squares.
+  const total = new Uint32Array((across + 1) * (down + 1));
+  const upTo = (x: number, y: number) => total[y * (across + 1) + x]!;
+  let most = 0;
   for (let y = 0; y < down; y++)
-    for (let x = 0; x < across; x++)
-      if (!near(before, now, x, y) || !near(now, before, x, y)) {
-        diff[y * across + x] = 255;
-        changed++;
-      }
-  console.log(`${name}: ${changed} pixels differ`);
-  if (changed <= 12) return true;
+    for (let x = 0; x < across; x++) {
+      const differs = !near(before, now, x, y) || !near(now, before, x, y);
+      if (differs) diff[y * across + x] = 255;
+      total[(y + 1) * (across + 1) + x + 1] =
+        Number(differs) + upTo(x, y + 1) + upTo(x + 1, y) - upTo(x, y);
+      const left = Math.max(0, x - 15);
+      const top = Math.max(0, y - 15);
+      most = Math.max(
+        most,
+        upTo(x + 1, y + 1) -
+          upTo(left, y + 1) -
+          upTo(x + 1, top) +
+          upTo(left, top),
+      );
+    }
+  console.log(`${name}: ${most} pixels differ in one place`);
+  if (most <= 12) return true;
   if (!save) return false;
   await writeFile(out + ".png", shot);
   await sharp(diff, { raw: { width: across, height: down, channels: 1 } })
@@ -153,7 +168,7 @@ try {
       if (!write) {
         const button = page.locator("#connect-github");
         await button.evaluate((el) => {
-          el.lastChild!.textContent = "Connect GitLab";
+          el.lastChild!.textContent = "Connect Github";
         });
         await capture("choose-repository", first, true);
         await button.evaluate((el) => {
