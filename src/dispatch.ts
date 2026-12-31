@@ -311,8 +311,10 @@ export async function dueSchedules(tick: number) {
        -- A shrinking queue can skip a retry twice even when the remaining
        -- rows fit in two ticks. Keep a wait-only check available if the
        -- next minute would take a timed retry past its two-minute cutoff.
-       -- A branch wait survives that cutoff without a renewal.
-       WHERE position<=$2 OR (saturated AND branch_wait IS NOT TRUE AND (
+       -- A busy branch or uncertain default can also move another branch
+       -- outside the batch twice. Give either a wait-only check until a
+       -- branch wait protects it from the cutoff.
+       WHERE position<=$2 OR ((saturated OR repository IS NOT NULL) AND branch_wait IS NOT TRUE AND (
          slots<=0 OR total>2*($2-needed)
          OR (timed AND waiting IS NOT NULL AND due<$6)
        ))

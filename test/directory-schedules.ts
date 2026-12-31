@@ -362,6 +362,7 @@ export async function directorySchedules(
       ] as const)
         await healthyCrons(ready, waiting, failures);
       await healthyCrons(20, 2, failures, true);
+      await freshBranchCrons([], directory, "next", failures);
       for (const count of [20, 10]) {
         await clearSchedules();
         for (const [i, company] of original.slice(0, count).entries()) {
@@ -373,6 +374,9 @@ export async function directorySchedules(
               2,
             );
         }
+        if (count === 20)
+          for (const scenario of ["main", "next", "pair", "split"] as const)
+            await freshBranchCrons(owners, directory, scenario, failures);
         for (let start = 0; start < 20; start++)
           await waitingCrons(
             owners,
@@ -610,6 +614,126 @@ export async function directorySchedules(
       "DELETE FROM lux_workspace_members WHERE owner=ANY($1)",
       [owners],
     );
+  }
+}
+
+// These schedules have never been checked. They have no branch wait yet
+// to protect them from the two-minute cutoff.
+async function freshBranchCrons(
+  companies: string[],
+  directory: ReturnType<typeof nativeIdentityFixture>["state"],
+  scenario: "main" | "next" | "pair" | "split",
+  failures: string[],
+) {
+  const minute = 60000;
+  const due = Math.floor(Date.now() / minute) * minute - 15 * minute;
+  const store = new PostgresStore(`clerk:z${randomUUID()}`);
+  const owners = [store.owner];
+  const github = publicGithub({ "acme/shop": ["main", "next"] });
+  let now = due;
+  const clock = mock.method(Date, "now", () => now);
+  try {
+    const create = async (branch?: string) => {
+      const { id } = await personalCron(store, due, false);
+      const agent = await store.get("agent", id);
+      await store.update("project", agent.projectId, {
+        origin: "https://github.com/acme/shop",
+      });
+      await store.update("agent", id, { execution: "openai_hosted", branch });
+      return id;
+    };
+    const ids: string[] = [];
+    if (scenario === "split") {
+      // With one personal schedule ahead of this pair, rotation 16
+      // omits both branches, then reaches only the first one.
+      const other = new PostgresStore(`clerk:a${randomUUID()}`);
+      owners.push(other.owner);
+      await personalCron(other, due, false);
+      ids.push(await create(), await create("next"));
+    } else if (scenario === "pair") {
+      ids.push(await create("main"), await create("main"));
+    } else {
+      await enqueueScheduled(store, await create(scenario));
+      ids.push(await create(scenario === "main" ? "main" : undefined));
+    }
+    if (companies.length)
+      await store.query(
+        "UPDATE lux_records SET data=data||jsonb_build_object('nextRunAt',$2::bigint) WHERE kind='agent' AND owner=ANY($1)",
+        [companies, due],
+      );
+    else
+      for (let i = 0; i < 40; i++) {
+        const ready = new PostgresStore(`clerk:${randomUUID()}`);
+        owners.push(ready.owner);
+        await personalCron(ready, due, false);
+      }
+    const firstChecks = new Map<string, number>();
+    for (let tick = 0; tick < 6; tick++) {
+      now = due + tick * minute + 5000;
+      const down = companies.length > 0 && tick < 3;
+      directory.membershipFailureAfter = down ? 0 : undefined;
+      const same = scenario === "main" || scenario === "pair";
+      if (tick === 4 && same) {
+        const [first] = await store.active();
+        assert.ok(first);
+        await store.update("run", first.id, { state: "completed" });
+        await settleReservation(store, first.id, first.sessionAttempt!);
+      }
+      const rows = await dueSchedules(scenario === "split" ? 16 + tick : tick);
+      let checked = 0;
+      const before = directory.clerkRequests;
+      await withAutomationDispatch(() =>
+        runScheduleBatch(rows, now + 9000, async (row) => {
+          checked++;
+          if (row.standby) assert.ok(row.defer);
+          if (!firstChecks.has(row.id)) firstChecks.set(row.id, tick);
+          const attempt = enqueueScheduled(
+            new PostgresStore(row.owner),
+            row.id,
+            row.defer,
+          );
+          if (down && companies.includes(row.owner))
+            await assert.rejects(attempt, AutomationLookupError);
+          else await attempt;
+        }),
+      );
+      assert.ok(checked <= 22);
+      if (down) assert.equal(directory.clerkRequests - before, 3);
+      if (!companies.length && tick < 2) {
+        const runs = await store.query(
+          "SELECT count(*)::int AS n FROM lux_records WHERE kind='run' AND owner=ANY($1)",
+          [owners.slice(1)],
+        );
+        assert.equal(runs.rows[0].n, (tick + 1) * 20);
+      }
+      if (tick === 1 && same) {
+        const last = await store.get("agent", ids.at(-1)!);
+        if (last.scheduleWaitingSince !== due)
+          failures.push(`${scenario} did not enter its branch wait`);
+      }
+    }
+    for (const id of ids) {
+      const saved = await store.get("agent", id);
+      const first = firstChecks.get(id);
+      if (
+        first === undefined ||
+        first > 1 ||
+        saved.skippedScheduledRuns ||
+        saved.scheduledRunsTotal !== 1
+      )
+        failures.push(
+          `${companies.length} companies, ${scenario}, first tick ${first}, ${saved.lastScheduleSkipReason ?? "no skip"}, ${saved.scheduledRunsTotal ?? 0} starts`,
+        );
+    }
+  } finally {
+    clock.mock.restore();
+    github.restore();
+    directory.membershipFailureAfter = undefined;
+    await store.query("DELETE FROM lux_jobs WHERE owner=ANY($1)", [owners]);
+    await store.query("DELETE FROM lux_reservations WHERE owner=ANY($1)", [
+      owners,
+    ]);
+    await store.query("DELETE FROM lux_records WHERE owner=ANY($1)", [owners]);
   }
 }
 
