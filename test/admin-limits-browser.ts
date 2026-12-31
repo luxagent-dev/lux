@@ -257,6 +257,7 @@ try {
   assert.equal((await status())[0], full);
   await open(page, "/admin/limits", "Limits for all accounts");
   await page.getByText(full, { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Changes", level: 2 }).waitFor();
   await audit(page, "limits-full");
   check("A limit that is close or full shows in the overview and on the page");
 

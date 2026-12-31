@@ -15825,7 +15825,7 @@ fieldset.fix-settings {
   display: none;
 }
 .admin-wordmark {
-  font: 400 calc(var(--u) * 1.375)/1.5 var(--font-lux-display), serif;
+  font: var(--font-weight-medium) var(--text-xl)/1.5 var(--font-title);
   letter-spacing: -0.035em;
 }
 .admin-brand-label {
@@ -15869,7 +15869,8 @@ fieldset.fix-settings {
   align-items: center;
   align-self: flex-start;
   min-height: var(--space-11);
-  font: var(--font-weight-title) var(--text-title)/1.45 var(--font-sans);
+  font: var(--font-weight-title) max(var(--text-page), var(--text-2xl))/1.45
+    var(--font-sans);
   color: var(--console-ink);
   margin: 0 auto 0 0;
 }
@@ -15975,7 +15976,7 @@ fieldset.fix-settings {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 .admin-main .admin-subhead {
-  font-size: var(--text-lg);
+  font-size: var(--text-xl);
   color: var(--console-ink);
   font-weight: var(--font-weight-medium);
   margin: var(--space-8) 0 var(--space-4);
