@@ -5,7 +5,10 @@ import { ensure } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { requireOperator } from "./operator-access.ts";
 import { jsonBody } from "./hosted-api.ts";
-import { currentWorkspaceRequest } from "./workspace-request.ts";
+import {
+  CompanySignInRequired,
+  currentWorkspaceRequest,
+} from "./workspace-request.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import {
@@ -58,11 +61,7 @@ export async function requireWorkspaceSso(
     "Chat commands aren't available for this workspace because it requires single sign-on. Use Lux on the web instead.",
     403,
   );
-  ensure(
-    context.sessionId,
-    "Sign in through company SSO to access this workspace. Use a workspace service account for automation.",
-    403,
-  );
+  if (!context.sessionId) throw new CompanySignInRequired();
   if (context.ssoRevision === row.revision) return;
   const check = {
     actor: context.actor,

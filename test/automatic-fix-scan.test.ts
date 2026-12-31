@@ -3,13 +3,17 @@
 // limit of three counts another project's or an older fix, or misses a recent
 // one; another account's fix counts; the project is read again for each waiting
 // bug; a bug whose project was deleted stops every later automatic fix; a bug is
-// fixed though its project has automatic fixes off, or had when it was found.
+// fixed though its project has automatic fixes off, or had when it was found;
+// each page of bugs that can't be fixed takes another query under the workspace
+// lock; the check and the shared rules choose different bugs, or another order.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { performanceDatabase } from "./performance-database.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { enqueueAutomaticRepairs } from "../src/repair-dispatch.ts";
+import { eligibleForDraft, severityLevels } from "../src/repair-rules.ts";
+import type { RepairSettings } from "../src/repair-plan.ts";
 
 test(
   "automatic fixes read run history once, however many bugs wait",
@@ -164,12 +168,84 @@ test(
       await bug(randomUUID());
       assert.deepEqual(await tried(), [next], "a deleted project is skipped");
 
+      // Every mix of project, agent and run rules, compared with the shared rules.
+      const agent = randomUUID();
+      const choices = [undefined, "manual", "critical"] as const;
+      const projects: { id: string; settings: RepairSettings }[] = [];
+      for (const minimumSeverity of [undefined, ...severityLevels])
+        for (const findingType of [undefined, "new", "regression"] as const) {
+          const settings = {
+            enabled: true,
+            maxCostCents: 100,
+            minimumSeverity,
+            findingType,
+            agentRules: { [agent]: choices[projects.length % 3] },
+          } as RepairSettings;
+          projects.push({
+            id: await project({ repairSettings: settings }),
+            settings,
+          });
+        }
+      const expected: string[] = [];
+      let made = 0;
+      for (const { id: projectId, settings } of projects)
+        for (const severity of severityLevels)
+          for (const regressionOf of [undefined, randomUUID()]) {
+            const id = randomUUID(),
+              runId = randomUUID();
+            const source = {
+              agentId: made % 2 ? agent : randomUUID(),
+              fixPreference: choices[made % 5],
+            };
+            const state = made % 11 ? "completed" : "failed";
+            const duplicateOf = made % 13 ? undefined : randomUUID();
+            await save("run", { id: runId, state, ...source });
+            await save("finding", {
+              id,
+              runId,
+              projectId,
+              severity,
+              regressionOf,
+              duplicateOf,
+              createdAt: hours(80),
+              status: made % 3 ? "confirmed" : "suspected",
+            });
+            if (
+              state === "completed" &&
+              !duplicateOf &&
+              eligibleForDraft(
+                settings,
+                { severity, regressionOf },
+                source,
+                0,
+                0,
+              )
+            )
+              expected.unshift(id);
+            made++;
+          }
+      assert(expected.length > 10 && expected.length < made / 2);
+      const chosen: string[] = [];
+      for (;;) {
+        await enqueueAutomaticRepairs(store);
+        const { rows } = await pool.query(
+          "SELECT id::text FROM lux_records WHERE owner=$1 AND kind='finding' AND data ? 'repairAutoAttemptedAt' AND NOT id::text=ANY($2::text[])",
+          [owner, chosen],
+        );
+        if (!rows.length) break;
+        assert.equal(rows.length, 1, "each check tries one bug");
+        chosen.push(rows[0].id);
+      }
+      assert.deepEqual(chosen, expected, "the newest allowed bug comes first");
+      await tried();
+
       // Runs as large as real ones, which Postgres stores out of line.
+      const oldRuns = 500;
       await pool.query(
         `INSERT INTO lux_records(owner,kind,id,data)
          SELECT $1,'run',id,jsonb_build_object('id',id,'state','completed','createdAt',$2::text,'report',$3::text)
-         FROM (SELECT gen_random_uuid() id FROM generate_series(1,500)) runs`,
-        [owner, hours(200), randomBytes(6000).toString("base64")],
+         FROM (SELECT gen_random_uuid() id FROM generate_series(1,$4::int)) runs`,
+        [owner, hours(200), randomBytes(6000).toString("base64"), oldRuns],
       );
       // Blocks read by the check's statements, with this many bugs waiting.
       const blocks = async (count: number) => {
@@ -191,23 +267,66 @@ test(
           statements.length <= 6,
           `${count} waiting bugs took ${statements.length} statements`,
         );
+        // Postgres can read this small table whole, large runs included, and
+        // flips between that and an index as the table grows. A real account is
+        // large, so count the blocks its indexes read.
+        const client = await pool.connect();
         let total = 0;
-        for (const [sql, values] of statements) {
-          const { rows } = await pool.query(
-            "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql,
-            values,
-          );
-          const plan = rows[0]["QUERY PLAN"][0].Plan;
-          total += plan["Shared Hit Blocks"] + plan["Shared Read Blocks"];
+        try {
+          await client.query("BEGIN; SET LOCAL enable_seqscan=off");
+          for (const [sql, values] of statements) {
+            const { rows } = await client.query(
+              "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql,
+              values,
+            );
+            const plan = rows[0]["QUERY PLAN"][0].Plan;
+            total += plan["Shared Hit Blocks"] + plan["Shared Read Blocks"];
+          }
+        } finally {
+          await client.query("ROLLBACK");
+          client.release();
         }
         return total;
       };
-      const one = await blocks(1),
-        twenty = await blocks(20);
-      assert(
-        twenty < one * 2,
-        `One waiting bug reads ${one} blocks; twenty read ${twenty}`,
-      );
+      // Bugs that never qualify, enough for many pages.
+      const queries = async (count: number) => {
+        await pool.query(
+          `WITH bugs AS (
+             INSERT INTO lux_records(owner,kind,id,data)
+             SELECT $1,'run',id,jsonb_build_object('id',id,'state','failed')
+             FROM (SELECT gen_random_uuid() id FROM generate_series(1,$3::int)) runs RETURNING id)
+           INSERT INTO lux_records(owner,kind,id,data)
+           SELECT $1,'finding',id,jsonb_build_object('id',id,'runId',id,'projectId',$2::text,
+             'status','confirmed','severity','high','createdAt',$4::text) FROM bugs`,
+          [owner, shop, count, hours(80)],
+        );
+        let total = 0;
+        const { transaction } = store;
+        store.transaction = () =>
+          assert.fail("Nothing to draft, so the workspace stays free");
+        const query = store.query.bind(store);
+        store.query = async (...args: Parameters<typeof query>) => {
+          total++;
+          return query(...args);
+        };
+        try {
+          assert.deepEqual(await tried(), []);
+        } finally {
+          store.transaction = transaction;
+          store.query = query;
+        }
+        return total;
+      };
+      const few = await queries(1);
+      assert.equal(await queries(500), few, "more bugs take no more queries");
+      // Reading the old runs takes about four blocks for each one.
+      for (const count of [1, 20]) {
+        const read = await blocks(count);
+        assert(
+          read < oldRuns,
+          `${count} waiting bugs read ${read} blocks beside ${oldRuns} old runs`,
+        );
+      }
     } finally {
       await pool.end();
       await db.close();

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "@cloudflare/kumo/components/link";
 import type { Finding } from "../src/domain.ts";
+import { runEntry, saveRunEntry } from "./address.ts";
 import { Button } from "./arc/button.tsx";
 import { SearchField } from "./arc/field.tsx";
 import { Menu } from "./arc/menu.tsx";
@@ -91,7 +92,7 @@ export function RunFindings({
         list.current?.querySelectorAll<HTMLElement>("[data-finding-id]") ?? [],
       ).find((item) => item.dataset.findingId === before);
       row?.focus({ preventScroll: true });
-      window.scrollTo(0, history.state?.runListTop ?? 0);
+      window.scrollTo(0, runEntry().runListTop ?? 0);
     }
   }, [selectedId, multiple, open]);
   if (!multiple)
@@ -166,15 +167,8 @@ export function RunFindings({
                 return;
               event.preventDefault();
               if (selectedId === finding.id) return;
-              if (phone())
-                history.replaceState(
-                  { ...history.state, runListTop: window.scrollY },
-                  "",
-                );
-              history.pushState(
-                { ...history.state, runFinding: finding.id },
-                "",
-              );
+              if (phone()) saveRunEntry({ runListTop: window.scrollY });
+              saveRunEntry({ runFinding: finding.id }, true);
               select(finding.id);
             }}
           >
@@ -206,7 +200,7 @@ export function RunFindings({
             className="run-list-back"
             variant="ghost"
             onClick={() =>
-              history.state?.runFinding === selected.id
+              runEntry().runFinding === selected.id
                 ? history.back()
                 : select("")
             }

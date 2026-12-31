@@ -118,6 +118,11 @@ export function WorkspaceSettingsPage({
     sections.find(
       (item) => item.id === "general" && item.content !== undefined,
     ) ??
+    // The first project-scoped page would replace the requested address.
+    // Use the same landing page as the settings link for non-admin members.
+    sections.find(
+      (item) => item.id === "members" && item.content !== undefined,
+    ) ??
     sections.find((item) => item.content !== undefined);
   const previous = useRef({ section, detail });
   useLayoutEffect(() => {

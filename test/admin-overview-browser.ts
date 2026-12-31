@@ -551,19 +551,69 @@ try {
   await automated.click();
   passed("automated traffic toggle", "hidden by default, shown on request");
 
-  // Pause and resume live updates.
-  await page.getByRole("button", { name: "Pause live updates" }).click();
+  // The header has no pause control. A notice shows only when refreshes stop.
+  const quiet = await desktop.newPage();
+  watch(quiet);
+  await quiet.clock.install();
+  await quiet.goto(`${origin}/admin`);
+  await headline(quiet).filter({ hasText: HEALTHY }).waitFor();
+  const heading = quiet.locator(".admin-heading");
+  const notice = heading.getByRole("status");
+  assert.equal(await heading.getByText("Live", { exact: true }).count(), 0);
   assert.equal(
-    await page.locator(".overview-live").getAttribute("data-state"),
-    "paused",
+    await heading.getByRole("button", { name: /pause|resume/i }).count(),
+    0,
   );
-  await page.getByRole("button", { name: "Resume live updates" }).click();
-  await page.waitForFunction(
-    () =>
-      document.querySelector(".overview-live")?.getAttribute("data-state") ===
-      "live",
-  );
-  passed("pause and resume", "paused, then live again");
+  assert.equal(await notice.count(), 0);
+  const refreshes: string[] = [];
+  quiet.on("request", (request) => {
+    if (request.url().includes("/api/operator/overview"))
+      refreshes.push(request.url());
+  });
+  await quiet.clock.fastForward("31:00");
+  await notice
+    .filter({ hasText: "Paused after 30 minutes without activity" })
+    .waitFor();
+  const whileIdle = refreshes.length;
+  await quiet.clock.fastForward("05:00");
+  assert.equal(refreshes.length, whileIdle, "An idle page kept refreshing.");
+  await Promise.all([
+    quiet.waitForResponse(/\/api\/operator\/overview/),
+    quiet.mouse.move(200, 200, { steps: 5 }),
+  ]);
+  await notice.waitFor({ state: "detached" });
+  assert.equal(refreshes.length, whileIdle + 1, "Activity refreshed twice.");
+  passed("idle notice", "refreshes stop, and one resumes on activity");
+
+  // A failed or limited refresh says so, retries, and clears when one works.
+  for (const status of [500, 429]) {
+    await quiet.route("**/api/operator/overview?*", (route) =>
+      route.fulfill({ status, json: { error: "Synthetic refresh failure." } }),
+    );
+    await quiet.clock.fastForward("02:00");
+    await notice.filter({ hasText: /^Refresh failed · Updated / }).waitFor();
+    await quiet
+      .getByRole("alert")
+      .filter({ hasText: "Synthetic refresh failure." })
+      .waitFor();
+    if (status === 500)
+      for (const width of [320, 390, 1440]) {
+        await quiet.setViewportSize({ width, height: 900 });
+        await quiet.waitForTimeout(800);
+        const over = await quiet.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+        );
+        assert(over <= 0, `The notice overflows by ${over}px at ${width}px.`);
+        await shot(quiet, `refresh-failed-${width}`);
+      }
+    await quiet.unroute("**/api/operator/overview?*");
+    await quiet.clock.fastForward("02:00");
+    await notice.waitFor({ state: "detached" });
+  }
+  await quiet.close();
+  passed("refresh failure notice", "shown for 500 and 429, then cleared");
 
   // Another window keeps the address and re-buckets every chart.
   await page.getByRole("button", { name: "15m", exact: true }).click();
@@ -599,8 +649,8 @@ try {
     )
     .catch(async (error) => {
       console.error(
-        "live:",
-        await page.locator(".overview-live").textContent(),
+        "last refresh:",
+        await page.locator("main.overview").getAttribute("data-generated-at"),
       );
       console.error("headline:", await headline(page).textContent());
       throw error;
@@ -656,8 +706,10 @@ try {
         await headline(lightPage).textContent(),
       );
       console.error(
-        "recovery live:",
-        await lightPage.locator(".overview-live").textContent(),
+        "recovery last refresh:",
+        await lightPage
+          .locator("main.overview")
+          .getAttribute("data-generated-at"),
       );
       throw error;
     });

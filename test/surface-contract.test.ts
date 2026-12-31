@@ -34,7 +34,27 @@ test(
     const schema = `surfaces_${randomUUID().replaceAll("-", "")}`;
     await admin.query(`CREATE SCHEMA ${schema}`);
     source.searchParams.set("options", `-c search_path=${schema}`);
+    // Evidence storage is local and empty, whatever this shell is set up for.
+    const storage = createServer((request, response) => {
+      request.resume();
+      response
+        .writeHead(200, { "Content-Type": "application/xml" })
+        .end(
+          "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>",
+        );
+    });
+    await new Promise<void>((resolve) =>
+      storage.listen(0, "127.0.0.1", resolve),
+    );
+    const storageAddress = storage.address();
+    assert(storageAddress && typeof storageAddress !== "string");
     Object.assign(process.env, {
+      S3_BUCKET: "lux-test",
+      AWS_REGION: "us-east-1",
+      AWS_ACCESS_KEY_ID: "test",
+      AWS_SECRET_ACCESS_KEY: "test",
+      AWS_SESSION_TOKEN: "",
+      AWS_ENDPOINT_URL_S3: `http://127.0.0.1:${storageAddress.port}`,
       DATABASE_URL: source.toString(),
       APP_ORIGIN: "https://lux.test",
       LUX_RUNTIME: "hosted",
@@ -413,6 +433,8 @@ test(
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      storage.closeAllConnections();
+      await new Promise<void>((resolve) => storage.close(() => resolve()));
       await pool.end();
       await admin.query(`DROP SCHEMA ${schema} CASCADE`);
       await admin.end();

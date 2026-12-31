@@ -40,6 +40,8 @@ export async function installLinearFixture(
     url: string;
     description: string;
     team: { id: string };
+    archivedAt?: string;
+    trashed?: boolean;
   }[] = [];
   let lose = false;
   await app.pool.query(
@@ -78,31 +80,32 @@ export async function installLinearFixture(
       data = { teams: { nodes: [team, otherTeam] } };
     else if (query.includes("issueSearch"))
       data = { issueSearch: { nodes: [existing] } };
-    else if (query.includes("issues("))
+    else if (query.includes("issues(")) {
+      // A search by title finds everything in reach, whatever its words.
+      const { id, team, description } = variables.filter ?? {};
       data = {
         issues: {
-          nodes: variables.filter?.description
-            ? created
-                .filter(
-                  (issue) =>
-                    issue.team.id === variables.filter.team.id.eq &&
-                    issue.description.includes(
-                      variables.filter.description.contains,
-                    ),
-                )
-                .slice(0, 1)
-            : [existing, privateIssue].filter(
-                (item) =>
-                  !variables.filter?.team?.id?.eq ||
-                  item.team.id === variables.filter.team.id.eq,
-              ),
+          nodes: [existing, privateIssue, ...created].filter(
+            (issue) =>
+              (!("archivedAt" in issue) ||
+                query.includes("includeArchived: true")) &&
+              (!id || issue.id === id.eq) &&
+              (!team ||
+                (team.id.neq
+                  ? team.id.neq !== issue.team.id
+                  : (team.id.in ?? [team.id.eq]).includes(issue.team.id))) &&
+              (!description ||
+                ("description" in issue &&
+                  issue.description.includes(description.contains))),
+          ),
         },
       };
-    else if (query.includes("issue(id:"))
+    } else if (query.includes("issue(id:"))
       data = {
         issue:
-          created.find((issue) => issue.id === variables.id) ??
-          (variables.id === privateIssue.id ? privateIssue : existing),
+          [existing, privateIssue, ...created].find(
+            (issue) => issue.id === variables.id,
+          ) ?? null,
       };
     else throw new Error(`Unexpected mock query: ${query}`);
     return Response.json({ data });

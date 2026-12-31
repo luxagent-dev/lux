@@ -1,4 +1,5 @@
 import { reviewPublications } from "./review-publications.ts";
+import { expiredReviewRuns } from "./expired-reviews.ts";
 import { runFinished } from "./run-transitions.ts";
 import { ensure } from "./domain.ts";
 import type { Snapshot, Run } from "./domain.ts";
@@ -232,6 +233,15 @@ export async function repairStatus(store: Storage, projectId: string) {
       ).values())
         links.add(publication.run_id);
     }
+  const expired =
+    store instanceof PostgresStore
+      ? await expiredReviewRuns(
+          store,
+          runs
+            .filter((run) => run.repairResult && !links.has(run.id))
+            .map((run) => run.id),
+        )
+      : new Set<string>();
   return {
     revision: repairRevision(project),
     settings: repairSettingsSchema.parse(
@@ -248,10 +258,13 @@ export async function repairStatus(store: Storage, projectId: string) {
         publicationPending: r.repairPublishing && !r.repairResult,
         repair: r.repair,
         result: r.repairResult,
-        ...(links.has(r.id) && {
-          published: true,
+        ...(links.has(r.id) && { published: true }),
+        // Lux saves this at the merge and keeps it after the review expires.
+        ...((links.has(r.id) || expired.has(r.id)) && {
           mergeVerification: r.mergeVerification,
         }),
+        ...(expired.has(r.id) &&
+          !r.mergeVerification && { reviewExpired: true }),
       })),
     reviewUrl: "#reviews",
   };

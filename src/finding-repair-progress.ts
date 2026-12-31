@@ -6,6 +6,8 @@ type Attempt = {
   state: Run["state"];
   publishing: boolean;
   commit: string | null;
+  // Lux still has the review of this fix.
+  recorded: boolean;
   verification: Run["mergeVerification"] | null;
   pull: "open" | "closed" | "merged" | null;
   head: string | null;
@@ -34,7 +36,7 @@ export function repairProgress(
     }
     if (attempt.pull === "closed") return "closed";
     if (attempt.head && attempt.head !== attempt.commit) return "changed";
-    return "review";
+    return attempt.recorded ? "review" : undefined;
   }
   if (attempt.publishing) return "publishing";
   if (attempt.state === "queued") return "queued";
@@ -60,6 +62,7 @@ export async function findingRepairs(
        r.data->>'repairPublishing'='true' AS publishing,
        r.data#>>'{repairResult,commit}' AS commit,
        r.data->>'mergeVerification' AS verification,
+       s.run_id IS NOT NULL AS recorded,
        p.state AS pull,p.head_sha AS head
      FROM unnest($2::text[]) AS f(id)
      JOIN LATERAL (

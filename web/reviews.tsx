@@ -1,5 +1,6 @@
 import { useUnsavedChanges } from "./use-unsaved-changes.ts";
-import { FixReview, useReviewDrafts } from "./fix-review.tsx";
+import { FixReview, UnsentComments, useReviewDrafts } from "./fix-review.tsx";
+import { ExpiredReview } from "./expired-review.tsx";
 import { PullStatus, reviewStatus } from "./pull-status.tsx";
 import { ConfirmPopover } from "./confirmation.tsx";
 import { allFixes, FixQueue, FixToolbar, matchesFix } from "./fix-queue.tsx";
@@ -481,7 +482,11 @@ function ReviewSession({
     lock = useRef(false),
     order = useRef<string[]>([]),
     revision = useRef(0),
-    receipt = useRef("");
+    receipt = useRef(""),
+    loaded = useRef("");
+  // A refresh can end after a window opened, so it reads the latest one.
+  const decision = useRef(dialog);
+  decision.current = dialog;
   const selectedId = number;
   const filtered = bugs.filter((item) => matchesFix(item, filters));
   // Keep the current position when a decision removes the open PR from the filter.
@@ -561,14 +566,16 @@ function ReviewSession({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
   useEffect(() => {
+    if (!navigationFocus.current && selectedId && position.current)
+      root.current
+        ?.querySelector<HTMLElement>(".fix-title")
+        ?.focus({ preventScroll: true });
+  }, [selectedId]);
+  useEffect(() => {
     const label = navigationFocus.current;
-    if (!label) {
-      if (selectedId && position.current)
-        root.current
-          ?.querySelector<HTMLElement>(".fix-title")
-          ?.focus({ preventScroll: true });
-      return;
-    }
+    // A published fix is read again when it opens, which removes the buttons
+    // until the answer arrives.
+    if (!label || (bug?.publication && loaded.current !== selectedId)) return;
     navigationFocus.current = null;
     const button = root.current?.querySelector<HTMLButtonElement>(
       `button[aria-label="${label}"]`,
@@ -580,7 +587,7 @@ function ReviewSession({
             ".review-title h2, .fix-title",
           );
     target?.focus({ preventScroll: true });
-  }, [selectedId]);
+  }, [selectedId, loading]);
   useEffect(() => {
     const query = matchMedia("(max-width: 760px)");
     const update = () => setMobile(query.matches);
@@ -659,7 +666,13 @@ function ReviewSession({
       if (version !== revision.current) return;
       // A direct lookup checks the current commit. Keep already loaded pages
       // for Back and for navigation past the first page.
-      if (requestedNumber && page > 1 && !value.stale && !value.closed) {
+      if (
+        requestedNumber &&
+        page > 1 &&
+        !value.stale &&
+        !value.closed &&
+        !value.expired
+      ) {
         const updated = new Map(value.bugs.map((item) => [item.id, item]));
         setBugs((old) => old.map((item) => updated.get(item.id) ?? item));
         setFeed((old) => ({
@@ -704,6 +717,9 @@ function ReviewSession({
       const { status, message } = readFailure(e);
       const transient = transientRead(status);
       if (quiet && transient && !lock.current) {
+        // Someone is writing or deciding. GitHub is read again on submit, and
+        // the next refresh follows once the window closes.
+        if (decision.current) return;
         // Keep the comparison readable, but a failed refresh cannot confirm
         // that this commit still passes checks or that we can write.
         setBugs((old) =>
@@ -735,7 +751,10 @@ function ReviewSession({
       }
       setError(message);
     } finally {
-      if (version === revision.current) setLoading(false);
+      if (version === revision.current) {
+        loaded.current = requestedNumber || "";
+        setLoading(false);
+      }
     }
   }
   useEffect(() => {
@@ -1119,7 +1138,8 @@ function ReviewSession({
   );
   const closed = feed?.closed;
   const stale = feed?.stale;
-  const inactive = closed || stale;
+  const expired = feed?.expired;
+  const inactive = closed || stale || expired;
   if (!number || inactive?.id === number)
     return (
       <section
@@ -1128,7 +1148,15 @@ function ReviewSession({
         aria-label="Review queue"
         data-review-ready={!loading || undefined}
       >
-        {inactive && number ? (
+        {expired && number ? (
+          <>
+            {back}
+            <div className="review-empty">
+              <ExpiredReview url={expired.url} />
+            </div>
+            <UnsentComments drafts={drafts} number={expired.id} />
+          </>
+        ) : inactive && number ? (
           <>
             {back}
             <PullReference
@@ -1145,8 +1173,11 @@ function ReviewSession({
               url={`https://github.com/${repository}/pull/${inactive.id}`}
             />
             <p role="status">{stale?.message || notice}</p>
-            {inactive.findingId && (
-              <a href={`#finding/${inactive.findingId}`}>View finding</a>
+            <UnsentComments drafts={drafts} number={inactive.id} />
+            {(closed || stale)?.findingId && (
+              <a href={`#finding/${(closed || stale)!.findingId}`}>
+                View finding
+              </a>
             )}
           </>
         ) : (
