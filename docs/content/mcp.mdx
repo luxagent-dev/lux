@@ -76,6 +76,8 @@ A workspace that requires single sign-on doesn't accept a personal connection. U
 
 These answer with an error that has an `approval.url`. Show it to the person, then call `lux_get_approvals_requests_by_id_wait` with the `approval.id`. It answers as soon as they decide, or within 45 seconds with `"waiting": true`. In that case, call it again. Once they approve, repeat the first call with the same values within an hour.
 
+In a company workspace, an administrator approves it. Don't wait for the answer. Once they approve, repeat the same call.
+
 ## Wait for a run
 
 `lux_get_runs_by_id_wait` works the same way: it answers when the run ends, or within 45 seconds with `"waiting": true`. An agent that uses it doesn't have to read the whole run again and again.
