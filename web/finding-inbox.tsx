@@ -787,6 +787,19 @@ export function FindingInbox({
     setPage(1);
     setSelected([]);
   }, [search, projectId]);
+  // Keep the list moving after the person opens another finding.
+  const drafting = queue?.items.some(
+    (item) =>
+      item.repairProgress &&
+      ["queued", "drafting", "publishing"].includes(item.repairProgress),
+  );
+  useEffect(() => {
+    if (!drafting || loading) return;
+    const timer = window.setInterval(() => {
+      if (pageAttended()) setRevision((v) => v + 1);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [drafting, loading]);
   const loadNotifications = useCallback(async () => {
     const values = await request<Notification[]>("/api/findings/notifications");
     if (alive.current) setNotifications(values);

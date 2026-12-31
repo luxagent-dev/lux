@@ -242,6 +242,9 @@ export interface AccountCost {
   }[];
 }
 export type FindingQueueItem = Finding & {
+  repairProgress?: ReturnType<
+    typeof import("../src/finding-repair-progress.ts").repairProgress
+  >;
   projectName: string;
   readAt?: string;
   hasRecording?: boolean;

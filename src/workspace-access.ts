@@ -433,6 +433,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "PUT /findings/{id}/read": { roles: ["admin", "operator"] },
   "GET /findings/{id}/reproduction": { roles: ["admin", "operator", "viewer"] },
   "GET /findings/{id}/recording": { roles: ["admin", "operator", "viewer"] },
+  // Includes the latest repair state, without GitHub write or run access.
   "POST /findings/search": { roles: ["admin", "operator", "viewer"] },
   "POST /findings/export": {
     roles: ["admin", "operator", "viewer"],
