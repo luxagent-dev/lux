@@ -2,7 +2,7 @@
   "name": "lux",
   "version": "0.1.0",
   "private": true,
-  "description": "Scoped software test agents that find and confirm bugs in web apps, HTTP APIs, MCP tools, and CLIs.",
+  "description": "An autonomous agent that finds and fixes bugs in your codebase.",
   "license": "PolyForm-Noncommercial-1.0.0",
   "repository": {
     "type": "git",

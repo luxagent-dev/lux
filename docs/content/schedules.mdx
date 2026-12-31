@@ -28,7 +28,7 @@ Under **End date and limits**, a schedule can end:
 
 ## When a run doesn't start
 
-- If another run is reading the same branch, the scheduled run waits for it, until its next time.
+- If another agent in your workspace is reading the same repository branch, Lux waits up to 25 hours or until the next scheduled run, whichever comes first. If this agent is still running, Lux skips the new run.
 - If all your run slots are taken, it waits for up to an hour.
 - If the key is missing or was refused, or you don't have enough credits for the run's cost limit, it is skipped. The agent's page says so.
 - If a [spending limit](/limits) is reached, the schedule turns off and the agent's page says why.

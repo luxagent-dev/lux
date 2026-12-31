@@ -521,9 +521,8 @@ export async function decideReview(
 ) {
   const input = reviewDecisionSchema.parse(raw);
   const { message, merged } = store
-    ? await store.withLock(
-        `review:${input.repository}:${input.number}`,
-        (reader) => applyReviewDecision(api, input, reader),
+    ? await store.withLock(`review:${input.repository}:${input.number}`, () =>
+        applyReviewDecision(api, input, store),
       )
     : await applyReviewDecision(api, input);
   // Verification takes the account lock and rechecks the publication.

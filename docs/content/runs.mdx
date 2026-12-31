@@ -17,7 +17,7 @@ When the run ends, Lux saves which parts it covered. The next run on that branch
 
 Each finding quotes the lines that are wrong. Lux looks them up in the same commit, and drops the finding if they aren't there.
 
-In a new project, a second agent then checks each finding once. If you let Lux [run the repository's tests](/draft-fixes#let-lux-run-your-tests), that agent also writes a test that shows the bug. A finding can say:
+In a new project, a second agent then checks each finding once. A finding can say:
 
 - Confirmed by a second agent: it sees the bug in the code too.
 - Reproduced by a second agent: the bug happened again in [a running app](/running-apps).
@@ -44,14 +44,3 @@ Open **Logs** on any run, even one with no findings. Search saved records or fil
 A run ends when it has covered what it set out to do, or when it reaches one of its [limits](/limits). The page says which. Lux keeps back part of each limit to write the report, so a run that stops at a limit still saves its findings.
 
 To carry on, select **Run again**. The new run reads the newest commit and starts with the parts this one didn't reach.
-
-## Private repositories
-
-Someone who can read the repository on GitHub, and may connect GitHub in the workspace, chooses it from the list once. After that:
-
-- Everyone in the workspace can read the lines that Lux quotes.
-- Lux puts a copy of one commit in the sandbox. The sandbox can't reach the network or GitHub.
-- The code goes to the company whose model you chose, OpenAI or Anthropic.
-- The quoted lines are encrypted, and deleted with the run's evidence. Messages in Slack, Discord and email have the title and the file name, but no code.
-
-If you lose access on GitHub, Lux stops the repository's runs and schedules and hides the lines. Connect GitHub again to go on.

@@ -249,7 +249,6 @@ export async function workspaceBillingAPI(
       row = await billingRow(store);
     if (!row?.stripe_customer_id)
       return send({ connected: false, invoices: [], nextCursor: null });
-    await customer(store.owner, row.stripe_customer_id);
     const params = new URLSearchParams({
       customer: row.stripe_customer_id,
       limit: "20",
@@ -267,9 +266,17 @@ export async function workspaceBillingAPI(
       hosted_invoice_url: z.string().nullable(),
       invoice_pdf: z.string().nullable(),
     });
+    // Ask for both together. Nothing is shown unless the customer belongs to
+    // this workspace.
+    const [bound, listed] = await Promise.allSettled([
+      customer(store.owner, row.stripe_customer_id),
+      stripe<unknown>(`invoices?${params}`),
+    ]);
+    if (bound.status === "rejected") throw bound.reason;
+    if (listed.status === "rejected") throw listed.reason;
     const result = z
       .object({ data: z.array(invoice).max(20), has_more: z.boolean() })
-      .parse(await stripe<unknown>(`invoices?${params}`));
+      .parse(listed.value);
     ensure(
       result.data.every((item) => item.customer === row.stripe_customer_id),
       "Invoice customer mismatch.",

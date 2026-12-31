@@ -27,7 +27,7 @@ import { UnsupportedExecutionPolicy } from "./native-execution.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
 import { GOOGLE_RECORD_PREFIX } from "./google-journal.ts";
-import { eachTogether } from "./settled.ts";
+import { allSettled, eachTogether } from "./settled.ts";
 export { memoryGoogleJournal } from "./google-journal.ts";
 
 const googleSessionId = (attempt: string) =>
@@ -887,9 +887,10 @@ export class GoogleAgentsAPI extends AgentsAPI {
       for (const c of (await this.vault(id)).credentials)
         if (c.variable) env[c.variable] = { credential: c.id };
     }
-    const tools: unknown[] = [{ type: "code_execution" }];
-    for (const [i, tool] of request.agent.tools.entries())
-      if (tool.type === "mcp" && tool.transport?.type === "http") {
+    // The connections don't depend on each other. Keep their order.
+    const connections = await allSettled(
+      request.agent.tools.map(async (tool, i) => {
+        if (tool.type !== "mcp" || tool.transport?.type !== "http") return [];
         let credential: string | undefined;
         if (tool.transport.authorization) {
           credential = "lux-" + randomUUID();
@@ -900,14 +901,21 @@ export class GoogleAgentsAPI extends AgentsAPI {
             token: tool.transport.authorization.replace(/^Bearer /, ""),
           });
         }
-        tools.push({
-          type: "mcp_server",
-          name: "luxmcp" + i,
-          url: tool.transport.server_url,
-          allowed_tools: [{ mode: "auto", tools: tool.allowed_tools }],
-          ...(credential ? { credential } : {}),
-        });
-      }
+        return [
+          {
+            type: "mcp_server",
+            name: "luxmcp" + i,
+            url: tool.transport.server_url,
+            allowed_tools: [{ mode: "auto", tools: tool.allowed_tools }],
+            ...(credential ? { credential } : {}),
+          },
+        ];
+      }),
+    );
+    const tools: unknown[] = [
+      { type: "code_execution" },
+      ...connections.flat(),
+    ];
     const r = await this.prepare(
       runtime.instructions,
       tools,
@@ -940,14 +948,23 @@ export class GoogleAgentsAPI extends AgentsAPI {
       // The logical session exists before model work. Publish its identity so the
       // same run-bound browser authorization works during managed-agent setup.
       await this.sessionPrepared?.(this.normalize(r));
-      await activateManagedBrowser(r.browser, request.environment.env || {});
+      const browser = r.browser;
       const credential = "lux-" + randomUUID();
-      await this.resources?.remember("credential", credential);
-      await this.request("/credentials", "POST", {
-        id: credential,
-        type: "bearer_token",
-        token: r.browser.token,
-      });
+      const saveCredential = async () => {
+        await this.resources?.remember("credential", credential);
+        await this.request("/credentials", "POST", {
+          id: credential,
+          type: "bearer_token",
+          token: browser.token,
+        });
+      };
+      // The files and the credential don't need the browser to be ready.
+      await allSettled([
+        activateManagedBrowser(browser, request.environment.env || {}),
+        saveCredential(),
+        this.upload(r.environment!, "lux-config.json", runtime.config),
+        this.upload(r.environment!, "lux-bootstrap.cjs", runtime.bootstrap),
+      ]);
       r.tools.push({
         type: "mcp_server",
         name: "luxbrowser",
@@ -966,13 +983,6 @@ export class GoogleAgentsAPI extends AgentsAPI {
           },
         ],
       });
-      const config = JSON.parse(runtime.config);
-      await this.upload(
-        r.environment!,
-        "lux-config.json",
-        JSON.stringify(config),
-      );
-      await this.upload(r.environment!, "lux-bootstrap.cjs", runtime.bootstrap);
       const latest = await this.session(r.id);
       ensure(latest.phase === "preparing", "Google setup was cancelled.", 409);
       r.revision = latest.revision;

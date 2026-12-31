@@ -728,8 +728,30 @@ async function verify() {
     }),
   );
   await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
-  await openManualAgentEditor(page);
-  await nameAgent(page, "Alert setup");
+  // A late API tokens row moves Agent name out from under the pointer.
+  // The workspace already knows this project has a token.
+  let releaseTokens!: () => void;
+  const tokensHeld = new Promise<void>((resolve) => {
+    releaseTokens = resolve;
+  });
+  await page.route(
+    "**/api/projects/*/api-tokens",
+    async (route) => {
+      await tokensHeld;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    await openManualAgentEditor(page);
+    assert(
+      await page.getByRole("button", { name: /^API tokens: / }).isVisible(),
+      "Reserve the API tokens row before the project token list arrives.",
+    );
+    await nameAgent(page, "Alert setup");
+  } finally {
+    releaseTokens();
+  }
   await page
     .locator("#editor")
     .getByLabel("What should Lux test?")

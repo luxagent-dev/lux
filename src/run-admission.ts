@@ -242,7 +242,7 @@ async function withAuthority<T>(
 }
 // A provider's message, stack or nested errors can contain account data.
 function retryFailure(step: string, error: unknown) {
-  if (isClerkAPIResponseError(error))
+  if (error && isClerkAPIResponseError(error))
     return {
       step,
       reason: "Clerk request failed",
@@ -512,8 +512,11 @@ export async function startQueuedRun(
         row,
         `This run did not start: ${error instanceof UserError && error.status < 500 ? error.message : "Lux could not admit it after five attempts. Request a new start."}`,
       );
-      if (!(error instanceof UserError))
-        log.error("Run admission needs review.", error);
+      if (transient)
+        log.error("Run admission needs review.", {
+          requestId: row.id,
+          error: retryFailure(step, error),
+        });
     }
   });
 }
@@ -547,7 +550,10 @@ export async function processRunAdmissions(
       await startQueuedRun(new PostgresStore(row.owner), row.agent_id, signal);
       processed++;
     } catch (error) {
-      log.error("A queued start needs another attempt.", error);
+      log.error("A queued start needs another attempt.", {
+        agentId: row.agent_id,
+        error: retryFailure("start queued run", error),
+      });
     }
   }
   return processed;

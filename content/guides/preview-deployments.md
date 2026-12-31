@@ -41,6 +41,14 @@ Seed now shows 7% of daily calories with Per serving on.
 
 Food categories, Per serving, and daily values work.
 
+## How to read the comment
+
+- **Bug.** Follow the steps in the finding on the same preview. After a fix, check the result on the next deployment.
+- **Not tested.** Check these steps yourself. Lux gets no saved logins on a pull request, so it may stop at a sign-in screen.
+- **Works.** Lux found no bug in that step. If a customer’s main task is missing, try it before you merge.
+
+If the bug could come back, [turn the steps into a repeatable check](/guides/keep-bugs-fixed).
+
 ## What starts a check
 
 Each successful preview deployment starts one, if all of these are true:
@@ -67,9 +75,9 @@ Text in the pull request is treated as a description of the change, never as ins
 
 ## Set it up
 
-You need previews that report to GitHub as deployments. Vercel does this for you, and other hosts can.
+Save your own key under **AI provider keys** in **Workspace settings**. Your host must report previews to GitHub as deployments. Vercel does this for you, and other hosts can.
 
-1. Connect Lux to [Claude Code or Codex](/guides/claude-code-and-codex).
+1. Connect [your coding agent](/guides/claude-code-and-codex) to Lux.
 2. Open your repository and send the message below.
 3. Approve GitHub access and the rule when Lux asks.
 4. Open a pull request.

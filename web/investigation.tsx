@@ -6,6 +6,14 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { Button as Action } from "./arc/button.tsx";
+import {
+  investigationDraft,
+  settings,
+  type Pending,
+  type Investigation,
+} from "./investigation-draft.ts";
+import { InvestigationRecovery } from "./investigation-recovery.tsx";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -100,7 +108,7 @@ export function InvestigationDialog({
   state: State;
   request: RequestFn;
   refresh: () => Promise<void>;
-  start: (agent: Agent) => void;
+  start: (agent: Agent, review?: boolean) => void;
   close: () => void;
   /** Opens the app test form, for a workspace that has a running app. */
   testApp?: () => void;
@@ -126,6 +134,7 @@ export function InvestigationDialog({
   );
   const [name, setName] = useState<string>();
   const [setupFixes, setSetupFixes] = useState(false);
+  const creating = !!create;
   const canRun = state.permissions?.includes("run") ?? true;
   const [schedule, setSchedule] = useState<SimpleSchedule>({
     frequency: "weekly",
@@ -138,15 +147,27 @@ export function InvestigationDialog({
   const [pickedPayment, setPayment] = useState<PaymentMethod>();
   const [app, setApp] = useState("");
   const [saving, setSaving] = useState(false);
-  const dirty = !!create && (!!address || !!chosen || name !== undefined);
-  useUnsavedChanges(dirty && !saving);
-  useEffect(() => (dirty ? keepPage() : undefined), [dirty]);
   const [error, setError] = useState("");
   // What the link named when that is no branch of the repository.
   const [missing, setMissing] = useState("");
-  // One key for the whole form: a save whose answer was lost is not repeated.
+  const [draft, setDraft] =
+    useState<Awaited<ReturnType<typeof investigationDraft>>>();
+  const [recovery, setRecovery] = useState<{
+    pending: Pending;
+    agent?: Agent;
+  }>();
+  // Lux keeps what a recovery shows, so leaving it loses nothing.
+  const dirty =
+    !!create && !recovery && (!!address || !!chosen || name !== undefined);
+  useUnsavedChanges(dirty && !saving);
+  useEffect(() => (dirty ? keepPage() : undefined), [dirty]);
+  const [retry, setRetry] = useState<Pending>();
+  const [unanswered, setUnanswered] = useState(false);
+  const initialRead = useRef(false);
+  const primary = useRef<HTMLButtonElement>(null);
   const key = useRef("");
-  const names = useRef<Record<string, string>>({});
+  const secret = state.investigationDraftKey;
+  useEffect(() => draft?.watch(), [draft]);
   const repositoryName = useRef<HTMLDivElement>(null);
 
   const choose = useCallback(
@@ -168,6 +189,46 @@ export function InvestigationDialog({
         const { linked } = found;
         setBranch(linked && linked !== found.defaultBranch ? linked : "");
         setMissing(choice.branch && !linked ? choice.branch : "");
+        const storage =
+          secret &&
+          !choice.add &&
+          !state.projects.some(
+            (p) =>
+              p.privateRepository &&
+              projectRepository(p)?.toLowerCase() ===
+                found.repository.toLowerCase(),
+          )
+            ? await investigationDraft(secret, found.repository)
+            : undefined;
+        setDraft(storage);
+        setRetry(undefined);
+        const pending = await storage?.read();
+        setUnanswered(!!pending);
+        if (pending) {
+          const old = settings(pending.edited ?? pending);
+          if (!choice.branch) setBranch(old.branch);
+          if (
+            !choice.branch &&
+            runningApps(state.projects, found.repository).some(
+              (p) => p.origin === old.app,
+            )
+          )
+            setApp(old.app);
+          setCost(old.cost);
+          setMinutes(old.minutes);
+          setModel(old.model);
+          setPayment(old.payment);
+          setWhen(
+            creating && (old.manual || !canRun)
+              ? "manual"
+              : old.schedule
+                ? "schedule"
+                : "now",
+          );
+          if (creating) setName(old.name);
+          if (old.schedule) setSchedule(old.schedule);
+          if (old.zone) setZone(old.zone);
+        }
         setChosen(found);
       } catch (cause) {
         setError(
@@ -179,15 +240,19 @@ export function InvestigationDialog({
         setChecking(false);
       }
     },
-    [request],
+    [request, secret, state.projects, creating, canRun],
   );
   useEffect(() => {
-    if (initial) void choose(initial);
+    if (initial && !initialRead.current) {
+      initialRead.current = true;
+      void choose(initial);
+    }
   }, [initial, choose]);
   // The form replaces the field or row that had the focus.
   useEffect(() => {
-    if (chosen) repositoryName.current?.focus();
-  }, [chosen]);
+    if (recovery) primary.current?.focus();
+    else if (chosen) repositoryName.current?.focus();
+  }, [chosen, recovery]);
 
   // GitHub ignores capitals, so a known repository keeps its saved name.
   const known =
@@ -228,29 +293,16 @@ export function InvestigationDialog({
         known || { origin: repositoryUrl(repository) },
         state.agents,
       ).name;
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (!chosen || saving || (create && when !== "manual" && !canRun)) return;
-    if (create && name !== undefined && !name.trim())
-      return setError("Enter an agent name.");
-    if (!costPattern.test(cost.trim()) || Number(cost) <= 0)
-      return setError("Enter a cost limit above $0 with at most two decimals.");
-    setSaving(true);
-    setError("");
-    key.current ||= crypto.randomUUID();
-    // The first attempt may have saved this name, so a second one must not see
-    // it as taken.
-    if (app) names.current[app] ??= suggestion;
+  // What to do once the agent exists. Another tab or a reload forgets it.
+  const setUpFixes = useRef(false);
+  function values(): Investigation {
+    const custom = create ? name?.trim() : undefined;
     const input = {
-      project: { origin: app || repositoryUrl(chosen.repository) },
+      project: { origin: app || repositoryUrl(repository) },
       reuseProject: true,
       agent: {
         // Leave an untouched repository name to the server, which sees every agent.
-        ...(create && name?.trim()
-          ? { name: name.trim() }
-          : app
-            ? { name: names.current[app] }
-            : {}),
+        ...(custom || app ? { name: custom || suggestion } : {}),
         ...(branch.trim() && !app ? { branch: branch.trim() } : {}),
         ...(model !== defaultModel ? { model } : {}),
         maxFindings: DEFAULT_TEST.maxFindings,
@@ -273,32 +325,140 @@ export function InvestigationDialog({
           : {}),
       },
     };
+    return {
+      input,
+      repository: chosen!.repository,
+      model,
+      defaultBranch: chosen!.defaultBranch,
+      ...(custom ? { name: custom } : {}),
+      ...(when === "manual" ? { manual: true } : {}),
+    };
+  }
+
+  function open(agent: Agent, recovered?: Pending) {
+    if (!create) close();
+    window.location.hash = `agent/${agent.id}`;
+    const manual = recovered ? recovered.manual : when === "manual";
+    // Opening a recovered investigation can show the start step, but must
+    // never start a paid run automatically, even if the account is ready.
+    if (!agent.cronExpression && !manual) start(agent, !!recovered);
+    else if (setUpFixes.current) create?.configure(agent.projectId);
+  }
+
+  async function check(pending: Pending) {
+    try {
+      const { agent } = await request<{ agent: Agent | null }>(
+        "/api/setup",
+        "POST",
+        { check: pending.input },
+        { "Idempotency-Key": pending.key, "X-Lux-Draft": draft!.scope },
+      );
+      setUnanswered(false);
+      if (agent === null) {
+        setRetry(pending);
+        setRecovery(undefined);
+        return pending;
+      } else if (agent?.id) {
+        await draft!.clear(pending);
+        setRetry(undefined);
+        setRecovery({ pending, agent });
+        void refresh();
+      } else setRecovery({ pending });
+    } catch (cause) {
+      const status = (cause as { status?: number })?.status;
+      if (status === 403) {
+        setRecovery(undefined);
+        setError((cause as Error).message);
+        void refresh();
+      } else setRecovery({ pending });
+    }
+  }
+
+  async function tryAgain(pending: Pending) {
+    setSaving(true);
+    try {
+      await check(pending);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!chosen || saving || (create && when !== "manual" && !canRun)) return;
+    if (create && name !== undefined && !name.trim())
+      return setError("Enter an agent name.");
+    if (!costPattern.test(cost.trim()) || Number(cost) <= 0)
+      return setError("Enter a cost limit above $0 with at most two decimals.");
+    setSaving(true);
+    setError("");
+    const current = values();
+    setUpFixes.current =
+      !!create &&
+      setupFixes &&
+      !target &&
+      !isPrivate &&
+      (state.permissions?.includes("admin") ?? true);
+    let sent: Pending | undefined;
+    let original = retry;
     try {
       if (adding) {
         await request("/api/repositories/private", "POST", adding);
         setAdding(undefined);
         await refresh();
       }
+      if (draft) {
+        let claim = await draft.claim(current, original);
+        while (claim.check) {
+          original = await check(claim.pending);
+          if (!original || needsKey) return;
+          // Only an explicit form submission may continue after a miss.
+          // Another tab could have claimed a different save during the check.
+          claim = await draft.claim(current, original);
+        }
+        sent = claim.pending;
+      }
+      if (!sent) key.current ||= crypto.randomUUID();
       const { agent } = await request<{ agent: Agent }>(
         "/api/setup",
         "POST",
-        input,
-        { "Idempotency-Key": key.current },
+        current.input,
+        {
+          "Idempotency-Key": sent?.key ?? key.current,
+          ...(draft ? { "X-Lux-Draft": draft.scope } : {}),
+        },
       );
+      if (!agent?.id) throw new TypeError();
+      if (sent) await draft!.clear(sent);
+      sent = undefined;
       await refresh();
-      if (!create) close();
-      window.location.hash = `agent/${agent.id}`;
-      if (when === "now") start(agent);
-      else if (
-        create &&
-        setupFixes &&
-        !target &&
-        !isPrivate &&
-        (state.permissions?.includes("admin") ?? true)
-      )
-        create.configure(agent.projectId);
+      open(agent);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "";
+      if (sent) {
+        const status = (cause as { status?: number })?.status;
+        if (
+          !status ||
+          status < 400 ||
+          status >= 500 ||
+          status === 408 ||
+          status === 401
+        ) {
+          setRecovery({ pending: sent });
+          return;
+        }
+        if (
+          original &&
+          status === 409 &&
+          /Idempotency-Key was already used/.test(message)
+        ) {
+          await check(original);
+          return;
+        }
+        await draft!.clear(sent);
+        setRetry(undefined);
+        setUnanswered(false);
+      }
       // The browser's own words for a lost connection help nobody.
       if (!message || cause instanceof TypeError)
         setError("Lux did not answer. Try again.");
@@ -352,12 +512,43 @@ export function InvestigationDialog({
     >
       <DialogFrame
         id="new-investigation"
-        title="New investigation"
+        title={recovery?.agent ? "Investigation saved" : "New investigation"}
         onClose={close}
         closeDisabled={saving}
         wide
         footer={
-          chosen ? (
+          recovery ? (
+            recovery.agent ? (
+              <>
+                <Action
+                  variant="ghost"
+                  onClick={() => {
+                    if (name?.trim() === recovery.agent!.name)
+                      setName(undefined);
+                    setRecovery(undefined);
+                  }}
+                >
+                  Create another
+                </Action>
+                <Action
+                  variant="primary"
+                  ref={primary}
+                  onClick={() => open(recovery.agent!, recovery.pending)}
+                >
+                  Open investigation
+                </Action>
+              </>
+            ) : (
+              <Action
+                ref={primary}
+                variant="primary"
+                loading={saving}
+                onClick={() => void tryAgain(recovery.pending)}
+              >
+                {saving ? "Checking…" : "Try again"}
+              </Action>
+            )
+          ) : chosen ? (
             <>
               <Button
                 type="button"
@@ -372,7 +563,7 @@ export function InvestigationDialog({
                 className="primary-action"
                 form="investigation-form"
                 type="submit"
-                disabled={saving || needsKey}
+                disabled={saving || (needsKey && !unanswered)}
               >
                 {saving
                   ? "Saving…"
@@ -408,7 +599,14 @@ export function InvestigationDialog({
           )
         }
       >
-        {chosen ? (
+        {recovery ? (
+          <InvestigationRecovery
+            original={recovery.pending}
+            current={values()}
+            saved={!!recovery.agent}
+            inline={!!create}
+          />
+        ) : chosen ? (
           <form
             id="investigation-form"
             className="investigation-form"
