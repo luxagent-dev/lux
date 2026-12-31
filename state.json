@@ -48281,11 +48281,19 @@
       "number": 2123,
       "head": "87b0418f01596080609a4e5afd8f4d0b3d7ab7ef",
       "devSha": "87b0418f01596080609a4e5afd8f4d0b3d7ab7ef",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-31T20:35:47.607Z",
       "requestedAt": "2026-12-31T20:35:33.000Z",
       "separateRelease": true,
-      "checkId": 164218373136
+      "checkId": 164218373136,
+      "base": "3f690883b47b5ae9ad89a128610e097b99bee13c",
+      "candidate": {
+        "sha": "cdd6890ed1d4778ff6cb4884c836c7be21b8616d",
+        "tree": "bad36c8658202ef4a3a066e96a644cfbb9f94370",
+        "base": "3f690883b47b5ae9ad89a128610e097b99bee13c",
+        "head": "87b0418f01596080609a4e5afd8f4d0b3d7ab7ef",
+        "branch": "lux-queue/candidate/2123-87b0418f0159-3f690883b47b"
+      }
     }
   ],
   "release": null,
