@@ -2,7 +2,8 @@
 // it takes many minutes and holds the account's lock through each request; more
 // than eight are asked for at once; one refused session keeps the others from
 // being deleted, is marked as deleted, or is not tried again; a session that is
-// already gone counts as a failure.
+// already gone counts as a failure; retries block despite progress or never
+// block when every request fails.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -17,6 +18,7 @@ test("a deleted run's model sessions are deleted together", async (t) => {
     most = 0;
   const asked: string[] = [];
   const answers = new Map<string, number>();
+  let limit = Infinity;
   t.mock.method(
     globalThis,
     "fetch",
@@ -27,10 +29,10 @@ test("a deleted run's model sessions are deleted together", async (t) => {
       assert.equal(request.method, "DELETE");
       const id = url.pathname.split("/").at(-1)!;
       asked.push(id);
+      const status = asked.length > limit ? 429 : (answers.get(id) ?? 200);
       most = Math.max(most, ++open);
       await new Promise((done) => setTimeout(done, 40));
       open--;
-      const status = answers.get(id) ?? 200;
       return Response.json(
         status === 200 ? { id, deleted: true } : { error: { message: "no" } },
         { status },
@@ -105,6 +107,30 @@ test("a deleted run's model sessions are deleted together", async (t) => {
     await tick();
     assert.deepEqual(asked, [stuck.sessions[1]]);
     assert.equal((await job(stuck.run)).state, "complete");
+
+    // The provider accepts five deletions per pass, then rate limits the rest.
+    const limited = await remove(40);
+    limit = 5;
+    const attempts = [];
+    for (let pass = 1; pass <= 8; pass++) {
+      asked.length = 0;
+      await tick();
+      const current = await job(limited.run);
+      assert.equal(current.provider_confirmed.length, pass * 5);
+      assert.equal(current.state, pass === 8 ? "complete" : "deleting");
+      attempts.push(current.attempts);
+    }
+    assert.deepEqual(attempts, [1, 1, 1, 1, 1, 1, 1, 0]);
+
+    const refused = await remove(1);
+    limit = 0;
+    for (let pass = 1; pass <= 5; pass++) {
+      await tick();
+      const current = await job(refused.run);
+      assert.deepEqual(current.provider_confirmed, []);
+      assert.equal(current.attempts, pass);
+      assert.equal(current.state, pass === 5 ? "blocked" : "deleting");
+    }
   } finally {
     await f.close();
   }
