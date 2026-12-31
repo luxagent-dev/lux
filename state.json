@@ -47025,7 +47025,7 @@
       "number": 2082,
       "head": "2b228393fe184a47f68608afc08d97fc001dd11f",
       "devSha": "2b228393fe184a47f68608afc08d97fc001dd11f",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-31T16:39:44.958Z",
       "requestedAt": "2026-12-31T16:39:31.000Z",
       "separateRelease": false,
@@ -47037,7 +47037,82 @@
         "base": "f6f6466c9502b7d477b7a2736a4c8f6f461e2f57",
         "head": "2b228393fe184a47f68608afc08d97fc001dd11f",
         "branch": "lux-queue/candidate/2082-2b228393fe18-f6f6466c9502"
-      }
+      },
+      "integrationRunId": 53001385538,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "ce2810c1a0d0988cb06fb52175524c1f13b8c3b2",
+        "runId": "53001385538",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 1461777986,
+              "files": [
+                "test/cli-package-http.ts",
+                "test/connect-repository-browser.ts",
+                "test/dashboard-load-failure-browser.ts",
+                "test/dispatch-idle-http.ts",
+                "test/enterprise-billing-controls.ts",
+                "test/enterprise-data-controls.ts",
+                "test/enterprise-private-connectors-browser.ts",
+                "test/enterprise-roles.ts",
+                "test/enterprise-rollback.ts",
+                "test/enterprise-security-policies-browser.ts",
+                "test/enterprise-service-accounts-browser.ts",
+                "test/enterprise-workspaces-http.ts",
+                "test/feedback-http.ts",
+                "test/finding-beside-list-browser.ts",
+                "test/finding-search-browser.ts",
+                "test/finding-snooze-browser.ts",
+                "test/finding-tags-browser.ts",
+                "test/hosted-browser.ts",
+                "test/mcp-query-values-http.ts",
+                "test/replaced-model-browser.ts",
+                "test/self-hosted-forms-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/hosted-browser.ts",
+                  "name": "/home/runner/work/lux/lux/.cache/ci-cases/863f9e43ac5d3de7/case.mjs"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/53001385538 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
