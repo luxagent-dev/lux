@@ -113,6 +113,8 @@ bun run build && node test/search-pages-browser.ts
 
 ### Change a dashboard feature
 
+For lists and detail views, compare your change with the [Runs and Reviews examples and checks](DESIGN.md#runs-and-reviews).
+
 For a schedule reminder, find its call site in [`web/app.tsx`](web/app.tsx) and keep reminder presentation in [`web/schedule/schedule-key.tsx`](web/schedule/schedule-key.tsx). Put schedule rules used by the browser and server in [`src/schedule-limits.ts`](src/schedule-limits.ts) or the domain module that owns the rule. Trace workspace-bound requests through [`web/workspace-api.ts`](web/workspace-api.ts). Add a view helper next to its only caller and reuse existing UI components.
 
 The [schedule browser check](test/schedule-browser.ts) uses a local fixture and exercises reminder state in personal and company contexts at phone and desktop widths. Use a production-app check when the change depends on Next.js routing or sign-in.
