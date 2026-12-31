@@ -1,3 +1,5 @@
+import { ConfirmAction } from "./confirmation.tsx";
+import { severityLabels, type FixChoice } from "../src/repair-rules.ts";
 import { useUnsavedChanges } from "./use-unsaved-changes";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu as ArcMenu } from "./uiarc/dropdown-menu/dropdown-menu";
@@ -190,7 +192,9 @@ export function PreflightDialog({
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
   const [open, setOpen] = useState(false);
+  const [fixPreference, setFixPreference] = useState<FixChoice>();
   const needsReview = useRef(review || prepaid);
+  const submitting = useRef(false);
   useEffect(() => {
     let active = true;
     setResult(undefined);
@@ -207,7 +211,15 @@ export function PreflightDialog({
     request<Preflight>(`/api/agents/${agentId}/preflight`, "POST", input)
       .then(async (value) => {
         if (!active) return;
-        if (!prepaid && !review && !needsReview.current && value.ready) {
+        if (
+          !prepaid &&
+          !review &&
+          !needsReview.current &&
+          value.ready &&
+          (!value.fixRule ||
+            value.fixRule === "off" ||
+            value.fixRule === "manual")
+        ) {
           setStarting(true);
           onProgress("starting");
           const started = await request<StartResponse>(
@@ -253,6 +265,8 @@ export function PreflightDialog({
     review,
   ]);
   const start = async () => {
+    if (submitting.current || !result?.ready) return;
+    submitting.current = true;
     setStarting(true);
     onProgress("starting");
     setError("");
@@ -260,14 +274,17 @@ export function PreflightDialog({
       const started = await request<StartResponse>(
         `/api/agents/${agentId}/runs`,
         "POST",
-        prepaid
-          ? { paymentMethod }
-          : result?.billingAccount
-            ? {
-                providerKeyId: result.billingAccount.id,
-                providerKeyRevision: result.billingAccount.revision,
-              }
-            : {},
+        {
+          ...(prepaid
+            ? { paymentMethod }
+            : result?.billingAccount
+              ? {
+                  providerKeyId: result.billingAccount.id,
+                  providerKeyRevision: result.billingAccount.revision,
+                }
+              : {}),
+          ...(fixPreference ? { fixPreference } : {}),
+        },
       );
       finish(started);
     } catch (cause) {
@@ -285,6 +302,7 @@ export function PreflightDialog({
       ).catch(() => undefined);
       if (latest) setResult(latest);
     } finally {
+      submitting.current = false;
       setStarting(false);
       onProgress("review");
     }
@@ -296,12 +314,13 @@ export function PreflightDialog({
     <Dialog.Root
       open={open}
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open && !starting) close();
       }}
       disablePointerDismissal={starting}
     >
       <DialogFrame
         id="preflight-dialog"
+        closeDisabled={starting}
         title={
           error
             ? "Could not start the run"
@@ -312,7 +331,7 @@ export function PreflightDialog({
         onClose={close}
         footer={
           <>
-            <Button variant="secondary" onClick={close}>
+            <Button variant="secondary" disabled={starting} onClick={close}>
               Cancel
             </Button>
             {prepaid && shortCredits && buyCredits ? (
@@ -370,6 +389,33 @@ export function PreflightDialog({
                 </p>
               </>
             ) : null}
+            {result.fixRule &&
+              result.fixRule !== "off" &&
+              result.fixRule !== "manual" && (
+                <label className="model-choice">
+                  Automatic fixes for this run
+                  <NativeSelect
+                    aria-label="Automatic fixes for this run"
+                    disabled={starting}
+                    value={fixPreference ?? ""}
+                    onChange={(event) =>
+                      setFixPreference(
+                        (event.currentTarget.value || undefined) as
+                          | FixChoice
+                          | undefined,
+                      )
+                    }
+                  >
+                    <option value="">
+                      Use agent settings · {severityLabels[result.fixRule]}
+                    </option>
+                    {result.fixRule !== "critical" && (
+                      <option value="critical">Critical only</option>
+                    )}
+                    <option value="manual">Manual only</option>
+                  </NativeSelect>
+                </label>
+              )}
             <div className="preflight-list">
               {result.checks
                 .filter(
@@ -550,14 +596,24 @@ export function OpenAISettingsDialog({
         footer={
           <>
             {selected ? (
-              <Button
-                id="remove-openai"
-                variant="secondary-destructive"
-                disabled={busy}
-                onClick={() => void change("removing")}
+              <ConfirmAction
+                destructive
+                title={`Remove ${selected.name}?`}
+                description="Agents using this key will need another key before they can run."
+                action="Remove key"
+                onConfirm={() => void change("removing")}
               >
-                {mutation === "removing" ? "Removing…" : "Remove key"}
-              </Button>
+                {(ask) => (
+                  <Button
+                    id="remove-openai"
+                    variant="secondary-destructive"
+                    disabled={busy}
+                    onClick={ask}
+                  >
+                    {mutation === "removing" ? "Removing…" : "Remove key"}
+                  </Button>
+                )}
+              </ConfirmAction>
             ) : null}
             <Button
               id="save-openai"

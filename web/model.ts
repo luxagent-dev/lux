@@ -318,6 +318,9 @@ export type FindingQueueDetail = {
 };
 
 export interface Preflight {
+  fixRule?: ReturnType<
+    typeof import("../src/repair-rules.ts").effectiveFixRule
+  >;
   billingAccount?: {
     id: string;
     revision?: number;
@@ -438,6 +441,14 @@ export const workspaceSections = [
   "data",
   "audit",
   "connectors",
+  "automatic-fixes",
+  "code-checks",
+  "review-merge",
+  "verification",
+  "triggers",
+  "fix-preferences",
+  "notifications",
+  "profile",
 ] as const;
 export type WorkspaceSection = (typeof workspaceSections)[number];
 

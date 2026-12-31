@@ -1033,6 +1033,10 @@ async function verify() {
   assert.equal(await page.getByLabel(/OpenAI API key/).inputValue(), "");
   await page.getByRole("button", { name: "Remove key", exact: true }).click();
   await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Remove key", exact: true })
+    .click();
+  await page
     .locator("#openai-error")
     .filter({ hasText: "Stop OpenAI runs" })
     .waitFor();
