@@ -81,6 +81,50 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
           );
         if (providerFailure && model !== failAccess) {
           refusals++;
+          if (google && providerFailure.startsWith("header_")) {
+            const details: object[] = [
+              {
+                "@type": "type.googleapis.com/google.rpc.RequestInfo",
+                requestId: "synthetic",
+              },
+            ];
+            if (providerFailure === "header_quota")
+              details.push({
+                "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                violations: [{ quotaValue: "0" }],
+              });
+            if (providerFailure === "header_billing")
+              details.push({
+                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                reason: "BILLING_DISABLED",
+              });
+            if (providerFailure === "header_unknown")
+              details.push({
+                "@type": "type.googleapis.com/google.rpc.Unknown",
+              });
+            return Response.json(
+              { error: { status: "RESOURCE_EXHAUSTED", details } },
+              {
+                status: 429,
+                headers: {
+                  "retry-after":
+                    providerFailure === "header_invalid" ? "later" : "30",
+                },
+              },
+            );
+          }
+          if (!google && providerFailure.startsWith("detail_"))
+            return Response.json(
+              {
+                error: {
+                  type: "rate_limit_error",
+                  details: {
+                    error_code: providerFailure.slice("detail_".length),
+                  },
+                },
+              },
+              { status: 429, headers: { "retry-after": "30" } },
+            );
           const denied = providerFailure === "permission_denied";
           const limited = providerFailure === "rate_limit_exceeded";
           const error = google
@@ -867,6 +911,23 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
       ...(provider === "openai"
         ? []
         : ["permission_denied", "access_throttle", "ambiguous"]),
+      ...(provider === "google"
+        ? [
+            "header_request_info",
+            "header_invalid",
+            "header_quota",
+            "header_billing",
+            "header_unknown",
+          ]
+        : []),
+      ...(provider === "anthropic"
+        ? [
+            "detail_ramp_limit_exceeded",
+            "detail_contract_spend_limit_reached",
+            "detail_enforced_spend_limit_reached",
+            "detail_unknown",
+          ]
+        : []),
     ]) {
       await t.test(provider + " admission after " + code, async () => {
         const { store, rule, publish, deploy, finish, event } = await setup(
@@ -891,7 +952,10 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
         assert.equal((await event(96)).fix_checks, 0);
         assert.equal((await fix.checks()).length, 0);
         const transient =
-          code === "rate_limit_exceeded" || code === "access_throttle";
+          code === "rate_limit_exceeded" ||
+          code === "access_throttle" ||
+          code === "header_request_info" ||
+          code === "detail_ramp_limit_exceeded";
         const attempts = await store.query(
           "SELECT retry_at > now() AS delayed FROM lux_deployment_fix_attempts WHERE rule_id=$1 AND finding_id=$2",
           [rule, fix.issue],

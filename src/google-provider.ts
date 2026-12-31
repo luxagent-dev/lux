@@ -193,8 +193,14 @@ export class GoogleAgentsAPI extends AgentsAPI {
             (d["@type"] === "type.googleapis.com/google.rpc.RetryInfo" &&
               /^\d+(?:\.\d+)?s$/.test(d.retryDelay ?? "")),
         ) ||
-          (details.length === 0 &&
-            /^\d+$/.test(response.headers.get("retry-after") ?? "")));
+          // Request identifiers carry no quota or billing decision.
+          (/^\d+$/.test(response.headers.get("retry-after") ?? "") &&
+            details.every(
+              (d) =>
+                d["@type"] === "type.googleapis.com/google.rpc.RequestInfo" &&
+                d.reason === undefined &&
+                d.retryDelay === undefined,
+            )));
       throw APIError.generate(
         response.status,
         {
