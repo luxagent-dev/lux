@@ -2,7 +2,8 @@ import { SettingRoot } from "./ui";
 import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "./arc/button.tsx";
-import { DialogFrame, SpendMeter } from "./ui.tsx";
+import { SpendMeter } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import {
   relativeDate,
   waitingRuns,

@@ -5,10 +5,16 @@
 // count. A new use fails. So does an entry that is no longer needed, so the
 // list only gets shorter:
 //   node scripts/check-design.mjs --shrink
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { transformStyleAttribute } from "lightningcss";
+import {
+  DIALOG,
+  dialogStyles,
+  files,
+  windowIds,
+} from "./component-folders.mjs";
 
 const LIST = "scripts/old-styles.json";
 const HOMEPAGE = /^app\/homepage\//;
@@ -175,6 +181,8 @@ const HELP = {
     "L1: build public pages from Section, SectionHeading, and Container in app/homepage/ui.tsx, not a separate stylesheet or the old page frame.",
   heading:
     "P1: use SectionHeading from app/homepage/ui.tsx, or Prose on a page people read.",
+  "dialog style":
+    "D7: only web/dialog/dialog.css styles a window. Style what is inside it by its own class, or add the look to DialogFrame.",
 };
 
 const HUES =
@@ -439,21 +447,18 @@ function unapproved(root) {
       values.map((value) => `${kind} ${spell(value)}`),
     );
   const allowed = new Set(keys(APPROVED));
-  const files = readdirSync(join(root, "app"), {
-    recursive: true,
-    withFileTypes: true,
-  })
-    .filter(
-      (entry) =>
-        entry.isFile() && /\.(tsx?|css|woff2?|ttf|otf)$/.test(entry.name),
-    )
-    .map((entry) => relative(root, join(entry.parentPath, entry.name)))
-    .sort();
-  return files.flatMap((file) => {
+  const windows = windowIds(root);
+  const checked = [
+    ...files(root, "app", /\.(tsx?|css|woff2?|ttf|otf)$/),
+    ...files(root, "web", /\.css$/),
+  ].filter((file) => !file.startsWith(DIALOG));
+  return checked.flatMap((file) => {
     const source = readFileSync(join(root, file), "utf8");
     const uses = new Map();
     const own = new Set(keys(ONLY[file] ?? {}));
-    for (const use of usesIn(file, source)) {
+    const found = file.startsWith("app/") ? [...usesIn(file, source)] : [];
+    if (file.endsWith(".css")) found.push(...dialogStyles(source, windows));
+    for (const use of found) {
       const key = `${use.kind} ${use.value}`;
       if (!allowed.has(key) && !own.has(key))
         uses.set(key, [...(uses.get(key) ?? []), use]);

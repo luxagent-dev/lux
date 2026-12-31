@@ -10,7 +10,7 @@ import {
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import { reportBrowserError } from "./browser-diagnostics.ts";
 import { Pending, Placeholder, PlaceholderButton } from "./loading.tsx";
 

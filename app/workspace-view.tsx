@@ -8,7 +8,7 @@ import { useInsertionEffect, useRef, useState } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Button } from "../web/arc/button.tsx";
-import { DialogFrame } from "../web/ui.tsx";
+import { DialogFrame } from "../web/dialog/dialog.tsx";
 import { Dashboard, WorkspaceLoading } from "../web/app.tsx";
 import { useAccountSession } from "./account-session";
 import "@cloudflare/kumo/styles/standalone";
