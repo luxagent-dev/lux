@@ -391,6 +391,7 @@ import {
   findingViewWorkspaceSchema,
 } from "./finding-view-inputs.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
+import { IssueNotFound } from "./user-error.ts";
 import { accountCost, runCost, runSourceCosts } from "./costs.ts";
 import { costAlertSettings, monthlyCost, setCostAlert } from "./cost-alerts.ts";
 import {
@@ -555,6 +556,7 @@ export function failure(error: unknown) {
       cause instanceof RateLimitError
         ? { code: cause.code }
         : {}),
+      ...(cause instanceof IssueNotFound ? { clear: cause.clear } : {}),
       error:
         serverFailure &&
         !(cause instanceof OpenAIKeyError) &&

@@ -9,6 +9,9 @@ export type IssuePayload = {
   validate: () => Promise<void>;
   // A person acts in the dashboard, not an agent or automatic filing.
   dashboard?: boolean;
+  // The finding had an unconfirmed request when this began. It may only look
+  // for that issue, even if someone clears the request in the meantime.
+  pending?: boolean;
 };
 
 // Both providers reserve under the same workspace transaction lock. An intent

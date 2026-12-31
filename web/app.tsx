@@ -958,7 +958,7 @@ export function Dashboard({
         response.headers.get("content-type")?.startsWith("text/csv")
       )
         return (await response.text()) as T;
-      let result: T & { error?: string };
+      let result: T & { error?: string; clear?: string };
       try {
         result = await response.json();
       } catch (error) {
@@ -973,7 +973,7 @@ export function Dashboard({
           new Error(
             `${result.error || "Request failed."}${response.status >= 500 && reference ? ` Reference: ${reference}.` : ""}`,
           ),
-          { status: response.status },
+          { status: response.status, clear: result.clear },
         );
       return result;
     },
@@ -7431,7 +7431,9 @@ function FindingView({
 
         <FindingActivity
           key={"activity:" + finding.id}
-          activity={activity}
+          activity={activity.filter(
+            ({ kind }) => kind !== "issue_request_cleared",
+          )}
           label={(event) => queueActivityLabel(event, workflow, memberItems)}
         />
         <FindingHistoryPanel

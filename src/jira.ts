@@ -634,6 +634,7 @@ export async function createJiraIssue(
       // An empty search cannot prove that a timed-out write failed.
       return { waiting: true };
     }
+    if (payload?.pending) return { waiting: true };
     const attempt = await store.query(
       `INSERT INTO lux_jira_creations(owner,finding_id,site_url,project_key,state)
        VALUES($1,$2,$3,$4,'creating')

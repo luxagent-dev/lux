@@ -752,7 +752,7 @@ export async function createLinearIssue(
     await checkAccess?.();
     await guardIssue(store, finding, "linear", payload);
     const link = await linearLink(store, findingId);
-    if (link) return { rowCount: 0 };
+    if (link || payload?.pending) return { rowCount: 0 };
     return store.query(
       `INSERT INTO lux_linear_creations(owner,finding_id,workspace_id,team_id,state)
      SELECT owner,$2,workspace_id,$3,'creating' FROM lux_linear_connections WHERE owner=$1

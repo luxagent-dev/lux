@@ -45,6 +45,11 @@ export async function deliverProjectIssue(pool = database()) {
       return true;
     const authorize = async (confirmed: boolean) => {
       ensure(confirmed, "Automatic filing requires a confirmed finding.", 409);
+      const { rowCount } = await store.query(
+        "SELECT FROM lux_issue_deliveries WHERE owner=$1 AND finding_id=$2 AND state='pending'",
+        [store.owner, job.finding_id],
+      );
+      ensure(rowCount, "Someone cleared this finding's request.", 409);
       const policy = await workspacePolicy(store);
       ensure(
         policy.exportRoles.includes("admin"),
@@ -102,7 +107,7 @@ export async function deliverProjectIssue(pool = database()) {
   } finally {
     await store.transaction(async () => {
       await store.query(
-        "UPDATE lux_issue_deliveries SET state=$3,skipped_for=$5,due=now()+interval '1 minute' * power(2,attempts-1) WHERE owner=$1 AND finding_id=$2 AND attempts=$4",
+        "UPDATE lux_issue_deliveries SET state=$3,skipped_for=$5,due=now()+interval '1 minute' * power(2,attempts-1) WHERE owner=$1 AND finding_id=$2 AND attempts=$4 AND state='pending'",
         [store.owner, job.finding_id, state, job.attempts, skippedFor],
       );
       if (actor && store.owner.startsWith("workspace:"))
