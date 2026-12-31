@@ -855,6 +855,9 @@ async function pushes() {
 async function copying() {
   const path = "guides/claude-code-and-codex";
   const { context, page } = await open(path);
+  const signup = page.getByRole("link", { name: "Create one", exact: true });
+  assert.ok(await signup.isVisible());
+  assert.equal(await signup.getAttribute("href"), "/sign-up");
   // Only Chrome lets a test read the clipboard. Elsewhere, what the browser agreed to write counts.
   if (engine === "chrome")
     await context.grantPermissions(["clipboard-read", "clipboard-write"], {
