@@ -303,6 +303,50 @@ try {
   for (const name of ["Acme Trading", "Other Company"])
     await row(name).getByText("$0.00 of $100.00").waitFor();
   await audit(page, "accounts");
+  // An intrinsically sized action column used to shift personal rows on phones.
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const geometry = await page
+      .locator(".account-row:not(.admin-labels)")
+      .evaluateAll((rows) =>
+        rows.flatMap((row) => {
+          const button = row.querySelector("button");
+          if (!button) return [];
+          const bounds = (element: Element) => {
+            const { left, width } = element.getBoundingClientRect();
+            return [left, width];
+          };
+          return [
+            {
+              button: bounds(button),
+              track: bounds(row.querySelector(".account-track")!),
+              name: bounds(row.querySelector(".account-identity b")!)[0],
+              timestamp: bounds(row.querySelector(".account-time")!)[0],
+            },
+          ];
+        }),
+      );
+    assert(geometry.length >= 3);
+    for (const entry of geometry) {
+      assert.deepEqual(entry, geometry[0]);
+      if (width < 1024) assert.deepEqual(entry.button, entry.track);
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const types = page.getByRole("group", { name: "Account type" });
+  await types.getByRole("button", { name: /Companies/ }).click();
+  await page.getByLabel("Find an account").fill("ANA@");
+  await types.getByRole("button", { name: "Companies 0" }).waitFor();
+  await types.getByRole("button", { name: "Personal 1" }).click();
+  await row(ana.email).waitFor();
+  await page.reload();
+  await types
+    .getByRole("button", { name: /Personal/, pressed: true })
+    .waitFor();
+  await types.getByRole("button", { name: /All/ }).click();
+  check(
+    "Account types follow search and persist, with aligned actions at 320, 390 and 1440px",
+  );
   await page.getByLabel("Find an account").fill("ANA@");
   assert.equal(await row("Acme").count(), 0);
   await button(page, `Change limits for ${ana.email}`).click();

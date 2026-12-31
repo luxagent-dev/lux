@@ -15,15 +15,8 @@ export default async function Layout({ children }: { children: ReactNode }) {
     );
   return (
     <div className="admin-shell">
-      <header className="admin-header">
-        <a href="/">Lux</a>
-        <span className="admin-title">Admin</span>
-        <a href="/">Back to workspace</a>
-      </header>
-      <div className="admin-layout">
-        <AdminNav selfHosted={identityKind() === "local"} />
-        {children}
-      </div>
+      <AdminNav selfHosted={identityKind() === "local"} />
+      {children}
     </div>
   );
 }

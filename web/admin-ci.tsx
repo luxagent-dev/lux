@@ -16,7 +16,7 @@ import {
   useWidth,
   type Axis,
 } from "./admin-charts.tsx";
-import { FilterTabs } from "./filter-tabs.tsx";
+import { AdminTabs } from "./admin-tabs.tsx";
 import { LocalDate } from "./ui.tsx";
 
 type Ci = Awaited<ReturnType<typeof readCiRuns>>;
@@ -230,9 +230,8 @@ export default function AdminCi({ initial }: { initial: Ci | null }) {
           <h1>CI</h1>
         </div>
         <div className="overview-controls">
-          <FilterTabs
+          <AdminTabs
             label="Number of runs"
-            variant="pills"
             value={period}
             options={PERIODS}
             onChange={setPeriod}

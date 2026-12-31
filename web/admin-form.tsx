@@ -2,9 +2,9 @@
 
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Input } from "./arc/field.tsx";
 import { DialogFrame } from "./ui.tsx";
 
 export type AdminRequest = <T>(
@@ -99,8 +99,7 @@ export function AdminDialog({
             <Button
               type="submit"
               form="admin-change-form"
-              variant={destructive ? "secondary-destructive" : "secondary"}
-              className={destructive ? undefined : "primary-action"}
+              variant={destructive ? "danger" : "primary"}
               disabled={busy}
             >
               {submitLabel}

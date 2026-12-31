@@ -1,15 +1,19 @@
 "use client";
 
 import { usePathname } from "next/navigation";
+import { LinkButton, Button } from "./arc/button.tsx";
+import { Menu } from "./arc/menu.tsx";
+import {
+  ViewsIcon,
+  ListIcon,
+  SettingsIcon,
+  AppIcon,
+  ActivityIcon,
+  AdminIcon,
+  ArrowLeftIcon,
+  MoreIcon,
+} from "./icons.tsx";
 
-const LINKS = [
-  ["/admin", "Overview"],
-  ["/admin/logs", "Logs"],
-  ["/admin/limits", "Limits"],
-] as const;
-
-// A self-hosted server keeps its own accounts, so its owner manages people.
-// The release checks of Lux itself only matter to the people who run luxagent.dev.
 export default function AdminNav({
   selfHosted = false,
 }: {
@@ -17,26 +21,63 @@ export default function AdminNav({
 }) {
   const path = usePathname();
   const links = [
-    ...LINKS,
+    ["/admin", "Overview", ViewsIcon],
+    ["/admin/logs", "Logs", ListIcon],
+    ["/admin/limits", "Limits", SettingsIcon],
     ...(selfHosted
-      ? ([["/admin/people", "People"]] as const)
+      ? ([["/admin/people", "People", AdminIcon]] as const)
       : ([
-          ["/admin/accounts", "Accounts"],
-          ["/admin/ci", "CI"],
-          ["/admin/admins", "Admins"],
+          ["/admin/accounts", "Accounts", AppIcon],
+          ["/admin/ci", "CI", ActivityIcon],
+          ["/admin/admins", "Admins", AdminIcon],
         ] as const)),
-  ];
+    ["/", "Back to workspace", ArrowLeftIcon],
+  ] as const;
   return (
-    <nav aria-label="Admin tools">
-      {links.map(([href, label]) => (
-        <a
+    <nav className="admin-nav" aria-label="Admin tools">
+      <div className="admin-brand">
+        <img src="/brand/lux-logo-white.png" width="28" height="28" alt="" />
+        Lux <span>Admin</span>
+      </div>
+      {links.map(([href, label, Icon], i) => (
+        <LinkButton
           key={href}
           href={href}
+          variant="ghost"
+          icon={<Icon />}
+          className={i >= 4 || href === "/" ? "admin-extra" : undefined}
           aria-current={path === href ? "page" : undefined}
         >
           {label}
-        </a>
+        </LinkButton>
       ))}
+      <Menu>
+        <Menu.Trigger
+          render={
+            <Button
+              variant="ghost"
+              className="admin-more"
+              icon={<MoreIcon />}
+              aria-current={
+                links.slice(4).some(([href]) => href === path)
+                  ? "page"
+                  : undefined
+              }
+            >
+              More
+            </Button>
+          }
+        />
+        <Menu.Content side="top" align="end">
+          {links
+            .filter(([href], i) => i >= 4 || href === "/")
+            .map(([href, label, Icon]) => (
+              <Menu.Item key={href} render={<a href={href} />} icon={<Icon />}>
+                {label}
+              </Menu.Item>
+            ))}
+        </Menu.Content>
+      </Menu>
     </nav>
   );
 }

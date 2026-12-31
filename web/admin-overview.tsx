@@ -8,24 +8,25 @@ import {
   useMemo,
   useRef,
   useState,
-  type PointerEvent,
   type ReactNode,
 } from "react";
 import {
   Hover,
+  MiniChart,
   Legend,
   Row,
-  TICK_HEIGHT,
   TimeChart,
   Track,
   Unavailable,
   useHydrated,
   useReducedMotion,
-  useWidth,
   type Axis,
 } from "./admin-charts.tsx";
-import { FilterTabs } from "./filter-tabs.tsx";
-import { OpenIcon, PauseIcon, PlayIcon } from "./icons.tsx";
+import { Detail, Timestamp, exact } from "./admin-detail.tsx";
+import { CheckLane, interval } from "./admin-checks.tsx";
+import { AdminTabs, AdminValue } from "./admin-tabs.tsx";
+import { Button, LinkButton } from "./arc/button.tsx";
+import { ArrowRightIcon, OpenIcon, PauseIcon, PlayIcon } from "./icons.tsx";
 import {
   OVERVIEW_WINDOWS,
   type OverviewWindow,
@@ -45,13 +46,6 @@ const WINDOW_LABELS: readonly (readonly [OverviewWindow, string])[] = [
   ["24h", "24h"],
   ["7d", "7d"],
 ];
-const WINDOW_TITLES: Record<OverviewWindow, string> = {
-  "15m": "Last 15 minutes",
-  "1h": "Last hour",
-  "6h": "Last 6 hours",
-  "24h": "Last 24 hours",
-  "7d": "Last 7 days",
-};
 const WINDOW_NAMES: Record<OverviewWindow, string> = {
   "15m": "the last 15 minutes",
   "1h": "the last hour",
@@ -104,14 +98,11 @@ function age(seconds: number) {
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
   return `${Math.floor(seconds / 86400)}d`;
 }
-// Seconds only where a 15-second bucket needs them.
 function clock(time: number, window: OverviewWindow) {
-  return new Intl.DateTimeFormat(undefined, {
-    ...(window === "7d" ? { weekday: "short" } : {}),
-    hour: "numeric",
-    minute: "2-digit",
-    ...(new Date(time).getSeconds() ? { second: "2-digit" } : {}),
-  }).format(time);
+  const date = new Date(time).toISOString();
+  return window === "7d"
+    ? date.slice(5, 10)
+    : date.slice(11, window === "15m" ? 19 : 16);
 }
 
 // --- Polling -------------------------------------------------------------
@@ -125,6 +116,7 @@ type Feed = {
   error: string | null;
   paused: Pause | null;
   failures: number;
+  receivedAt?: number;
 };
 
 function useOverview(window: OverviewWindow, initial: Overview | null) {
@@ -135,6 +127,7 @@ function useOverview(window: OverviewWindow, initial: Overview | null) {
     paused: null,
     failures: 0,
   });
+  const [due, setDue] = useState<number | null>(null);
   const lastActivity = useRef(Date.now());
   // One request at a time. A new window or unmount aborts it; nothing else does.
   const inflight = useRef<AbortController | null>(null);
@@ -151,6 +144,7 @@ function useOverview(window: OverviewWindow, initial: Overview | null) {
         cache: "no-store",
       });
       const body = await response.json();
+      if (signal.aborted || inflight.current !== controller) return;
       if (response.status === 429)
         return setFeed((current) => ({
           ...current,
@@ -162,6 +156,7 @@ function useOverview(window: OverviewWindow, initial: Overview | null) {
       setFeed((current) => ({
         ...current,
         data: body,
+        receivedAt: Date.now(),
         fetching: false,
         error: null,
         failures: 0,
@@ -177,7 +172,7 @@ function useOverview(window: OverviewWindow, initial: Overview | null) {
     }
   }, [window]);
 
-  // A different window replaces the data; keep the old charts until it lands.
+  // A different window replaces the data.
   const first = useRef(true);
   useEffect(() => {
     if (first.current && initial?.window === window) {
@@ -194,6 +189,7 @@ function useOverview(window: OverviewWindow, initial: Overview | null) {
     if (fetching || paused || !data) return;
     const base = data.refreshSeconds * 1000;
     const wait = failures ? Math.min(120000, base * 2 ** failures) : base;
+    setDue(Date.now() + wait);
     const timer = setTimeout(() => {
       if (Date.now() - lastActivity.current > IDLE_MS)
         return setFeed((current) => ({ ...current, paused: "idle" }));
@@ -238,7 +234,13 @@ function useOverview(window: OverviewWindow, initial: Overview | null) {
     () => setFeed((current) => ({ ...current, paused: "user" })),
     [],
   );
-  return { ...feed, pause, resume };
+  return {
+    ...feed,
+    due,
+    pause,
+    resume,
+    cancel: () => inflight.current?.abort(),
+  };
 }
 
 function useNow(interval: number, fallback: number) {
@@ -262,11 +264,9 @@ type TimeAxis = Axis & { window: OverviewWindow };
 function tickTimes(window: OverviewWindow, anchor: number, spanMs: number) {
   const times: number[] = [];
   const tick = TICK_MS[window];
-  // Labels at local midnight for daily ticks; others on round UTC multiples.
-  const offset = window === "7d" ? new Date().getTimezoneOffset() * 60000 : 0;
+
   for (
-    let time =
-      Math.ceil((anchor - spanMs - tick + offset) / tick) * tick - offset;
+    let time = Math.ceil((anchor - spanMs - tick) / tick) * tick;
     time <= anchor + spanMs * 0.25;
     time += tick
   )
@@ -332,6 +332,16 @@ function typical(
     : null;
 }
 
+const people = (item: Ready<"traffic">[number]) =>
+  item.people + item.clientErrors + item.serverErrors - item.automatedFailures;
+
+// Both tiers contribute to the summary. A gap is not a passing check.
+function checkCounts(checks: Ready<"synthetics"> | null) {
+  const results = checks ? [...checks.lanes.quick, ...checks.lanes.full] : [];
+  const failed = sum(results.map((item) => item.failed));
+  return { failed, total: failed + sum(results.map((item) => item.passed)) };
+}
+
 // One time axis for every series. One crosshair, one readout.
 function Timeline({
   axis,
@@ -345,12 +355,14 @@ function Timeline({
   const hover = useContext(Hover);
   const index = hover.index;
   const [automated, setAutomated] = useState(false);
-  const [pointer, setPointer] = useState<number | null>(null);
-  const [frame, width] = useWidth<HTMLDivElement>();
+
   const traffic = "data" in data.traffic ? data.traffic.data : null;
   const work = "data" in data.work ? data.work.data : null;
   const checks = "data" in data.synthetics ? data.synthetics.data : null;
+
   const series = traffic && {
+    human: traffic.map(people),
+    bots: traffic.map((t) => t.automated + t.automatedFailures),
     people: traffic.map((item) => item.people),
     clientErrors: traffic.map((item) => item.clientErrors),
     serverErrors: traffic.map((item) => item.serverErrors),
@@ -369,15 +381,13 @@ function Timeline({
   const lanes = checks
     ? ([
         ["Every minute", checks.lanes.quick],
-        ["Every 30 minutes", checks.lanes.full],
+        ["Full check", checks.lanes.full],
       ] as const)
     : null;
-  const checkTotal = checks
-    ? sum(checks.lanes.quick.map((item) => item.passed + item.failed))
-    : 0;
-  const checkFailed = checks
-    ? sum(checks.lanes.quick.map((item) => item.failed))
-    : 0;
+  const selected = (values: number[]) =>
+    index === null ? sum(values) : values[index]!;
+  const from = axis.start + (index ?? 0) * axis.bucketMs;
+  const to = index === null ? Date.parse(data.end) : from + axis.bucketMs;
   const total = (values: number[]) => count.format(sum(values));
   const minutes = axis.bucketMs / 60000;
   const unit =
@@ -388,11 +398,6 @@ function Timeline({
         : `${minutes / 60}h`;
   const stamp = (value: number | null | undefined) =>
     value === null || value === undefined ? "–" : duration(value);
-  const reading = (value: number | null | undefined) =>
-    value == null ? "–" : <Readout value={value} text={duration(value)} />;
-  const requests = (value: number = 0) => (
-    <Readout value={value} text={count.format(value)} />
-  );
   const describe = (cell: { passed: number; failed: number } | undefined) =>
     !cell || cell.passed + cell.failed === 0
       ? null
@@ -400,42 +405,141 @@ function Timeline({
         ? `${cell.failed} failed`
         : "Passed";
 
+  const item = index === null ? null : traffic?.[index];
+  const errors = item
+    ? item.serverErrors + item.clientErrors + item.automatedClientErrors
+    : 0;
+  const requests = item
+    ? item.people + item.clientErrors + item.serverErrors + item.automated
+    : 0;
+  const bots = item ? item.automated + item.automatedFailures : 0;
+  const until = Math.min(to, Date.parse(data.generatedAt));
+  const inspection = index !== null && (
+    <>
+      <strong>
+        {interval(from, to)}
+        {until < to ? " · Partial" : ""}
+      </strong>
+      {item && (
+        <>
+          <div>
+            {count.format(requests)} requests ·{" "}
+            {requests
+              ? ((100 * errors) / requests).toLocaleString("en-US", {
+                  maximumFractionDigits: 3,
+                }) + "% errors"
+              : "No traffic"}
+          </div>
+          <Row
+            k="people"
+            label="People"
+            value={count.format(requests - bots)}
+          />
+          <Row k="automated" label="Automated" value={count.format(bots)} />
+          <Row
+            k="clientErrors"
+            label="Client errors"
+            value={count.format(errors - item.serverErrors)}
+          />
+          <Row
+            k="serverErrors"
+            label="Server errors"
+            value={count.format(item.serverErrors)}
+          />
+          {item.serverErrors > 0 &&
+            "data" in data.failures &&
+            data.failures.data[index]?.map((f) => (
+              <div key={f.status + f.route}>
+                {f.count} × HTTP {f.status} {f.route}
+              </div>
+            ))}
+          <div>
+            p50 {stamp(item.p50)} · p95 {stamp(item.p95)} · p99{" "}
+            {stamp(item.p99)}
+          </div>
+          {sparse?.[index] && item.p95 !== null && (
+            <div>Too few requests to rely on</div>
+          )}
+        </>
+      )}
+      {runs && (
+        <Row
+          k="runs"
+          label="Runs started"
+          value={
+            count.format(runs.started[index]! + runs.failed[index]!) +
+            " · " +
+            runs.failed[index] +
+            " failed"
+          }
+        />
+      )}
+      {lanes?.map(([name, lane]) => (
+        <Row
+          key={name}
+          k={lane[index]!.failed ? "serverErrors" : "pass"}
+          label={name}
+          value={describe(lane[index]) ?? "No checks"}
+        />
+      ))}
+      {until > from && (
+        <a
+          href={
+            "/admin/logs?" +
+            new URLSearchParams({
+              start: new Date(from).toISOString(),
+              end: new Date(until).toISOString(),
+            })
+          }
+        >
+          View logs for this interval
+        </a>
+      )}
+    </>
+  );
   return (
-    <section
-      ref={frame}
-      className="overview-panel overview-timeline"
-      aria-label="Timeline"
-      onPointerMove={(event: PointerEvent<HTMLElement>) =>
-        setPointer(
-          event.clientX - event.currentTarget.getBoundingClientRect().left,
-        )
-      }
-      onPointerLeave={() => {
-        setPointer(null);
-        hover.set(null);
-      }}
-    >
+    <section className="overview-panel overview-timeline" aria-label="Timeline">
+      <div className="overview-selection" aria-live="polite">
+        <Detail
+          info={
+            <>
+              <strong>Start</strong>
+              <div>{exact(from)}</div>
+              <strong>Through</strong>
+              <div>{exact(until)}</div>
+            </>
+          }
+        >
+          <AdminValue>{interval(from, to)}</AdminValue>
+        </Detail>
+        {hover.pinned ? (
+          <Button size="sm" variant="ghost" onClick={() => hover.set(null)}>
+            Clear selection
+          </Button>
+        ) : (
+          <span>{unit} per bar</span>
+        )}
+      </div>
       <Track
-        title="Requests"
+        title={unit === "1m" ? "Requests per minute" : "Requests per " + unit}
         legend={
           series && (
             <Legend
               items={[
-                { key: "people", label: "People", value: total(series.people) },
+                {
+                  key: "people",
+                  label: "People",
+                  value: count.format(selected(series.human)),
+                },
                 {
                   key: "clientErrors",
                   label: "Client errors",
-                  value: total(series.clientErrors),
-                },
-                {
-                  key: "serverErrors",
-                  label: "Server errors",
-                  value: total(series.serverErrors),
+                  value: count.format(selected(series.clientErrors)),
                 },
                 {
                   key: "automated",
                   label: "Automated",
-                  value: total(series.automated),
+                  value: count.format(selected(series.bots)),
                   off: !automated,
                   toggle: () => setAutomated(!automated),
                 },
@@ -447,11 +551,12 @@ function Timeline({
         {series ? (
           <div className="overview-requests">
             <TimeChart
+              inspection={inspection}
               axis={axis}
-              height={176}
+              height={116}
               ticks={false}
               whole
-              label={`Requests per ${unit} over ${WINDOW_NAMES[axis.window]}: ${total(series.people)} from people, ${total(series.serverErrors)} server errors.`}
+              label={`Requests per ${unit} over ${WINDOW_NAMES[axis.window]}: ${total(series.human)} from people, ${total(series.serverErrors)} server errors.`}
               format={(value) => compact.format(value)}
               bars={[
                 { key: "people", label: "People", values: series.people },
@@ -460,11 +565,7 @@ function Timeline({
                   label: "Client errors",
                   values: series.clientErrors,
                 },
-                {
-                  key: "serverErrors",
-                  label: "Server errors",
-                  values: series.serverErrors,
-                },
+
                 ...(automated
                   ? [
                       {
@@ -485,27 +586,73 @@ function Timeline({
       </Track>
       {series && (
         <Track
-          title="Latency"
+          title="Server errors"
           legend={
             <Legend
               items={[
                 {
-                  key: "p95",
-                  label: "Typical p95",
-                  value: stamp(typical(traffic, (item) => item.p95)?.middle),
-                },
-                {
-                  key: "p50",
-                  label: "Typical median",
-                  value: stamp(typical(traffic, (item) => item.p50)?.middle),
+                  key: "serverErrors",
+                  label: "Errors",
+                  value: count.format(selected(series.serverErrors)),
                 },
               ]}
             />
           }
         >
           <TimeChart
+            inspection={inspection}
             axis={axis}
-            height={112}
+            height={48}
+            ticks={false}
+            whole
+            label={
+              total(series.serverErrors) +
+              " server errors over " +
+              WINDOW_NAMES[axis.window]
+            }
+            format={(v) => compact.format(v)}
+            bars={[
+              {
+                key: "serverErrors",
+                label: "Errors",
+                values: series.serverErrors,
+              },
+            ]}
+          />
+        </Track>
+      )}
+      {series && (
+        <Track
+          title="Latency"
+          legend={
+            <Legend
+              items={[
+                {
+                  key: "p95",
+                  label: index === null ? "Typical p95" : "p95",
+                  value: stamp(
+                    index === null
+                      ? typical(traffic, (item) => item.p95)?.middle
+                      : series.p95[index],
+                  ),
+                },
+                {
+                  key: "p50",
+                  label: index === null ? "Typical median" : "Median",
+                  value: stamp(
+                    index === null
+                      ? typical(traffic, (item) => item.p50)?.middle
+                      : series.p50[index],
+                  ),
+                },
+              ]}
+            />
+          }
+        >
+          <TimeChart
+            inspection={inspection}
+            axis={axis}
+            height={80}
             ticks={false}
             label={`Function latency for people over ${WINDOW_NAMES[axis.window]}. Typical p95 ${stamp(typical(traffic, (item) => item.p95)?.middle)}.`}
             format={(value) => duration(value)}
@@ -527,12 +674,14 @@ function Timeline({
                 {
                   key: "runs",
                   label: "Started",
-                  value: count.format(sum(runs.started) + sum(runs.failed)),
+                  value: count.format(
+                    selected(runs.started) + selected(runs.failed),
+                  ),
                 },
                 {
                   key: "serverErrors",
                   label: "Failed",
-                  value: total(runs.failed),
+                  value: count.format(selected(runs.failed)),
                 },
               ]}
             />
@@ -541,9 +690,9 @@ function Timeline({
       >
         {runs ? (
           <TimeChart
+            inspection={inspection}
             axis={axis}
-            height={40}
-            ticks={false}
+            height={80}
             grid={false}
             label={`Runs started over ${WINDOW_NAMES[axis.window]}: ${count.format(sum(runs.started) + sum(runs.failed))}, ${total(runs.failed)} failed.`}
             format={(value) => compact.format(value)}
@@ -556,132 +705,8 @@ function Timeline({
           <Unavailable message={"error" in data.work ? data.work.error : ""} />
         )}
       </Track>
-      <Track
-        title="Synthetic checks"
-        legend={
-          checks && (
-            <span className="overview-quiet">
-              {checkTotal
-                ? `${count.format(checkTotal - checkFailed)} of ${count.format(checkTotal)} passed`
-                : "No checks in this period"}
-            </span>
-          )
-        }
-      >
-        {lanes ? (
-          <TimeChart
-            axis={axis}
-            height={14 + TICK_HEIGHT + 8}
-            grid={false}
-            label={`Synthetic checks over ${WINDOW_NAMES[axis.window]}: ${checkFailed ? `${checkFailed} failed` : "no failures"}.`}
-            format={() => ""}
-          >
-            {({ x, plotTop, cell }) =>
-              lanes[0][1].map((quick, bucket) => {
-                const full = lanes[1][1][bucket];
-                const ran =
-                  quick.passed +
-                  quick.failed +
-                  (full?.passed || 0) +
-                  (full?.failed || 0);
-                if (!ran) return null;
-                return (
-                  <rect
-                    key={bucket}
-                    className="overview-cell"
-                    data-failed={quick.failed || full?.failed ? "" : undefined}
-                    data-dim={
-                      index !== null && index !== bucket ? "" : undefined
-                    }
-                    x={x(axis.start + bucket * axis.bucketMs)}
-                    y={plotTop + 2}
-                    width={cell}
-                    height={12}
-                    rx={cell >= 5 ? 2 : 0}
-                  />
-                );
-              })
-            }
-          </TimeChart>
-        ) : (
-          <Unavailable
-            message={"error" in data.synthetics ? data.synthetics.error : ""}
-          />
-        )}
-      </Track>
       {checks && checks.failures.length > 0 && (
         <Failures failures={checks.failures} now={now} />
-      )}
-      {index !== null && pointer !== null && (
-        <div
-          className="overview-tooltip"
-          aria-hidden="true"
-          data-side={pointer > width * 0.6 ? "left" : "right"}
-          style={{ left: pointer }}
-        >
-          <p>
-            {axis.local &&
-              clock(axis.start + index * axis.bucketMs, axis.window)}
-            {index === axis.buckets - 1 && <span>So far</span>}
-          </p>
-          {series && (
-            <>
-              <Row
-                k="people"
-                label="People"
-                value={requests(series.people[index])}
-              />
-              {(series.clientErrors[index] || 0) > 0 && (
-                <Row
-                  k="clientErrors"
-                  label="Client errors"
-                  value={requests(series.clientErrors[index])}
-                />
-              )}
-              {(series.serverErrors[index] || 0) > 0 && (
-                <Row
-                  k="serverErrors"
-                  label="Server errors"
-                  value={requests(series.serverErrors[index])}
-                />
-              )}
-              {automated && (
-                <Row
-                  k="automated"
-                  label="Automated"
-                  value={requests(series.automated[index])}
-                />
-              )}
-              <hr />
-              <Row k="p95" label="p95" value={reading(series.p95[index])} />
-              <Row k="p50" label="Median" value={reading(series.p50[index])} />
-              {sparse?.[index] && series.p95[index] !== null && (
-                <p className="overview-tooltip-note">
-                  Too few requests to rely on
-                </p>
-              )}
-            </>
-          )}
-          {(runs || lanes) && <hr />}
-          {runs && (
-            <Row
-              k="runs"
-              label="Runs started"
-              value={`${count.format((runs.started[index] || 0) + (runs.failed[index] || 0))}${runs.failed[index] ? ` · ${runs.failed[index]} failed` : ""}`}
-            />
-          )}
-          {lanes?.map(([name, lane]) => {
-            const result = describe(lane[index]);
-            return result ? (
-              <Row
-                key={name}
-                k={lane[index]!.failed ? "serverErrors" : "pass"}
-                label={name}
-                value={result}
-              />
-            ) : null;
-          })}
-        </div>
       )}
     </section>
   );
@@ -730,9 +755,20 @@ function Failures({
             {group.reason && <span>{group.reason}</span>}
           </span>
           <span className="overview-quiet">
-            {group.count === 1
-              ? "Failed once"
-              : `Failed ${group.count} times · first ${ago(group.first, now)}`}
+            <Detail
+              info={
+                <>
+                  <strong>First failure</strong>
+                  <div>{exact(group.first)}</div>
+                  <strong>Latest failure</strong>
+                  <div>{exact(group.last)}</div>
+                </>
+              }
+            >
+              {group.count === 1
+                ? "Failed once"
+                : `Failed ${group.count} times · first ${ago(group.first, now)}`}
+            </Detail>
           </span>
         </li>
       ))}
@@ -755,6 +791,11 @@ function Problems({
       title="Errors and warnings"
       className="overview-problems"
       id="errors"
+      aside={
+        <LinkButton size="sm" variant="ghost" href="/admin/logs">
+          View logs <ArrowRightIcon />
+        </LinkButton>
+      }
     >
       {problems.length === 0 ? (
         <p className="overview-quiet overview-footnote">
@@ -767,37 +808,41 @@ function Problems({
             const peak = Math.max(...problem.series, 1);
             return (
               <li key={`${problem.severity}-${problem.text}`}>
-                <a
-                  href={`/admin/logs?${new URLSearchParams({ text: search, minutes: String(minutes) })}`}
-                  title={problem.text}
-                >
-                  <span
-                    className="overview-dot"
-                    data-level={
-                      problem.severity === "error" ? "problem" : "warning"
-                    }
-                  />
-                  <span className="overview-problem-text">{problem.text}</span>
-                  <span className="overview-spark" aria-hidden="true">
-                    {problem.series.map((value, index) => (
-                      <i
-                        key={index}
-                        style={{
-                          height: `${value ? Math.max(12, (value / peak) * 100) : 0}%`,
-                        }}
-                      />
-                    ))}
-                  </span>
-                  <span className="overview-count">
-                    <Readout
-                      value={problem.count}
-                      text={count.format(problem.count)}
+                <div className="admin-problem-row">
+                  <a
+                    href={`/admin/logs?${new URLSearchParams({ text: search, minutes: String(minutes) })}`}
+                    title={problem.text}
+                  >
+                    <span
+                      className="overview-dot"
+                      data-level={
+                        problem.severity === "error" ? "problem" : "warning"
+                      }
                     />
-                  </span>
-                  <time dateTime={problem.lastSeen}>
+                    <span className="admin-severity">
+                      {problem.severity === "error" ? "Error" : "Warning"}
+                    </span>
+                    <span className="overview-problem-text">
+                      {problem.text}
+                    </span>
+                    <span className="overview-spark" aria-hidden="true">
+                      {problem.series.map((value, index) => (
+                        <i
+                          key={index}
+                          style={{
+                            height: `${value ? Math.max(12, (value / peak) * 100) : 0}%`,
+                          }}
+                        />
+                      ))}
+                    </span>
+                    <span className="overview-count">
+                      <AdminValue>{count.format(problem.count)}</AdminValue>
+                    </span>
+                  </a>
+                  <Timestamp at={problem.lastSeen}>
                     {ago(problem.lastSeen, now)}
-                  </time>
-                </a>
+                  </Timestamp>
+                </div>
               </li>
             );
           })}
@@ -807,8 +852,17 @@ function Problems({
   );
 }
 
-function Work({ work, now }: { work: Ready<"work">; now: number }) {
+function Work({
+  work,
+  now,
+  checks,
+}: {
+  work: Ready<"work">;
+  now: number;
+  checks: Overview["synthetics"];
+}) {
   const { reconciliation } = work;
+  const { total, failed } = checkCounts("data" in checks ? checks.data : null);
   return (
     <Panel title="Background work" className="overview-work">
       <dl>
@@ -833,13 +887,29 @@ function Work({ work, now }: { work: Ready<"work">; now: number }) {
         <div>
           <dt>Last reconciliation</dt>
           <dd data-level={reconciliation.failures ? "warning" : undefined}>
-            {reconciliation.lastCompletedAt
-              ? ago(reconciliation.lastCompletedAt, now)
-              : "Never"}
+            {reconciliation.lastCompletedAt ? (
+              <Timestamp at={reconciliation.lastCompletedAt}>
+                {ago(reconciliation.lastCompletedAt, now)}
+              </Timestamp>
+            ) : (
+              "Never"
+            )}
             {reconciliation.failures > 0 &&
               ` · ${reconciliation.failures} failed`}
           </dd>
         </div>
+        {"data" in checks && (
+          <div>
+            <dt>Synthetic checks</dt>
+            <dd>
+              <AdminValue>
+                {total
+                  ? total - failed + " of " + total + " passed"
+                  : "No checks"}
+              </AdminValue>
+            </dd>
+          </div>
+        )}
         {work.backlogs.map((item) => (
           <div key={item.stage}>
             <dt>{STAGES[item.stage] || item.stage}</dt>
@@ -852,9 +922,6 @@ function Work({ work, now }: { work: Ready<"work">; now: number }) {
           </div>
         ))}
       </dl>
-      {work.backlogs.length === 0 && (
-        <p className="overview-quiet overview-footnote">Nothing is waiting.</p>
-      )}
     </Panel>
   );
 }
@@ -865,119 +932,215 @@ function Proof({ data, now }: { data: Overview; now: number }) {
   const full =
     "data" in data.synthetics ? data.synthetics.data.latest.full : null;
   const runs = "data" in data.work ? data.work.data.runs : null;
-  const facts = [
-    full && `API, MCP and sign-in checked ${ago(full.checkedAt, now)}.`,
-    runs &&
-      (runs.lastSucceededAt
-        ? `Last successful run ended ${ago(runs.lastSucceededAt, now)}.`
-        : "No run has succeeded yet."),
-  ].filter(Boolean);
-  return facts.length ? <p>{facts.join(" ")}</p> : null;
+  return full || runs ? (
+    <p>
+      {full && (
+        <>
+          API, MCP and sign-in checked{" "}
+          <Timestamp at={full.checkedAt}>{ago(full.checkedAt, now)}</Timestamp>
+          .{" "}
+        </>
+      )}
+      {runs &&
+        (runs.lastSucceededAt ? (
+          <>
+            Last successful run ended{" "}
+            <Timestamp at={runs.lastSucceededAt}>
+              {ago(runs.lastSucceededAt, now)}
+            </Timestamp>
+            .
+          </>
+        ) : (
+          "No run has succeeded yet."
+        ))}
+    </p>
+  ) : null;
 }
 
-// Totals for the whole window. They stay put while the pointer explores.
-function Vitals({ data, now }: { data: Overview; now: number }) {
+function Vitals({ data }: { data: Overview }) {
+  const { index } = useContext(Hover);
   const traffic = "data" in data.traffic ? data.traffic.data : null;
-  const checks = "data" in data.synthetics ? data.synthetics.data : null;
   const work = "data" in data.work ? data.work.data : null;
-  const time = WINDOW_TITLES[data.window];
-  const people = traffic ? sum(traffic.map((item) => item.people)) : null;
-  const errors = traffic ? sum(traffic.map((item) => item.serverErrors)) : null;
-  const all = traffic
-    ? sum(
-        traffic.map(
-          (item) => item.people + item.clientErrors + item.serverErrors,
-        ),
-      )
-    : 0;
-  const p95 = traffic ? typical(traffic, (item) => item.p95) : null;
-  const quick = checks?.latest.quick;
-  const failing =
-    checks &&
-    [checks.latest.quick, checks.latest.full].some(
-      (item) => item && !item.passed,
-    );
-  const stopped = checks && (!quick || now - Date.parse(quick.at) > 180000);
-  const runs = work ? sum(work.runs.buckets.map((item) => item.started)) : null;
+  const prev = data.comparison;
+  const before = "data" in prev.traffic ? prev.traffic.data : null;
+  const metrics = [
+    [
+      "Requests from people",
+      traffic?.map(people),
+      before && sum(before.map(people)),
+    ],
+    [
+      "Server errors",
+      traffic?.map((t) => t.serverErrors),
+      before && sum(before.map((t) => t.serverErrors)),
+    ],
+    [
+      "Latency · p95",
+      traffic?.map((t) => t.p95),
+      before && typical(before, (t) => t.p95)?.middle,
+    ],
+    [
+      "Runs started",
+      work?.runs.buckets.map((t) => t.started),
+      "data" in prev.runs ? prev.runs.data : null,
+    ],
+  ] as const;
   return (
-    <dl className="overview-vitals">
-      <div>
-        <dt>Requests from people</dt>
-        <dd>
-          {people === null ? (
-            "–"
-          ) : (
-            <Readout value={people} text={count.format(people)} />
-          )}
-        </dd>
-        <dd>{time}</dd>
-      </div>
-      <div data-level={errors ? "problem" : undefined}>
-        <dt>Server errors</dt>
-        <dd>
-          {errors === null ? (
-            "–"
-          ) : (
-            <Readout value={errors} text={count.format(errors)} />
-          )}
-        </dd>
-        <dd>
-          {errors === null
-            ? time
-            : all
-              ? `${((errors / all) * 100).toFixed(errors && errors / all < 0.001 ? 2 : 1)}% of requests`
-              : "No requests"}
-        </dd>
-      </div>
-      <div>
-        <dt>Latency p95</dt>
-        <dd>
-          {p95 ? (
-            <Readout value={p95.middle} text={duration(p95.middle)} />
-          ) : (
-            "–"
-          )}
-        </dd>
-        <dd>{p95 ? `Typical · slowest ${duration(p95.slowest)}` : time}</dd>
-      </div>
-      <div data-level={failing || stopped ? "problem" : undefined}>
-        <dt>Synthetic checks</dt>
-        <dd>
-          {!checks
-            ? "–"
-            : stopped
-              ? "Stopped"
-              : failing
-                ? "Failing"
-                : "Passing"}
-        </dd>
-        <dd>{quick ? `Last check ${ago(quick.at, now)}` : time}</dd>
-      </div>
-      <div>
-        <dt>Runs started</dt>
-        <dd>
-          {runs === null ? (
-            "–"
-          ) : (
-            <Readout value={runs} text={count.format(runs)} />
-          )}
-        </dd>
-        <dd>
-          {work ? (
-            <>
-              <Readout
-                value={work.runs.active}
-                text={count.format(work.runs.active)}
-              />{" "}
-              in progress
-            </>
-          ) : (
-            time
-          )}
-        </dd>
-      </div>
+    <dl className="overview-vitals" data-count="4">
+      {metrics.map(([label, values, prior], i) => {
+        const current =
+          i === 2
+            ? traffic && typical(traffic, (t) => t.p95)?.middle
+            : values && sum(values.map((v) => v ?? 0));
+        const value = index === null ? current : values?.[index];
+        const format = (v: number) => (i === 2 ? duration(v) : count.format(v));
+        const delta = current != null && prior != null ? current - prior : null;
+        const sign = delta && delta > 0 ? "+" : "";
+        return (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>
+              <AdminValue>{value == null ? "–" : format(value)}</AdminValue>
+              {values && (
+                <MiniChart values={values} bars={i === 3 || i === 1} />
+              )}
+            </dd>
+            {delta !== null && current != null && prior != null && (
+              <dd
+                className="admin-comparison"
+                style={{ visibility: index === null ? "visible" : "hidden" }}
+              >
+                <Detail
+                  info={
+                    <>
+                      <strong>
+                        {label} · {sign}
+                        {delta < 0 ? "−" : ""}
+                        {format(Math.abs(delta))}
+                      </strong>
+                      <div>Previous · {format(prior)}</div>
+                      <div>
+                        {interval(Date.parse(prev.start), Date.parse(prev.end))}
+                      </div>
+                      <div>Current · {format(current)}</div>
+                      <div>
+                        {interval(
+                          Date.parse(data.start),
+                          Date.parse(data.generatedAt),
+                        )}
+                      </div>
+                    </>
+                  }
+                >
+                  {prior
+                    ? sign + ((100 * delta) / prior).toFixed(1) + "%"
+                    : delta
+                      ? "New"
+                      : "No change"}{" "}
+                  vs prior
+                </Detail>
+              </dd>
+            )}
+          </div>
+        );
+      })}
     </dl>
   );
+}
+
+function Jobs({
+  work,
+  queued,
+  now,
+}: {
+  work: Ready<"work">;
+  queued: boolean;
+  now: number;
+}) {
+  const jobs = work.runs.jobs.filter((j) => (j.state === "queued") === queued);
+  return (
+    <>
+      <strong>{queued ? "Longest waits" : "Active agents"} · now</strong>
+      {queued && (
+        <div>
+          {Array.from(
+            new Map(jobs.map((j) => [j.source, j.amount])),
+            ([name, n]) => name + " " + n,
+          ).join(" · ")}
+        </div>
+      )}
+      {jobs.slice(0, queued ? 5 : 10).map((j) => (
+        <div key={j.id}>
+          {j.agent ?? j.id} {j.repository} · {queued ? "waiting" : j.state}{" "}
+          {age(Math.max(0, Math.floor((now - Date.parse(j.since)) / 1000)))}
+        </div>
+      ))}
+      {!jobs.length && (
+        <div>{queued ? "No queued jobs" : "No active agents"}</div>
+      )}
+    </>
+  );
+}
+
+function Incident({ data }: { data: Overview }) {
+  const checks = "data" in data.synthetics ? data.synthetics.data : null;
+  const failures =
+    checks?.failures.filter((f) => !f.reason?.startsWith("Waiting:")) ?? [];
+  const latest = failures[0] && checks?.latest[failures[0].tier];
+  return (
+    <>
+      <strong>{data.status.headline}</strong>
+      {failures.length > 0 && (
+        <div>
+          Affected ·{" "}
+          {Array.from(
+            new Set(
+              failures.flatMap((f) => (f.failed.length ? f.failed : [f.tier])),
+            ),
+          ).join(", ")}
+        </div>
+      )}
+      {failures
+        .slice(0, 3)
+        .reverse()
+        .map((f) => (
+          <div key={f.at + f.tier}>
+            {new Date(f.at).toISOString().slice(5, 19).replace("T", " ")} UTC ·{" "}
+            {f.reason || f.failed.join(", ")}
+          </div>
+        ))}
+      {checks?.recovery && (
+        <div>
+          Latest recovery attempt · {checks.recovery.recovery}
+          <br />
+          {exact(checks.recovery.at)}
+        </div>
+      )}
+      {latest ? (
+        <div>
+          Latest check · {latest.passed ? "Passed" : "Failed"}
+          <br />
+          {exact(latest.checkedAt)}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+// Wake at the deadline's second boundaries, independent of the page clock.
+function Countdown({ due }: { due: number }) {
+  const [, tick] = useState(0);
+  const remaining = due - Date.now();
+  const seconds = Math.max(0, Math.ceil(remaining / 1000));
+  useEffect(() => {
+    if (!seconds) return;
+    const timer = setTimeout(
+      () => tick((n) => n + 1),
+      Math.max(1, due - Date.now() - (seconds - 1) * 1000),
+    );
+    return () => clearTimeout(timer);
+  }, [due, seconds]);
+  return <>Next refresh in {seconds}s</>;
 }
 
 function Live({
@@ -1006,17 +1169,39 @@ function Live({
       className="overview-live"
       data-state={feed.paused ? "paused" : feed.error ? "failed" : "live"}
     >
-      <span className="overview-pulse" aria-hidden="true" />
-      <span role="status">{label}</span>
-      {/* design-system: native button: a compact play/pause toggle for live updates. */}
-      <button
-        type="button"
+      <Button
         aria-label={feed.paused ? "Resume live updates" : "Pause live updates"}
-        title={feed.paused ? "Resume live updates" : "Pause live updates"}
         onClick={feed.paused ? feed.resume : feed.pause}
+        icon={feed.paused ? <PlayIcon /> : <PauseIcon />}
+      />
+      <Detail
+        info={
+          <>
+            <strong>Last successful refresh</strong>
+            <div>
+              {feed.data
+                ? exact(feed.receivedAt ?? feed.data.generatedAt)
+                : "None"}
+            </div>
+            <div>
+              {feed.paused ? (
+                reasons[feed.paused]
+              ) : feed.fetching ? (
+                "Refreshing…"
+              ) : feed.due ? (
+                <Countdown due={feed.due} />
+              ) : (
+                label
+              )}
+            </div>
+          </>
+        }
       >
-        {feed.paused ? <PlayIcon /> : <PauseIcon />}
-      </button>
+        {feed.paused ? "Paused" : "Live"}
+      </Detail>
+      {(feed.error || feed.paused === "idle") && (
+        <span role="status">{label}</span>
+      )}
     </div>
   );
 }
@@ -1035,6 +1220,9 @@ export default function AdminOverview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const choose = (next: OverviewWindow) => {
+    if (next === window) return;
+    select(null);
+    feed.cancel();
     setWindow(next);
     const url = new URL(location.href);
     url.searchParams.set("window", next);
@@ -1044,15 +1232,27 @@ export default function AdminOverview({
   const hydrated = useHydrated();
   const now = useNow(1000, feed.data ? Date.parse(feed.data.generatedAt) : 0);
   const reduced = useReducedMotion();
-  const [hover, setHover] = useState<number | null>(null);
+  const [selection, select] = useState<{
+    at: number;
+    source: string;
+    pinned: boolean;
+    window: OverviewWindow;
+  } | null>(null);
   const data = feed.data;
+  const switching = data !== null && data.window !== window;
   const axis = useMemo<TimeAxis | null>(() => {
     if (!data) return null;
     const bucketMs = data.bucketSeconds * 1000;
     const start = Date.parse(data.start);
     const buckets = Math.round((Date.parse(data.end) - start) / bucketMs);
-    const spanMs = buckets * bucketMs - bucketMs;
-    const anchor = Date.parse(data.generatedAt);
+    // Freeze drift and show both edge buckets while inspecting.
+    const inspectingBucket =
+      selection &&
+      selection.window === data.window &&
+      selection.at >= start &&
+      selection.at < Date.parse(data.end);
+    const spanMs = (buckets - (inspectingBucket ? 0 : 1)) * bucketMs;
+    const anchor = Date.parse(inspectingBucket ? data.end : data.generatedAt);
     return {
       window: data.window,
       start,
@@ -1063,22 +1263,95 @@ export default function AdminOverview({
       filling: true,
       ticks: tickTimes(data.window, anchor, spanMs),
       tickLabel: (time) => clock(time, data.window),
-      live: !feed.paused,
+      live: !feed.paused && !inspectingBucket,
       reduced,
       local: hydrated,
     };
-  }, [data, feed.paused, reduced, hydrated]);
-  // A new window has new buckets.
-  useEffect(() => setHover(null), [data?.window]);
-  const hoverValue = useMemo(() => ({ index: hover, set: setHover }), [hover]);
-  const stale = data && data.window !== window;
+  }, [data, feed.paused, reduced, hydrated, selection?.source]);
+  // Pin a UTC interval, not its position in the rolling window.
+  const hoverValue = useMemo(() => {
+    const index =
+      axis && selection?.window === axis.window
+        ? (selection.at - axis.start) / axis.bucketMs
+        : -1;
+    const valid = axis && index >= 0 && index < axis.buckets;
+    return {
+      index: valid ? index : null,
+      source: valid ? selection?.source : undefined,
+      pinned: (valid && selection?.pinned) || false,
+      set: (i: number | null, source = "chart", pinned = false) =>
+        select(
+          i === null || !axis
+            ? null
+            : {
+                at: axis.start + i * axis.bucketMs,
+                source,
+                pinned,
+                window: axis.window,
+              },
+        ),
+    };
+  }, [selection, axis]);
+  const inspecting = selection !== null;
+  useEffect(() => {
+    if (!inspecting) return;
+    const outside = (event: Event) => {
+      if (!(
+        event.target instanceof Element &&
+        event.target.closest(
+          ".overview-strip,.overview-chart,.overview-selection,.admin-interactive",
+        )
+      ))
+        select(null);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") select(null);
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [inspecting]);
+  const checks =
+    data && "data" in data.synthetics ? data.synthetics.data : null;
+  const work = data && "data" in data.work ? data.work.data : null;
+  const queue = work?.backlogs.find((item) => item.stage === "queued");
+
   return (
     <main
-      className="admin-main overview"
+      className="admin-main overview admin-overview"
+      data-window={data?.window}
       aria-busy={feed.fetching}
       data-generated-at={data?.generatedAt}
     >
-      <header className="overview-head">
+      <div className="admin-heading">
+        <h1>Overview</h1>
+        <Live feed={feed} now={now} />
+        {data && (
+          <LinkButton
+            icon={<OpenIcon />}
+            href="/api/operator/logs/open"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open Axiom
+          </LinkButton>
+        )}
+        <div className="overview-controls">
+          <AdminTabs
+            label="Time range"
+            value={window}
+            options={WINDOW_LABELS}
+            onChange={choose}
+          />
+        </div>
+      </div>
+      <header
+        className="admin-bar"
+        style={{ visibility: switching ? "hidden" : "visible" }}
+      >
         <div
           className="overview-status"
           data-level={data?.status.level || "unknown"}
@@ -1088,9 +1361,15 @@ export default function AdminOverview({
             data-level={data?.status.level || "unknown"}
           />
           <div>
-            <h1>
-              {data ? data.status.headline : "Loading production health…"}
-            </h1>
+            <h2>
+              {data ? (
+                <Detail info={<Incident data={data} />}>
+                  {data.status.headline}
+                </Detail>
+              ) : (
+                "Loading production health…"
+              )}
+            </h2>
             {data && data.status.details.length > 0 && (
               <p>
                 {data.status.details.join(" ")}
@@ -1113,36 +1392,87 @@ export default function AdminOverview({
               </p>
             )}
             {data && <Proof data={data} now={now} />}
+            {work && (
+              <dl className="overview-queue">
+                <div>
+                  <dt>Active runs now</dt>
+                  <dd>
+                    <Detail
+                      info={<Jobs work={work} queued={false} now={now} />}
+                    >
+                      <AdminValue>
+                        {count.format(
+                          Math.max(0, work.runs.active - (queue?.pending ?? 0)),
+                        )}
+                      </AdminValue>
+                    </Detail>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Queued now</dt>
+                  <dd>
+                    <Detail info={<Jobs work={work} queued={true} now={now} />}>
+                      <AdminValue>
+                        {count.format(queue?.pending ?? 0)}
+                      </AdminValue>
+                    </Detail>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Oldest wait</dt>
+                  <dd>
+                    <Detail info={<Jobs work={work} queued={true} now={now} />}>
+                      <AdminValue>
+                        {queue ? age(queue.oldestAgeSeconds) : "–"}
+                      </AdminValue>
+                    </Detail>
+                  </dd>
+                </div>
+              </dl>
+            )}
           </div>
         </div>
-        <div className="overview-controls">
-          <FilterTabs
-            label="Time range"
-            variant="pills"
-            value={window}
-            options={WINDOW_LABELS}
-            onChange={choose}
-          />
-          <Live feed={feed} now={now} />
-          {data && (
-            <a
-              className="overview-open"
-              href={data.consoleUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Open Axiom"
-              title="Open Axiom"
-            >
-              <OpenIcon />
-            </a>
-          )}
-        </div>
+        {data && axis && (
+          <Hover.Provider value={hoverValue}>
+            <div className="overview-services">
+              <h2>
+                Service health{" "}
+                <span>
+                  {hoverValue.index === null
+                    ? "Checks passed"
+                    : "Selected interval"}
+                </span>
+              </h2>
+              {checks ? (
+                <>
+                  {(["quick", "full"] as const).map((tier) => (
+                    <CheckLane
+                      key={tier}
+                      tier={tier}
+                      axis={axis}
+                      checks={checks}
+                    />
+                  ))}
+                </>
+              ) : (
+                <Unavailable
+                  message={
+                    "error" in data.synthetics ? data.synthetics.error : ""
+                  }
+                />
+              )}
+            </div>
+          </Hover.Provider>
+        )}
       </header>
-      {!data && feed.error && <p role="alert">{feed.error}</p>}
+      {feed.error && <p role="alert">{feed.error}</p>}
       {data && axis && (
         <Hover.Provider value={hoverValue}>
-          <div className="overview-grid-layout" data-stale={stale || undefined}>
-            <Vitals data={data} now={now} />
+          <div
+            className="overview-grid-layout"
+            style={{ visibility: switching ? "hidden" : "visible" }}
+          >
+            <Vitals data={data} />
             <Timeline axis={axis} data={data} now={now} />
             {"data" in data.problems ? (
               <Problems
@@ -1160,7 +1490,7 @@ export default function AdminOverview({
               </Panel>
             )}
             {"data" in data.work ? (
-              <Work work={data.work.data} now={now} />
+              <Work work={data.work.data} now={now} checks={data.synthetics} />
             ) : (
               <Panel title="Background work" className="overview-work">
                 <Unavailable message={data.work.error} />

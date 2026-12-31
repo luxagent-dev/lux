@@ -14,6 +14,9 @@ import {
   type ReactNode,
 } from "react";
 
+import { Floating } from "./admin-detail.tsx";
+import { AdminValue } from "./admin-tabs.tsx";
+
 // The charts of the admin pages.
 
 // The server has another clock, time zone and locale. Until hydration ends,
@@ -56,7 +59,9 @@ export type Axis = {
 };
 export const Hover = createContext<{
   index: number | null;
-  set: (index: number | null) => void;
+  source?: string;
+  pinned?: boolean;
+  set: (index: number | null, source?: string, pinned?: boolean) => void;
 }>({ index: null, set: () => {} });
 
 export function useWidth<T extends HTMLElement>() {
@@ -133,6 +138,7 @@ type Line = { key: string; label: string; values: (number | null)[] };
 export function TimeChart({
   axis,
   height,
+  inspection,
   label,
   bars,
   lines,
@@ -146,6 +152,7 @@ export function TimeChart({
 }: {
   axis: Axis;
   height: number;
+  inspection?: ReactNode;
   label: string;
   bars?: Layer[];
   lines?: Line[];
@@ -168,6 +175,17 @@ export function TimeChart({
   const plotWidth = Math.max(1, width - GUTTER);
   const drift = useDrift(axis, plotWidth);
   const hover = useContext(Hover);
+  const source = useId();
+  const leaving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const keep = () => clearTimeout(leaving.current);
+  const active = hover.source === source;
+  const leave = () => {
+    if (active && !hover.pinned) {
+      keep();
+      leaving.current = setTimeout(() => hover.set(null), 150);
+    }
+  };
+  useEffect(() => keep, [active, hover.pinned]);
   const clip = useId();
   const paint = useId();
   const glow = useId();
@@ -177,6 +195,12 @@ export function TimeChart({
   // x of a time, laid out at the anchor; the drift group moves it with time.
   const x = (time: number) =>
     GUTTER + (time - (axis.anchor - axis.spanMs)) * scale;
+  // Keep adjacent time labels apart when a phone has room for fewer ticks.
+  const distance =
+    axis.ticks.length > 1
+      ? Math.abs(axis.ticks[1]! - axis.ticks[0]!) * scale
+      : width;
+  const stride = distance > 0 ? Math.max(1, Math.ceil(76 / distance)) : 1;
   const step = axis.bucketMs * scale;
   const cell = Math.max(1, step - (step > 6 ? 2 : 1));
   const half = axis.bucketMs / 2;
@@ -205,17 +229,37 @@ export function TimeChart({
     ),
   );
   const y = (value: number) => plotTop + plotHeight * (1 - value / top);
-  function pick(clientX: number, rect: DOMRect) {
-    const shift = axis.live && !axis.reduced ? Date.now() - axis.anchor : 0;
+  function pick(clientX: number, rect: DOMRect, pin = false) {
+    const shift =
+      axis.live && !axis.reduced
+        ? Math.min(Date.now() - axis.anchor, axis.spanMs * 0.25)
+        : 0;
     const time =
       axis.anchor -
       axis.spanMs +
       shift +
       ((clientX - rect.left - GUTTER) / (rect.width - GUTTER)) * axis.spanMs;
     const index = Math.floor((time - axis.start) / axis.bucketMs);
-    hover.set(index >= 0 && index < axis.buckets ? index : null);
+    hover.set(
+      index >= 0 &&
+        index < axis.buckets &&
+        !(pin && active && hover.pinned && hover.index === index)
+        ? index
+        : null,
+      source,
+      pin,
+    );
   }
   function key(event: KeyboardEvent<HTMLDivElement>) {
+    if (hover.pinned !== undefined && ["Enter", " "].includes(event.key)) {
+      event.preventDefault();
+      hover.set(
+        active && hover.pinned ? null : (hover.index ?? last),
+        source,
+        true,
+      );
+      return;
+    }
     if (
       !["ArrowLeft", "ArrowRight", "Home", "End", "Escape"].includes(event.key)
     )
@@ -233,244 +277,309 @@ export function TimeChart({
                 last,
                 Math.max(0, current + (event.key === "ArrowLeft" ? -1 : 1)),
               ),
+      source,
+      hover.pinned,
     );
   }
   const hovered = hover.index;
   const color = (key: string) => `var(--chart-${CHART_COLOR[key] ?? key})`;
   return (
-    <div
-      ref={frame}
-      className="overview-chart"
-      style={{ height }}
-      role="img"
-      aria-label={label}
-      tabIndex={0}
-      onKeyDown={key}
-      onPointerMove={(event: PointerEvent<HTMLDivElement>) =>
-        pick(event.clientX, event.currentTarget.getBoundingClientRect())
-      }
-      onBlur={() => hover.set(null)}
-    >
-      {width > 0 && (
-        <svg width={width} height={height} aria-hidden="true">
-          <defs>
-            <clipPath id={clip}>
-              <rect x={GUTTER} y={0} width={plotWidth} height={height} />
-            </clipPath>
-            <filter id={glow} x="-10%" y="-50%" width="120%" height="200%">
-              <feGaussianBlur stdDeviation="3" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-            {bars?.map(({ key }) =>
-              FINISH[key] === "gradient" ? (
-                <linearGradient
-                  key={key}
-                  id={`${paint}-${key}`}
-                  x1="0"
-                  x2="0"
-                  y1="0"
-                  y2="1"
-                >
-                  <stop offset="0%" style={{ stopColor: color(key) }} />
-                  <stop
-                    offset="100%"
-                    style={{ stopColor: color(key), stopOpacity: 0.4 }}
-                  />
-                </linearGradient>
-              ) : FINISH[key] === "hatched" ? (
-                <pattern
-                  key={key}
-                  id={`${paint}-${key}`}
-                  width={5}
-                  height={5}
-                  patternUnits="userSpaceOnUse"
-                  patternTransform="rotate(-45)"
-                >
-                  <rect
+    <>
+      <div
+        ref={frame}
+        className="overview-chart"
+        style={{ height }}
+        role={hover.pinned === undefined ? "img" : "slider"}
+        aria-valuenow={
+          hover.pinned === undefined ? undefined : (hover.index ?? last) + 1
+        }
+        aria-valuemin={hover.pinned === undefined ? undefined : 1}
+        aria-valuemax={hover.pinned === undefined ? undefined : axis.buckets}
+        aria-describedby={active ? source : undefined}
+        onPointerEnter={keep}
+        onPointerLeave={leave}
+        onFocus={(e) => {
+          if (
+            hover.pinned === false &&
+            e.currentTarget.matches(":focus-visible")
+          )
+            hover.set(hover.index ?? last, source);
+        }}
+        aria-label={label}
+        tabIndex={0}
+        onKeyDown={key}
+        onPointerMove={(event: PointerEvent<HTMLDivElement>) =>
+          !hover.pinned &&
+          (hover.pinned === undefined || event.pointerType !== "touch") &&
+          pick(event.clientX, event.currentTarget.getBoundingClientRect())
+        }
+        onClick={
+          hover.pinned === undefined
+            ? undefined
+            : (event) =>
+                pick(
+                  event.clientX,
+                  event.currentTarget.getBoundingClientRect(),
+                  true,
+                )
+        }
+        onBlur={(e) => {
+          if (
+            !hover.pinned &&
+            !(
+              e.relatedTarget instanceof Element &&
+              e.relatedTarget.closest(".admin-interactive")
+            )
+          )
+            hover.set(null);
+        }}
+      >
+        {width > 0 && (
+          <svg width={width} height={height} aria-hidden="true">
+            <defs>
+              <clipPath id={clip}>
+                <rect x={GUTTER} y={0} width={plotWidth} height={height} />
+              </clipPath>
+              <filter id={glow} x="-10%" y="-50%" width="120%" height="200%">
+                <feGaussianBlur stdDeviation="3" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+              {bars?.map(({ key }) =>
+                FINISH[key] === "gradient" ? (
+                  <linearGradient
+                    key={key}
+                    id={`${paint}-${key}`}
+                    x1="0"
+                    x2="0"
+                    y1="0"
+                    y2="1"
+                  >
+                    <stop offset="0%" style={{ stopColor: color(key) }} />
+                    <stop
+                      offset="100%"
+                      style={{ stopColor: color(key), stopOpacity: 0.4 }}
+                    />
+                  </linearGradient>
+                ) : FINISH[key] === "hatched" ? (
+                  <pattern
+                    key={key}
+                    id={`${paint}-${key}`}
                     width={5}
                     height={5}
-                    style={{ fill: color(key), fillOpacity: 0.3 }}
-                  />
-                  <rect width={1.5} height={5} style={{ fill: color(key) }} />
-                </pattern>
-              ) : null,
-            )}
-          </defs>
-          {grid &&
-            [0.5, 1].map((fraction) => (
-              <g key={fraction} className="overview-grid">
-                <line
-                  x1={GUTTER}
-                  x2={width}
-                  y1={y(top * fraction)}
-                  y2={y(top * fraction)}
-                />
-                <text x={GUTTER - 10} y={y(top * fraction) + 4}>
-                  {format(top * fraction)}
-                </text>
-              </g>
-            ))}
-          {grid && (
-            <line
-              className="overview-baseline"
-              x1={GUTTER}
-              x2={width}
-              y1={plotTop + plotHeight + 0.5}
-              y2={plotTop + plotHeight + 0.5}
-            />
-          )}
-          <g clipPath={`url(#${clip})`}>
-            <g ref={drift}>
-              {ticks &&
-                axis.ticks.map((time) => (
-                  <text
-                    data-edge={
-                      x(time) < GUTTER + 28 || x(time) > width - 28
-                        ? ""
-                        : undefined
-                    }
-                    key={time}
-                    className="overview-tick"
-                    x={x(time)}
-                    y={height - 5}
-                    textAnchor="middle"
+                    patternUnits="userSpaceOnUse"
+                    patternTransform="rotate(-45)"
                   >
-                    {axis.local && axis.tickLabel(time)}
-                  </text>
-                ))}
-              {hovered !== null && (
-                <rect
-                  className="overview-hover"
-                  x={x(axis.start + hovered * axis.bucketMs)}
-                  y={0}
-                  width={Math.max(cell, 2)}
-                  height={plotTop + plotHeight}
-                />
-              )}
-              {bars &&
-                totals.map((_, index) => {
-                  let base = 0;
-                  const left = x(axis.start + index * axis.bucketMs);
-                  return (
-                    <g
-                      key={index}
-                      data-dim={
-                        hovered !== null && hovered !== index ? "" : undefined
-                      }
-                      data-partial={index === filling ? "" : undefined}
-                    >
-                      {bars.map((layer) => {
-                        const value = layer.values[index] || 0;
-                        const from = base;
-                        base += value;
-                        if (!value) return null;
-                        // A pixel of gap separates stacked segments.
-                        const bottom = y(from) - (from ? 1 : 0);
-                        const size = Math.max(1, bottom - y(from + value));
-                        const upper = bottom - size;
-                        return (
-                          <rect
-                            key={layer.key}
-                            className={`overview-bar overview-${layer.key}`}
-                            x={left}
-                            width={cell}
-                            y={upper}
-                            height={size}
-                            rx={cell >= 5 ? 2 : 0}
-                            style={{
-                              y: upper,
-                              height: size,
-                              ...(FINISH[layer.key]
-                                ? { fill: `url(#${paint}-${layer.key})` }
-                                : {}),
-                            }}
-                          />
-                        );
-                      })}
-                    </g>
-                  );
-                })}
-              {band &&
-                band.high.map((high, index) => {
-                  const previous = index - 1;
-                  const low = band.low[index];
-                  const highBefore = band.high[previous];
-                  const lowBefore = band.low[previous];
-                  if (
-                    index === 0 ||
-                    high === null ||
-                    low === null ||
-                    low === undefined ||
-                    highBefore === null ||
-                    highBefore === undefined ||
-                    lowBefore === null ||
-                    lowBefore === undefined
-                  )
-                    return null;
-                  return (
-                    <polygon
-                      key={index}
-                      className={`overview-band overview-${band.key}`}
-                      data-sparse={
-                        sparse?.[index] || sparse?.[previous] ? "" : undefined
-                      }
-                      data-partial={index === filling ? "" : undefined}
-                      points={`${center(previous)},${y(highBefore)} ${center(index)},${y(high)} ${center(index)},${y(low)} ${center(previous)},${y(lowBefore)}`}
+                    <rect
+                      width={5}
+                      height={5}
+                      style={{ fill: color(key), fillOpacity: 0.3 }}
                     />
-                  );
-                })}
-              {lines?.map((line) => (
-                <g
-                  key={line.key}
-                  className={`overview-line overview-${line.key}`}
-                  filter={line.key === band?.key ? `url(#${glow})` : undefined}
-                >
-                  {/* Segment by segment, so faint and filling buckets can differ. */}
-                  {line.values.map((value, index) => {
-                    const before = line.values[index - 1];
-                    if (
-                      index === 0 ||
-                      value === null ||
-                      before === null ||
-                      before === undefined
-                    )
-                      return null;
-                    return (
-                      <line
-                        key={index}
-                        x1={center(index - 1)}
-                        y1={y(before)}
-                        x2={center(index)}
-                        y2={y(value)}
-                        data-sparse={
-                          sparse?.[index] || sparse?.[index - 1]
+                    <rect width={1.5} height={5} style={{ fill: color(key) }} />
+                  </pattern>
+                ) : null,
+              )}
+            </defs>
+            {grid &&
+              [0.5, 1].map((fraction) => (
+                <g key={fraction} className="overview-grid">
+                  <line
+                    x1={GUTTER}
+                    x2={width}
+                    y1={y(top * fraction)}
+                    y2={y(top * fraction)}
+                  />
+                  <text x={GUTTER - 10} y={y(top * fraction) + 4}>
+                    {format(top * fraction)}
+                  </text>
+                </g>
+              ))}
+            {grid && (
+              <line
+                className="overview-baseline"
+                x1={GUTTER}
+                x2={width}
+                y1={plotTop + plotHeight + 0.5}
+                y2={plotTop + plotHeight + 0.5}
+              />
+            )}
+            <g clipPath={`url(#${clip})`}>
+              <g ref={drift}>
+                {ticks &&
+                  axis.ticks
+                    .filter((_, index) => index % stride === 0)
+                    .map((time) => (
+                      <text
+                        data-edge={
+                          x(time) < GUTTER + 28 || x(time) > width - 28
                             ? ""
                             : undefined
                         }
+                        key={time}
+                        className="overview-tick"
+                        x={x(time)}
+                        y={height - 5}
+                        textAnchor="middle"
+                      >
+                        {axis.local && axis.tickLabel(time)}
+                      </text>
+                    ))}
+                {hovered !== null && (
+                  <rect
+                    className="overview-hover"
+                    x={x(axis.start + hovered * axis.bucketMs)}
+                    y={0}
+                    width={Math.max(cell, 2)}
+                    height={plotTop + plotHeight}
+                  />
+                )}
+                {bars &&
+                  totals.map((_, index) => {
+                    let base = 0;
+                    const left = x(axis.start + index * axis.bucketMs);
+                    return (
+                      <g
+                        key={index}
+                        data-dim={
+                          hovered !== null && hovered !== index ? "" : undefined
+                        }
                         data-partial={index === filling ? "" : undefined}
+                      >
+                        {bars.map((layer) => {
+                          const value = layer.values[index] || 0;
+                          const from = base;
+                          base += value;
+                          if (!value) return null;
+                          // A pixel of gap separates stacked segments.
+                          const bottom = y(from) - (from ? 1 : 0);
+                          const size = Math.max(1, bottom - y(from + value));
+                          const upper = bottom - size;
+                          return (
+                            <rect
+                              key={layer.key}
+                              className={`overview-bar overview-${layer.key}`}
+                              x={left}
+                              width={cell}
+                              y={upper}
+                              height={size}
+                              rx={cell >= 5 ? 2 : 0}
+                              style={{
+                                y: upper,
+                                height: size,
+                                ...(FINISH[layer.key]
+                                  ? { fill: `url(#${paint}-${layer.key})` }
+                                  : {}),
+                              }}
+                            />
+                          );
+                        })}
+                      </g>
+                    );
+                  })}
+                {band &&
+                  band.high.map((high, index) => {
+                    const previous = index - 1;
+                    const low = band.low[index];
+                    const highBefore = band.high[previous];
+                    const lowBefore = band.low[previous];
+                    if (
+                      index === 0 ||
+                      high === null ||
+                      low === null ||
+                      low === undefined ||
+                      highBefore === null ||
+                      highBefore === undefined ||
+                      lowBefore === null ||
+                      lowBefore === undefined
+                    )
+                      return null;
+                    return (
+                      <polygon
+                        key={index}
+                        className={`overview-band overview-${band.key}`}
+                        data-sparse={
+                          sparse?.[index] || sparse?.[previous] ? "" : undefined
+                        }
+                        data-partial={index === filling ? "" : undefined}
+                        points={`${center(previous)},${y(highBefore)} ${center(index)},${y(high)} ${center(index)},${y(low)} ${center(previous)},${y(lowBefore)}`}
                       />
                     );
                   })}
-                  {hovered !== null &&
-                    line.values[hovered] !== null &&
-                    line.values[hovered] !== undefined && (
-                      <circle
-                        cx={center(hovered)}
-                        cy={y(line.values[hovered])}
-                        r={3}
-                      />
-                    )}
-                </g>
-              ))}
-              {children?.({ x, plotTop, plotHeight, cell })}
+                {lines?.map((line) => (
+                  <g
+                    key={line.key}
+                    className={`overview-line overview-${line.key}`}
+                    filter={
+                      line.key === band?.key ? `url(#${glow})` : undefined
+                    }
+                  >
+                    {/* Segment by segment, so faint and filling buckets can differ. */}
+                    {line.values.map((value, index) => {
+                      const before = line.values[index - 1];
+                      if (
+                        index === 0 ||
+                        value === null ||
+                        before === null ||
+                        before === undefined
+                      )
+                        return null;
+                      return (
+                        <line
+                          key={index}
+                          x1={center(index - 1)}
+                          y1={y(before)}
+                          x2={center(index)}
+                          y2={y(value)}
+                          data-sparse={
+                            sparse?.[index] || sparse?.[index - 1]
+                              ? ""
+                              : undefined
+                          }
+                          data-partial={index === filling ? "" : undefined}
+                        />
+                      );
+                    })}
+                    {hovered !== null &&
+                      line.values[hovered] !== null &&
+                      line.values[hovered] !== undefined && (
+                        <circle
+                          cx={center(hovered)}
+                          cy={y(line.values[hovered])}
+                          r={3}
+                        />
+                      )}
+                  </g>
+                ))}
+                {children?.({ x, plotTop, plotHeight, cell })}
+                {hovered !== null && hover.pinned !== undefined && (
+                  <line
+                    className="admin-crosshair"
+                    x1={center(hovered)}
+                    x2={center(hovered)}
+                    y1={0}
+                    y2={plotTop + plotHeight}
+                  />
+                )}
+              </g>
             </g>
-          </g>
-        </svg>
+          </svg>
+        )}
+      </div>
+      {active && inspection && (
+        <Floating
+          interactive
+          id={source}
+          offset={center(hovered ?? last)}
+          anchor={frame.current}
+          onEnter={keep}
+          onLeave={leave}
+        >
+          {inspection}
+        </Floating>
       )}
-    </div>
+    </>
   );
 }
 
@@ -501,13 +610,17 @@ export function Legend({
             >
               <i className={`overview-swatch overview-${item.key}`} />
               {item.label}
-              <b>{item.value}</b>
+              <b>
+                <AdminValue>{item.value}</AdminValue>
+              </b>
             </button>
           ) : (
             <span>
               <i className={`overview-swatch overview-${item.key}`} />
               {item.label}
-              <b>{item.value}</b>
+              <b>
+                <AdminValue>{item.value}</AdminValue>
+              </b>
             </span>
           )}
         </li>
@@ -550,5 +663,66 @@ export function Row({
       {label}
       <b>{value}</b>
     </p>
+  );
+}
+
+export function MiniChart({
+  values,
+  bars,
+}: {
+  values: (number | null)[];
+  bars: boolean;
+}) {
+  const hover = useContext(Hover);
+  const numbers = values.map((value) => value ?? 0);
+  const peak = Math.max(1, ...numbers);
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 100 32"
+      preserveAspectRatio="none"
+      className="admin-mini"
+    >
+      {numbers.map((n, j) => {
+        const x = (j * 100) / numbers.length;
+        const y = 31 - (29 * n) / peak;
+        if (bars)
+          return (
+            <rect
+              key={j}
+              x={x}
+              width={80 / numbers.length}
+              y={y}
+              height={31 - y}
+              fill="currentColor"
+            />
+          );
+        const prev = numbers[j - 1];
+        return prev === undefined ||
+          values[j] === null ||
+          values[j - 1] === null ? null : (
+          <line
+            key={j}
+            x1={x - 100 / numbers.length}
+            x2={x}
+            y1={31 - (29 * prev) / peak}
+            y2={y}
+            stroke="currentColor"
+            strokeWidth="1.25"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        );
+      })}
+      {hover.index !== null && (
+        <line
+          className="admin-crosshair"
+          x1={((hover.index + 0.5) * 100) / numbers.length}
+          x2={((hover.index + 0.5) * 100) / numbers.length}
+          y1={0}
+          y2={32}
+        />
+      )}
+    </svg>
   );
 }
