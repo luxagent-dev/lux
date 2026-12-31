@@ -1,6 +1,6 @@
 // Count admitted runs separately from saved investigations and waiting starts.
 // Only local Git and model metadata are available. No worker starts.
-import "./clerk-accounts.ts";
+import { clerkAccountReply } from "./clerk-accounts.ts";
 import { settleReservation } from "../src/account-allowances.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -25,7 +25,8 @@ test(
   async (t) => {
     const f = await enterpriseFixture("repository-admission");
     t.after(f.close);
-    const storage = await enterpriseStorage();
+    // In test mode Clerk reads fetch on each call, after storage installs its guard.
+    const storage = await enterpriseStorage(clerkAccountReply);
     t.after(storage.close);
     const branches = ["main", "next"];
     const github = publicGithub({
