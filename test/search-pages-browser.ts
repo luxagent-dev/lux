@@ -954,8 +954,8 @@ async function backAndForward(
       return !!found;
     }, link);
   const toSection = async () => {
-    // Next installs its history handlers after its first render. An earlier
-    // click can lose the fragment, covered in site-details-browser.ts.
+    // Exercise Next's history handlers here. site-details-browser.ts also
+    // presses a section link before the first render.
     await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
     await page.evaluate(() =>
       document.querySelector<HTMLElement>('main a[href="#console"]')!.click(),
