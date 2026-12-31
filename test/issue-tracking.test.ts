@@ -251,7 +251,16 @@ test(
       preview: (await preview(lost)).data.preview,
     };
     assert.equal((await call(base, "POST", retry)).status, 409);
-    assert.equal((await call(base, "POST", retry)).status, 200);
+    // Linear archived it before the retry. A deleted one is archived too, but
+    // it is no longer there to link.
+    const archived = linear.created.at(-1)!;
+    archived.archivedAt = new Date().toISOString();
+    archived.trashed = true;
+    assert.equal((await call(base, "POST", retry)).status, 409);
+    archived.trashed = false;
+    const relinked = await call(base, "POST", retry);
+    assert.equal(relinked.status, 200);
+    assert.equal(relinked.data.id, archived.id);
     assert.equal(linear.created.length, 3);
     // Drain the job whose manual retry already recovered its link.
     assert.equal(await deliverProjectIssue(f.pool), true);
