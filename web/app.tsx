@@ -7928,16 +7928,18 @@ function RunView(
               </Button>
             ) : null}
             <DropdownMenu>
-              <DropdownMenu.Trigger
-                render={
-                  <Button
-                    variant="ghost"
-                    shape="square"
-                    icon={<MoreIcon />}
-                    aria-label="More"
-                  />
-                }
-              />
+              <ControlTooltip label="More" portal placement="below">
+                <DropdownMenu.Trigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      shape="square"
+                      icon={<MoreIcon />}
+                      aria-label="More"
+                    />
+                  }
+                />
+              </ControlTooltip>
               <DropdownMenu.Content align="end">
                 {canEdit &&
                 canRun &&
@@ -8864,13 +8866,15 @@ function FindingReport({
               <Link href={findingHref(finding.id)}>{finding.title}</Link>
             )}
           </h3>
-          <Button
-            variant="ghost"
-            shape="square"
-            icon={<CopyIcon />}
-            aria-label="Copy report"
-            onClick={() => void copyFindingReport(finding, notify)}
-          />
+          <ControlTooltip label="Copy report" portal placement="below">
+            <Button
+              variant="ghost"
+              shape="square"
+              icon={<CopyIcon />}
+              aria-label="Copy report"
+              onClick={() => void copyFindingReport(finding, notify)}
+            />
+          </ControlTooltip>
         </div>
         <div className="finding-report-meta">
           <RunSeverity level={finding.severity} />

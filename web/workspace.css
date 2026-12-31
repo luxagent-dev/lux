@@ -3696,6 +3696,7 @@ textarea,
   align-items: inherit;
 }
 
+.run-actions button > .contents,
 .review-workspace .primary-actions button > .contents,
 .review-workspace .review-header-controls button > .contents,
 .dialog-frame button > .contents,
@@ -15180,8 +15181,8 @@ body input[type="number"]::-webkit-outer-spin-button {
   align-items: flex-start;
 }
 .run-report-title h3 {
-  font-size: var(--text-title);
-  line-height: calc(var(--u)*2);
+  font-size: var(--text-md);
+  line-height: 1.5;
   font-weight: var(--font-weight-title);
 }
 .run-finding-detail .run-report-title {

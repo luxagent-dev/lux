@@ -1136,10 +1136,8 @@ try {
     .waitFor();
   await page.close();
   await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));
-  assert(
-    reports.every((report: any) => report.findings.length === 0),
-    "See run-review/report.json",
-  );
+  const failures = reports.filter((report: any) => report.findings.length);
+  assert.deepEqual(failures, [], JSON.stringify(failures, null, 2));
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(
