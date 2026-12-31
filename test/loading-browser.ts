@@ -77,7 +77,7 @@ async function agentButtons(page: Page) {
   return {
     edit: await box("button", "Edit agent settings"),
     run: await box("button", "Run now"),
-    title: await box("heading", "Open bugs"),
+    title: await box("heading", "Latest findings"),
   };
 }
 

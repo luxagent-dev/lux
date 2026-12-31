@@ -2,7 +2,7 @@
 // nothing contacts a provider. The page must group its settings in decision
 // order, keep Run near the top on phones, and make every row do what it says.
 // Assignment details read as words, not raw scope values.
-// On wide screens the agents list stays beside the open agent; phones keep the
+// On wide screens the agents list can stay beside the open agent; phones keep the
 // full-page agent with a back link.
 // Evidence: test-results/agent-page/*.png and ui.json, at phone and desktop
 // widths in both themes. The agent, run, and bug are synthetic.
@@ -64,7 +64,7 @@ async function stubRepairsOff(page: Page) {
 async function openAgent(page: Page, id: string) {
   await page.goto(`${app.origin}/#agent/${id}`);
   await page
-    .getByRole("heading", { name: "This agent", exact: true })
+    .getByRole("heading", { name: "Configuration", exact: true })
     .waitFor();
   await page.locator(".verification-settings:not(:disabled)").waitFor();
   await page
@@ -265,6 +265,9 @@ try {
         assert.equal(await list.count(), 0);
         await back.waitFor();
       } else {
+        await page
+          .getByRole("button", { name: "Show agents", exact: true })
+          .click();
         const selected = list.locator('a[aria-current="page"]');
         await selected.waitFor();
         assert.equal(await back.count(), 0);
@@ -275,7 +278,7 @@ try {
       // Settings read in decision order.
       const settings = page.locator(".agent-configuration");
       assert.deepEqual(await settings.locator("h2").allTextContents(), [
-        "This agent",
+        "Configuration",
         "When it runs",
         "After it finds a bug",
       ]);
@@ -284,7 +287,15 @@ try {
           .getByRole("group", { name: "This agent" })
           .locator(".settings-row-label")
           .allTextContents(),
-        ["Role", "Stops at", "Time limit", "Model", "Billing", "Runs in"],
+        [
+          "Cost limit",
+          "Role",
+          "Stops at",
+          "Time limit",
+          "Model",
+          "Billing",
+          "Runs in",
+        ],
       );
       await settings
         .getByRole("button", { name: /^Verification\s*On demand$/ })
@@ -410,6 +421,9 @@ try {
         await dragBy(600);
         await widthBecomes(480);
         await page.reload();
+        await page
+          .getByRole("button", { name: "Show agents", exact: true })
+          .click();
         await pane.waitFor();
         await widthBecomes(480);
         await resizer.focus();
@@ -422,6 +436,9 @@ try {
         await resizer.dblclick();
         await widthBecomes(300);
         await page.reload();
+        await page
+          .getByRole("button", { name: "Show agents", exact: true })
+          .click();
         await pane.waitFor();
         await widthBecomes(300);
       }

@@ -913,6 +913,9 @@ try {
       .locator(".row-link")
       .click();
     await page.waitForURL(`${workspace}/agent/1/checkout-and-refunds`);
+    await page
+      .getByRole("button", { name: "Show agents", exact: true })
+      .click();
     const navigator = page.getByRole("navigation", { name: "Agents" });
     await navigator.locator(".agent-groups").waitFor();
     const rows = await navigator

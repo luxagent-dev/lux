@@ -748,7 +748,8 @@ export function Dashboard({
   );
   const [agentView, setAgentView] = useState<AgentStatus>("active");
   const [agentSort, setAgentSort] = useState<AgentListOrder>("custom");
-  // Wide screens show the agents beside the open one.
+  // On wide screens the list can stay alongside an agent.
+  const [showAgents, setShowAgents] = useState(false);
   const wide = useMediaQuery("(min-width: 1100px)");
   // From here a finding opens beside its list instead of on its own page.
   const roomForFinding = useMediaQuery("(min-width: 1024px)");
@@ -1979,7 +1980,7 @@ export function Dashboard({
       select: () => setColorScheme("system"),
     },
   );
-  const split = wide && route.name === "agent";
+  const split = wide && showAgents && route.name === "agent";
   // Until a workspace has a finding, its setup has the page to itself. The list
   // waits for the address, which may name another page: loading it for nothing
   // holds that page back.
@@ -2641,6 +2642,7 @@ export function Dashboard({
           {split ? (
             <AgentNavigator
               {...viewProps}
+              hide={() => setShowAgents(false)}
               selectedId={route.id}
               search={search}
               setSearch={(value) => {
@@ -2652,6 +2654,11 @@ export function Dashboard({
           {backLink && !split ? (
             <header className="app-header">
               {backLink}
+              {wide && route.name === "agent" ? (
+                <Button variant="ghost" onClick={() => setShowAgents(true)}>
+                  Show agents
+                </Button>
+              ) : null}
               {route.name === "run" ? (
                 <div className="run-actions" ref={setRunActions} />
               ) : null}
@@ -2674,9 +2681,14 @@ export function Dashboard({
           ) : null}
           <div className="page-shell">
             {noticeBanner}
-            {!["reviews", "checks", "check", "findings", "search"].includes(
-              route.name,
-            ) &&
+            {![
+              "agent",
+              "reviews",
+              "checks",
+              "check",
+              "findings",
+              "search",
+            ].includes(route.name) &&
             // A finding shows its own title, unless it could not be read.
             (route.name !== "finding" || findingUnavailable) ? (
               <section className="page-top">
@@ -2705,7 +2717,8 @@ export function Dashboard({
                 ) : null}
               </section>
             ) : null}
-            {route.name !== "findings" &&
+            {route.name !== "agent" &&
+            route.name !== "findings" &&
             route.name !== "reviews" &&
             route.name !== "checks" &&
             (route.name !== "finding" || findingUnavailable) &&
@@ -4553,7 +4566,10 @@ function storedAgentListWidth() {
 }
 
 function AgentNavigator(
-  props: Parameters<typeof WorkspaceView>[0] & { selectedId: string },
+  props: Parameters<typeof WorkspaceView>[0] & {
+    hide: () => void;
+    selectedId: string;
+  },
 ) {
   // Only rendered on wide screens after hydration, so storage is available.
   const [width, setWidth] = useState(storedAgentListWidth);
@@ -4622,11 +4638,19 @@ function AgentNavigator(
 }
 
 function AgentNavigatorList(
-  props: Parameters<typeof WorkspaceView>[0] & { selectedId: string },
+  props: Parameters<typeof WorkspaceView>[0] & {
+    hide: () => void;
+    selectedId: string;
+  },
 ) {
   return (
     <nav id="agent-navigator" className="agent-navigator" aria-label="Agents">
-      <h2>Agents</h2>
+      <div className="agent-section-heading">
+        <h2>Agents</h2>
+        <Button variant="ghost" onClick={props.hide}>
+          Hide list
+        </Button>
+      </div>
       <div className="search-field">
         <SearchIcon />
         <Input
@@ -4897,7 +4921,7 @@ const activeLabels: Record<string, string> = {
   cleaning: "Cleaning up",
 };
 // What the row says about the latest result, and the one next step it offers.
-function agentRowSummary(agent: AgentListItem, state: State) {
+function agentRowSummary(agent: AgentListItem, state: State, grouped: boolean) {
   const { run, newBugs, repeatBugs, recent, outcome, group } = agentRunFacts(
     agent,
     state,
@@ -4918,12 +4942,12 @@ function agentRowSummary(agent: AgentListItem, state: State) {
   let tone: "findings" | "failed" | "active" | undefined;
   let action: Action;
   let detail = when;
-  if (scheduleError) {
+  if (grouped && scheduleError) {
     label = "Schedule turned off";
     tone = "failed";
     detail = scheduleError.replace(/\.$/, "");
     action = "edit";
-  } else if (agent.queuedStart) {
+  } else if (grouped && agent.queuedStart) {
     label = admissionWait(agent.queuedStart);
     tone = "active";
     detail = undefined;
@@ -4961,6 +4985,9 @@ function agentRowSummary(agent: AgentListItem, state: State) {
     label = "Stopped";
     action = "run";
   }
+  // Admission and schedule problems change the next action, not the last result.
+  if (!grouped && scheduleError) action = "edit";
+  if (!grouped && agent.queuedStart) action = undefined;
   if (plannedStop && !scheduleError)
     detail = [detail, plannedStop].filter(Boolean).join(" · ");
   if (agent.archivedAt) {
@@ -4970,6 +4997,10 @@ function agentRowSummary(agent: AgentListItem, state: State) {
   if ((action === "run" || action === "retry") && !allowed(state, "run"))
     action = action === "retry" ? "open" : undefined;
   if (action === "edit" && !allowed(state, "write")) action = undefined;
+  if (!grouped && outcome === "active")
+    return { run, recent, label: "—", tone: undefined, detail, action };
+  if (!grouped && outcome === "failed" && run?.stopReason)
+    label = run.stopReason;
   return { run, recent, label, tone, detail, action };
 }
 
@@ -5014,8 +5045,9 @@ function AgentRow({
   const { run, recent, label, tone, detail, action } = agentRowSummary(
     agent,
     state,
+    grouped || !!compact,
   );
-  const active = run && !terminalRun(run.state);
+  const active = run && !runFinished(run);
   const project = state.projects.find((item) => item.id === agent.projectId);
   const origin = projectOrigin || project?.origin;
   const site = origin
@@ -5226,6 +5258,9 @@ function allowed(state: State, permission: string) {
 }
 
 function AgentView({
+  restartNotice,
+  runTab: tab,
+  setRunTab: selectTab,
   id,
   state,
   openProviderKeys,
@@ -5242,6 +5277,13 @@ function AgentView({
   buyCredits,
   fixesRevision,
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
+  const [latest, setLatest] = useState<Run>();
+  const deployments = useAgentDeployments(
+    request,
+    !!state.hosted,
+    state.revision,
+  );
+  const overview = tab === "overview";
   const [refreshRuns, setRefreshRuns] = useState<HTMLElement | null>(null);
   const agent = state.agents.find((item) => item.id === id);
   if (!agent)
@@ -5254,12 +5296,44 @@ function AgentView({
   const canEdit = allowed(state, "write");
   const canRun = allowed(state, "run");
   const settingsDisabled =
-    Boolean(startProgress) || runs.some((run) => !terminalRun(run.state));
+    Boolean(startProgress || agent.queuedStart) ||
+    runs.some((run) => !runFinished(run));
   const project = state.projects.find((item) => item.id === agent.projectId);
   const repository = project && projectRepository(project);
   const target = repository ?? project?.origin;
   const isPrivate = !!project?.privateRepository;
   const accessLost = project?.privateRepository?.lost;
+  const deployed = deployments?.has(id);
+  const live =
+    latest && !runFinished(latest) && statusRun(latest) ? latest : undefined;
+  const command =
+    live &&
+    !live.budgetPause &&
+    (live.state === "paused" && !live.sessionCreating && !live.uncertainWrite
+      ? "resume"
+      : !live.budgetCents &&
+          ["queued", "running", "verifying"].includes(live.state)
+        ? "pause"
+        : undefined);
+  const control = () =>
+    void act(async () => {
+      if (!live || !command) return;
+      if (command === "resume") {
+        const current = await request<Detail>(`/api/runs/${live.id}`);
+        if (
+          current.run.state !== "paused" ||
+          current.run.budgetPause ||
+          current.run.uncertainWrite ||
+          current.run.sessionCreating ||
+          current.resources.some((r) => r.state === "failed") ||
+          (current.worker && current.worker.state !== "active")
+        ) {
+          navigate(`run/${live.id}`);
+          return;
+        }
+      }
+      await request(`/api/runs/${live.id}/control`, "POST", { command });
+    });
   const remove = async () => {
     if (
       !(await confirmChoice(
@@ -5279,21 +5353,36 @@ function AgentView({
     <div className="agent-detail-view">
       <div className="agent-detail-top">
         <div>
-          {/* The name above can already be the repository or the task. */}
-          {target && !agent.name.startsWith(target) ? (
-            <p className="agent-target">{target}</p>
-          ) : null}
+          <div className="agent-heading">
+            <h1>{agent.name}</h1>
+            <AgentState
+              agent={agent}
+              lost={Boolean(accessLost)}
+              run={latest ?? runs.find(statusRun)}
+            />
+          </div>
+          {restartNotice}
+          <div className="run-metadata">
+            {target && !agent.name.startsWith(target) ? (
+              <span className="agent-target">{target}</span>
+            ) : null}
+            <span>{agentTrigger(agent, deployed)}</span>
+            {!accessLost && scheduleEnabled(agent) && agent.nextRunAt ? (
+              <span>Next run {nextAgentRun(agent)}</span>
+            ) : null}
+          </div>
           {agent.task.trim() !== agent.name &&
           writtenTask(agent.task, project) ? (
             <p className="agent-assignment">{agent.task}</p>
           ) : null}
-          <div className="agent-run-limits">
-            <span>${(agent.maxCostCents / 100).toFixed(2)} cost limit</span>
-            {accessLost ? null : <span>{scheduleSummary(agent)}</span>}
-          </div>
         </div>
         {canEdit || canRun ? (
           <div className="agent-primary-controls">
+            {canRun && command ? (
+              <Button variant="secondary" onClick={control}>
+                {command === "pause" ? "Pause" : "Resume"}
+              </Button>
+            ) : null}
             {canEdit && !(agent.regression || agent.nativeRegression) ? (
               <IconLabelButton
                 icon={<EditIcon />}
@@ -5313,6 +5402,7 @@ function AgentView({
                 disabled={
                   editorOpen ||
                   settingsDisabled ||
+                  Boolean(live) ||
                   Boolean(agent.archivedAt || accessLost)
                 }
                 onClick={() => start(id, true)}
@@ -5323,7 +5413,12 @@ function AgentView({
             {canRun ? (
               <RunButton
                 agentId={id}
-                disabled={editorOpen || Boolean(agent.archivedAt || accessLost)}
+                disabled={
+                  editorOpen ||
+                  Boolean(
+                    agent.archivedAt || accessLost || live || agent.queuedStart,
+                  )
+                }
                 progress={startProgress}
                 onClick={() => start(id)}
               />
@@ -5408,53 +5503,109 @@ function AgentView({
           title={`Schedule disabled: ${agent.scheduleDisabledReason}`}
         />
       ) : null}
-      <div className="agent-detail-grid">
+      <div className="agent-tabs">
+        <Tabs
+          variant="underline"
+          tabs={[
+            { value: "overview", label: "Overview" },
+            { value: "findings", label: "Findings" },
+            { value: "runs", label: "Runs" },
+            { value: "settings", label: "Settings" },
+          ]}
+          value={tab}
+          onValueChange={selectTab}
+        />
+      </div>
+      <div className="agent-detail-grid" data-tab={tab}>
         <div className="agent-results-column">
-          <AgentLatestResult
-            canRun={canRun}
-            key={id}
-            agentId={id}
-            request={request}
-            revision={state.revision}
-            latestRunId={
-              state.bounded
-                ? undefined
-                : (runs.find(testsSite) ?? runs[0])?.id || null
-            }
-            findings={state.findings}
-            runs={state.runs}
-          />
-          {state.bounded ? (
-            <section className="agent-run-history" aria-label="Runs">
-              <div className="agent-section-heading">
-                <h2>Runs</h2>
-                <span className="toolbar-refresh" ref={setRefreshRuns} />
-              </div>
-              <PagedHistory<RunSummary>
-                kind="run"
-                compactControls
-                refreshTarget={refreshRuns}
-                empty={<p className="hint">No runs yet.</p>}
-                revision={state.revision}
-                request={request}
-                query={{ agentId: id }}
-              >
-                {(items) => <AgentRunTable runs={items} state={state} />}
-              </PagedHistory>
-            </section>
-          ) : runs.length ? (
-            <section className="agent-run-history" aria-label="Runs">
-              <h2>Runs</h2>
-              <AgentRunTable runs={runs} state={state} />
-            </section>
+          <div hidden={!overview && tab !== "findings"}>
+            <AgentLatestResult
+              onResult={setLatest}
+              showAll={overview ? () => selectTab("findings") : undefined}
+              canRun={canRun}
+              key={id}
+              agentId={id}
+              request={request}
+              revision={state.revision}
+              latestRunId={
+                state.bounded
+                  ? undefined
+                  : (runs.find(testsSite) ?? runs[0])?.id || null
+              }
+              findings={state.findings}
+              runs={state.runs}
+            />
+          </div>
+          {overview || tab === "runs" ? (
+            state.bounded ? (
+              <section className="agent-run-history" aria-label="Runs">
+                <div className="agent-section-heading">
+                  <h2>{overview ? "Recent runs" : "Runs"}</h2>
+                  <div className="actions">
+                    {overview ? (
+                      <Button variant="ghost" onClick={() => selectTab("runs")}>
+                        View all
+                      </Button>
+                    ) : null}
+                    <span className="toolbar-refresh" ref={setRefreshRuns} />
+                  </div>
+                </div>
+                <PagedHistory<RunSummary>
+                  kind="run"
+                  compactControls
+                  refreshTarget={refreshRuns}
+                  empty={<p className="hint">No runs yet.</p>}
+                  revision={state.revision}
+                  request={request}
+                  query={{ agentId: id }}
+                >
+                  {(items) => <AgentRunTable runs={items} state={state} />}
+                </PagedHistory>
+              </section>
+            ) : runs.length ? (
+              <section className="agent-run-history" aria-label="Runs">
+                <div className="agent-section-heading">
+                  <h2>{overview ? "Recent runs" : "Runs"}</h2>
+                  {overview ? (
+                    <Button variant="ghost" onClick={() => selectTab("runs")}>
+                      View all
+                    </Button>
+                  ) : null}
+                </div>
+                <AgentRunTable
+                  runs={overview ? runs.slice(0, 3) : runs}
+                  state={state}
+                />
+              </section>
+            ) : tab === "runs" ? (
+              <p>No runs yet.</p>
+            ) : null
           ) : null}
         </div>
-        <aside className="agent-configuration">
+        <aside
+          className="agent-configuration"
+          hidden={!overview && tab !== "settings"}
+        >
           <section aria-labelledby="agent-settings-heading">
             <div className="agent-section-heading">
-              <h2 id="agent-settings-heading">This agent</h2>
+              <h2 id="agent-settings-heading">Configuration</h2>
+              {canEdit ? (
+                <Button
+                  variant="ghost"
+                  onClick={() => openEditor({ type: "agent", id })}
+                >
+                  Edit
+                </Button>
+              ) : null}
             </div>
             <SettingsList label="This agent">
+              {repository ? (
+                <SettingsRow label="Repository" value={repository} />
+              ) : null}
+              <SettingsRow
+                label="Cost limit"
+                value={`$${(agent.maxCostCents / 100).toFixed(2)}`}
+              />
               {repository ? (
                 <SettingsRow label="Branch" value={agent.branch || "Default"} />
               ) : null}
@@ -5597,11 +5748,12 @@ function AgentView({
                 }
               />
               {state.hosted ? (
-                <DeploymentRow
-                  agentId={id}
-                  request={request}
-                  revision={state.revision}
-                  open={
+                <SettingsRow
+                  label="After deployment"
+                  value={
+                    deployments ? (deployments.get(id) ?? "Off") : undefined
+                  }
+                  onClick={
                     canEdit ? () => openDeploymentConnection(id) : undefined
                   }
                 />
@@ -5771,13 +5923,6 @@ function agentTrigger(agent: Agent, deployed?: boolean) {
 }
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-// One line for the agent's header: how often it runs and when it runs next.
-function scheduleSummary(agent: Agent) {
-  if (!agent.intervalMinutes && !agent.cronExpression)
-    return agent.scheduleDisabledReason ?? "Manual";
-  return `Runs ${scheduleFrequency(agent)}${agent.nextRunAt ? ` · next ${date(new Date(agent.nextRunAt).toISOString())}` : ""}`;
-}
-
 // The settings view adds how much of the schedule's allowance is used.
 function scheduleText(agent: Agent) {
   if (!agent.intervalMinutes && !agent.cronExpression)
@@ -5831,40 +5976,6 @@ function RunsEmpty(props: Parameters<typeof WorkspaceView>[0]) {
       Run an agent to see its results here.
     </EmptyState>
   );
-}
-
-// Whether a GitHub deployment starts this agent: the repository, or Off.
-function DeploymentRow({
-  agentId,
-  request,
-  revision,
-  open,
-}: {
-  agentId: string;
-  request: RequestFn;
-  revision?: string;
-  open?: () => void;
-}) {
-  const [value, setValue] = useState<string>();
-  useEffect(() => {
-    let current = true;
-    request<{
-      rules: { agent_id: string; enabled: boolean; repository_name: string }[];
-    }>("/api/deployments/github")
-      .then(({ rules }) => {
-        const rule = rules.find(
-          (item) => item.agent_id === agentId && item.enabled,
-        );
-        if (current) setValue(rule ? rule.repository_name : "Off");
-      })
-      .catch(() => {
-        if (current) setValue(undefined);
-      });
-    return () => {
-      current = false;
-    };
-  }, [agentId, request, revision]);
-  return <SettingsRow label="After deployment" value={value} onClick={open} />;
 }
 
 const stateLabel = (state: string) =>
