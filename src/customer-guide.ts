@@ -404,7 +404,7 @@ export const customerGuide = {
     [
       "GET",
       "/integrations/linear/issues",
-      "read",
+      "write",
       "Search issues in the connected Linear workspace. Query: {query?}.",
     ],
     [
@@ -676,7 +676,7 @@ export const customerGuide = {
     [
       "POST",
       "/findings/{id}/linear/search",
-      "read",
+      "write",
       "Search existing Linear issues with {query} (3–100 characters) before linking. Shared members are limited to the project's configured Linear team.",
     ],
     [
