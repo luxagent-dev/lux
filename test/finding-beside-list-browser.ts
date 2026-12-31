@@ -893,6 +893,12 @@ try {
       );
       await page.evaluate(() => (window as Late).announce!());
       await page.locator(".finding-inbox").waitFor({ state: "detached" });
+      if (target === "workspace/general") {
+        const section = workspace ? "members" : "general";
+        await page
+          .locator(`.workspace-settings-content[data-section="${section}"]`)
+          .waitFor();
+      }
       assert.equal(new URL(page.url()).hash, `#${target}`);
     }
     await page.setViewportSize({ width: 1440, height: 900 });
