@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Locator } from "playwright";
 import { createLux } from "./local-server.ts";
-import { openSetting } from "./settings-page.ts";
+import { openSetting, selectSetting } from "./settings-page.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import type { TokenRecord } from "../web/model.ts";
@@ -157,41 +157,18 @@ try {
     const open = async () => {
       await openSetting(page, "Lux API tokens");
       await page
-        .getByRole("heading", { name: "API tokens", exact: true })
-        .waitFor();
-      await page
-        .getByText("Let scripts and agents use Lux.", {
-          exact: true,
-        })
+        .getByRole("heading", { name: "Lux API tokens", exact: true })
         .waitFor();
     };
-    // New token goes away when it is pressed. The focus stays in the window,
-    // and shows where it is only to someone who uses the keyboard.
-    const focusAfterPress = async (keyboard: boolean) => {
-      await page.waitForFunction(
-        () => !!document.activeElement?.closest(".lux-dialog"),
-      );
-      // The dialog takes the focus after the button is gone.
-      await page.evaluate(
-        () =>
-          new Promise((done) =>
-            requestAnimationFrame(() => requestAnimationFrame(done)),
-          ),
-      );
-      assert.deepEqual(
-        await page.evaluate(() => ({
-          focus:
-            document.activeElement!.getAttribute("role") ||
-            document.activeElement!.id,
-          outline: getComputedStyle(
-            document.querySelector("#token-editor .dialog-close")!,
-          ).outlineStyle,
-        })),
-        keyboard
-          ? { focus: "token-name", outline: "none" }
-          : { focus: "dialog", outline: "none" },
-      );
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    const leave = async () => {
+      await selectSetting(page, "General");
+      await page.locator("#token-editor").waitFor({ state: "detached" });
     };
+    const create = button("Create token");
+    const submit = button("Generate token");
+    const nameField = page.getByLabel("Token name", { exact: true });
     const inspect = async (state: string) => {
       const report = await checkPage(page, policy);
       const contrastProof = await reviewUnmeasuredContrast(
@@ -219,155 +196,77 @@ try {
     await open();
     await page.getByRole("alert").waitFor();
     await inspect("load-error");
-    await activate(
-      page.getByRole("button", { name: "Retry loading tokens", exact: true }),
-    );
+    await activate(page.getByRole("button", { name: "Retry", exact: true }));
     await page.getByText("Cursor Mobile", { exact: true }).waitFor();
     assert.equal(
       await page.getByLabel("Token name", { exact: true }).count(),
       0,
     );
     // The ledger shows the actual permissions beside a relative expiry.
-    const ci = page.locator(".token-row").filter({ hasText: "GitHub Actions" });
-    await ci.getByText("Run, read, write", { exact: true }).waitFor();
+    const row = (name: string) =>
+      page.locator(".token-entry").filter({ hasText: name });
+    const ci = row("GitHub Actions");
     assert.match(
       await ci.locator(".token-expiry").innerText(),
       /Expires in 30 days/,
     );
-    const custom = page
-      .locator(".token-row")
-      .filter({ hasText: "Discord bot" });
+    assert.deepEqual(
+      await ci
+        .locator(".tk-trigger code")
+        .allTextContents()
+        .then((tags) => tags.slice(1)),
+      ["run", "read", "write"],
+    );
+    const custom = row("Discord bot");
+    await activate(custom.locator(".tk-trigger"));
     await custom
       .getByText("Read, write, run, clean up", { exact: true })
       .waitFor();
-    assert.equal(
-      await custom.getByRole("button", { name: "Revoke" }).count(),
-      1,
+    await custom.getByRole("button", { name: "Hold to revoke" }).waitFor();
+    await page.keyboard.press("Escape");
+    assert(
+      await custom
+        .locator(".tk-trigger")
+        .evaluate((el) => el === document.activeElement),
     );
-    // Tokens that no longer work fold away, so active tokens read first.
-    const ended = page.getByRole("button", {
-      name: "2 expired and revoked",
-      exact: true,
-    });
-    assert.equal(await ended.getAttribute("aria-expanded"), "false");
-    assert.equal(
-      await page.getByText("Agent setup", { exact: true }).isVisible(),
-      false,
-    );
-    const list = page.locator("#token-list");
+    const ended = page.locator("#token-editor summary");
+    assert.match(await ended.innerText(), /Expired and revoked \(2\)/);
+    assert.equal(await row("Agent setup").isVisible(), false);
+    const list = page.getByRole("list", { name: "Active tokens" });
     const bounds = await list.boundingBox();
-    assert(bounds && bounds.y + bounds.height <= page.viewportSize()!.height);
-    const dialog = page.locator("#token-editor");
-    assert.equal(await dialog.locator(".dialog-footer").count(), 0);
-    assert.equal(
-      await dialog
-        .locator(".dialog-heading")
-        .getByRole("button", { name: "New token", exact: true })
-        .count(),
-      1,
-    );
-    const dialogBounds = await dialog.boundingBox();
-    assert(dialogBounds && dialogBounds.width <= 520);
-    const revoke = custom.getByRole("button", {
-      name: "Revoke",
-      exact: true,
-    });
-    await page.mouse.move(0, 0);
-    if (width === 1440) {
-      assert.equal(
-        await revoke.evaluate(
-          (el) => getComputedStyle(el.closest(".actions")!).opacity,
-        ),
-        "0",
-      );
-      await custom.hover();
-      await page.waitForFunction(() => {
-        const actions = document.querySelector(".token-row:hover .actions");
-        return actions && getComputedStyle(actions).opacity === "1";
-      });
-      assert.equal(
-        await revoke.evaluate(
-          (el) => getComputedStyle(el.closest(".actions")!).opacity,
-        ),
-        "1",
-      );
-      await page.mouse.move(0, 0);
-      await revoke.focus();
-      // Reduced motion keeps a 0.01ms transition, which needs a frame.
-      await page.waitForFunction(() => {
-        const actions = document.activeElement?.closest(".actions");
-        return actions && getComputedStyle(actions).opacity === "1";
-      });
-      assert.equal(
-        await revoke.evaluate(
-          (el) => getComputedStyle(el.closest(".actions")!).opacity,
-        ),
-        "1",
-      );
-      await page
-        .getByRole("button", { name: "New token", exact: true })
-        .focus();
-      await custom.hover();
-    } else {
-      assert.equal(
-        await revoke.evaluate(
-          (el) => getComputedStyle(el.closest(".actions")!).opacity,
-        ),
-        "1",
-      );
-    }
+    assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width);
     await inspect("list");
     await saveElementPicture(
-      page.locator("[role=dialog]"),
-      `${output}/${width}-${theme}-list-dialog.png`,
+      page.locator("#token-editor"),
+      `${output}/${width}-${theme}-list.png`,
     );
     await activate(ended);
-    // An expired token cannot be used, so it must not look active.
-    const expired = page
-      .locator(".token-row")
-      .filter({ hasText: "Agent setup" });
-    await expired.getByText("Expired", { exact: true }).waitFor();
-    assert.equal(await expired.getByRole("button").count(), 0);
+    const expired = row("Agent setup");
+    await activate(expired.locator(".tk-trigger"));
+    assert.equal(
+      await expired.getByRole("button", { name: /revoke/i }).count(),
+      0,
+    );
     assert.equal(await expired.getByText(/^Expires /).count(), 0);
     await page.screenshot({ path: `${output}/${width}-${theme}-ended.png` });
     await activate(ended);
-    // Closing the list shrinks the centered dialog, which moves New token by
-    // more than its height. A click aimed before then lands outside it.
-    await expired.waitFor({ state: "hidden" });
-    await activate(
-      page.getByRole("button", { name: "New token", exact: true }),
-    );
-    await page
-      .getByRole("heading", { name: "New token", exact: true })
-      .waitFor();
-    await focusAfterPress(false);
-    await activate(page.getByRole("button", { name: "Cancel", exact: true }));
-    await page.getByRole("button", { name: "New token", exact: true }).focus();
+    await create.focus();
     await page.keyboard.press("Enter");
-    await page
-      .getByRole("heading", { name: "New token", exact: true })
-      .waitFor();
-    await focusAfterPress(true);
-    // A second Enter, as from a held key, must not close the window.
+    await nameField.waitFor();
     await page.keyboard.press("Enter");
-    await focusAfterPress(true);
     assert.equal(posts, 0);
-    await page
-      .getByLabel("Token name", { exact: true })
-      .fill("Phone automation");
+    await nameField.fill("Phone automation");
     // People pick an access level, not raw scopes. Read only is the default.
     const level = (name: string) =>
       page.getByRole("radio", { name: new RegExp(`^${name}`) });
     assert.equal(await level("Read only").isChecked(), true);
     assert.equal(await page.getByRole("checkbox").count(), 0);
     await activate(level("Run tests"));
-    assert.equal(
-      await page
-        .getByRole("radio", { name: "7 days", exact: true })
-        .isChecked(),
-      true,
-    );
-    await page.getByText(/^Stops working /).waitFor();
+    assert.equal(await button("7 days").getAttribute("aria-pressed"), "true");
+    await page
+      .locator(".tk-panel")
+      .getByText(/^Expires Dec/)
+      .waitFor();
     // Single permissions stay one click away and start from the chosen level.
     await activate(
       page.getByRole("button", {
@@ -376,11 +275,7 @@ try {
       }),
     );
     assert.equal(await page.getByRole("checkbox").count(), 9);
-    for (const scope of [
-      "Read records and evidence",
-      "Create and edit projects and agents",
-      "Start and control runs",
-    ])
+    for (const scope of ["read", "write", "run"])
       assert.equal(
         await page
           .getByRole("checkbox", { name: scope, exact: true })
@@ -392,74 +287,40 @@ try {
     );
     assert.equal(await level("Run tests").isChecked(), true);
     await activate(page.getByRole("button", { name: "Cancel", exact: true }));
-    assert.equal(
-      await page
-        .getByRole("button", { name: "New token", exact: true })
-        .evaluate((el) => el === document.activeElement),
-      true,
-    );
-    // The name is kept. With the keyboard, a second Enter must not create the
-    // token.
-    await page.keyboard.press("Enter");
-    await page
-      .getByRole("heading", { name: "New token", exact: true })
-      .waitFor();
-    await page.evaluate(
-      () =>
-        new Promise((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(done)),
-        ),
+    await create.waitFor();
+    await page.waitForFunction(
+      () => document.activeElement?.id === "new-token-button",
     );
     await page.keyboard.press("Enter");
-    await page.waitForTimeout(300);
-    assert.equal(posts, 0, "A second Enter must not create the token.");
-    await activate(page.getByRole("button", { name: "Cancel", exact: true }));
-    await activate(
-      page.getByRole("button", { name: "New token", exact: true }),
-    );
-    assert.equal(
-      await page.getByLabel("Token name", { exact: true }).inputValue(),
-      "Phone automation",
-    );
-    assert.equal(await level("Run tests").isChecked(), true);
+    await nameField.waitFor();
+    assert.equal(await nameField.inputValue(), "Phone automation");
+    assert(await level("Run tests").isChecked());
+    assert.equal(posts, 0);
     await inspect("create");
-    await activate(
-      page.getByRole("button", { name: "Create token", exact: true }),
-    );
+    await activate(submit);
     await page.getByRole("alert").waitFor();
     assert.equal(
       await page.getByLabel("Token name", { exact: true }).inputValue(),
       "Phone automation",
     );
     await inspect("create-error");
-    await activate(
-      page.getByRole("button", { name: "Create token", exact: true }),
-    );
+    await activate(submit);
     await page.waitForFunction(
       () =>
         document.querySelector<HTMLButtonElement>("#create-token")?.disabled,
     );
     await page.keyboard.press("Enter");
-    assert.equal(await page.getByRole("dialog").count(), 1);
-    assert.equal(
-      await page
-        .getByRole("button", { name: "Close New token", exact: true })
-        .isDisabled(),
-      false,
-    );
-    if (width === 390) await page.touchscreen.tap(2, 2);
-    else await page.mouse.click(2, 2);
-    assert.equal(await page.getByRole("dialog").count(), 1);
+    assert(await button("Close").isDisabled());
+    assert(await submit.isDisabled());
     assert.equal(posts, 2, "Repeated submit must not issue another POST.");
     releaseCreate();
     await page
-      .getByRole("heading", {
-        name: "Phone automation is ready",
-        exact: true,
-      })
+      .getByRole("heading", { name: "Token created", exact: true })
       .waitFor();
     await page
-      .getByText("Copy it now. Lux won’t show it again.", { exact: true })
+      .getByText("Copy this token now. You won’t see it again.", {
+        exact: true,
+      })
       .waitFor();
     // The result says how to use the token against this Lux.
     assert.equal(
@@ -508,33 +369,40 @@ try {
       await page.evaluate(() => navigator.clipboard.readText()),
       secret,
     );
-    for (let i = 0; i < 8; i++) {
-      await page.keyboard.press("Tab");
-      assert.equal(
-        await page.evaluate(
-          () => !!document.activeElement?.closest("#token-editor"),
-        ),
-        true,
-      );
-    }
-    await activate(page.getByRole("button", { name: "Done", exact: true }));
-    await page.locator("#token-editor").waitFor({ state: "hidden" });
+    await page.keyboard.press("Tab");
+    assert(
+      await button("Done").evaluate((el) => el === document.activeElement),
+    );
+    await activate(button("Done"));
+    await page.waitForFunction(
+      () => document.activeElement?.id === "new-token-button",
+    );
+    await page.locator("#new-token").waitFor({ state: "detached" });
+    await leave();
     await open();
     assert.equal(await page.getByLabel("New token (shown once)").count(), 0);
-    const cursor = page
-      .locator(".token-row")
-      .filter({ hasText: "Cursor Mobile" });
-    await activate(cursor.getByRole("button", { name: "Revoke", exact: true }));
+    const cursor = row("Cursor Mobile");
+    await activate(cursor.locator(".tk-trigger"));
+    const revoke = cursor.getByRole("button", { name: "Hold to revoke" });
+    await activate(revoke);
+    assert.equal(deletes, 0, "A tap must not revoke a token");
+    await revoke.focus();
+    await page.keyboard.down("Space");
     await cursor.getByRole("alert").waitFor();
+    await page.keyboard.up("Space");
     await inspect("revoke-error");
-    await activate(cursor.getByRole("button", { name: "Revoke", exact: true }));
-    // A row revoked now stays in place, so the list does not jump.
-    await cursor.getByText("Revoked", { exact: true }).waitFor();
-    assert.equal(await cursor.getByRole("button").count(), 0);
+    await revoke.scrollIntoViewIfNeeded();
+    await revoke.hover();
+    await page.mouse.down();
+    await cursor
+      .locator(".tk-trigger")
+      .getByText(/Revoked/)
+      .waitFor();
+    await page.mouse.up();
+    assert.equal(await revoke.count(), 0);
     assert.equal(await cursor.isVisible(), true);
     assert.equal(deletes, 2);
-    await page.keyboard.press("Escape");
-    await page.locator("#token-editor").waitFor({ state: "hidden" });
+    await leave();
     tokens = [
       { ...seed[3]!, expires_at: expires(0.25) },
       { ...seed[4]!, expires_at: expires(1) },
@@ -549,52 +417,30 @@ try {
       await page.locator(".token-expiry").nth(1).innerText(),
       /Expires tomorrow/,
     );
-    await page
-      .getByRole("button", { name: "1 revoked", exact: true })
-      .waitFor();
-    await page.keyboard.press("Escape");
-    await page.locator("#token-editor").waitFor({ state: "hidden" });
+    assert.match(await ended.innerText(), /Expired and revoked \(1\)/);
+    await leave();
     tokens = [];
     await open();
     await page.getByText("No tokens yet", { exact: true }).waitFor();
-    await page
-      .getByText(
-        "Create one for each script or agent. Lux shows each token once.",
-        { exact: true },
-      )
-      .waitFor();
-    assert.equal(
-      await page
-        .getByRole("button", { name: "New token", exact: true })
-        .count(),
-      1,
-    );
     await inspect("empty");
-    await page
-      .getByRole("button", { name: "Close API tokens", exact: true })
-      .click();
+    await leave();
     // Closing a pending create cannot leave an unseen active token behind.
     tokens = [];
     pendingCreate = new Promise<void>((resolve) => {
       releaseCreate = resolve;
     });
     await open();
-    await activate(
-      page.getByRole("button", { name: "New token", exact: true }),
-    );
+    await activate(create);
     await page
       .getByLabel("Token name", { exact: true })
       .fill("Phone automation");
     await activate(page.getByRole("radio", { name: /^Run tests/ }));
-    await activate(
-      page.getByRole("button", { name: "Create token", exact: true }),
-    );
+    await activate(submit);
     await page.waitForFunction(
       () =>
         document.querySelector<HTMLButtonElement>("#create-token")?.disabled,
     );
-    await page.keyboard.press("Escape");
-    await page.locator("#token-editor").waitFor({ state: "hidden" });
+    await leave();
     const cleaned = page.waitForResponse(
       (response) =>
         response.request().method() === "DELETE" &&
@@ -613,7 +459,7 @@ try {
       accessLevels: 3,
       permissions: 9,
       resultCopied: true,
-      keyboardContained: true,
+      focusReturned: true,
     });
   }
   await writeFile(

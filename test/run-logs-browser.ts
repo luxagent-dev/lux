@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { findingFeatureFixture } from "./finding-feature-fixture.ts";
+import { runLogPage } from "../src/run-logs.ts";
 import { checkPage } from "./ui-audit.ts";
 import {
   reviewBoxlessControlContrast,
@@ -213,6 +214,90 @@ try {
       await page.locator('.run-log-row[aria-expanded="true"]').count(),
       1,
     );
+    // The run itself includes all records. Each request tick opens its own
+    // row, and only the fields saved with that record can be inspected.
+    await page.goto(`${app.origin}/#run/${finding.runId}`);
+    await page.getByRole("tab", { name: "Logs", exact: true }).press("Enter");
+    await settled(`${TOTAL} records`);
+    const requests = page.locator(".run-logs-tab");
+    const ticks = requests.locator(".request-ticks [role=button]");
+    await ticks.first().press("Enter");
+    await requests
+      .getByText("Saved address was rejected.", { exact: true })
+      .first()
+      .waitFor();
+    assert.equal(
+      await requests.getByRole("tab", { name: "Headers" }).count(),
+      0,
+    );
+    await requests.getByRole("tab", { name: "Request", exact: true }).click();
+    assert.match(
+      await requests.locator(".request-body pre").innerText(),
+      /POST fieldwork.example\/checkout/,
+    );
+    await requests.getByRole("button", { name: "Errors only" }).click();
+    await settled(`9 of ${TOTAL} records`);
+    assert.equal(await ticks.count(), 9);
+    for (const [label, option] of [
+      ["Method", "GET"],
+      ["Status", "5xx"],
+      ["Domain", "cdn.example.net"],
+    ] as const) {
+      await requests.getByRole("combobox", { name: label }).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+    }
+    await settled(`1 of ${TOTAL} records`);
+    assert.match(
+      await requests.locator("button.run-log-row").innerText(),
+      /item-3/,
+    );
+    // The local store has no retention job. Simulate the hosted revision
+    // change and the empty page returned after the retention period.
+    const runPath = `**/api/runs/${finding.runId}`;
+    const returned = () =>
+      page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+    await requests.locator("button.run-log-row").click();
+    await requests.getByText("Technical details", { exact: true }).waitFor();
+    await page.route(runPath + "/revision", (route) =>
+      route.fulfill({ json: { revision: "expired", state: "completed" } }),
+    );
+    await page.route(
+      (url) => url.pathname === `/api/runs/${finding.runId}`,
+      async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: {
+            ...(await response.json()),
+            evidence: [],
+            evidenceExpired: true,
+          },
+        });
+      },
+    );
+    await returned();
+    await page.getByText("Evidence expired.", { exact: true }).waitFor();
+    assert.equal(
+      await page.locator(".run-log-detail, .run-log-row").count(),
+      0,
+    );
+    await page.goBack();
+    await page
+      .getByRole("button", { name: "Technical details", exact: true })
+      .waitFor();
+    assert.equal(page.url(), link);
+    await page.route(runPath + "/logs?*", (route) =>
+      route.fulfill({ json: runLogPage([], [], {}) }),
+    );
+    await returned();
+    await settled("0 records");
+    assert.equal(
+      await page.locator(".run-log-detail, .run-log-row").count(),
+      0,
+    );
+    assert.equal(page.url(), link);
     assert.deepEqual(errors, []);
     checks.push(
       `${width}px ${theme}: finding page lists cited records, record contents, paging, search, full logs page filters, record link, UI policy.`,

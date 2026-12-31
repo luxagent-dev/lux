@@ -1,5 +1,10 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { sharedLogPath } from "../src/page-address.ts";
+import { onPageReturn } from "./attention.ts";
+import { Select } from "./arc/select.tsx";
+import { Popover } from "./arc/popover.tsx";
+import { RequestBody } from "./run-requests.tsx";
 import { Button } from "./arc/button.tsx";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { SearchField } from "./arc/field.tsx";
@@ -13,8 +18,17 @@ import type {
 } from "../src/run-logs.ts";
 import { runLogStatus } from "../src/run-log-status.ts";
 import { EvidenceRecord } from "./evidence-detail.tsx";
-import { RunLogTimeline, clock, count, records } from "./run-log-timeline.tsx";
 import {
+  RunLogTimeline,
+  RequestTicks,
+  isRequest,
+  clock,
+  count,
+  records,
+} from "./run-log-timeline.tsx";
+import {
+  NextIcon,
+  DownIcon,
   AppIcon,
   FilesIcon,
   FilterIcon,
@@ -76,18 +90,23 @@ export const runLogHref = (
  * Opened from a finding, it starts on the records the finding cites.
  */
 export function RunLogs({
+  embedded = false,
   runId,
   findingId,
   request,
   record,
+  revision,
   notify,
 }: {
+  embedded?: boolean;
   runId: string;
   /** Marks this finding's records, and starts on them. */
   findingId?: string;
   request: RequestFn;
   /** A record to open first. */
   record?: string;
+  /** Changes as the run saves more, so an empty list is read again. */
+  revision?: string;
   notify?: (message: string) => void;
 }) {
   const [filters, setFilters] = useState<Filters>({
@@ -109,6 +128,8 @@ export function RunLogs({
   // of an empty list. This happens once; the person's own choice then stands.
   const widened = useRef(false);
   const id = useId();
+  const rows = useRef<HTMLOListElement>(null);
+  const pageRequest = useRef(0);
 
   useEffect(() => {
     const timer = setTimeout(
@@ -138,6 +159,7 @@ export function RunLogs({
   useEffect(() => {
     let current = true;
     setState({ state: "loading" });
+    pageRequest.current++;
     setMore("idle");
     request<RunLogPage>(`/api/runs/${runId}/logs?${query}`)
       .then((result) => {
@@ -173,13 +195,62 @@ export function RunLogs({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, query, request, attempt]);
 
+  const empty = useRef(false);
+  empty.current = state.state === "ready" && !data?.total;
+  useEffect(() => {
+    if (empty.current) setAttempt((value) => value + 1);
+  }, [revision]);
+
+  // The run tab already follows the run's retention revision. A direct link
+  // has no parent run, so check availability without resetting filters or
+  // replacing pages the reader has loaded while evidence is still available.
+  const watchRecords = !embedded && state.state === "ready" && !!data?.total;
+  useEffect(() => {
+    if (!watchRecords) return;
+    let current = true;
+    let checking = false;
+    const check = async () => {
+      if (checking || document.visibilityState !== "visible") return;
+      checking = true;
+      try {
+        const page = await request<RunLogPage>(
+          `/api/runs/${runId}/logs?limit=1`,
+        );
+        if (!current || page.total) return;
+        pageRequest.current++;
+        setData(page);
+        setOpen(undefined);
+      } catch {
+        if (current) {
+          pageRequest.current++;
+          setData(undefined);
+          setState({
+            state: "failed",
+            message: "The records could not be loaded.",
+          });
+        }
+      } finally {
+        checking = false;
+      }
+    };
+    const stop = onPageReturn(() => void check());
+    const interval = window.setInterval(() => void check(), 300000);
+    return () => {
+      current = false;
+      stop();
+      window.clearInterval(interval);
+    };
+  }, [watchRecords, request, runId]);
+
   const loadMore = () => {
     if (!data?.nextCursor || more === "loading") return;
+    const token = ++pageRequest.current;
     setMore("loading");
     request<RunLogPage>(
       `/api/runs/${runId}/logs?${query}&cursor=${data.nextCursor}`,
     )
       .then((next) => {
+        if (token !== pageRequest.current) return;
         setData((current) =>
           current
             ? { ...next, logs: [...current.logs, ...next.logs] }
@@ -187,7 +258,9 @@ export function RunLogs({
         );
         setMore("idle");
       })
-      .catch(() => setMore("failed"));
+      .catch(() => {
+        if (token === pageRequest.current) setMore("failed");
+      });
   };
 
   const toggle = (key: "type" | "status" | "method" | "host", value: string) =>
@@ -218,7 +291,10 @@ export function RunLogs({
     <SearchField
       className="run-logs-search"
       label="Search records"
-      placeholder="Search by address, action or text"
+      maxLength={200}
+      placeholder={
+        embedded ? "Search records" : "Search by address, action or text"
+      }
       value={typed}
       onValueChange={setTyped}
     />
@@ -226,9 +302,12 @@ export function RunLogs({
   const summary = data ? (
     <span className="run-logs-count" role="status">
       {/* Read from the loaded answer, so the count always matches the list. */}
-      {data.matched === data.total
-        ? records(data.total)
-        : `${count(data.matched)} of ${records(data.total)}`}
+      {data.matched !== data.total && (
+        <>
+          <Readout value={data.matched} text={count(data.matched)} /> of{" "}
+        </>
+      )}
+      <Readout value={data.total} text={records(data.total)} />
     </span>
   ) : null;
 
@@ -255,7 +334,7 @@ export function RunLogs({
       </Pending>
     ) : !data.total ? (
       <div className="run-logs-message">
-        <p>No records were saved from this run.</p>
+        <p>No records are available for this run.</p>
       </div>
     ) : !data.logs.length ? (
       <div className="run-logs-message">
@@ -280,6 +359,7 @@ export function RunLogs({
           </div>
         ) : null}
         <ol
+          ref={rows}
           className="run-logs-list"
           aria-label="Records"
           aria-busy={state.state === "loading"}
@@ -287,6 +367,7 @@ export function RunLogs({
           {data.logs.map((log) => (
             <LogRow
               key={log.id}
+              embedded={embedded}
               log={log}
               marked={
                 findingId
@@ -323,15 +404,25 @@ export function RunLogs({
           <div className="run-logs-more">
             <Button
               variant="secondary"
+              disabled={state.state === "loading"}
               loading={more === "loading"}
               onClick={loadMore}
             >
               Show more
             </Button>
             <span className="sub" role="status">
-              {more === "failed"
-                ? "Could not load more. Try again."
-                : `Showing ${count(data.logs.length)} of ${count(data.matched)}`}
+              {more === "failed" ? (
+                "Could not load more. Try again."
+              ) : (
+                <>
+                  Showing{" "}
+                  <Readout
+                    value={data.logs.length}
+                    text={count(data.logs.length)}
+                  />{" "}
+                  of <Readout value={data.matched} text={count(data.matched)} />
+                </>
+              )}
             </span>
           </div>
         ) : null}
@@ -342,8 +433,8 @@ export function RunLogs({
     <RunLogTimeline timeline={data.timeline} />
   ) : null;
 
-  const groups = counts ? (
-    <div className="run-logs-filters" id={`${id}-filters`}>
+  const extra = counts ? (
+    <>
       <FilterGroup label="Finding">
         <Checkbox
           label={`${linkedLabel} (${count(counts.linked)})`}
@@ -366,6 +457,11 @@ export function RunLogs({
         selected={filters.type}
         toggle={(value) => toggle("type", value)}
       />
+    </>
+  ) : null;
+  const groups = counts ? (
+    <div className="run-logs-filters" id={`${id}-filters`}>
+      {extra}
       <CountGroup
         label="Status"
         counts={counts.status}
@@ -387,6 +483,97 @@ export function RunLogs({
       />
     </div>
   ) : null;
+
+  if (embedded) {
+    if (!data?.total || state.state === "failed")
+      return <div className="run-logs">{list}</div>;
+    const errors = filters.status.length === 2;
+    const select = (key: "method" | "status" | "host", label: string) => {
+      const items = Object.keys(data.counts[key]).sort();
+      if (!items.length) return null;
+      return (
+        <Select
+          aria-label={label}
+          value={errors && key === "status" ? "" : filters[key][0] || ""}
+          items={Object.fromEntries([
+            ["", label],
+            ...items.map((value) => [value, value]),
+          ])}
+          onValueChange={(value) =>
+            setFilters((current) => ({
+              ...current,
+              [key]: value ? [value] : [],
+            }))
+          }
+        />
+      );
+    };
+    return (
+      <div className="run-logs run-logs-tab">
+        <div className="run-logs-toolbar">
+          {summary}
+          <Button
+            variant={errors ? "secondary" : "ghost"}
+            aria-pressed={errors}
+            onClick={() =>
+              setFilters((current) => ({
+                ...current,
+                status: errors ? [] : ["4xx", "5xx"],
+              }))
+            }
+          >
+            Errors only
+          </Button>
+        </div>
+        <RequestTicks
+          data={data}
+          open={open}
+          select={(recordId) => {
+            setOpen(recordId);
+            const row = rows.current?.querySelector<HTMLButtonElement>(
+              `[data-record="${CSS.escape(recordId)}"]`,
+            );
+            row?.focus({ preventScroll: true });
+            row?.scrollIntoView({ block: "nearest" });
+          }}
+        />
+        <div className="run-logs-toolbar">
+          {search}
+          {select("method", "Method")}
+          {select("status", "Status")}
+          {select("host", "Domain")}
+          <Popover>
+            <Popover.Trigger
+              render={
+                <Button
+                  shape="square"
+                  icon={<FilterIcon size={16} />}
+                  aria-label="Filter by type or finding"
+                />
+              }
+            />
+            <Popover.Content label="Filter by type or finding">
+              <div className="run-logs-filters">{extra}</div>
+            </Popover.Content>
+          </Popover>
+          {filtered && data.logs.length ? (
+            <Button variant="ghost" onClick={clear}>
+              Clear filters
+            </Button>
+          ) : null}
+        </div>
+        {data.logs.length ? (
+          <div className="run-log-row request-head" aria-hidden="true">
+            <span>Time</span>
+            <span>Method</span>
+            <span>Request or action</span>
+            <span>Status</span>
+          </div>
+        ) : null}
+        {list}
+      </div>
+    );
+  }
 
   return (
     <div className="run-logs run-logs-page">
@@ -474,6 +661,7 @@ function CountGroup({
 }
 
 function LogRow({
+  embedded,
   log,
   marked,
   open,
@@ -481,6 +669,7 @@ function LogRow({
   request,
   link,
 }: {
+  embedded: boolean;
   log: RunLog;
   marked: boolean;
   open: boolean;
@@ -498,17 +687,26 @@ function LogRow({
       <button
         type="button"
         className="run-log-row"
+        data-record={log.id}
         aria-expanded={open}
         aria-controls={`${id}-detail`}
         onClick={toggle}
       >
         <span className="run-log-time">{clock(log.at)}</span>
-        <span className="run-log-type">
-          <Icon size={14} />
-          {type.label}
-        </span>
+        {embedded ? (
+          <span className="request-method">
+            {isRequest(log) ? log.verb : type.label}
+          </span>
+        ) : (
+          <span className="run-log-type">
+            <Icon size={14} />
+            {type.label}
+          </span>
+        )}
         <span className="run-log-what">
-          <span className="run-log-verb">{log.verb}</span>
+          {!embedded || !isRequest(log) ? (
+            <span className="run-log-verb">{log.verb}</span>
+          ) : null}
           {log.host ? (
             <code className="run-log-address">
               <span>{log.host}</span>
@@ -532,10 +730,26 @@ function LogRow({
             </span>
           ) : null}
         </span>
+        {embedded ? (
+          open ? (
+            <DownIcon size={14} />
+          ) : (
+            <NextIcon size={14} />
+          )
+        ) : null}
       </button>
       {open ? (
-        <div className="run-log-detail trace-detail" id={`${id}-detail`}>
-          <EvidenceRecord id={log.id} request={request} />
+        <div
+          className={
+            embedded ? "run-log-detail" : "run-log-detail trace-detail"
+          }
+          id={`${id}-detail`}
+        >
+          <EvidenceRecord id={log.id} request={request}>
+            {embedded && isRequest(log)
+              ? (loaded) => <RequestBody loaded={loaded} log={log} />
+              : undefined}
+          </EvidenceRecord>
           {link ? (
             <Button
               variant="secondary"

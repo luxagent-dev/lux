@@ -30,6 +30,7 @@ import {
   freeName,
   projectRepository,
   repositoryUrl,
+  repositoryAgent,
   runningApps,
   targetName,
 } from "../src/repository-address.ts";
@@ -63,8 +64,17 @@ import {
   unpayable,
   type OpenProviderKeys,
 } from "./schedule/schedule-key.tsx";
-import { DialogFrame, FilterTabs, NativeSelect } from "./ui.tsx";
+import {
+  DialogFrame,
+  Disclosure,
+  FilterTabs,
+  NativeSelect,
+  SettingsRow,
+} from "./ui.tsx";
 
+import { keepPage } from "./leave.ts";
+import { useUnsavedChanges } from "./use-unsaved-changes.ts";
+import { Repairs } from "./repairs.tsx";
 type Branches = {
   repository: string;
   defaultBranch: string | null;
@@ -79,6 +89,7 @@ const costPattern = /^\d{1,4}(?:\.\d{1,2})?$/;
 
 /** The one form for a new investigation: which code to read, for how long, and when. */
 export function InvestigationDialog({
+  create,
   connect,
   initial,
   state,
@@ -91,6 +102,7 @@ export function InvestigationDialog({
   providerKeyDialog,
   company,
 }: {
+  create?: { configure: (id: string) => void; revision: number };
   connect: () => void;
   initial?: RepositoryChoice;
   state: State;
@@ -117,7 +129,13 @@ export function InvestigationDialog({
     (DEFAULT_TEST.maxCostCents / 100).toFixed(2),
   );
   const [minutes, setMinutes] = useState(String(DEFAULT_TEST.maxMinutes));
-  const [when, setWhen] = useState<"now" | "schedule">("now");
+  const [when, setWhen] = useState<"manual" | "now" | "schedule">(
+    create ? "manual" : "now",
+  );
+  const [name, setName] = useState<string>();
+  const [setupFixes, setSetupFixes] = useState(false);
+  const creating = !!create;
+  const canRun = state.permissions?.includes("run") ?? true;
   const [schedule, setSchedule] = useState<SimpleSchedule>({
     frequency: "weekly",
     days: WEEKDAYS,
@@ -138,6 +156,11 @@ export function InvestigationDialog({
     pending: Pending;
     agent?: Agent;
   }>();
+  // Lux keeps what a recovery shows, so leaving it loses nothing.
+  const dirty =
+    !!create && !recovery && (!!address || !!chosen || name !== undefined);
+  useUnsavedChanges(dirty && !saving);
+  useEffect(() => (dirty ? keepPage() : undefined), [dirty]);
   const [retry, setRetry] = useState<Pending>();
   const [unanswered, setUnanswered] = useState(false);
   const initialRead = useRef(false);
@@ -152,6 +175,7 @@ export function InvestigationDialog({
       setChecking(true);
       setError("");
       setApp("");
+      setSetupFixes(false);
       try {
         const found = await request<Branches>(
           choice.add
@@ -194,7 +218,14 @@ export function InvestigationDialog({
           setMinutes(old.minutes);
           setModel(old.model);
           setPayment(old.payment);
-          setWhen(old.schedule ? "schedule" : "now");
+          setWhen(
+            creating && (old.manual || !canRun)
+              ? "manual"
+              : old.schedule
+                ? "schedule"
+                : "now",
+          );
+          if (creating) setName(old.name);
           if (old.schedule) setSchedule(old.schedule);
           if (old.zone) setZone(old.zone);
         }
@@ -209,7 +240,7 @@ export function InvestigationDialog({
         setChecking(false);
       }
     },
-    [request, secret, state.projects],
+    [request, secret, state.projects, creating, canRun],
   );
   useEffect(() => {
     if (initial && !initialRead.current) {
@@ -247,21 +278,31 @@ export function InvestigationDialog({
   const scheduled = when === "schedule";
   const runsPerMonth = monthlyRunLimit(schedule);
 
+  const target = app
+    ? state.projects.find((item) => item.origin === app)
+    : known;
+  const repository =
+    (known && projectRepository(known)) || chosen?.repository || "";
+  const suggestion = app
+    ? freeName(
+        `${repository} (${targetName(app)})`,
+        state.agents.map((item) => item.name),
+      )
+    : repositoryAgent(
+        { name: repository, task: DEFAULT_TEST.task, branch },
+        known || { origin: repositoryUrl(repository) },
+        state.agents,
+      ).name;
+  // What to do once the agent exists. Another tab or a reload forgets it.
+  const setUpFixes = useRef(false);
   function values(): Investigation {
-    const repository = chosen!.repository;
+    const custom = create ? name?.trim() : undefined;
     const input = {
       project: { origin: app || repositoryUrl(repository) },
       reuseProject: true,
       agent: {
-        // Lux names the agent of a repository after it, and decides where to look.
-        ...(app
-          ? {
-              name: freeName(
-                `${(known && projectRepository(known)) ?? repository} (${targetName(app)})`,
-                state.agents.map((agent) => agent.name),
-              ),
-            }
-          : {}),
+        // Leave an untouched repository name to the server, which sees every agent.
+        ...(custom || app ? { name: custom || suggestion } : {}),
         ...(branch.trim() && !app ? { branch: branch.trim() } : {}),
         ...(model !== defaultModel ? { model } : {}),
         maxFindings: DEFAULT_TEST.maxFindings,
@@ -284,15 +325,24 @@ export function InvestigationDialog({
           : {}),
       },
     };
-    return { input, repository, model, defaultBranch: chosen!.defaultBranch };
+    return {
+      input,
+      repository: chosen!.repository,
+      model,
+      defaultBranch: chosen!.defaultBranch,
+      ...(custom ? { name: custom } : {}),
+      ...(when === "manual" ? { manual: true } : {}),
+    };
   }
 
-  function open(agent: Agent, recovered = false) {
-    close();
+  function open(agent: Agent, recovered?: Pending) {
+    if (!create) close();
     window.location.hash = `agent/${agent.id}`;
+    const manual = recovered ? recovered.manual : when === "manual";
     // Opening a recovered investigation can show the start step, but must
     // never start a paid run automatically, even if the account is ready.
-    if (!agent.cronExpression) start(agent, recovered);
+    if (!agent.cronExpression && !manual) start(agent, !!recovered);
+    else if (setUpFixes.current) create?.configure(agent.projectId);
   }
 
   async function check(pending: Pending) {
@@ -335,12 +385,20 @@ export function InvestigationDialog({
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!chosen || saving) return;
+    if (!chosen || saving || (create && when !== "manual" && !canRun)) return;
+    if (create && name !== undefined && !name.trim())
+      return setError("Enter an agent name.");
     if (!costPattern.test(cost.trim()) || Number(cost) <= 0)
       return setError("Enter a cost limit above $0 with at most two decimals.");
     setSaving(true);
     setError("");
     const current = values();
+    setUpFixes.current =
+      !!create &&
+      setupFixes &&
+      !target &&
+      !isPrivate &&
+      (state.permissions?.includes("admin") ?? true);
     let sent: Pending | undefined;
     let original = retry;
     try {
@@ -406,7 +464,9 @@ export function InvestigationDialog({
         setError("Lux did not answer. Try again.");
       else if (/Idempotency-Key was already used/.test(message)) {
         setError(
-          "Lux already saved this investigation when you tried before. Close this window to see it.",
+          create
+            ? "Lux already saved this investigation when you tried before. Return to Agents to see it."
+            : "Lux already saved this investigation when you tried before. Close this window to see it.",
         );
         void refresh();
       } else setError(message);
@@ -415,10 +475,36 @@ export function InvestigationDialog({
     }
   }
 
+  const limits = (
+    <div className="field-row align-start">
+      <Input
+        id="investigation-cost"
+        label={COST_LIMIT_SHORT_FIELD}
+        type="number"
+        min={0.01}
+        max={1000}
+        step={0.01}
+        required
+        value={cost}
+        onValueChange={setCost}
+        description={COST_LIMIT_NOTICE}
+      />
+      <Input
+        id="investigation-minutes"
+        label={TIME_LIMIT_FIELD}
+        type="number"
+        min={1}
+        max={MAX_RUN_MINUTES}
+        required
+        value={minutes}
+        onValueChange={setMinutes}
+      />
+    </div>
+  );
   const working = saving || checking;
   return (
     <Dialog.Root
-      open
+      open={!create}
       onOpenChange={(open) => {
         if (!open && !saving) close();
       }}
@@ -434,13 +520,20 @@ export function InvestigationDialog({
           recovery ? (
             recovery.agent ? (
               <>
-                <Action variant="ghost" onClick={() => setRecovery(undefined)}>
+                <Action
+                  variant="ghost"
+                  onClick={() => {
+                    if (name?.trim() === recovery.agent!.name)
+                      setName(undefined);
+                    setRecovery(undefined);
+                  }}
+                >
                   Create another
                 </Action>
                 <Action
                   variant="primary"
                   ref={primary}
-                  onClick={() => open(recovery.agent!, true)}
+                  onClick={() => open(recovery.agent!, recovery.pending)}
                 >
                   Open investigation
                 </Action>
@@ -474,9 +567,11 @@ export function InvestigationDialog({
               >
                 {saving
                   ? "Saving…"
-                  : scheduled
-                    ? "Schedule investigation"
-                    : "Start investigation"}
+                  : when === "manual"
+                    ? "Create agent"
+                    : scheduled
+                      ? "Schedule investigation"
+                      : "Start investigation"}
               </Button>
             </>
           ) : (
@@ -509,11 +604,23 @@ export function InvestigationDialog({
             original={recovery.pending}
             current={values()}
             saved={!!recovery.agent}
+            inline={!!create}
           />
         ) : chosen ? (
           <form
             id="investigation-form"
             className="investigation-form"
+            onInvalid={(event) => {
+              const trigger =
+                event.currentTarget.querySelector<HTMLButtonElement>(
+                  '.agent-limits button[aria-expanded="false"]',
+                );
+              if (
+                trigger &&
+                (event.target as HTMLElement).closest(".agent-limits")
+              )
+                trigger.click();
+            }}
             onSubmit={save}
           >
             <div className="investigation-repository">
@@ -535,6 +642,15 @@ export function InvestigationDialog({
                 Change
               </Button>
             </div>
+            {create ? (
+              <Input
+                label="Agent name"
+                maxLength={200}
+                required
+                value={name ?? suggestion}
+                onValueChange={setName}
+              />
+            ) : null}
             {app ? null : chosen.more || !chosen.branches.length ? (
               <Input
                 id="investigation-branch"
@@ -598,43 +714,39 @@ export function InvestigationDialog({
                 ))}
               </Checkbox.Group>
             ) : null}
-            <div className="field-row align-start">
-              <Input
-                id="investigation-cost"
-                label={COST_LIMIT_SHORT_FIELD}
-                type="number"
-                min={0.01}
-                max={1000}
-                step={0.01}
-                required
-                value={cost}
-                onValueChange={setCost}
-                description={COST_LIMIT_NOTICE}
-              />
-              <Input
-                id="investigation-minutes"
-                label={TIME_LIMIT_FIELD}
-                type="number"
-                min={1}
-                max={MAX_RUN_MINUTES}
-                required
-                value={minutes}
-                onValueChange={setMinutes}
-              />
-            </div>
-            <div className="schedule-frequency">
-              <span>When</span>
-              <FilterTabs
-                label="When"
-                variant="pills"
-                value={when}
-                onChange={setWhen}
-                options={[
-                  ["now", "Now"],
-                  ["schedule", "On a schedule"],
-                ]}
-              />
-            </div>
+            {!create ? limits : null}
+            {create ? (
+              <label className="model-choice">
+                Run on
+                <NativeSelect
+                  aria-label="Run on"
+                  value={when}
+                  onChange={(e) => setWhen(e.target.value as typeof when)}
+                >
+                  <option value="manual">Manual</option>
+                  {canRun ? (
+                    <>
+                      <option value="now">Now</option>
+                      <option value="schedule">Schedule</option>
+                    </>
+                  ) : null}
+                </NativeSelect>
+              </label>
+            ) : (
+              <div className="schedule-frequency">
+                <span>When</span>
+                <FilterTabs
+                  label="When"
+                  variant="pills"
+                  value={when}
+                  onChange={setWhen}
+                  options={[
+                    ["now", "Now"],
+                    ["schedule", "On a schedule"],
+                  ]}
+                />
+              </div>
+            )}
             {scheduled ? (
               <>
                 <div className="schedule-frequency">
@@ -679,6 +791,47 @@ export function InvestigationDialog({
                     maxCostDollars={cost}
                   />
                 )}
+              </>
+            ) : null}
+            {create ? (
+              <>
+                {isPrivate ? null : target ? (
+                  <Repairs
+                    key={target.id}
+                    projectId={target.id}
+                    request={request}
+                    revision={create.revision}
+                    readOnly={!(state.permissions?.includes("write") ?? true)}
+                    configure={() => create.configure(target.id)}
+                  />
+                ) : when !== "now" &&
+                  (state.permissions?.includes("admin") ?? true) ? (
+                  <Checkbox.Group
+                    legend="Automatic fixes"
+                    value={setupFixes ? ["configure"] : []}
+                    onValueChange={(values) =>
+                      setSetupFixes(values.includes("configure"))
+                    }
+                  >
+                    <Checkbox.Item
+                      value="configure"
+                      label="Open project settings after creation to set up draft pull requests"
+                    />
+                  </Checkbox.Group>
+                ) : (
+                  <SettingsRow label="Automatic fixes" value="Off" />
+                )}
+                <Disclosure
+                  label="Limits and permissions"
+                  className="agent-limits"
+                >
+                  {limits}
+                  <p className="hint">
+                    {app
+                      ? "Lux can sign in and test the selected running app."
+                      : "Investigations only read the repository."}
+                  </p>
+                </Disclosure>
               </>
             ) : null}
             {needsKey ? (

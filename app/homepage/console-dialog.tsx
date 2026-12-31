@@ -8,6 +8,7 @@ import {
   type InputHTMLAttributes,
   type ReactNode,
 } from "react";
+import { Icon } from "./icons.tsx";
 import { Button } from "./console-parts.tsx";
 
 /** A short question over the console. Escape and a click outside close it, and focus goes back to where it was. */
@@ -35,6 +36,9 @@ export function Dialog({
     const dialog = box.current;
     const before = document.activeElement as HTMLElement | null;
     dialog?.showModal();
+    dialog
+      ?.querySelector<HTMLInputElement>("input:not([type=hidden])")
+      ?.focus({ preventScroll: true });
     return () => {
       dialog?.close();
       before?.focus({ preventScroll: true });
@@ -59,12 +63,23 @@ export function Dialog({
       className="console-dialog m-auto w-[calc(100%-2rem)] max-w-[27rem] rounded-[0.75rem] border border-white/[0.12] bg-[#141414] font-ui text-[max(0.9375rem,13px)] text-[#c4c4c2] shadow-[0_1.5rem_4rem_rgb(0_0_0/0.6)] backdrop:bg-black/60"
     >
       <form onSubmit={submit} className="p-5">
-        <h3
-          id={id}
-          className="font-sans text-[1.1875rem] font-[650] leading-6 text-ink"
-        >
-          {title}
-        </h3>
+        <div className="flex items-center justify-between gap-3">
+          <h3
+            id={id}
+            className="font-sans text-[1.1875rem] font-[650] leading-6 text-ink"
+          >
+            {title}
+          </h3>
+          <button
+            type="button"
+            aria-label="Close"
+            data-tip="Close"
+            onClick={onClose}
+            className="relative flex size-[2.125rem] shrink-0 cursor-pointer items-center justify-center rounded-[0.4375rem] text-[#a4a4a2] hover:bg-white/[0.035] hover:text-white max-lg:size-7 max-lg:before:absolute max-lg:before:size-11"
+          >
+            <Icon name="close" className="size-[1.0625rem]" />
+          </button>
+        </div>
         {text && <p className="mt-2 leading-[1.5] text-[#a4a4a2]">{text}</p>}
         {children && <div className="mt-4 flex flex-col gap-4">{children}</div>}
         <div className="mt-5 flex justify-end gap-2">
@@ -79,7 +94,7 @@ export function Dialog({
 }
 
 export const field =
-  "h-[2.125rem] w-full rounded-[0.5rem] border border-white/[0.1] bg-white/[0.03] px-3 text-ink outline-none transition-colors placeholder:text-[#7c7c7c] hover:border-white/[0.18] focus:border-white/[0.4] max-lg:h-10 max-lg:text-[16px]";
+  "h-[2.125rem] w-full rounded-[0.5rem] border border-white/[0.1] bg-white/[0.03] px-3 text-ink outline-none transition-colors placeholder:text-[#858585] hover:border-white/[0.18] focus:border-white/[0.4] max-lg:h-11 max-lg:text-[16px]";
 
 export function Field({
   label,

@@ -17,7 +17,7 @@ test(
     const linear = await installLinearFixture({
       pool: f.pool,
       owner,
-    } as Parameters<typeof installLinearFixture>[0]);
+    });
     const transport = globalThis.fetch;
     const locked: boolean[] = [];
     let during: undefined | (() => Promise<unknown>);

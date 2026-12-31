@@ -2,7 +2,7 @@
 // nothing contacts a provider. The page must group its settings in decision
 // order, keep Run near the top on phones, and make every row do what it says.
 // Assignment details read as words, not raw scope values.
-// On wide screens the agents list stays beside the open agent; phones keep the
+// On wide screens the agents list can stay beside the open agent; phones keep the
 // full-page agent with a back link.
 // Evidence: test-results/agent-page/*.png and ui.json, at phone and desktop
 // widths in both themes. The agent, run, and bug are synthetic.
@@ -64,7 +64,7 @@ async function stubRepairsOff(page: Page) {
 async function openAgent(page: Page, id: string) {
   await page.goto(`${app.origin}/#agent/${id}`);
   await page
-    .getByRole("heading", { name: "This agent", exact: true })
+    .getByRole("heading", { name: "Configuration", exact: true })
     .waitFor();
   await page.locator(".verification-settings:not(:disabled)").waitFor();
   await page
@@ -224,6 +224,11 @@ try {
         await recovered;
         await unavailable.waitFor({ state: "detached" });
         await dialog.getByRole("link", { name: "Connect GitHub" }).waitFor();
+        for (const label of ["Repository", "Time limit", "Cost limit"])
+          await dialog.getByText(label, { exact: true }).waitFor();
+        const save = dialog.getByRole("button", { name: "Save", exact: true });
+        await save.waitFor();
+        assert(await save.isEnabled());
         await page.keyboard.press("Escape");
         await dialog.waitFor({ state: "hidden" });
       }
@@ -265,6 +270,9 @@ try {
         assert.equal(await list.count(), 0);
         await back.waitFor();
       } else {
+        await page
+          .getByRole("button", { name: "Show agents", exact: true })
+          .click();
         const selected = list.locator('a[aria-current="page"]');
         await selected.waitFor();
         assert.equal(await back.count(), 0);
@@ -275,7 +283,7 @@ try {
       // Settings read in decision order.
       const settings = page.locator(".agent-configuration");
       assert.deepEqual(await settings.locator("h2").allTextContents(), [
-        "This agent",
+        "Configuration",
         "When it runs",
         "After it finds a bug",
       ]);
@@ -284,7 +292,15 @@ try {
           .getByRole("group", { name: "This agent" })
           .locator(".settings-row-label")
           .allTextContents(),
-        ["Role", "Stops at", "Time limit", "Model", "Billing", "Runs in"],
+        [
+          "Cost limit",
+          "Role",
+          "Stops at",
+          "Time limit",
+          "Model",
+          "Billing",
+          "Runs in",
+        ],
       );
       await settings
         .getByRole("button", { name: /^Verification\s*On demand$/ })
@@ -410,6 +426,9 @@ try {
         await dragBy(600);
         await widthBecomes(480);
         await page.reload();
+        await page
+          .getByRole("button", { name: "Show agents", exact: true })
+          .click();
         await pane.waitFor();
         await widthBecomes(480);
         await resizer.focus();
@@ -422,6 +441,9 @@ try {
         await resizer.dblclick();
         await widthBecomes(300);
         await page.reload();
+        await page
+          .getByRole("button", { name: "Show agents", exact: true })
+          .click();
         await pane.waitFor();
         await widthBecomes(300);
       }
@@ -528,11 +550,112 @@ try {
     await page
       .getByRole("button", { name: /^After deployment\s*acme\/shop$/ })
       .waitFor();
+    await page.getByRole("button", { name: /^Schedule/ }).click();
+    await page
+      .getByRole("heading", { name: "Triggers", exact: true })
+      .first()
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("combobox", { name: "Agent", exact: true })
+        .inputValue(),
+      scoped.id,
+    );
+    await page
+      .getByRole("button", { name: /^After deployment\s*acme\/shop$/ })
+      .waitFor();
+    await page.goBack();
+    await page.locator(".agent-detail-view").waitFor();
     await page.goto(`${app.origin}/#agent/${other.id}`);
     await page
       .getByRole("button", { name: /^After deployment\s*Off$/ })
       .waitFor();
     receipts.push({ check: "after-deployment-value", passed: true });
+    await page.close();
+  }
+  // The inline creation page uses the same setup handler. A manual save must
+  // neither start a run nor opt the project into automatic fixes.
+  for (const width of [390, 1440]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 900 },
+      reducedMotion: "reduce",
+    });
+    page.setDefaultTimeout(8000);
+    await stubRepairsOff(page);
+    await page.route("**/api/deployments/github", (route) =>
+      route.fulfill({
+        json: { configured: false, installations: [], rules: [] },
+      }),
+    );
+    await page.route("**/api/repositories/branches?*", (route) =>
+      route.fulfill({
+        json: {
+          repository: "acme/shop",
+          defaultBranch: "main",
+          branches: ["main", "beta"],
+          more: false,
+        },
+      }),
+    );
+    const starts: string[] = [];
+    page.on("request", (req) => {
+      if (
+        req.method() === "POST" &&
+        /\/(runs|preflight|repairs)$/.test(req.url())
+      )
+        starts.push(req.url());
+    });
+    await page.goto(app.origin + "/#agents");
+    const search = page.getByRole("searchbox", { name: "Search", exact: true });
+    await search.fill("Checkout");
+    const link = page
+      .locator(".agent-list-copy a")
+      .filter({ hasText: agent.name });
+    await link.press("Enter");
+    await page.locator(".agent-finding-row").waitFor();
+    for (const tab of ["Findings", "Runs", "Settings", "Overview"]) {
+      await page
+        .locator(".agent-tabs")
+        .getByText(tab, { exact: true })
+        .press("Enter");
+      await page
+        .locator(`.agent-detail-grid[data-tab="${tab.toLowerCase()}"]`)
+        .waitFor();
+    }
+    await page.goBack();
+    await link.waitFor();
+    assert.equal(await search.inputValue(), "Checkout");
+    assert(await link.evaluate((el) => el === document.activeElement));
+    await page.locator("#new-agent").click();
+    await page.getByLabel("Public repository address").fill("acme/shop");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const field = page.getByLabel("Agent name");
+    await field.waitFor();
+    const trigger = page.getByLabel("Run on", { exact: true });
+    assert.equal(await trigger.inputValue(), "manual");
+    await page.getByLabel("Branch").selectOption("beta");
+    assert.match(await field.inputValue(), /^acme\/shop \(beta\)/);
+    const name = `Checkout on beta ${width}`;
+    await field.fill(name);
+    await trigger.selectOption("schedule");
+    await page.getByRole("button", { name: "Daily", exact: true }).click();
+    await page.locator(".schedule-summary").waitFor();
+    await trigger.selectOption("manual");
+    assert.equal(await page.locator(".schedule-summary").count(), 0);
+    await page.getByRole("button", { name: "Limits and permissions" }).click();
+    await page.getByLabel("Time limit (minutes)").fill("45");
+    const saved = page.waitForResponse("**/api/setup");
+    await page
+      .getByRole("button", { name: "Create agent", exact: true })
+      .click();
+    const result = await (await saved).json();
+    assert.equal(result.agent?.name, name, JSON.stringify(result));
+    assert.equal(result.agent.branch, "beta");
+    assert.equal(result.agent.maxMinutes, 45);
+    assert.equal(result.agent.cronExpression, undefined);
+    assert.equal(result.agent.intervalMinutes, 0);
+    await page.getByRole("heading", { name, exact: true }).waitFor();
+    assert.deepEqual(starts, []);
     await page.close();
   }
   console.log(

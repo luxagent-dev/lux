@@ -469,6 +469,11 @@ test("GitHub webhooks require a valid signature and successful production status
   assert.equal(statements.length, 0);
   await receiveGithubWebhook(store, "deployment_status", {
     ...event,
+    deployment_status: { id: 80, state: "failure" },
+  });
+  assert.equal(statements.length, 0);
+  await receiveGithubWebhook(store, "deployment_status", {
+    ...event,
     deployment_status: { id: 79, state: "success" },
   });
   assert.equal(statements.length, 1);
@@ -506,6 +511,37 @@ test("repository connection returns to the review queue without changing agent s
   );
   const id = randomUUID();
   assert.equal(githubReturnDestination(id, "reviews").hash, `#agent/${id}`);
+  const project = randomUUID();
+  for (const outcome of [
+    "connected",
+    "failed",
+    "restart",
+    "cancelled",
+  ] as const) {
+    const create = connectionDestination(
+      githubReturnDestination(undefined, "create-agent", outcome),
+      "northwind",
+    );
+    assert.equal(create.pathname, "/northwind/agents");
+    assert.equal(create.hash, "#agents/create");
+    assert.equal(
+      create.searchParams.get("github"),
+      outcome === "connected" ? null : outcome,
+    );
+    const result = connectionDestination(
+      githubReturnDestination(undefined, "fixes-" + project, outcome),
+      "northwind",
+    );
+    assert.equal(result.hash, "#workspace/automatic-fixes?detail=" + project);
+    assert.equal(
+      result.searchParams.get("github"),
+      outcome === "connected" ? null : outcome,
+    );
+  }
+  assert.equal(
+    githubReturnDestination(undefined, "fixes-" + project + "/bad").hash,
+    "#agents",
+  );
 });
 
 test("zero-padded GitHub installation IDs still require owner approval to disconnect", async () => {

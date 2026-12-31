@@ -3,9 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "./arc/button.tsx";
 import { Input } from "@cloudflare/kumo/components/input";
-import { Table } from "@cloudflare/kumo/components/table";
+
 import type { PlatformLimitsView } from "../src/operator-limits.ts";
 import {
   platformLimitBounds,
@@ -14,21 +14,17 @@ import {
 } from "../src/platform-limit-inputs.ts";
 import { moneyText } from "../src/pricing.ts";
 import { AdminDialog, adminRequest, type AdminRequest } from "./admin-form.tsx";
-import { LocalDate } from "./ui.tsx";
 
 // What is used now, and what counts toward it.
-const labels: Record<PlatformLimit, { name: string; counts: string }> = {
+const labels: Record<PlatformLimit, { counts: string }> = {
   concurrentRuns: {
-    name: "Runs at once",
     counts: "More runs wait for a free place.",
   },
   monthlyCents: {
-    name: "Spending this month",
     counts:
       "All runs count, also on a customer's own key. A run in progress counts as its full cost limit.",
   },
   dailyCreditCents: {
-    name: "Lux credits, last 24 hours",
     counts: "Runs that customers pay for with Lux credits.",
   },
 };
@@ -53,74 +49,68 @@ export default function AdminLimits({
   const [editing, setEditing] = useState<PlatformLimit>();
   const request = adminRequest(owner, csrf);
   return (
-    <main className="admin-main admin-people">
+    <main className="admin-main admin-directory">
       <div className="admin-heading">
-        <h1>Limits for all accounts</h1>
+        <h1 aria-label="Limits for all accounts">Limits</h1>
       </div>
+      <div className="admin-bar">All accounts</div>
       {view.warnings.map((warning) => (
         <Banner key={warning} variant="alert" title={warning} />
       ))}
-      <Table>
-        <Table.Header>
-          <Table.Row>
-            <Table.Head>Limit</Table.Head>
-            <Table.Head>Used</Table.Head>
-            <Table.Head aria-label="Actions" />
-          </Table.Row>
-        </Table.Header>
-        <Table.Body>
-          {order.map((name) => {
-            const item = view.limits[name];
-            return item ? (
-              <Table.Row key={name}>
-                <Table.Cell>
-                  {labels[name].name}
-                  <p className="admin-people-intro">{labels[name].counts}</p>
-                </Table.Cell>
-                <Table.Cell>
-                  {amount(name, item.used)} of {amount(name, item.limit)}
-                </Table.Cell>
-                <Table.Cell>
-                  {view.canChange ? (
-                    <div className="admin-people-actions">
-                      <Button
-                        variant="secondary"
-                        aria-label={`Change ${platformLimitNames[name]}`}
-                        onClick={() => setEditing(name)}
-                      >
-                        Change
-                      </Button>
-                    </div>
-                  ) : null}
-                </Table.Cell>
-              </Table.Row>
-            ) : null;
-          })}
-        </Table.Body>
-      </Table>
+      <div className="admin-list">
+        {order.map((name) => {
+          const item = view.limits[name];
+          return item ? (
+            <div key={name} className="limit-row">
+              <b>{platformLimitNames[name]}</b>
+              <span>
+                {amount(name, item.used)} of {amount(name, item.limit)}
+              </span>
+              {view.canChange ? (
+                <Button
+                  aria-label={`Change ${platformLimitNames[name]}`}
+                  onClick={() => setEditing(name)}
+                >
+                  Change
+                </Button>
+              ) : null}
+            </div>
+          ) : null;
+        })}
+      </div>
       {view.changes.length ? (
-        <section className="admin-limit-changes">
-          <h2>Changes</h2>
-          <ul>
+        <section>
+          <h2 className="admin-subhead">Changes</h2>
+          <div className="admin-list">
             {view.changes.map((change) => (
-              <li key={change.changedAt}>
-                {order
-                  .filter((name) => change.next[name] !== undefined)
-                  .map(
-                    (name) =>
-                      `${platformLimitNames[name]}: ${amount(name, change.previous[name]!)} to ${amount(name, change.next[name]!)}`,
-                  )
-                  .join(", ")}
-                <p className="admin-people-intro">
-                  {change.reason} ·{" "}
-                  {change.userId
-                    ? people[change.userId] || change.userId
-                    : "Unknown"}{" "}
-                  · <LocalDate value={change.changedAt} />
-                </p>
-              </li>
+              <div key={change.changedAt} className="change-row">
+                <div>
+                  <b>
+                    {order
+                      .filter((name) => change.next[name] !== undefined)
+                      .map(
+                        (name) =>
+                          `${platformLimitNames[name]}: ${amount(name, change.previous[name]!)} to ${amount(name, change.next[name]!)}`,
+                      )
+                      .join(", ")}
+                  </b>
+                  <small>
+                    {change.reason} ·{" "}
+                    {change.userId
+                      ? people[change.userId] || change.userId
+                      : "Unknown"}
+                  </small>
+                </div>
+                <small title={new Date(change.changedAt).toUTCString()}>
+                  {new Date(change.changedAt).toLocaleDateString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                    timeZone: "UTC",
+                  })}
+                </small>
+              </div>
             ))}
-          </ul>
+          </div>
         </section>
       ) : null}
       {editing ? (
@@ -159,7 +149,7 @@ function LimitDialog({
   return (
     <AdminDialog
       title={platformLimitNames[name]}
-      description={`Applies to all accounts now. ${amount(name, use.used)} is in use.`}
+      description={`Applies to all accounts now. ${amount(name, use.used)} is in use. ${labels[name].counts}`}
       submitLabel="Change limit"
       save={async (reason) => {
         await request("/api/operator/limits", "PUT", { [name]: next, reason });

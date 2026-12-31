@@ -11,7 +11,7 @@ description: Read a finding, decide what happens to it, and keep the list short.
   name="finding"
   alt="A finding titled Editing an order applies its discount twice. It shows what was expected, what happened, the root cause, and five lines of code from src/orders/update.ts."
   width={693}
-  height={469}
+  height={726}
 />
 
 - **Expected** and **Happened** say what the software should do and what it does.
@@ -38,7 +38,7 @@ If your team uses other states, open **Filter and view** above the list, then **
   name="finding-actions"
   alt="The open More actions menu, next to the Triage button at the bottom of a finding. It has Mark fixed, Priority, assignee and tags, Add note, Snooze finding, Not a bug, copying and downloading the report, and issues for Linear, GitHub and Jira."
   width={540}
-  height={528}
+  height={518}
 />
 
 - **Priority, assignee and tags** gives it to someone in the workspace.
@@ -46,6 +46,25 @@ If your team uses other states, open **Filter and view** above the list, then **
 - **Snooze finding** hides it until a day you choose.
 - **GitHub issue** opens a filled-in issue on GitHub for you to send. You can also create an issue in [Linear](/linear#create-an-issue) or [Jira](/jira#create-an-issue).
 - **Copy report** puts the finding on your clipboard, for a chat or a coding agent.
+
+## Choose a tracker for a project
+
+In **Workspace settings**, open **Issue tracking** and choose a project. In a company workspace, an administrator saves these settings. You can keep several trackers connected and pick one destination per project.
+
+- Choose a private [Linear](/linear) team to create issues or link existing ones.
+- Choose the connected [Jira](/jira) space to create issues there. The space must block anonymous access.
+- Choose a private **GitHub** repository to open drafts. If the project checks a private repository, choose that same repository. Review and submit each draft on GitHub.
+- Choose **None** to stop creating external issues for this project. Every finding stays in Lux regardless of your choice.
+
+Until you save a choice, the project's existing shortcuts and Linear default still work. Changing the tracker keeps existing links in place. Lux never copies issues between trackers.
+
+Creation starts on **Manually**. Open a reported finding to review the issue before sending it. The issue includes the finding code or ID, severity and a link to Lux. The report, source code, notes and evidence stay in Lux.
+
+For Linear or Jira, you can choose **High and critical** or **All confirmed findings**. The count shows how many unlinked findings from the last 30 days match. **Preview issue contents** shows an example without sending it. Only new confirmations after you save can create issues automatically. For hosted reports, Lux files an issue only when an automatic second check reproduces the bug. New projects allow up to $0.25 per check and $1 in total by default. You can change these limits in Verification. Choosing a tracker never starts a check. A changed connection needs a new selection.
+
+Automatic filing pauses when your workspace requires single sign-on. If you have permission, sign in and file the issue from the finding.
+
+If a request is unconfirmed, use **Check for issue** to look for the original. In Jira, you can also enter the issue key from the original space to recover the link. Lux retries temporary outages before sending, and stops if the tracker might have received the issue.
 
 ## Find one again
 

@@ -1,16 +1,14 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import * as React from "react";
 import { ReviewMarkdown } from "./review-markdown.tsx";
 import { createPortal } from "react-dom";
 import {
   PauseIcon,
   ResetViewIcon,
-  ChangeOutlinesIcon,
   PlusIcon,
   SearchIcon,
   MinusIcon,
   LinkIcon,
-  FullscreenIcon,
-  ExitFullscreenIcon,
   SettingsIcon,
   PlayIcon,
   InfoIcon,
@@ -41,7 +39,6 @@ export const defaultComparisonPreferences = {
   rate: 1,
   muted: false,
   loop: false,
-  outlined: true,
 };
 type ComparisonPreferences = typeof defaultComparisonPreferences;
 type Props = {
@@ -56,19 +53,9 @@ type Props = {
   leadingActions: React.ReactNode;
   trailingActions: React.ReactNode;
   controlsContainer?: HTMLElement | null;
-  fullscreen: boolean;
-  onToggleFullscreen: () => void;
 };
 
-function DescriptionImage({
-  src,
-  label,
-  container,
-}: {
-  src: string;
-  label: string;
-  container?: HTMLElement | null;
-}) {
+function DescriptionImage({ src, label }: { src: string; label: string }) {
   const [open, setOpen] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const id = React.useId();
@@ -94,7 +81,6 @@ function DescriptionImage({
         id={`review-image-${id}`}
         title={label}
         wide
-        container={container}
         onClose={() => setOpen(false)}
       >
         <img className="expanded-evidence-image" src={src} alt={label} />
@@ -113,12 +99,9 @@ export function ComparisonViewer({
   leadingActions,
   trailingActions,
   controlsContainer,
-  fullscreen,
-  onToggleFullscreen,
 }: Props) {
   const before = React.useRef<HTMLVideoElement>(null);
   const after = React.useRef<HTMLVideoElement>(null);
-  const player = React.useRef<HTMLElement>(null);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [viewMenu, setViewMenu] = React.useState<HTMLDivElement | null>(null);
   const [momentMenu, setMomentMenu] = React.useState<HTMLDivElement | null>(
@@ -128,7 +111,7 @@ export function ComparisonViewer({
   useInertBackground(
     momentMenu?.querySelector<HTMLElement>('[role="menu"]') ?? null,
   );
-  const { view: chosenView, synced, rate, muted, loop, outlined } = preferences;
+  const { view: chosenView, synced, rate, muted, loop } = preferences;
   const [playing, setPlaying] = React.useState(false);
   const playbackAttempt = React.useRef(0);
   React.useEffect(
@@ -147,7 +130,13 @@ export function ComparisonViewer({
   const descriptionTrigger = React.useRef<HTMLButtonElement>(null);
   const image = review.evidence?.kind === "image";
   // Wipe overlays two screenshots in one frame; recordings keep Both.
-  const view = chosenView === "wipe" && !image ? "both" : chosenView;
+  const screenshots = review.publication && image;
+  const view =
+    screenshots && chosenView !== "wipe"
+      ? "both"
+      : chosenView === "wipe" && !image
+        ? "both"
+        : chosenView;
   const recordings = React.useRef<HTMLDivElement>(null);
   const wipePosition = React.useRef(50);
   const previousLayout = React.useRef<{
@@ -415,36 +404,46 @@ export function ComparisonViewer({
   }
   const controls = (
     <div className="comparison-heading">
-      <ControlTooltip label="Description">
-        <Button
-          ref={descriptionTrigger}
-          variant="ghost"
-          shape="square"
-          aria-label="Description"
-          aria-expanded={descriptionOpen}
-          aria-controls={descriptionId}
-          data-ui-tooltip="description-tooltip"
-          onClick={() => {
-            if (descriptionOpen) closeDescription();
-            else {
-              pause();
-              setDescriptionOpen(true);
-            }
-          }}
-        >
-          <InfoIcon />
-        </Button>
-      </ControlTooltip>
+      {review.publication && <h2>{image ? "Screenshots" : "Recordings"}</h2>}
+      {!review.publication || review.evidence?.examples?.length ? (
+        <ControlTooltip label="Description">
+          <Button
+            ref={descriptionTrigger}
+            variant="ghost"
+            shape="square"
+            aria-label="Description"
+            aria-expanded={descriptionOpen}
+            aria-controls={descriptionId}
+            data-ui-tooltip="description-tooltip"
+            onClick={() => {
+              if (descriptionOpen) closeDescription();
+              else {
+                pause();
+                setDescriptionOpen(true);
+              }
+            }}
+          >
+            <InfoIcon />
+          </Button>
+        </ControlTooltip>
+      ) : null}
       <Tabs
         value={view}
         onValueChange={selectView}
         className="comparison-view"
-        tabs={[
-          { value: "before", label: "Before" },
-          { value: "after", label: "After" },
-          { value: "both", label: "Both" },
-          ...(image ? [{ value: "wipe", label: "Wipe" }] : []),
-        ]}
+        tabs={
+          screenshots
+            ? [
+                { value: "both", label: "Side by side" },
+                { value: "wipe", label: "Slider" },
+              ]
+            : [
+                { value: "before", label: "Before" },
+                { value: "after", label: "After" },
+                { value: "both", label: "Both" },
+                ...(image ? [{ value: "wipe", label: "Wipe" }] : []),
+              ]
+        }
       />
       {!image && (
         <Popover modal>
@@ -462,7 +461,6 @@ export function ComparisonViewer({
             />
           </ControlTooltip>
           <Popover.Content
-            container={fullscreen ? player.current : undefined}
             side="bottom"
             align="end"
             className="recording-zoom-popover"
@@ -545,7 +543,6 @@ export function ComparisonViewer({
       data-focused={focused}
       data-zoom={zoom}
       data-recording-ready={ready || undefined}
-      ref={player}
       onKeyDown={(event) => {
         if (
           event.key === "Escape" &&
@@ -591,7 +588,6 @@ export function ComparisonViewer({
                             ? `Example ${index + 1} image`
                             : "Example image"
                         }
-                        container={fullscreen ? player.current : undefined}
                       />
                     )}
                   </section>
@@ -628,7 +624,13 @@ export function ComparisonViewer({
               hidden={!indices.includes(index)}
             >
               <figcaption hidden={!both}>
-                {phase === "before" ? "Before fix" : "After fix"}
+                {review.publication
+                  ? phase === "before"
+                    ? "Before"
+                    : "After"
+                  : phase === "before"
+                    ? "Before fix"
+                    : "After fix"}
               </figcaption>
               <div
                 className={`recording-surface${image ? " image-surface" : ""}`}
@@ -661,20 +663,6 @@ export function ComparisonViewer({
                         )
                       }
                     />
-                    {outlined &&
-                      (imageSizes[index] || 0) > 0 &&
-                      !errors[index] && (
-                        <span
-                          className="change-outline"
-                          aria-hidden="true"
-                          style={{
-                            left: `${review.evidence.focus![phase].x}%`,
-                            top: `${review.evidence.focus![phase].y}%`,
-                            width: `${review.evidence.focus![phase].width}%`,
-                            height: `${review.evidence.focus![phase].height}%`,
-                          }}
-                        />
-                      )}
                   </div>
                 ) : (
                   <div className="video-viewport">
@@ -927,224 +915,184 @@ export function ComparisonViewer({
       </div>
       <footer className="review-actions" aria-label="Review actions">
         {leadingActions}
-        <div
-          className={`comparison-toolbar${image ? " image-toolbar" : ""}`}
-          role="group"
-          aria-label={image ? "Image controls" : "Playback controls"}
-        >
-          {image ? (
-            <ControlTooltip
-              label={outlined ? "Hide change outlines" : "Show change outlines"}
-            >
+        {!image && (
+          <div
+            className="comparison-toolbar"
+            role="group"
+            aria-label="Playback controls"
+          >
+            <ControlTooltip label={playLabel}>
               <Button
                 variant="ghost"
                 shape="square"
-                aria-label="Show change outlines"
-                data-ui-tooltip="outline-tooltip"
-                aria-pressed={outlined}
+                aria-label={playLabel}
+                data-ui-tooltip="play-tooltip"
                 disabled={!ready}
-                onClick={() =>
-                  onPreferencesChange((value) => ({
-                    ...value,
-                    outlined: !value.outlined,
-                  }))
-                }
+                onClick={togglePlay}
               >
-                <ChangeOutlinesIcon />
+                {playing ? (
+                  <PauseIcon size={18} aria-hidden="true" />
+                ) : (
+                  <PlayIcon />
+                )}
               </Button>
             </ControlTooltip>
-          ) : (
-            <>
-              <ControlTooltip label={playLabel}>
-                <Button
-                  variant="ghost"
-                  shape="square"
-                  aria-label={playLabel}
-                  data-ui-tooltip="play-tooltip"
-                  disabled={!ready}
-                  onClick={togglePlay}
-                >
-                  {playing ? (
-                    <PauseIcon size={18} aria-hidden="true" />
-                  ) : (
-                    <PlayIcon />
-                  )}
-                </Button>
-              </ControlTooltip>
-              <span className="playback-time">
-                {`${timeLabel(time)} / ${timeLabel(duration)}`}
-              </span>
-              {/* design-system: native input: Kumo has no range slider. */}
-              <input
-                type="range"
-                className="comparison-seek"
-                list={descriptionId + "-moments"}
-                aria-label={positionLabel}
-                aria-valuetext={`${timeLabel(time)} of ${timeLabel(duration)}`}
-                min={0}
-                max={duration || 1}
-                step={0.01}
-                value={Math.min(time, duration || 1)}
-                disabled={!ready}
-                onChange={(event) => seek(Number(event.target.value))}
-              />
-              {moments.length > 0 && (
-                <>
-                  <datalist id={descriptionId + "-moments"}>
-                    {moments.map((moment, i) => (
-                      <option
-                        key={i}
-                        value={moment.time}
-                        label={moment.label}
-                      />
-                    ))}
-                  </datalist>
-                  <DropdownMenu>
-                    <ControlTooltip label="Jump to change">
-                      <DropdownMenu.Trigger
-                        render={
-                          <Button
-                            variant="ghost"
-                            shape="square"
-                            aria-label="Jump to change"
-                          >
-                            <FocusChangeIcon />
-                          </Button>
-                        }
-                      />
-                    </ControlTooltip>
-                    <DropdownMenu.Content
-                      ref={setMomentMenu}
-                      side="top"
-                      align="end"
-                      container={fullscreen ? player.current : undefined}
-                    >
-                      {moments.map((moment, i) => (
-                        <DropdownMenu.Item
-                          key={i}
-                          onClick={() => {
-                            pause();
-                            seek(moment.time);
-                          }}
+            <span className="playback-time">
+              <Readout value={Math.floor(time)} text={timeLabel(time)} /> /{" "}
+              {timeLabel(duration)}
+            </span>
+            {/* design-system: native input: Kumo has no range slider. */}
+            <input
+              type="range"
+              className="comparison-seek"
+              list={descriptionId + "-moments"}
+              aria-label={positionLabel}
+              aria-valuetext={`${timeLabel(time)} of ${timeLabel(duration)}`}
+              min={0}
+              max={duration || 1}
+              step={0.01}
+              value={Math.min(time, duration || 1)}
+              disabled={!ready}
+              onChange={(event) => seek(Number(event.target.value))}
+            />
+            {moments.length > 0 && (
+              <>
+                <datalist id={descriptionId + "-moments"}>
+                  {moments.map((moment, i) => (
+                    <option key={i} value={moment.time} label={moment.label} />
+                  ))}
+                </datalist>
+                <DropdownMenu>
+                  <ControlTooltip label="Jump to change">
+                    <DropdownMenu.Trigger
+                      render={
+                        <Button
+                          variant="ghost"
+                          shape="square"
+                          aria-label="Jump to change"
                         >
-                          {`${timeLabel(moment.time)} · ${moment.label}`}
-                        </DropdownMenu.Item>
-                      ))}
-                    </DropdownMenu.Content>
-                  </DropdownMenu>
-                </>
-              )}
-              {both && (
-                <ControlTooltip
-                  label={synced ? "Unlink timelines" : "Sync timelines"}
-                >
-                  <Button
-                    variant="ghost"
-                    shape="square"
-                    aria-label="Sync timelines"
-                    data-ui-tooltip="sync-tooltip"
-                    aria-pressed={synced}
-                    disabled={!ready}
-                    onClick={toggleSync}
+                          <FocusChangeIcon />
+                        </Button>
+                      }
+                    />
+                  </ControlTooltip>
+                  <DropdownMenu.Content
+                    ref={setMomentMenu}
+                    side="top"
+                    align="end"
                   >
-                    {synced ? <LinkIcon /> : <UnlinkIcon />}
-                  </Button>
-                </ControlTooltip>
-              )}
-              <ControlTooltip label="Playback settings">
-                <Button
-                  variant="ghost"
-                  shape="square"
-                  aria-label="Playback settings"
-                  disabled={!ready}
-                  onClick={() => setSettingsOpen(true)}
-                >
-                  <SettingsIcon />
-                </Button>
-              </ControlTooltip>
-              <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
-                <DialogFrame
-                  id="review-playback-dialog"
-                  container={fullscreen ? player.current : undefined}
-                  title="Playback settings"
-                  onClose={() => setSettingsOpen(false)}
-                >
-                  <div className="review-details">
-                    <label className="review-speed">
-                      Playback speed
-                      <NativeSelect
-                        aria-label="Playback speed"
-                        value={rate}
-                        onChange={(e) => {
-                          const value = Number(e.target.value);
-                          onPreferencesChange((current) => ({
-                            ...current,
-                            rate: value,
-                          }));
-                          allMedia().forEach((item) => {
-                            item.playbackRate = value;
-                          });
+                    {moments.map((moment, i) => (
+                      <DropdownMenu.Item
+                        key={i}
+                        onClick={() => {
+                          pause();
+                          seek(moment.time);
                         }}
                       >
-                        {[0.5, 1, 1.5, 2].map((value) => (
-                          <option key={value} value={value}>
-                            {value.toFixed(1)}x
-                          </option>
-                        ))}
-                      </NativeSelect>
-                    </label>
-                    <Checkbox
-                      label="Mute"
-                      checked={muted}
-                      onCheckedChange={(value) =>
+                        {`${timeLabel(moment.time)} · ${moment.label}`}
+                      </DropdownMenu.Item>
+                    ))}
+                  </DropdownMenu.Content>
+                </DropdownMenu>
+              </>
+            )}
+            {both && (
+              <ControlTooltip
+                label={synced ? "Unlink timelines" : "Sync timelines"}
+              >
+                <Button
+                  variant="ghost"
+                  shape="square"
+                  aria-label="Sync timelines"
+                  data-ui-tooltip="sync-tooltip"
+                  aria-pressed={synced}
+                  disabled={!ready}
+                  onClick={toggleSync}
+                >
+                  {synced ? <LinkIcon /> : <UnlinkIcon />}
+                </Button>
+              </ControlTooltip>
+            )}
+            <ControlTooltip label="Playback settings">
+              <Button
+                variant="ghost"
+                shape="square"
+                aria-label="Playback settings"
+                disabled={!ready}
+                onClick={() => setSettingsOpen(true)}
+              >
+                <SettingsIcon />
+              </Button>
+            </ControlTooltip>
+            <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
+              <DialogFrame
+                id="review-playback-dialog"
+                title="Playback settings"
+                onClose={() => setSettingsOpen(false)}
+              >
+                <div className="review-details">
+                  <label className="review-speed">
+                    Playback speed
+                    <NativeSelect
+                      aria-label="Playback speed"
+                      value={rate}
+                      onChange={(e) => {
+                        const value = Number(e.target.value);
                         onPreferencesChange((current) => ({
                           ...current,
-                          muted: value,
-                        }))
-                      }
-                    />
-                    <Checkbox
-                      label="Loop playback"
-                      checked={loop}
-                      onCheckedChange={(value) =>
-                        onPreferencesChange((current) => ({
-                          ...current,
-                          loop: value,
-                        }))
-                      }
-                    />
-                    <div className="actions">
-                      <Button
-                        variant="secondary"
-                        onClick={() => seek((current()?.currentTime || 0) - 10)}
-                      >
-                        Back 10 seconds
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        onClick={() => seek((current()?.currentTime || 0) + 10)}
-                      >
-                        Forward 10 seconds
-                      </Button>
-                    </div>
+                          rate: value,
+                        }));
+                        allMedia().forEach((item) => {
+                          item.playbackRate = value;
+                        });
+                      }}
+                    >
+                      {[0.5, 1, 1.5, 2].map((value) => (
+                        <option key={value} value={value}>
+                          {value.toFixed(1)}x
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </label>
+                  <Checkbox
+                    label="Mute"
+                    checked={muted}
+                    onCheckedChange={(value) =>
+                      onPreferencesChange((current) => ({
+                        ...current,
+                        muted: value,
+                      }))
+                    }
+                  />
+                  <Checkbox
+                    label="Loop playback"
+                    checked={loop}
+                    onCheckedChange={(value) =>
+                      onPreferencesChange((current) => ({
+                        ...current,
+                        loop: value,
+                      }))
+                    }
+                  />
+                  <div className="actions">
+                    <Button
+                      variant="secondary"
+                      onClick={() => seek((current()?.currentTime || 0) - 10)}
+                    >
+                      Back 10 seconds
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      onClick={() => seek((current()?.currentTime || 0) + 10)}
+                    >
+                      Forward 10 seconds
+                    </Button>
                   </div>
-                </DialogFrame>
-              </Dialog.Root>
-            </>
-          )}
-          <ControlTooltip label={fullscreen ? "Exit fullscreen" : "Fullscreen"}>
-            <Button
-              variant="ghost"
-              shape="square"
-              aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-              data-ui-tooltip="fullscreen-tooltip"
-              disabled={!ready}
-              onClick={onToggleFullscreen}
-            >
-              {fullscreen ? <ExitFullscreenIcon /> : <FullscreenIcon />}
-            </Button>
-          </ControlTooltip>
-        </div>
+                </div>
+              </DialogFrame>
+            </Dialog.Root>
+          </div>
+        )}
         {trailingActions}
       </footer>
     </section>

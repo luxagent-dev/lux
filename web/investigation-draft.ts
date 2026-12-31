@@ -1,5 +1,6 @@
 import type { PaymentMethod } from "../src/domain.ts";
 import type { ModelId } from "../src/models.ts";
+import { repositoryUrl } from "../src/repository-address.ts";
 import { parseCron } from "./schedule/schedule-form.ts";
 
 // Only fields sent by the public investigation form. Never serialize dashboard
@@ -8,6 +9,9 @@ export type Investigation = {
   repository: string;
   defaultBranch: string | null;
   model: ModelId;
+  /** Set when a person chose them. Lux names other agents itself. */
+  name?: string;
+  manual?: boolean;
   input: {
     project: { origin: string };
     reuseProject: boolean;
@@ -28,10 +32,22 @@ export type Pending = Investigation & {
   edited?: Investigation;
 };
 
-export function settings({ input, defaultBranch, model }: Investigation) {
+export function settings({
+  input,
+  repository,
+  defaultBranch,
+  model,
+  name,
+  manual,
+}: Investigation) {
   const { agent } = input;
   return {
-    app: agent.name ? input.project.origin : "",
+    app:
+      input.project.origin === repositoryUrl(repository)
+        ? ""
+        : input.project.origin,
+    name,
+    manual,
     branch: agent.branch || "",
     defaultBranch,
     cost: (agent.maxCostCents / 100).toFixed(2),

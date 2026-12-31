@@ -2,6 +2,40 @@
    spacing, radii, and shadows. scripts/check-design.mjs enforces this.
    Each color holds its light and dark value; data-mode sets color-scheme. */
 :root {
+  --merged: #ab7df8;
+  --merge-button: #238636;
+  --merge-button-hover: #207c32;
+  --merge-button-pressed: #196729;
+  --merge-button-edge: #ffffff22;
+  --merge-button-highlight: #ffffff10;
+  --merge-button-disabled: light-dark(#f4f4f5,#323236);
+  --merge-button-disabled-text: light-dark(#67676b,#b9b9be);
+  --merge-button-disabled-edge: light-dark(#cdcdce,#49494e);
+  --arc-control-on: light-dark(#286be1,#347ff1);
+  --arc-control-glyph: white;
+  --arc-foreground: light-dark(#18181b,#f0f0f0);
+  --arc-background: light-dark(white,#101011);
+  --arc-surface: light-dark(white,#171719);
+  --arc-surface-muted: light-dark(#f4f4f5,#232326);
+  --arc-border: light-dark(#e5e5e5,#2a2a2d);
+  --arc-border-strong: light-dark(#cdcdce,#3c3c40);
+  --arc-text-secondary: light-dark(#505053,#bcbcbf);
+  --arc-text-muted: light-dark(#67676b,#a1a1a6);
+  --arc-link-accent: light-dark(#225abd,#72abff);
+  --arc-success: light-dark(#19784c,#4cde90);
+  --arc-danger: light-dark(#b93838,#ff8585);
+  --arc-shadow-raised: #0002;
+  --arc-surface-raised: light-dark(white,#202022);
+  --arc-general-bg: light-dark(#fff,#191919);
+  --arc-general-nav: light-dark(#f7f7f7,#202020);
+  --arc-general-line: light-dark(#e6e6e6,#2d2d2d);
+  --arc-general-focus: light-dark(#222,#ebebeb);
+  --arc-border-strong-19: light-dark(#ccc,#484848);
+  --arc-effect: #0003;
+  --arc-tk-panel: light-dark(#f5f5f5,#222);
+  --arc-effect-41: #000;
+  --arc-btn-step: black;
+
   --lux-radius: var(--radius-md);
   /* Chart series: one hue each, readable on the chart surface. */
   --chart-people: light-dark(#2f6fe4, #4f8ff7);
@@ -287,4 +321,14 @@ pre {
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* The public reading surface does not load the workspace theme. */
+.public-copy {
+  --foreground: currentColor;
+  --text-secondary: var(--color-muted, currentColor);
+  --surface-muted: var(--color-card, transparent);
+  --control-height-sm: 44px;
+  --radius-control: var(--radius-lg);
+  --focus-ring: var(--color-accent, currentColor);
 }

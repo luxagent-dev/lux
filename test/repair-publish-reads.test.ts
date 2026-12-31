@@ -6,6 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { reviewEvidence } from "../src/reviews.ts";
 import { publishRepair } from "../src/repair-github.ts";
 import type { Run } from "../src/domain.ts";
 
@@ -80,6 +81,7 @@ async function publish(changes: Record<string, unknown> = {}) {
   };
   const asked: string[] = [];
   let commit: any;
+  let update: any;
   const media = Buffer.from([
     137,
     80,
@@ -122,6 +124,7 @@ async function publish(changes: Record<string, unknown> = {}) {
       if (method !== "GET") {
         writes.push(`${method} ${path}`);
         if (path.endsWith("/git/commits")) commit = body;
+        if (path.endsWith("/pulls/7")) update = body;
         return path.includes("/pulls")
           ? { ...pull, head: { ref: branch, sha: sha("d") } }
           : { sha: sha("d") };
@@ -136,7 +139,7 @@ async function publish(changes: Record<string, unknown> = {}) {
       return answer;
     },
   ).catch((error: Error) => error);
-  return { result, most, writes, asked, claimedDuring, commit, run };
+  return { result, most, writes, asked, claimedDuring, commit, run, update };
 }
 
 test("publishing a fix asks GitHub what it can together", async () => {
@@ -151,6 +154,13 @@ test("publishing a fix asks GitHub what it can together", async () => {
     assert.equal(fine.claimedDuring, 0);
     assert.equal(fine.commit.author.name, "maya");
     assert.deepEqual(fine.commit.parents, [sha("f")]);
+    assert.equal(fine.writes.at(-1), "PATCH /repos/acme/shop/pulls/7");
+    assert.deepEqual(Object.keys(fine.update).sort(), ["body", "title"]);
+    assert.match(fine.update.body, /Files in this revision/);
+    assert.equal(reviewEvidence(fine.update.body, sha("f")), null);
+    const evidence = reviewEvidence(fine.update.body, sha("d"));
+    assert.equal(evidence?.focus?.after.width, 100);
+    assert(evidence?.after.includes(sha("d")));
 
     const lost = new Error("GitHub is unavailable");
     for (const [changes, message] of [

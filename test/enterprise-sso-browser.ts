@@ -63,13 +63,20 @@ try {
     await page
       .getByRole("button", { name: "Require company SSO", exact: true })
       .click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Confirm change", exact: true })
+      .click();
     await page.getByText("Company SSO is required.", { exact: true }).waitFor();
     native.state.sessionCreated = Date.now();
     await app.openSettings(page, width, "General");
     await app.openSettings(page, width, "Sign-in and security");
-    page.once("dialog", (dialog) => void dialog.accept());
     await page
       .getByRole("button", { name: "Revoke workspace sessions", exact: true })
+      .click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Revoke sessions", exact: true })
       .click();
     await page
       .getByText("Sign out and sign in again to continue.", { exact: true })
