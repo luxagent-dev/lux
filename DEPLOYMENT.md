@@ -148,7 +148,7 @@ Use a disposable database whose name starts with `lux_test_`. Hosted tests use r
 
 1. Sign in through GitHub with two accounts. Verify isolation for records, controls, and exports.
 2. Use an authorized disposable target with one known defect and one correct endpoint. Register cleanup before account creation.
-3. Start a scoped run. Verify the model, provider, and limits. Verify overlapping runs are rejected.
+3. Start a scoped run. Verify the model, provider, and limits. Start a second investigation on the same branch and verify that it waits for the first to finish.
 4. Confirm the defect with a separate verification context and no false finding on the correct endpoint.
 5. Pause, resume, guide, and stop. Verify target-resource cleanup and provider cancellation.
 6. Check private S3 storage, hashes, authenticated downloads, and denial without a session.
