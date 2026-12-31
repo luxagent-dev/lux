@@ -405,7 +405,7 @@ export function WorkspaceMembers({
     description: string,
     action: string,
     destructive?: boolean,
-    details?: ReactNode,
+    details?: ReactNode | Promise<ReactNode>,
   ) => Promise<boolean>;
 }) {
   const [details, setDetails] = useState<WorkspaceDetails>();
@@ -420,9 +420,14 @@ export function WorkspaceMembers({
   const load = useCallback(async () => {
     setDetails(await request<WorkspaceDetails>("/api/workspace"));
   }, [request]);
+  const active = useRef(false);
   useEffect(() => {
+    active.current = true;
     if (dashboardHash().endsWith("?invite"))
       replaceAddress("#workspace/members");
+    return () => {
+      active.current = false;
+    };
   }, []);
   const readError = useRead(load);
   const act = async (work: () => Promise<void>) => {
@@ -445,43 +450,69 @@ export function WorkspaceMembers({
     memberId: string,
     action: "remove" | "change-role",
   ) => {
-    const [{ accounts, tokens }, connectors] = await Promise.all([
-      request<{
+    const signal = AbortSignal.timeout(10_000);
+    const serviceTokens = async () => {
+      const { accounts, tokens } = await request<{
         accounts: ServiceAccountSummary[];
         tokens: ServiceTokenSummary[];
-      }>("/api/workspace/service-accounts"),
-      request<ConnectorView[]>("/api/workspace/connectors"),
-    ]);
-    const theirs = tokens.filter(
-      (token) =>
-        !token.stopped &&
-        token.creators.some((person) => person.memberId === memberId),
-    );
-    const items = theirs.map((token) => ({
-      id: token.id,
-      name: token.name,
-      detail: accounts.find((account) => account.id === token.serviceAccountId)
-        ?.name,
-      stops: token.scopes.includes("admin"),
-    }));
-    for (const connector of connectors) {
-      if (
-        !connector.revokedAt &&
-        connector.tokenCreatedBy?.memberId === memberId
-      )
-        items.push({
+      }>(
+        "/api/workspace/service-accounts",
+        "GET",
+        undefined,
+        undefined,
+        signal,
+      );
+      return tokens
+        .filter(
+          (token) =>
+            !token.stopped &&
+            token.creators.some((person) => person.memberId === memberId),
+        )
+        .map((token) => ({
+          id: token.id,
+          name: token.name,
+          detail: accounts.find(
+            (account) => account.id === token.serviceAccountId,
+          )?.name,
+          stops: token.scopes.includes("admin"),
+        }));
+    };
+    const privateConnectors = async () => {
+      const connectors = await request<ConnectorView[]>(
+        "/api/workspace/connectors",
+        "GET",
+        undefined,
+        undefined,
+        signal,
+      );
+      return connectors
+        .filter(
+          (connector) =>
+            !connector.revokedAt &&
+            connector.tokenCreatedBy?.memberId === memberId,
+        )
+        .map((connector) => ({
           id: connector.id,
           name: connector.name,
           detail: "Private connector",
           stops: false,
-        });
-    }
+        }));
+    };
+    const results = await Promise.allSettled([
+      serviceTokens(),
+      privateConnectors(),
+    ]);
+    const incomplete = results.some((result) => result.status === "rejected");
+    const items = results.flatMap((result) =>
+      result.status === "fulfilled" ? result.value : [],
+    );
     if (
-      !items.length ||
-      (action === "change-role" && !items.some((item) => item.stops))
+      !incomplete &&
+      (!items.length ||
+        (action === "change-role" && !items.some((item) => item.stops)))
     )
       return null;
-    return [true, false].map((stops) => {
+    const groups = [true, false].map((stops) => {
       const group = items.filter((item) => item.stops === stops);
       const heading = stops ? "Will stop working" : "Will keep working";
       return group.length ? (
@@ -502,6 +533,14 @@ export function WorkspaceMembers({
         </section>
       ) : null;
     });
+    return (
+      <>
+        {incomplete ? (
+          <p role="alert">Lux couldn’t check all tokens and connectors.</p>
+        ) : null}
+        {groups}
+      </>
+    );
   };
   if (!details)
     return (
@@ -584,6 +623,7 @@ export function WorkspaceMembers({
                           member.role === "admin" && role !== "admin"
                             ? await tokenNote(member.id, "change-role")
                             : "";
+                        if (!active.current) return;
                         if (
                           note &&
                           !(await confirmChoice(
@@ -649,13 +689,12 @@ export function WorkspaceMembers({
                           variant="danger"
                           onClick={() =>
                             void act(async () => {
-                              const note = await tokenNote(member.id, "remove");
                               const yes = await confirmChoice(
                                 `Remove ${label}?`,
                                 "They lose access to this workspace right away. Their runs and findings stay.",
                                 "Remove",
                                 true,
-                                note,
+                                tokenNote(member.id, "remove"),
                               );
                               if (yes)
                                 await request(

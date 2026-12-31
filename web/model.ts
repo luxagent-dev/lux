@@ -416,6 +416,7 @@ export type RequestFn = <T>(
   method?: string,
   data?: unknown,
   headers?: Record<string, string>,
+  signal?: AbortSignal,
 ) => Promise<T>;
 
 export const workspaceSections = [

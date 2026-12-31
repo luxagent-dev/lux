@@ -202,7 +202,27 @@ try {
         .click();
       await dialog.getByRole("heading", { name: `Remove ${email}?` }).waitFor();
     };
+    const warning = dialog.getByText(
+      "Lux couldn’t check all tokens and connectors.",
+      { exact: true },
+    );
+    const submit = dialog.getByRole("button", { name: "Remove", exact: true });
+    const cancel = async () => {
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await dialog.waitFor({ state: "detached" });
+    };
+    const unavailable = (list: "service-accounts" | "connectors") =>
+      page.route(
+        `**/api/workspace/${list}`,
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Temporarily unavailable." },
+          }),
+        { times: 1 },
+      );
     await remove(nina.email);
+    await dialog.locator("button:enabled").and(submit).waitFor();
     assert.equal(await dialog.getByRole("list").count(), 0);
     await checkDivider();
     await shot("remove-none");
@@ -216,9 +236,7 @@ try {
       .getByRole("heading", { name: `Make ${lucas.email} the owner?` })
       .waitFor();
     await checkDivider();
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await dialog.waitFor({ state: "detached" });
-    await remove(maya.email);
+    await cancel();
     const stopping = dialog.getByRole("region", { name: "Will stop working" });
     const staying = dialog.getByRole("region", { name: "Will keep working" });
     const checkGroups = async (pipeline: string, hasConnector: boolean) => {
@@ -234,9 +252,98 @@ try {
       if (hasConnector)
         await staying.getByText("Office network", { exact: true }).waitFor();
     };
+    await unavailable("service-accounts");
+    await remove(maya.email);
+    await warning.waitFor();
+    await staying.getByText("Office network").waitFor();
+    assert.equal(await stopping.count(), 0);
+    await cancel();
+
+    await unavailable("connectors");
+    await remove(maya.email);
+    await warning.waitFor();
+    await checkGroups("Release pipeline", false);
+    await shot("failed");
+    await cancel();
+    await remove(maya.email);
     await checkGroups("Release pipeline", true);
+    assert.equal(await warning.count(), 0);
     await shot("remove");
-    await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+    await cancel();
+
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const requested = page.waitForRequest("**/api/workspace/service-accounts");
+    await page.route(
+      "**/api/workspace/service-accounts",
+      async (route) => {
+        const list = await f.call(
+          user,
+          "/workspace/service-accounts",
+          "GET",
+          undefined,
+          company,
+        );
+        await delayed;
+        await route.fulfill({ status: list.status, json: list.data });
+      },
+      { times: 1 },
+    );
+    await remove(maya.email);
+    await requested;
+    assert.equal(await submit.isDisabled(), true);
+    await cancel();
+    await remove(lucas.email);
+    await checkGroups("Build pipeline", false);
+    const late = page.waitForResponse("**/api/workspace/service-accounts");
+    release();
+    await (await late).finished();
+    await checkGroups("Build pipeline", false);
+    assert.equal(await dialog.getByText("Release pipeline").count(), 0);
+    await cancel();
+
+    await unavailable("service-accounts");
+    await unavailable("connectors");
+    await remove(maya.email);
+    await warning.waitFor();
+    assert.equal(await dialog.getByRole("list").count(), 0);
+    assert.equal(await submit.isEnabled(), true);
+    // Ownership is checked when the administrator confirms.
+    const memberId = async (person: string) =>
+      (
+        await f.call(user, "/workspace", "GET", undefined, company)
+      ).data.members.find(
+        (m: { actor: string }) => m.actor === `clerk:${person}`,
+      ).id as string;
+    const transfer = async (from: string, to: string) =>
+      assert.equal(
+        (
+          await f.call(
+            from,
+            "/workspace/transfer",
+            "POST",
+            { memberId: await memberId(to) },
+            company,
+          )
+        ).status,
+        200,
+      );
+    const memberPath = `**/api/workspace/members/${await memberId(maya.person)}`;
+    await transfer(user, maya.person);
+    const denied = page.waitForResponse(memberPath);
+    await submit.click();
+    assert.equal((await denied).status(), 409);
+    await transfer(maya.person, user);
+    await page.goto(page.url().split("#")[0]!);
+    await app.openSettings(page, width, "Members");
+    await unavailable("service-accounts");
+    await remove(maya.email);
+    await warning.waitFor();
+    const removed = page.waitForResponse(memberPath);
+    await submit.click();
+    assert.equal((await removed).status(), 200);
     await page.getByText(maya.email).waitFor({ state: "detached" });
     const heartbeat = await connectorAPI(
       new Request("http://localhost/api/connector", {
@@ -273,8 +380,7 @@ try {
     };
     await choose();
     await shot("role");
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await dialog.waitFor({ state: "detached" });
+    await cancel();
     assert.match((await role.textContent())!, /Administrator/);
     await choose();
     await dialog.getByRole("button", { name: "Change role" }).click();
@@ -335,13 +441,21 @@ try {
     await remove(evan.email);
     await staying.getByText("Lab network").waitFor();
     assert.equal(await stopping.count(), 0);
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await dialog.waitFor({ state: "detached" });
+    await cancel();
     const connectorRole = page.getByRole("combobox", {
       name: `Role for ${evan.email}`,
     });
-    await connectorRole.click();
-    await page.getByRole("option", { name: "Operator" }).click();
+    const change = async () => {
+      await connectorRole.click();
+      await page.getByRole("option", { name: "Operator" }).click();
+    };
+    await unavailable("service-accounts");
+    await change();
+    await warning.waitFor();
+    await staying.getByText("Lab network").waitFor();
+    await cancel();
+    assert.match((await connectorRole.textContent())!, /Administrator/);
+    await change();
     await connectorRole.filter({ hasText: "Operator" }).or(dialog).waitFor();
     assert.equal(await dialog.isVisible(), false);
     assert.match((await connectorRole.textContent())!, /Operator/);

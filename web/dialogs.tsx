@@ -61,6 +61,7 @@ export interface Confirmation {
   action: string;
   destructive?: boolean;
   details?: ReactNode;
+  pending?: boolean;
   resolve: (confirmed: boolean) => void;
 }
 
@@ -96,6 +97,10 @@ export function ConfirmDialog({
               className={
                 confirmation.destructive ? undefined : "primary-action"
               }
+              aria-label={
+                confirmation.pending ? confirmation.action : undefined
+              }
+              loading={confirmation.pending}
               onClick={() => close(true)}
             >
               {confirmation.action}
