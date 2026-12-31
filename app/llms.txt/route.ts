@@ -75,7 +75,7 @@ Review the first findings before you add a schedule, pull request checks, or dra
 
 Ask the user before you create an account, connect Lux, or start a run that spends money.
 
-For the REST API, open your personal workspace menu → Workspace settings (Settings on a phone) → Lux API tokens → New token. Name it, choose Run tests and select Create token. Save it now. Lux shows it once.
+For the REST API, open your personal workspace menu → Workspace settings (Settings on a phone) → Lux API tokens → Create token. Name it, choose Run tests and select Generate token. Save it now. Lux shows it once.
 Read the [API guide](${siteOrigin}/api/v1) with \`GET\` and the header \`Authorization: Bearer <token>\`.
 
 ## Main features
