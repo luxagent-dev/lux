@@ -106,7 +106,7 @@ test("the docs are built when they change, and only tested when what they read d
 test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   const { jobs } = parse(readFileSync(".github/workflows/check.yml", "utf8"));
   assert.equal(jobs.pages.needs, undefined);
-  assert.equal(jobs.validation.needs, "route");
+  assert.equal(jobs.validation.needs, undefined);
   const steps = jobs.pages.steps;
   const selector = steps.find((step: { id: string }) => step.id === "pages");
   const plan = selector.run;
@@ -247,10 +247,10 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   assert.equal(readFileSync(join(cwd, "repository-ran"), "utf8"), "");
 });
 
-test("the required check accepts only the expected results for each target", () => {
+test("the required check accepts only the expected results for each target", (t) => {
   const { jobs } = parse(readFileSync(".github/workflows/check.yml", "utf8"));
   const gate = jobs.test;
-  assert.deepEqual(gate.needs, ["validation", "pages"]);
+  assert.deepEqual(gate.needs, ["validation", "pages", "receipt"]);
   assert.equal(gate.if, "always()");
   assert.equal(gate.name, undefined);
   assert.equal(gate["continue-on-error"], undefined);
@@ -261,27 +261,47 @@ test("the required check accepts only the expected results for each target", () 
   assert.deepEqual(step.env, {
     VALIDATION: "${{ needs.validation.result }}",
     PAGES: "${{ needs.pages.result }}",
+    RECEIPT: "${{ needs.receipt.result }}",
     EVENT: "${{ github.event_name }}",
     BASE: "${{ github.base_ref }}",
     REF: "${{ github.ref }}",
   });
+  const cwd = mkdtempSync(join(tmpdir(), "lux-gate-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const results = ["success", "failure", "skipped", "cancelled"];
   for (const [EVENT, BASE, REF, expected] of [
-    ["pull_request", "dev", "refs/pull/1/merge", "success"],
-    ["pull_request", "main", "refs/pull/1/merge", "skipped"],
-    ["push", "", "refs/heads/main", "skipped"],
-    ["push", "", "refs/heads/dev", "none"],
-    ["workflow_dispatch", "", "refs/heads/main", "none"],
-  ] as const)
-    for (const VALIDATION of results)
-      for (const PAGES of results) {
-        const { status } = spawnSync("bash", ["-ec", step.run], {
-          env: { ...process.env, EVENT, BASE, REF, VALIDATION, PAGES },
-        });
-        assert.equal(
-          status,
-          VALIDATION === "success" && PAGES === expected ? 0 : 1,
-          [EVENT, BASE, REF, VALIDATION, PAGES].join(" "),
-        );
-      }
+    ["pull_request", "dev", "refs/pull/1/merge", "success success skipped"],
+    ["pull_request", "main", "refs/pull/1/merge", "success skipped skipped"],
+    ["push", "", "refs/heads/main", "skipped skipped success"],
+    ["push", "", "refs/heads/dev", ""],
+    ["workflow_dispatch", "", "refs/heads/main", ""],
+  ] as const) {
+    const cases = [];
+    for (const validation of results)
+      for (const pages of results)
+        for (const receipt of results)
+          cases.push([validation, pages, receipt].join(" "));
+    const accepted = execFileSync(
+      "bash",
+      [
+        "-c",
+        `while read -r VALIDATION PAGES RECEIPT; do
+          (set -e; ${step.run})
+          case $? in
+            0) echo "$VALIDATION $PAGES $RECEIPT" ;;
+            1) ;;
+            *) exit 2 ;;
+          esac
+        done
+        exit 0`,
+      ],
+      {
+        cwd,
+        env: { NODE_ENV: "test", EVENT, BASE, REF },
+        input: cases.join("\n") + "\n",
+        encoding: "utf8",
+      },
+    );
+    assert.equal(accepted.trim(), expected, [EVENT, BASE, REF].join(" "));
+  }
 });
