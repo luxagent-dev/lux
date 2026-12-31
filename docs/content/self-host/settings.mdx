@@ -54,7 +54,7 @@ Create a Slack app with [incoming webhooks](https://docs.slack.dev/messaging/sen
 
 ## Discord
 
-Create [a Discord application with a bot](https://docs.discord.com/developers/quick-start/getting-started), and set its OAuth redirect to `/api/integrations/notifications/discord/callback`. Set `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` and `DISCORD_CLIENT_SECRET`. When the server is up, run `bun run discord:setup` once with the same settings to add the `/lux` command.
+Create [a Discord application with a bot](https://docs.discord.com/developers/quick-start/getting-started), and set its OAuth redirect to `/api/integrations/notifications/discord/callback`. Set `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` and `DISCORD_CLIENT_SECRET`. Once the server is reachable over HTTPS, use Node.js 24 and Bun 1.5 in the Lux repository with the server’s `.env` file. Run `bun install`, then `bun run discord:setup` to add `/lux`.
 
 ## Linear
 
