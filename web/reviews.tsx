@@ -449,8 +449,6 @@ function ReviewSession({
         event.ctrlKey ||
         event.metaKey ||
         event.shiftKey ||
-        (document.fullscreenElement &&
-          document.fullscreenElement !== root.current) ||
         !(target instanceof HTMLElement) ||
         (target !== document.body && !root.current?.contains(target)) ||
         target.isContentEditable ||
