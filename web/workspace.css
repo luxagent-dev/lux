@@ -2,6 +2,7 @@
    which every page loads; this file loads only on signed-in app screens. */
 
 @import "./finding-marks.css";
+@import "./fix-review.css";
 
 /* The homepage's own fonts, so the app and its console read the same. */
 @font-face {

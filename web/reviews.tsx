@@ -1,3 +1,4 @@
+import { FixReview } from "./fix-review.tsx";
 import { allFixes, FixQueue, FixToolbar, matchesFix } from "./fix-queue.tsx";
 import { LinkButton as ExternalLink } from "./arc/button.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
@@ -498,7 +499,7 @@ function ReviewSession({
         (target !== document.body && !root.current?.contains(target)) ||
         target.isContentEditable ||
         target.closest(
-          'input, textarea, select, video[controls], audio, [aria-haspopup]:not([aria-haspopup="false"]), [role="slider"], [role="tablist"], [role="combobox"]',
+          'input, textarea, select, .fix-tabs, .fix-files, video[controls], audio, [aria-haspopup]:not([aria-haspopup="false"]), [role="slider"], [role="tablist"], [role="combobox"]',
         )
       )
         return;
@@ -787,7 +788,7 @@ function ReviewSession({
         } else await load(1, bug.id, true);
       }
     } catch (e) {
-      if (dialog === "ready" || dialog === "merge") {
+      if (dialog === "ready" || dialog === "merge" || dialog === "approve") {
         setDialog("");
         setNotice((e as Error).message);
         await load(1, bug.id, true);
@@ -855,45 +856,48 @@ function ReviewSession({
       </ControlTooltip>
     );
   }
+  const published = !!bug?.publication;
+  const writable = canDecide && (!published || !!bug?.canWrite);
   const showDialog =
-    dialog && (canDecide || dialog === "history" || dialog === "details");
+    dialog && (writable || dialog === "history" || dialog === "details");
   const unavailable = !bug || busy || loading || !!error;
   const blocked =
     !!bug?.publication &&
     (!bug.checked || !bug.publication.current || !!bug.mergeBlocker);
-  const published = !!bug?.publication;
   const leading = null;
   const trailing = (
     <>
-      <div
-        className="review-navigation"
-        role="group"
-        aria-label="Review navigation"
-      >
-        {icon(
-          "Previous review",
-          <Previous />,
-          () => select(filtered[index - 1]!.id),
-          unavailable || index <= 0,
-          "",
-          "ArrowLeft",
-        )}
-        {published && index >= 0 && (
-          <span>
-            {index + 1} of {filtered.length}
-            {feed?.hasMore ? "+" : ""}
-          </span>
-        )}
-        {icon(
-          "Next review",
-          <Next />,
-          () => select(filtered[index + 1]!.id),
-          unavailable || index < 0 || index >= filtered.length - 1,
-          "",
-          "ArrowRight",
-        )}
-      </div>
-      {canDecide && bug && (
+      {(!published || filtered.length > 1 || feed?.hasMore) && (
+        <div
+          className="review-navigation"
+          role="group"
+          aria-label="Review navigation"
+        >
+          {icon(
+            "Previous review",
+            <Previous />,
+            () => select(filtered[index - 1]!.id),
+            unavailable || index <= 0,
+            "",
+            "ArrowLeft",
+          )}
+          {published && index >= 0 && (
+            <span>
+              {index + 1} of {filtered.length}
+              {feed?.hasMore ? "+" : ""}
+            </span>
+          )}
+          {icon(
+            "Next review",
+            <Next />,
+            () => select(filtered[index + 1]!.id),
+            unavailable || index < 0 || index >= filtered.length - 1,
+            "",
+            "ArrowRight",
+          )}
+        </div>
+      )}
+      {writable && bug && (
         <div className="primary-actions">
           <ControlTooltip label="Request changes">
             <ArcButton
@@ -905,6 +909,15 @@ function ReviewSession({
               Request changes
             </ArcButton>
           </ControlTooltip>
+          {bug.canApprove && (
+            <ArcButton
+              size="sm"
+              disabled={unavailable}
+              onClick={() => open("approve")}
+            >
+              <Check /> Approve
+            </ArcButton>
+          )}
           {bug?.draft && bug.publication ? (
             <ArcButton
               size="sm"
@@ -921,11 +934,21 @@ function ReviewSession({
               <ArcButton
                 size="sm"
                 className="primary-action"
-                disabled={unavailable || !bug?.evidence || bug.draft || blocked}
+                aria-label={`Merge to ${feed?.targetBranch || "branch"}`}
+                variant={bug.canApprove ? "secondary" : "primary"}
+                disabled={
+                  unavailable ||
+                  !bug?.evidence ||
+                  bug.draft ||
+                  blocked ||
+                  (published && !bug.mergeReady)
+                }
                 onClick={() => open("merge")}
               >
                 <MergedPullIcon />
-                Merge to {feed?.targetBranch || "branch"}
+                {published
+                  ? "Merge"
+                  : `Merge to ${feed?.targetBranch || "branch"}`}
               </ArcButton>
             </ControlTooltip>
           )}
@@ -933,6 +956,20 @@ function ReviewSession({
       )}
     </>
   );
+  const comparison = bug?.evidence ? (
+    <ComparisonViewer
+      key={`${bug.id}:${bug.sha}`}
+      review={bug}
+      preferences={comparisonPreferences}
+      onPreferencesChange={setComparisonPreferences}
+      descriptionOpen={published ? examplesOpen : descriptionOpen}
+      onDescriptionOpenChange={published ? setExamplesOpen : setDescriptionOpen}
+      onNotice={setNotice}
+      leadingActions={leading}
+      trailingActions={published ? null : trailing}
+      controlsContainer={published ? null : comparisonControls}
+    />
+  ) : null;
   const queue = (
     <div className="review-queue-list" ref={setQueueRoot}>
       {bugs.map((item, i) => {
@@ -1171,7 +1208,7 @@ function ReviewSession({
               >
                 Move to back
               </DropdownMenu.Item>
-              {canDecide && bug && (
+              {writable && bug && (
                 <DropdownMenu.Item
                   icon={<ClosePullRequestIcon />}
                   disabled={unavailable}
@@ -1246,12 +1283,6 @@ function ReviewSession({
                 <span>
                   {bug.draft ? "Draft" : "Open"} #{bug.id}
                 </span>
-                {(bug.mergeBlocker || !bug.draft) && (
-                  <span role="status">
-                    {bug.mergeBlocker ||
-                      (bug.checked ? "Checks passed" : "Checking…")}
-                  </span>
-                )}
               </div>
               {bug.evidence?.summary && (
                 <ReviewMarkdown>{bug.evidence.summary}</ReviewMarkdown>
@@ -1318,6 +1349,51 @@ function ReviewSession({
             <div className="review-empty">
               <h3>Nothing waiting for review</h3>
             </div>
+          ) : published ? (
+            <>
+              <FixReview
+                key={bug.id + ":" + bug.sha}
+                review={bug}
+                repository={repository}
+                installationId={installationId}
+                request={request}
+                canWrite={writable && !busy}
+                target={feed!.targetBranch}
+                onInvalid={() => void load(1, bug.id, true)}
+              >
+                {comparison}
+              </FixReview>
+              <footer
+                className="review-actions fix-decisions"
+                aria-label="Review actions"
+              >
+                <div className="fix-checks" role="status">
+                  {bug.checksPassed ? (
+                    <span>
+                      <Check />
+                      All checks passed
+                    </span>
+                  ) : (
+                    !bug.mergeBlocker && (
+                      <span>
+                        {bug.checksPassed === false
+                          ? "Checks haven’t passed"
+                          : "Checks unavailable"}
+                      </span>
+                    )
+                  )}
+                  {bug.mergeBlocker ? (
+                    <span>{bug.mergeBlocker}</span>
+                  ) : (
+                    bug.conflicts === false && <span>No conflicts</span>
+                  )}
+                  {bug.mergeReady && (
+                    <span className="fix-eligible">Ready to merge</span>
+                  )}
+                </div>
+                {trailing}
+              </footer>
+            </>
           ) : !bug.evidence ? (
             <div className="review-empty">
               <h3>Comparison evidence is missing</h3>
@@ -1327,22 +1403,9 @@ function ReviewSession({
               </a>
             </div>
           ) : (
-            <ComparisonViewer
-              key={`${bug.id}:${bug.sha}`}
-              review={bug}
-              preferences={comparisonPreferences}
-              onPreferencesChange={setComparisonPreferences}
-              descriptionOpen={published ? examplesOpen : descriptionOpen}
-              onDescriptionOpenChange={
-                published ? setExamplesOpen : setDescriptionOpen
-              }
-              onNotice={setNotice}
-              leadingActions={leading}
-              trailingActions={trailing}
-              controlsContainer={published ? null : comparisonControls}
-            />
+            comparison
           )}
-          {(!bug?.evidence || loading || !!error) && (
+          {!published && (!bug?.evidence || loading || !!error) && (
             <footer className="review-actions" aria-label="Review actions">
               {leading}
               {trailing}
@@ -1419,17 +1482,19 @@ function ReviewSession({
           <DialogFrame
             id="review-action-dialog"
             title={
-              dialog === "ready"
-                ? "Mark ready for review?"
-                : dialog === "merge"
-                  ? `Merge to ${feed?.targetBranch}?`
-                  : dialog === "deny"
-                    ? "Close this PR?"
-                    : dialog === "changes"
-                      ? "Request changes"
-                      : dialog === "details"
-                        ? "Pull request details"
-                        : "Review history"
+              dialog === "approve"
+                ? "Approve this pull request?"
+                : dialog === "ready"
+                  ? "Mark ready for review?"
+                  : dialog === "merge"
+                    ? `Merge to ${feed?.targetBranch}?`
+                    : dialog === "deny"
+                      ? "Close this PR?"
+                      : dialog === "changes"
+                        ? "Request changes"
+                        : dialog === "details"
+                          ? "Pull request details"
+                          : "Review history"
             }
             onClose={() => {
               if (!busy) setDialog("");
@@ -1452,13 +1517,15 @@ function ReviewSession({
                 }}
               >
                 <p>
-                  {dialog === "ready"
-                    ? `Mark PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, ready on GitHub.`
-                    : dialog === "merge"
-                      ? `Merge PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, into ${feed?.targetBranch}. Lux may run one paid check after merge or deployment.`
-                      : dialog === "deny"
-                        ? `Close PR #${bug?.id}. Its branch and evidence will remain.`
-                        : `PR #${bug?.id}`}
+                  {dialog === "approve"
+                    ? `Approve PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, on GitHub.`
+                    : dialog === "ready"
+                      ? `Mark PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, ready on GitHub.`
+                      : dialog === "merge"
+                        ? `Merge PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, into ${feed?.targetBranch}. Lux may run one paid check after merge or deployment.`
+                        : dialog === "deny"
+                          ? `Close PR #${bug?.id}. Its branch and evidence will remain.`
+                          : `PR #${bug?.id}`}
                 </p>
                 {dialog === "changes" && (
                   <>
@@ -1506,13 +1573,15 @@ function ReviewSession({
                         : dialog === "merge"
                           ? "Merging…"
                           : "Sending…"
-                      : dialog === "ready"
-                        ? "Mark ready"
-                        : dialog === "merge"
-                          ? `Merge to ${feed?.targetBranch}`
-                          : dialog === "deny"
-                            ? "Close pull request"
-                            : "Send request"}
+                      : dialog === "approve"
+                        ? "Approve"
+                        : dialog === "ready"
+                          ? "Mark ready"
+                          : dialog === "merge"
+                            ? `Merge to ${feed?.targetBranch}`
+                            : dialog === "deny"
+                              ? "Close pull request"
+                              : "Send request"}
                   </Button>
                 </div>
               </form>

@@ -15,6 +15,8 @@ process.env.LUX_TEST_DATABASE_URL ||= process.env.DATABASE_URL;
 const output = "test-results/published-fix";
 await mkdir(output, { recursive: true });
 const f = await enterpriseFixture("published-fix-browser");
+// There is no dispatcher or remote bucket in this fixture.
+delete process.env.CRON_SECRET;
 const app = await createLux({
   directory: output + "/local",
   port: 0,
@@ -42,7 +44,12 @@ const pr = {
   draft: true,
   title,
   created_at: new Date().toISOString(),
-  head: { sha },
+  head: { sha, ref: "fix/payment-retry" },
+  changed_files: 3,
+  additions: 3,
+  deletions: 1,
+  mergeable: true,
+  mergeable_state: "clean",
   base: { ref: "main", repo: { full_name: repository } },
   user: { login: "lux" },
   body:
@@ -57,6 +64,42 @@ const pr = {
     }) +
     "\n```",
 };
+const evidence = pr.body;
+const files = [
+  {
+    filename: "src/checkout/submit.ts",
+    status: "modified",
+    additions: 1,
+    deletions: 0,
+    patch: "@@ -1 +1,2 @@\n const order = checkout();\n+const key = order.id;",
+  },
+  {
+    filename: "tests/checkout/retry.test.ts",
+    status: "modified",
+    additions: 1,
+    deletions: 0,
+    patch:
+      "@@ -12 +12,2 @@\n await retry();\n+expect(charges).toHaveLength(1);",
+  },
+  {
+    filename: "src/payments/charge.ts",
+    status: "modified",
+    additions: 1,
+    deletions: 1,
+    patch: [
+      "@@ -20,8 +20,8 @@",
+      " export async function charge(order: Order) {",
+      "   const { amount, currency } = order;",
+      "   return payments.charge({",
+      "-    idempotencyKey: crypto.randomUUID(),",
+      "+    idempotencyKey: order.id,",
+      "     amount,",
+      "     currency,",
+      "   });",
+      " }",
+    ].join("\n"),
+  },
+];
 let readyCalls = 0;
 try {
   const company = (
@@ -139,6 +182,13 @@ try {
       ],
     );
 
+    const other = randomUUID();
+    await store.query(
+      `INSERT INTO lux_records(owner,kind,id,data)
+      SELECT owner,kind,$3::uuid,data || jsonb_build_object('id',$3::text,'title','Payment status does not refresh','severity','low','fingerprint','other')
+      FROM lux_records WHERE owner=$1 AND kind='finding' AND id=$2`,
+      [owner, finding, other],
+    );
     const repair = {
       ...run,
       id: randomUUID(),
@@ -154,6 +204,8 @@ try {
       "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,42,'owner',1,$2)",
       [owner, seal("fixture", `${owner}:42:github:access`)],
     );
+    const notes: unknown[] = [];
+    let approvals = 0;
     globalThis.fetch = async (input, init) => {
       const req = new Request(input, init),
         url = new URL(req.url);
@@ -170,6 +222,38 @@ try {
           permissions: { push: true },
           allow_squash_merge: true,
         });
+      if (path === "/user") return Response.json({ login: "reviewer" });
+      if (path.endsWith("/files")) return Response.json(files);
+      if (path.endsWith("/reviews")) {
+        if (req.method === "GET") return Response.json([]);
+        const body = await req.json();
+        assert.equal(body.event, "APPROVE");
+        assert.equal(body.commit_id, sha);
+        approvals++;
+        return Response.json({
+          ...body,
+          state: "APPROVED",
+          user: { login: "reviewer" },
+        });
+      }
+      if (path.endsWith("/comments")) {
+        if (path.includes("/issues/"))
+          return Response.json([
+            {
+              body: "Can we reuse the original key?",
+              user: { login: "riley" },
+            },
+          ]);
+        if (req.method === "GET") return Response.json(notes);
+        const body = await req.json();
+        assert.deepEqual(
+          [body.path, body.side, body.line, body.commit_id],
+          [files[2]!.filename, "RIGHT", 23, sha],
+        );
+        const note = { ...body, user: { login: "reviewer" } };
+        notes.push(note);
+        return Response.json(note);
+      }
       if (path.endsWith("/pulls"))
         return Response.json([
           pr,
@@ -202,6 +286,8 @@ try {
       throw new Error(path);
     };
     for (const width of [1440, 390]) {
+      notes.length = 0;
+      pr.body = evidence;
       pr.head.sha = sha;
       pr.draft = true;
       const phone = width === 390;
@@ -257,6 +343,47 @@ try {
         const row = page.getByRole("link", {
           name: "Second charge after retry",
         });
+        await row.waitFor();
+        await page.getByText("Ready for review", { exact: true }).waitFor();
+        const titleX = (await row.boundingBox())!.x;
+        const unread = await page.locator(".finding-list .unread-dot").count();
+        await store.query(
+          "UPDATE lux_records SET data=(data-'repairResult') || '{\"state\":\"running\"}'::jsonb WHERE owner=$1 AND kind='run' AND id=$2",
+          [owner, repair.id],
+        );
+        await page.reload();
+        const drafting = page
+          .locator(".finding-repair")
+          .filter({ hasText: "Drafting fix" });
+        await drafting.waitFor();
+        assert.equal((await row.boundingBox())!.x, titleX);
+        assert.equal(
+          await page.locator(".finding-list .unread-dot").count(),
+          unread,
+        );
+        assert.equal(
+          await drafting
+            .locator(".finding-workflow-checking")
+            .evaluate((el) => getComputedStyle(el).animationName),
+          "none",
+        );
+        await shot("drafting");
+        const neighbor = page.getByRole("link", {
+          name: "Payment status does not refresh",
+        });
+        await neighbor.click();
+        await page.waitForURL(new RegExp(other));
+        if (phone) await page.goBack();
+        await drafting.waitFor();
+        await store.query(
+          "UPDATE lux_records SET data=$3 WHERE owner=$1 AND kind='run' AND id=$2",
+          [owner, repair.id, repair],
+        );
+        await page
+          .getByText("Ready for review", { exact: true })
+          .waitFor({ timeout: 10000 });
+        await shot("published");
+        if (!phone) await page.goBack();
         await row.waitFor();
         const profile = async () => {
           if (phone) await button("Settings").click();
@@ -428,6 +555,44 @@ try {
         assert(await link.evaluate((el) => el === document.activeElement));
         await page.goForward();
         await media.waitFor();
+        const code = button(/^Code changes/);
+        await code.press("Enter");
+        const viewed = page.getByRole("checkbox", { name: /Viewed/ });
+        await viewed.nth(0).press("Space");
+        await viewed.nth(1).click();
+        await page.getByText("2 of 3 viewed").waitFor();
+        await page.getByLabel("Jump to file").selectOption(files[2]!.filename);
+        await page.getByText(/idempotencyKey: order.id/).waitFor();
+        await page
+          .locator(".fix-title")
+          .evaluate((el) => el.scrollIntoView({ block: "end" }));
+        await page.waitForFunction(
+          () =>
+            getComputedStyle(document.querySelector(".fix-line")!).display ===
+            "grid",
+        );
+        await fits();
+        await shot("code");
+        const inline = button(/Comment on new line 23 in src/);
+        if (personal) {
+          await inline.press("Enter");
+          await page
+            .getByRole("textbox", { name: /Comment on src/ })
+            .fill("@riley please verify");
+          await button("Post comment").click();
+          await page
+            .locator(".fix-note")
+            .getByText("@riley please verify", { exact: true })
+            .waitFor();
+          assert.equal(notes.length, 1);
+        } else assert.equal(await inline.count(), 0);
+        await button(/^Discussion/).click();
+        await page.getByText("Can we reuse the original key?").waitFor();
+        assert.equal(await button("Post comment").count(), personal ? 1 : 0);
+        await fits();
+        await shot("discussion");
+        await button("Evidence").click();
+        await media.waitFor();
         if (personal) {
           await button("Request changes").click();
           await page
@@ -442,7 +607,7 @@ try {
             0,
           );
           await page.keyboard.press("Escape");
-          await page.getByRole("menu").waitFor({ state: "hidden" });
+          await page.getByRole("menu").waitFor({ state: "detached" });
         }
         const ready = button("Mark ready for review"),
           calls = readyCalls;
@@ -467,7 +632,54 @@ try {
           await page.getByText("Open #7", { exact: true }).waitFor();
           assert.equal(readyCalls, calls + 1);
           assert(!(await button("Merge to main").isDisabled()));
+          await code.click();
+          await page.locator(".fix-line").first().waitFor();
+          await page
+            .locator(".fix-title")
+            .evaluate((el) => el.scrollIntoView({ block: "end" }));
+          await fits();
+          if (phone) {
+            for (const action of [
+              "Approve",
+              "Request changes",
+              "Merge to main",
+            ]) {
+              assert(
+                await button(action).evaluate((el) => {
+                  const box = el.getBoundingClientRect();
+                  return (
+                    box.bottom <=
+                      document
+                        .querySelector(".mobile-menu")!
+                        .getBoundingClientRect().top &&
+                    el.contains(
+                      document.elementFromPoint(
+                        box.x + box.width / 2,
+                        box.y + box.height / 2,
+                      ),
+                    )
+                  );
+                }),
+                action + " must be reachable above navigation",
+              );
+            }
+          }
           await shot("open");
+          await button("Evidence").click();
+          await media.waitFor();
+          const before = approvals;
+          await button("Approve").click();
+          await dialog.getByText(/commit aaaaaaaaaa/).waitFor();
+          assert.equal(approvals, before);
+          await dialog
+            .getByRole("button", { name: "Approve", exact: true })
+            .click();
+          await page.getByText("Approved pull request #7.").waitFor();
+          assert.equal(approvals, before + 1);
+          await button("Merge to main").click();
+          await dialog.getByText(/paid check/).waitFor();
+          await shot("merge-confirm");
+          await dialog.getByRole("button", { name: "Cancel" }).click();
         } else {
           assert.equal(await ready.count(), 0);
           assert.equal(await button("Merge to main").count(), 0);
@@ -482,6 +694,24 @@ try {
         await page
           .getByText(pr.draft ? "Draft #7" : "Open #7", { exact: true })
           .waitFor();
+        pr.body = "";
+        await refresh(200);
+        await page.getByText("No comparison for this commit.").waitFor();
+        await page.locator(".fix-line").first().waitFor();
+        assert.equal(await button("Evidence").count(), 0);
+        if (personal) assert(await ready.isDisabled());
+        await fits();
+        await shot("no-evidence");
+        if (phone) {
+          await page.setViewportSize({ width: 320, height: 740 });
+          await page.waitForFunction(
+            () =>
+              document.documentElement.scrollWidth <=
+              document.documentElement.clientWidth,
+          );
+          await fits();
+          await shot("narrow");
+        }
         await refresh(403);
         await page.getByText("Could not load GitHub").waitFor();
         assert.equal(await media.count(), 0);

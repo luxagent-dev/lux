@@ -1,0 +1,283 @@
+.fix-detail .fix-tabs,
+.fix-tabs > span,
+.fix-summary,
+.fix-file > header,
+.fix-compose > div,
+.fix-checks,
+.fix-checks > span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.fix-detail .fix-tabs,
+.fix-summary,
+.fix-checks {
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  font-size: var(--text-menu);
+}
+.fix-detail .fix-tabs {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--console-edge);
+}
+.fix-tabs .lux-filter-tabs > button {
+  font-size: var(--text-console);
+}
+.fix-tabs > span {
+  color: var(--console-fact);
+  overflow-wrap: anywhere;
+}
+.fix-tabs code,
+.fix-hunk {
+  background: var(--console-active);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+}
+.fix-files,
+.fix-discussion,
+.fix-compose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  font-size: var(--text-menu);
+}
+.fix-summary {
+  margin-bottom: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+.fix-summary > span:nth-last-child(2) {
+  margin-left: auto;
+}
+.fix-summary .lux-select {
+  max-width: 100%;
+  width: calc(9 * var(--u));
+}
+.fix-summary select {
+  width: 100%;
+}
+.fix-file {
+  --control-on: var(--console-strong);
+  --control-glyph: var(--console-strong-ink);
+  border: 1px solid var(--console-edge);
+  border-radius: var(--radius-button);
+  scroll-margin-block: var(--space-4);
+}
+.fix-file > header {
+  background: var(--console-raised);
+  border-radius: inherit;
+  padding: var(--space-1) var(--space-3);
+}
+.fix-file .fix-filename {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  white-space: normal;
+  text-align: left;
+  justify-content: flex-start;
+  padding-inline: 0;
+  color: var(--console-fact);
+  font-size: var(--text-console);
+}
+.fix-filename > span:first-of-type {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: var(--font-weight-normal);
+}
+.fix-filename strong,
+.fix-summary strong {
+  font-weight: var(--font-weight-title);
+  color: var(--console-ink);
+}
+.fix-filename[aria-expanded="false"] > svg {
+  rotate: -90deg;
+}
+.fix-files .tabular-nums {
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fix-summary .tabular-nums {
+  margin-left: 0;
+}
+.fix-files .text-success,
+.fix-checks > span > svg,
+.fix-checks .fix-eligible {
+  color: var(--console-success);
+}
+.fix-files .text-danger {
+  color: var(--console-danger);
+}
+.fix-patch {
+  border-top: 1px solid var(--console-edge);
+  padding-bottom: var(--space-2);
+}
+.fix-hunk,
+.fix-line {
+  display: block;
+  border-radius: 0;
+  padding-inline: var(--space-3);
+  color: var(--console-fact);
+  overflow-wrap: anywhere;
+  font-size: var(--text-menu);
+  line-height: 1.6;
+}
+.fix-line {
+  display: grid;
+  grid-template-columns: 4ch 4ch 1ch auto minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+  color: var(--console-text);
+}
+.fix-line > span:nth-child(-n + 2) {
+  text-align: right;
+  color: var(--console-fact);
+}
+.fix-line > span:nth-child(2) > span,
+.fix-line .sr-only {
+  display: none;
+}
+.fix-line > span:last-child {
+  grid-column: -2;
+  white-space: pre-wrap;
+  tab-size: 4;
+}
+.fix-line .text-white {
+  color: var(--console-ink);
+  font-weight: var(--font-weight-title);
+}
+.fix-line[data-sign="+"] {
+  background: color-mix(in srgb, var(--console-success) 12%, transparent);
+}
+.fix-line[data-sign="-"] {
+  background: color-mix(in srgb, var(--console-danger) 10%, transparent);
+}
+.fix-line .arc-button {
+  width: var(--space-6);
+  height: var(--space-6);
+  min-height: 0;
+  padding: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .fix-line:not(:hover, :focus-within) button:not([aria-expanded="true"]) {
+    opacity: 0;
+  }
+}
+.fix-note,
+.fix-compose {
+  padding: var(--space-4);
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--console-line);
+}
+.fix-note > div:first-child {
+  color: var(--console-fact);
+}
+.fix-note time {
+  margin-left: var(--space-2);
+}
+.fix-compose > div {
+  justify-content: end;
+}
+.fix-detail .comparison-player .review-actions:empty {
+  display: none;
+}
+.review-workspace .fix-detail .review-actions.fix-decisions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  background: var(--console-bg);
+  padding-block: var(--space-4);
+}
+.fix-detail .fix-intro:has(.review-markdown) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+}
+.fix-intro .fix-title,
+.fix-intro .fix-facts {
+  grid-column: 1 / -1;
+}
+@media (max-width: 1023px) {
+  .review-workspace .fix-detail .review-actions.fix-decisions {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: var(--space-2);
+  }
+  .review-workspace .fix-detail .fix-decisions .primary-actions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+  .review-workspace .fix-detail .fix-decisions .primary-actions > * {
+    flex: 1 1 auto;
+  }
+  .review-workspace .fix-detail .fix-decisions .review-navigation {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .fix-checks,
+  .fix-summary,
+  .fix-detail .fix-tabs,
+  .fix-tabs .lux-filter-tabs {
+    gap: var(--space-2);
+  }
+  .fix-tabs .lux-filter-tabs {
+    flex-wrap: wrap;
+  }
+  .fix-tabs > span {
+    order: -1;
+  }
+  .fix-tabs .lux-filter-tabs > button {
+    font-size: var(--text-menu);
+    gap: var(--space-1);
+  }
+  .fix-line {
+    grid-template-columns: 4ch 1ch auto minmax(0, 1fr);
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
+  }
+  .fix-line > span:first-child {
+    display: none;
+  }
+  .fix-line > span:nth-child(2) > span {
+    display: inline;
+  }
+  .fix-line .arc-button {
+    width: var(--space-10);
+    height: var(--space-10);
+  }
+  .fix-file > header {
+    padding-inline: var(--space-2);
+  }
+  .fix-file .fix-filename {
+    font-size: var(--text-menu);
+  }
+  .fix-detail .fix-intro:has(.review-markdown) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.fix-decisions .primary-actions {
+  grid-column: -2;
+}
+.fix-decisions:not(:has(.review-navigation)) .fix-checks {
+  grid-column: 1 / -2;
+}
+@media (max-width: 900px) {
+  .review-workspace .fix-detail .review-actions.fix-decisions {
+    bottom: calc(var(--mobile-menu-height) + env(safe-area-inset-bottom));
+  }
+  .fix-file {
+    scroll-margin-top: calc(var(--mobile-topbar-height) + var(--space-2));
+  }
+  .fix-detail .fix-decisions .primary-actions button {
+    padding-inline: var(--space-2);
+    font-size: var(--text-menu);
+  }
+  .fix-detail .fix-decisions .primary-actions button svg {
+    display: none;
+  }
+  .fix-line button,
+  .fix-file button,
+  .fix-compose textarea,
+  .fix-compose button {
+    scroll-margin-bottom: calc(var(--mobile-menu-height) + var(--space-16) * 3);
+  }
+}
