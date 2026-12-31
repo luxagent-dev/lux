@@ -1,0 +1,16 @@
+New investigation
+Repository
+acme/storefront
+Change
+Branch
+[main (default)]
+Cost limit (USD)
+[2.50]
+Lux stops the run at this cost. Late usage can add more.
+Time limit (minutes)
+[120]
+When
+Now
+On a schedule
+Cancel
+Start investigation
