@@ -266,9 +266,13 @@ export async function dueSchedules(tick: number) {
              AND g.actor NOT LIKE 'service:%'
          ) AS directory
        FROM ranked_batch
-       -- No extra project or hosted checks when the ordinary rotation
-       -- already covers the remaining queue in two ticks.
-       WHERE position<=$2 OR (saturated AND (slots<=0 OR total>2*($2-needed)))
+       -- A shrinking queue can skip a retry twice even when the remaining
+       -- rows fit in two ticks. Keep a wait-only check available if the
+       -- next minute would take a timed retry past its two-minute cutoff.
+       WHERE position<=$2 OR (saturated AND (
+         slots<=0 OR total>2*($2-needed)
+         OR (timed AND waiting IS NOT NULL AND due<$6)
+       ))
      ), selected AS (
        -- Keep the oldest two waits for normal overflow. Beyond those,
        -- replacements only help if they do not need the failing directory.
@@ -286,6 +290,7 @@ export async function dueSchedules(tick: number) {
       DEFAULT_PLATFORM_LIMITS.concurrentRuns,
       DEFAULT_ACCOUNT_LIMITS.concurrentRuns,
       PLATFORM_OWNER,
+      Date.now() - 60000,
     ],
   );
   // Rotate first use of the directory budget without changing admission order.
