@@ -406,11 +406,13 @@ try {
       await role.click();
       await page.getByRole("option", { name: "Operator" }).click();
       await checkGroups("Build pipeline", false);
+      assert.equal(await warning.count(), 0);
     };
     await choose();
     await shot("role");
     await cancel();
     assert.match((await role.textContent())!, /Administrator/);
+    await unavailable("connectors");
     await choose();
     await dialog.getByRole("button", { name: "Change role" }).click();
     await dialog.waitFor({ state: "detached" });
@@ -474,20 +476,25 @@ try {
     const connectorRole = page.getByRole("combobox", {
       name: `Role for ${evan.email}`,
     });
-    const change = async () => {
+    const change = async (name: string) => {
       await connectorRole.click();
-      await page.getByRole("option", { name: "Operator" }).click();
+      const response = page.waitForResponse(
+        (r) =>
+          r.request().method() === "PATCH" &&
+          r.url().includes("/workspace/members/"),
+      );
+      await page.getByRole("option", { name }).click();
+      await connectorRole.filter({ hasText: name }).or(dialog).waitFor();
+      assert.equal(await dialog.isVisible(), false);
+      assert.equal((await response).status(), 200);
     };
-    await unavailable("service-accounts");
-    await change();
-    await warning.waitFor();
-    await staying.getByText("Lab network").waitFor();
-    await cancel();
-    assert.match((await connectorRole.textContent())!, /Administrator/);
-    await change();
-    await connectorRole.filter({ hasText: "Operator" }).or(dialog).waitFor();
-    assert.equal(await dialog.isVisible(), false);
-    assert.match((await connectorRole.textContent())!, /Operator/);
+    for (const failed of ["service-accounts", "connectors", "both"] as const) {
+      if (failed !== "connectors") await unavailable("service-accounts");
+      if (failed !== "service-accounts") await unavailable("connectors");
+      await change("Operator");
+      await change("Administrator");
+    }
+    await change("Operator");
     await context.close();
     const member = await app.page(nina.person, company, width, theme);
     await app.openSettings(member.page, width, "Members");
