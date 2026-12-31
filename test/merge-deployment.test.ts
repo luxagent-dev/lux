@@ -876,19 +876,145 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
       assert.equal((await fix.checks()).length, 1);
     },
   );
+  const pending310 = async (store: PostgresStore, rule: string) => {
+    await store.query(
+      `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result,
+        next_attempt_at,retry_agent_id,retry_installation_id,retry_repository)
+       SELECT id,95,310,'pending',now(),agent_id,installation_id,repository_name
+       FROM lux_deployment_rules WHERE id=$1`,
+      [rule],
+    );
+  };
+  for (const order of ["rollback first", "clock first", "revision first"]) {
+    await t.test("a pending status gains its clock, " + order, async () => {
+      const { store, rule, publish, deploy, finish, event } = await setup();
+      await pending310(store, rule);
+      const fix = await publish(122);
+      const enrich = () =>
+        deploy(95, time(1), merge, "success", 34, repository, {
+          id: 310,
+          created_at: time(5),
+        });
+      if (order === "clock first") await enrich();
+      await deploy(96, time(2), behind, "success", 34, repository, {
+        id: 309,
+        created_at: time(8),
+      });
+      await finish(96);
+      if (order === "rollback first") await enrich();
+      await fix.merged(time());
+      const before = revisionReads;
+      await dispatch(noHostedWorkers);
+      const recovered = await event(95);
+      assert.equal(recovered.result, "queued");
+      assert.equal(recovered.production_repository_id, "34");
+      if (order === "revision first") {
+        assert.equal(revisionReads - before, 1);
+        assert.equal(recovered.production_sha, merge);
+        await enrich();
+      }
+      await finish(95);
+      await dispatch(noHostedWorkers);
+      await retry();
+      assert.equal((await fix.checks()).length, 0);
+      assert.equal((await event(95)).fix_checks, 0);
+      assert.equal(
+        (await event(95)).production_success_at.toISOString(),
+        time(5),
+      );
+      assert.equal(await due(), 0);
+      await deploy(95, time(1), merge, "success", 34, repository, {
+        id: 311,
+        created_at: time(9),
+      });
+      await enrich();
+      await retry();
+      await retry();
+      assert.equal((await fix.request())?.deploymentId, "95");
+      assert.equal((await fix.checks()).length, 1);
+      assert.equal((await event(95)).fix_checks, 1);
+      assert.equal(
+        (await store.list("run")).filter((run) => run.deployment).length,
+        2,
+      );
+    });
+  }
+  await t.test(
+    "a clock arriving during comparison invalidates the pending claim",
+    async () => {
+      const { publish, deploy, finish, event } = await setup();
+      const included = (created_at?: string) =>
+        deploy(99, time(1), ahead, "success", 34, repository, {
+          id: 310,
+          created_at,
+        });
+      await included();
+      await finish(99);
+      await deploy(100, time(2), behind, "success", 34, repository, {
+        id: 309,
+        created_at: time(8),
+      });
+      await finish(100);
+      const fix = await publish(124);
+      await fix.merged(time());
+      duringComparison = async () => {
+        duringComparison = undefined;
+        await included(time(5));
+      };
+      await retry();
+      assert.equal(duringComparison, undefined);
+      await included();
+      await retry();
+      assert.equal((await fix.checks()).length, 0);
+      assert.equal((await event(99)).fix_checks, 0);
+      assert.equal(await due(), 0);
+    },
+  );
+  await t.test(
+    "enriching a status preserves other unresolved successes",
+    async () => {
+      const { store, rule, publish, deploy, finish, event } = await setup();
+      await deploy(97, time(1), merge, "success", 34, repository, {
+        id: 307,
+        created_at: time(8),
+      });
+      await finish(97);
+      const rollback = (id: number, seconds?: number) =>
+        deploy(98, time(2), behind, "success", 34, repository, {
+          id,
+          created_at: seconds === undefined ? undefined : time(seconds),
+        });
+      await rollback(310);
+      await finish(98);
+      // The lower untimed status conflicts on the deployment and is absent
+      // from its event row. It still prevents 307 from beating every ID.
+      await rollback(308);
+      await rollback(310, 5);
+      const fix = await publish(123);
+      await fix.merged(time());
+      await retry();
+      assert.equal((await fix.checks()).length, 0);
+      assert.equal(await due(), 0);
+      await rollback(308, 4);
+      for (const id of [308, 310])
+        await store.query(
+          `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result)
+         VALUES($1,98,$2,'skipped') ON CONFLICT DO NOTHING`,
+          [rule, id],
+        );
+      await retry();
+      assert.equal((await fix.request())?.deploymentId, "97");
+      assert.equal((await fix.checks()).length, 1);
+      assert.equal((await event(97)).fix_checks, 1);
+    },
+  );
   await t.test(
     "a pending event from before migration 111 recovers its revision on retry",
     async () => {
       const { store, rule, publish, finish, event } = await setup();
       const fix = await publish(72);
       await fix.merged(time());
-      await store.query(
-        `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result,
-        next_attempt_at,retry_agent_id,retry_installation_id,retry_repository)
-       SELECT id,95,310,'pending',now(),agent_id,installation_id,repository_name
-       FROM lux_deployment_rules WHERE id=$1`,
-        [rule],
-      );
+      await pending310(store, rule);
       const before = revisionReads;
       await dispatch(noHostedWorkers);
       assert.equal((await event(95)).result, "queued");

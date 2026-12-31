@@ -1153,11 +1153,17 @@ async function startProductionDeployment(
       if (!inserted.rowCount) {
         // A deployment can go live again after a rollback. Advance just the
         // observation, preserving its run, retry state and paid checks.
+        // For the same status, fill only the missing clock. A pending
+        // deployment still has to recover its own identity and revision.
         await account.query(
-          `UPDATE lux_deployment_events SET status_id=$3,production_success_at=$4,fix_retry_at=NULL,
-             production_sha=$5,production_created_at=$6
-           WHERE rule_id=$1 AND deployment_id=$2 AND status_id<>$3
-             AND EXISTS (SELECT 1 FROM lux_deployment_rules r WHERE r.id=$1 AND ${latestStatus}=$3)`,
+          `UPDATE lux_deployment_events SET status_id=$3,production_success_at=$4,
+             fix_retry_at=CASE WHEN status_id=$3 THEN fix_retry_at END,
+             production_sha=CASE WHEN status_id=$3 THEN production_sha ELSE $5 END,
+             production_created_at=CASE WHEN status_id=$3 THEN production_created_at ELSE $6 END
+           WHERE rule_id=$1 AND deployment_id=$2 AND (
+             (status_id=$3 AND production_success_at IS NULL AND $4::timestamptz IS NOT NULL)
+             OR (status_id<>$3 AND EXISTS (
+               SELECT 1 FROM lux_deployment_rules r WHERE r.id=$1 AND ${latestStatus}=$3)))`,
           [
             ruleId,
             deploymentId,
