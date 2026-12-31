@@ -7,30 +7,30 @@ Lux uses Next.js on Vercel, Clerk sign-in, PostgreSQL on Neon, and private S3 ev
 1. Import the repository root into Vercel as a Next.js project. Use Node.js 24, Bun 1.5.0 for installation, and `bun run build`. Set `APP_ORIGIN` to the stable production HTTPS origin, without a trailing slash. Use separate databases and credentials for previews.
 2. Create a Clerk production instance for your domain and enable email sign-in. Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` before the build, and set `CLERK_SECRET_KEY` server-side. Send Clerk `user.deleted` events to `/api/clerk-webhook` and set `CLERK_WEBHOOK_SIGNING_SECRET`. Set a separate random `LUX_CSRF_SECRET`. Account ownership uses the stable Clerk user ID.
 3. Create a Neon database near the Vercel functions region. Set its TLS-enabled pooled URL as `DATABASE_URL`. Use a dedicated role with no access to other applications. With that URL in your local `.env`, run `bun run migrate`. Migration is explicit; builds and requests do not change schemas. Back up existing data before later migrations.
-4. Review and deploy `infra/s3.yaml`. It creates a private encrypted bucket, rejects non-TLS access, expires evidence after 30 days, and retains the bucket on stack deletion. Replace the bucket placeholder in `infra/s3-access-policy.json` and grant that policy to Vercel's AWS identity. Set `AWS_REGION`, `S3_BUCKET`, and the identity's credentials in Vercel. The AWS SDK also supports its standard temporary credential chain.
+4. Review and deploy `infra/s3.yaml`. It creates a private encrypted bucket, rejects non-TLS access, and retains the bucket on stack deletion. Lux deletes evidence after 30 days unless an account changes that. The bucket's own expiry, after 730 days, only catches what Lux misses. Replace the bucket placeholder in `infra/s3-access-policy.json` and grant that policy to Vercel's AWS identity. Set `AWS_REGION`, `S3_BUCKET`, and the identity's credentials in Vercel. The AWS SDK also supports its standard temporary credential chain.
 5. For Discord, create a Discord application with a bot. Set `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN`, and `DISCORD_CLIENT_SECRET` in Vercel. Add `/api/integrations/notifications/discord/callback` on `APP_ORIGIN` as the OAuth redirect. After the release that serves `/api/integrations/discord/interactions` is live, run `bun run discord:setup` once with those values and `APP_ORIGIN` set. It points Discord at that endpoint and registers `/lux` in every server. Discord needs no always-on service.
 
 ## Keys and limits
 
-Users save their own OpenAI, Anthropic, or Google keys in account settings, and runs bill those accounts. Set `OPENAI_API_KEY` on the control server only for the legacy prepaid mode. Set `LUX_ENCRYPTION_KEY` to 32 random bytes encoded as base64. Keep a secure backup: losing it makes saved target credentials unreadable. Do not replace it without a data re-encryption plan.
+To offer Lux credits, set `LUX_HOSTED_ANTHROPIC_API_KEY` on the control server, with the Stripe and Metronome settings in `.env.example`. Runs paid with credits use that key. Otherwise, users save their own OpenAI, Anthropic, or Google keys in account settings, and runs bill those accounts. Set `LUX_ENCRYPTION_KEY` to 32 random bytes encoded as base64. Keep a secure backup: losing it makes saved target credentials unreadable. Do not replace it without a data re-encryption plan.
 
 Set a separate random `CRON_SECRET`. Vercel calls `/api/cron` once per minute to process schedules, start work, and reconcile ended or expired runs. Monitor cron failures. Cron also confirms provider cancellation and delivers Discord run threads.
 
-| Limit                            |              Default |
-| -------------------------------- | -------------------: |
-| Global live allocations          |                   10 |
-| Global reserved minutes/month    |               10,000 |
-| Concurrent allocations/account   |                    2 |
-| Reserved minutes/account/month   |                  300 |
-| Total model session attempts/run | Maximum findings + 1 |
+| Limit                      | Default |
+| -------------------------- | ------: |
+| Hosted runs at once        |       5 |
+| Spending a month           |  $1,000 |
+| Lux credits spent a day    |     $50 |
+| Runs at once, each account |       2 |
+| Spending a month, account  |    $100 |
 
-Set `LUX_MAX_MACHINES` and `LUX_MONTHLY_MINUTES` to approved values. Operators manage account limits in `lux_limits`; users cannot change them through the API. Admission reserves the full time limit plus 10 minutes for cleanup. Early stops and failed starts do not refund it. Pausing does not extend the run's hard expiry. These are execution limits, not dollar-denominated model billing limits. Set a provider project budget and monitor token use separately.
+Limits saved in `/admin` override the server settings. `LUX_MAX_MACHINES` only limits local Podman workers. `LUX_MONTHLY_CENTS` sets the monthly spending limit for the whole deployment, and `LUX_HOSTED_DAILY_LIMIT_CENTS` sets how much all runs paid with Lux credits can use in 24 hours. Operators raise an account's allowance with `scripts/account-allowance.ts` or the operator API. Users can set lower limits for themselves. A run holds its full cost limit when it starts, and is charged its recorded cost when it ends. Pausing does not extend the run's hard expiry. Provider usage can arrive late and pass these limits, so also set a budget with each provider.
 
 Configure credential variable names on each project or MCP connection. Use **Credentials** to save or replace values. Values use account/project/name-bound authenticated encryption and are never returned by the dashboard API.
 
 ## Trust and recovery
 
-- Vercel holds the database, OpenAI, S3, encryption, and Discord credentials. A run obtains only that project's target credentials. Never put platform credentials in a provider sandbox or a local worker.
+- Vercel holds the database, model provider, S3, encryption, and Discord credentials. A run obtains only that project's target credentials. Never put platform credentials in a provider sandbox or a local worker.
 - Workers cannot read another account or run, select another model, or attach an unrelated OpenAI session.
 - Creation attempts are durable. An uncertain session creation is reconciled by run and attempt metadata, never blindly repeated.
 - Provider cancellation is confirmed before cleanup is reported. Uncertain cleanup remains pending.

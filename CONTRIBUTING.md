@@ -33,6 +33,10 @@ node node_modules/playwright/cli.js install --only-shell chromium
 bun run test
 ```
 
+On macOS, install Google Chrome as well. The repair test uses Chrome, and other tests use Playwright’s Chromium.
+
+On Linux, if Chromium reports missing system libraries, run `node node_modules/playwright/cli.js install-deps chromium` and try again. Installing system packages may require administrator access.
+
 - Run `bun run test:local` for offline infrastructure checks with [Podman](https://podman.io). Start the Podman machine on macOS, or install `passt` on Linux. This suite needs no Clerk or model provider keys.
 - To sign in to the full app, use [local setup](README.md#run-the-full-app-locally) with your own Clerk development instance. Use your own provider key for real model runs, which can incur charges. `bun run demo` serves a sample target on port 3200.
 

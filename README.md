@@ -11,7 +11,7 @@ Lux can also test running web apps, HTTP APIs, MCP tools and CLIs. You can use t
 ## Features
 
 - **Scoped app tests.** Set an assignment, role, allowed methods and paths, and limits on cost, time and findings.
-- **Model providers.** Use Lux credits for on-demand Claude runs where available, or use your own OpenAI, Anthropic or Google key.
+- **Multiple model providers.** Buy Lux credits to run Claude models, or save your own provider key.
 - **Hosted or local execution.** Repository investigations need a hosted sandbox. App tests can also run on a local Podman worker.
 - **Running app checks.** A separate session tries to reproduce a reported failure. See [Evidence and confirmation](#evidence-and-confirmation).
 - **Findings inbox.** Triage, grouping of repeat reports, history search, fix checks, and saved regression tests.
@@ -97,7 +97,7 @@ Every browser request needs a matching scope rule, including scripts, styles, an
 
 In **Findings**, enter a public GitHub address such as `https://github.com/owner/repository`, or choose a repository through **Connect GitHub** if available. Through the API or MCP, use the address as the project's `origin`.
 
-Review the branch, cost and time limits, then choose **Start investigation** or **Schedule investigation**. Connecting GitHub alone doesn't start a run. Scheduled runs need your own provider key.
+Review the branch, cost and time limits, then choose **Start investigation** or **Schedule investigation**. Connecting GitHub alone doesn't start a run. Pay for a single run or a schedule with Lux credits or your own key.
 
 Lux reads the latest commit on the selected branch without installing or running the code. It checks each quote against that commit and drops findings whose quotes don't match. The steps to reproduce are for you to try. A suggested fix is separate from a [tested draft pull request](#draft-fixes).
 
