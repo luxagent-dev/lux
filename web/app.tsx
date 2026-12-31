@@ -8510,6 +8510,7 @@ function RunView(
                   key={run.id}
                   embedded
                   runId={run.id}
+                  revision={detail.revision}
                   request={request}
                   notify={notify}
                 />
