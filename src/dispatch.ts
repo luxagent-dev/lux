@@ -218,24 +218,30 @@ export async function dueSchedules(tick: number) {
          ON a.owner=p.owner AND a.project_id=p.project_id AND r.settled_at IS NULL
        WHERE p.concurrent_runs IS NOT NULL
        GROUP BY p.owner,p.project_id,p.concurrent_runs
+     ), platform AS MATERIALIZED (
+       SELECT coalesce((SELECT concurrent_runs FROM lux_platform_limits WHERE owner=$5),$3)
+         - (${HOSTED_RUN_COUNT_SQL}) AS hosted_free
      ), candidates AS (
-       SELECT due.*,coalesce(row_number() OVER (
+       SELECT due.*,coalesce(free<=0,false) AS project_saturated,coalesce(row_number() OVER (
          PARTITION BY owner,project_id,hosted ORDER BY coalesce(waiting,due),sequence
        )>free,false) AS project_full
        FROM due LEFT JOIN projects USING(owner,project_id)
      ), capacity AS (
+       -- Separate limits already reached from slots that earlier rows
+       -- might use. Only the former can safely skip a start opportunity.
        SELECT candidates.*,slots,
+         slots<=0 OR project_saturated OR (hosted AND hosted_free<=0) AS saturated,
          project_full OR (hosted AND row_number() OVER (
            PARTITION BY owner,hosted ORDER BY project_full,coalesce(waiting,due),sequence
-         )>coalesce((SELECT concurrent_runs FROM lux_platform_limits WHERE owner=$5),$3)
-           - (${HOSTED_RUN_COUNT_SQL})) AS blocked
-       FROM candidates JOIN workspaces USING(owner)
+         )>hosted_free) AS blocked
+       FROM candidates JOIN workspaces USING(owner) CROSS JOIN platform
      ), queues AS (
        SELECT *,row_number() OVER (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence) AS place
        FROM capacity
      ), ranked AS (
        SELECT *, (NOT blocked AND place<=slots) OR
-         (slots>0 AND waiting IS NULL AND place=min(place) FILTER (WHERE waiting IS NULL) OVER (PARTITION BY owner)) AS priority
+         (NOT saturated AND waiting IS NULL AND place=min(place)
+           FILTER (WHERE waiting IS NULL AND NOT saturated) OVER (PARTITION BY owner)) AS priority
        FROM queues
      ), rotation AS (
        -- Rotate whole workspace queues for starts. Rotate individual rows
@@ -252,21 +258,27 @@ export async function dueSchedules(tick: number) {
            CASE WHEN priority THEN (start_pos+$1::bigint*$2) % total
              ELSE (pos+($1::bigint/visits)*greatest(0,$2-needed)) % total END,place) AS position
        FROM rotation
+     ), options AS (
+       SELECT *,position>$2 AS standby,
+         delegated AND EXISTS (
+           SELECT FROM lux_workspace_directory d JOIN lux_automation_grants g USING(owner)
+           WHERE d.owner=ranked_batch.owner AND d.enabled AND g.agent_id=ranked_batch.id
+             AND g.actor NOT LIKE 'service:%'
+         ) AS directory
+       FROM ranked_batch
+       -- No extra project or hosted checks when the ordinary rotation
+       -- already covers the remaining queue in two ticks.
+       WHERE position<=$2 OR (saturated AND (slots<=0 OR total>2*($2-needed)))
      ), selected AS (
-       SELECT *,false AS standby FROM ranked_batch WHERE position<=$2
-       UNION ALL
-       -- Keep alternatives for checks that cannot use the directory after
-       -- three failures. The batch decides how many it can actually check.
-       (SELECT *,true AS standby FROM ranked_batch WHERE position>$2 AND slots<=0
-        ORDER BY due,sequence LIMIT $2)
+       -- Keep the oldest two waits for normal overflow. Beyond those,
+       -- replacements only help if they do not need the failing directory.
+       SELECT * FROM options
+       ORDER BY standby, (directory AND row_number() OVER (
+         PARTITION BY standby ORDER BY due,sequence)>2),due,sequence
+       LIMIT $2*2
      )
-     SELECT owner,id,cycle,standby,
-       standby OR place>row_number() OVER (PARTITION BY owner,standby ORDER BY place) AS defer,
-       delegated AND EXISTS (
-         SELECT FROM lux_workspace_directory d JOIN lux_automation_grants g USING(owner)
-         WHERE d.owner=selected.owner AND d.enabled AND g.agent_id=selected.id
-           AND g.actor NOT LIKE 'service:%'
-       ) AS directory
+     SELECT owner,id,cycle,standby,directory,
+       standby OR place>row_number() OVER (PARTITION BY owner,standby ORDER BY place) AS defer
      FROM selected ORDER BY standby,CASE WHEN standby THEN due END,CASE WHEN standby THEN sequence END,owner,place`,
     [
       tick,
