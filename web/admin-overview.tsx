@@ -26,7 +26,7 @@ import { Detail, Timestamp, exact } from "./admin-detail.tsx";
 import { CheckLane, checkLabels, interval } from "./admin-checks.tsx";
 import { AdminTabs, AdminValue } from "./admin-tabs.tsx";
 import { Button, LinkButton } from "./arc/button.tsx";
-import { ArrowRightIcon, OpenIcon, PauseIcon, PlayIcon } from "./icons.tsx";
+import { ArrowRightIcon, OpenIcon } from "./icons.tsx";
 import {
   OVERVIEW_WINDOWS,
   type OverviewWindow,
@@ -107,16 +107,15 @@ function clock(time: number, window: OverviewWindow) {
 
 // --- Polling -------------------------------------------------------------
 // loading -> live (after each response, wait refreshSeconds, then fetch).
-// live -> paused (hidden tab, idle, or the user); paused -> live refetches.
+// live -> paused (hidden tab or idle); coming back or any activity refetches.
 // A failed refresh keeps the last data and retries with backoff.
-type Pause = "user" | "hidden" | "idle" | "limit";
+type Pause = "hidden" | "idle";
 type Feed = {
   data: Overview | null;
   fetching: boolean;
   error: string | null;
   paused: Pause | null;
   failures: number;
-  receivedAt?: number;
 };
 
 function useOverview(window: OverviewWindow, initial: Overview | null) {
@@ -127,7 +126,6 @@ function useOverview(window: OverviewWindow, initial: Overview | null) {
     paused: null,
     failures: 0,
   });
-  const [due, setDue] = useState<number | null>(null);
   const lastActivity = useRef(Date.now());
   // One request at a time. A new window or unmount aborts it; nothing else does.
   const inflight = useRef<AbortController | null>(null);
@@ -145,18 +143,10 @@ function useOverview(window: OverviewWindow, initial: Overview | null) {
       });
       const body = await response.json();
       if (signal.aborted || inflight.current !== controller) return;
-      if (response.status === 429)
-        return setFeed((current) => ({
-          ...current,
-          fetching: false,
-          paused: "limit",
-          error: body.error,
-        }));
       if (!response.ok) throw Error(body.error || "Refresh failed.");
       setFeed((current) => ({
         ...current,
         data: body,
-        receivedAt: Date.now(),
         fetching: false,
         error: null,
         failures: 0,
@@ -186,10 +176,9 @@ function useOverview(window: OverviewWindow, initial: Overview | null) {
   // Schedule the next refresh after each response while live.
   const { data, fetching, paused, failures } = feed;
   useEffect(() => {
-    if (fetching || paused || !data) return;
-    const base = data.refreshSeconds * 1000;
+    if (fetching || paused || (!data && !failures)) return;
+    const base = (data?.refreshSeconds ?? 15) * 1000;
     const wait = failures ? Math.min(120000, base * 2 ** failures) : base;
-    setDue(Date.now() + wait);
     const timer = setTimeout(() => {
       if (Date.now() - lastActivity.current > IDLE_MS)
         return setFeed((current) => ({ ...current, paused: "idle" }));
@@ -198,22 +187,22 @@ function useOverview(window: OverviewWindow, initial: Overview | null) {
     return () => clearTimeout(timer);
   }, [data, fetching, paused, failures, refresh]);
 
-  // A hidden tab stops polling; coming back refreshes at once.
+  // A hidden tab or a long idle stops polling; coming back refreshes at once.
   const pausedRef = useRef<Pause | null>(null);
   pausedRef.current = paused;
   useEffect(() => {
     const active = () => {
       lastActivity.current = Date.now();
+      if (!pausedRef.current) return;
+      // Several events can arrive before the next render. Refresh once.
+      pausedRef.current = null;
+      setFeed((current) => ({ ...current, paused: null }));
+      void refresh();
     };
     const visibility = () => {
-      active();
-      if (document.hidden) {
-        if (!pausedRef.current)
-          setFeed((current) => ({ ...current, paused: "hidden" }));
-      } else if (pausedRef.current === "hidden") {
-        setFeed((current) => ({ ...current, paused: null }));
-        void refresh();
-      }
+      if (!document.hidden) active();
+      else if (!pausedRef.current)
+        setFeed((current) => ({ ...current, paused: "hidden" }));
     };
     const events = ["pointermove", "keydown", "wheel", "touchstart"] as const;
     for (const name of events)
@@ -225,20 +214,8 @@ function useOverview(window: OverviewWindow, initial: Overview | null) {
     };
   }, [refresh]);
 
-  const resume = useCallback(() => {
-    lastActivity.current = Date.now();
-    setFeed((current) => ({ ...current, paused: null }));
-    void refresh();
-  }, [refresh]);
-  const pause = useCallback(
-    () => setFeed((current) => ({ ...current, paused: "user" })),
-    [],
-  );
   return {
     ...feed,
-    due,
-    pause,
-    resume,
     cancel: () => inflight.current?.abort(),
   };
 }
@@ -1127,82 +1104,23 @@ function Incident({ data }: { data: Overview }) {
   );
 }
 
-// Wake at the deadline's second boundaries, independent of the page clock.
-function Countdown({ due }: { due: number }) {
-  const [, tick] = useState(0);
-  const remaining = due - Date.now();
-  const seconds = Math.max(0, Math.ceil(remaining / 1000));
-  useEffect(() => {
-    if (!seconds) return;
-    const timer = setTimeout(
-      () => tick((n) => n + 1),
-      Math.max(1, due - Date.now() - (seconds - 1) * 1000),
-    );
-    return () => clearTimeout(timer);
-  }, [due, seconds]);
-  return <>Next refresh in {seconds}s</>;
-}
-
-function Live({
+// Says why the numbers are not current. Nothing shows while refreshes work.
+function RefreshNotice({
   feed,
   now,
 }: {
   feed: ReturnType<typeof useOverview>;
   now: number;
 }) {
-  const reasons: Record<Pause, string> = {
-    user: "Paused",
-    hidden: "Paused",
-    idle: "Paused after 30 minutes without activity",
-    limit: "Paused at the refresh limit",
-  };
-  const updated = feed.data
-    ? `Updated ${ago(feed.data.generatedAt, now)}`
-    : "Loading";
-  const label = feed.paused
-    ? reasons[feed.paused]
-    : feed.error
-      ? `Refresh failed · ${updated}`
-      : updated;
+  if (!feed.error && feed.paused !== "idle") return null;
   return (
-    <div
-      className="overview-live"
-      data-state={feed.paused ? "paused" : feed.error ? "failed" : "live"}
-    >
-      <Button
-        aria-label={feed.paused ? "Resume live updates" : "Pause live updates"}
-        onClick={feed.paused ? feed.resume : feed.pause}
-        icon={feed.paused ? <PlayIcon /> : <PauseIcon />}
-      />
-      <Detail
-        info={
-          <>
-            <strong>Last successful refresh</strong>
-            <div>
-              {feed.data
-                ? exact(feed.receivedAt ?? feed.data.generatedAt)
-                : "None"}
-            </div>
-            <div>
-              {feed.paused ? (
-                reasons[feed.paused]
-              ) : feed.fetching ? (
-                "Refreshing…"
-              ) : feed.due ? (
-                <Countdown due={feed.due} />
-              ) : (
-                label
-              )}
-            </div>
-          </>
-        }
-      >
-        {feed.paused ? "Paused" : "Live"}
-      </Detail>
-      {(feed.error || feed.paused === "idle") && (
-        <span role="status">{label}</span>
-      )}
-    </div>
+    <span className="overview-notice" role="status">
+      {feed.paused === "idle"
+        ? "Paused after 30 minutes without activity"
+        : `Refresh failed · ${
+            feed.data ? `Updated ${ago(feed.data.generatedAt, now)}` : "Loading"
+          }`}
+    </span>
   );
 }
 
@@ -1330,7 +1248,7 @@ export default function AdminOverview({
     >
       <div className="admin-heading">
         <h1>Overview</h1>
-        <Live feed={feed} now={now} />
+        <RefreshNotice feed={feed} now={now} />
         {data && (
           <LinkButton
             icon={<OpenIcon />}

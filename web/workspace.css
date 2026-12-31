@@ -5979,10 +5979,7 @@ ol.reproduction-steps li {
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
 }
-.overview-live {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+.overview-notice {
   color: var(--color-subtle);
   font-size: var(--text-xs);
 }
@@ -16418,18 +16415,6 @@ fieldset.fix-settings {
   height: var(--space-2);
   margin: calc(var(--u) * 0.375) 0 0;
 }
-.admin-overview .overview-live button {
-  display: inline-flex;
-  width: auto;
-  height: calc(2.125 * var(--u));
-  padding-inline: var(--space-3);
-  border: 1px solid var(--console-edge);
-  background: var(--console-control);
-  border-radius: var(--radius-button);
-}
-.admin-overview .overview-live button:hover {
-  background: var(--console-active);
-}
 .admin-overview .overview-grid-layout {
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
   row-gap: 0;
@@ -16566,9 +16551,6 @@ fieldset.fix-settings {
     grid-area: 1/1/2/-1;
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  .admin-overview .overview-live button {
-    padding-inline: var(--space-2);
   }
   .admin-overview .admin-bar {
     gap: var(--space-4);
@@ -16844,14 +16826,6 @@ fieldset.fix-settings {
   color: var(--console-nav);
   margin-top: var(--space-1);
   font-weight: var(--font-weight-normal);
-}
-.admin-overview .overview-live button svg {
-  display: block;
-}
-.admin-overview .overview-live .admin-trigger {
-  display: flex;
-  align-items: center;
-  min-height: var(--space-10);
 }
 
 .admin-problem-row {
