@@ -9,6 +9,13 @@ export const REQUEST_RATE_LIMITS = {
   write: Number(process.env.LUX_WRITE_REQUESTS_PER_MINUTE) || 300,
 } as const;
 
+const searchPaths = new Set([
+  "/api/findings/search",
+  "/api/findings/views/search",
+  "/api/history/search",
+  "/api/reviews/search",
+]);
+
 export class RateLimitError extends UserError {
   readonly code = "rate_limited";
   retryAfter: number;
@@ -29,11 +36,7 @@ export async function enforceRequestRate(
   const path = context?.path
     .replace(/^\/api\/v1(?=\/)/, "/api")
     .replace(/\/$/, "");
-  if (
-    context &&
-    method === "POST" &&
-    (path === "/api/findings/search" || path === "/api/history/search")
-  ) {
+  if (context && method === "POST" && path && searchPaths.has(path)) {
     // Stop here when this person is over their limit. A refused request
     // must not use up the searches left for everyone else.
     await enforceRate(
