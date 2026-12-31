@@ -8,11 +8,11 @@ import { createServer } from "node:http";
 import { retainNativeArtifacts } from "../src/native-artifacts.ts";
 import type { AgentsAPI } from "../src/provider.ts";
 import { pageFixture } from "./page-fixture.ts";
+import { workTogether } from "./work-together.ts";
 
 test("a finished run's files are stored together", async (t) => {
-  let open = 0,
-    most = 0,
-    puts = 0,
+  const uploads = workTogether();
+  let puts = 0,
     refuse = -1;
   const objects = new Set<string>();
   const storage = createServer(async (request, response) => {
@@ -21,9 +21,7 @@ test("a finished run's files are stored together", async (t) => {
     const key = request.url!.split("?")[0]!;
     if (request.method === "PUT") {
       const number = puts++;
-      most = Math.max(most, ++open);
-      await new Promise((done) => setTimeout(done, 60));
-      open--;
+      await uploads.work();
       if (number === refuse) return response.writeHead(403).end();
       objects.add(key.slice("/lux-test/".length));
       return response.writeHead(200, { ETag: '"fixture"' }).end();
@@ -97,10 +95,11 @@ test("a finished run's files are stored together", async (t) => {
   };
   try {
     const first = await start();
+    uploads.expect(5);
     await first.save();
     assert.deepEqual(await first.saved(), names);
     assert.equal(objects.size, 7);
-    assert.equal(most, 5);
+    assert.equal(uploads.most, 5);
     await first.save();
     assert.equal(puts, 7);
 
