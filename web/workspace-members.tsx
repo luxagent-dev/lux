@@ -430,13 +430,12 @@ export function WorkspaceMembers({
     };
   }, []);
   const readError = useRead(load);
-  const act = async (work: () => Promise<void>) => {
+  const act = async (work: () => Promise<void | false>) => {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
-      await work();
-      await load();
+      if ((await work()) !== false) await load();
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not update members.",
@@ -623,7 +622,7 @@ export function WorkspaceMembers({
                           member.role === "admin" && role !== "admin"
                             ? await tokenNote(member.id, "change-role")
                             : "";
-                        if (!active.current) return;
+                        if (!active.current) return false;
                         if (
                           note &&
                           !(await confirmChoice(
@@ -634,7 +633,7 @@ export function WorkspaceMembers({
                             note,
                           ))
                         )
-                          return;
+                          return false;
                         await request(
                           `/api/workspace/members/${member.id}`,
                           "PATCH",
@@ -696,11 +695,11 @@ export function WorkspaceMembers({
                                 true,
                                 tokenNote(member.id, "remove"),
                               );
-                              if (yes)
-                                await request(
-                                  `/api/workspace/members/${member.id}`,
-                                  "DELETE",
-                                );
+                              if (!yes) return false;
+                              await request(
+                                `/api/workspace/members/${member.id}`,
+                                "DELETE",
+                              );
                             })
                           }
                         >

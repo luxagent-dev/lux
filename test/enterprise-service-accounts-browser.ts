@@ -221,6 +221,35 @@ try {
           }),
         { times: 1 },
       );
+    const actions = page.getByRole("button", {
+      name: `Actions for ${maya.email}`,
+    });
+    const roleSelect = page.getByRole("combobox", {
+      name: `Role for ${maya.email}`,
+    });
+    for (const opener of [actions, roleSelect]) {
+      for (const dismiss of ["Escape", "Cancel", "Close"]) {
+        await opener.press("Enter");
+        if (opener === actions) {
+          await page.locator('[role="menu"]:focus-within').waitFor();
+          await page
+            .getByRole("menuitem", { name: "Remove from workspace" })
+            .press("Enter");
+        } else {
+          await page.getByRole("option", { name: "Operator" }).press("Enter");
+        }
+        await dialog.getByText("Deploy", { exact: true }).waitFor();
+        if (dismiss === "Escape") await page.keyboard.press("Escape");
+        else
+          await dialog
+            .getByRole("button", {
+              name: dismiss === "Close" ? /^Close / : "Cancel",
+            })
+            .press("Enter");
+        await dialog.waitFor({ state: "detached" });
+        await opener.and(page.locator(":focus")).waitFor({ timeout: 2000 });
+      }
+    }
     await remove(nina.email);
     await dialog.locator("button:enabled").and(submit).waitFor();
     assert.equal(await dialog.getByRole("list").count(), 0);
