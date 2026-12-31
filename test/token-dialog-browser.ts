@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Locator } from "playwright";
 import { createLux } from "./local-server.ts";
-import { openSetting } from "./settings-page.ts";
+import { openSetting, selectSetting } from "./settings-page.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import type { TokenRecord } from "../web/model.ts";
@@ -163,10 +163,7 @@ try {
     const button = (name: string) =>
       page.getByRole("button", { name, exact: true });
     const leave = async () => {
-      await page
-        .getByRole("navigation", { name: "Workspace settings" })
-        .getByRole("link", { name: "General", exact: true })
-        .click();
+      await selectSetting(page, "General");
       await page.locator("#token-editor").waitFor({ state: "detached" });
     };
     const create = button("Create token");

@@ -1,5 +1,5 @@
 import { releaseCases } from "../scripts/test-cases.mjs";
-import { openSetting } from "./settings-page.ts";
+import { openSetting, selectSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -171,10 +171,7 @@ try {
     );
     assert(await page.getByText(/Last used/).isVisible());
     await capture("initial");
-    await page
-      .getByRole("navigation", { name: "Workspace settings" })
-      .getByRole("link", { name: "General", exact: true })
-      .click();
+    await selectSetting(page, "General");
     // The owner changed the administrator to an operator with Settings open.
     await page.route(
       "**/api/connections",
@@ -193,10 +190,7 @@ try {
       await page.getByRole("button", { name: "Try again" }).count(),
       0,
     );
-    await page
-      .getByRole("navigation", { name: "Workspace settings" })
-      .getByRole("link", { name: "General", exact: true })
-      .click();
+    await selectSetting(page, "General");
     await page.route(
       "**/api/connections",
       (route) => route.fulfill({ json: [] }),
@@ -273,13 +267,14 @@ try {
       .waitFor();
     await capture("ready");
     await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Disconnect", exact: true })
+      .click();
     await page.getByText("Disconnected", { exact: true }).waitFor();
     assert(disconnected);
     await capture("disconnected");
-    await page
-      .getByRole("navigation", { name: "Workspace settings" })
-      .getByRole("link", { name: "General", exact: true })
-      .click();
+    await selectSetting(page, "General");
     proofStatus = "disconnected";
     await openSetting(page, "Agent access");
     await page

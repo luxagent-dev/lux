@@ -31,7 +31,9 @@ export async function enterpriseBrowser(
     port: 0,
   });
   process.env.APP_ORIGIN = app.origin;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(
+    process.platform === "darwin" ? { channel: "chrome" } : {},
+  );
   const reports: unknown[] = [];
   return {
     output,
@@ -90,9 +92,8 @@ export async function enterpriseBrowser(
       if (width === 390)
         await page.locator("#mobile-menu-panel").waitFor({ state: "hidden" });
       await page
-        .getByRole("navigation", { name: "Workspace settings" })
-        .getByRole("link", { name: label, exact: true })
-        .click();
+        .getByRole("combobox", { name: "Settings page" })
+        .selectOption({ label });
       await page
         .locator("#workspace-settings-title", { hasText: label })
         .waitFor();

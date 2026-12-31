@@ -1,4 +1,5 @@
 "use client";
+import { ConfirmAction } from "./confirmation.tsx";
 import { SettingRoot } from "./ui";
 
 import { ReadError, readFailure } from "./read-error.tsx";
@@ -323,13 +324,23 @@ function AgentApprovals({ request }: { request: RequestFn }) {
                       : "No end date"}
                   </p>
                 </div>
-                <Button
-                  variant="secondary-destructive"
-                  disabled={!!busy}
-                  onClick={() => void end(row.id)}
+                <ConfirmAction
+                  destructive
+                  title="Turn off this approval?"
+                  description={`${row.accessName} will need approval again for ${row.summary}.`}
+                  action="Turn off"
+                  onConfirm={() => void end(row.id)}
                 >
-                  Turn off
-                </Button>
+                  {(ask) => (
+                    <Button
+                      variant="secondary-destructive"
+                      disabled={!!busy}
+                      onClick={ask}
+                    >
+                      Turn off
+                    </Button>
+                  )}
+                </ConfirmAction>
               </div>
               {error?.id === row.id ? (
                 <p role="alert" className="form-error">
@@ -802,13 +813,23 @@ export function AgentConnectionDialog({
                   </p>
                 </div>
                 {!connection.revoked_at ? (
-                  <Button
-                    variant="secondary-destructive"
-                    disabled={!!busy}
-                    onClick={() => void disconnect(connection.id)}
+                  <ConfirmAction
+                    destructive
+                    title={`Disconnect ${connection.name}${connection.device_name ? " · " + connection.device_name : ""}?`}
+                    description="This device will lose API access. Existing runs will continue."
+                    action="Disconnect"
+                    onConfirm={() => void disconnect(connection.id)}
                   >
-                    Disconnect
-                  </Button>
+                    {(ask) => (
+                      <Button
+                        variant="secondary-destructive"
+                        disabled={!!busy}
+                        onClick={ask}
+                      >
+                        Disconnect
+                      </Button>
+                    )}
+                  </ConfirmAction>
                 ) : null}
               </div>
               <ul className="connection-permissions">
@@ -826,10 +847,6 @@ export function AgentConnectionDialog({
               ) : null}
             </section>
           ))}
-          <p className="connection-consequence">
-            Disconnecting blocks new API calls. Existing runs continue; stop
-            them from Runs.
-          </p>
         </section>
         <AgentApprovals request={request} />
       </DialogFrame>

@@ -1,6 +1,5 @@
 "use client";
 import { ConfirmAction } from "./confirmation.tsx";
-("use client");
 import SegmentedControl from "./uiarc/segmented-control/segmented-control";
 import { SearchField } from "./uiarc/search-field/search-field";
 import { MoreIcon } from "./icons";

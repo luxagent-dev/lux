@@ -70,3 +70,13 @@ export async function chooseTheme(
   await page.getByRole("menuitem", { name: "Preferences" }).click();
   await page.getByRole("menuitemradio", { name: theme, exact: true }).click();
 }
+
+/** Navigate inside Settings, including the grouped phone picker. */
+export async function selectSetting(page: Page, name: string) {
+  const nav = page.getByRole("navigation", { name: "Workspace settings" });
+  if ((page.viewportSize()?.width ?? 1440) < 900)
+    await nav
+      .getByRole("combobox", { name: "Settings page" })
+      .selectOption({ label: name });
+  else await nav.getByRole("link", { name, exact: true }).click();
+}

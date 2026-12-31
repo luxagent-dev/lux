@@ -513,7 +513,16 @@ export function WorkspaceMembers({
                     label={`Role for ${label}`}
                     value={member.role as WorkspaceRole}
                     disabled={busy}
-                    onChange={(role) =>
+                    onChange={async (role) => {
+                      if (
+                        role === member.role ||
+                        !(await confirmChoice(
+                          `Make ${label} ${workspaceRoleLabels[role]}?`,
+                          workspaceRoleDescriptions[role],
+                          "Change role",
+                        ))
+                      )
+                        return;
                       void act(() =>
                         request(
                           `/api/workspace/members/${member.id}`,
@@ -522,8 +531,8 @@ export function WorkspaceMembers({
                             role,
                           },
                         ),
-                      )
-                    }
+                      );
+                    }}
                   />
                 ) : (
                   workspaceRoleLabels[member.role as WorkspaceRole]
@@ -673,14 +682,23 @@ export function WorkspaceMembers({
                       ) : null}
                       <DropdownMenu.Item
                         variant="danger"
-                        onClick={() =>
+                        onClick={async () => {
+                          if (
+                            !(await confirmChoice(
+                              `Cancel the invitation for ${invite.email}?`,
+                              "The invitation link will stop working.",
+                              "Cancel invitation",
+                              true,
+                            ))
+                          )
+                            return;
                           void act(() =>
                             request(
                               `/api/workspace/invitations/${invite.id}`,
                               "DELETE",
                             ),
-                          )
-                        }
+                          );
+                        }}
                       >
                         Cancel invitation
                       </DropdownMenu.Item>

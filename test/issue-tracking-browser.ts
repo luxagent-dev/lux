@@ -1,3 +1,4 @@
+import { selectSetting } from "./settings-page.ts";
 // The production dashboard and API run against disposable PostgreSQL.
 // Only sign-in and the provider transport are fixtures.
 import assert from "node:assert/strict";
@@ -282,14 +283,18 @@ try {
             "General",
           ])
             assert.equal(
-              await navigation.getByRole("link", { name, exact: true }).count(),
+              await navigation
+                .getByRole(width < 900 ? "option" : "link", {
+                  name,
+                  exact: true,
+                })
+                .count(),
               0,
               name,
             );
         }
         if (personal && (width === 390 || width === 1440)) {
-          const section = (name: string) =>
-            navigation.getByRole("link", { name, exact: true }).click();
+          const section = (name: string) => selectSetting(page, name);
           await section("General");
           const runs = main.getByRole("spinbutton", {
             name: "Concurrent runs",
@@ -543,13 +548,13 @@ try {
               warned = true;
               void dialog.dismiss();
             });
-            await section.getByRole("link", { name: "MCP access" }).click();
+            await selectSetting(page, "MCP access");
             assert(warned, "Protect unsaved edits when switching sections");
             assert.equal(
               await section
-                .getByRole("link", { name: "Issue tracking" })
-                .getAttribute("aria-current"),
-              "page",
+                .getByRole("combobox", { name: "Settings page" })
+                .inputValue(),
+              "issue-tracking",
             );
             assert(await radio("All confirmed findings").isChecked());
           }

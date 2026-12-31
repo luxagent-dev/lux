@@ -362,6 +362,10 @@ try {
   await audit(page, "agent-access", "Standing approvals");
   await page.getByRole("button", { name: "Turn off", exact: true }).click();
   await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Turn off", exact: true })
+    .click();
+  await page
     .getByRole("heading", { name: "Standing approvals", exact: true })
     .waitFor({ state: "detached" });
   assert.equal((await invite(agent, "ed@example.test")).status, 403);

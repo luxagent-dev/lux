@@ -43,7 +43,6 @@ export function ConfirmDialog({
     <Dialog.Root
       open
       role="alertdialog"
-      disablePointerDismissal={busy}
       onOpenChange={(open) => {
         if (!open) finish(false);
       }}
