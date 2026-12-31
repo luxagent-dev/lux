@@ -377,6 +377,7 @@ try {
       hasTouch,
     });
     await page.goto(`${app.origin}/#search`);
+    await page.getByPlaceholder("Search this workspace").waitFor();
     const tabs = page.getByRole("group", { name: "Show" }).getByRole("button");
     await tabs.first().waitFor();
     assert.equal(await tabs.count(), 5);
