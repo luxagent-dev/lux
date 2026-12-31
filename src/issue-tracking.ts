@@ -1,6 +1,6 @@
 import { appOrigin } from "./agent-oauth.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
-import { ensure, type Finding } from "./domain.ts";
+import { ensure, UserError, type Finding } from "./domain.ts";
 import { findingIsFixedSql } from "./fix-check.ts";
 import { findingCodePattern } from "./finding-code.ts";
 import { installationRepositories } from "./github-deployments.ts";
@@ -12,12 +12,17 @@ import {
 } from "./github-issue-draft.ts";
 import {
   createJiraIssue,
+  findSentJiraIssue,
   jiraRecoveryInput,
+  jiraUnconfirmed,
   requirePrivateJira,
 } from "./jira.ts";
 import {
+  askQueueOwner,
   createLinearIssue,
+  findSentLinearIssue,
   linearTeams,
+  linkFromLinear,
   linkLinearIssue,
   pendingLinearTeam,
 } from "./linear.ts";
@@ -406,7 +411,12 @@ export async function runIssueAction(
       409,
     );
   };
-  const payload = { ...issue, revision: route.revision, validate };
+  const payload = {
+    ...issue,
+    revision: route.revision,
+    validate,
+    dashboard: !authorize,
+  };
   const pendingTeam =
     pending && !authorize
       ? await pendingLinearTeam(store, action.findingId)
@@ -423,38 +433,40 @@ export async function runIssueAction(
       )
     ).rows[0];
     const moved = pendingTeam && pendingTeam !== route.destination;
-    const checkLinear = () =>
-      createLinearIssue(
-        store,
-        action.findingId,
-        {},
-        route.tracker === "linear" && !(moved && ownWorkspace)
-          ? route.destination
-          : undefined,
-        undefined,
-        payload,
-        true,
-      );
-    const checkJira = () =>
-      createJiraIssue(store, action.findingId, {}, validate, payload, true);
-    const checks = [
-      ...(linear ? [checkLinear] : []),
-      ...(jira ? [checkJira] : []),
-    ];
-    if (route.tracker === "jira") checks.reverse();
     const elsewhere =
       route.tracker === "jira"
         ? linear
         : route.tracker !== "linear" || jira || moved;
     if (elsewhere) {
-      let failure: unknown;
-      for (const check of checks)
-        try {
-          return await check();
-        } catch (error) {
-          failure ??= error;
-        }
-      throw failure;
+      const findLinear = () =>
+        findSentLinearIssue(store, action.findingId, payload);
+      const findJira = async () => {
+        const jiraKey = await findSentJiraIssue(store, action.findingId);
+        if (!jiraKey) return null;
+        // Linking by key checks the issue again and never sends one.
+        const input = { jiraKey };
+        return () =>
+          createJiraIssue(store, action.findingId, input, validate, payload);
+      };
+      const finds = [
+        ...(linear ? [findLinear] : []),
+        ...(jira ? [findJira] : []),
+      ];
+      // The project's tracker comes first. Every tracker must answer before
+      // anything is linked: one link closes the way to the other issue.
+      if (route.tracker === "jira") finds.reverse();
+      const found = [];
+      for (const find of finds) found.push(await find());
+      const link = found.find((value) => value !== null);
+      if (link) return link();
+      throw new UserError(
+        jira && (!linear || route.tracker === "jira")
+          ? jiraUnconfirmed
+          : route.tracker === "linear" && !(moved && ownWorkspace)
+            ? askQueueOwner
+            : linkFromLinear,
+        409,
+      );
     }
   }
   if (route.tracker === "github") {

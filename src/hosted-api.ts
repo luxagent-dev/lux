@@ -412,6 +412,7 @@ import {
   linearTeams,
   linkLinearIssue,
   pendingLinearTeam,
+  recoverLinearIssue,
 } from "./linear.ts";
 import {
   acceptFindingTeamInvite,
@@ -2034,13 +2035,6 @@ async function handleHostedAPI(
       );
       allowedTeamId = route.destination;
     }
-    // A team the project has left that still holds an unconfirmed request.
-    // People can look there. Agents keep to the project's team.
-    const leftTeam = async () => {
-      if (access || !allowedTeamId) return;
-      const team = await pendingLinearTeam(workspace, id);
-      return team === allowedTeamId ? undefined : team;
-    };
     if (suffix === "context" && method === "GET")
       return send({
         ...(await findingLinearContext(workspace, id)),
@@ -2070,6 +2064,14 @@ async function handleHostedAPI(
       const input = linearFindingInputSchema.parse(
         await jsonBody(request, 1024),
       );
+      const member = () => asQueueMember(workspace, userId, async () => {});
+      if (!("issueId" in input) && !access && allowedTeamId) {
+        // A person can find the issue in a team the project has left. Agents
+        // keep to the project's team.
+        const team = await pendingLinearTeam(workspace, id);
+        if (team && team !== allowedTeamId)
+          return send(await recoverLinearIssue(workspace, id, member), 201);
+      }
       return send(
         "issueId" in input
           ? await linkLinearIssue(
@@ -2084,9 +2086,7 @@ async function handleHostedAPI(
               id,
               input,
               allowedTeamId,
-              () => asQueueMember(workspace, userId, async () => {}),
-              undefined,
-              !!(await leftTeam()),
+              member,
             ),
         201,
       );
