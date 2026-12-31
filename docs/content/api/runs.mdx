@@ -45,6 +45,7 @@ with urlopen(request) as response:
   idempotencyKey="required"
   explain={{
     id: "The agent to run.",
+    fixPreference: "`manual` skips automatic drafts for this run. `critical` limits them to critical bugs. Project and agent restrictions still apply.",
     paymentMethod:
       "`prepaid` pays with Lux credits and needs an agent on a Claude model. `customer_key` uses your own AI key, and is the default.",
     providerKeyId:

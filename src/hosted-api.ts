@@ -1,3 +1,5 @@
+import { effectiveFixRule } from "./repair-rules.ts";
+import { repairRevision } from "./repair.ts";
 import { findingCodePattern, findingIdForCode } from "./finding-code.ts";
 import {
   addAlertRecipient,
@@ -2145,6 +2147,12 @@ async function handleHostedAPI(
     return send(await repairStatus(store, repairProject));
   if (repairProject && method === "PUT") {
     const project = await store.get("project", repairProject);
+    const expected = request.headers.get("if-match");
+    ensure(
+      !expected || expected === repairRevision(project),
+      "Project settings changed. Reload before saving.",
+      412,
+    );
     const settings = repairSettingsSchema.parse(await jsonBody(request));
     ensure(
       !settings.enabled || !project.privateRepository,
@@ -2158,11 +2166,14 @@ async function handleHostedAPI(
       );
     await store.update("project", project.id, {
       repairSettings: settings,
-      repairEnabledAt: settings.enabled
-        ? project.repairSettings?.enabled && project.repairEnabledAt
-          ? project.repairEnabledAt
-          : new Date().toISOString()
-        : undefined,
+      repairEnabledAt:
+        settings.enabled && !settings.manualOnly
+          ? project.repairSettings?.enabled &&
+            !project.repairSettings.manualOnly &&
+            project.repairEnabledAt
+            ? project.repairEnabledAt
+            : new Date().toISOString()
+          : undefined,
     });
     return send(await repairStatus(store, repairProject));
   }
@@ -2936,6 +2947,7 @@ async function handleHostedAPI(
         runSource,
         input.paymentMethod,
         { id: input.providerKeyId, revision: input.providerKeyRevision },
+        input.fixPreference,
       );
       const advice = await adviceFor(await store.get("agent", id));
       return started.kind === "started"
@@ -3295,6 +3307,7 @@ async function handleHostedAPI(
     }
     return send({
       ...advice,
+      fixRule: effectiveFixRule(policyProject.repairSettings, policyAgent.id),
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
       model: runModel(result.agent.model),

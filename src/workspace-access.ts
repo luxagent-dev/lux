@@ -268,6 +268,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   // Merge verification also requires run access. Deferred checks use deployment admission.
   // Comments and approvals use the connected account, just like merge and ready.
   "POST /reviews/decision": { roles: ["admin"] },
+  // The open project owns agent restrictions. Editing any of them requires the same credentials policy as changing the repository.
   "GET /projects/{id}/repairs": { roles: ["admin", "operator", "viewer"] },
   "PUT /projects/{id}/repairs": { roles: ["admin"], policy: "credentials" },
   "POST /findings/{id}/repair": {
@@ -403,6 +404,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "POST /agents": { roles: ["admin", "operator"] },
   "PUT /agents/{id}": { roles: ["admin", "operator"] },
   "DELETE /agents/{id}": { roles: ["admin", "operator"] },
+  // A run may further restrict automatic drafting, including after queue admission.
   "POST /agents/{id}/runs": {
     roles: ["admin", "operator"],
     policy: "spending",

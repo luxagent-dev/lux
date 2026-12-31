@@ -188,7 +188,7 @@ export function Repairs({
     !latest.result &&
     !latest.publicationPending &&
     ["completed", "stopped", "failed", "blocked"].includes(latest.state) &&
-    latest.repair.revision < 3,
+    latest.repair.revision < (status?.settings.revisionLimit ?? 3),
   );
   const phase = findingFixPhase(status, latest);
   const active = Boolean(
@@ -304,7 +304,12 @@ export function Repairs({
         value={
           status ? (
             status.settings.enabled ? (
-              ["On", status.settings.repository].filter(Boolean).join(" · ")
+              [
+                status.settings.manualOnly ? "Manual only" : "On",
+                status.settings.repository,
+              ]
+                .filter(Boolean)
+                .join(" · ")
             ) : (
               "Off"
             )

@@ -111,15 +111,16 @@ export async function prepareRepair(
         ["completed", "stopped", "failed", "blocked"].includes(
           previous.state,
         ) &&
-        previous.repair!.revision < 3,
+        previous.repair!.revision < (settings.revisionLimit ?? 3),
       "This attempt cannot be retried automatically. Reconcile any publication first.",
       409,
     );
   }
   if (previous && !input.retry) {
     ensure(
-      previous.repairResult && previous.repair!.revision < 3,
-      "A fix permits at most three reviewed versions.",
+      previous.repairResult &&
+        previous.repair!.revision < (settings.revisionLimit ?? 3),
+      "This fix has reached its version limit.",
       409,
     );
     ensure(
@@ -210,6 +211,8 @@ export async function prepareRepair(
     },
   };
 }
+export const repairRevision = (project: Snapshot["project"]) =>
+  `"${project.updatedAt ?? project.createdAt}"`;
 export async function repairStatus(store: Storage, projectId: string) {
   const project = await store.get("project", projectId);
   const runs = await store.listRuns({ projectId, repairOnly: true });
@@ -230,6 +233,7 @@ export async function repairStatus(store: Storage, projectId: string) {
         links.add(publication.run_id);
     }
   return {
+    revision: repairRevision(project),
     settings: repairSettingsSchema.parse(
       project.repairSettings || { enabled: false },
     ),

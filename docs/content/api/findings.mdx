@@ -314,6 +314,20 @@ with urlopen(request) as response:
 
 [Draft fixes](/draft-fixes) have to be on for the project. The answer is the run that writes the fix. `GET /projects/{id}/repairs` has the link to the pull request when it's ready.
 
+To narrow automatic drafting, read `GET /projects/{id}/repairs`, edit the returned `settings` and send the full settings object to `PUT /projects/{id}/repairs`. Send the returned `revision` in `If-Match` to guard against intervening edits. For example, these changes keep the current repository and build settings.
+
+```ts
+const restricted = {
+  ...settings,
+  minimumSeverity: "high",
+  dailyLimit: 2,
+  dailyBudgetCents: 200,
+  agentRules: { ...settings.agentRules, [agentId]: "manual" },
+};
+```
+
+The daily limits count attempts and their projected costs in the last 24 hours. They control whether Lux starts another automatic draft. Set `manualOnly` to allow only requested fixes, or `findingType` to `new` or `regression` to restrict automatic drafts. The optional `revisionLimit` counts the first attempt and can be 1, 2 or 3.
+
 ## Review a published fix
 
 Use `POST /reviews/search` with the installation, repository and pull request number from the published fix. For example, send `{"installationId":42,"repository":"owner/repo","number":7}`. Only pull requests created by Lux in this workspace qualify. Without a comparison for the published commit, `evidence` is null. Each fix includes the linked finding’s severity and project name in `publication.severity` and `publication.project` when available. A direct lookup can report a closed or merged pull request. If the commit has changed since publication, the response includes `stale` with the pull request ID, draft status, finding ID and reason. No comparison is returned.

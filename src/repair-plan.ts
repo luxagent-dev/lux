@@ -1,3 +1,4 @@
+import { fixChoices, severityLevels } from "./repair-rules.ts";
 import * as z from "zod";
 import { ensure } from "./domain.ts";
 import { REPAIR_WORKSPACE_DEFAULTS as DEFAULTS } from "./repair-defaults.ts";
@@ -34,6 +35,13 @@ export type RepairWorkspaceConfig = z.infer<typeof repairWorkspaceSchema>;
 export const repairSettingsSchema = z
   .object({
     enabled: z.boolean(),
+    manualOnly: z.boolean().optional(),
+    minimumSeverity: z.enum(severityLevels).optional(),
+    findingType: z.enum(["new", "regression"]).optional(),
+    dailyLimit: z.number().int().min(1).max(3).optional(),
+    dailyBudgetCents: z.number().int().min(1).max(1500).optional(),
+    revisionLimit: z.number().int().min(1).max(3).optional(),
+    agentRules: z.record(z.uuid(), z.enum(fixChoices)).optional(),
     repository: z.string().regex(repositoryName).optional(),
     installationId: z.number().int().positive().optional(),
     maxMinutes: z.number().int().min(1).max(20).default(10),

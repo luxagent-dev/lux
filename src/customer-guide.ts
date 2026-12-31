@@ -935,7 +935,7 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/repairs",
       "credentials",
-      "Enable or disable draft fixes. Body: enabled, optional installationId, maxMinutes (1-20), maxCostCents (1-500). At most three automatic attempts per project per day. Required when enabled: repository (owner/name from the connected GitHub app). Optional: startScript (default dev), buildScript, checkScripts (default [test]), sourcePaths (default [src]).",
+      "Enable or disable draft fixes. Body: enabled, optional installationId, maxMinutes (1-20), maxCostCents (1-500). Optional automatic draft restrictions: manualOnly, minimumSeverity (low, medium, high, critical), findingType (new or regression), dailyLimit (1-3), dailyBudgetCents (1-1500 projected), agentRules (agent UUID to critical or manual). Attempts in the last 24 hours count toward both limits. revisionLimit (1-3) includes the first attempt. Use If-Match with the GET revision to reject stale edits. Required when enabled: repository (owner/name from the connected GitHub app). Optional: startScript (default dev), buildScript, checkScripts (default [test]), sourcePaths (default [src]).",
     ],
     [
       "POST",
@@ -1338,7 +1338,7 @@ export const customerGuide = {
       "POST",
       "/agents/{id}/runs",
       "run",
-      "Start one run; body may be empty. paymentMethod is customer_key (default, your provider key) or prepaid (Lux credits, Claude models only). 201 returns the run. 202 means scope overlap or temporary hosted/workspace/project capacity: agent.queuedStart names the reason and stable request ID. Waiting reserves no run resources. Repeated starts preserve the first request and its billing selection. Cancel before replacing it. Admission rechecks the original requester's current role, token/session, policy, and unchanged agent settings; it never substitutes workspace automation. Waiting expires after the maximum run duration plus one hour, and transient failures stop after five attempts.",
+      "Start one run. The body may be empty. Optional fixPreference (manual or critical) restricts automatic drafting for this run only. paymentMethod is customer_key (default, your provider key) or prepaid (Lux credits, Claude models only). 201 returns the run. 202 means scope overlap or temporary hosted/workspace/project capacity: agent.queuedStart names the reason and stable request ID. Waiting reserves no run resources. Repeated starts preserve the first request and its billing selection. Cancel before replacing it. Admission rechecks the original requester's current role, token/session, policy, and unchanged agent settings; it never substitutes workspace automation. Waiting expires after the maximum run duration plus one hour, and transient failures stop after five attempts.",
     ],
     [
       "DELETE",

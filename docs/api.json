@@ -1962,6 +1962,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "fixPreference": {
+                    "type": "string",
+                    "enum": ["manual", "critical"]
+                  },
                   "paymentMethod": {
                     "type": "string",
                     "enum": ["prepaid", "customer_key"]
@@ -2005,6 +2009,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "fixPreference": {
+                    "type": "string",
+                    "enum": ["manual", "critical"]
+                  },
                   "paymentMethod": {
                     "type": "string",
                     "enum": ["prepaid", "customer_key"]
