@@ -28,6 +28,7 @@ import {Reviews} from "./web/reviews.tsx";
 import {SettingsScope} from "./web/settings-scope.tsx";
 import {useUnsavedChanges} from "./web/use-unsaved-changes.ts";
 import {OpenAISettingsDialog} from "./web/dialogs.tsx";
+import {EditorDialog} from "./web/editor.tsx";
 import {InlineId} from "./web/ui.tsx";
 import {DiffLine} from "./web/diff-line.tsx";
 import {CopyButton} from "./web/uiarc/copy-button/copy-button";
@@ -66,6 +67,10 @@ const views={
     return <SettingsScope page="triggers" request={read} state={data} detail="shop:one" render={()=><Form/>}/>;
   },
   keys(){return <InlineId.Provider value="openai-editor"><OpenAISettingsDialog model="" request={request} refresh={async()=>{}} close={()=>{window.left=true}}/></InlineId.Provider>},
+  credential(){
+    const [state]=React.useState({hosted:true,projects:[{id:"shop",name:"Shop",origin:"https://shop.example"}],agents:[],runs:[],findings:[],limits:{},permissions:["credentials"]});
+    return <InlineId.Provider value="editor"><EditorDialog editor={{type:"credential"}} state={state} request={request} refresh={async()=>{}} close={()=>{window.left=true}} notify={message=>{window.notice=message}} confirmChoice={async()=>true} start={async()=>{}} onCreated={()=>{}} openProviderKeys={()=>{}} openConnections={()=>{}} windowOpen={false} windows={null}/></InlineId.Provider>;
+  },
   copy(){return <article><code>lux --help</code><CopyButton label="Copy command" iconOnly variant="plain" className="public-copy" value="lux --help"/></article>},
   diff(){return <><DiffLine row={{was:1,sign:"-",text:"total = 10"}} line="fix-line"/><DiffLine row={{now:1,sign:"+",text:"total = 20"}} line="fix-line"/></>},
   hold(){return <HoldToConfirm label="Hold to revoke" confirmedLabel="Revoked" duration={600} onConfirm={()=>{window.confirmed=(window.confirmed??0)+1}}/>},
@@ -462,6 +467,29 @@ await check(
     );
   },
 );
+
+await check("Saving a credential stays on its page", async (page, _, open) => {
+  await open("/?view=credential");
+  const password = page.locator('input[type="password"]').first();
+  await page
+    .getByLabel(/username/i)
+    .first()
+    .fill("maya");
+  await password.fill("not-a-real-password");
+  await page.getByRole("button", { name: "Save credential" }).click();
+  await page.waitForFunction(
+    () => Reflect.get(window, "notice") === "Credential saved.",
+  );
+  await page.waitForFunction(
+    () =>
+      document.querySelector<HTMLInputElement>('input[type="password"]')
+        ?.value === "",
+  );
+  assert.equal(
+    await page.evaluate(() => Reflect.get(window, "left")),
+    undefined,
+  );
+});
 
 await check(
   "The copy hint is readable on public pages",
