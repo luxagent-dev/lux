@@ -100,6 +100,8 @@ const app = await createLux({ directory, port: 0, worker: false });
 try {
   const browser = await chromium.launch({
     channel: process.platform === "darwin" ? "chrome" : undefined,
+    // Otherwise Linux rounds the width of each letter, and lines wrap elsewhere.
+    args: ["--font-render-hinting=none"],
   });
   try {
     for (const colorScheme of ["light", "dark"] as const) {
