@@ -333,6 +333,35 @@ test(
       }
       assert.equal(linear.created.length, 4);
     });
+    await t.test("an issue stays linked when its finding closes", async () => {
+      const closing = await finding({ severity: "low" });
+      const body = {
+        findingId: closing,
+        preview: (await preview(closing)).data.preview,
+      };
+      globalThis.fetch = async (input, init) => {
+        const response = await transport(input, init);
+        if (linear.created.length === 5)
+          await f.pool.query(
+            `UPDATE lux_records SET data=data||'{"closeReason":"fixed"}'::jsonb WHERE id=$1`,
+            [closing],
+          );
+        return response;
+      };
+      let result;
+      try {
+        result = await call(base, "POST", body, member);
+      } finally {
+        globalThis.fetch = transport;
+      }
+      assert.equal(result.status, 200, JSON.stringify(result.data));
+      assert.equal(linear.created.length, 5);
+      const links = await f.pool.query(
+        "SELECT issue_id FROM lux_linear_links WHERE finding_id=$1",
+        [closing],
+      );
+      assert.equal(links.rows[0]?.issue_id, linear.created[4]!.id);
+    });
     const next = await save(route(jira, saved.data.revision, "all"));
     assert.equal(next.status, 200);
     await deliverProjectIssue(f.pool);
