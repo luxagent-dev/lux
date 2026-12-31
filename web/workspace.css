@@ -15221,6 +15221,15 @@ body input[type="number"]::-webkit-outer-spin-button {
   outline: 2px solid var(--color-kumo-focus);
   outline-offset: -2px;
 }
+[data-run-severity] > svg {
+  flex: none;
+}
+[data-run-severity="critical"] > svg {
+  color: var(--color-kumo-danger);
+}
+[data-run-severity="high"] > svg {
+  color: var(--color-kumo-warning);
+}
 .run-row-facts {
   display: flex;
   gap: var(--space-2);

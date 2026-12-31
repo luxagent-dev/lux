@@ -70,7 +70,7 @@ The two lines at the end of the homepage also have their own: `#7d7a74` and `#f2
 
 **C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for the hero, and for one small highlight in a section, such as a label on one card. In the hero, gold is code with a bug and blue is its fix. Neither may show a status, a severity, or a chart series, except gold may identify active work and fix verification in dashboard findings (D3a). Use a semantic token for that purpose with a contrast-safe light-theme value; do not reuse the brand token elsewhere.
 
-**C6.** Severity must stay neutral gray and have a word. Use the four-cell severity grid (D3a), `SeverityMark` in [web/severity-mark.tsx](web/severity-mark.tsx), on public pages too; do not color its cells or use it to represent workflow state.
+**C6.** Except on individual runs (D11), severity must stay neutral gray and have a word. Use the four-cell severity grid (D3a), `SeverityMark` in [web/severity-mark.tsx](web/severity-mark.tsx), on public pages too; do not color its cells or use it to represent workflow state.
 
 **C7.** Color must never be the only signal. Put a word, an icon, or a sign (+ or −) beside it.
 
@@ -277,7 +277,7 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 
 **D10. Navigation.** Give the row title and any pull request separate links. People must be able to open either in a new tab. Preserve native scrolling and browser history. On phones, keep the title, state and outcome together as columns wrap or stack. Give the detail screen a way back to the same filtered list and scroll position.
 
-**D11. Details.** Keep the title, state and supporting facts close together. Lead with the finding or change. Show evidence only when available. Label comparisons, keep logs collapsed and omit empty sections and their controls. Show decision actions only when the item’s state and the person’s permissions allow them.
+**D11. Details.** On individual runs, use the same fixed-width icon and severity word in the list, filter and open report. Use a danger circle for critical, a warning triangle for high, an information circle for medium and a circled minus for low. Keep the title, state and supporting facts close together. Lead with the finding or change. Show evidence only when available. Label comparisons, keep logs collapsed and omit empty sections and their controls. Show decision actions only when the item’s state and the person’s permissions allow them.
 
 These examples illustrate the patterns. Use the fields and actions the product supports.
 

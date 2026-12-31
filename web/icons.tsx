@@ -1,5 +1,7 @@
 import type { ComponentProps } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
+import AlertCircle from "@hugeicons/core-free-icons/AlertCircleIcon";
+import MinusSignCircle from "@hugeicons/core-free-icons/MinusSignCircleIcon";
 import Alert02 from "@hugeicons/core-free-icons/Alert02Icon";
 import Archive02 from "@hugeicons/core-free-icons/Archive02Icon";
 import Analytics01 from "@hugeicons/core-free-icons/Analytics01Icon";
@@ -164,6 +166,8 @@ export const WrenchIcon = icon(Wrench01);
 export const FolderIcon = icon(Folder01);
 export const ViewsIcon = icon(Bookmark02);
 export const SaveViewIcon = icon(FloppyDisk);
+export const AlertCircleIcon = icon(AlertCircle);
+export const MinusCircleIcon = icon(MinusSignCircle);
 export const WarningIcon = icon(Alert02);
 export const SelectIcon = icon(CheckmarkSquare02);
 

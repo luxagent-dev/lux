@@ -2,7 +2,7 @@
 import { FindingActivity } from "./finding-activity";
 import { createPortal } from "react-dom";
 import { Popover } from "./arc/popover.tsx";
-import { RunFindings } from "./run-findings.tsx";
+import { RunFindings, RunSeverity } from "./run-findings.tsx";
 import { InfoIcon } from "./icons.tsx";
 import { InlineId, VisibleSidebarProject } from "./ui";
 import { ProjectDetail, openDetail, backToList } from "./settings-detail";
@@ -8911,7 +8911,7 @@ function FindingReport({
           />
         </div>
         <div className="finding-report-meta">
-          <SeverityMark level={finding.severity} />
+          <RunSeverity level={finding.severity} />
           {finding.status === "duplicate" ? (
             <StatusBadge value={finding.regressionOf ? "reopened" : "known"} />
           ) : isUnchecked(finding) ? (

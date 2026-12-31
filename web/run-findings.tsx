@@ -4,11 +4,39 @@ import type { Finding } from "../src/domain.ts";
 import { Button } from "./arc/button.tsx";
 import { SearchField } from "./arc/field.tsx";
 import { Menu } from "./arc/menu.tsx";
-import { FilterIcon } from "./icons.tsx";
-import { SeverityMark } from "./severity-mark.tsx";
+import {
+  AlertCircleIcon,
+  WarningIcon,
+  InfoIcon,
+  MinusCircleIcon,
+  FilterIcon,
+} from "./icons.tsx";
 import { findingHref } from "./finding-address.ts";
 
 const levels = ["critical", "high", "medium", "low"] as const;
+const marks = {
+  critical: AlertCircleIcon,
+  high: WarningIcon,
+  medium: InfoIcon,
+  low: MinusCircleIcon,
+};
+
+export function RunSeverity({ level }: { level: Finding["severity"] }) {
+  const Icon = marks[level];
+  const name = level.charAt(0).toUpperCase() + level.slice(1);
+  return (
+    <span
+      className="severity-mark"
+      data-run-severity={level}
+      role="img"
+      aria-label={`${name} severity`}
+    >
+      <Icon />
+      {name}
+    </span>
+  );
+}
+
 const phone = () => window.matchMedia("(max-width: 1023px)").matches;
 
 export function RunFindings({
@@ -103,7 +131,7 @@ export function RunFindings({
                   <Menu.RadioItem value="">All severities</Menu.RadioItem>
                   {levels.map((value) => (
                     <Menu.RadioItem key={value} value={value}>
-                      <SeverityMark level={value} />
+                      <RunSeverity level={value} />
                     </Menu.RadioItem>
                   ))}
                 </Menu.RadioGroup>
@@ -115,7 +143,7 @@ export function RunFindings({
                 aria-label="Clear severity filter"
                 onClick={() => setLevel("")}
               >
-                <SeverityMark level={level} /> ×
+                <RunSeverity level={level} /> ×
               </Button>
             ) : null}
           </div>
@@ -152,7 +180,7 @@ export function RunFindings({
           >
             <span>{finding.title}</span>
             <span className="run-row-facts">
-              <SeverityMark level={finding.severity} />
+              <RunSeverity level={finding.severity} />
               {finding.status === "duplicate"
                 ? finding.regressionOf
                   ? "Reopened"
