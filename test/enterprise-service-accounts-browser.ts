@@ -2,6 +2,8 @@ import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { connectorAPI } from "../src/connector-api.ts";
+import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 
 const f = await enterpriseFixture("service-accounts-browser");
@@ -78,64 +80,81 @@ try {
     "dark",
   ] as const)) {
     const company = (
-      await f.call(user, "/workspaces", "POST", { name: "Acme" })
+      await f.call(user, "/workspaces", "POST", { name: "Northstar" })
     ).data.owner;
-    const join = async (name: string) => {
+    const join = async (name: string, pipeline?: string) => {
       const person = `user_${name}_${randomUUID().slice(0, 8)}`;
       const invited = await f.call(
         user,
         "/workspace/invitations",
         "POST",
-        { email: `${person}@example.test`, role: "admin" },
+        {
+          email: `${person}@example.test`,
+          role: pipeline ? "admin" : "operator",
+        },
         company,
       );
-      await f.call(person, "/workspace/invitations/accept", "POST", {
-        token: invited.data.token,
-      });
-      const account = await f.call(
-        person,
-        "/workspace/service-accounts",
-        "POST",
-        { name: `${name} pipeline`, role: "admin" },
-        company,
+      assert.equal(
+        (
+          await f.call(person, "/workspace/invitations/accept", "POST", {
+            token: invited.data.token,
+          })
+        ).status,
+        200,
       );
-      for (const [token, scopes] of [
-        ["Deploy", ["admin", "read"]],
-        ["Nightly checks", ["read", "run"]],
-      ])
-        assert.equal(
-          (
-            await f.call(
-              person,
-              `/workspace/service-accounts/${account.data.id}/tokens`,
-              "POST",
-              { name: token, scopes, expiresInDays: 30 },
-              company,
-            )
-          ).status,
-          201,
+      const email = `${name}@northstar.dev`;
+      await f.pool.query(
+        "UPDATE lux_workspace_members SET email=$3 WHERE owner=$1 AND actor=$2",
+        [company, `clerk:${person}`, email],
+      );
+      if (pipeline) {
+        const account = await f.call(
+          person,
+          "/workspace/service-accounts",
+          "POST",
+          { name: pipeline, role: "admin" },
+          company,
         );
-      if (name === "bob")
-        assert.equal(
-          (
-            await f.call(
-              person,
-              "/workspace/connectors",
-              "POST",
-              {
-                name: "Office network",
-                origins: ["https://intranet.example.test"],
-                image: `sha256:${"a".repeat(64)}`,
-                capacity: 1,
-              },
-              company,
-            )
-          ).status,
-          200,
-        );
-      return `${person}@example.test`;
+        for (const [token, scopes] of [
+          ["Deploy", ["admin", "read"]],
+          ["Nightly checks", ["read", "run"]],
+        ])
+          assert.equal(
+            (
+              await f.call(
+                person,
+                `/workspace/service-accounts/${account.data.id}/tokens`,
+                "POST",
+                { name: token, scopes, expiresInDays: 30 },
+                company,
+              )
+            ).status,
+            201,
+          );
+      }
+      return { person, email };
     };
-    const [bob, carol] = [await join("bob"), await join("carol")];
+    await f.pool.query(
+      "UPDATE lux_workspace_members SET email=$2 WHERE owner=$1",
+      [company, "priya@northstar.dev"],
+    );
+    const maya = await join("maya", "Release pipeline");
+    const lucas = await join("lucas", "Build pipeline");
+    const nina = await join("nina");
+    const image = `sha256:${"a".repeat(64)}`;
+    const connector = await f.call(
+      maya.person,
+      "/workspace/connectors",
+      "POST",
+      {
+        name: "Office network",
+        origins: ["https://staging.northstar.dev"],
+        image,
+        capacity: 1,
+      },
+      company,
+    );
+    assert.equal(connector.status, 200);
     const { page, context } = await app.page(user, company, width, theme);
     const shot = async (name: string) => {
       const report = await app.audit(page, `${name}-${width}-${theme}`);
@@ -143,31 +162,70 @@ try {
     };
     const dialog = page.getByRole("alertdialog");
     await app.openSettings(page, width, "Members");
-    await page.getByRole("button", { name: `Actions for ${bob}` }).click();
-    await page.getByRole("menuitem", { name: "Remove from workspace" }).click();
-    await dialog
-      .getByText(
-        "They lose access to this workspace right away. Their runs and findings stay. Admin tokens they created stop working: Deploy (bob pipeline, Administrator). Other tokens they created keep working: Nightly checks (bob pipeline, Administrator). Private connectors they set up keep working: Office network.",
-      )
-      .waitFor();
+    const remove = async (email: string) => {
+      await page.getByRole("button", { name: `Actions for ${email}` }).click();
+      await page
+        .getByRole("menuitem", { name: "Remove from workspace" })
+        .click();
+      await dialog.getByRole("heading", { name: `Remove ${email}?` }).waitFor();
+    };
+    await remove(nina.email);
+    assert.equal(await dialog.getByRole("list").count(), 0);
+    await shot("remove-none");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await remove(maya.email);
+    const stopping = dialog.getByRole("region", { name: "Will stop working" });
+    const staying = dialog.getByRole("region", { name: "Will keep working" });
+    const checkGroups = async (pipeline: string, hasConnector: boolean) => {
+      await stopping.getByText("Deploy", { exact: true }).waitFor();
+      await stopping.getByText(pipeline).waitFor();
+      await staying.getByText("Nightly checks", { exact: true }).waitFor();
+      await staying.getByText(pipeline).waitFor();
+      assert.equal(await stopping.getByRole("listitem").count(), 1);
+      assert.equal(
+        await staying.getByRole("listitem").count(),
+        hasConnector ? 2 : 1,
+      );
+      if (hasConnector)
+        await staying.getByText("Office network", { exact: true }).waitFor();
+    };
+    await checkGroups("Release pipeline", true);
     await shot("remove");
     await dialog.getByRole("button", { name: "Remove", exact: true }).click();
-    await page.getByText(bob).waitFor({ state: "detached" });
-    // Tokens from before Lux stopped them at removal are still listed.
-    await f.pool.query(
-      "UPDATE lux_customer_tokens SET revoked_at=NULL WHERE owner=$1 AND name='Deploy'",
+    await page.getByText(maya.email).waitFor({ state: "detached" });
+    const heartbeat = await connectorAPI(
+      new Request("http://localhost/api/connector", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${connector.data.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          installationId: randomUUID(),
+          leaseId: randomUUID(),
+          protocol: WORKER_PROTOCOL,
+          image,
+          machines: [],
+          absent: [],
+        }),
+      }),
+    );
+    assert.equal(heartbeat.status, 200);
+    assert.equal((await heartbeat.json()).healthy, true);
+    // Also cover an older token that was never marked revoked.
+    const restored = await f.pool.query(
+      "UPDATE lux_customer_tokens SET revoked_at=NULL WHERE owner=$1 AND name='Deploy' AND revoked_at IS NOT NULL",
       [company],
     );
-
-    const role = page.getByRole("combobox", { name: `Role for ${carol}` });
+    assert.equal(restored.rowCount, 1);
+    const role = page.getByRole("combobox", {
+      name: `Role for ${lucas.email}`,
+    });
     const choose = async () => {
       await role.click();
       await page.getByRole("option", { name: "Operator" }).click();
-      await dialog
-        .getByText(
-          "Admin tokens they created stop working: Deploy (carol pipeline, Administrator). Other tokens they created keep working: Nightly checks (carol pipeline, Administrator).",
-        )
-        .waitFor();
+      await checkGroups("Build pipeline", false);
     };
     await choose();
     await shot("role");
@@ -177,32 +235,35 @@ try {
     await choose();
     await dialog.getByRole("button", { name: "Change role" }).click();
     await dialog.waitFor({ state: "detached" });
-    // They create nothing as an operator, so the next change asks nothing.
     await page.waitForFunction(
       (label) =>
         document
           .querySelector(`[role=combobox][aria-label="${label}"]`)
           ?.textContent?.includes("Operator"),
-      `Role for ${carol}`,
+      `Role for ${lucas.email}`,
     );
 
     await page.goto(page.url().split("#")[0]!);
+    await app.openSettings(page, width, "Private connectors");
+    await page.getByText(`Token created by ${maya.email}`).waitFor();
+    await page.getByText("Connected", { exact: true }).waitFor();
+    await shot("connector");
+    await page.goto(page.url().split("#")[0]!);
     await app.openSettings(page, width, "Service accounts");
-    const row = page.locator("li").filter({ hasText: "bob pipeline" });
+    const row = page.locator("li").filter({ hasText: "Release pipeline" });
     await row.getByText("Administrator · 2 tokens to rotate").waitFor();
     await shot("accounts");
     await row.getByRole("button", { name: "Tokens", exact: true }).click();
-    await page
-      .getByText(`Created by ${bob}, who is no longer an administrator`, {
-        exact: true,
-      })
+    const deploy = page.locator(".token-row", { hasText: "Deploy" });
+    await deploy.getByText("Stopped · Admin, read").waitFor();
+    await deploy
+      .getByText(`${maya.email} is no longer an administrator.`)
       .waitFor();
-    await page
-      .getByText(
-        `Stopped: created by ${bob}, who is no longer an administrator`,
-        { exact: true },
-      )
+    const checks = page.locator(".token-row", { hasText: "Nightly checks" });
+    await checks
+      .getByText(`${maya.email} is no longer an administrator.`)
       .waitFor();
+    assert.equal(await checks.getByText(/Stopped/).count(), 0);
     await shot("tokens");
     // Rotating makes it the current administrator's token.
     await page
@@ -218,6 +279,14 @@ try {
       .waitFor();
     await row.getByText("Administrator · 1 token to rotate").waitFor();
     await context.close();
+    const member = await app.page(nina.person, company, width, theme);
+    await app.openSettings(member.page, width, "Members");
+    await member.page.getByText(lucas.email).waitFor();
+    assert.equal(
+      await member.page.getByRole("button", { name: /Actions for/ }).count(),
+      0,
+    );
+    await member.context.close();
   }
 } finally {
   await app.close();
