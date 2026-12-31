@@ -111,6 +111,10 @@ test(
             { query: "Checkout" },
             who,
           );
+          if (who === viewer) {
+            assert.equal(found.status, 403);
+            continue;
+          }
           assert.equal(found.status, 200, JSON.stringify(found.data));
           assert.deepEqual(
             found.data.map((issue: { id: string }) => issue.id),
