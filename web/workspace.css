@@ -9660,8 +9660,6 @@ body:has(.agent-list-resizer[data-dragging]) {
 }
 .settings-subheading {
   margin: var(--space-6) 0 var(--space-2);
-  font-size: var(--text-xl);
-  font-weight: var(--font-weight-medium);
 }
 .workspace-rename {
   display: grid;
