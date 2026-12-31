@@ -42,18 +42,18 @@ export default function Admin({
 }) {
   const [state, setState] = useState<SearchState>({ phase: "idle" });
   const [filters, setFilters] = useState(false);
-  const [range, setRange] = useState("60");
+  const [range, setRange] = useState("15");
   const [level, setLevel] = useState("");
   const pending = useRef<AbortController | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const text = useRef<HTMLInputElement>(null);
   useEffect(() => () => pending.current?.abort(), []);
-  // The overview links a problem here as ?text=...&minutes=...; search it.
+  // Search once when the page opens. The overview links a problem here as
+  // ?text=...&minutes=... or &start=...&end=...; use them when present.
   const [bounds, setBounds] = useState<{ start: string; end: string }>();
   const [linked, setLinked] = useState<string | null>(null);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    const value = params.get("text");
     const minutes = params.get("minutes");
     if (minutes && ["15", "60", "360", "1440"].includes(minutes))
       setRange(minutes);
@@ -63,7 +63,7 @@ export default function Admin({
       setRange("custom");
       setBounds({ start, end });
     }
-    setLinked(value?.slice(0, 200) ?? "");
+    setLinked((params.get("text") || "").slice(0, 200));
   }, []);
   useEffect(() => {
     if (linked === null || !text.current) return;
