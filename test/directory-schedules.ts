@@ -447,12 +447,23 @@ async function waitingCrons(
           await db.query("DELETE FROM lux_jobs WHERE run_id=$1", [run.id]);
         }
       }
+      const started = performance.now();
       const rows = await dueSchedules(first + tick);
-      assert.ok(rows.length <= 20);
-      if (tick < 3) assert.equal(rows.length, 20);
+      const checked = new Set<string>();
+      assert.ok(rows.filter((row) => !row.standby).length <= 20);
+      if (tick === 0) {
+        const expired: string[] = [];
+        await runScheduleBatch(rows, now, async (row) => {
+          expired.push(row.id);
+        });
+        assert.equal(expired.length, 20);
+      }
       const before = directory.clerkRequests;
       await withAutomationDispatch(() =>
         runScheduleBatch(rows, now + 9000, async (row) => {
+          assert.ok(!checked.has(row.id));
+          checked.add(row.id);
+          if (row.standby) assert.ok(row.defer);
           const attempt = enqueueScheduled(
             new PostgresStore(row.owner),
             row.id,
@@ -463,11 +474,19 @@ async function waitingCrons(
           else await attempt;
         }),
       );
-      if (tick < 3) assert.equal(directory.clerkRequests - before, 3);
+      assert.ok(checked.size <= 22);
+      if (tick < 3) {
+        assert.equal(checked.size, 20);
+        assert.equal(directory.clerkRequests - before, 3);
+      }
+      if (start === 0 && tick <= 4)
+        console.log(
+          `outage count=${count} shared=${shared} tick=${tick} checked=${checked.size} reads=${directory.clerkRequests - before} ms=${Math.round(performance.now() - started)}`,
+        );
       for (const cron of crons) {
         if (tick <= cron.open) {
           cron.gap = Math.max(cron.gap, tick - cron.last);
-          if (rows.some((row) => row.id === cron.id)) cron.last = tick;
+          if (checked.has(cron.id)) cron.last = tick;
         }
         const saved = await cron.store.get("agent", cron.id);
         if (tick < cron.open) {
@@ -571,13 +590,25 @@ async function healthyCrons(
     const starts: number[] = [];
     for (let tick = 0; tick < 3; tick++) {
       now = due + tick * minute + 5000;
+      const started = performance.now();
       const rows = await dueSchedules(first + tick);
-      assert.ok(rows.length <= 20);
+      let checked = 0;
+      assert.ok(rows.filter((row) => !row.standby).length <= 20);
       await withAutomationDispatch(() =>
-        runScheduleBatch(rows, now + 9000, (row) =>
-          enqueueScheduled(new PostgresStore(row.owner), row.id, row.defer),
-        ),
+        runScheduleBatch(rows, now + 9000, (row) => {
+          checked++;
+          if (row.standby) assert.ok(row.defer && waits.includes(row.id));
+          return enqueueScheduled(
+            new PostgresStore(row.owner),
+            row.id,
+            row.defer,
+          );
+        }),
       );
+      console.log(
+        `healthy ${ready}+${waiting} tick=${tick} checked=${checked} ms=${Math.round(performance.now() - started)}`,
+      );
+      assert.ok(checked <= 22);
       const runs = await db.query(
         "SELECT data FROM lux_records WHERE kind='run' AND owner=ANY($1)",
         [owners],
