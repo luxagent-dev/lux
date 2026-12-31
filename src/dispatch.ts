@@ -300,10 +300,10 @@ export async function dueSchedules(tick: number) {
        FROM ranked
      ), ranked_batch AS (
        SELECT *, $1::bigint / greatest(1,(needed+$2-1)/$2) AS cycle,
-         -- Keep fresh starts in workspace rotation. A ready retry on
-         -- its last check goes first, and expired starts go last.
-         row_number() OVER (ORDER BY priority DESC,(priority AND expired),
-           (urgent AND (NOT priority OR waiting IS NOT NULL)) DESC,
+         -- A ready retry gets its last timely check first. Keep expired
+         -- times in the normal rotation so admission can advance them.
+         row_number() OVER (ORDER BY priority DESC,
+           (urgent AND (NOT priority OR (waiting IS NOT NULL AND NOT expired))) DESC,
            CASE WHEN priority THEN (start_pos+$1::bigint*$2) % total
              ELSE (pos+($1::bigint/visits)*greatest(0,$2-needed)) % total END,place) AS position
        FROM rotation

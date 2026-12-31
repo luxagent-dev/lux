@@ -341,6 +341,25 @@ test(
           (await store.active()).map((r) => r.agentId),
           [waiting[0]],
         );
+
+        // Times that need to advance must still take a turn alongside
+        // intervals that stay due for more than one batch.
+        await store.query(
+          "DELETE FROM lux_records WHERE kind='agent' AND owner=$1",
+          [store.owner],
+        );
+        await store.query(
+          `UPDATE lux_records SET data=(data-'cronExpression')||'{"intervalMinutes":60}'
+           WHERE kind='agent' AND (data->>'nextRunAt')::bigint=$1`,
+          [now],
+        );
+        const visited = new Set<string>();
+        for (let tick = 0; tick < 2; tick++) {
+          for (const row of await dueSchedules(tick)) {
+            if (!row.standby) visited.add(row.id);
+          }
+        }
+        assert.equal(visited.size, 40);
       },
     );
   },
