@@ -357,12 +357,16 @@ export function RollingDigit({
 function ReadoutDigit({
   digit,
   direction,
+  from,
+  settle,
 }: {
+  from: number;
+  settle: () => void;
   digit: number;
   direction: number;
 }) {
-  const position = useMotionValue(digit);
-  const wheel = useRef({ digit, target: digit, revealed: true });
+  const position = useMotionValue(from);
+  const wheel = useRef({ digit: from, target: from, revealed: true });
   const [moving, setMoving] = useState(false);
   const filter = useTransform(position, (v) =>
     Number.isInteger(v)
@@ -379,10 +383,13 @@ function ReadoutDigit({
       transition: {
         duration: 0.19,
         ease: "easeOut",
-        onComplete: () => setMoving(false),
+        onComplete: () => {
+          setMoving(false);
+          settle();
+        },
       },
     });
-  }, [digit, direction, position]);
+  }, [digit, direction, position, settle]);
   return (
     <span className={styles.place}>
       <span className={moving ? styles.sizer : undefined}>{digit}</span>
@@ -397,6 +404,17 @@ function ReadoutDigit({
   );
 }
 
+// Keep integer places anchored at the decimal point when precision changes.
+function places(text: string) {
+  const decimal = text.indexOf(".");
+  let place = (
+    text.slice(0, decimal < 0 ? text.length : decimal).match(/[0-9]/g) ?? []
+  ).length;
+  return Array.from(text, (char) =>
+    /[0-9]/.test(char) ? { place: --place, digit: Number(char) } : char,
+  );
+}
+
 /** Use the underlying quantity for direction and the caller's exact text for display and copy. */
 export function Readout({
   value,
@@ -407,26 +425,46 @@ export function Readout({
 }) {
   const direction = useRollDirection(value);
   const reduced = useMotionPreference();
-  // Keep integer places anchored at the decimal point when precision changes.
-  const decimal = text.indexOf(".");
-  let place = (
-    text.slice(0, decimal < 0 ? text.length : decimal).match(/[0-9]/g) ?? []
-  ).length;
+  // A single text run preserves native subpixel spacing at rest. Mount
+  // wheels only for a transition, seeded from the previous formatted value.
+  const [run, setRun] = useState<{ text: string; from?: Map<number, number> }>({
+    text,
+  });
+  if (text !== run.text || (reduced && run.from)) {
+    const from = new Map<number, number>();
+    for (const part of places(run.text)) {
+      if (typeof part !== "string") from.set(part.place, part.digit);
+    }
+    const changed =
+      !reduced &&
+      places(text).some(
+        (part) =>
+          typeof part !== "string" &&
+          from.has(part.place) &&
+          from.get(part.place) !== part.digit,
+      );
+    setRun(changed ? { text, from } : { text });
+  }
+  const settle = () =>
+    setRun((current) => (current === run ? { text } : current));
+  const { from } = run;
   return (
     <span className={styles.readout}>
-      {reduced
-        ? text
-        : Array.from(text, (char) =>
-            /[0-9]/.test(char) ? (
-              <ReadoutDigit
-                key={--place}
-                digit={Number(char)}
-                direction={direction}
-              />
+      {from
+        ? places(text).map((part) =>
+            typeof part === "string" ? (
+              part
             ) : (
-              char
+              <ReadoutDigit
+                key={part.place}
+                digit={part.digit}
+                from={from.get(part.place) ?? part.digit}
+                direction={direction}
+                settle={settle}
+              />
             ),
-          )}
+          )
+        : text}
     </span>
   );
 }
