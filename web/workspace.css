@@ -40,7 +40,7 @@
   /* The room between the window's edge and the panel that holds the page. */
   --inset: 0px;
 }
-:root:has(.lux-workspace, [data-issue-approval]) {
+:root:has(.lux-workspace) {
   --font-sans:
     "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
     sans-serif;
@@ -3876,12 +3876,16 @@ ol.reproduction-steps li {
   gap: var(--space-4);
   margin-bottom: var(--space-4);
 }
-.review-source > .review-empty {
-  flex-basis: 100%;
-}
 .review-source > [role="status"] {
   margin: var(--space-2) 0 0;
   color: var(--color-kumo-default);
+}
+:is(.page-shell, .review-workspace, .checks) > [data-connection-restart] {
+  margin-bottom: var(--space-3);
+}
+.review-workspace > [data-connection-restart] + .review-empty,
+.checks > [data-connection-restart] + .empty-card {
+  padding-top: 0;
 }
 .read-error {
   display: flex;
@@ -4690,6 +4694,9 @@ ol.reproduction-steps li {
   }
   .review-source {
     gap: var(--space-2);
+  }
+  .review-source:has(+ .review-empty) {
+    margin-bottom: var(--space-2);
   }
   .review-source-actions a {
     min-width: 44px;
@@ -8912,26 +8919,6 @@ body:has(.agent-list-resizer[data-dragging]) {
 .jira-form .hint {
   margin: 0;
 }
-.approval-header {
-  margin-bottom: var(--space-6);
-}
-.approval-header h1 {
-  margin: 0;
-  color: var(--color-strong);
-  font-size: var(--text-2xl);
-  font-weight: var(--font-weight-medium);
-  line-height: 1.25;
-  letter-spacing: -0.6px;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-}
-.approval-header p {
-  margin: var(--space-2) 0 0;
-  color: var(--color-subtle);
-  font-size: var(--text-base);
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
 .approval-facts {
   display: grid;
   gap: var(--space-3);
@@ -8957,19 +8944,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   font-size: var(--text-base);
   line-height: 20px;
   overflow-wrap: anywhere;
-}
-.approval-duration {
-  margin-top: var(--space-6);
-}
-.approval-blocked,
-.approval-outcome {
-  margin: var(--space-6) 0 0;
-  color: var(--color-default);
-  font-size: var(--text-base);
-  line-height: 20px;
-}
-.approval-blocked {
-  color: var(--color-kumo-danger);
 }
 @media (max-width: 600px) {
   .approval-facts div {
@@ -13368,64 +13342,6 @@ a.finding-log-row:hover {
   .issue-actions > span {
     grid-column: 1 / -1;
   }
-}
-
-[data-issue-approval] {
-  font-family: var(--font-sans);
-  color: var(--console-text);
-}
-[data-issue-approval] .consent-panel {
-  box-shadow: none;
-  border-radius: var(--radius-panel);
-}
-[data-issue-approval] .approval-header h1 {
-  font-size: var(--text-page);
-  color: var(--console-name);
-}
-[data-issue-approval] :is(.approval-header p, .approval-facts dt) {
-  font-size: var(--text-menu);
-  color: var(--console-nav);
-  line-height: 1.5;
-}
-[data-issue-approval] .approval-facts {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  gap: 0;
-}
-[data-issue-approval] .approval-facts div {
-  padding-block: var(--space-3);
-  border-block-start: 1px solid var(--console-line);
-  align-items: baseline;
-}
-[data-issue-approval] .approval-facts div:last-child {
-  padding-bottom: 0;
-}
-[data-issue-approval] :is(.approval-facts dd, .approval-outcome) {
-  color: var(--console-name);
-  font-size: var(--text-lg);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-[data-issue-approval] .approval-facts dd {
-  white-space: pre-wrap;
-}
-[data-issue-approval] .approval-facts a {
-  font-size: var(--text-menu);
-  color: var(--console-text);
-  text-decoration: underline;
-  text-underline-offset: var(--space-half);
-}
-[data-issue-approval] .approval-facts a:focus-visible {
-  outline: 2px solid var(--console-focus);
-}
-[data-issue-approval] .consent-actions .consent-allow {
-  color: var(--console-strong-ink);
-  background: var(--console-strong);
-}
-[data-issue-approval] .consent-actions .consent-allow:hover {
-  background: var(--console-strong-hover);
 }
 
 body {

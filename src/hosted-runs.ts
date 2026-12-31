@@ -77,6 +77,8 @@ import {
   OpenAIKeyError,
 } from "./account-openai.ts";
 import {
+  availableCreditMicros,
+  insufficientCredits,
   CREDITS_NEED_HOSTED,
   reservePrepaid,
   selectedPaymentMethod,
@@ -105,11 +107,11 @@ class AllowanceError extends UserError {
   }
 }
 
-export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
-  const limits = await accountLimits(store);
-  const {
-    rows: [row],
-  } = await store.query(
+export async function usageLedger(
+  store: PostgresStore,
+  saved = accountLimits(store),
+): Promise<UsageLedger> {
+  const usage = store.query(
     `SELECT to_char(date_trunc('month',now()),'YYYY-MM') AS month,
       COALESCE(u.cents,0) AS committed,
       COALESCE((SELECT sum(reserved_cents)::int FROM lux_reservations WHERE owner=$1
@@ -119,6 +121,13 @@ export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
     LEFT JOIN lux_usage u ON u.owner=account.owner AND u.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date`,
     [store.owner],
   );
+  const [
+    limits,
+    {
+      rows: [row],
+    },
+    activeRuns,
+  ] = await Promise.all([saved, usage, activeRunCount(store)]);
   return {
     month: row!.month,
     reservedCents: row!.reserved,
@@ -126,7 +135,7 @@ export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
     monthlyCents: limits.monthly_cents,
     remainingCents: Math.max(0, limits.monthly_cents - row!.committed),
     activeWorkers: row!.workers,
-    activeRuns: Number(await activeRunCount(store)),
+    activeRuns: Number(activeRuns),
     concurrentRuns: limits.concurrent_runs,
   };
 }
@@ -557,6 +566,12 @@ export async function enqueue(
     const reservedCents = agent.maxCostCents;
     await requireProjectAllowance(store, agent.projectId, reservedCents);
     const limits = await requireWorkspaceCapacity(store);
+    if (method === "prepaid")
+      ensure(
+        (await availableCreditMicros(store)) >= reservedCents * 10000,
+        insufficientCredits,
+        402,
+      );
     const selectedKey =
       method === "prepaid"
         ? undefined

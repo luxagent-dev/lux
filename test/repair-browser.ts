@@ -149,6 +149,41 @@ try {
       viewport: { width, height: 900 },
       colorScheme: theme,
     });
+    // A GitHub restart belongs below the page title, with room before the
+    // next line of content. Closing it must leave both text columns in place.
+    const restart = await context.newPage();
+    await restart.route(/\/api\/(reviews|deployments\/github)$/, (route) =>
+      route.fulfill({
+        json: { configured: true, installations: [], rules: [] },
+      }),
+    );
+    for (const [hash, line] of [
+      ["reviews", restart.locator(".review-empty h2")],
+      ["checks", restart.getByText("Test pull requests before they merge")],
+      ["agent/" + agent.id, restart.locator(".agent-target")],
+    ] as const) {
+      await restart.goto(app.origin + "/?github=restart#" + hash);
+      const notice = restart.locator("[data-connection-restart]");
+      const retry = notice.getByRole("button", { name: "Try again" });
+      const title = restart.locator(".page-shell h1");
+      await retry.waitFor();
+      await line.waitFor();
+      await restart.evaluate(() => document.fonts.ready);
+      const heading = (await title.boundingBox())!;
+      const button = (await retry.boundingBox())!;
+      const content = (await line.boundingBox())!;
+      assert(
+        heading.y + heading.height <= (await notice.boundingBox())!.y,
+        hash,
+      );
+      assert.equal(button.x, heading.x, hash);
+      assert.equal(Math.round(content.y - button.y - button.height), 12, hash);
+      await notice.getByRole("button", { name: "Close notice" }).press("Enter");
+      await notice.waitFor({ state: "hidden" });
+      assert.equal((await title.boundingBox())!.x, heading.x);
+      assert.equal((await line.boundingBox())!.x, content.x);
+    }
+    await restart.close();
     const page = await context.newPage();
     await page.goto(app.origin + `/#agent/${agent.id}`);
     const dialog = page.getByRole("dialog");

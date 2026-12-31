@@ -20,7 +20,7 @@ import {
   testMatrix,
 } from "../scripts/test-cases.mjs";
 import { checkAccountForms } from "./account-form-layout.ts";
-import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { clerkBuildFixture, refuseClerk } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
 
@@ -267,17 +267,26 @@ async function forms({ origin, pool, token }: App) {
       viewport: { width, height: 844 },
       reducedMotion: "reduce",
     });
-    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route(`${clerk.issuer}/**`, refuseClerk);
     const page = await context.newPage();
     page.setDefaultTimeout(30_000);
-    // Notes when Next's router writes the bare address over the page.
+    // Notes when Next's router writes the bare address over the page, and every
+    // write, so a failure says which one took the page away.
     await page.addInitScript(() => {
-      const { replaceState } = History.prototype;
-      History.prototype.replaceState = function (state, unused, url) {
-        if (url === "/" && (location.hash || location.pathname !== "/"))
-          Object.assign(window, { wrote: true });
-        replaceState.call(this, state, unused, url);
-      };
+      const writes: string[] = [];
+      Object.assign(window, { writes });
+      for (const name of ["pushState", "replaceState"] as const) {
+        const write = History.prototype[name];
+        History.prototype[name] = function (state, unused, url) {
+          const from = location.pathname + location.hash;
+          writes.push(
+            `${Math.round(performance.now())} ms: ${name} ${url} over ${from}, by ${state?.__NA ? "Next" : "Lux"}, dashboard ${document.querySelector(".lux-workspace") ? "shown" : "missing"}`,
+          );
+          if (name === "replaceState" && url === "/" && from !== "/")
+            Object.assign(window, { wrote: true });
+          write.call(this, state, unused, url);
+        };
+      }
     });
     await page.goto(`${origin}/sign-in`);
     await page.waitForFunction(() => "next" in window);
@@ -321,7 +330,14 @@ async function forms({ origin, pool, token }: App) {
     }
     await started(page);
     await page.waitForTimeout(500);
-    assert.match(page.url(), /\/personal-[a-f0-9]+\/agents$/, at);
+    const writes = await page.evaluate(
+      () => (window as unknown as { writes: string[] }).writes,
+    );
+    assert.match(
+      page.url(),
+      /\/personal-[a-f0-9]+\/agents$/,
+      `${at}, at ${page.url()} after:\n${writes.join("\n")}`,
+    );
     await heading("Agents");
 
     // Back is not such a write.
@@ -724,7 +740,7 @@ async function dashboard(app: App, journey: string) {
         // Placeholders fade in, and must not do so again.
         reducedMotion: "no-preference",
       });
-      await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+      await context.route(`${clerk.issuer}/**`, refuseClerk);
       await context.addInitScript(watch);
       const page = await context.newPage();
       page.setDefaultTimeout(30_000);
@@ -1071,7 +1087,7 @@ async function checkMenu(
       colorScheme,
       reducedMotion: "reduce",
     });
-    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route(`${clerk.issuer}/**`, refuseClerk);
     await context.route("**/_next/static/**/*.js*", (route) => route.abort());
     await context.addCookies(
       [

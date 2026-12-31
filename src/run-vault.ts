@@ -10,6 +10,7 @@ import {
   isPublicApiHost,
   readApiCredentials,
 } from "./api-credentials.ts";
+import { allSettled } from "./settled.ts";
 
 const identity = (store: PostgresStore, run: Run) => ({
   lux_owner: digest(store.owner),
@@ -95,8 +96,8 @@ export async function prepareRunVault(
       run.id,
       credentials.map((credential) => credential.value),
     );
-    for (const credential of credentials)
-      await api.vaultCredential(vault.id, {
+    const save = (credential: (typeof credentials)[number]) =>
+      api.vaultCredential(vault.id, {
         name: credential.name,
         auth: {
           type: "environment_variable",
@@ -105,6 +106,9 @@ export async function prepareRunVault(
           networking: { type: "limited", allowed_hosts: credential.hosts },
         },
       });
+    // A project has at most 10 tokens.
+    if (api.savesTokensTogether) await allSettled(credentials.map(save));
+    else for (const credential of credentials) await save(credential);
     const ready = await saveVault(store, run, "ready", vault.id);
     return {
       run: ready,

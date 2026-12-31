@@ -16,10 +16,10 @@ export function generatedFileMetadata(evidence: Evidence[]) {
       sha256: e.observation.file!.sha256,
     }));
 }
+const savedFiles = (store: PostgresStore, runId: string) =>
+  store.forRun("evidence", runId, false, { evidence: "generated_file" });
 export async function listGeneratedFiles(store: PostgresStore, runId: string) {
-  return generatedFileMetadata(
-    await store.forRun("evidence", runId, false, { trace: false }),
-  );
+  return generatedFileMetadata(await savedFiles(store, runId));
 }
 export async function readGeneratedFile(store: PostgresStore, id: string) {
   const evidence = await store.get("evidence", id);
@@ -59,18 +59,19 @@ export async function retainGeneratedFiles(
   }[],
   secrets: string[],
 ) {
-  const saved = await store.forRun("evidence", run.id, false, {
-    trace: false,
-  });
+  const { sessionId } = run;
+  const files = artifacts.filter(
+    (artifact) =>
+      artifact.session_id === sessionId &&
+      artifact.turn_id === turnId &&
+      artifact.path.startsWith(directory),
+  );
+  // Most turns make no file.
+  if (!sessionId || !files.length) return;
+  const saved = await savedFiles(store, run.id);
   let count = generatedFileMetadata(saved).length;
   const skipped = new Set<string>();
-  for (const artifact of artifacts) {
-    if (
-      artifact.session_id !== run.sessionId ||
-      artifact.turn_id !== turnId ||
-      !artifact.path.startsWith(directory)
-    )
-      continue;
+  for (const artifact of files) {
     const source = `generated-file:${artifact.id}`;
     if (saved.some((item) => item.trace?.source === source)) continue;
     const name = artifact.path.slice(directory.length);
@@ -89,7 +90,7 @@ export async function retainGeneratedFiles(
       continue;
     }
     const bytes = await api.artifactFile(
-      run.sessionId,
+      sessionId,
       turnId,
       artifact.path,
       MAX_FILE_BYTES,
@@ -116,9 +117,7 @@ export async function retainGeneratedFiles(
     // The existing trace-source identity and account transaction deduplicate
     // retries, including two dispatchers that finish the same download together.
     await store.transaction(async () => {
-      const current = await store.forRun("evidence", run.id, false, {
-        trace: false,
-      });
+      const current = await savedFiles(store, run.id);
       if (current.some((item) => item.trace?.source === source)) return;
       if (generatedFileMetadata(current).length >= 4) {
         skipped.add("Only four generated files are retained per run.");
@@ -129,7 +128,7 @@ export async function retainGeneratedFiles(
         runId: run.id,
         phase: run.phase,
         kind: "generated_file",
-        contextId: run.sessionId!,
+        contextId: sessionId,
         action: { action: "Generated file", path: artifact.path },
         observation: {
           artifactId: artifact.id,
@@ -151,7 +150,7 @@ export async function retainGeneratedFiles(
           name,
           status: "completed",
           timing: "observed",
-          sessionId: run.sessionId,
+          sessionId,
           turnId,
         },
       });

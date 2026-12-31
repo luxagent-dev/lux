@@ -81,10 +81,12 @@ type Connection = {
 type Repository = { id: number; full_name: string };
 export function Reviews({
   reviewer,
+  restartNotice,
   canDecide,
   request,
   location,
 }: {
+  restartNotice?: ReactNode;
   request: RequestFn;
   location: ReviewLocation;
   reviewer?: { name: string; photo?: string | null };
@@ -330,26 +332,28 @@ export function Reviews({
               </div>
             </Popover.Content>
           </Popover>
-        ) : connection ? (
-          <div className="review-empty">
-            <h2>Connect a repository</h2>
-            <p>Choose the repositories Lux can access on GitHub.</p>
-            {connection.configured ? (
-              <a
-                href={workspaceApi(
-                  "/api/integrations/github/start?returnTo=reviews",
-                )}
-              >
-                Connect GitHub
-              </a>
-            ) : (
-              <p>
-                GitHub repository access is not configured for this Lux server.
-              </p>
-            )}
-          </div>
         ) : null}
       </header>
+      {restartNotice}
+      {connection && !connection.installations.length ? (
+        <div className="review-empty">
+          <h2>Connect a repository</h2>
+          <p>Choose the repositories Lux can access on GitHub.</p>
+          {connection.configured ? (
+            <a
+              href={workspaceApi(
+                "/api/integrations/github/start?returnTo=reviews",
+              )}
+            >
+              Connect GitHub
+            </a>
+          ) : (
+            <p>
+              GitHub repository access is not configured for this Lux server.
+            </p>
+          )}
+        </div>
+      ) : null}
       {connectionError && <ReadError {...connectionError} />}
       {repositoryError && <ReadError {...repositoryError} />}
       {error ? (

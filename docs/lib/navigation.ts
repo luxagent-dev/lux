@@ -90,6 +90,11 @@ export const navigation: NavigationGroup[] = [
             method: "PATCH",
           },
           {
+            title: "Default model",
+            href: "/api/agents#change-the-default-model",
+            method: "PATCH",
+          },
+          {
             title: "List agents",
             href: "/api/agents#list-agents",
             method: "GET",

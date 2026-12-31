@@ -91,6 +91,9 @@
     "size max(1rem,16px)": 1,
     "size min(2.25rem,17.75cqi)": 1
   },
+  "app/account-title.tsx": {
+    "heading <h1": 1
+  },
   "app/account/password/change-password.tsx": {
     "heading <h1": 1
   },
@@ -98,9 +101,6 @@
     "heading <h1": 1
   },
   "app/admin/layout.tsx": {
-    "heading <h1": 1
-  },
-  "app/alert-emails/page.tsx": {
     "heading <h1": 1
   },
   "app/auth-card.tsx": {

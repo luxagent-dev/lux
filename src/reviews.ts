@@ -3,6 +3,7 @@ import { verifyMergedPull } from "./fix-request.ts";
 import {
   reviewPublications,
   matchesPublication,
+  type PublishedPull,
 } from "./review-publications.ts";
 import { oldestReviewFirst } from "./review-order.ts";
 import * as z from "zod";
@@ -11,7 +12,7 @@ import {
   gh,
   githubClient,
   userAccessToken,
-  installationRepositoryPage,
+  installationHasRepository,
 } from "./github-deployments.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { GithubRequest } from "./github-deployments.ts";
@@ -115,26 +116,15 @@ export async function reviewGithub(
   const token = await userAccessToken(store, input.installationId);
   const key = `${store.owner}:${input.installationId}:${input.repository.toLowerCase()}`;
   const checked = permittedRepositories.get(key);
-  let permitted =
-    options.reuseCheck === true &&
-    checked !== undefined &&
-    Date.now() - checked < permittedFor;
-  for (let page = 1; !permitted && page <= 100; page++) {
-    const result = await installationRepositoryPage(
+  const permitted =
+    (options.reuseCheck === true &&
+      checked !== undefined &&
+      Date.now() - checked < permittedFor) ||
+    (await installationHasRepository(
       token,
       input.installationId,
-      page,
-    );
-    if (
-      result.repositories.some(
-        (r) => r.full_name.toLowerCase() === input.repository.toLowerCase(),
-      )
-    ) {
-      permitted = true;
-      break;
-    }
-    if (!result.hasMore) break;
-  }
+      input.repository,
+    ));
   ensure(permitted, "Choose a repository from this GitHub installation.", 403);
   if (permittedRepositories.size >= 1000) permittedRepositories.clear();
   permittedRepositories.set(
@@ -315,8 +305,33 @@ export async function decideReview(
   raw: unknown,
   store?: PostgresStore,
 ) {
-  const input = reviewDecisionSchema.parse(raw),
-    root = `/repos/${input.repository}`;
+  const input = reviewDecisionSchema.parse(raw);
+  const { message, merged } = store
+    ? await store.withLock(
+        `review:${input.repository}:${input.number}`,
+        (reader) => applyReviewDecision(api, input, reader),
+      )
+    : await applyReviewDecision(api, input);
+  // Verification takes the account lock and rechecks the publication.
+  // Release the pull request's connection before starting that transaction.
+  const started =
+    store &&
+    merged &&
+    (await verifyMergedPull(store, input.repository, merged));
+  return {
+    message,
+    ...(started !== undefined && {
+      verification: started ? "started" : "unavailable",
+    }),
+  };
+}
+
+async function applyReviewDecision(
+  api: GithubRequest,
+  input: z.infer<typeof reviewDecisionSchema>,
+  store?: Pick<PostgresStore, "owner" | "query">,
+): Promise<{ message: string; merged?: PublishedPull }> {
+  const root = `/repos/${input.repository}`;
   const [repo, pr] = await Promise.all([
     api(root).then((value) => gh.repository.parse(value)),
     api(`${root}/pulls/${input.number}`).then((value) => gh.pull.parse(value)),
@@ -409,17 +424,7 @@ export async function decideReview(
       : input.action === "deny"
         ? `Closed pull request #${input.number}.`
         : `Posted change request on pull request #${input.number}.`;
-  const merged = async () => {
-    const started =
-      store && (await verifyMergedPull(store, input.repository, pr));
-    return {
-      message,
-      ...(started !== undefined && {
-        verification: started ? "started" : "unavailable",
-      }),
-    };
-  };
-  if (input.action === "merge" && pr.merged) return merged();
+  if (input.action === "merge" && pr.merged) return { message, merged: pr };
   if (input.action === "deny" && pr.state === "closed" && !pr.merged)
     return { message };
   ensure(pr.state === "open", "This pull request is no longer open.", 409);
@@ -451,7 +456,7 @@ export async function decideReview(
       "GitHub did not merge this PR. Check its reviews, branch rules, or merge queue on GitHub.",
       409,
     );
-    return merged();
+    return { message, merged: pr };
   } else if (input.action === "deny")
     await api(`${root}/pulls/${input.number}`, "PATCH", { state: "closed" });
   else {

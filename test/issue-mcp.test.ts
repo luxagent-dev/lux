@@ -8,6 +8,7 @@ import { withApprovalStore } from "../src/issue-approver.ts";
 import {
   decideActionApproval,
   readActionApproval,
+  readApprovalPage,
 } from "../src/action-approvals.ts";
 
 test(
@@ -46,18 +47,22 @@ test(
         };
         const id = await create("project", { name: "Checkout" }),
           other = await create("project", { name: "Another" });
-        const finding = (projectId = id) =>
+        const finding = (
+          projectId = id,
+          attemptedAt = new Date().toISOString(),
+        ) =>
           create("finding", {
             projectId,
             status: "suspected",
-            verificationAutoAttemptedAt: new Date().toISOString(),
+            verificationAutoAttemptedAt: attemptedAt,
             severity: "critical",
             title: "private title",
             note: "never expose",
             runId: randomUUID(),
-            createdAt: new Date().toISOString(),
+            createdAt: attemptedAt,
           });
-        const findingId = await finding(),
+        const attemptedAt = new Date().toISOString();
+        const findingId = await finding(id, attemptedAt),
           wrong = await finding(other);
         const path = "/projects/" + id + "/issue";
         const api = (url: string, body?: object) =>
@@ -170,6 +175,21 @@ test(
           (store) => readActionApproval(store, approval),
         );
         assert.equal(request.accessName, "Codex");
+        const review = (key: string) =>
+          withApprovalStore({ owner: actor }, key, (store) =>
+            readApprovalPage(store, key),
+          );
+        const creation = await review(approval);
+        assert.equal(creation.review.question, "Create an issue");
+        assert.deepEqual(
+          creation.durations.map(({ value }) => value),
+          ["once"],
+        );
+        assert.equal(
+          creation.review.details.find(({ label }) => label === "Issue body")
+            ?.value,
+          (await preview(findingId)).result.issue.body,
+        );
         assert.equal(linear.created.length, 0);
         const approve = (
           key: string,
@@ -205,7 +225,7 @@ test(
         await approve(replacement);
         await create("run", {
           nativeCheck: { findingId },
-          createdAt: new Date(Date.now() - 1000).toISOString(),
+          createdAt: attemptedAt,
           state: "completed",
           fixResult: { status: "still_failing" },
         });
@@ -241,7 +261,31 @@ test(
             idempotencyKey: randomUUID(),
           });
         const deny = (await link(linear.existing.id)).result.approval.id;
+        const linking = await review(deny);
+        assert.equal(linking.review.question, "Link a Linear issue");
+        assert.equal(
+          linking.review.details.find(
+            ({ label }) => label === "Linear issue ID",
+          )?.value,
+          linear.existing.id,
+        );
         await approve(deny, "once", "deny");
+        const wait = (who = access) =>
+          tool("lux_get_approvals_requests_by_id_wait", { id: deny }, who);
+        let reviewer = access;
+        if (workspace) {
+          // Requesting an issue does not grant access to company approvals.
+          assert.equal((await wait()).status, 403);
+          reviewer = { ...access, id: randomUUID(), scopes: ["read", "admin"] };
+          await f.pool.query(
+            "INSERT INTO lux_customer_tokens(id,owner,name,scopes,token_hash,expires_at) VALUES($1,$2,'Reviewer',$3,$1::uuid::text,now()+interval '1 day')",
+            [reviewer.id, actor, reviewer.scopes],
+          );
+        }
+        const denied = await wait(reviewer);
+        assert.equal(denied.status, 200, JSON.stringify(denied));
+        assert.equal(denied.result.waiting, false);
+        assert.equal(denied.result.state, "denied");
         const next = (await link(linear.existing.id)).result.approval.id;
         assert.notEqual(deny, next);
         await approve(next);

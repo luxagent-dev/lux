@@ -823,40 +823,11 @@ export type PreviewBug = Pick<
   fixed?: { sha: string; picture?: Picture };
 };
 
-// One check with everything its page needs. id is a check or its run.
-export async function readPreviewCheck(store: PostgresStore, id: string) {
-  const row = (
-    await store.query(
-      `SELECT ${LISTED},context FROM lux_preview_checks WHERE owner=$1 AND (id=$2 OR run_id=$2)`,
-      [store.owner, id],
-    )
-  ).rows[0] as Check | undefined;
-  ensure(row, "Preview check not found.", 404);
-  const run = row.run_id
-    ? await store.get("run", row.run_id).catch((error: unknown) => {
-        if (error instanceof UserError && error.status === 404)
-          return undefined;
-        throw error;
-      })
-    : undefined;
-  const found = run
-    ? (await store.forRun("finding", run.id)).filter((finding) =>
-        ["suspected", "confirmed"].includes(finding.status),
-      )
-    : [];
-  const earlier =
-    row.result?.earlier ??
-    row.context?.earlierFindings.map(({ id }) => ({
-      id,
-      status: "checking" as const,
-      evidenceId: undefined,
-    })) ??
-    [];
-  const earlierFindings = await findingsById(
-    store,
-    earlier.map((item) => item.id),
+// The bugs a run found, and the later commits that may have fixed them.
+async function foundHere(store: PostgresStore, row: Check, run: Run) {
+  const found = (await store.forRun("finding", run.id)).filter((finding) =>
+    ["suspected", "confirmed"].includes(finding.status),
   );
-  // A later commit of the pull request may have fixed a bug found here.
   const later = found.length
     ? ((
         await store.query(
@@ -866,6 +837,69 @@ export async function readPreviewCheck(store: PostgresStore, id: string) {
         )
       ).rows as { sha: string; result: PreviewResult }[])
     : [];
+  return { found, later };
+}
+
+// The live view while the run works, and proof of what it opened after.
+async function latestPictures(store: PostgresStore, runId: string) {
+  const { rows } = await store.query(
+    `SELECT id FROM (SELECT id,sequence FROM lux_records WHERE owner=$1 AND kind='evidence'
+       AND data->>'runId'=$2 AND data->'observation'->>'hasScreenshot'='true'
+       ORDER BY sequence DESC LIMIT 6) latest ORDER BY sequence`,
+    [store.owner, runId],
+  );
+  return rows.map((item) => item.id as string);
+}
+
+async function pullCommits(store: PostgresStore, row: Check) {
+  if (!row.pull_number) return [];
+  const { rows } = await store.query(
+    `SELECT ${LISTED} FROM lux_preview_checks WHERE owner=$1 AND repository=$2 AND pull_number=$3
+     AND run_id IS NOT NULL ORDER BY created_at DESC LIMIT 10`,
+    [store.owner, row.repository, row.pull_number],
+  );
+  return rows as Check[];
+}
+
+// One check with everything its page needs. id is a check or its run.
+export async function readPreviewCheck(store: PostgresStore, id: string) {
+  const row = (
+    await store.query(
+      `SELECT ${LISTED},context FROM lux_preview_checks WHERE owner=$1 AND (id=$2 OR run_id=$2)`,
+      [store.owner, id],
+    )
+  ).rows[0] as Check | undefined;
+  ensure(row, "Preview check not found.", 404);
+  const earlier =
+    row.result?.earlier ??
+    row.context?.earlierFindings.map(({ id }) => ({
+      id,
+      status: "checking" as const,
+      evidenceId: undefined,
+    })) ??
+    [];
+  const savedRun = async () => {
+    const run = await store.get("run", row.run_id!).catch((error: unknown) => {
+      if (error instanceof UserError && error.status === 404) return undefined;
+      throw error;
+    });
+    if (!run) return undefined;
+    const [found, latest, cost] = await Promise.all([
+      foundHere(store, row, run),
+      latestPictures(store, run.id),
+      runCost(store, run),
+    ]);
+    return { run, ...found, latest, cost };
+  };
+  const [saved, earlierFindings, commits] = await Promise.all([
+    row.run_id ? savedRun() : undefined,
+    findingsById(
+      store,
+      earlier.map((item) => item.id),
+    ),
+    pullCommits(store, row),
+  ]);
+  const { run, found = [], later = [], latest = [], cost } = saved ?? {};
   const fixOf = (id: string) => {
     for (const check of later) {
       const item = check.result.earlier.find(
@@ -875,17 +909,6 @@ export async function readPreviewCheck(store: PostgresStore, id: string) {
     }
     return undefined;
   };
-  // The live view while the run works, and proof of what it opened after.
-  const latest = run
-    ? (
-        await store.query(
-          `SELECT id FROM (SELECT id,sequence FROM lux_records WHERE owner=$1 AND kind='evidence'
-             AND data->>'runId'=$2 AND data->'observation'->>'hasScreenshot'='true'
-             ORDER BY sequence DESC LIMIT 6) latest ORDER BY sequence`,
-          [store.owner, row.run_id],
-        )
-      ).rows.map((item) => item.id as string)
-    : [];
   const bugs = [
     ...found.map((finding) => ({
       finding,
@@ -915,16 +938,6 @@ export async function readPreviewCheck(store: PostgresStore, id: string) {
       ...(fix?.evidenceId ? [fix.evidenceId] : []),
     ]),
   ]);
-  const commits = row.pull_number
-    ? ((
-        await store.query(
-          `SELECT ${LISTED} FROM lux_preview_checks WHERE owner=$1 AND repository=$2 AND pull_number=$3
-           AND run_id IS NOT NULL ORDER BY created_at DESC LIMIT 10`,
-          [store.owner, row.repository, row.pull_number],
-        )
-      ).rows as Check[])
-    : [];
-  const cost = run && (await runCost(store, run));
   return {
     ...checkView(row),
     tests: {

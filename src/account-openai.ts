@@ -31,7 +31,7 @@ import {
   providerBudgetCents,
   runBillingMode,
 } from "./prepaid.ts";
-import { removeFindingTeamMember } from "./finding-queue.ts";
+import { memberAddresses, removeFindingTeamMember } from "./finding-queue.ts";
 import { projectRepository } from "./repository-address.ts";
 import {
   captureSessionTrace,
@@ -566,12 +566,14 @@ export async function requestAccountDeletion(store: PostgresStore) {
       });
     }
   });
+  const addresses = await memberAddresses(userId);
   for (const owner of memberOf)
     await attempt(() =>
       removeFindingTeamMember(
         new PostgresStore(owner, store.pool),
         userId,
         userId,
+        addresses,
       ),
     );
   if (failure) throw failure;

@@ -1,7 +1,7 @@
 import { logFailure } from "./observability.ts";
 import { reviewFeedback } from "./review-inputs.ts";
 import type { PostgresStore } from "./postgres.ts";
-import type { Finding, Run } from "./domain.ts";
+import type { Finding, Project, Run } from "./domain.ts";
 import { enqueue, activeRunCount } from "./hosted-runs.ts";
 import { AutomationLookupError } from "./automation-grants.ts";
 export async function enqueueAutomaticRepairs(store: PostgresStore) {
@@ -38,14 +38,22 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
     ],
   );
   const byFinding = new Map(history.rows.map((row) => [row.id, row]));
+  // Many bugs share a project. A deleted project has none to fix.
+  const projects = new Map(
+    (
+      await store.query(
+        "SELECT data FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
+        [store.owner, [...new Set(findings.map((f) => f.projectId))]],
+      )
+    ).rows.map(({ data }) => [data.id, data as Project]),
+  );
   const active = await store.active();
   let queued = 0;
   for (const finding of findings) {
     const related = byFinding.get(finding.id)!;
-    const project = await store.get("project", finding.projectId);
-    const settings = project.repairSettings;
+    const project = projects.get(finding.projectId);
     if (
-      !settings?.enabled ||
+      !project?.repairSettings?.enabled ||
       !project.repairEnabledAt ||
       finding.createdAt < project.repairEnabledAt ||
       related.attempted ||

@@ -19,6 +19,7 @@ type Schema = {
 };
 type Description = {
   "x-permission": string;
+  "x-company-token"?: string;
   "x-roles": string[];
   parameters: { name: string; in: string; required: boolean; schema: Schema }[];
   requestBody?: { content: { "application/json": { schema: Schema } } };
@@ -85,6 +86,7 @@ export function readOperation(id: string) {
     method,
     path,
     permission: found["x-permission"],
+    companyToken: found["x-company-token"],
     roles: found["x-roles"],
     fields,
   };

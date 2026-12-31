@@ -30,6 +30,7 @@ Under **End date and limits**, a schedule can end:
 - If all your run slots are taken, it waits for up to an hour.
 - If the key is missing or was refused, or you don't have enough credits for the run's cost limit, it is skipped. The agent's page says so.
 - If a [spending limit](/limits) is reached, the schedule turns off and the agent's page says why.
+- If the agent's service account can't start runs, the schedule turns off and the agent's page says why. Check that the account is active and is an Operator or Administrator, then ask a workspace administrator to set the schedule again.
 
 A run that is skipped isn't made up for later.
 

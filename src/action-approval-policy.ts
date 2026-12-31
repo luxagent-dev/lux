@@ -17,81 +17,137 @@ export const durationMilliseconds: Record<ApprovalDuration, number | null> = {
 
 // Each sensitive action an agent can ask for. Actions that change who can
 // reach the account or what it can spend are approved one at a time.
+//
+// The approval page asks the question, which can name a saved fact in braces,
+// and shows the first subject it finds under it. Text that an agent writes,
+// such as a token's name or a reason, must stay out of the question.
 export const approvalActions = {
-  "issue.write": { title: "Create or link one issue", durations: ["once"] },
+  "issue.write": {
+    title: "Create or link one issue",
+    question: "Create or link one issue",
+    durations: ["once"],
+  },
   "team.invite": {
     title: "Invite someone to a finding queue",
+    question: "Invite {Email}?",
     durations: ["once", "hour", "day", "always"],
   },
   "team.accept": {
     title: "Join a finding queue",
+    question: "Join this finding queue?",
     durations: ["once"],
   },
-  "token.create": { title: "Create an API token", durations: ["once"] },
-  "token.revoke": { title: "Revoke an API token", durations: ["once"] },
+  "token.create": {
+    title: "Create an API token",
+    question: "Create an API token?",
+    durations: ["once"],
+  },
+  "token.revoke": {
+    title: "Revoke an API token",
+    question: "Revoke this API token?",
+    subject: ["Token"],
+    durations: ["once"],
+  },
   "connection.revoke": {
     title: "Disconnect an agent application",
+    question: "Disconnect this application?",
+    subject: ["Application"],
     durations: ["once"],
   },
   "webhook.test": {
     title: "Send a test notification",
+    question: "Send a test notification?",
+    subject: ["Destination"],
     durations: ["once", "hour", "day", "always"],
     perHour: 5,
   },
   "alert.recipient": {
     title: "Email bugs to another person",
+    question: "Email bugs to {Email}?",
     durations: ["once"],
   },
   "deployment.rule": {
     title: "Run an agent after GitHub deployments",
+    question: "Run this agent after GitHub deployments?",
+    subject: ["Agent"],
     durations: ["once", "hour", "day"],
   },
-  "github.disconnect": { title: "Disconnect GitHub", durations: ["once"] },
-  "linear.disconnect": { title: "Disconnect Linear", durations: ["once"] },
+  "github.disconnect": {
+    title: "Disconnect GitHub",
+    question: "Disconnect GitHub?",
+    subject: ["GitHub account"],
+    durations: ["once"],
+  },
+  "linear.disconnect": {
+    title: "Disconnect Linear",
+    question: "Disconnect Linear?",
+    durations: ["once"],
+  },
   "support.access": {
     title: "Let Lux support read a run",
+    question: "Let Lux support read this run?",
+    subject: ["App"],
     durations: ["once"],
   },
   "operator.allowance": {
     title: "Change an account's run allowance",
+    question: "Change this account’s limits?",
+    subject: ["Account"],
     durations: ["once"],
   },
   "operator.limits": {
     title: "Change the limits that all accounts share",
+    question: "Change the limits that all accounts share?",
     durations: ["once"],
   },
   "operator.workspace_allowance": {
     title: "Change a company's run allowance",
+    question: "Change this company’s limits?",
+    subject: ["Company"],
     durations: ["once"],
   },
   "operator.workspace_sso": {
     title: "Connect a company's sign-in",
+    question: "Connect this company’s sign-in?",
+    subject: ["Company"],
     durations: ["once"],
   },
   "operator.workspace_sso_recover": {
     title: "Stop requiring a company's sign-in",
+    question: "Stop requiring this company’s sign-in?",
+    subject: ["Company"],
     durations: ["once"],
   },
   "operator.workspace_billing": {
     title: "Change a company's billing customer",
+    question: "Change this company’s billing customer?",
+    subject: ["Company"],
     durations: ["once"],
   },
   "operator.cost": {
     title: "Record a provider bill for an account",
+    question: "Record this provider bill?",
+    subject: ["Account"],
     durations: ["once"],
   },
   "operator.role": {
     title: "Change who can use Lux admin",
+    question: "Change this person’s Lux role to {New role}?",
+    subject: ["Email", "Account"],
     durations: ["once"],
   },
   "operator.remove": {
     title: "Remove someone from Lux admin",
+    question: "Remove this person from Lux admin?",
+    subject: ["Email", "Account"],
     durations: ["once"],
   },
 } as const satisfies Record<
   string,
   {
     title: string;
+    question: string;
+    subject?: readonly string[];
     durations: readonly ApprovalDuration[];
     perHour?: number;
   }

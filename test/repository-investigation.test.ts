@@ -29,7 +29,7 @@ import {
   validateAgentProject,
 } from "../src/domain.ts";
 import type { Agent, Project, Run } from "../src/domain.ts";
-import { findQuote } from "../src/code-evidence.ts";
+import { codeReader, findQuote, quotableLines } from "../src/code-evidence.ts";
 import { githubIssueReport } from "../src/github-issue.ts";
 import { publicGithub } from "./public-github.ts";
 import { newestCommit, repositoryBranches } from "../src/github-source.ts";
@@ -590,7 +590,7 @@ test("the branches of a public repository", async (t) => {
 
 test("Lux finds the quoted lines itself", () => {
   const find = (text: string, line = 1) =>
-    findQuote(SOURCE, { path: "src/total.js", line, text });
+    findQuote(quotableLines(SOURCE), { path: "src/total.js", line, text });
   assert.deepEqual(
     find("for (let i = 1; i < items.length; i++) {\nsum += items[i].price;\n"),
     {
@@ -603,6 +603,48 @@ test("Lux finds the quoted lines itself", () => {
   assert.equal(find("  return sum;", 11)!.startLine, 10, "the nearest one");
   assert.equal(find("for (let i = 0; i < items.length; i++) {"), undefined);
   assert.throws(() => find("}"), /Quote between/);
+});
+
+// Failures: a file is split and redacted again for every quote from it; a quote
+// from one file is looked up in another; a credential in a file is shown.
+test("Lux prepares a file once, however many quotes come from it", async () => {
+  let splits = 0;
+  const file = (text: string) => {
+    const value = Object(text) as string;
+    value.split = ((...args: [string]) => {
+      splits++;
+      return text.split(...args);
+    }) as typeof value.split;
+    return value;
+  };
+  const lines = Array.from({ length: 60 }, (_, i) => `const value${i} = ${i};`);
+  const files: Record<string, string> = {
+    "src/one.js": file(lines.join("\n")),
+    "src/two.js": file(`const other = "Bearer abcdefghijklmnop1234";\n`),
+  };
+  const read = codeReader(
+    { repository: "acme/shop", branch: "main", commit: "a".repeat(40) },
+    (path) => files[path],
+  );
+  const quotes = lines.map((text, i) => ({
+    path: "src/one.js",
+    line: i + 1,
+    text,
+  }));
+  const found = [...(await read(quotes)), ...(await read(quotes))];
+  assert.deepEqual(
+    found.map(({ startLine, text }) => [startLine, text]),
+    [...lines, ...lines].map((text, i) => [(i % 60) + 1, text]),
+  );
+  assert.equal(splits, 1);
+  await assert.rejects(
+    read([{ path: "src/two.js", line: 1, text: lines[0]! }]),
+    /not in src\/two\.js/,
+  );
+  const [secret] = await read([
+    { path: "src/two.js", line: 1, text: files["src/two.js"]!.toString() },
+  ]);
+  assert(!secret!.text.includes("abcdefghijklmnop1234"), secret!.text);
 });
 
 test(
