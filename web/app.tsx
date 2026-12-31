@@ -2079,6 +2079,7 @@ export function Dashboard({
       (source === "investigation" || source === "github")
     ) {
       params.set("returnTo", "create-agent");
+      params.set("restartFrom", "agents");
     } else if (source === "investigation") {
       params.set("returnTo", "repositories");
       if (route.name === "agents") params.set("restartFrom", "agents");

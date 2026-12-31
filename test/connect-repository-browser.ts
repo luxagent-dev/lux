@@ -332,8 +332,8 @@ try {
       }
       await shot("saved");
 
-      // Both GitHub actions restart on Agents. A completed connection
-      // still opens the picker on Findings.
+      // Both GitHub actions return to Create agent. Keep the Agents
+      // restart hint separate from the repository picker below.
       if (!role) {
         await page.goto(new URL("/#agents", page.url()).href);
         for (const [state, name] of [
@@ -347,7 +347,7 @@ try {
             form.getByRole("button", { name }).click(),
           ]);
           const query = new URL(request.url()).searchParams;
-          assert.equal(query.get("returnTo"), "repositories");
+          assert.equal(query.get("returnTo"), "create-agent");
           assert.equal(query.get("restartFrom"), "agents");
           await page
             .getByRole("main")
