@@ -335,6 +335,22 @@ async function readTracePages(
   let after = cursor.itemAfter;
   let complete = false;
   const deadline = Date.now() + 8000;
+  const readTurns = (turnAfter?: string | null) =>
+    api
+      .listTurns(
+        session.id,
+        {
+          limit: 100,
+          order: "asc",
+          ...(turnAfter ? { after: turnAfter } : {}),
+        },
+        { timeout: Math.max(1, deadline - Date.now()) },
+      )
+      .catch(traceReadTimeout);
+  // The turns don't depend on the items, so ask for both now.
+  const firstTurns = readTurns(cursor.turnAfter);
+  // The failure is thrown where the turns are used.
+  firstTurns.catch(() => {});
   for (let pageNumber = 0; pageNumber < 4; pageNumber++) {
     if (Date.now() >= deadline) return false;
     const before = after;
@@ -497,17 +513,7 @@ async function readTracePages(
   for (let pageNumber = 0; pageNumber < 4; pageNumber++) {
     if (Date.now() >= deadline) return false;
     const before = turnAfter;
-    const page = await api
-      .listTurns(
-        session.id,
-        {
-          limit: 100,
-          order: "asc",
-          ...(turnAfter ? { after: turnAfter } : {}),
-        },
-        { timeout: Math.max(1, deadline - Date.now()) },
-      )
-      .catch(traceReadTimeout);
+    const page = await (pageNumber ? readTurns(turnAfter) : firstTurns);
     if (!page) return false;
     let pending = false;
     for (const turn of page.data) {
