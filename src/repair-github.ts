@@ -260,13 +260,8 @@ async function commitCredit(
   const signAsApp =
     run.snapshot.project.repairSettings?.installationId &&
     (!requester ||
-      (
-        await Promise.all(
-          [baseBranch, run.repair!.branch].map((branch) =>
-            requiresSignature(api, prefix, branch),
-          ),
-        )
-      ).includes(true));
+      (await requiresSignature(api, prefix, baseBranch)) ||
+      (await requiresSignature(api, prefix, run.repair!.branch)));
   const coauthor = signAsApp ? requester : requester && LUX_AUTHOR;
   return {
     identities: signAsApp
