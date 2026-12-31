@@ -235,20 +235,34 @@ export async function dueSchedules(tick: number) {
        SELECT *, (NOT blocked AND place<=slots) OR
          (waiting IS NULL AND place=min(place) FILTER (WHERE waiting IS NULL) OVER (PARTITION BY owner)) AS priority
        FROM queues
+     ), shares AS (
+       -- A full workspace needs a check both to enter a wait and to renew
+       -- it. Keep those rows in the same rotation across that transition.
+       SELECT *, (slots<=0 AND priority) OR (NOT priority AND waiting IS NOT NULL) AS renewal
+       FROM ranked
      ), rotation AS (
        -- Rotate whole workspace queues for starts. Rotate individual rows
        -- for renewals, which cannot take a slot ahead of an omitted retry.
        SELECT *,rank() OVER (PARTITION BY priority ORDER BY owner) - 1 AS start_pos,
          row_number() OVER (PARTITION BY priority ORDER BY owner,place)-1 AS pos,
+         row_number() OVER (PARTITION BY renewal ORDER BY owner,place)-1 AS renewal_pos,
+         count(*) FILTER (WHERE renewal) OVER () AS renewals,
          count(*) FILTER (WHERE priority) OVER () AS needed,
          count(*) OVER (PARTITION BY priority) AS total,
          CASE WHEN bool_or(timed OR waiting IS NOT NULL) OVER () THEN 1 ELSE 2 END AS visits
-       FROM ranked
-     ), selected AS (
-       SELECT *, $1::bigint / greatest(1,(needed+$2-1)/$2) AS cycle
+       FROM shares
+     ), budget AS (
+       -- Even a full batch of apparent starts can fail directory checks.
+       -- Reserve at most two checks and give unused places back to starts.
+       SELECT *, $2-least(2,renewals) AS starts
        FROM rotation
-       ORDER BY priority DESC,
-         CASE WHEN priority THEN (start_pos+$1::bigint*$2) % total
+     ), selected AS (
+       SELECT *, $1::bigint / greatest(1,(needed+starts-1)/starts) AS cycle
+       FROM budget
+       ORDER BY (needed>starts AND renewal AND
+           (renewal_pos+$1::bigint*2) % greatest(1,renewals)<2) DESC,
+         priority DESC,
+         CASE WHEN priority THEN (start_pos+$1::bigint*starts) % total
            ELSE (pos+($1::bigint/visits)*greatest(0,$2-needed)) % total END,place
        LIMIT $2
      )
