@@ -192,9 +192,11 @@ export async function dueSchedules(tick: number) {
     id: string;
     defer: boolean;
     cycle: string;
+    standby: boolean;
+    directory: boolean;
   }>(
     `WITH due AS (
-       SELECT owner,id,sequence,data->>'projectId' AS project_id,
+       SELECT owner,id,sequence,data->>'projectId' AS project_id,data ? 'automationId' AS delegated,
          data->>'execution' IS DISTINCT FROM 'local_worker' AS hosted,
          (data->>'nextRunAt')::bigint AS due,
          (data->>'scheduleWaitingSince')::bigint AS waiting,
@@ -216,24 +218,30 @@ export async function dueSchedules(tick: number) {
          ON a.owner=p.owner AND a.project_id=p.project_id AND r.settled_at IS NULL
        WHERE p.concurrent_runs IS NOT NULL
        GROUP BY p.owner,p.project_id,p.concurrent_runs
+     ), platform AS MATERIALIZED (
+       SELECT coalesce((SELECT concurrent_runs FROM lux_platform_limits WHERE owner=$5),$3)
+         - (${HOSTED_RUN_COUNT_SQL}) AS hosted_free
      ), candidates AS (
-       SELECT due.*,coalesce(row_number() OVER (
+       SELECT due.*,coalesce(free<=0,false) AS project_saturated,coalesce(row_number() OVER (
          PARTITION BY owner,project_id,hosted ORDER BY coalesce(waiting,due),sequence
        )>free,false) AS project_full
        FROM due LEFT JOIN projects USING(owner,project_id)
      ), capacity AS (
+       -- Separate limits already reached from slots that earlier rows
+       -- might use. Only the former can safely skip a start opportunity.
        SELECT candidates.*,slots,
+         slots<=0 OR project_saturated OR (hosted AND hosted_free<=0) AS saturated,
          project_full OR (hosted AND row_number() OVER (
            PARTITION BY owner,hosted ORDER BY project_full,coalesce(waiting,due),sequence
-         )>coalesce((SELECT concurrent_runs FROM lux_platform_limits WHERE owner=$5),$3)
-           - (${HOSTED_RUN_COUNT_SQL})) AS blocked
-       FROM candidates JOIN workspaces USING(owner)
+         )>hosted_free) AS blocked
+       FROM candidates JOIN workspaces USING(owner) CROSS JOIN platform
      ), queues AS (
        SELECT *,row_number() OVER (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence) AS place
        FROM capacity
      ), ranked AS (
        SELECT *, (NOT blocked AND place<=slots) OR
-         (waiting IS NULL AND place=min(place) FILTER (WHERE waiting IS NULL) OVER (PARTITION BY owner)) AS priority
+         (NOT saturated AND waiting IS NULL AND place=min(place)
+           FILTER (WHERE waiting IS NULL AND NOT saturated) OVER (PARTITION BY owner)) AS priority
        FROM queues
      ), rotation AS (
        -- Rotate whole workspace queues for starts. Rotate individual rows
@@ -244,30 +252,56 @@ export async function dueSchedules(tick: number) {
          count(*) OVER (PARTITION BY priority) AS total,
          CASE WHEN bool_or(timed OR waiting IS NOT NULL) OVER () THEN 1 ELSE 2 END AS visits
        FROM ranked
-     ), selected AS (
-       SELECT *, $1::bigint / greatest(1,(needed+$2-1)/$2) AS cycle
+     ), ranked_batch AS (
+       SELECT *, $1::bigint / greatest(1,(needed+$2-1)/$2) AS cycle,
+         row_number() OVER (ORDER BY priority DESC,
+           CASE WHEN priority THEN (start_pos+$1::bigint*$2) % total
+             ELSE (pos+($1::bigint/visits)*greatest(0,$2-needed)) % total END,place) AS position
        FROM rotation
-       ORDER BY priority DESC,
-         CASE WHEN priority THEN (start_pos+$1::bigint*$2) % total
-           ELSE (pos+($1::bigint/visits)*greatest(0,$2-needed)) % total END,place
-       LIMIT $2
+     ), options AS (
+       SELECT *,position>$2 AS standby,
+         delegated AND EXISTS (
+           SELECT FROM lux_workspace_directory d JOIN lux_automation_grants g USING(owner)
+           WHERE d.owner=ranked_batch.owner AND d.enabled AND g.agent_id=ranked_batch.id
+             AND g.actor NOT LIKE 'service:%'
+         ) AS directory
+       FROM ranked_batch
+       -- A shrinking queue can skip a retry twice even when the remaining
+       -- rows fit in two ticks. Keep a wait-only check available if the
+       -- next minute would take a timed retry past its two-minute cutoff.
+       WHERE position<=$2 OR (saturated AND (
+         slots<=0 OR total>2*($2-needed)
+         OR (timed AND waiting IS NOT NULL AND due<$6)
+       ))
+     ), selected AS (
+       -- Keep the oldest two waits for normal overflow. Beyond those,
+       -- replacements only help if they do not need the failing directory.
+       SELECT * FROM options
+       ORDER BY standby, (directory AND row_number() OVER (
+         PARTITION BY standby ORDER BY due,sequence)>2),due,sequence
+       LIMIT $2*2
      )
-     SELECT owner,id,cycle,place>row_number() OVER (PARTITION BY owner ORDER BY place) AS defer
-     FROM selected ORDER BY owner,place`,
+     SELECT owner,id,cycle,standby,directory,
+       standby OR place>row_number() OVER (PARTITION BY owner,standby ORDER BY place) AS defer
+     FROM selected ORDER BY standby,CASE WHEN standby THEN due END,CASE WHEN standby THEN sequence END,owner,place`,
     [
       tick,
       20,
       DEFAULT_PLATFORM_LIMITS.concurrentRuns,
       DEFAULT_ACCOUNT_LIMITS.concurrentRuns,
       PLATFORM_OWNER,
+      Date.now() - 60000,
     ],
   );
   // Rotate first use of the directory budget without changing admission order.
-  const owners = [...new Set(result.rows.map((row) => row.owner))];
+  const primary = result.rows.filter((row) => !row.standby);
+  const owners = [...new Set(primary.map((row) => row.owner))];
   if (owners.length < 2) return result.rows;
   const first = owners[Number(result.rows[0]!.cycle) % owners.length];
   const index = result.rows.findIndex((row) => row.owner === first);
-  return result.rows.slice(index).concat(result.rows.slice(0, index));
+  return primary
+    .slice(index)
+    .concat(primary.slice(0, index), result.rows.slice(primary.length));
 }
 
 export async function automationOwners(
