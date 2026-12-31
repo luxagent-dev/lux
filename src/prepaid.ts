@@ -3,6 +3,7 @@ import { MODEL, UserError, ensure } from "./domain.ts";
 import { modelProvider, PROVIDERS } from "./models.ts";
 import type { Run, PaymentMethod } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
+import { claimTogether } from "./settled.ts";
 import { workerCharge } from "./costs.ts";
 import { coverBudgetOverrun } from "./billing.ts";
 import { dailyCreditMicros, platformLimits } from "./platform-limits.ts";
@@ -341,6 +342,8 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
   });
 }
 
+type UsageEvent = { transaction_id: string; event: unknown; attempts: number };
+
 // A usage event is pending until Metronome accepts it (delivered) or its last
 // allowed attempt fails (failed). Each attempt first moves the event's next
 // attempt to its retry time, so an attempt cut short is retried later rather
@@ -356,7 +359,7 @@ export async function deliverPrepaidUsage(store: PostgresStore, limit = 3) {
       `Delivery stopped after ${DELIVERY_ATTEMPTS} attempts.`,
     ],
   );
-  for (let index = 0; index < limit; index++) {
+  const claim = async () => {
     const claimed = await store.query(
       `WITH due AS (
          SELECT transaction_id FROM lux_metronome_usage_events
@@ -370,8 +373,10 @@ export async function deliverPrepaidUsage(store: PostgresStore, limit = 3) {
        RETURNING e.transaction_id,e.event,e.attempts`,
       [DELIVERY_ATTEMPTS, DELIVERY_RETRY_SECONDS],
     );
-    const row = claimed.rows[0];
-    if (!row) return;
+    return claimed.rows[0] as UsageEvent | undefined;
+  };
+  // Each event is a separate charge, so one slow answer holds up no other.
+  await claimTogether(limit, claim, async (row) => {
     let error: string | undefined;
     let cause: unknown;
     if (!process.env.METRONOME_API_TOKEN)
@@ -399,7 +404,7 @@ export async function deliverPrepaidUsage(store: PostgresStore, limit = 3) {
          WHERE transaction_id=$1 AND status='pending'`,
         [row.transaction_id],
       );
-      continue;
+      return;
     }
     const final = row.attempts >= DELIVERY_ATTEMPTS;
     await store.query(
@@ -416,5 +421,5 @@ export async function deliverPrepaidUsage(store: PostgresStore, limit = 3) {
       error,
       ...(cause ? [cause] : []),
     );
-  }
+  });
 }

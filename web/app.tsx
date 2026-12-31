@@ -981,9 +981,10 @@ export function Dashboard({
               ?.slice("#run/".length)
           : undefined;
       if (!id || !/^[\w-]+$/.test(id)) return;
-      const current = routeRef.current;
-      if (current.name === "run" && current.id === id) return;
       timer = window.setTimeout(() => {
+        // A click can focus the link and consume its preload before this fires.
+        const current = routeRef.current;
+        if (current.name === "run" && current.id === id) return;
         const saved = runPreloads.current;
         const existing = saved.get(id);
         if (existing && Date.now() - existing.at < RUN_PRELOAD_MS) return;

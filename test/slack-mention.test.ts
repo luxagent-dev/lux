@@ -9,6 +9,7 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 import { saveConnectedWebhook } from "../src/outgoing-webhook.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { answerSlackEvent, answerSlackMention } from "../src/slack-mention.ts";
+import { typedAddressMessage } from "../src/repository-address.ts";
 
 test("each Slack answer goes to its readers", async () => {
   const database = await performanceDatabase();
@@ -197,6 +198,18 @@ test("each Slack answer goes to its readers", async () => {
       assert.equal(only!.body.user, "U111");
       assert.equal(only!.body.thread_ts, expected);
       assert.match(only!.body.text, /Monthly spending limit/);
+    }
+    for (const link of [
+      "<http://readme.md|readme.md>",
+      "<http://1.0.0.5|1.5>",
+      "<http://github.com/acme|github.com/acme>",
+      "<http://localhost:3000|localhost:3000>",
+    ]) {
+      const sent = await signed(
+        { text: `<@U999> launch ${link}`, ts: `1700000000.${++sequence}` },
+        "synthetic",
+      );
+      assert.equal(sent[1]?.body.text, typedAddressMessage, link);
     }
     assert.deepEqual(await signed({ bot_id: "B1" }, "synthetic"), []);
     await assert.rejects(signed({}, "other"), /Slack request is invalid/);
