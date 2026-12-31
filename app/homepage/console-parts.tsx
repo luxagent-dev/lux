@@ -31,7 +31,7 @@ export type ConsoleState = {
   go: Go;
   back: () => void;
   /** Moves a finding to another state. */
-  move: (id: string, status: FindingStatus) => void;
+  move: (id: string, status: FindingStatus, reason?: string) => void;
   /** Findings marked fixed, until Lux has checked them. */
   waiting: string[];
   markFixed: (id: string, on: boolean) => void;
@@ -85,8 +85,12 @@ export function ListMark({
   const state = stateOf(status, checking);
   return (
     <span
+      role="img"
+      aria-label={state.name}
+      tabIndex={0}
+      data-finding-status
       data-tip={state.name}
-      className="relative flex h-5 items-center justify-end gap-1 whitespace-nowrap"
+      className="relative flex h-5 min-w-8 items-center justify-end gap-1 justify-self-end whitespace-nowrap"
     >
       <FindingStateMark state={state} />
       <span className="text-[max(0.75rem,12px)] text-[#a4a4a2] lg:[@media(hover:hover)]:sr-only">
@@ -382,7 +386,7 @@ export function Button({
       type={submit ? "submit" : "button"}
       disabled={disabled}
       onClick={onClick}
-      className={`flex h-[2.125rem] cursor-pointer items-center justify-center whitespace-nowrap rounded-[0.5rem] border px-3 font-medium transition active:scale-[0.98] disabled:cursor-default disabled:opacity-50 max-lg:h-10 ${
+      className={`flex h-[2.125rem] cursor-pointer items-center justify-center whitespace-nowrap rounded-[0.5rem] border px-3 font-medium transition active:scale-[0.98] disabled:cursor-default disabled:opacity-50 max-lg:h-11 ${
         strong
           ? "border-transparent bg-cream text-[#141414] hover:bg-white"
           : "border-white/[0.1] bg-white/[0.04] text-[#e0e0de] hover:border-white/[0.22] hover:text-white"

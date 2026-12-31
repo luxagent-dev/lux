@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FindingStateMark } from "../../web/finding-state-mark.tsx";
 import type { Finding, FindingStatus, Fixed } from "./content/types.ts";
-import { Dialog } from "./console-dialog.tsx";
+import { Dialog, Field } from "./console-dialog.tsx";
 import {
   Button,
   FixMark,
@@ -20,7 +20,7 @@ const more = (
     type="button"
     aria-label="More actions"
     data-tip="More actions"
-    className="relative flex size-[2.125rem] cursor-pointer items-center justify-center rounded-[0.5rem] text-[#a4a4a2] transition-colors hover:bg-white/[0.06] hover:text-white data-[state=open]:bg-white/[0.06] data-[state=open]:text-white max-lg:size-10"
+    className="relative flex size-[2.125rem] cursor-pointer items-center justify-center rounded-[0.5rem] text-[#a4a4a2] transition-colors hover:bg-white/[0.06] hover:text-white data-[state=open]:bg-white/[0.06] data-[state=open]:text-white max-lg:size-11"
   >
     <Icon name="more" className="size-[1.125rem]" />
   </button>
@@ -34,11 +34,12 @@ export function FindingActions({
   finding: Finding;
   app: ConsoleState;
 }) {
+  const [reason, setReason] = useState<string>();
   const issue = app.issues[f.id];
   const waiting = app.waiting.includes(f.id);
-  const open = f.status !== "fixed" && !f.closed;
+  const open = stateOf(f.status).category === "open";
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="finding-actions flex flex-wrap items-center gap-2">
       {f.fix ? (
         <Button strong onClick={() => app.go(`reviews/${f.id}`)}>
           Review fix
@@ -59,17 +60,21 @@ export function FindingActions({
           <button
             type="button"
             aria-label={`State: ${stateOf(f.status).name}`}
-            className="flex h-[2.125rem] cursor-pointer items-center gap-2 whitespace-nowrap rounded-[0.5rem] border border-white/[0.1] bg-white/[0.04] px-3 font-medium text-[#e0e0de] transition hover:border-white/[0.22] hover:text-white max-lg:h-11"
+            className="flex h-[2.125rem] cursor-pointer items-center gap-2 whitespace-nowrap rounded-[0.5rem] border border-white/[0.1] bg-white/[0.04] px-3 font-medium text-[#ededeb] transition hover:border-white/[0.22] hover:text-white max-lg:h-11"
           >
             <FindingStateMark state={stateOf(f.status)} />
             {stateOf(f.status).name}
-            <Icon name="open" className="size-[0.875rem] text-[#8a8a8a]" />
+            <Icon name="open" className="size-[0.875rem] text-[#858585]" />
           </button>
         }
       >
         <MenuChoices
           value={f.status}
-          onChange={(to) => app.move(f.id, to as FindingStatus)}
+          onChange={(to) =>
+            to === "invalid"
+              ? setReason("")
+              : app.move(f.id, to as FindingStatus)
+          }
           choices={STATUSES.map((value) => ({
             value,
             name: stateOf(value).name,
@@ -77,12 +82,39 @@ export function FindingActions({
         />
       </Menu>
       {/* on a pull request the next commit is the check, so there is nothing to mark */}
-      {f.fix && open && (
+      {open && (
         <Menu label="More actions" trigger={more}>
-          <MenuItem onSelect={() => app.markFixed(f.id, !waiting)}>
-            {waiting ? "Undo mark fixed" : "Mark fixed"}
+          {f.fix && (
+            <MenuItem
+              icon="check"
+              onSelect={() => app.markFixed(f.id, !waiting)}
+            >
+              {waiting ? "Undo mark fixed" : "Mark fixed"}
+            </MenuItem>
+          )}
+          <MenuItem icon="close" onSelect={() => setReason("")}>
+            Not a bug
           </MenuItem>
         </Menu>
+      )}
+      {reason !== undefined && (
+        <Dialog
+          title="Not a bug"
+          text="Lux agents will treat this behavior as expected and stop reporting it."
+          confirm="Mark not a bug"
+          ready={!!reason.trim()}
+          onConfirm={() => app.move(f.id, "invalid", reason.trim())}
+          onClose={() => setReason(undefined)}
+        >
+          <Field
+            label="Why is this expected?"
+            required
+            autoFocus
+            maxLength={2000}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </Dialog>
       )}
       {issue && <span className="px-1 text-[#a4a4a2]">{issue} in Linear</span>}
     </div>

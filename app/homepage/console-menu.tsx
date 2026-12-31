@@ -13,7 +13,7 @@ const landing = () =>
 /* The one menu of the console. Everything that opens a list of choices uses it. */
 
 const item =
-  "flex h-[2.125rem] cursor-pointer select-none items-center gap-[0.625rem] whitespace-nowrap rounded-[0.375rem] px-2 text-[#d0d0ce] outline-none data-[highlighted]:bg-white/[0.07] data-[highlighted]:text-white max-lg:h-11";
+  "flex h-[2.125rem] cursor-pointer select-none items-center gap-[0.625rem] whitespace-nowrap rounded-[0.375rem] px-2 text-[#c4c4c2] outline-none data-[highlighted]:bg-white/[0.07] data-[highlighted]:text-white max-lg:h-11";
 
 export function Menu({
   trigger,
@@ -43,12 +43,38 @@ export function Menu({
           collisionPadding={8}
           loop
           onCloseAutoFocus={(e) => !keepFocus && e.preventDefault()}
-          className={`menu z-50 rounded-[0.5rem] border border-white/[0.1] bg-[#171717] p-1 font-ui text-[max(0.8125rem,13px)] shadow-[0_0.75rem_2rem_rgb(0_0_0/0.45)] max-lg:text-[0.9375rem] ${className}`}
+          className={`menu z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto rounded-[0.5rem] border border-white/[0.1] bg-[#171717] p-1 font-ui text-[max(0.8125rem,13px)] shadow-[0_0.75rem_2rem_rgb(0_0_0/0.45)] max-lg:text-[0.9375rem] ${className}`}
         >
           {children}
         </Dropdown.Content>
       </Dropdown.Portal>
     </Dropdown.Root>
+  );
+}
+
+export function Submenu({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <Dropdown.Sub>
+      <Dropdown.SubTrigger className={item}>
+        {label}
+        <Icon name="chevron" className="ml-auto size-4 text-[#858585]" />
+      </Dropdown.SubTrigger>
+      <Dropdown.Portal container={landing()}>
+        <Dropdown.SubContent
+          collisionPadding={8}
+          sideOffset={4}
+          className="menu z-50 rounded-[0.5rem] border border-white/[0.1] bg-[#171717] p-1 font-ui text-[max(0.8125rem,13px)] shadow-[0_0.75rem_2rem_rgb(0_0_0/0.45)] max-lg:text-[0.9375rem]"
+        >
+          {children}
+        </Dropdown.SubContent>
+      </Dropdown.Portal>
+    </Dropdown.Sub>
   );
 }
 
