@@ -205,9 +205,13 @@ export async function dueSchedules(tick: number) {
        WHERE kind='agent' AND data->>'archivedAt' IS NULL
          AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
          AND (data->>'nextRunAt')::bigint<=extract(epoch FROM now())*1000
+     ), unfinished AS MATERIALIZED (
+       -- Use lux_runs_unfinished once for both workspace slots and branches.
+       SELECT owner,kind,data FROM lux_records WHERE kind='run'
+         AND data->>'state' NOT IN ('completed','stopped','failed')
      ), workspaces AS MATERIALIZED (
        SELECT w.owner,least(coalesce(l.concurrent_runs,$4),coalesce(a.concurrent_runs,$4))
-         - (${activeRunCountSql("w.owner")}) AS slots
+         - (${activeRunCountSql("w.owner", "unfinished")}) AS slots
        FROM (SELECT DISTINCT owner FROM due) w
        LEFT JOIN lux_limits l USING(owner) LEFT JOIN lux_allowances a USING(owner)
      ), projects AS (
@@ -229,8 +233,8 @@ export async function dueSchedules(tick: number) {
          r.data#>>'{snapshot,agent,branch}',nullif(r.data#>>'{investigation,branch}','HEAD'),''
        )) AS names
        FROM (SELECT DISTINCT owner,repository FROM targets WHERE repository IS NOT NULL) t
-       JOIN lux_records r USING(owner)
-       WHERE r.kind='run' AND r.data->>'state'=ANY($6::text[])
+       JOIN unfinished r USING(owner)
+       WHERE r.data->>'state'=ANY($6::text[])
          AND NOT (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NOT NULL)
          AND lower(r.data#>>'{snapshot,project,origin}')=t.repository
          AND r.data#>'{snapshot,project,privateRepository}' IS NULL

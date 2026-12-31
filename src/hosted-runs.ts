@@ -426,9 +426,12 @@ export function hostedServiceCheck() {
   };
 }
 
-export function activeRunCountSql(owner: "$1" | "w.owner") {
+export function activeRunCountSql(
+  owner: "$1" | "w.owner",
+  runs: "lux_records" | "unfinished" = "lux_records",
+) {
   return `SELECT (SELECT count(*) FROM lux_jobs WHERE owner=${owner} AND state NOT IN ('retired','blocked'))
-        + (SELECT count(*) FROM lux_records WHERE owner=${owner} AND kind='run'
+        + (SELECT count(*) FROM ${runs} WHERE owner=${owner} AND kind='run'
           AND ${NATIVE_RUN_SQL}
           AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))`;
 }
