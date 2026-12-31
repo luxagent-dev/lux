@@ -372,6 +372,8 @@ export async function runIssueAction(
   id: string,
   input: unknown,
   authorize?: (confirmed: boolean) => Promise<void>,
+  // Rechecks queue membership before each provider write or saved link.
+  checkMember?: () => Promise<void>,
 ) {
   const action = issueActionInput.extend(jiraRecoveryInput.shape).parse(input);
   const { route, issue, link, preview, pending, confirmed } =
@@ -388,6 +390,7 @@ export async function runIssueAction(
   );
   const validate = async () => {
     await requireWorkspaceGrant(store);
+    await checkMember?.();
     const latest = await previewIssue(store, id, action.findingId);
     await authorize?.(latest.confirmed);
     ensure(

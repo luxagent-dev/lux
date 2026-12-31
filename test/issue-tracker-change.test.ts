@@ -159,7 +159,62 @@ test(
         assert.equal(second.data.key, "FW-12");
       },
     );
+    const invite = await call("/findings/team/invites", "POST", {
+      email: member + "@example.test",
+      role: "member",
+    });
+    const joined = await call(
+      "/findings/team/invites/accept",
+      "POST",
+      { token: new URL(invite.data.inviteUrl).searchParams.get("token") },
+      member,
+    );
+    assert.equal(joined.status, 200, JSON.stringify(joined.data));
     await choose("linear");
+    await t.test(
+      "a queue member files in the tracker the owner chose",
+      async () => {
+        const id = await finding();
+        const result = await file(id, member);
+        assert.equal(result.status, 200, JSON.stringify(result.data));
+        assert.equal(linear.created.at(-1)!.team.id, linear.team.id);
+        assert.equal((await file(id, "user_outside")).status, 404);
+        // Settings and project lists stay with the owner.
+        assert.equal(
+          (await call(base + "-tracking", "GET", undefined, member)).status,
+          404,
+        );
+        const late = await finding();
+        const created = linear.created.length;
+        const shown = await call(
+          base + "-preview",
+          "POST",
+          { findingId: late },
+          member,
+        );
+        const transport = globalThis.fetch;
+        globalThis.fetch = async (input, init) => {
+          // Lose membership after the request starts and before it reserves.
+          await f.pool.query(
+            "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+            [owner, member],
+          );
+          return transport(input, init);
+        };
+        try {
+          const refused = await call(
+            base,
+            "POST",
+            { findingId: late, preview: shown.data.preview },
+            member,
+          );
+          assert.equal(refused.status, 404, JSON.stringify(refused.data));
+        } finally {
+          globalThis.fetch = transport;
+        }
+        assert.equal(linear.created.length, created);
+      },
+    );
     const lost = await finding(),
       missing = await finding();
     linear.loseNextResponse();
