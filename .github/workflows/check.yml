@@ -47,11 +47,12 @@ jobs:
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           LUX_CI_ADMITTED_AT: ${{ steps.start.outputs.at }}
           GH_TOKEN: ${{ github.token }}
-      # These reports are for contributors. A full quota must not fail the check.
-      - uses: actions/upload-artifact@v4
-        if: always() && runner.environment == 'github-hosted' && github.event.pull_request.base.ref == 'dev'
+      # Forgejo on the Mac mini uses the same Ubuntu label as GitHub.
+      # A report upload failure must leave the validation result intact.
+      - uses: ./.github/actions/store
+        if: always() && github.event.pull_request.base.ref == 'dev' && github.server_url != 'https://github.com'
         continue-on-error: true
-        with:
+        with: &feedback
           name: ci-feedback-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             test-results/ci-budget.json
@@ -59,6 +60,10 @@ jobs:
             test-results/suite-unit.json
             test-results/failures-unit.json
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event.pull_request.base.ref == 'dev' && github.server_url == 'https://github.com'
+        continue-on-error: true
+        with: *feedback
   receipt:
     if: github.event_name == 'push'
     runs-on: ${{ github.server_url == 'https://github.com' && (vars.LUX_QUEUE_RUNNER || 'lux-mini-control') || 'ubuntu-24.04' }}

@@ -43,16 +43,47 @@ test("pull request jobs use hosted Ubuntu and read only what they need", () => {
     );
     assert.equal(job.environment, undefined, name);
     for (const step of job.steps) {
-      assert.notEqual(step.uses, "./.github/actions/store", name);
+      if (step.uses === "./.github/actions/store")
+        assert.equal(name, "validation");
       if (step.uses?.startsWith("actions/checkout@"))
         assert.equal(step.with["persist-credentials"], false, name);
     }
   }
-  const upload = check.jobs.validation.steps.find((step: { uses?: string }) =>
-    step.uses?.startsWith("actions/upload-artifact@"),
+});
+
+test("dev feedback goes to the workflow host even when validation fails", () => {
+  const reports = check.jobs.validation.steps.filter(
+    (step: { uses?: string }) =>
+      step.uses === "./.github/actions/store" ||
+      step.uses?.startsWith("actions/upload-artifact@"),
   );
-  assert.equal(upload["continue-on-error"], true);
-  assert.equal(upload.with["retention-days"], 14);
+  assert.equal(reports.length, 2);
+  const [backup, hosted] = reports;
+  assert.equal(backup.uses, "./.github/actions/store");
+  assert.equal(hosted.uses, "actions/upload-artifact@v4");
+  const dev = "always() && github.event.pull_request.base.ref == 'dev'";
+  assert.equal(
+    backup.if,
+    `${dev} && github.server_url != 'https://github.com'`,
+  );
+  assert.equal(
+    hosted.if,
+    `${dev} && github.server_url == 'https://github.com'`,
+  );
+  for (const step of reports) {
+    assert.equal(step["continue-on-error"], true);
+    assert.deepEqual(step.with, {
+      name: "ci-feedback-${{ github.run_id }}-${{ github.run_attempt }}",
+      path: [
+        "test-results/ci-budget.json",
+        "test-results/ci-feedback.json",
+        "test-results/suite-unit.json",
+        "test-results/failures-unit.json",
+        "",
+      ].join("\n"),
+      "retention-days": 14,
+    });
+  }
 });
 
 test("only main pushes use the queue runner and publish a receipt", () => {
