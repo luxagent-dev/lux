@@ -1,4 +1,5 @@
 import { admissionTransaction } from "./repository-admission.ts";
+import { projectRepository } from "./repository-address.ts";
 import { isAccountDeleted, isPersonRemoved } from "./account-status.ts";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
@@ -60,6 +61,7 @@ const authorityInput = z
 const reasonInput = z
   .object({
     kind: z.enum(ADMISSION_REASONS),
+    branchWait: z.literal(true).optional(),
     runId: z.uuid().optional(),
     agentName: z.string().max(200).optional(),
   })
@@ -411,6 +413,7 @@ export async function startQueuedRun(
       );
       return;
     }
+    let branchWait = reasonInput.parse(row.reason).branchWait;
     try {
       const agent = await store.get("agent", agentId),
         project = await store.get("project", agent.projectId);
@@ -422,9 +425,23 @@ export async function startQueuedRun(
         "Agent settings changed. Review them and request this start again.",
         409,
       );
-      const run = await withAuthority(store, row, () =>
-        start(store, agentId, requestInput.parse(row.request)),
-      );
+      // A schedule may start before the queue is swept. Keep a request
+      // delayed by its branch, even if it also had to wait for a slot.
+      // A capacity wait alone still has the usual busy-agent check.
+      if (
+        queued.reason === "scope" &&
+        !project.privateRepository &&
+        projectRepository(project)
+      )
+        branchWait = true;
+      const run = await withAuthority(store, row, async () => {
+        if (branchWait) {
+          const own = (await store.active()).find((r) => r.agentId === agentId);
+          if (own)
+            throw new ScopeConflictError(own.id, own.snapshot.agent.name);
+        }
+        return start(store, agentId, requestInput.parse(row.request));
+      });
       await end(store, row, undefined, run.id);
       return { kind: "started" as const, run };
     } catch (error) {
@@ -432,7 +449,7 @@ export async function startQueuedRun(
       if (reason) {
         await store.query(
           "UPDATE lux_run_admissions SET reason=$3,failures=0,last_attempt_at=now(),next_attempt_at=now()+interval '15 seconds' WHERE owner=$1 AND id=$2",
-          [store.owner, row.id, reason],
+          [store.owner, row.id, { ...reason, branchWait }],
         );
         await publish(store, { ...row, reason });
         return;
@@ -440,8 +457,8 @@ export async function startQueuedRun(
       const transient = !(error instanceof UserError) || error.status >= 500;
       if (transient && row.failures < 4) {
         const retried = await store.query(
-          'UPDATE lux_run_admissions SET reason=\'{"kind":"retry"}\',failures=failures+1,last_attempt_at=now(),next_attempt_at=now()+make_interval(secs=>LEAST(300,15*power(2,failures)::int)) WHERE owner=$1 AND id=$2 RETURNING *',
-          [store.owner, row.id],
+          "UPDATE lux_run_admissions SET reason=$3,failures=failures+1,last_attempt_at=now(),next_attempt_at=now()+make_interval(secs=>LEAST(300,15*power(2,failures)::int)) WHERE owner=$1 AND id=$2 RETURNING *",
+          [store.owner, row.id, { kind: "retry", branchWait }],
         );
         await publish(store, retried.rows[0]);
         log.error("Run admission will retry after a transient failure.");

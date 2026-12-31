@@ -247,32 +247,85 @@ test(
       }
       assert.equal((await lookup).status, 201);
     });
+    for (const capacity of [false, true])
+      await t.test(
+        "a schedule starting first cannot consume a manual branch wait" +
+          (capacity ? " after a capacity retry" : ""),
+        async (t) => {
+          const { store, create, start, release } = await workspace();
+          t.after(release);
+          const a = await create("main"),
+            b = await create();
+          await store.update("agent", b, {
+            intervalMinutes: 1440,
+            nextRunAt: Date.now() - 1,
+          });
+          const blocker = await start(a);
+          assert.equal(blocker.status, 201);
+          const request = await start(b);
+          assert.equal(request.status, 202);
+          assert.equal(request.data.reason, "scope");
+          if (capacity) {
+            await store.query(
+              "INSERT INTO lux_project_limits(owner,project_id,concurrent_runs) VALUES($1,$2,1)",
+              [store.owner, blocker.data.snapshot.agent.projectId],
+            );
+            await startQueuedRun(store, b);
+            assert.equal(
+              (await store.get("agent", b)).queuedStart?.reason,
+              "project_capacity",
+            );
+            await store.query("DELETE FROM lux_project_limits WHERE owner=$1", [
+              store.owner,
+            ]);
+          }
+          await release();
+          await enqueueScheduled(store, b);
+          assert.equal((await store.active())[0]?.scheduled, true);
+          await startQueuedRun(store, b);
+          assert.equal(
+            (await store.get("agent", b)).queuedStart?.id,
+            request.data.id,
+          );
+          await release();
+          await startQueuedRun(store, b);
+          assert.equal((await store.active())[0]?.scheduled, false);
+          assert.equal((await store.list("run")).length, 3);
+        },
+      );
     await t.test(
-      "a schedule starting first cannot consume a manual wait",
+      "a capacity wait alone cannot start another run after the agent gets busy",
       async (t) => {
         const { store, create, start, release } = await workspace();
         t.after(release);
-        const a = await create("main"),
-          b = await create();
+        const a = await create("next"),
+          b = await create("main");
         await store.update("agent", b, {
           intervalMinutes: 1440,
           nextRunAt: Date.now() - 1,
         });
-        assert.equal((await start(a)).status, 201);
+        const blocker = await start(a);
+        assert.equal(blocker.status, 201);
+        await store.query(
+          "INSERT INTO lux_project_limits(owner,project_id,concurrent_runs) VALUES($1,$2,1)",
+          [store.owner, blocker.data.snapshot.agent.projectId],
+        );
         const request = await start(b);
         assert.equal(request.status, 202);
+        assert.equal(request.data.reason, "project_capacity");
         await release();
+        await store.query("DELETE FROM lux_project_limits WHERE owner=$1", [
+          store.owner,
+        ]);
         await enqueueScheduled(store, b);
         assert.equal((await store.active())[0]?.scheduled, true);
         await startQueuedRun(store, b);
-        assert.equal(
-          (await store.get("agent", b)).queuedStart?.id,
-          request.data.id,
-        );
+        const agent = await store.get("agent", b);
+        assert.equal(agent.queuedStart, undefined);
+        assert.match(agent.queuedStartError!, /already has an unfinished run/);
         await release();
         await startQueuedRun(store, b);
-        assert.equal((await store.active())[0]?.scheduled, false);
-        assert.equal((await store.list("run")).length, 3);
+        assert.equal((await store.list("run")).length, 2);
       },
     );
     for (const delay of [10000, 2 * 60 * 60000]) {
