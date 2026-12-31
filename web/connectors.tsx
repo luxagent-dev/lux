@@ -7,6 +7,10 @@ import { Banner } from "@cloudflare/kumo/components/banner";
 import { SettingsSurface } from "./ui.tsx";
 import type { RequestFn } from "./model.ts";
 import type { ConnectorView } from "../src/connector-inputs.ts";
+import { repository } from "../src/repository.ts";
+
+const setup = `https://github.com/${repository}/blob/main/DEPLOYMENT.md#private-connectors`;
+
 export function ConnectorsDialog({
   request,
   close,
@@ -89,17 +93,12 @@ export function ConnectorsDialog({
             <Button onClick={() => setToken("")}>Done</Button>
           </div>
           <p>
-            On a machine in your private network, clone{" "}
-            <Link
-              href="https://github.com/luxagent-dev/lux"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              the Lux repository
-            </Link>
-            . In the repository, run <code>bun install</code>, set{" "}
-            <code>LUX_CONNECTOR_TOKEN</code> to this token, then run{" "}
-            <code>bun run lux connector --help</code>.
+            On the connector host, set <code>LUX_CONNECTOR_TOKEN</code> to this
+            token. Follow the{" "}
+            <Link href={setup} target="_blank" rel="noopener noreferrer">
+              setup instructions
+            </Link>{" "}
+            to start the connector or replace its token.
           </p>
         </section>
       ) : editing ? (
@@ -133,11 +132,11 @@ export function ConnectorsDialog({
         >
           {editing === "new" ? (
             <p>
-              <Link href="/support" target="_blank" rel="noopener noreferrer">
-                Contact Lux support
+              On a machine in your private network,{" "}
+              <Link href={setup} target="_blank" rel="noopener noreferrer">
+                build the worker image
               </Link>{" "}
-              for access to the worker image. Pull it with Podman on a machine
-              in your private network.
+              with Podman. Paste the full image ID below.
             </p>
           ) : null}
           <Input

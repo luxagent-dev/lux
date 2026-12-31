@@ -56,6 +56,14 @@ try {
     await page
       .getByRole("button", { name: "Add connector", exact: true })
       .click();
+    const setup =
+      "https://github.com/luxagent-dev/lux/blob/main/DEPLOYMENT.md#private-connectors";
+    assert.equal(
+      await page
+        .getByRole("link", { name: "build the worker image" })
+        .getAttribute("href"),
+      setup,
+    );
     await page.getByLabel("Connector name", { exact: true }).fill(name);
     await page
       .getByLabel("Approved target origins", { exact: true })
@@ -89,15 +97,14 @@ try {
       (await app.audit(page, `${width}-${theme}-token`, [token])).findings,
       [],
     );
-    const repository = "https://github.com/luxagent-dev/lux";
-    await context.route(repository, (route) =>
+    await context.route(setup.split("#")[0]!, (route) =>
       route.fulfill({ body: "Repository" }),
     );
     const [tab] = await Promise.all([
       page.waitForEvent("popup"),
-      page.getByRole("link", { name: "the Lux repository" }).click(),
+      page.getByRole("link", { name: "setup instructions" }).click(),
     ]);
-    assert.equal(tab.url(), repository);
+    assert.equal(tab.url(), setup);
     await tab.close();
     assert(await token.isVisible());
     assert(await unchanged.evaluate((same) => same()));
