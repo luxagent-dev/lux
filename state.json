@@ -48049,7 +48049,7 @@
       "number": 2117,
       "head": "3085baf37b4754600760a679857fcca012ce5f03",
       "devSha": "3085baf37b4754600760a679857fcca012ce5f03",
-      "phase": "merging",
+      "phase": "merged",
       "queuedAt": "2026-12-31T19:01:57.337Z",
       "requestedAt": "2026-12-31T19:01:42.000Z",
       "separateRelease": true,
@@ -48063,7 +48063,9 @@
         "branch": "lux-queue/candidate/2117-3085baf37b47-55f014e28bd3"
       },
       "integrationRunId": 53021799673,
-      "integrationConclusion": "success"
+      "integrationConclusion": "success",
+      "mainSha": "667163d2006fcf35fcc6d8015d160b13bbab448d",
+      "mergedAt": "2026-12-31T19:06:57.806Z"
     }
   ],
   "release": null,
