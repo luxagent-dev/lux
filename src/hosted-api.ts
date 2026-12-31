@@ -30,7 +30,7 @@ import { workspaceBillingAPI } from "./workspace-billing.ts";
 import { jsonBody } from "./request-body.ts";
 export { jsonBody };
 import { workspaceConnectorAPI } from "./connector-api.ts";
-import type { Agent, AgentInput, Finding, Project } from "./domain.ts";
+import type { Agent, AgentInput, Finding, Project, Run } from "./domain.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
 import { runDataExport } from "./run-data-export.ts";
 import { workspaceDataAPI } from "./workspace-data-api.ts";
@@ -578,6 +578,9 @@ const groupingFields = [
   "duplicateReason",
 ] as const;
 type GroupingFinding = Pick<Finding, (typeof groupingFields)[number]>;
+// The instructions Lux gives its agent are most of a run's size. Only the full
+// run and its export include them.
+const withoutPrompts = (run: Run) => ({ ...run, prompts: undefined });
 const groupingFinding = (finding: Finding) =>
   Object.fromEntries(
     groupingFields.map((field) => [field, finding[field]]),
@@ -2052,14 +2055,16 @@ async function handleHostedAPI(
     const finding = await store.get("finding", createRepair);
     const source = await store.get("run", finding.runId);
     return send(
-      await enqueue(
-        store,
-        source.agentId,
-        false,
-        undefined,
-        runSource,
-        undefined,
-        { findingId: finding.id, ...input },
+      withoutPrompts(
+        await enqueue(
+          store,
+          source.agentId,
+          false,
+          undefined,
+          runSource,
+          undefined,
+          { findingId: finding.id, ...input },
+        ),
       ),
       201,
     );
@@ -2093,17 +2098,19 @@ async function handleHostedAPI(
     const finding = await store.get("finding", fixFinding);
     const source = await store.get("run", finding.runId);
     return send(
-      await enqueue(
-        store,
-        source.agentId,
-        false,
-        finding.id,
-        runSource,
-        undefined,
-        undefined,
-        input.revision,
-        undefined,
-        input.maxMinutes,
+      withoutPrompts(
+        await enqueue(
+          store,
+          source.agentId,
+          false,
+          finding.id,
+          runSource,
+          undefined,
+          undefined,
+          input.revision,
+          undefined,
+          input.maxMinutes,
+        ),
       ),
       201,
     );
@@ -2517,7 +2524,9 @@ async function handleHostedAPI(
         {
           project,
           agent,
-          ...(started?.kind === "started" ? { run: started.run } : {}),
+          ...(started?.kind === "started"
+            ? { run: withoutPrompts(started.run) }
+            : {}),
           ...(started?.kind === "queued"
             ? { queuedStart: queuedStartView(agent.id, started.queuedStart) }
             : {}),
@@ -2766,7 +2775,7 @@ async function handleHostedAPI(
         {
           agent,
           ...(started.kind === "started"
-            ? { run: started.run }
+            ? { run: withoutPrompts(started.run) }
             : { queuedStart: queuedStartView(agent.id, started.queuedStart) }),
           ...(advice ? { settingsAdvice: advice } : {}),
         },
@@ -2808,7 +2817,7 @@ async function handleHostedAPI(
       );
       const advice = await adviceFor(await store.get("agent", id));
       return started.kind === "started"
-        ? send({ ...started.run, ...advice }, 201)
+        ? send({ ...withoutPrompts(started.run), ...advice }, 201)
         : send({ ...queuedStartView(id, started.queuedStart), ...advice }, 202);
     }
     if (
@@ -3296,12 +3305,21 @@ async function handleHostedAPI(
       });
     }
     if (runMatch[2] === "continue" && method === "POST")
-      return send(await continueRun(store, id, await jsonBody(request)), 201);
+      return send(
+        withoutPrompts(await continueRun(store, id, await jsonBody(request))),
+        201,
+      );
     if (runMatch[2] === "budget" && method === "POST")
-      return send(await changeRunBudget(store, id, await jsonBody(request)));
+      return send(
+        withoutPrompts(
+          await changeRunBudget(store, id, await jsonBody(request)),
+        ),
+      );
     if (runMatch[2] === "control" && method === "POST") {
       const data = runControlSchema.parse(await jsonBody(request));
-      return send(await command(store, id, data.command, data.message));
+      return send(
+        withoutPrompts(await command(store, id, data.command, data.message)),
+      );
     }
     if (runMatch[2] === "cost" && method === "GET")
       return send(await runCost(store, run));
@@ -3323,7 +3341,7 @@ async function handleHostedAPI(
         evidenceExpired(store, id),
       ]);
       return send({
-        run,
+        run: withoutPrompts(run),
         findings,
         evidence: evidence.map(evidenceSummary),
         evidenceExpired: expired,
