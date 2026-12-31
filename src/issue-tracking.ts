@@ -15,7 +15,12 @@ import {
   jiraRecoveryInput,
   requirePrivateJira,
 } from "./jira.ts";
-import { createLinearIssue, linearTeams, linkLinearIssue } from "./linear.ts";
+import {
+  createLinearIssue,
+  linearTeams,
+  linkLinearIssue,
+  pendingLinearTeam,
+} from "./linear.ts";
 import { messageLinks } from "./message-links.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
@@ -374,6 +379,8 @@ export async function runIssueAction(
   authorize?: (confirmed: boolean) => Promise<void>,
   // Rechecks queue membership before each provider write or saved link.
   checkMember?: () => Promise<void>,
+  // Someone in this workspace, not a member of its findings queue only.
+  ownWorkspace = false,
 ) {
   const action = issueActionInput.extend(jiraRecoveryInput.shape).parse(input);
   const { route, issue, link, preview, pending, confirmed } =
@@ -400,29 +407,55 @@ export async function runIssueAction(
     );
   };
   const payload = { ...issue, revision: route.revision, validate };
+  const pendingTeam =
+    pending && !authorize
+      ? await pendingLinearTeam(store, action.findingId)
+      : undefined;
   if (pending && !authorize && !action.issueId && !action.jiraKey) {
-    // The project may have changed trackers since the request was sent. Look
-    // for that issue where it was sent, without sending anything again.
-    const original = (
+    // The project may have changed trackers or teams since a request was sent,
+    // and older shortcuts could send one to each tracker. Look for the issue
+    // where each request was sent, without sending anything again.
+    const { jira, linear } = (
       await store.query(
-        "SELECT EXISTS(SELECT FROM lux_linear_creations WHERE owner=$1 AND finding_id=$2) AS linear",
+        `SELECT EXISTS(SELECT FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2) AS jira,
+          EXISTS(SELECT FROM lux_linear_creations WHERE owner=$1 AND finding_id=$2) AS linear`,
         [store.owner, action.findingId],
       )
-    ).rows[0].linear
-      ? "linear"
-      : "jira";
-    if (original !== route.tracker)
-      return original === "linear"
-        ? createLinearIssue(
-            store,
-            action.findingId,
-            {},
-            undefined,
-            undefined,
-            payload,
-            true,
-          )
-        : createJiraIssue(store, action.findingId, {}, validate, payload, true);
+    ).rows[0];
+    const moved = pendingTeam && pendingTeam !== route.destination;
+    const checkLinear = () =>
+      createLinearIssue(
+        store,
+        action.findingId,
+        {},
+        route.tracker === "linear" && !(moved && ownWorkspace)
+          ? route.destination
+          : undefined,
+        undefined,
+        payload,
+        true,
+      );
+    const checkJira = () =>
+      createJiraIssue(store, action.findingId, {}, validate, payload, true);
+    const checks = [
+      ...(linear ? [checkLinear] : []),
+      ...(jira ? [checkJira] : []),
+    ];
+    if (route.tracker === "jira") checks.reverse();
+    const elsewhere =
+      route.tracker === "jira"
+        ? linear
+        : route.tracker !== "linear" || jira || moved;
+    if (elsewhere) {
+      let failure: unknown;
+      for (const check of checks)
+        try {
+          return await check();
+        } catch (error) {
+          failure ??= error;
+        }
+      throw failure;
+    }
   }
   if (route.tracker === "github") {
     ensure(
@@ -488,12 +521,11 @@ export async function runIssueAction(
     );
   }
   if (action.issueId) {
+    const teams = (await destinations(store, "linear")).filter(
+      (t) => t.connection === route.connection,
+    );
     ensure(
-      (await destinations(store, "linear")).some(
-        (t) =>
-          t.destination === route.destination &&
-          t.connection === route.connection,
-      ),
+      teams.some((t) => t.destination === route.destination),
       "Choose a private Linear team.",
       409,
     );
@@ -501,7 +533,13 @@ export async function runIssueAction(
       store,
       action.findingId,
       { issueId: action.issueId },
-      route.destination,
+      teams
+        .map((t) => t.destination)
+        .filter(
+          (team) =>
+            team === route.destination ||
+            (ownWorkspace && team === pendingTeam),
+        ),
       undefined,
       payload,
     );
