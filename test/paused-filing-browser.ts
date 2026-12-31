@@ -331,7 +331,9 @@ try {
             `https://github.com/${repository}/pull/${number}`,
           );
           assert.equal(await title.count(), 0);
-          await pull.scrollIntoViewIfNeeded();
+          await pull.evaluate((line) =>
+            line.scrollIntoView({ block: "center" }),
+          );
           await shot(`${where}-${number}-${state.toLowerCase()}`);
         };
         await page.goto("about:blank");
