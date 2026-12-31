@@ -33,6 +33,92 @@ const run = {
 const context = sealContext("build", run);
 const refused = /changed, or belongs to another run or key/;
 
+test("waiting retries failed GitHub requests within one four-minute deadline", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "lux-wait-"));
+  try {
+    await writeFile(
+      join(cwd, "gh"),
+      `#!/bin/sh
+case "$2" in
+  */jobs\\?*)
+    echo jobs >> requests
+    if [ ! -f jobs ]; then
+      touch jobs
+      echo "connection lost" >&2
+      exit 1
+    fi
+    echo '{"jobs":[{"name":"prepare","status":"completed"}]}'
+    ;;
+  */caches\\?*)
+    echo caches >> requests
+    if [ ! -f caches ]; then
+      touch caches
+      echo "HTTP 502" >&2
+      exit 1
+    fi
+    echo "$CACHE"
+    ;;
+  *) exit 2 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    await writeFile(
+      join(cwd, "clock.mjs"),
+      `import timers from "node:timers/promises";
+import { syncBuiltinESMExports } from "node:module";
+let now = 0;
+Date.now = () => now;
+timers.setTimeout = async ms => { now += process.env.EXPIRE ? 240000 : ms; };
+syncBuiltinESMExports();`,
+    );
+    const wait = (CACHE: string, EXPIRE = "") =>
+      spawnSync(
+        process.execPath,
+        [
+          "--import",
+          "./clock.mjs",
+          resolve("scripts/ci-sealed-build.mjs"),
+          "wait",
+          "queue-ask-123",
+          "prepare",
+        ],
+        {
+          cwd,
+          encoding: "utf8",
+          timeout: 5000,
+          env: {
+            ...run,
+            NODE_ENV: "test",
+            PATH: cwd + ":/usr/bin:/bin",
+            GITHUB_REPOSITORY: "test/repo",
+            GITHUB_REF: "refs/heads/main",
+            CACHE,
+            EXPIRE,
+          },
+        },
+      );
+    const found = '{"actions_caches":[{"key":"queue-ask-123"}]}';
+    const recovered = wait(found);
+    assert.equal(recovered.status, 0, recovered.stderr);
+    const requests = () => readFile(join(cwd, "requests"), "utf8");
+    assert.equal(await requests(), "jobs\njobs\ncaches\ncaches\n");
+
+    const missing = wait('{"actions_caches":[{"key":"queue-ask-1234"}]}');
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /job ended without its file/);
+
+    await rm(join(cwd, "requests"));
+    await rm(join(cwd, "jobs"));
+    const expired = wait(found, "1");
+    assert.notEqual(expired.status, 0);
+    assert.match(expired.stderr, /job took too long/);
+    assert.equal(await requests(), "jobs\n");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("a sealed build opens only with the same token, commit, run and bytes", () => {
   const build = Buffer.from("private build ".repeat(1000));
   const sealed = seal(build, tokenSealKey(token, context), context);

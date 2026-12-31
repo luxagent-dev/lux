@@ -27,7 +27,7 @@ import {
   hkdfSync,
   randomBytes,
 } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -191,22 +191,38 @@ const unpack = (files, data) =>
 async function waitFor(key, producer) {
   const { GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_REF } =
     process.env;
+  const deadline = Date.now() + 240000;
+  const remaining = () => {
+    const ms = deadline - Date.now();
+    assert(ms > 0, `The ${producer} job took too long.`);
+    return ms;
+  };
+  const pause = () => setTimeout(Math.min(2000, remaining()));
   /** @param {string} path */
-  const api = (path) =>
-    JSON.parse(
-      execFileSync(
+  const api = async (path) => {
+    for (;;) {
+      const result = spawnSync(
         "gh",
         ["api", `repos/${GITHUB_REPOSITORY}/actions/${path}`],
-        { encoding: "utf8", timeout: 15000 },
-      ),
-    );
-  const deadline = Date.now() + 240000;
+        {
+          encoding: "utf8",
+          timeout: Math.min(15000, remaining()),
+          stdio: ["ignore", "pipe", "inherit"],
+        },
+      );
+      if (result.error && result.error.code !== "ETIMEDOUT") throw result.error;
+      if (!result.error && result.status === 0)
+        return JSON.parse(result.stdout);
+      await pause();
+    }
+  };
   for (;;) {
-    const state = api(
+    const { jobs } = await api(
       `runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100`,
-    ).jobs.find((/** @type {any} */ job) => job.name === producer);
+    );
+    const state = jobs.find((/** @type {any} */ job) => job.name === producer);
     // Look for the file after the job's state, so a finished job has saved it.
-    const { actions_caches: caches } = api(
+    const { actions_caches: caches } = await api(
       `caches?key=${key}&ref=${encodeURIComponent(GITHUB_REF || "")}`,
     );
     if (caches.some((/** @type {any} */ cache) => cache.key === key)) return;
@@ -214,8 +230,7 @@ async function waitFor(key, producer) {
       state?.status !== "completed",
       `The ${producer} job ended without its file.`,
     );
-    assert(Date.now() < deadline, `The ${producer} job took too long.`);
-    await setTimeout(2000);
+    await pause();
   }
 }
 
