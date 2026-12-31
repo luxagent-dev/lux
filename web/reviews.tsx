@@ -1,10 +1,8 @@
 import { allFixes, FixQueue, FixToolbar, matchesFix } from "./fix-queue.tsx";
 import { LinkButton as ExternalLink } from "./arc/button.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
-import { OpenIcon, ServiceLogo } from "./icons.tsx";
 import { PullReference } from "./pull-reference.tsx";
 import { Avatar } from "./personal-menu.tsx";
-import { MergedPullIcon, ArrowLeftIcon } from "./icons.tsx";
 import { Progress } from "./uiarc/progress/progress";
 import ArcButton from "./uiarc/button/button";
 import {
@@ -48,6 +46,11 @@ import { reviewPath, type ReviewLocation } from "../src/review-route.ts";
 import { oldestReviewFirst } from "../src/review-order.ts";
 import type { Review, ReviewFeed } from "../src/reviews.ts";
 import {
+  OpenIcon,
+  ServiceLogo,
+  MergedPullIcon,
+  ArrowLeftIcon,
+  MoreIcon,
   DownIcon as ChevronDown,
   PreviousIcon as Previous,
   NextIcon as Next,
@@ -528,7 +531,13 @@ function ReviewSession({
   }, []);
   useEffect(() => {
     const label = navigationFocus.current;
-    if (!label) return;
+    if (!label) {
+      if (selectedId && position.current)
+        root.current
+          ?.querySelector<HTMLElement>(".fix-title")
+          ?.focus({ preventScroll: true });
+      return;
+    }
     navigationFocus.current = null;
     const button = root.current?.querySelector<HTMLButtonElement>(
       `button[aria-label="${label}"]`,
@@ -539,7 +548,7 @@ function ReviewSession({
         : root.current?.querySelector<HTMLElement>(
             ".review-title h2, .fix-title",
           );
-    target?.focus();
+    target?.focus({ preventScroll: true });
   }, [selectedId]);
   useEffect(() => {
     const query = matchMedia("(max-width: 760px)");
@@ -555,7 +564,8 @@ function ReviewSession({
       position.current &&
       bugs.length &&
       !feed?.stale &&
-      !feed?.closed
+      !feed?.closed &&
+      !error
     ) {
       setLoading(false);
     } else if (
@@ -619,11 +629,12 @@ function ReviewSession({
       // A direct lookup checks the current commit. Keep already loaded pages
       // for Back and for navigation past the first page.
       if (requestedNumber && page > 1 && !value.stale && !value.closed) {
-        setBugs((old) =>
-          old.map(
-            (item) => value.bugs.find((next) => next.id === item.id) ?? item,
-          ),
-        );
+        const updated = new Map(value.bugs.map((item) => [item.id, item]));
+        setBugs((old) => old.map((item) => updated.get(item.id) ?? item));
+        setFeed((old) => ({
+          ...value,
+          hasMore: old?.hasMore ?? value.hasMore,
+        }));
         return;
       }
       setFeed(value);
@@ -635,6 +646,9 @@ function ReviewSession({
               ...bugs,
               ...value.bugs.filter((b) => !bugs.some((o) => o.id === b.id)),
             ];
+      // The API pages oldest first. Show the newest loaded fixes first,
+      // while retaining manual moves and the recording queue's order.
+      const publishedQueue = next.every((item) => item.publication);
       next.sort(
         (a, b) =>
           (order.current.indexOf(a.id) < 0
@@ -642,7 +656,8 @@ function ReviewSession({
             : order.current.indexOf(a.id)) -
             (order.current.indexOf(b.id) < 0
               ? 1e6
-              : order.current.indexOf(b.id)) || oldestReviewFirst(a, b),
+              : order.current.indexOf(b.id)) ||
+          (publishedQueue ? oldestReviewFirst(b, a) : oldestReviewFirst(a, b)),
       );
       setBugs(next);
       if (currentReview() === opened && requestedNumber === "")
@@ -708,8 +723,8 @@ function ReviewSession({
   }
   function moveBack() {
     if (!bug) return;
-    if (filtered.length === 1) {
-      setNotice("This is the only PR in the queue.");
+    if (filtered.length <= 1) {
+      setNotice("No other fixes match this view.");
       return;
     }
     const next = bugs.filter((b) => b.id !== bug.id).concat(bug);
@@ -1027,6 +1042,10 @@ function ReviewSession({
             ) : null}
             {filtered.length ? (
               <FixQueue
+                newestFirst={
+                  !order.current.length &&
+                  filtered.every((item) => item.publication)
+                }
                 fixes={filtered}
                 repository={repository}
                 select={(id) => {
@@ -1041,7 +1060,9 @@ function ReviewSession({
                   : "Nothing waiting for review"}
               </p>
             ) : null}
-            {loading && <p role="status">Loading the review queue…</p>}
+            {loading && !bugs.length && (
+              <p role="status">Loading the review queue…</p>
+            )}
             {feed?.hasMore && (
               <Button disabled={loading} onClick={() => void load(page + 1)}>
                 Load more PRs
@@ -1063,8 +1084,15 @@ function ReviewSession({
             <nav aria-label="Breadcrumb" className="fix-breadcrumb">
               {back} / Fixes / #{bug.id}
             </nav>
-            <ExternalLink href={bug.url} target="_blank" rel="noreferrer">
-              View on GitHub <OpenIcon />
+            <ExternalLink
+              className="fix-github"
+              href={bug.url}
+              aria-label="View on GitHub"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <span>View on GitHub</span>
+              <OpenIcon />
             </ExternalLink>
           </>
         ) : (
@@ -1100,7 +1128,7 @@ function ReviewSession({
             </div>
           </>
         )}
-        <nav className="review-header-controls" aria-label="Review navigation">
+        <nav className="review-header-controls" aria-label="Review tools">
           {!published && (
             <div
               className="review-comparison-controls"
@@ -1112,14 +1140,23 @@ function ReviewSession({
               <DropdownMenu.Trigger
                 data-ui-tooltip="review-actions-tooltip"
                 render={
-                  <Button
-                    ref={moreTrigger}
-                    variant="ghost"
-                    aria-label="More review actions"
-                  />
+                  published ? (
+                    <Button
+                      shape="square"
+                      ref={moreTrigger}
+                      variant="ghost"
+                      aria-label="More review actions"
+                    />
+                  ) : (
+                    <Button
+                      ref={moreTrigger}
+                      variant="ghost"
+                      aria-label="More review actions"
+                    />
+                  )
                 }
               >
-                More
+                {published ? <MoreIcon /> : "More"}
               </DropdownMenu.Trigger>
             </ControlTooltip>
             <DropdownMenu.Content

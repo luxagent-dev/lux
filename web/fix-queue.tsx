@@ -5,7 +5,12 @@ import { Button } from "./arc/button.tsx";
 import { SearchField } from "./arc/field.tsx";
 import { Menu } from "./arc/menu.tsx";
 import { findingAge } from "./finding-list.tsx";
-import { DraftPullIcon, FilterIcon, OpenPullIcon } from "./icons.tsx";
+import {
+  DraftPullIcon,
+  FilterIcon,
+  OpenPullIcon,
+  MoveDownIcon,
+} from "./icons.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
 
 export const allFixes = { search: "", status: "", severity: "" };
@@ -93,10 +98,12 @@ export function FixToolbar({
 }
 
 export function FixQueue({
+  newestFirst,
   fixes,
   repository,
   select,
 }: {
+  newestFirst: boolean;
   fixes: Review[];
   repository: string;
   select: (id: string) => void;
@@ -109,7 +116,9 @@ export function FixQueue({
         <span>Severity</span>
         <span>PR</span>
         <span>Status</span>
-        <span>Opened</span>
+        <span>
+          Opened{newestFirst && <MoveDownIcon aria-label="Newest first" />}
+        </span>
       </div>
       {fixes.map((item) => (
         <div key={item.id} className="review-row">

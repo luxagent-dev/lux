@@ -10020,8 +10020,9 @@ code.run-log-address {
 }
 .fix-toolbar .review-source-trigger {
   max-width: 40%;
-  height: var(--control-height-md);
-  border-radius: var(--radius-md);
+  height: calc(var(--u) * 2.125);
+  min-height: calc(var(--u) * 2.125);
+  border-radius: var(--radius-button);
 }
 .review-row > span:has(.severity-mark) {
   display: flex;
@@ -14992,6 +14993,12 @@ body input[type="number"]::-webkit-outer-spin-button {
 .review-row:not(.review-columns):is(:hover, :focus-within) {
   background: var(--console-hover);
 }
+.review-columns > :last-child {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
 .review-row > :last-child {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -15215,6 +15222,15 @@ body input[type="number"]::-webkit-outer-spin-button {
   min-height: 50dvh;
 }
 @media (max-width: 1023px) {
+  .fix-detail .fix-github span {
+    display: none;
+  }
+  .fix-detail .fix-github,
+  .fix-detail .review-header button {
+    min-width: calc(var(--u) * 2.5);
+    min-height: calc(var(--u) * 2.5);
+    padding-inline: var(--space-2);
+  }
   .fix-detail .recordings {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -15223,7 +15239,7 @@ body input[type="number"]::-webkit-outer-spin-button {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
   }
-  .fix-detail .primary-actions {
+  .fix-detail .review-actions .primary-actions {
     justify-self: stretch;
     flex-wrap: wrap;
   }

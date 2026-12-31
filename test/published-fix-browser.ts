@@ -442,6 +442,7 @@ try {
             0,
           );
           await page.keyboard.press("Escape");
+          await page.getByRole("menu").waitFor({ state: "hidden" });
         }
         const ready = button("Mark ready for review"),
           calls = readyCalls;
