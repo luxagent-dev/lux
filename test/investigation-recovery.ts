@@ -81,8 +81,13 @@ export async function recoverInvestigation(
   const { context } = first;
   let page = first.page;
   const keys: string[] = [];
-  const late = Promise.withResolvers<void>();
-  const committed = Promise.withResolvers<void>();
+  let release!: () => void, confirm!: () => void;
+  const late = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const committed = new Promise<void>((resolve) => {
+    confirm = resolve;
+  });
   const errors: string[] = [];
   context.on("weberror", (e) => errors.push(String(e.error())));
   let loss = "gateway";
@@ -120,8 +125,8 @@ export async function recoverInvestigation(
     }
     assert.equal(answer.status, 201, JSON.stringify(answer.data));
     if (loss === "late") {
-      committed.resolve();
-      await late.promise;
+      confirm();
+      await late;
       return route.fulfill({ status: 201, json: answer.data });
     }
     return route.fulfill({ status: 502, json: { error: "Bad gateway." } });
@@ -193,6 +198,40 @@ export async function recoverInvestigation(
     await again().waitFor();
     assert.deepEqual(await drafts(), persisted);
     offline = false;
+    if (workspace) {
+      // Same profile and repository. Switch only the person, then only the
+      // workspace. Neither form should restore the operator's schedule.
+      const admin = (
+        await f.pool.query(
+          "SELECT owner_actor FROM lux_workspaces WHERE owner=$1",
+          [workspace],
+        )
+      ).rows[0].owner_actor.slice(6);
+      for (const [actor, selected] of [
+        [admin, workspace],
+        [user, "clerk:" + user],
+      ] as const) {
+        const separate = await context.newPage();
+        await separate.route("**/api/**", async (route) => {
+          const req = route.request(),
+            url = new URL(req.url());
+          const r = await f.call(
+            actor,
+            url.pathname.slice(4) + url.search,
+            req.method(),
+            req.postData() ? req.postDataJSON() : undefined,
+            undefined,
+            undefined,
+            { ...(await req.allHeaders()), "x-lux-workspace": selected },
+          );
+          return route.fulfill({ status: r.status, json: r.data });
+        });
+        const separateForm = await open(separate);
+        assert.equal(await separateForm.locator("#f-scheduleTime").count(), 0);
+        await separate.close();
+      }
+      assert.deepEqual(await drafts(), persisted);
+    }
     await page.reload();
     form = await open();
     assert.equal(await form.locator("#f-scheduleTime").inputValue(), "07:00");
@@ -222,8 +261,11 @@ export async function recoverInvestigation(
     await page.waitForURL((url) => url.pathname === "/sign-in");
     expire = false;
     form = await open();
-    await form.locator("#investigation-branch").selectOption("release");
-    await form.locator("#f-scheduleTime").fill("09:00");
+    assert.equal(
+      await form.locator("#investigation-branch").inputValue(),
+      "release",
+    );
+    assert.equal(await form.locator("#f-scheduleTime").inputValue(), "09:00");
     await save().click();
     await saved().waitFor();
     assert.deepEqual(
@@ -283,7 +325,7 @@ export async function recoverInvestigation(
     await other.locator("#f-scheduleTime").fill("09:00");
     loss = "late";
     await save().dblclick();
-    await committed.promise;
+    await committed;
     assert.notEqual(keys.at(-1), keys.at(-2));
     await other.locator("#save-investigation").click();
     await tab.getByRole("dialog", { name: "Investigation saved" }).waitFor();
@@ -323,11 +365,52 @@ export async function recoverInvestigation(
     await tab.keyboard.press("Escape");
     await other.waitFor({ state: "detached" });
     await tab.locator("#new-agent:focus").waitFor();
-    late.resolve();
+    release();
     await form.waitFor({ state: "detached" });
     assert.equal(keys.at(-1), keys.at(-2));
     await stored(4);
     await tab.close();
+
+    // Simulate credits becoming available in a second tab. It can change
+    // both choices without sending provider credentials or starting a run.
+    const changed = await context.newPage();
+    await changed.route("**/api/state*", async (route) => {
+      const state = await f.call(user, "/state", "GET", undefined, workspace);
+      return route.fulfill({
+        json: { ...state.data, prepaid: true, defaultModel: "gemini-4-carbon" },
+      });
+    });
+    const choices = await open(changed);
+    await schedule(choices);
+    await choices
+      .getByRole("button", { name: "Use Claude with Lux credits" })
+      .click();
+    await choices.locator("#schedule-payment").selectOption("customer_key");
+    loss = "gateway";
+    form = await open();
+    await schedule(form);
+    await save().click();
+    await again().waitFor();
+    await choices.locator("#save-investigation").click();
+    await choices.getByText("Saved", { exact: true }).waitFor();
+    assert.deepEqual(
+      await choices.locator(".recovery-rows > *").allTextContents(),
+      [
+        "",
+        "Saved",
+        "Unsaved",
+        "Pay with",
+        "—",
+        "My Anthropic key",
+        "Model",
+        "GPT-6.2 Sol",
+        "Claude Sonnet 5.5",
+      ],
+    );
+    await stored(5);
+    await changed.close();
+    await page.keyboard.press("Escape");
+    await form.waitFor({ state: "detached" });
 
     loss = "before";
     form = await open();
@@ -340,10 +423,10 @@ export async function recoverInvestigation(
     form = await open();
     assert.equal(await form.locator("#f-scheduleTime").count(), 0);
     assert.deepEqual(await drafts(), []);
-    await stored(4);
+    await stored(5);
     assert.deepEqual(errors, []);
   } finally {
-    late.resolve();
+    release();
     await context.close();
   }
 }

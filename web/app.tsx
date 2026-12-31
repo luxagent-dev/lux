@@ -2536,6 +2536,7 @@ export function Dashboard({
           close={() => setInvestigation(undefined)}
         >
           <InvestigationDialog
+            key={state.investigationDraftKey}
             connect={() => leaveFor(connectionStart("investigation"))}
             initial={investigation.initial}
             state={state}

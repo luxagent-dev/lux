@@ -22,7 +22,11 @@ export type Investigation = {
     };
   };
 };
-export type Pending = Investigation & { key: string; expires: number };
+export type Pending = Investigation & {
+  key: string;
+  expires: number;
+  edited?: Investigation;
+};
 
 export function settings({ input, defaultBranch, model }: Investigation) {
   const { agent } = input;
@@ -81,6 +85,20 @@ export async function investigationDraft(secret: string, repository: string) {
     if (localStorage.getItem(slot) === value) localStorage.removeItem(slot);
     seen = null;
   }
+  async function write(pending: Pending) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encrypted = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: encode(slot) },
+      key,
+      encode(JSON.stringify(pending)),
+    );
+    const value = JSON.stringify({
+      iv: btoa(String.fromCharCode(...iv)),
+      data: btoa(String.fromCharCode(...new Uint8Array(encrypted))),
+    });
+    localStorage.setItem(slot, value);
+    seen = value;
+  }
   return {
     scope,
     watch() {
@@ -90,9 +108,14 @@ export async function investigationDraft(secret: string, repository: string) {
     read: () => read(seen),
     claim(current: Investigation, retry?: Pending) {
       return navigator.locks.request(slot, async () => {
-        const pending = await read(localStorage.getItem(slot) ?? seen);
-        if (pending && pending.key !== retry?.key)
+        const stored = localStorage.getItem(slot);
+        const pending = await read(stored ?? seen);
+        if (pending && pending.key !== retry?.key) {
+          // Keep edits through session renewal without changing the request
+          // that identifies the receipt. Never resurrect a cleared draft.
+          if (stored) await write({ ...pending, edited: current });
           return { pending, check: true };
+        }
         // Stay inside the 30-day receipt window. After a miss, an explicit
         // save still uses the same key in case the first request arrives late.
         const next: Pending = {
@@ -100,17 +123,7 @@ export async function investigationDraft(secret: string, repository: string) {
           key: pending?.key ?? crypto.randomUUID(),
           expires: pending?.expires ?? Date.now() + 29 * 86400000,
         };
-        const iv = crypto.getRandomValues(new Uint8Array(12));
-        const encrypted = await crypto.subtle.encrypt(
-          { name: "AES-GCM", iv, additionalData: encode(slot) },
-          key,
-          encode(JSON.stringify(next)),
-        );
-        seen = JSON.stringify({
-          iv: btoa(String.fromCharCode(...iv)),
-          data: btoa(String.fromCharCode(...new Uint8Array(encrypted))),
-        });
-        localStorage.setItem(slot, seen);
+        await write(next);
         return { pending: next, check: false };
       });
     },

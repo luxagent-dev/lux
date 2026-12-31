@@ -139,7 +139,8 @@ export function InvestigationDialog({
     agent?: Agent;
   }>();
   const [retry, setRetry] = useState<Pending>();
-  const addressChanged = useRef(false);
+  const [unanswered, setUnanswered] = useState(false);
+  const initialRead = useRef(false);
   const primary = useRef<HTMLButtonElement>(null);
   const key = useRef("");
   const secret = state.investigationDraftKey;
@@ -178,8 +179,9 @@ export function InvestigationDialog({
         setDraft(storage);
         setRetry(undefined);
         const pending = await storage?.read();
+        setUnanswered(!!pending);
         if (pending) {
-          const old = settings(pending);
+          const old = settings(pending.edited ?? pending);
           if (!choice.branch) setBranch(old.branch);
           if (
             !choice.branch &&
@@ -210,8 +212,11 @@ export function InvestigationDialog({
     [request, secret, state.projects],
   );
   useEffect(() => {
-    if (initial && !chosen && !addressChanged.current) void choose(initial);
-  }, [initial, choose, chosen]);
+    if (initial && !initialRead.current) {
+      initialRead.current = true;
+      void choose(initial);
+    }
+  }, [initial, choose]);
   // The form replaces the field or row that had the focus.
   useEffect(() => {
     if (recovery) primary.current?.focus();
@@ -296,6 +301,7 @@ export function InvestigationDialog({
         { check: pending.input },
         { "Idempotency-Key": pending.key, "X-Lux-Draft": draft!.scope },
       );
+      setUnanswered(false);
       if (agent === null) {
         setRetry(pending);
         setRecovery(undefined);
@@ -337,7 +343,7 @@ export function InvestigationDialog({
         if (claim.check) return await check(claim.pending);
         sent = claim.pending;
       }
-      key.current ||= crypto.randomUUID();
+      if (!sent) key.current ||= crypto.randomUUID();
       const { agent } = await request<{ agent: Agent }>(
         "/api/setup",
         "POST",
@@ -375,6 +381,7 @@ export function InvestigationDialog({
           return await check(retry);
         await draft!.clear(sent);
         setRetry(undefined);
+        setUnanswered(false);
       }
       // The browser's own words for a lost connection help nobody.
       if (!message || cause instanceof TypeError)
@@ -445,7 +452,7 @@ export function InvestigationDialog({
                 className="primary-action"
                 form="investigation-form"
                 type="submit"
-                disabled={saving || needsKey}
+                disabled={saving || (needsKey && !unanswered)}
               >
                 {saving
                   ? "Saving…"
@@ -502,7 +509,6 @@ export function InvestigationDialog({
                 size="sm"
                 disabled={saving}
                 onClick={() => {
-                  addressChanged.current = true;
                   setChosen(undefined);
                   setMissing("");
                   setError("");
