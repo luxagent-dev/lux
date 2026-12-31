@@ -192,9 +192,11 @@ export async function dueSchedules(tick: number) {
     id: string;
     defer: boolean;
     cycle: string;
+    standby: boolean;
+    directory: boolean;
   }>(
     `WITH due AS (
-       SELECT owner,id,sequence,data->>'projectId' AS project_id,
+       SELECT owner,id,sequence,data->>'projectId' AS project_id,data ? 'automationId' AS delegated,
          data->>'execution' IS DISTINCT FROM 'local_worker' AS hosted,
          (data->>'nextRunAt')::bigint AS due,
          (data->>'scheduleWaitingSince')::bigint AS waiting,
@@ -233,41 +235,39 @@ export async function dueSchedules(tick: number) {
        FROM capacity
      ), ranked AS (
        SELECT *, (NOT blocked AND place<=slots) OR
-         (waiting IS NULL AND place=min(place) FILTER (WHERE waiting IS NULL) OVER (PARTITION BY owner)) AS priority
+         (slots>0 AND waiting IS NULL AND place=min(place) FILTER (WHERE waiting IS NULL) OVER (PARTITION BY owner)) AS priority
        FROM queues
-     ), shares AS (
-       -- A full workspace needs a check both to enter a wait and to renew
-       -- it. Keep those rows in the same rotation across that transition.
-       SELECT *, (slots<=0 AND priority) OR (NOT priority AND waiting IS NOT NULL) AS renewal
-       FROM ranked
      ), rotation AS (
        -- Rotate whole workspace queues for starts. Rotate individual rows
        -- for renewals, which cannot take a slot ahead of an omitted retry.
        SELECT *,rank() OVER (PARTITION BY priority ORDER BY owner) - 1 AS start_pos,
          row_number() OVER (PARTITION BY priority ORDER BY owner,place)-1 AS pos,
-         row_number() OVER (PARTITION BY renewal ORDER BY owner,place)-1 AS renewal_pos,
-         count(*) FILTER (WHERE renewal) OVER () AS renewals,
          count(*) FILTER (WHERE priority) OVER () AS needed,
          count(*) OVER (PARTITION BY priority) AS total,
          CASE WHEN bool_or(timed OR waiting IS NOT NULL) OVER () THEN 1 ELSE 2 END AS visits
-       FROM shares
-     ), budget AS (
-       -- Even a full batch of apparent starts can fail directory checks.
-       -- Reserve at most two checks and give unused places back to starts.
-       SELECT *, $2-least(2,renewals) AS starts
+       FROM ranked
+     ), ranked_batch AS (
+       SELECT *, $1::bigint / greatest(1,(needed+$2-1)/$2) AS cycle,
+         row_number() OVER (ORDER BY priority DESC,
+           CASE WHEN priority THEN (start_pos+$1::bigint*$2) % total
+             ELSE (pos+($1::bigint/visits)*greatest(0,$2-needed)) % total END,place) AS position
        FROM rotation
      ), selected AS (
-       SELECT *, $1::bigint / greatest(1,(needed+starts-1)/starts) AS cycle
-       FROM budget
-       ORDER BY (needed>starts AND renewal AND
-           (renewal_pos+$1::bigint*2) % greatest(1,renewals)<2) DESC,
-         priority DESC,
-         CASE WHEN priority THEN (start_pos+$1::bigint*starts) % total
-           ELSE (pos+($1::bigint/visits)*greatest(0,$2-needed)) % total END,place
-       LIMIT $2
+       SELECT *,false AS standby FROM ranked_batch WHERE position<=$2
+       UNION ALL
+       -- Keep alternatives for checks that cannot use the directory after
+       -- three failures. The batch decides how many it can actually check.
+       (SELECT *,true AS standby FROM ranked_batch WHERE position>$2 AND slots<=0
+        ORDER BY due,sequence LIMIT $2)
      )
-     SELECT owner,id,cycle,place>row_number() OVER (PARTITION BY owner ORDER BY place) AS defer
-     FROM selected ORDER BY owner,place`,
+     SELECT owner,id,cycle,standby,
+       standby OR place>row_number() OVER (PARTITION BY owner,standby ORDER BY place) AS defer,
+       delegated AND EXISTS (
+         SELECT FROM lux_workspace_directory d JOIN lux_automation_grants g USING(owner)
+         WHERE d.owner=selected.owner AND d.enabled AND g.agent_id=selected.id
+           AND g.actor NOT LIKE 'service:%'
+       ) AS directory
+     FROM selected ORDER BY standby,CASE WHEN standby THEN due END,CASE WHEN standby THEN sequence END,owner,place`,
     [
       tick,
       20,
@@ -277,11 +277,14 @@ export async function dueSchedules(tick: number) {
     ],
   );
   // Rotate first use of the directory budget without changing admission order.
-  const owners = [...new Set(result.rows.map((row) => row.owner))];
+  const primary = result.rows.filter((row) => !row.standby);
+  const owners = [...new Set(primary.map((row) => row.owner))];
   if (owners.length < 2) return result.rows;
   const first = owners[Number(result.rows[0]!.cycle) % owners.length];
   const index = result.rows.findIndex((row) => row.owner === first);
-  return result.rows.slice(index).concat(result.rows.slice(0, index));
+  return primary
+    .slice(index)
+    .concat(primary.slice(0, index), result.rows.slice(primary.length));
 }
 
 export async function automationOwners(
