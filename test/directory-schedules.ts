@@ -402,6 +402,7 @@ export async function directorySchedules(
           }
           // Put twenty more directory checks ahead of the personal waits.
           // Each company already has one schedule for a one-slot project.
+          const competitors: string[] = [];
           for (const [i, company] of (await schedules()).entries()) {
             const store = new PostgresStore(company.owner);
             const id = await seedSchedule(
@@ -410,6 +411,7 @@ export async function directorySchedules(
               100 + i,
               2,
             );
+            competitors.push(id);
             await store.update("agent", id, {
               projectId: company.data.projectId,
             });
@@ -419,6 +421,13 @@ export async function directorySchedules(
             );
           }
           await waitingCrons(owners, directory, 3, 0, failures, "hosted");
+          // Now all twenty older alternatives also need a hosted slot.
+          await personal.query(
+            `UPDATE lux_records SET data=data||'{"execution":"openai_hosted"}'
+             WHERE kind='agent' AND id=ANY($1)`,
+            [competitors],
+          );
+          await waitingCrons(owners, directory, 3, 1, failures, "hosted");
         }
       }
       for (let start = 0; start < 5; start++) {
