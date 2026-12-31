@@ -76,17 +76,18 @@ test("published operations count toward the read, search or change allowance", a
   const read = await counts("GET", "/api/projects");
   const search = await counts("POST", "/api/history/search");
   const change = await counts("POST", "/api/projects");
+  const uuid = "abc123de-4567-4890-abcd-123456789abc";
+  const ids = [uuid, "made-up-id", uuid.toUpperCase()];
   for (const [method, route, scope] of customerGuide.operations) {
     // Invitation previews always count against the signed-in person's allowance.
     const personal =
       method === "POST" && route === "/workspace/invitations/preview";
     const expected =
       method === "GET" ? read : scope === "read" && !personal ? search : change;
-    const sample = route!.replace(
-      /\{\w+\}/g,
-      "00000000-0000-4000-8000-000000000000",
-    );
-    for (const path of apiPaths(sample))
+    const samples = route!.includes("{")
+      ? ids.map((id) => route!.replace(/\{\w+\}/g, id))
+      : [route!];
+    for (const path of samples.flatMap(apiPaths))
       assert.deepEqual(
         await counts(method!, path),
         expected,

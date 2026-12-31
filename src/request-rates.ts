@@ -24,9 +24,7 @@ const searchPaths = new Set([
 function usesSearchAllowance(path: string) {
   return (
     searchPaths.has(path) ||
-    /^\/api\/findings\/[a-f0-9-]{36}\/(?:github-issue|linear\/search)$/.test(
-      path,
-    )
+    /^\/api\/findings\/[^/]+\/(?:github-issue|linear\/search)$/.test(path)
   );
 }
 
