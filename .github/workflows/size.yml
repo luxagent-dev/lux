@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   size:
-    runs-on: ${{ vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
