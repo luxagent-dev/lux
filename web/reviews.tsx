@@ -1,3 +1,4 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { PullReference } from "./pull-reference.tsx";
 import { Avatar } from "./personal-menu.tsx";
 import { MergedPullIcon, OpenPullIcon, ArrowLeftIcon } from "./icons.tsx";
@@ -1225,7 +1226,8 @@ function ReviewSession({
               <div>
                 <h3>Review queue</h3>
                 <p>
-                  {Math.max(0, index + 1)} of {bugs.length}
+                  <Readout value={Math.max(0, index + 1)} /> of{" "}
+                  <Readout value={bugs.length} />
                 </p>
               </div>
               <ControlTooltip label="Close queue" portal>

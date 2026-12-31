@@ -1,3 +1,4 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import ArcButton from "./uiarc/button/button";
 import {
   dashboardHash,
@@ -1389,7 +1390,11 @@ export function FindingInbox({
             </Menu.Item>
             <Menu.Item onClick={() => openFromMenu({ kind: "notifications" })}>
               Notifications
-              {unread ? <span className="arc-item-value">{unread}</span> : null}
+              {unread ? (
+                <span className="arc-item-value">
+                  <Readout value={unread} />
+                </span>
+              ) : null}
             </Menu.Item>
             {selectedWorkspace ? (
               <>
@@ -1614,7 +1619,9 @@ export function FindingInbox({
           role="region"
           aria-label="Selected findings"
         >
-          <span>{selected.length} selected</span>
+          <span>
+            <Readout value={selected.length} /> selected
+          </span>
           <ArcButton
             size="sm"
             variant="secondary"
