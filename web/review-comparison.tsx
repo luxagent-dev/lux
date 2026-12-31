@@ -129,7 +129,13 @@ export function ComparisonViewer({
   const descriptionTrigger = React.useRef<HTMLButtonElement>(null);
   const image = review.evidence?.kind === "image";
   // Wipe overlays two screenshots in one frame; recordings keep Both.
-  const view = chosenView === "wipe" && !image ? "both" : chosenView;
+  const screenshots = review.publication && image;
+  const view =
+    screenshots && chosenView !== "wipe"
+      ? "both"
+      : chosenView === "wipe" && !image
+        ? "both"
+        : chosenView;
   const recordings = React.useRef<HTMLDivElement>(null);
   const wipePosition = React.useRef(50);
   const previousLayout = React.useRef<{
@@ -397,36 +403,46 @@ export function ComparisonViewer({
   }
   const controls = (
     <div className="comparison-heading">
-      <ControlTooltip label="Description">
-        <Button
-          ref={descriptionTrigger}
-          variant="ghost"
-          shape="square"
-          aria-label="Description"
-          aria-expanded={descriptionOpen}
-          aria-controls={descriptionId}
-          data-ui-tooltip="description-tooltip"
-          onClick={() => {
-            if (descriptionOpen) closeDescription();
-            else {
-              pause();
-              setDescriptionOpen(true);
-            }
-          }}
-        >
-          <InfoIcon />
-        </Button>
-      </ControlTooltip>
+      {review.publication && <h2>{image ? "Screenshots" : "Recordings"}</h2>}
+      {!review.publication || review.evidence?.examples?.length ? (
+        <ControlTooltip label="Description">
+          <Button
+            ref={descriptionTrigger}
+            variant="ghost"
+            shape="square"
+            aria-label="Description"
+            aria-expanded={descriptionOpen}
+            aria-controls={descriptionId}
+            data-ui-tooltip="description-tooltip"
+            onClick={() => {
+              if (descriptionOpen) closeDescription();
+              else {
+                pause();
+                setDescriptionOpen(true);
+              }
+            }}
+          >
+            <InfoIcon />
+          </Button>
+        </ControlTooltip>
+      ) : null}
       <Tabs
         value={view}
         onValueChange={selectView}
         className="comparison-view"
-        tabs={[
-          { value: "before", label: "Before" },
-          { value: "after", label: "After" },
-          { value: "both", label: "Both" },
-          ...(image ? [{ value: "wipe", label: "Wipe" }] : []),
-        ]}
+        tabs={
+          screenshots
+            ? [
+                { value: "both", label: "Side by side" },
+                { value: "wipe", label: "Slider" },
+              ]
+            : [
+                { value: "before", label: "Before" },
+                { value: "after", label: "After" },
+                { value: "both", label: "Both" },
+                ...(image ? [{ value: "wipe", label: "Wipe" }] : []),
+              ]
+        }
       />
       {!image && (
         <Popover modal>
@@ -607,7 +623,13 @@ export function ComparisonViewer({
               hidden={!indices.includes(index)}
             >
               <figcaption hidden={!both}>
-                {phase === "before" ? "Before fix" : "After fix"}
+                {review.publication
+                  ? phase === "before"
+                    ? "Before"
+                    : "After"
+                  : phase === "before"
+                    ? "Before fix"
+                    : "After fix"}
               </figcaption>
               <div
                 className={`recording-surface${image ? " image-surface" : ""}`}

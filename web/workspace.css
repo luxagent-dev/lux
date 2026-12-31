@@ -10020,6 +10020,15 @@ code.run-log-address {
 }
 .fix-toolbar .review-source-trigger {
   max-width: 40%;
+  height: var(--control-height-md);
+  border-radius: var(--radius-md);
+}
+.review-row > span:has(.severity-mark) {
+  display: flex;
+}
+.review-row > a:not(.review-link) {
+  text-decoration: underline;
+  text-underline-offset: var(--space-1);
 }
 .checks {
   max-width: 1000px;
@@ -15084,6 +15093,152 @@ body input[type="number"]::-webkit-outer-spin-button {
     display: inline-flex;
     align-items: center;
     min-height: calc(var(--u)*2.75);
+  }
+}
+
+.review-workspace:has(.fix-detail) > .review-source {
+  display: none;
+}
+.review-page .page-shell:has(.fix-detail) {
+  padding-top: var(--space-3);
+}
+.review-session.fix-detail {
+  height: auto;
+  min-height: 0;
+  gap: var(--space-5);
+}
+.fix-detail .review-header,
+.fix-detail .review-body,
+.fix-detail .review-main {
+  display: flex;
+  gap: var(--space-3);
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+}
+.fix-detail .review-header-controls {
+  width: auto;
+}
+.fix-detail .review-main {
+  gap: var(--space-6);
+}
+.fix-breadcrumb,
+.fix-breadcrumb a,
+.fix-intro a,
+.fix-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--foreground);
+  font-size: var(--text-menu);
+}
+.fix-breadcrumb {
+  flex: 1;
+  min-width: max-content;
+  gap: var(--space-3);
+  color: var(--text-muted);
+}
+.fix-breadcrumb a {
+  text-decoration: none;
+}
+.fix-breadcrumb a:hover {
+  text-decoration: underline;
+}
+.fix-intro {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  overflow-wrap: anywhere;
+  font-size: var(--text-console);
+}
+.fix-intro .fix-title {
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: var(--text-page);
+  font-weight: var(--font-weight-title);
+}
+.fix-facts {
+  color: var(--text-muted);
+}
+.fix-facts > * + *::before {
+  content: "·";
+  margin-right: var(--space-2);
+}
+.fix-intro .review-markdown {
+  margin-top: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--text-console);
+}
+.fix-intro > a {
+  text-decoration: underline;
+  text-underline-offset: var(--space-1);
+}
+.fix-detail .comparison-heading {
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--console-line);
+}
+.fix-detail .comparison-heading h2 {
+  margin: 0 auto 0 0;
+}
+.fix-detail .comparison-heading h2,
+.fix-detail figcaption {
+  font-size: var(--text-console);
+  font-weight: var(--font-weight-title);
+  background: none;
+}
+.fix-detail .recordings {
+  gap: var(--space-6);
+}
+.fix-detail .recording-panel {
+  gap: var(--space-3);
+}
+.fix-detail .review-actions {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--console-line);
+}
+.fix-detail .review-navigation {
+  align-items: center;
+  justify-self: start;
+  font-size: var(--text-menu);
+  font-variant-numeric: tabular-nums;
+}
+.fix-detail .comparison-toolbar {
+  grid-column: 1 / -1;
+}
+.fix-detail .review-notice:empty {
+  display: none;
+}
+.fix-detail .comparison-player[data-media="video"] .recordings {
+  min-height: 50dvh;
+}
+@media (max-width: 1023px) {
+  .fix-detail .recordings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fix-detail .review-actions,
+  .fix-detail .review-actions:not(:has(.comparison-toolbar)) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+  .fix-detail .primary-actions {
+    justify-self: stretch;
+    flex-wrap: wrap;
+  }
+  .fix-detail .primary-actions > * {
+    flex: 1 1 100%;
+  }
+  .fix-detail .primary-actions button {
+    width: 100%;
+    min-height: calc(var(--u) * 2.75);
+  }
+  .fix-breadcrumb a,
+  .fix-intro > a,
+  .fix-detail .review-navigation button,
+  .fix-detail .comparison-view [role="tab"] {
+    min-height: calc(var(--u) * 2.5);
   }
 }
 

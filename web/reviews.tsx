@@ -1,8 +1,10 @@
 import { allFixes, FixQueue, FixToolbar, matchesFix } from "./fix-queue.tsx";
-import { ServiceLogo } from "./icons.tsx";
+import { LinkButton as ExternalLink } from "./arc/button.tsx";
+import { SeverityMark } from "./severity-mark.tsx";
+import { OpenIcon, ServiceLogo } from "./icons.tsx";
 import { PullReference } from "./pull-reference.tsx";
 import { Avatar } from "./personal-menu.tsx";
-import { MergedPullIcon, OpenPullIcon, ArrowLeftIcon } from "./icons.tsx";
+import { MergedPullIcon, ArrowLeftIcon } from "./icons.tsx";
 import { Progress } from "./uiarc/progress/progress";
 import ArcButton from "./uiarc/button/button";
 import {
@@ -425,6 +427,7 @@ function ReviewSession({
   const [descriptionOpen, setDescriptionOpen] = useState(
     () => matchMedia("(min-width: 761px)").matches,
   );
+  const [examplesOpen, setExamplesOpen] = useState(false);
   const [comparisonPreferences, setComparisonPreferences] = useState(
     defaultComparisonPreferences,
   );
@@ -464,6 +467,7 @@ function ReviewSession({
     if (number) {
       window.scrollTo(0, 0);
       setDialog("");
+      setExamplesOpen(false);
       setDetailsOpen(false);
     } else if (position.current) {
       const { id, top } = position.current;
@@ -532,7 +536,9 @@ function ReviewSession({
     const target =
       button && !button.disabled
         ? button
-        : root.current?.querySelector<HTMLElement>(".review-title h2");
+        : root.current?.querySelector<HTMLElement>(
+            ".review-title h2, .fix-title",
+          );
     target?.focus();
   }, [selectedId]);
   useEffect(() => {
@@ -840,6 +846,7 @@ function ReviewSession({
   const blocked =
     !!bug?.publication &&
     (!bug.checked || !bug.publication.current || !!bug.mergeBlocker);
+  const published = !!bug?.publication;
   const leading = null;
   const trailing = (
     <>
@@ -856,6 +863,12 @@ function ReviewSession({
           "",
           "ArrowLeft",
         )}
+        {published && index >= 0 && (
+          <span>
+            {index + 1} of {filtered.length}
+            {feed?.hasMore ? "+" : ""}
+          </span>
+        )}
         {icon(
           "Next review",
           <Next />,
@@ -865,7 +878,7 @@ function ReviewSession({
           "ArrowRight",
         )}
       </div>
-      {canDecide && (
+      {canDecide && bug && (
         <div className="primary-actions">
           <ControlTooltip label="Request changes">
             <ArcButton
@@ -884,8 +897,7 @@ function ReviewSession({
               disabled={unavailable || blocked}
               onClick={() => open("ready")}
             >
-              <OpenPullIcon />
-              Mark ready
+              Mark ready for review
             </ArcButton>
           ) : (
             <ControlTooltip
@@ -952,6 +964,27 @@ function ReviewSession({
       )}
     </div>
   );
+  const back = (
+    <a
+      href={reviewPath(repository)}
+      aria-label="Review queue"
+      onClick={(event) => {
+        if (
+          event.button ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        )
+          return;
+        event.preventDefault();
+        navigate(reviewPath(repository));
+      }}
+    >
+      <ArrowLeftIcon />
+      Reviews
+    </a>
+  );
   const closed = feed?.closed;
   const stale = feed?.stale;
   const inactive = closed || stale;
@@ -965,9 +998,7 @@ function ReviewSession({
       >
         {inactive && number ? (
           <>
-            <a href={reviewPath(repository)}>
-              <ArrowLeftIcon /> Review queue
-            </a>
+            {back}
             <PullReference
               id={inactive.id}
               state={
@@ -1022,63 +1053,60 @@ function ReviewSession({
     );
   return (
     <div
-      className="review-session"
+      className={published ? "review-session fix-detail" : "review-session"}
       ref={root}
       data-review-ready={!loading || undefined}
     >
-      {bug?.publication && (
-        <div className="review-meta">
-          <a href={reviewPath(repository)}>
-            <ArrowLeftIcon /> Review queue
-          </a>
-          <span>Lux</span>
-          <a href={`#finding/${bug.publication.findingId}`}>View finding</a>
-          <PullReference
-            id={bug.id}
-            state={bug.draft ? "Draft" : "Open"}
-            url={bug.url}
-          />
-          <span role="status">
-            {bug.mergeBlocker ||
-              (bug.draft ? "" : bug.checked ? "Checks passed" : "Checking…")}
-          </span>
-        </div>
-      )}
       <header className="review-header">
-        <ControlTooltip label="Review queue">
-          <Button
-            ref={trigger}
-            variant="ghost"
-            shape="square"
-            data-ui-tooltip="review-queue-tooltip"
-            aria-label="Toggle review queue"
-            aria-expanded={queueOpen}
-            onClick={() => setQueueOpen((v) => !v)}
-          >
-            <QueueIcon />
-          </Button>
-        </ControlTooltip>
-        <div className="review-heading">
-          <TruncatedText
-            className="review-title"
-            text={bug?.title || "Review queue"}
-          >
-            <h2 tabIndex={0} />
-          </TruncatedText>
-          {bug && !bug.publication && (
-            <TruncatedText
-              className="review-reference"
-              text={`${repository} · PR #${bug.id}${bug.draft ? " · Draft" : ""}`}
-            >
-              <a href={bug.url} target="_blank" rel="noreferrer" />
-            </TruncatedText>
-          )}
-        </div>
+        {bug?.publication ? (
+          <>
+            <nav aria-label="Breadcrumb" className="fix-breadcrumb">
+              {back} / Fixes / #{bug.id}
+            </nav>
+            <ExternalLink href={bug.url} target="_blank" rel="noreferrer">
+              View on GitHub <OpenIcon />
+            </ExternalLink>
+          </>
+        ) : (
+          <>
+            <ControlTooltip label="Review queue">
+              <Button
+                ref={trigger}
+                variant="ghost"
+                shape="square"
+                data-ui-tooltip="review-queue-tooltip"
+                aria-label="Toggle review queue"
+                aria-expanded={queueOpen}
+                onClick={() => setQueueOpen((v) => !v)}
+              >
+                <QueueIcon />
+              </Button>
+            </ControlTooltip>
+            <div className="review-heading">
+              <TruncatedText
+                className="review-title"
+                text={bug?.title || "Review queue"}
+              >
+                <h2 tabIndex={0} />
+              </TruncatedText>
+              {bug && !bug.publication && (
+                <TruncatedText
+                  className="review-reference"
+                  text={`${repository} · PR #${bug.id}${bug.draft ? " · Draft" : ""}`}
+                >
+                  <a href={bug.url} target="_blank" rel="noreferrer" />
+                </TruncatedText>
+              )}
+            </div>
+          </>
+        )}
         <nav className="review-header-controls" aria-label="Review navigation">
-          <div
-            className="review-comparison-controls"
-            ref={setComparisonControls}
-          />
+          {!published && (
+            <div
+              className="review-comparison-controls"
+              ref={setComparisonControls}
+            />
+          )}
           <DropdownMenu>
             <ControlTooltip label="More review actions">
               <DropdownMenu.Trigger
@@ -1106,7 +1134,7 @@ function ReviewSession({
               >
                 Move to back
               </DropdownMenu.Item>
-              {canDecide && (
+              {canDecide && bug && (
                 <DropdownMenu.Item
                   icon={<ClosePullRequestIcon />}
                   disabled={unavailable}
@@ -1166,6 +1194,36 @@ function ReviewSession({
       </header>
       <div className="review-body">
         <div className="review-main" role="region" aria-label="Current review">
+          {bug?.publication && (
+            <div className="fix-intro">
+              <h1 className="fix-title" tabIndex={-1}>
+                {bug.title}
+              </h1>
+              <div className="fix-facts">
+                {bug.publication.project && (
+                  <span>{bug.publication.project}</span>
+                )}
+                {bug.publication.severity && (
+                  <SeverityMark level={bug.publication.severity} />
+                )}
+                <span>
+                  {bug.draft ? "Draft" : "Open"} #{bug.id}
+                </span>
+                {(bug.mergeBlocker || !bug.draft) && (
+                  <span role="status">
+                    {bug.mergeBlocker ||
+                      (bug.checked ? "Checks passed" : "Checking…")}
+                  </span>
+                )}
+              </div>
+              {bug.evidence?.summary && (
+                <ReviewMarkdown>{bug.evidence.summary}</ReviewMarkdown>
+              )}
+              <a href={`#finding/${bug.publication.findingId}`}>
+                View finding <OpenIcon />
+              </a>
+            </div>
+          )}
           {detailsOpen && (
             <section
               className="review-details-panel"
@@ -1184,10 +1242,12 @@ function ReviewSession({
                 </ControlTooltip>
               </div>
               <div className="review-details">
-                <ReviewMarkdown>
-                  {bug?.evidence?.summary ||
-                    "Comparison evidence is missing for this commit."}
-                </ReviewMarkdown>
+                {!published && (
+                  <ReviewMarkdown>
+                    {bug?.evidence?.summary ||
+                      "Comparison evidence is missing for this commit."}
+                  </ReviewMarkdown>
+                )}
                 <ol>
                   {bug?.evidence?.steps.map((s, i) => (
                     <li key={i}>
@@ -1235,12 +1295,14 @@ function ReviewSession({
               review={bug}
               preferences={comparisonPreferences}
               onPreferencesChange={setComparisonPreferences}
-              descriptionOpen={descriptionOpen}
-              onDescriptionOpenChange={setDescriptionOpen}
+              descriptionOpen={published ? examplesOpen : descriptionOpen}
+              onDescriptionOpenChange={
+                published ? setExamplesOpen : setDescriptionOpen
+              }
               onNotice={setNotice}
               leadingActions={leading}
               trailingActions={trailing}
-              controlsContainer={comparisonControls}
+              controlsContainer={published ? null : comparisonControls}
             />
           )}
           {(!bug?.evidence || loading || !!error) && (
@@ -1250,7 +1312,7 @@ function ReviewSession({
             </footer>
           )}
         </div>
-        {!mobile && queueOpen && (
+        {!published && !mobile && queueOpen && (
           <aside className="review-queue" aria-label="Review queue">
             <div className="review-queue-heading">
               <div>
@@ -1283,7 +1345,7 @@ function ReviewSession({
       <p role="status" className="review-notice">
         {notice}
       </p>
-      {mobile && queueOpen && (
+      {!published && mobile && queueOpen && (
         <Dialog.Root
           open
           onOpenChange={(value) => {

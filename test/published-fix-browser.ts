@@ -378,10 +378,72 @@ try {
         const link = page.getByRole("link", { name: title, exact: true });
         await link.waitFor();
         assert.equal(await page.locator(".review-link").count(), 1);
+        await page.locator(".review-landing[data-review-ready]").waitFor();
+        const search = page.getByRole("searchbox", { name: "Search fixes" });
+        await page.locator(".review-row").getByText("Checkout").waitFor();
+        await page.locator(".review-row").getByText("High").waitFor();
+        const fits = async () =>
+          assert(
+            await page.evaluate(
+              () =>
+                document.documentElement.scrollWidth <=
+                document.documentElement.clientWidth,
+            ),
+          );
+        await fits();
         await shot("queue");
-        await link.click();
+        await search.fill("unrelated");
+        await page.getByText("No fixes match your filters.").waitFor();
+        await search.fill("payment");
+        await button("Filter").press("Enter");
+        await page.getByRole("menuitemradio", { name: "Draft" }).press("Enter");
+        await button("Filter").click();
+        await page.getByRole("menuitemradio", { name: /High/ }).click();
+        await link.focus();
+        await page.keyboard.press("Tab");
+        assert.equal(
+          await page.locator(":focus").getAttribute("href"),
+          pr.html_url,
+        );
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Enter");
         await media.waitFor();
-        const ready = button("Mark ready"),
+        await fits();
+        assert.equal(
+          await page
+            .getByRole("link", { name: "View on GitHub" })
+            .getAttribute("href"),
+          pr.html_url,
+        );
+        await page.getByRole("tab", { name: "Slider" }).click();
+        const slider = page.getByRole("slider", { name: "Wipe position" });
+        await slider.press("ArrowRight");
+        assert(Number(await slider.getAttribute("aria-valuenow")) > 50);
+        await page.getByRole("tab", { name: "Side by side" }).click();
+        await page.goBack();
+        await link.waitFor();
+        assert.equal(await search.inputValue(), "payment");
+        assert(await button("Clear status filter").isVisible());
+        assert(await button("Clear severity filter").isVisible());
+        assert(await link.evaluate((el) => el === document.activeElement));
+        await page.goForward();
+        await media.waitFor();
+        if (personal) {
+          await button("Request changes").click();
+          await page
+            .getByRole("dialog")
+            .getByRole("button", { name: "Cancel" })
+            .click();
+        } else {
+          assert.equal(await button("Request changes").count(), 0);
+          await button("More review actions").click();
+          assert.equal(
+            await page.getByRole("menuitem", { name: "Close PR" }).count(),
+            0,
+          );
+          await page.keyboard.press("Escape");
+        }
+        const ready = button("Mark ready for review"),
           calls = readyCalls;
         if (personal) await ready.scrollIntoViewIfNeeded();
         await shot("draft");
