@@ -160,7 +160,15 @@ export async function usageLedger(
 const SCHEDULE_WAIT_MS = 60 * 60000;
 // Sooner than the dispatcher's next minute, so every tick tries once.
 const SCHEDULE_RETRY_MS = 30000;
-function scheduleRetry(agent: Agent, now: number, limit = SCHEDULE_WAIT_MS) {
+function waitDeadline(agent: Agent, since: number, limit: number) {
+  return Math.min(since + limit, nextScheduleTime(agent, since) ?? Infinity);
+}
+function scheduleRetry(
+  agent: Agent,
+  now: number,
+  reason: "branch" | "capacity",
+) {
+  const limit = reason === "branch" ? MAX_RUN_WAIT_MS : SCHEDULE_WAIT_MS;
   const due = agent.nextRunAt!;
   // An edit can leave an older wait behind. It does not count for a new time.
   const since =
@@ -168,12 +176,12 @@ function scheduleRetry(agent: Agent, now: number, limit = SCHEDULE_WAIT_MS) {
       ? agent.scheduleWaitingSince
       : due;
   const retry = now + SCHEDULE_RETRY_MS;
-  const until = Math.min(
-    since + limit,
-    nextScheduleTime(agent, since) ?? Infinity,
-  );
-  return retry < until
-    ? { nextRunAt: retry, scheduleWaitingSince: since }
+  return retry < waitDeadline(agent, since, limit)
+    ? {
+        nextRunAt: retry,
+        scheduleWaitingSince: since,
+        scheduleBranchRetryAt: reason === "branch" ? retry : undefined,
+      }
     : undefined;
 }
 const scheduleMissed = "The scheduled time was missed.";
@@ -236,6 +244,7 @@ export async function enqueueScheduled(
           ? {
               nextRunAt,
               scheduleWaitingSince: undefined,
+              scheduleBranchRetryAt: undefined,
               ...(reason
                 ? {
                     skippedScheduledRuns: (agent.skippedScheduledRuns ?? 0) + 1,
@@ -248,6 +257,7 @@ export async function enqueueScheduled(
               cronExpression: undefined,
               nextRunAt: undefined,
               scheduleWaitingSince: undefined,
+              scheduleBranchRetryAt: undefined,
               scheduleDisabledReason: "Schedule end reached.",
               ...(reason
                 ? {
@@ -266,6 +276,7 @@ export async function enqueueScheduled(
         cronExpression: undefined,
         nextRunAt: undefined,
         scheduleWaitingSince: undefined,
+        scheduleBranchRetryAt: undefined,
         scheduleDisabledReason: stopReason,
       });
       await queueScheduleCompletion(store, completed);
@@ -300,22 +311,32 @@ export async function enqueueScheduled(
     const overlap = active.some((run) =>
       scopeOverlap({ agent, project, investigation }, runScope(run)),
     );
-    // The next scheduled time replaces this one. Until then keep one
-    // wait, with the original due time, even for a run longer than an hour.
-    if (!own && overlap && projectRepository(project)) {
-      const retry = scheduleRetry(agent, Date.now(), MAX_RUN_WAIT_MS);
+    // A busy branch can keep a cron out of several dispatch batches.
+    // Capacity retries and new times still have the usual lateness check.
+    const since = agent.scheduleWaitingSince;
+    const branchWait =
+      agent.scheduleBranchRetryAt === agent.nextRunAt &&
+      since !== undefined &&
+      since <= agent.nextRunAt;
+    const late =
+      (agent.cronExpression || agent.maxScheduledRuns || agent.scheduleEndAt) &&
+      Date.now() - agent.nextRunAt > 120000;
+    if (
+      !own &&
+      overlap &&
+      projectRepository(project) &&
+      (branchWait || !late)
+    ) {
+      const retry = scheduleRetry(agent, Date.now(), "branch");
       if (retry) await store.update("agent", agentId, retry);
       else await advance(Date.now(), "A matching run was still active.");
       return;
     }
-    const conflict = own || overlap;
-    if (
-      conflict ||
-      ((agent.cronExpression ||
-        agent.maxScheduledRuns ||
-        agent.scheduleEndAt) &&
-        Date.now() - agent.nextRunAt > 120000)
-    ) {
+    const conflict = own || (overlap && !projectRepository(project));
+    const missed = branchWait
+      ? Date.now() >= waitDeadline(agent, since, MAX_RUN_WAIT_MS)
+      : late;
+    if (conflict || missed) {
       await advance(
         Date.now(),
         conflict ? "A matching run was still active." : scheduleMissed,
@@ -325,7 +346,7 @@ export async function enqueueScheduled(
     // A full batch left an earlier schedule out. Keep this time eligible
     // under the same wait limits without reserving a slot ahead of it.
     if (defer) {
-      const retry = scheduleRetry(agent, Date.now());
+      const retry = scheduleRetry(agent, Date.now(), "capacity");
       if (retry) await store.update("agent", agentId, retry);
       // No reservation was attempted, so we don't know that capacity ran out.
       else await advance(Date.now(), scheduleMissed);
@@ -349,7 +370,9 @@ export async function enqueueScheduled(
       if (error instanceof AutomationLookupError) throw error;
       if (error instanceof AutomationDenied) return disable(error);
       const full = error instanceof AdmissionCapacityError;
-      const retry = full ? scheduleRetry(agent, Date.now()) : undefined;
+      const retry = full
+        ? scheduleRetry(agent, Date.now(), "capacity")
+        : undefined;
       if (retry) {
         await store.update("agent", agentId, retry);
         return;

@@ -703,8 +703,9 @@ export type Agent = AgentInput &
     nativeRegression?: NativeCheck & { origin: string };
     regression?: NonNullable<Run["fixCheck"]> & { origin: string };
     nextRunAt?: number;
-    // The scheduled time of a run that is waiting for a free run slot.
+    // The original due time, and which retry (if any) is waiting for a branch.
     scheduleWaitingSince?: number;
+    scheduleBranchRetryAt?: number;
     scheduleDisabledReason?: string;
     lastRunAt?: number;
     // Manual runs do not change when scheduled runs happen.

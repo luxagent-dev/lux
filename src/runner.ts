@@ -305,6 +305,7 @@ export class Runner {
               lastScheduledRunAt: now,
               lastScheduleSkipReason: undefined,
               scheduleWaitingSince: undefined,
+              scheduleBranchRetryAt: undefined,
               scheduledRunsTotal,
               scheduledReservedMinutes,
               scheduledCostCapacityCents,

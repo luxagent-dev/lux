@@ -347,6 +347,114 @@ test(
       },
     );
     await t.test(
+      "a branch wait cannot revive a missed cron or outlive its deadline",
+      async (t) => {
+        const { store, create, start, release } = await workspace();
+        t.after(release);
+        const minute = 60000;
+        const due = Math.floor(Date.now() / minute) * minute;
+        const time = new Date(due);
+        const daily = `${time.getUTCMinutes()} ${time.getUTCHours()} * *`;
+        let now = due;
+        t.mock.method(Date, "now", () => now);
+        const schedule = async (day = "*") => {
+          const id = await create("main");
+          await store.update("agent", id, {
+            cronExpression: daily + " " + day,
+            nextRunAt: due,
+          });
+          return id;
+        };
+        const late = await schedule();
+        const alreadyLate = await schedule();
+        const deferred = await schedule();
+        await enqueueScheduled(store, deferred, true);
+        const tomorrow = await schedule();
+        const weekly = await schedule(String(time.getUTCDay()));
+        assert.equal((await start(await create("main"))).status, 201);
+        for (const id of [tomorrow, weekly]) await enqueueScheduled(store, id);
+        now += 3 * minute;
+        await enqueueScheduled(store, alreadyLate);
+        assert.equal(
+          (await store.get("agent", alreadyLate)).lastScheduleSkipReason,
+          "The scheduled time was missed.",
+        );
+        await release();
+        const missed = async (id: string) => {
+          await enqueueScheduled(store, id);
+          const saved = await store.get("agent", id);
+          assert.equal(saved.skippedScheduledRuns, 1);
+          assert.equal(
+            saved.lastScheduleSkipReason,
+            "The scheduled time was missed.",
+          );
+          assert.equal(saved.scheduleWaitingSince, undefined);
+          assert.equal((await store.active()).length, 0);
+        };
+        await missed(late);
+        await missed(deferred);
+        now = due + 24 * 60 * minute;
+        await missed(tomorrow);
+        now += 60 * minute;
+        await missed(weekly);
+      },
+    );
+    await t.test(
+      "45 daily cron times survive gaps between branch checks",
+      async (t) => {
+        const { store, create, start, release } = await workspace();
+        t.after(release);
+        const minute = 60000;
+        // Keep the simulated retries in PostgreSQL's past, with the next daily
+        // occurrence still in its future. Three ticks can pass between visits.
+        const due = Math.floor(Date.now() / minute) * minute - 180 * minute;
+        let now = due;
+        t.mock.method(Date, "now", () => now);
+        const time = new Date(due);
+        const cronExpression = `${time.getUTCMinutes()} ${time.getUTCHours()} * * *`;
+        assert.equal((await start(await create("main"))).status, 201);
+        const ids = [];
+        for (let i = 0; i < 45; i++) {
+          const id = await create("main");
+          ids.push(id);
+          await store.update("agent", id, { cronExpression, nextRunAt: due });
+          await enqueueScheduled(store, id);
+          assert.equal(
+            (await store.get("agent", id)).scheduleWaitingSince,
+            due,
+          );
+        }
+        await release();
+        for (const [tick, id] of ids.entries()) {
+          now += 3 * minute;
+          const rows = await dueSchedules(tick);
+          assert.equal(rows.length, Math.min(20, ids.length - tick));
+          await withAutomationDispatch(() =>
+            runScheduleBatch(rows, now + 9000, (row) =>
+              enqueueScheduled(store, row.id, row.defer),
+            ),
+          );
+          const active = await store.active();
+          assert.deepEqual(
+            active.map((run) => run.agentId),
+            [id],
+          );
+          await release();
+          await settleReservation(
+            store,
+            active[0]!.id,
+            active[0]!.sessionAttempt!,
+          );
+        }
+        for (const id of ids) {
+          const saved = await store.get("agent", id);
+          assert.equal(saved.scheduledRunsTotal, 1);
+          assert.equal(saved.skippedScheduledRuns, undefined);
+          assert.equal(saved.nextRunAt, due + 1440 * minute);
+        }
+      },
+    );
+    await t.test(
       "more than a batch of branch waits leaves the first free slot for the oldest runnable schedule",
       async (t) => {
         const { store, create, start, release } = await workspace();

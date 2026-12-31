@@ -2921,6 +2921,7 @@ async function handleHostedAPI(
           scheduleDisabledReason: undefined,
           nextRunAt: archivedAt ? undefined : initialScheduleTime(input),
           scheduleWaitingSince: undefined,
+          scheduleBranchRetryAt: undefined,
         };
         const agents = await store.projectAgents(project.id);
         return sendAgent(
