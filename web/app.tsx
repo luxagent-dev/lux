@@ -8531,7 +8531,7 @@ function RunCostSummary({ cost, final }: { cost: CostReport; final: boolean }) {
     <Popover>
       <Popover.Trigger className="run-cost-trigger">
         {label}
-        {pending ? " · Billing pending" : ""} <InfoIcon size={16} />
+        {pending ? " (Billing pending)" : ""} <InfoIcon size={16} />
       </Popover.Trigger>
       <Popover.Content label="Cost breakdown" wide>
         {!unknown && cost.budgetMicros ? (

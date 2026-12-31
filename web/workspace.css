@@ -3290,6 +3290,12 @@ textarea,
 .run-layout {
   display: block;
 }
+/* Keep the whole ring inside the scrolling tab list. */
+.run-layout [role="tab"]:focus-visible {
+  outline: 2px solid var(--arc-link-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
 .run-details {
   display: grid;
   gap: var(--space-6);
@@ -15459,10 +15465,21 @@ body input[type="number"]::-webkit-outer-spin-button {
 }
 .run-metadata {
   margin-bottom: var(--space-2);
+  column-gap: var(--space-6);
+  /* A separator in the preceding gap falls outside the row after wrapping.
+     Leave room for the cost button's focus ring. */
+  overflow: clip;
+  overflow-clip-margin: var(--space-1);
+}
+.run-metadata > * + * {
+  position: relative;
 }
 .run-metadata > * + *::before {
   content: "·";
-  margin-right: var(--space-3);
+  position: absolute;
+  inset-inline-end: 100%;
+  width: var(--space-6);
+  text-align: center;
 }
 .run-cost-trigger {
   gap: var(--space-1);
