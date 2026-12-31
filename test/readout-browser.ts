@@ -100,8 +100,18 @@ try {
   await digits.waitFor({ state: "detached", timeout: 3000 });
   await show(91.25, "91.25 ms");
   assert.equal(await wheels.count(), 0);
+  await page.evaluate(() => {
+    const media = matchMedia("(prefers-reduced-motion: reduce)");
+    media.addEventListener(
+      "change",
+      () => (document.body.dataset.motion = "on"),
+      { once: true },
+    );
+  });
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await digits.waitFor({ state: "attached", timeout: 3000 });
+  await page
+    .locator("body[data-motion=on]")
+    .waitFor({ state: "attached", timeout: 3000 });
   await page.clock.runFor(300);
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: 500 });
@@ -122,6 +132,29 @@ try {
     await show(91.25, "91.25 ms");
     await page.clock.runFor(300);
   }
+  // Fractional advances accumulate differently across individually wrapped
+  // digits. Compare the settled run with native text at the exact same origin.
+  await page.addStyleTag({
+    content:
+      "button {font: 500 24px/32px Arial; font-variant-numeric:tabular-nums; width:360px; height:64px; text-align:left; padding:0 12px; border:0; background:white}",
+  });
+  for (const amount of [899.99, 1250.15, 900.02, 1234.56]) {
+    await show(amount, "$" + amount.toLocaleString("en-US"));
+    await page.clock.runFor(32);
+  }
+  await page.clock.runFor(400);
+  await page.evaluate(() => getSelection()?.removeAllRanges());
+  assert.equal(await wheels.count(), 0);
+  const capture = () =>
+    page.screenshot({ clip: { x: 8, y: 8, width: 360, height: 64 } });
+  const settled = await capture();
+  await page.locator("button").evaluate((button) => {
+    button.textContent = "$1,234.56";
+  });
+  assert.ok(
+    settled.equals(await capture()),
+    "Settled digits should match native text pixel for pixel",
+  );
 } finally {
   await browser.close();
 }
