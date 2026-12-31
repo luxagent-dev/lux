@@ -282,7 +282,7 @@ try {
       const product = page.getByRole("region", { name: "Product" });
       await product.scrollIntoViewIfNeeded();
       // Each finding names its state, and all titles start at the same place.
-      const rows = product.locator("[data-inbox] [data-row]");
+      const rows = product.locator("[data-inbox] > li");
       await rows.getByText("In progress", { exact: true }).first().waitFor({
         state: "attached",
       });
@@ -294,7 +294,9 @@ try {
         new Set(
           await rows.evaluateAll((all) =>
             all.map((row) =>
-              Math.round(row.firstElementChild!.getBoundingClientRect().x),
+              Math.round(
+                row.querySelector("[data-row]")!.getBoundingClientRect().x,
+              ),
             ),
           ),
         ).size,
@@ -317,6 +319,65 @@ try {
           );
         }
       }
+      const consoleNav = product.getByRole("navigation", { name: "Console" });
+      if (name === "phone") {
+        assert.deepEqual(
+          await consoleNav.getByRole("button").allTextContents(),
+          ["Findings", "Agents", "Reviews", "Runs", "Settings"],
+        );
+        assert.ok(
+          await consoleNav
+            .getByRole("button")
+            .evaluateAll((buttons) =>
+              buttons.every((b) => b.getBoundingClientRect().height >= 44),
+            ),
+        );
+      }
+      const search = product.getByRole("button", {
+        name: "Search",
+        exact: true,
+      });
+      await search.focus();
+      await page.keyboard.press("/");
+      const query = product.getByRole("searchbox", {
+        name: "Search this workspace",
+      });
+      await query.waitFor();
+      assert.equal(
+        await product.locator('[role="search"] [data-row]').count(),
+        0,
+      );
+      await query.fill("Discounts");
+      await product.locator('[role="search"] mark').first().waitFor();
+      await query.press("Enter");
+      const report = product.locator("article").filter({ visible: true });
+      await report
+        .getByRole("heading", { name: "Discounts vanish at the bank check" })
+        .waitFor();
+      assert.deepEqual(
+        (await report.locator("h3,h4").allTextContents()).slice(1, 7),
+        [
+          "Impact",
+          "Expected",
+          "Happened",
+          "Steps to reproduce",
+          "Root cause",
+          "Code",
+        ],
+      );
+      await page.goBack();
+      await query.waitFor();
+      assert.equal(await query.inputValue(), "Discounts");
+      await page.goBack();
+      await rows.first().waitFor();
+      const mark = rows.first().locator("[data-finding-status]");
+      await mark.focus();
+      assert.equal(await mark.getAttribute("aria-label"), "In progress");
+      assert.equal(
+        await mark.evaluate((el) => document.activeElement === el),
+        true,
+      );
+      if (name === "phone") assert.equal(await report.count(), 0);
       const more = product.getByRole("button", { name: "More actions" });
       // A menu gives focus back to its button a moment after it closes. A menu
       // that opens before that loses the focus and closes again.
@@ -348,9 +409,11 @@ try {
         await open.locator("p").first().getByText("In progress").waitFor();
         await focused(more);
       }
-      const filter = product.getByRole("button", { name: "Filter" }).last();
+      const filter = product
+        .getByRole("button", { name: "Filter and view" })
+        .last();
       await filter.click();
-      const menu = page.getByRole("menu", { name: "Filter" });
+      const menu = page.getByRole("menu", { name: "Filter and view" });
       await menu.waitFor();
       // Its styles only apply inside the page's root.
       await page.waitForFunction(
@@ -1390,6 +1453,15 @@ try {
             .getByRole("menu")
             .getByRole("menuitemradio", { name: "Invalid", exact: true })
             .click();
+          const dialog = product.getByRole("dialog", { name: "Not a bug" });
+          const confirm = dialog.getByRole("button", {
+            name: "Mark not a bug",
+          });
+          assert.equal(await confirm.isDisabled(), true);
+          await dialog
+            .getByLabel("Why is this expected?")
+            .fill("This is expected.");
+          await confirm.click();
         };
         const bugs = [
           "A slow payment charges the customer twice",
