@@ -1,10 +1,10 @@
 ---
 title: Use Lux in Claude Code and Codex
-summary: Ask your coding agent to run a Lux test and fix the bugs it finds.
-description: Connect Lux with one command, then ask your agent to test your app, read what broke, and fix it. Includes a real session.
+summary: Ask your coding agent to run Lux and fix the bugs it finds.
+description: Connect Lux with one command, then ask your agent to find bugs in your code, read what is wrong, and fix it. Includes a real session.
 ---
 
-Connect Lux once. Then ask for a test in the same place you write the code, and have the bugs fixed there too.
+Connect Lux once. Then ask it to look for bugs in the same place you write the code, and have the bugs fixed there too.
 
 ## Connect
 
@@ -60,6 +60,20 @@ Claude Code wrote the fix, and it was merged in [pull request 248](https://githu
 
 ## What to ask for
 
+**Find bugs in your codebase**
+
+```text
+Use Lux to find bugs in https://github.com/example/shop. Set a cost limit of $2 and show me the settings before you start.
+```
+
+Use the address of a public repository. Lux [reads the code](https://docs.luxagent.dev/quickstart) and doesn't run it.
+
+**Check for bugs in the running app too**
+
+```text
+Use Lux to find bugs in https://staging.example.com. Save example/shop as the project's source repository, so Lux reads the code first. Set a cost limit of $2 and show me the settings before you start.
+```
+
 **Test a change you just made**
 
 ```text
@@ -71,14 +85,6 @@ Use Lux to test the sign-up flow on https://staging.example.com. Set a cost limi
 ```text
 Read the newest Lux findings for this project. Repeat each bug yourself, fix the ones that are real, and tell me which ones you don't agree with.
 ```
-
-**Let Lux read your code first**
-
-```text
-Set the source repository of my Lux project to https://github.com/example/app.
-```
-
-In the API, this is the project's `sourceRepository`. Lux uses the code to choose what to test, and still proves each bug in the running app. The repository must be public.
 
 **Check a fix**
 
