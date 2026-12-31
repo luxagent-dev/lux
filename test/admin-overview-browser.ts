@@ -460,7 +460,7 @@ try {
   );
   // The readout covers every track at that minute.
   const readout = (await tooltip.textContent())!;
-  for (const name of ["People", "p95", "Runs started", "Every minute"])
+  for (const name of ["People", "p95", "Runs started", "Website + services"])
     assert(readout.includes(name), `Readout lacks ${name}: ${readout}`);
   const file = resolve(artifacts, "desktop-dark-hover.png");
   await page.screenshot({ path: file });
@@ -503,14 +503,20 @@ try {
 
   // A check is one tier in one exact UTC bucket. Empty full checks are
   // common between deployments, even when the site is healthy.
-  const site = page.getByRole("slider", { name: "Site checks", exact: true });
-  const fullLane = page.getByRole("slider", { name: /API, MCP and sign-in/ });
+  const site = page.getByRole("slider", {
+    name: "Website checks",
+    exact: true,
+  });
+  const fullLane = page.getByRole("slider", {
+    name: "Website + services checks",
+    exact: true,
+  });
   const checkTip = page.locator(".overview-check-tip");
   await site.locator("i").first().hover();
   await checkTip.waitFor();
   assert.match(
     await checkTip.innerText(),
-    /Site · Passed.*UTC.*1 passed · 0 failed/s,
+    /Website · Passed.*UTC.*1 passed · 0 failed/s,
   );
   assert.equal(await page.locator(".overview-hover").count(), 4);
   assert.equal(await page.locator(".overview-cell[data-selected]").count(), 2);
@@ -609,7 +615,7 @@ try {
   await checkTip.waitFor();
   assert.match(
     await checkTip.innerText(),
-    /Site · Failed.*GET .api.health returned 500/s,
+    /Website · Failed.*GET .api.health returned 500/s,
   );
   await fullLane.locator("[data-empty]").last().hover();
   assert.doesNotMatch(await checkTip.innerText(), /returned 500/);
@@ -685,7 +691,7 @@ try {
   passed("phone layout", "no horizontal overflow");
   const phoneTip = phonePage.locator(".overview-check-tip");
   const strip = phonePage.getByRole("slider", {
-    name: "Site checks",
+    name: "Website checks",
     exact: true,
   });
   for (const cell of [strip.locator("i").first(), strip.locator("i").last()]) {

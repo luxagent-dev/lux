@@ -5,7 +5,7 @@ import { AdminValue } from "./admin-tabs.tsx";
 
 type Checks = Extract<Overview["synthetics"], { data: unknown }>["data"];
 type Tier = keyof Checks["lanes"];
-const labels = { quick: "Site", full: "Site, API, MCP and sign-in" };
+export const checkLabels = { quick: "Website", full: "Website + services" };
 
 export function interval(start: number, end: number) {
   const a = new Date(start).toISOString(),
@@ -94,7 +94,7 @@ export function CheckLane({
   const start = axis.start + axis.bucketMs * index,
     end = start + axis.bucketMs;
   const status = cell.failed ? "Failed" : cell.passed ? "Passed" : "No checks";
-  const lines = [labels[tier] + " · " + status, interval(start, end)];
+  const lines = [checkLabels[tier] + " · " + status, interval(start, end)];
   if (cell.failed || cell.passed)
     lines.push(cell.passed + " passed · " + cell.failed + " failed");
   if (index === cells.length - 1) lines.push("Partial interval");
@@ -135,13 +135,16 @@ export function CheckLane({
   const selected = hover.source === tier;
   return (
     <div className="overview-lane">
-      <span>{tier === "quick" ? "Site" : "Full"}</span>
+      <span>{checkLabels[tier]}</span>
       <div
         ref={row}
         role="slider"
         tabIndex={0}
         className="overview-strip"
-        aria-label={labels[tier] + " checks"}
+        aria-label={checkLabels[tier] + " checks"}
+        aria-description={
+          tier === "full" ? "Website, API, MCP and sign-in" : undefined
+        }
         aria-valuemin={1}
         aria-valuemax={cells.length}
         aria-valuenow={index + 1}

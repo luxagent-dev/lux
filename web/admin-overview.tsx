@@ -23,7 +23,7 @@ import {
   type Axis,
 } from "./admin-charts.tsx";
 import { Detail, Timestamp, exact } from "./admin-detail.tsx";
-import { CheckLane, interval } from "./admin-checks.tsx";
+import { CheckLane, checkLabels, interval } from "./admin-checks.tsx";
 import { AdminTabs, AdminValue } from "./admin-tabs.tsx";
 import { Button, LinkButton } from "./arc/button.tsx";
 import { ArrowRightIcon, OpenIcon, PauseIcon, PlayIcon } from "./icons.tsx";
@@ -380,8 +380,8 @@ function Timeline({
   };
   const lanes = checks
     ? ([
-        ["Every minute", checks.lanes.quick],
-        ["Full check", checks.lanes.full],
+        [checkLabels.quick, checks.lanes.quick],
+        [checkLabels.full, checks.lanes.full],
       ] as const)
     : null;
   const selected = (values: number[]) =>
@@ -1296,12 +1296,14 @@ export default function AdminOverview({
   useEffect(() => {
     if (!inspecting) return;
     const outside = (event: Event) => {
-      if (!(
-        event.target instanceof Element &&
-        event.target.closest(
-          ".overview-strip,.overview-chart,.overview-selection,.admin-interactive",
+      if (
+        !(
+          event.target instanceof Element &&
+          event.target.closest(
+            ".overview-strip,.overview-chart,.overview-selection,.admin-interactive",
+          )
         )
-      ))
+      )
         select(null);
     };
     const escape = (event: KeyboardEvent) => {
