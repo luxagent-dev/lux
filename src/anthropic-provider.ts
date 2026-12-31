@@ -693,40 +693,50 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       409,
     );
     const metadata = { lux_run: runId, lux_attempt: attempt };
-    const environment = await this.call(() =>
-      this.anthropic.beta.environments.create({
-        name: `Lux ${attempt}`,
-        metadata,
-        config: { type: "cloud", networking: { type: "limited" } },
-      }),
-    );
-    await this.resources?.remember("environment", environment.id);
-    const agent = await this.call(() =>
-      this.anthropic.beta.agents.create({
-        name: `Lux ${attempt}`,
-        model,
-        system: instructions,
-        metadata,
-        tools: tools.flatMap((t) =>
-          t.type === "function"
-            ? [
-                {
-                  type: "custom" as const,
-                  name: t.name,
-                  description: t.description || "",
-                  input_schema: { ...t.parameters, type: "object" as const },
-                },
-              ]
-            : [],
-        ),
-      }),
-    );
-    await this.resources?.remember("agent", agent.id);
+    const createEnvironment = async () => {
+      const environment = await this.call(() =>
+        this.anthropic.beta.environments.create({
+          name: `Lux ${attempt}`,
+          metadata,
+          config: { type: "cloud", networking: { type: "limited" } },
+        }),
+      );
+      await this.resources?.remember("environment", environment.id);
+      return environment.id;
+    };
+    const createAgent = async () => {
+      const agent = await this.call(() =>
+        this.anthropic.beta.agents.create({
+          name: `Lux ${attempt}`,
+          model,
+          system: instructions,
+          metadata,
+          tools: tools.flatMap((t) =>
+            t.type === "function"
+              ? [
+                  {
+                    type: "custom" as const,
+                    name: t.name,
+                    description: t.description || "",
+                    input_schema: { ...t.parameters, type: "object" as const },
+                  },
+                ]
+              : [],
+          ),
+        }),
+      );
+      await this.resources?.remember("agent", agent.id);
+      return agent.id;
+    };
+    // Neither needs the other. Both are known before a failure is reported.
+    const setup = [createEnvironment(), createAgent()] as const;
+    await allSettled([...setup]);
+    const [environment, agent] = await Promise.all(setup);
     return this.normalize(
       await this.call(() =>
         this.anthropic.beta.sessions.create({
-          agent: agent.id,
-          environment_id: environment.id,
+          agent,
+          environment_id: environment,
           metadata,
           budget: {
             type: "limit",
@@ -777,33 +787,36 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     let agentId: string | undefined;
     let environmentId: string | undefined;
     try {
-      const environment = await this.call(() =>
-        this.anthropic.beta.environments.create({
-          name: `Lux ${metadata.lux_attempt}`,
-          metadata,
-          config: {
-            type: "cloud",
-            ...(codeOnly
-              ? {
-                  networking: {
-                    type: "limited" as const,
-                    allowed_hosts: [],
-                    allow_mcp_servers: false,
-                    allow_package_managers: false,
-                  },
-                }
-              : {
-                  networking: { type: "unrestricted" as const },
-                  packages: {
-                    npm: ["playwright@1.66.1"],
-                    apt: ["passwd", "util-linux"],
-                  },
-                }),
-          },
-        }),
-      );
-      environmentId = environment.id;
-      await this.resources?.remember("environment", environment.id);
+      const createEnvironment = async () => {
+        const environment = await this.call(() =>
+          this.anthropic.beta.environments.create({
+            name: `Lux ${metadata.lux_attempt}`,
+            metadata,
+            config: {
+              type: "cloud",
+              ...(codeOnly
+                ? {
+                    networking: {
+                      type: "limited" as const,
+                      allowed_hosts: [],
+                      allow_mcp_servers: false,
+                      allow_package_managers: false,
+                    },
+                  }
+                : {
+                    networking: { type: "unrestricted" as const },
+                    packages: {
+                      npm: ["playwright@1.66.1"],
+                      apt: ["passwd", "util-linux"],
+                    },
+                  }),
+            },
+          }),
+        );
+        environmentId = environment.id;
+        await this.resources?.remember("environment", environment.id);
+        return environment.id;
+      };
       const mcpServers = request.agent.tools.flatMap((t) =>
         t.type === "mcp" && t.transport?.type === "http"
           ? [
@@ -822,7 +835,8 @@ export class AnthropicAgentsAPI extends AgentsAPI {
           t.transport?.type === "http" &&
           t.transport.authorization,
       );
-      if (authenticated.length) {
+      const createVault = async () => {
+        if (!authenticated.length) return;
         const vault = await this.vaultCreate({
           name: "Lux selected MCP access",
           metadata,
@@ -845,78 +859,92 @@ export class AnthropicAgentsAPI extends AgentsAPI {
             );
           }),
         );
-      }
-      const agent = await this.call(() =>
-        this.anthropic.beta.agents.create({
-          name: `Lux ${metadata.lux_attempt}`,
-          model: args[4] || "claude-sonnet-5-5",
-          system: runtime.instructions,
-          metadata,
-          tools: [
-            {
-              type: "agent_toolset_20260401",
-              default_config: { permission_policy: { type: "always_allow" } },
-              // These run outside the sandbox and could carry code out of it.
-              ...(codeOnly
-                ? {
-                    configs: [
-                      { name: "web_fetch" as const, enabled: false },
-                      { name: "web_search" as const, enabled: false },
-                    ],
-                  }
-                : {}),
-            },
-            ...mcpServers.map((s) => ({
-              type: "mcp_toolset" as const,
-              mcp_server_name: s.name,
-              default_config: {
-                enabled: false,
-                permission_policy: { type: "always_allow" as const },
+      };
+      const createAgent = async () => {
+        const agent = await this.call(() =>
+          this.anthropic.beta.agents.create({
+            name: `Lux ${metadata.lux_attempt}`,
+            model: args[4] || "claude-sonnet-5-5",
+            system: runtime.instructions,
+            metadata,
+            tools: [
+              {
+                type: "agent_toolset_20260401",
+                default_config: { permission_policy: { type: "always_allow" } },
+                // These run outside the sandbox and could carry code out of it.
+                ...(codeOnly
+                  ? {
+                      configs: [
+                        { name: "web_fetch" as const, enabled: false },
+                        { name: "web_search" as const, enabled: false },
+                      ],
+                    }
+                  : {}),
               },
-              configs: (
-                request.agent.tools.find(
-                  (t) => t.type === "mcp" && t.server_label === s.name,
-                ) as { allowed_tools: string[] }
-              ).allowed_tools.map((name) => ({
-                name,
-                enabled: true,
-                permission_policy: { type: "always_allow" as const },
+              ...mcpServers.map((s) => ({
+                type: "mcp_toolset" as const,
+                mcp_server_name: s.name,
+                default_config: {
+                  enabled: false,
+                  permission_policy: { type: "always_allow" as const },
+                },
+                configs: (
+                  request.agent.tools.find(
+                    (t) => t.type === "mcp" && t.server_label === s.name,
+                  ) as { allowed_tools: string[] }
+                ).allowed_tools.map((name) => ({
+                  name,
+                  enabled: true,
+                  permission_policy: { type: "always_allow" as const },
+                })),
               })),
-            })),
-          ],
-          mcp_servers: mcpServers,
-        }),
-      );
-      agentId = agent.id;
-      await this.resources?.remember("agent", agent.id);
-      const resources = await allSettled(
-        (
-          [
-            ["lux-config.json", runtime.config],
-            ["lux-bootstrap.cjs", runtime.bootstrap],
-          ] as const
-        ).map(async ([name, content]) => {
-          const file = await this.call(async () =>
-            this.anthropic.files.upload({
-              file: await toFile(
-                Buffer.from(content),
-                `${metadata.lux_attempt}-${name}`,
-              ),
-            }),
-          );
-          uploads.push(file.id);
-          await this.resources?.remember("file", file.id);
-          return {
-            type: "file" as const,
-            file_id: file.id,
-            mount_path: `/mnt/session/uploads/${name}`,
-          };
-        }),
-      );
+            ],
+            mcp_servers: mcpServers,
+          }),
+        );
+        agentId = agent.id;
+        await this.resources?.remember("agent", agent.id);
+        return agent.id;
+      };
+      const uploadFiles = () =>
+        allSettled(
+          (
+            [
+              ["lux-config.json", runtime.config],
+              ["lux-bootstrap.cjs", runtime.bootstrap],
+            ] as const
+          ).map(async ([name, content]) => {
+            const file = await this.call(async () =>
+              this.anthropic.files.upload({
+                file: await toFile(
+                  Buffer.from(content),
+                  `${metadata.lux_attempt}-${name}`,
+                ),
+              }),
+            );
+            uploads.push(file.id);
+            await this.resources?.remember("file", file.id);
+            return {
+              type: "file" as const,
+              file_id: file.id,
+              mount_path: `/mnt/session/uploads/${name}`,
+            };
+          }),
+        );
+      // None of these needs another. Whatever was created is known before a
+      // failure is reported, so cleanup finds it.
+      const work = [
+        createEnvironment(),
+        createAgent(),
+        createVault(),
+        uploadFiles(),
+      ] as const;
+      await allSettled<unknown>([...work]);
+      const [environment, agent, , resources] = await Promise.all(work);
       const session = await this.call(() =>
         this.anthropic.beta.sessions.create({
-          agent: agent.id,
-          environment_id: environment.id,
+          agent,
+          environment_id: environment,
           resources,
           metadata: {
             ...metadata,
