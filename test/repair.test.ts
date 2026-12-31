@@ -65,6 +65,28 @@ test("repair settings need a chosen repository, valid scripts, and bounded budge
   assert.throws(() => repairFilePath("srcx/app.ts", ["src"]));
 });
 
+test("repair submissions validate optional change areas for screenshots and recordings", () => {
+  const box = { x: 5, y: 10, width: 25, height: 30 };
+  for (const kind of ["image", "video"]) {
+    const input = {
+      kind,
+      summary: "Keep blue selected",
+      description: "Blue stays selected.",
+    };
+    const focused = { ...input, focus: { before: box, after: box } };
+    assert.deepEqual(repairSubmissionSchema.parse(input), input);
+    assert.deepEqual(repairSubmissionSchema.parse(focused), focused);
+    for (const focus of [
+      { before: box },
+      { before: box, after: { ...box, width: 100 } },
+    ])
+      assert.equal(
+        repairSubmissionSchema.safeParse({ ...input, focus }).success,
+        false,
+      );
+  }
+});
+
 test("isolated repair preserves a failing check, runs checks, and binds files and media to the result", async () => {
   const root = await mkdtemp(join(tmpdir(), "lux-repair-e2e-"));
   try {
@@ -293,10 +315,6 @@ async function publication() {
       summary: "Keep green when the red download ends.",
       description: "Before: red replaces green. After: green stays selected.",
       kind: "image" as const,
-      focus: {
-        before: { x: 0, y: 0, width: 100, height: 100 },
-        after: { x: 0, y: 0, width: 100, height: 100 },
-      },
       files: [
         {
           path: "src/value.ts",

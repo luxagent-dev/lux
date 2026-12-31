@@ -108,15 +108,29 @@ test("review evidence is bound to the current commit and rejects unsafe media", 
       ),
       null,
     );
-  assert.equal(
+});
+
+test("reviews accept optional change areas and older recordings without a kind", () => {
+  const parse = (kind: string | undefined, focus?: unknown) =>
     reviewEvidence(
       "```patch-review\n" +
-        JSON.stringify({ ...evidence, focus: undefined }) +
+        JSON.stringify({ ...evidence, kind, focus }) +
         "\n```",
       sha,
-    ),
-    null,
-  );
+    );
+  assert.equal(parse(undefined)?.kind, "video");
+  for (const kind of ["image", "video"]) {
+    assert.equal(parse(kind)?.kind, kind);
+    assert.deepEqual(parse(kind, evidence.focus)?.focus, evidence.focus);
+    assert.equal(parse(kind, { before: evidence.focus.before }), null);
+    assert.equal(
+      parse(kind, {
+        ...evidence.focus,
+        before: { ...evidence.focus.before, height: 100 },
+      }),
+      null,
+    );
+  }
 });
 test("review descriptions retain Markdown code blocks", async () => {
   const description = "Copy this CSS:\n\n```css\ncolor: red;\n```";
