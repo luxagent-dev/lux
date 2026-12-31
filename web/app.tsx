@@ -8297,13 +8297,17 @@ function RunView(
               <RunEvidenceView detail={detail} request={request} />
             ) : null}
             {runTab === "logs" ? (
-              <RunLogs
-                key={run.id}
-                embedded
-                runId={run.id}
-                request={request}
-                notify={notify}
-              />
+              detail.evidenceExpired ? (
+                <p className="hint">Evidence expired.</p>
+              ) : (
+                <RunLogs
+                  key={run.id}
+                  embedded
+                  runId={run.id}
+                  request={request}
+                  notify={notify}
+                />
+              )
             ) : null}
             {runTab === "details" ? <RunDetails detail={detail} /> : null}
           </div>

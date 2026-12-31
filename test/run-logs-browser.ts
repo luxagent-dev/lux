@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { findingFeatureFixture } from "./finding-feature-fixture.ts";
+import { runLogPage } from "../src/run-logs.ts";
 import { checkPage } from "./ui-audit.ts";
 import {
   reviewBoxlessControlContrast,
@@ -250,10 +251,52 @@ try {
       await requests.locator("button.run-log-row").innerText(),
       /item-3/,
     );
+    // The local store has no retention job. Simulate the hosted revision
+    // change and the empty page returned after the retention period.
+    const runPath = `**/api/runs/${finding.runId}`;
+    const returned = () =>
+      page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+    await requests.locator("button.run-log-row").click();
+    await requests.getByText("Technical details", { exact: true }).waitFor();
+    await page.route(runPath + "/revision", (route) =>
+      route.fulfill({ json: { revision: "expired", state: "completed" } }),
+    );
+    await page.route(
+      (url) => url.pathname === `/api/runs/${finding.runId}`,
+      async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: {
+            ...(await response.json()),
+            evidence: [],
+            evidenceExpired: true,
+          },
+        });
+      },
+    );
+    await returned();
+    await page.getByText("Evidence expired.", { exact: true }).waitFor();
+    assert.equal(
+      await page.locator(".run-log-detail, .run-log-row").count(),
+      0,
+    );
     await page.goBack();
     await page
       .getByRole("button", { name: "Technical details", exact: true })
       .waitFor();
+    assert.equal(page.url(), link);
+    await page.route(runPath + "/logs?*", (route) =>
+      route.fulfill({ json: runLogPage([], [], {}) }),
+    );
+    await returned();
+    await settled("0 records");
+    assert.equal(
+      await page.locator(".run-log-detail, .run-log-row").count(),
+      0,
+    );
     assert.equal(page.url(), link);
     assert.deepEqual(errors, []);
     checks.push(

@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { sharedLogPath } from "../src/page-address.ts";
+import { onPageReturn } from "./attention.ts";
 import { Select } from "./arc/select.tsx";
 import { Popover } from "./arc/popover.tsx";
 import { RequestBody } from "./run-requests.tsx";
@@ -189,6 +190,47 @@ export function RunLogs({
     // filters.linked is part of query.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, query, request, attempt]);
+
+  // The run tab already follows the run's retention revision. A direct link
+  // has no parent run, so check availability without resetting filters or
+  // replacing pages the reader has loaded while evidence is still available.
+  const watchRecords = !embedded && state.state === "ready" && !!data?.total;
+  useEffect(() => {
+    if (!watchRecords) return;
+    let current = true;
+    let checking = false;
+    const check = async () => {
+      if (checking || document.visibilityState !== "visible") return;
+      checking = true;
+      try {
+        const page = await request<RunLogPage>(
+          `/api/runs/${runId}/logs?limit=1`,
+        );
+        if (!current || page.total) return;
+        pageRequest.current++;
+        setData(page);
+        setOpen(undefined);
+      } catch {
+        if (current) {
+          pageRequest.current++;
+          setData(undefined);
+          setState({
+            state: "failed",
+            message: "The records could not be loaded.",
+          });
+        }
+      } finally {
+        checking = false;
+      }
+    };
+    const stop = onPageReturn(() => void check());
+    const interval = window.setInterval(() => void check(), 300000);
+    return () => {
+      current = false;
+      stop();
+      window.clearInterval(interval);
+    };
+  }, [watchRecords, request, runId]);
 
   const loadMore = () => {
     if (!data?.nextCursor || more === "loading") return;
