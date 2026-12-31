@@ -138,7 +138,7 @@ export function Tabs<T extends string>({
             aria-selected={on}
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(name)}
-            className={`flex h-10 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap border-b-2 px-2 transition-colors focus-visible:-outline-offset-2 max-lg:h-11 sm:px-3 ${tabs.length > 3 ? "max-sm:px-0" : ""} ${on ? "border-ink text-white" : "border-transparent text-[#a4a4a2] hover:text-white"}`}
+            className={`flex h-10 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap border-b-2 px-2 transition-colors focus-visible:-outline-offset-2 max-lg:h-11 sm:px-3 ${tabs.length > 3 ? "max-sm:px-0 max-sm:text-[max(0.8125rem,13px)]" : ""} ${on ? "border-ink text-white" : "border-transparent text-[#a4a4a2] hover:text-white"}`}
           >
             {name}
             {count ? (
