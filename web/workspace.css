@@ -15680,18 +15680,21 @@ body input[type="number"]::-webkit-outer-spin-button {
   background: transparent;
 }
 
-.confirm-popover, .decision-context {
+.confirm-popover,
+.decision-context {
   display: grid;
   gap: var(--space-3);
   color: var(--arc-text-secondary);
 }
-.confirm-popover :is(header, footer), .decision-context {
+.confirm-popover :is(header, footer),
+.decision-context {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
 }
-.confirm-popover h2, .confirm-popover p {
+.confirm-popover h2,
+.confirm-popover p {
   margin: 0;
 }
 .confirm-popover h2 {
@@ -15709,7 +15712,10 @@ body input[type="number"]::-webkit-outer-spin-button {
   flex-wrap: wrap;
 }
 
-.settings-search, .scoped-settings, .scoped-settings > div:last-child, .scoped-settings form {
+.settings-search,
+.scoped-settings,
+.scoped-settings > div:last-child,
+.scoped-settings form {
   display: grid;
   min-width: 0;
   gap: var(--space-4);
@@ -15741,7 +15747,8 @@ fieldset.fix-settings {
   border: 0;
 }
 .scoped-settings .settings-row-label,
-.settings-scope, .scoped-settings a {
+.settings-scope,
+.scoped-settings a {
   overflow-wrap: anywhere;
 }
 .scoped-settings .fix-settings-group h3 {
@@ -15773,7 +15780,8 @@ fieldset.fix-settings {
     min-height: calc(var(--u) * 2.75);
     padding: 0;
   }
-  .workspace-settings-nav select, .settings-scope-pickers select {
+  .workspace-settings-nav select,
+  .settings-scope-pickers select {
     width: 100%;
     min-height: calc(var(--u) * 2.75);
     font-size: var(--text-console);
@@ -15787,7 +15795,10 @@ fieldset.fix-settings {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
   }
-  .scoped-settings .fix-settings .fix-control-row:has(select) :is(.settings-row-value, .lux-select, select) {
+  .scoped-settings
+    .fix-settings
+    .fix-control-row:has(select)
+    :is(.settings-row-value, .lux-select, select) {
     width: 100%;
     max-width: 100%;
   }
@@ -15812,7 +15823,10 @@ fieldset.fix-settings {
 }
 
 .scoped-settings > .settings-list .settings-row:not(.settings-row-command),
-.scoped-settings > div > .settings-list .settings-row:not(.settings-row-command) {
+.scoped-settings
+  > div
+  > .settings-list
+  .settings-row:not(.settings-row-command) {
   grid-template-columns: minmax(0, 1fr) auto auto;
 }
 .scoped-settings > .settings-list .settings-row-value,
@@ -15822,7 +15836,8 @@ fieldset.fix-settings {
 }
 @media (max-width: 1023px) {
   .scoped-settings :is(.stepper button, .settings-row select, [type="submit"]),
-  :is(#review-action-dialog, #confirm-dialog, .confirm-popover) button:not(.dialog-close) {
+  :is(#review-action-dialog, #confirm-dialog, .confirm-popover)
+    button:not(.dialog-close) {
     min-height: calc(var(--u) * 2.75);
   }
   .scoped-settings .stepper button {
