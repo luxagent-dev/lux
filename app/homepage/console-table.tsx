@@ -126,7 +126,7 @@ export function Tabs<T extends string>({
       role="tablist"
       aria-label={label}
       onKeyDown={move}
-      className={`relative mt-4 flex gap-1 overflow-x-auto [scrollbar-width:none] ${rule}`}
+      className={`relative mt-4 flex gap-1 overflow-x-auto [scrollbar-width:none] ${tabs.length > 3 ? "max-sm:justify-between" : ""} ${rule}`}
     >
       {tabs.map(([name, count]) => {
         const on = name === value;
@@ -138,7 +138,7 @@ export function Tabs<T extends string>({
             aria-selected={on}
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(name)}
-            className={`flex h-10 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap border-b-2 px-2 transition-colors focus-visible:-outline-offset-2 max-lg:h-11 sm:px-3 ${tabs.length > 3 ? "max-sm:px-1" : ""} ${on ? "border-ink text-white" : "border-transparent text-[#a4a4a2] hover:text-white"}`}
+            className={`flex h-10 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap border-b-2 px-2 transition-colors focus-visible:-outline-offset-2 max-lg:h-11 sm:px-3 ${tabs.length > 3 ? "max-sm:px-0" : ""} ${on ? "border-ink text-white" : "border-transparent text-[#a4a4a2] hover:text-white"}`}
           >
             {name}
             {count ? (
