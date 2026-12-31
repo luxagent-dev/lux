@@ -11,6 +11,7 @@ import { listRunEvidence, deleteEvidenceBatch } from "./evidence-bucket.ts";
 import { runDataTables } from "./run-data-records.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { withExecutionSignal } from "./execution-scope.ts";
+import { eachOwnerTogether } from "./settled.ts";
 
 type Deletion = {
   id: string;
@@ -260,8 +261,7 @@ export async function processRunDataDeletions(
     [limit],
   );
   let processed = 0;
-  for (const claimed of jobs.rows) {
-    if (Date.now() >= deadline) break;
+  const erase = async (claimed: Deletion) => {
     const store = new PostgresStore(claimed.owner);
     try {
       for (let step = 0; step < 6 && Date.now() < deadline; step++) {
@@ -291,9 +291,7 @@ export async function processRunDataDeletions(
           : error instanceof APIError
             ? `Provider deletion failed (HTTP ${error.status || "unknown"}). Check the original billing key and retry.`
             : "Deletion is incomplete. Check storage and provider access, then retry.";
-      await store.transaction(() =>
-        failDeletion(store, claimed as Deletion, message),
-      );
+      await store.transaction(() => failDeletion(store, claimed, message));
     } finally {
       await store.query(
         "UPDATE lux_run_data_deletions SET lease_id=NULL,lease_until=NULL WHERE owner=$1 AND id=$2 AND lease_id=$3",
@@ -301,7 +299,9 @@ export async function processRunDataDeletions(
       );
     }
     processed++;
-  }
+  };
+  // Each waits for storage and its provider.
+  await eachOwnerTogether<Deletion>(jobs.rows, deadline, erase);
   return processed;
 }
 
