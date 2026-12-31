@@ -7,7 +7,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { pageFixture } from "./page-fixture.ts";
 import { seal } from "../src/secrets.ts";
-import { deliverAuditStreams } from "../src/workspace-audit.ts";
+import {
+  AUDIT_BATCH_SIZE,
+  deliverAuditStreams,
+} from "../src/workspace-audit.ts";
 
 test(
   "audit history goes to several companies together",
@@ -28,7 +31,7 @@ test(
       const bad = refused && String(url).includes(refused);
       return { status: bad ? 500 : 200, headers: {}, bytes: Buffer.alloc(0) };
     }) as unknown as Parameters<typeof deliverAuditStreams>[2];
-    const company = async () => {
+    const company = async (count = 1) => {
       const id = randomUUID();
       const owner = `workspace:${id}`;
       await f.pool.query(
@@ -36,8 +39,9 @@ test(
         [owner, f.boss],
       );
       await f.pool.query(
-        "INSERT INTO lux_workspace_audit(owner,actor,action,resource_id,outcome) VALUES($1,'user_1','project.create',$2,'succeeded')",
-        [owner, id],
+        `INSERT INTO lux_workspace_audit(owner,actor,action,resource_id,outcome)
+         SELECT $1,'user_1','project.create',$2,'succeeded' FROM generate_series(1,$3::int)`,
+        [owner, id, count],
       );
       await f.pool.query(
         "INSERT INTO lux_workspace_audit_streams(owner,url_box,secret_box,revision) VALUES($1,$2,$3,$4)",
@@ -83,6 +87,35 @@ test(
       const again = sent.slice(7);
       assert.equal(again.length, 1);
       assert(again[0]!.url.includes(ids[1]!));
+
+      await t.test(
+        "one pass drains a backlog alongside another company",
+        async () => {
+          const backlog = await company(2 * AUDIT_BATCH_SIZE + 7);
+          const other = await company();
+          sent.length = most = 0;
+          await deliverAuditStreams(5, Date.now() + 5000, send);
+          assert.equal(most, 2);
+          assert.equal(sent.length, 4);
+          for (const id of [backlog, other]) {
+            const batches = sent
+              .filter(({ url }) => url === `https://${id}.example.com/audit`)
+              .map(({ body }) => JSON.parse(body).events as { id: string }[]);
+            assert.deepEqual(
+              batches.map((events) => events.length),
+              id === backlog ? [AUDIT_BATCH_SIZE, AUDIT_BATCH_SIZE, 7] : [1],
+            );
+            const expected = await f.pool.query(
+              "SELECT id FROM lux_workspace_audit WHERE owner=$1 ORDER BY id",
+              [`workspace:${id}`],
+            );
+            assert.deepEqual(
+              batches.flat().map((event) => event.id),
+              expected.rows.map((row) => row.id),
+            );
+          }
+        },
+      );
     } finally {
       await f.close();
     }

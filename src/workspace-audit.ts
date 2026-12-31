@@ -139,21 +139,24 @@ export async function deliverAuditStreams(
   deadline = Date.now() + 5000,
   sendRequest: typeof safeRequest = safeRequest,
 ) {
-  const claim = async () => {
+  const claim = async (busy: string[]) => {
     if (Date.now() >= deadline - 250) return;
     const lease = randomUUID();
     const row = (
       await database().query(
         `UPDATE lux_workspace_audit_streams SET lease_id=$1,lease_until=now()+interval '30 seconds'
       WHERE owner=(SELECT owner FROM lux_workspace_audit_streams s WHERE ${auditStreamWaiting} AND next_attempt_at<=now()
+      AND NOT s.owner=ANY($2::text[])
       AND (lease_until IS NULL OR lease_until<now()) ORDER BY next_attempt_at,owner FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`,
-        [lease],
+        [lease, busy],
       )
     ).rows[0];
-    return row && { row, lease };
+    return row ? { row, lease } : undefined;
   };
-  // Each stream has its own receiver, so a slow one holds up no other.
-  await claimTogether(Math.min(5, limit), claim, async ({ row, lease }) => {
+  const deliver = async ({
+    row,
+    lease,
+  }: NonNullable<Awaited<ReturnType<typeof claim>>>) => {
     const store = new PostgresStore(row.owner);
     try {
       const events = (
@@ -218,6 +221,10 @@ export async function deliverAuditStreams(
         [row.owner, row.revision, lease],
       );
     }
+  };
+  // A full batch can leave the same stream due again once its lease clears.
+  await claimTogether(Math.min(5, limit), claim, deliver, {
+    group: ({ row }) => row.owner,
   });
 }
 
