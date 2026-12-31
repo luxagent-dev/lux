@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mock } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { changeAllowance } from "../src/account-allowances.ts";
-import { withAutomationDispatch } from "../src/automation-grants.ts";
+import {
+  changeAllowance,
+  settleReservation,
+} from "../src/account-allowances.ts";
+import {
+  AutomationLookupError,
+  runScheduleBatch,
+  withAutomationDispatch,
+} from "../src/automation-grants.ts";
 import { dispatch, dueSchedules } from "../src/dispatch.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
-import { enqueueScheduled } from "../src/hosted-runs.ts";
+import {
+  activeRunCount,
+  enqueueScheduled,
+  hostedRunCount,
+} from "../src/hosted-runs.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { seal } from "../src/secrets.ts";
 import { noHostedWorkers } from "../src/worker-host.ts";
@@ -336,6 +348,129 @@ export async function directorySchedules(
       const denied = (await schedules()).filter(({ data }) => !data.nextRunAt);
       assert.equal(denied.length, 1);
       assert.match(denied[0]!.data.scheduleDisabledReason, /administrator/i);
+
+      directory.membershipRole = "org:admin";
+      directory.waitForMembership = undefined;
+      const failures: string[] = [];
+      await clearSchedules();
+      for (const [ready, waiting] of [
+        [37, 2],
+        [38, 2],
+        [39, 1],
+        [40, 2],
+      ] as const)
+        await healthyCrons(ready, waiting, failures);
+      await healthyCrons(20, 2, failures, true);
+      for (const count of [20, 10]) {
+        await clearSchedules();
+        for (const [i, company] of original.slice(0, count).entries()) {
+          for (let j = 0; j < 20 / count; j++)
+            await seedSchedule(
+              new PostgresStore(company.owner),
+              company.data.automationId,
+              i * 2 + j,
+              2,
+            );
+        }
+        for (let start = 0; start < 20; start++)
+          await waitingCrons(
+            owners,
+            directory,
+            count === 20 ? 1 : 3,
+            start,
+            failures,
+          );
+        if (count === 20) {
+          for (const start of [0, 1, 7, 13, 19]) {
+            for (const n of [1, 3, 5])
+              await waitingCrons(
+                owners,
+                directory,
+                n,
+                start,
+                failures,
+                "hosted",
+              );
+            await waitingCrons(
+              owners,
+              directory,
+              3,
+              start,
+              failures,
+              "project",
+            );
+          }
+          // Put twenty more directory checks ahead of the personal waits.
+          // Each company already has one schedule for a one-slot project.
+          const competitors: string[] = [];
+          for (const [i, company] of (await schedules()).entries()) {
+            const store = new PostgresStore(company.owner);
+            const id = await seedSchedule(
+              store,
+              company.data.automationId,
+              100 + i,
+              2,
+            );
+            competitors.push(id);
+            await store.update("agent", id, {
+              projectId: company.data.projectId,
+            });
+            await store.query(
+              "INSERT INTO lux_project_limits(owner,project_id,concurrent_runs) VALUES($1,$2,1)",
+              [store.owner, company.data.projectId],
+            );
+          }
+          await waitingCrons(
+            owners,
+            directory,
+            3,
+            0,
+            failures,
+            "hosted",
+            "project",
+          );
+          // Now all twenty older alternatives also need a hosted slot.
+          await personal.query(
+            `UPDATE lux_records SET data=data||'{"execution":"openai_hosted"}'
+             WHERE kind='agent' AND id=ANY($1)`,
+            [competitors],
+          );
+          await waitingCrons(
+            owners,
+            directory,
+            3,
+            1,
+            failures,
+            "hosted",
+            "hosted",
+          );
+          // After two extra checks at recovery, 18 competitors and three
+          // personal waits remain. Rotate the omitted row across all three
+          // personal owners and one company, keeping the same start mod 20.
+          for (const [offset, order] of [
+            [41, "abc"],
+            [61, "cba"],
+            [81, "acb"],
+            [21, "abc"],
+          ] as const)
+            await waitingCrons(
+              owners,
+              directory,
+              3,
+              1,
+              failures,
+              "hosted",
+              "hosted",
+              { offset, order },
+            );
+        }
+      }
+      for (let start = 0; start < 5; start++) {
+        await waitingCrons(owners, directory, 3, start, failures, "shared");
+        await waitingCrons(owners, directory, 5, start, failures);
+      }
+      console.log("Missed schedules", failures);
+      assert.deepEqual(failures, []);
     } finally {
       directory.clerkDelayMs = 0;
       directory.membershipRole = "org:admin";
@@ -352,5 +487,377 @@ export async function directorySchedules(
       "DELETE FROM lux_workspace_members WHERE owner=ANY($1)",
       [owners],
     );
+  }
+}
+
+async function waitingCrons(
+  companies: string[],
+  directory: ReturnType<typeof nativeIdentityFixture>["state"],
+  count: number,
+  start: number,
+  failures: string[],
+  limit: "workspace" | "shared" | "hosted" | "project" = "workspace",
+  competitors?: "project" | "hosted",
+  replay?: { offset: number; order: string },
+) {
+  const shared = limit === "shared";
+  const label = competitors
+    ? `${limit} with 20 ${competitors} competitors`
+    : limit;
+  // Replay complete minutes in the past so PostgreSQL also sees each retry
+  // as due. The next daily occurrence stays in the future.
+  const minute = 60000;
+  const first = replay
+    ? Math.floor((Date.now() / minute - 120) / 420) * 420 + replay.offset
+    : Math.floor(Date.now() / minute / 20) * 20 - 40 + start;
+  const trace =
+    limit === "hosted" && count === 3 && (start === 1 || competitors);
+  const scenario = `${label} start=${start} phase=${first % 21} order=${replay?.order ?? "random"}`;
+  const due = first * minute;
+  const crons = [];
+  const blockers: { store: PostgresStore; id: string }[] = [];
+  if (limit === "hosted") {
+    for (let i = 0; i < 5; i++) {
+      const store = new PostgresStore(`clerk:${randomUUID()}`);
+      const { id } = await personalCron(store, Date.now() - 1000, false);
+      await store.update("agent", id, {
+        execution: "openai_hosted",
+        maxCostCents: 1,
+      });
+      await enqueueScheduled(store, id);
+      const [run] = await store.active();
+      assert.equal(run!.execution, "openai_hosted");
+      blockers.push({ store, id: run!.id });
+    }
+    assert.equal(await hostedRunCount(blockers[0]!.store), 5);
+  }
+  const common = new PostgresStore(`clerk:${randomUUID()}`);
+  for (let i = 0; i < count; i++) {
+    const owner = replay
+      ? `recovery${replay.offset}_${replay.order[i]}`
+      : randomUUID();
+    const store = shared ? common : new PostgresStore(`clerk:${owner}`);
+    const { id, release } = await personalCron(
+      store,
+      due,
+      limit === "workspace" || (shared && i === 0),
+    );
+    if (limit === "hosted") {
+      await store.update("agent", id, { execution: "openai_hosted" });
+      assert.equal(Number(await activeRunCount(store)), 0);
+    }
+    if (limit === "project") blockers.push(await fillProject(store, id));
+    crons.push({
+      store,
+      id,
+      release,
+      last: -1,
+      next: due,
+      gap: 0,
+      open: 12 + (shared ? i : 0),
+    });
+  }
+  const end = crons.at(-1)!.open + 1;
+  const db = crons[0]!.store;
+  await db.query(
+    "UPDATE lux_records SET data=data||jsonb_build_object('nextRunAt',$2::bigint) WHERE kind='agent' AND owner=ANY($1)",
+    [companies, due],
+  );
+  let now = due;
+  const clock = mock.method(Date, "now", () => now);
+  try {
+    for (let tick = 0; tick <= end; tick++) {
+      now = due + tick * minute + 5000;
+      directory.membershipFailureAfter = tick < 3 ? 0 : undefined;
+      if (tick === 12 && blockers.length) {
+        for (const { store, id } of blockers.slice(0, count)) {
+          const run = await store.update("run", id, {
+            state: "completed",
+            completedAt: new Date().toISOString(),
+          });
+          const jobs = await store.query(
+            "UPDATE lux_jobs SET state='retired' WHERE owner=$1 AND run_id=$2 RETURNING attempt_id",
+            [store.owner, id],
+          );
+          await settleReservation(
+            store,
+            id,
+            run.sessionAttempt ?? jobs.rows[0]!.attempt_id,
+          );
+        }
+        if (limit === "hosted")
+          assert.equal(await hostedRunCount(db), 5 - count);
+      } else if (tick === 12)
+        await db.query("DELETE FROM lux_jobs WHERE run_id=ANY($1)", [
+          crons.map((c) => c.release),
+        ]);
+      if (shared && tick > 12 && tick < end) {
+        const [run] = await common.active();
+        if (run) {
+          await common.update("run", run.id, { state: "completed" });
+          await db.query("DELETE FROM lux_jobs WHERE run_id=$1", [run.id]);
+        }
+      }
+      const occupied = trace ? await hostedRunCount(db) : undefined;
+      const started = performance.now();
+      const rows = await dueSchedules(first + tick);
+      const checked = new Set<string>();
+      assert.ok(rows.filter((row) => !row.standby).length <= 20);
+      if (tick === 0) {
+        const expired: string[] = [];
+        await runScheduleBatch(rows, now, async (row) => {
+          expired.push(row.id);
+        });
+        assert.equal(expired.length, 20);
+      }
+      const before = directory.clerkRequests;
+      await withAutomationDispatch(() =>
+        runScheduleBatch(rows, now + 9000, async (row) => {
+          assert.ok(!checked.has(row.id));
+          checked.add(row.id);
+          if (row.standby) assert.ok(row.defer);
+          const attempt = enqueueScheduled(
+            new PostgresStore(row.owner),
+            row.id,
+            row.defer,
+          );
+          if (tick < 3 && companies.includes(row.owner))
+            await assert.rejects(attempt, AutomationLookupError);
+          else await attempt;
+        }),
+      );
+      assert.ok(checked.size <= 22);
+      if (tick < 3) {
+        assert.equal(checked.size, 20);
+        assert.equal(directory.clerkRequests - before, 3);
+      }
+      if (start === 0 && tick <= 4)
+        console.log(
+          `outage limit=${label} count=${count} shared=${shared} tick=${tick} checked=${checked.size} reads=${directory.clerkRequests - before} ms=${Math.round(performance.now() - started)}`,
+        );
+      const personal = [];
+      for (const cron of crons) {
+        if (tick <= cron.open) {
+          cron.gap = Math.max(cron.gap, tick - cron.last);
+          if (checked.has(cron.id)) cron.last = tick;
+        }
+        const saved = await cron.store.get("agent", cron.id);
+        if (trace) {
+          const row = rows.find((r) => r.id === cron.id);
+          personal.push({
+            selected: !row ? "out" : row.standby ? "standby" : "primary",
+            defer: row?.defer,
+            checked: checked.has(cron.id),
+            retryAgeSec: (now - cron.next) / 1000,
+            sinceSec:
+              saved.scheduleWaitingSince &&
+              (saved.scheduleWaitingSince - due) / 1000,
+            nextSec: saved.nextRunAt && (saved.nextRunAt - due) / 1000,
+            starts: saved.scheduledRunsTotal ?? 0,
+            skips: saved.skippedScheduledRuns ?? 0,
+          });
+        }
+        cron.next = saved.nextRunAt ?? Infinity;
+        if (tick < cron.open) {
+          assert.equal(saved.scheduledRunsTotal, undefined);
+          if (cron.last >= 0 && !saved.skippedScheduledRuns) {
+            assert.equal(saved.scheduleWaitingSince, due);
+            assert.equal(saved.nextRunAt, due + cron.last * minute + 35000);
+          }
+        } else if (tick === end) {
+          const runs = (await cron.store.list("run")).filter(
+            (run) => run.agentId === cron.id,
+          );
+          if (
+            cron.gap > 2 ||
+            cron.last !== cron.open ||
+            runs.length !== 1 ||
+            saved.skippedScheduledRuns
+          )
+            failures.push(
+              `${scenario} ${count} cron(s): gap ${cron.gap}, last ${cron.last}, ${runs.length} starts, ${saved.lastScheduleSkipReason ?? saved.scheduleDisabledReason ?? "no skip"}`,
+            );
+          else {
+            assert.equal(runs[0]!.agentId, cron.id);
+            assert.equal(runs[0]!.billing?.mode, "customer_key");
+            assert.equal(
+              saved.lastScheduledRunAt,
+              due + cron.open * minute + 5000,
+            );
+            assert.equal(saved.scheduleWaitingSince, undefined);
+            assert.equal(saved.scheduledRunsTotal, 1);
+          }
+        }
+      }
+      if (trace)
+        console.log(
+          "recovery",
+          JSON.stringify({
+            scenario,
+            tick,
+            occupied,
+            checked: checked.size,
+            extraCandidates: rows.filter((r) => r.standby).length,
+            directoryChecks: rows.filter(
+              (r) => r.directory && checked.has(r.id),
+            ).length,
+            reads: directory.clerkRequests - before,
+            elapsedMs: Math.round(performance.now() - started),
+            personal,
+          }),
+        );
+    }
+  } finally {
+    clock.mock.restore();
+    const owners = [...crons, ...blockers].map((c) => c.store.owner);
+    await db.query("DELETE FROM lux_jobs WHERE owner=ANY($1)", [owners]);
+    await db.query("DELETE FROM lux_reservations WHERE owner=ANY($1)", [
+      owners,
+    ]);
+    await db.query("DELETE FROM lux_records WHERE owner=ANY($1)", [owners]);
+  }
+}
+
+async function personalCron(store: PostgresStore, due: number, fill: boolean) {
+  const time = new Date(due);
+  const project = await store.insert(
+    "project",
+    projectSchema.parse({ origin: `https://p${randomUUID()}.example.test` }),
+  );
+  const { id } = await store.insert("agent", {
+    ...agentSchema.parse({
+      projectId: project.id,
+      execution: "local_worker",
+      maxCostCents: 5,
+      schedulePaymentMethod: "customer_key",
+      cronExpression: `${time.getUTCMinutes()} ${time.getUTCHours()} * * *`,
+    }),
+    nextRunAt: due,
+  });
+  await store.query(
+    "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true) ON CONFLICT DO NOTHING",
+    [store.owner, seal("offline", `${store.owner}:openai`)],
+  );
+  if (!fill) return { id };
+  const slots = await store.query(
+    `INSERT INTO lux_jobs(owner,run_id,token_hash,token_box,attempt_id,expires_at)
+     SELECT $1,gen_random_uuid(),'offline','offline',gen_random_uuid(),now()+interval '1 hour'
+     FROM generate_series(1,2) RETURNING run_id`,
+    [store.owner],
+  );
+  return { id, release: slots.rows[0]!.run_id };
+}
+
+async function fillProject(store: PostgresStore, id: string) {
+  const target = await store.get("agent", id);
+  await store.query(
+    "INSERT INTO lux_project_limits(owner,project_id,concurrent_runs) VALUES($1,$2,1)",
+    [store.owner, target.projectId],
+  );
+  const other = await store.insert("agent", {
+    ...agentSchema.parse({
+      ...target,
+      role: "independent",
+      maxCostCents: 1,
+    }),
+    nextRunAt: Date.now() - 1000,
+  });
+  await enqueueScheduled(store, other.id);
+  assert.equal(Number(await activeRunCount(store)), 1);
+  const [run] = await store.active();
+  return { store, id: run!.id };
+}
+
+async function healthyCrons(
+  ready: number,
+  waiting: number,
+  failures: string[],
+  freshProject = false,
+) {
+  const minute = 60000;
+  // Start the full projects at the front of the rotation. They must
+  // not displace any of the twenty ready schedules on the first tick.
+  const first = freshProject
+    ? Math.floor(Date.now() / minute / 22) * 22 - 22
+    : Math.floor(Date.now() / minute) - 10;
+  const due = first * minute;
+  const owners: string[] = [];
+  const waits: string[] = [];
+  const blockers: string[] = [];
+  for (let i = 0; i < ready + waiting; i++) {
+    const full = i >= ready;
+    const store = new PostgresStore(
+      `clerk:${freshProject && full ? "a" : "z"}${randomUUID()}`,
+    );
+    owners.push(store.owner);
+    const retry = full && !freshProject;
+    const { id } = await personalCron(store, retry ? due - minute : due, retry);
+    if (full) waits.push(id);
+    if (full && freshProject) blockers.push((await fillProject(store, id)).id);
+    if (retry) {
+      await store.update("agent", id, {
+        scheduleWaitingSince: due - minute,
+        nextRunAt: due - 30000,
+      });
+    }
+  }
+  const db = new PostgresStore(owners[0]!);
+  let now = due + 5000;
+  const clock = mock.method(Date, "now", () => now);
+  try {
+    const starts: number[] = [];
+    for (let tick = 0; tick < 3; tick++) {
+      now = due + tick * minute + 5000;
+      const started = performance.now();
+      const rows = await dueSchedules(first + tick);
+      let checked = 0;
+      assert.ok(rows.filter((row) => !row.standby).length <= 20);
+      await withAutomationDispatch(() =>
+        runScheduleBatch(rows, now + 9000, (row) => {
+          checked++;
+          if (row.standby) assert.ok(row.defer && waits.includes(row.id));
+          return enqueueScheduled(
+            new PostgresStore(row.owner),
+            row.id,
+            row.defer,
+          );
+        }),
+      );
+      console.log(
+        `healthy ${ready}+${waiting} tick=${tick} checked=${checked} ms=${Math.round(performance.now() - started)}`,
+      );
+      assert.ok(checked <= 22);
+      const runs = await db.query(
+        "SELECT data FROM lux_records WHERE kind='run' AND owner=ANY($1)",
+        [owners],
+      );
+      assert.ok(runs.rows.every((r) => !waits.includes(r.data.agentId)));
+      starts.push(
+        runs.rows.filter((r) => !blockers.includes(r.data.id)).length,
+      );
+    }
+    const agents = await db.query(
+      "SELECT data FROM lux_records WHERE kind='agent' AND owner=ANY($1)",
+      [owners],
+    );
+    const missed = agents.rows.filter(
+      (r) => r.data.skippedScheduledRuns,
+    ).length;
+    const summary = `${ready}+${waiting}: starts ${starts.join("/")}, ${missed} skipped`;
+    console.log(summary);
+    if (
+      starts[0] !== 20 ||
+      starts[1] !== ready ||
+      starts[2] !== ready ||
+      missed
+    )
+      failures.push(summary);
+  } finally {
+    clock.mock.restore();
+    await db.query("DELETE FROM lux_jobs WHERE owner=ANY($1)", [owners]);
+    await db.query("DELETE FROM lux_reservations WHERE owner=ANY($1)", [
+      owners,
+    ]);
+    await db.query("DELETE FROM lux_records WHERE owner=ANY($1)", [owners]);
   }
 }
