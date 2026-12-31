@@ -130,11 +130,12 @@ export async function verifyNamedKeys({
   await page
     .getByRole("button", { name: "Validate and save", exact: true })
     .click();
-  await page
-    .getByRole("heading", { name: "AI provider keys", exact: true })
-    .waitFor({ state: "hidden" });
-  await openKeys();
-  await page.getByLabel("Saved key", { exact: true }).selectOption("acme");
+  // Settings stay open and show the key that was saved.
+  const savedKey = page.getByLabel("Saved key", { exact: true });
+  await savedKey
+    .getByRole("option", { name: "Acme", exact: true })
+    .waitFor({ state: "attached" });
+  assert.equal(await savedKey.inputValue(), "acme");
   await page
     .getByRole("button", { name: "Use as default", exact: true })
     .click();
@@ -144,9 +145,9 @@ export async function verifyNamedKeys({
     .waitFor({ state: "attached" });
   await page.getByLabel("Key name", { exact: true }).fill("Acme workspace");
   await page.getByRole("button", { name: "Save name", exact: true }).click();
-  await page
-    .getByRole("heading", { name: "AI provider keys", exact: true })
-    .waitFor({ state: "hidden" });
+  await savedKey
+    .getByRole("option", { name: "Acme workspace (default)", exact: true })
+    .waitFor({ state: "attached" });
   const catalog = await api("GET", "/account/provider-keys");
   assert(
     catalog.keys.some(
@@ -336,9 +337,9 @@ export async function verifyNamedKeys({
   );
   await remove.click();
   await confirmation.getByRole("button", { name: "Remove key" }).click();
-  await page
-    .getByRole("heading", { name: "AI provider keys", exact: true })
-    .waitFor({ state: "hidden" });
+  await savedKey
+    .getByRole("option", { name: /^Personal/ })
+    .waitFor({ state: "detached" });
   assert(
     !(await api("GET", "/account/provider-keys")).keys.some(
       (k: any) => k.provider === provider && k.id === "personal",

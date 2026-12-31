@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { openSetting } from "./settings-page.ts";
+import { openSetting, saveCredential } from "./settings-page.ts";
 import {
   closeAgentSetting,
   openAgentSetting,
@@ -219,7 +219,11 @@ export async function verifyApiTokenJourney({
     await page
       .getByRole("button", { name: "Validate and save", exact: true })
       .click();
-    await page.locator("#openai-editor").waitFor({ state: "hidden" });
+    // Settings stay open and show the key that was saved.
+    await page
+      .getByLabel("Saved key", { exact: true })
+      .getByRole("option", { name: /^Personal/ })
+      .waitFor({ state: "attached" });
     await settings("Credentials");
     await choose(
       page.getByLabel("Credential type", { exact: true }),
@@ -231,8 +235,7 @@ export async function verifyApiTokenJourney({
     await page.getByLabel("Token name").fill(name);
     await page.getByLabel("Allowed API hosts").fill("httpbingo.org");
     await page.getByLabel("Credential value").fill(secret);
-    await page.locator("#save-editor").click();
-    await page.locator("#editor").waitFor({ state: "hidden" });
+    await saveCredential(page, secret);
     assert(
       !JSON.stringify(
         await json("GET", `/projects/${project.id}/api-tokens`),

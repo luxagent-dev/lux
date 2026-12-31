@@ -80,3 +80,19 @@ export async function selectSetting(page: Page, name: string) {
       .selectOption({ label: name });
   else await nav.getByRole("link", { name, exact: true }).click();
 }
+
+/**
+ * Saves the credential in the open settings page. The page stays open, and
+ * clears the secret once Lux has saved it and read the workspace again.
+ */
+export async function saveCredential(page: Page, secret: string) {
+  await page.locator("#save-editor").click();
+  await page.waitForFunction(
+    (value) =>
+      ![...document.querySelectorAll<HTMLInputElement>("#editor input")].some(
+        (input) => input.value === value,
+      ),
+    secret,
+  );
+  await page.locator("#editor").waitFor();
+}

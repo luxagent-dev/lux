@@ -2,6 +2,7 @@ import { nextReady } from "./next-ready.ts";
 import {
   openSetting as openSettingOn,
   openSettingsMenu,
+  saveCredential,
 } from "./settings-page.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { caseValues } from "../scripts/test-cases.mjs";
@@ -679,9 +680,7 @@ async function verify() {
   await openSetting("Credentials");
   await page.getByLabel("Test username").fill("browser-login@example.test");
   await page.getByLabel("Test password").fill("browser-login-password");
-  await page.locator("#save-editor").click();
-  await page.locator("#editor").waitFor({ state: "hidden" });
-  await openSetting("Credentials");
+  await saveCredential(page, "browser-login-password");
   assert.equal(await page.getByLabel("Test password").inputValue(), "");
   assert.equal(await page.getByLabel("Test username").inputValue(), "");
   await page
@@ -691,9 +690,7 @@ async function verify() {
     .waitFor();
   await page.getByLabel("Test username").fill("replacement@example.test");
   await page.getByLabel("Test password").fill("replacement-login-password");
-  await page.locator("#save-editor").click();
-  await page.locator("#editor").waitFor({ state: "hidden" });
-  await openSetting("Credentials");
+  await saveCredential(page, "replacement-login-password");
   await page
     .getByRole("button", { name: "Remove test login", exact: true })
     .click();
@@ -715,8 +712,7 @@ async function verify() {
   await page.getByLabel("Token name").fill("Target API");
   await page.getByLabel("Allowed API hosts").fill("api.example.com");
   await page.getByLabel("Credential value").fill("private-browser-test-value");
-  await page.locator("#save-editor").click();
-  await page.locator("#editor").waitFor({ state: "hidden" });
+  await saveCredential(page, "private-browser-test-value");
   const state = await context.request.get(`${origin}/api/state`);
   assert.equal(state.status(), 200);
   assert(!(await state.text()).includes("private-browser-test-value"));
