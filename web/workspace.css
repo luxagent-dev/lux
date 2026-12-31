@@ -7397,15 +7397,55 @@ g[data-partial][data-dim] > .overview-bar {
 .agent-list[hidden] {
   display: none;
 }
-/* Name · last ten runs · latest result · next step · menu */
+.agent-columns,
 .agent-list-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 380px 104px 32px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.4fr) minmax(
+      0,
+      1fr
+    ) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 6em var(--space-10);
   align-items: center;
-  column-gap: var(--space-4);
-  min-height: 64px;
-  padding: var(--space-3) 0;
+  column-gap: var(--space-3);
+  padding-block: var(--space-2);
+  font-size: var(--text-menu);
+  overflow-wrap: anywhere;
+}
+.agent-columns {
+  color: var(--color-subtle);
+  font-weight: var(--font-weight-medium);
+}
+.agent-list-row {
   border-bottom: 1px solid var(--color-kumo-line);
+}
+.agent-list-row:hover {
+  background: var(--color-kumo-tint);
+}
+.agent-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-menu);
+}
+.agent-state svg {
+  flex: none;
+}
+.agent-state[data-state="Active"] svg {
+  color: var(--color-kumo-success);
+}
+.agent-state[data-state="Blocked"] svg {
+  color: var(--color-kumo-warning);
+}
+.agent-next {
+  font-variant-numeric: tabular-nums;
+}
+.agent-list-row .agent-run-marks i {
+  flex: 1;
+  max-width: var(--space-2);
+  height: var(--space-3);
+}
+.agent-list-row .agent-run-marks {
+  gap: var(--space-half);
+  margin-top: var(--space-1);
 }
 .agent-list-copy {
   display: grid;
@@ -7417,19 +7457,11 @@ g[data-partial][data-dim] > .overview-bar {
   line-height: 20px;
   overflow-wrap: anywhere;
 }
-.agent-list-site,
 .agent-list-detail {
   font-size: var(--text-xs);
   line-height: 16px;
   color: var(--color-kumo-subtle);
   overflow-wrap: anywhere;
-}
-.agent-list-history {
-  display: grid;
-  grid-template-columns: 156px minmax(0, 1fr);
-  align-items: center;
-  column-gap: var(--space-4);
-  min-width: 0;
 }
 .agent-list-result {
   display: grid;
@@ -7639,43 +7671,54 @@ body:has(.agent-list-resizer[data-dragging]) {
 .agent-list-row > button {
   min-height: 44px;
 }
-@container (max-width: 760px) {
-  .agent-list-row {
-    grid-template-columns: minmax(0, 1fr) auto 44px;
+@container (max-width: 56rem) {
+  .agent-columns {
+    display: none;
+  }
+  .agent-list-row:not(.agent-nav-row) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas:
       "copy action menu"
-      "history history history";
-    row-gap: var(--space-2);
-    column-gap: var(--space-2);
+      "site action menu"
+      "state result result"
+      "trigger next next";
+    gap: var(--space-1) var(--space-2);
+    padding-block: var(--space-3);
   }
   .agent-list-copy {
     grid-area: copy;
+  }
+  .agent-list-site {
+    grid-area: site;
+  }
+  .agent-list-row .agent-state {
+    grid-area: state;
+  }
+  .agent-trigger {
+    grid-area: trigger;
+  }
+  .agent-next {
+    grid-area: next;
+  }
+  .agent-trigger,
+  .agent-next,
+  .agent-list-site {
+    color: var(--color-subtle);
+    font-size: var(--text-xs);
+  }
+  .agent-list-result {
+    grid-area: result;
+  }
+  .agent-next,
+  .agent-list-result {
+    text-align: right;
+    max-width: 10em;
   }
   .agent-list-action {
     grid-area: action;
   }
   .agent-list-row > .control-tooltip {
     grid-area: menu;
-  }
-  .agent-list-history {
-    grid-area: history;
-    grid-template-columns: auto minmax(0, 1fr);
-    column-gap: var(--space-3);
-  }
-  .agent-run-marks i {
-    width: 10px;
-    height: 14px;
-    border-radius: var(--radius-xs);
-  }
-  .agent-run-marks:empty {
-    display: none;
-  }
-  .agent-list-result {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: var(--space-2);
-    font-size: var(--text-xs);
   }
   .agent-list-action button {
     min-height: 44px;
@@ -14984,7 +15027,10 @@ body input[type="number"]::-webkit-outer-spin-button {
   display: grid;
   align-items: center;
   gap: var(--space-4);
-  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(calc(var(--u) * 6), 1.25fr) minmax(0, 0.875fr) 1fr 1fr;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(
+      calc(var(--u) * 6),
+      1.25fr
+    ) minmax(0, 0.875fr) 1fr 1fr;
   border-bottom: 1px solid var(--console-line);
   padding-block: var(--space-4);
   font-size: var(--text-console);

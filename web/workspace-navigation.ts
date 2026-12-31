@@ -7,6 +7,7 @@ type Position = {
   top: number;
   findingId?: string;
   focusId?: string;
+  agentId?: string;
   tab?: string;
 };
 const key = (route: Route) => JSON.stringify(route);
@@ -66,7 +67,13 @@ export function useWorkspaceNavigation(
       disclosures,
       findingId: selected?.dataset.findingId,
       focusId: active?.dataset.findingId,
-      tab: previous.route.name === "run" ? previous.runTab : undefined,
+      agentId:
+        document.activeElement?.closest<HTMLElement>("[data-agent-id]")?.dataset
+          .agentId,
+      tab:
+        previous.route.name === "run" || previous.route.name === "agent"
+          ? previous.runTab
+          : undefined,
     };
     positions.current.delete(key(previous.route));
     positions.current.set(key(previous.route), position);
@@ -86,6 +93,14 @@ export function useWorkspaceNavigation(
         !document.querySelector("[data-inbox-ready]")
       )
         return false;
+      if (route.name === "agents" && saved.agentId) {
+        const link = document.querySelector<HTMLElement>(
+          `[data-agent-id="${CSS.escape(saved.agentId)}"]`,
+        );
+        if (!link && document.querySelector('[aria-label="Loading agents"]'))
+          return false;
+        link?.focus({ preventScroll: true });
+      }
       // The row last on screen: stepping between findings moves it.
       const focusId =
         (route.name === "findings" && savedFindingView()?.selected) ||

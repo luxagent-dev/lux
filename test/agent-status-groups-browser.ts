@@ -400,6 +400,12 @@ type Row = {
   marks: number;
   marksLabel: string;
 };
+async function sortList(page: Page, name = "By status") {
+  await page.getByRole("button", { name: /^Filter( |$)/ }).click();
+  await page.getByRole("combobox", { name: "Sort agents" }).click();
+  await page.getByRole("option", { name }).click();
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+}
 async function renderedList(page: Page) {
   await page.locator(".agent-groups").waitFor();
   const headings = await page
@@ -776,6 +782,7 @@ try {
         errors.push(error.message);
     });
     await page.goto(`${hosted!.origin}/#${section}`);
+    if (section === "agents") await sortList(page);
     return { page, errors, context };
   };
   const desktop = { width: 1280, height: 1200 };
@@ -851,8 +858,7 @@ try {
     );
     await passing.click();
     assert.equal(await page.locator("#agent-group-passing").isVisible(), true);
-    await page.getByRole("combobox", { name: "Sort agents" }).click();
-    await page.getByRole("option", { name: "Custom order" }).click();
+    await sortList(page, "Custom order");
     await page.locator(".agent-groups").waitFor({ state: "detached" });
     await page
       .locator("li.agent-list-row")
@@ -867,8 +873,7 @@ try {
       .click();
     await page.getByRole("menuitem", { name: "Move up" }).waitFor();
     await page.keyboard.press("Escape");
-    await page.getByRole("combobox", { name: "Sort agents" }).click();
-    await page.getByRole("option", { name: "By status" }).click();
+    await sortList(page, "By status");
     await page.locator(".agent-groups").waitFor();
     await page
       .getByRole("button", { name: "Actions for Cloud login verification" })
@@ -1022,6 +1027,7 @@ try {
     reducedMotion: "reduce",
   });
   await page.goto(`${local.origin}/#agents`);
+  await sortList(page);
   const list = await renderedList(page);
   assertList(list);
   assert.deepEqual(list.rows, hostedRows);

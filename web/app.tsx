@@ -70,15 +70,19 @@ import {
   type RunOutcome,
 } from "../src/agent-status.ts";
 import { repeatBugFinding } from "../src/bug-suggestions.ts";
-import {
-  sortAgents,
-  type AgentSort,
-  type AgentStatus,
-} from "../src/agent-order.ts";
+import { sortAgents, type AgentStatus } from "../src/agent-order.ts";
 
 import { runFinished } from "../src/run-transitions.ts";
 import { mergeRunDetail, newestRunRecord } from "../src/run-detail-updates.ts";
 
+import {
+  AgentColumns,
+  useAgentDeployments,
+  AgentOrganizationControls,
+  AgentState,
+  nextAgentRun,
+  type AgentListOrder,
+} from "./agent-table.tsx";
 import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
 
 import {
@@ -743,7 +747,7 @@ export function Dashboard({
     starting ? "" : projectInAddress(),
   );
   const [agentView, setAgentView] = useState<AgentStatus>("active");
-  const [agentSort, setAgentSort] = useState<AgentListOrder>("status");
+  const [agentSort, setAgentSort] = useState<AgentListOrder>("custom");
   // Wide screens show the agents beside the open one.
   const wide = useMediaQuery("(min-width: 1100px)");
   // From here a finding opens beside its list instead of on its own page.
@@ -1379,7 +1383,7 @@ export function Dashboard({
       setRoute((previous) =>
         JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
       );
-      setRunPage(1);
+      if (next.name !== "agent" && next.name !== "agents") setRunPage(1);
       setRunTab(saved?.tab || "overview");
     };
     if (!window.location.hash && window.location.pathname === "/") {
@@ -2722,10 +2726,7 @@ export function Dashboard({
             ) : null}
             {(route.name === "agents" && state.agents.length > 0) ||
             (route.name === "runs" && state.runs.length > 0) ? (
-              <div
-                className="toolbar filter-toolbar"
-                data-runs={route.name === "runs" || undefined}
-              >
+              <div className="toolbar filter-toolbar" data-runs>
                 <div className="search-field">
                   <SearchIcon />
                   <Input
@@ -2797,11 +2798,11 @@ export function Dashboard({
                   />
                 ) : null}
                 <span className="toolbar-refresh" ref={setRefreshSlot}>
-                  {route.name === "runs" && !state.bounded ? (
+                  {!state.bounded ? (
                     <Button
                       variant="secondary"
                       shape="square"
-                      aria-label="Refresh runs"
+                      aria-label={`Refresh ${route.name}`}
                       onClick={() => void refresh()}
                     >
                       <RefreshIcon />
@@ -4430,8 +4431,7 @@ function AgentPlaceholder() {
 }
 
 type AgentOrganizationAction = "archive" | "restore" | "up" | "down" | "delete";
-// "status" groups agents by agentListGroup, in custom order within each group.
-type AgentListOrder = AgentSort | "status";
+
 type AgentListItem = Agent & {
   canMoveUp?: boolean;
   canMoveDown?: boolean;
@@ -4448,45 +4448,6 @@ const agentGroupTitles: Record<AgentListGroup, string> = {
   passing: "Passing",
   none: "No result yet",
 };
-function AgentOrganizationControls({
-  view,
-  sort,
-  setView,
-  setSort,
-}: {
-  view: AgentStatus;
-  sort: AgentListOrder;
-  setView: (value: AgentStatus) => void;
-  setSort: (value: AgentListOrder) => void;
-}) {
-  return (
-    <>
-      <Select
-        aria-label="Agent view"
-        items={{
-          active: "Not archived",
-          archived: "Archived",
-          all: "All agents",
-        }}
-        value={view}
-        onValueChange={(value) => setView(value || "active")}
-      />
-      <Select
-        aria-label="Sort agents"
-        items={{
-          status: "By status",
-          custom: "Custom order",
-          newest: "Newest first",
-          oldest: "Oldest first",
-          name: "Name",
-        }}
-        value={sort}
-        onValueChange={(value) => setSort(value || "status")}
-      />
-    </>
-  );
-}
-
 // The latest run, its bug counts and the last ten outcomes, from the paged
 // item or, in a local workspace, from the full run list. Drafted fixes don't
 // test the site, so they're left out: see statusRun.
@@ -4705,6 +4666,11 @@ function AgentsView({
   compact?: boolean;
   selectedId?: string;
 }) {
+  const deployments = useAgentDeployments(
+    request,
+    Boolean(state.hosted && !compact),
+    state.revision,
+  );
   const [organizing, setOrganizing] = useState(false);
   // Groups the user opened or closed. On phones, groups that need nothing
   // start closed when another group needs attention.
@@ -4763,6 +4729,8 @@ function AgentsView({
       projectOrigin={agent.projectOrigin}
       organize={(action) => void organize(agent, action)}
       organizationBusy={organizing}
+      deployed={deployments?.has(agent.id)}
+      grouped={grouped}
       compact={compact}
       selected={agent.id === selectedId}
       reorder={agentSort === "custom" && agentView === "active"}
@@ -4782,9 +4750,12 @@ function AgentsView({
   const list = (items: AgentListItem[], counts?: Record<string, number>) => {
     if (!grouped)
       return (
-        <ul className="agent-list" aria-label="Agents">
-          {items.map(row)}
-        </ul>
+        <>
+          {compact ? null : <AgentColumns />}
+          <ul className="agent-list" aria-label="Agents">
+            {items.map(row)}
+          </ul>
+        </>
       );
     const groups = agentListGroups
       .map((group) => ({
@@ -4804,6 +4775,7 @@ function AgentsView({
     );
     return (
       <div className="agent-groups">
+        {compact ? null : <AgentColumns />}
         {groups.map(({ group, items: members }) => {
           const closed =
             toggled.get(group) ??
@@ -5014,11 +4986,15 @@ function AgentRow({
   reorder,
   canMoveUp,
   canMoveDown,
+  deployed,
+  grouped,
   compact,
   selected,
 }: {
   compact?: boolean;
   selected?: boolean;
+  deployed?: boolean;
+  grouped: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
   organize: (action: AgentOrganizationAction) => void;
@@ -5065,25 +5041,40 @@ function AgentRow({
   return (
     <li className="agent-list-row">
       <div className="agent-list-copy">
-        <Link className="row-link" href={`#agent/${agent.id}`}>
+        <Link
+          className="row-link"
+          data-agent-id={agent.id}
+          href={`#agent/${agent.id}`}
+        >
           <span className="name">{agent.name}</span>
         </Link>
-        {site && site !== agent.name ? (
-          <span className="agent-list-site">{site}</span>
-        ) : null}
       </div>
-      <div className="agent-list-history">
-        <RunHistoryMarks outcomes={recent} />
-        <div className="agent-list-result">
-          <span className="agent-list-outcome" data-tone={tone}>
-            {label}
-          </span>
-          {detail ? <span className="agent-list-detail">{detail}</span> : null}
-        </div>
+      <span className="agent-list-site">{site || "—"}</span>
+      <AgentState
+        agent={agent}
+        run={run}
+        lost={Boolean(project?.privateRepository?.lost)}
+      />
+      <span className="agent-trigger">{agentTrigger(agent, deployed)}</span>
+      <div className="agent-list-result">
+        <span className="agent-list-outcome" title={detail} data-tone={tone}>
+          {label}
+        </span>
+        {grouped ? <RunHistoryMarks outcomes={recent} /> : null}
       </div>
+      <span className="agent-next">{nextAgentRun(agent, deployed)}</span>
       <div className="agent-list-action">
-        {progressing || action === "run" || action === "retry" ? (
+        {progressing ||
+        action === "run" ||
+        action === "retry" ||
+        (!grouped &&
+          !action &&
+          !active &&
+          !agent.archivedAt &&
+          !agent.queuedStart &&
+          allowed(state, "run")) ? (
           <RunButton
+            compact={!grouped}
             agentId={agent.id}
             progress={startProgress}
             disabled={Boolean(startProgress) && !progressing}
@@ -5134,7 +5125,7 @@ function AgentRow({
           </ControlTooltip>
           <DropdownMenu.Content align="end" className="agent-actions-menu">
             <DropdownMenu.Group ref={setMenu}>
-              {agent.archivedAt ? null : active ? (
+              {agent.archivedAt || agent.queuedStart ? null : active ? (
                 <DropdownMenu.Item
                   aria-label="Open run"
                   onClick={() => navigate(`run/${run.id}`)}
@@ -5145,7 +5136,7 @@ function AgentRow({
               ) : (
                 <DropdownMenu.Item
                   aria-label="Run now"
-                  disabled={Boolean(startProgress)}
+                  disabled={!allowed(state, "run") || Boolean(startProgress)}
                   onClick={() => start(agent.id)}
                 >
                   <PlayIcon />
@@ -5768,6 +5759,16 @@ function scheduleFrequency(agent: Agent) {
   return `${interval}${daysText}${window}`;
 }
 
+function agentTrigger(agent: Agent, deployed?: boolean) {
+  const trigger =
+    agent.intervalMinutes || agent.cronExpression
+      ? sentence(scheduleFrequency(agent))
+      : "";
+  return (
+    [trigger, deployed ? "On deployment" : ""].filter(Boolean).join(" · ") ||
+    "Manual"
+  );
+}
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 // One line for the agent's header: how often it runs and when it runs next.
